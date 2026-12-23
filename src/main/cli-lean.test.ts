@@ -50,6 +50,12 @@ function fakeChild() {
   return { child, stdout, stderr }
 }
 
+/** Resolves when spawn() has been called `calls` times. The way there reads real files, so no deadline of ours
+ *  says when that is; the test's own timeout is the backstop. setImmediate stays real under fake timers. */
+async function spawned(calls = 1): Promise<void> {
+  while (h.spawnImpl.mock.calls.length < calls) await new Promise((resolve) => setImmediate(resolve))
+}
+
 const line = (obj: unknown): string => `${JSON.stringify(obj)}\n`
 const hasPair = (args: string[], flag: string, value: string): boolean =>
   args.some((a, i) => a === flag && args[i + 1] === value)
@@ -110,7 +116,7 @@ describe('claude-cli lean spawn', () => {
         prompt: 'hi',
         handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
       })
-      await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+      await spawned()
       const env = (h.spawnImpl.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env
       expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe(providerId === 'claude-cli' ? '1' : undefined)
       if (providerId === 'claude-cli') expect(env.CLAUDE_CODE_SESSION).toBeUndefined()
@@ -130,7 +136,7 @@ describe('claude-cli lean spawn', () => {
       prompt: 'hi',
       handlers: { onDelta, onDone, onError: vi.fn() }
     })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned()
     const delta = (text: string) =>
       line({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text } } })
     stdout.write(delta('The sky '))
@@ -161,7 +167,7 @@ describe('claude-cli lean spawn', () => {
       prompt: 'hi',
       handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
     })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned()
     const spawnOpts = h.spawnImpl.mock.calls[0][2] as { cwd?: string }
     expect(spawnOpts.cwd).toBe(NEUTRAL_CWD)
     expect(spawnOpts.cwd).not.toBe(process.cwd())
@@ -179,7 +185,7 @@ describe('claude-cli lean spawn', () => {
       prompt: 'hi',
       handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
     })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned()
     const env = (h.spawnImpl.mock.calls[0][2] as { env: NodeJS.ProcessEnv }).env
     expect(env.HOME).toBe(process.env.HOME)
     expect(env.ANTHROPIC_API_KEY).toBeUndefined()
@@ -269,11 +275,11 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('retries on a turn.failed that names the model as not supported, keeping effort and MCP overrides', async () => {
     const { first, second, handlers } = start(CODEX_THINK)
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
     expect(hasPair(h.spawnImpl.mock.calls[0][1] as string[], '-m', CODEX_THINK)).toBe(true)
 
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    await spawned(2)
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
     expect(hasPair(retryArgs, '-m', CODEX_BASE)).toBe(true) // a step-up retries on the cheap model
@@ -291,7 +297,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('a refused base model has no second candidate: the refusal goes to the caller', async () => {
     const { first, handlers } = start()
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
 
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
@@ -301,10 +307,10 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('retries on an error event that names the model as not supported', async () => {
     const { first } = start(CODEX_THINK)
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
 
     first.stdout.write(line({ type: 'error', message: NOT_SUPPORTED }))
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    await spawned(2)
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
     expect(hasPair(retryArgs, '-m', CODEX_BASE)).toBe(true)
@@ -313,7 +319,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('a model with no approved sibling is not retried: the refusal goes to the caller', async () => {
     const { first, handlers } = start('some-other-model')
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
 
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
@@ -324,7 +330,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('does not retry on any other failure', async () => {
     const { first, handlers } = start()
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
 
     first.stderr.write('network unreachable')
     first.stdout.write(line({ type: 'turn.failed', error: { message: 'rate limit reached' } }))
@@ -337,9 +343,9 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('retries only once: a second not-supported failure is reported', async () => {
     const { first, second, handlers } = start(CODEX_THINK)
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    await spawned(2)
 
     second.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
@@ -350,7 +356,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
   it('does not retry once answer text has already reached the stream', async () => {
     const { first, handlers } = start()
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
 
     first.stdout.write(line({ type: 'item.completed', item: { type: 'agent_message', text: 'partial' } }))
     await vi.waitFor(() => expect(handlers.onDelta).toHaveBeenCalledWith('partial'))
@@ -384,13 +390,13 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
     h.spawnImpl.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child)
     const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
     liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_THINK, system: '', prompt: 'hi', handlers })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
 
     first.stdout.write(
       line({ type: 'error', message: REFUSED }) + line({ type: 'turn.failed', error: { message: REFUSED } })
     )
     first.child.emit('close', 1)
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    await spawned(2)
     expect(hasPair(h.spawnImpl.mock.calls[1][1] as string[], '-m', CODEX_BASE)).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
 
@@ -407,9 +413,9 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
     h.spawnImpl.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child)
     const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
     liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_THINK, system: '', prompt: 'hi', handlers })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+    await spawned()
     first.stdout.write(line({ type: 'turn.failed', error: { message: REFUSED } }))
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
+    await spawned(2)
     expect(hasPair(h.spawnImpl.mock.calls[1][1] as string[], '-m', CODEX_BASE)).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
   })
@@ -420,18 +426,6 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
   const ANSWER = line({ type: 'item.completed', item: { type: 'agent_message', text: '51' } })
   const tick = async (turns = 80): Promise<void> => {
     for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
-  }
-  const waitForSpawn = async (): Promise<void> => {
-    const deadline = Date.now() + 5_000
-    while (h.spawnImpl.mock.calls.length === 0 && Date.now() < deadline) {
-      await new Promise<void>((resolve) => {
-        const id = setInterval(() => {
-          clearInterval(id)
-          resolve()
-        }, 5)
-      })
-    }
-    expect(h.spawnImpl).toHaveBeenCalled()
   }
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
@@ -455,7 +449,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
     h.spawnImpl.mockReturnValue(child)
     const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
     liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_BASE, system: '', prompt: 'hi', handlers })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned()
     stdout.write(ANSWER)
     await vi.waitFor(() => expect(handlers.onDelta).toHaveBeenCalledWith('51'))
     expect(handlers.onDone).not.toHaveBeenCalled()
@@ -466,7 +460,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
     h.spawnImpl.mockReturnValue(child)
     const handlers = { onDelta: vi.fn(), onDone: vi.fn(), onError: vi.fn() }
     liveStream = runCliStream({ providerId: 'codex-cli', model: CODEX_BASE, system: '', prompt: 'hi', handlers })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned()
     stdout.write(ANSWER + line({ type: 'turn.completed', usage: {} }))
     await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledTimes(1))
     expect(child.kill).toHaveBeenCalled()
@@ -486,7 +480,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await waitForSpawn()
+    await spawned()
     stdout.write(ANSWER)
     await tick()
     expect(handlers.onDelta).toHaveBeenCalledWith('51')
@@ -510,7 +504,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await waitForSpawn()
+    await spawned()
     stdout.write(ANSWER)
     await tick()
     expect(handlers.onDelta).toHaveBeenCalledWith('51')
@@ -536,7 +530,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await waitForSpawn()
+    await spawned()
     stdout.write(ANSWER + line({ type: 'item.completed', item: { type: 'reasoning', text: 'thinking' } }))
     await tick()
 
@@ -558,7 +552,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await waitForSpawn()
+    await spawned()
     stdout.write(ANSWER + line({ type: 'item.started', item: { type: 'reasoning' } }) + ANSWER)
     await tick()
 
@@ -580,7 +574,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await waitForSpawn()
+    await spawned()
     vi.advanceTimersByTime(25_000)
     expect(handlers.onError).toHaveBeenCalledTimes(1)
     expect(handlers.onError.mock.calls[0][0]).toContain('timed out')
