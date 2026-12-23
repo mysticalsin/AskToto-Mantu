@@ -10,6 +10,9 @@ const graphToken = vi.hoisted(() => ({
 }))
 
 vi.mock('electron')
+vi.mock('./open-window-titles', () => ({
+  openWindowTitles: async () => ['Weekly review | Microsoft Teams']
+}))
 vi.mock('./auth', () => ({
   getGraphToken: (scopes: string[]) => graphToken.impl(scopes)
 }))
@@ -59,6 +62,7 @@ const event = (start: string, end: string, joinUrl?: string, extra: Record<strin
   start: { dateTime: naive(start) },
   end: { dateTime: naive(end) },
   onlineMeeting: joinUrl ? { joinUrl } : null,
+  subject: 'Weekly review',
   ...extra
 })
 // The notice only posts for a meeting that is happening at `now`. A TTL check that moves the clock
@@ -103,6 +107,7 @@ function deps(
   const d = {
     now: opts.now ?? (() => NOW),
     toldDir,
+    callTitles: async () => ['Weekly review | Microsoft Teams'],
     getToken: vi.fn(async (scopes: string[]) => {
       if (opts.postToken !== undefined && scopes.includes('ChatMessage.Send')) return opts.postToken
       return opts.token === undefined ? 'tok' : opts.token
@@ -245,7 +250,7 @@ describe('the person is told what happened, in one line', () => {
     expect(lines).toEqual([TEAMS_NOTICE_LINES.posted, TEAMS_NOTICE_LINES['already-told']])
     resetTeamsNoticeMemory()
     expect(await lineFor([NOW_EVENT], { postToken: null })).toEqual([TEAMS_NOTICE_LINES['no-token']])
-    expect(await lineFor([])).toEqual([])
+    expect(await lineFor([])).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(await lineFor([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)])).toEqual([
       TEAMS_NOTICE_LINES['no-chat']
     ])
@@ -656,6 +661,7 @@ function armLiveMeetingWithoutPostToken(): void {
   graphToken.impl = async (scopes) => (scopes.includes('ChatMessage.Send') ? null : 'tok')
   const at = Date.now()
   const row = {
+    subject: 'Weekly review',
     start: { dateTime: new Date(at - 60_000).toISOString() },
     end: { dateTime: new Date(at + 30 * 60_000).toISOString() },
     onlineMeeting: {
@@ -671,7 +677,8 @@ function armLiveMeetingWithoutPostToken(): void {
 describe('the notice line reaches open windows synchronously', () => {
   const payload = {
     code: 'teams_notice',
-    copy: TEAMS_NOTICE_LINES['no-token']
+    copy: TEAMS_NOTICE_LINES['no-token'],
+    sticky: true
   }
   const live = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, false)
   const dead = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, true)
@@ -684,7 +691,7 @@ describe('the notice line reaches open windows synchronously', () => {
     const { d } = deps([], { token: null })
     d.notify = (line) => lines.push(line)
     expect(await notice.tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(getAllWindows).not.toHaveBeenCalled()
     expect(await notice.tellTeamsMeetingChat(false)).toBe('off')
     expect(getAllWindows).not.toHaveBeenCalled()
