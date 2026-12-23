@@ -4,7 +4,7 @@
  * Never invent a serial. Never send a raw serial off-device in this change.
  */
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { DEVICE_HASH_PREFIX, type SerialKind } from '@shared/license-types'
@@ -82,18 +82,24 @@ function macModel(): string {
 /** Windows identity facts come from PowerShell, always the pinned System32 binary (see win-security.ts):
  *  Windows' CreateProcess search order includes the current working directory, so a bare 'powershell.exe'
  *  could execute an attacker-planted binary if Métis is ever launched from an attacker-writable cwd. */
+const powerShellArgs = (command: string): string[] => ['-NoProfile', '-NonInteractive', '-Command', command]
+
 function runPowerShell(command: string): string {
-  return execText(WINDOWS_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', command])
+  return execText(WINDOWS_POWERSHELL, powerShellArgs(command))
 }
 
+const WIN_BIOS_SERIAL = '(Get-CimInstance -ClassName Win32_BIOS).SerialNumber'
+const WIN_MACHINE_GUID = '(Get-ItemProperty -Path HKLM:\\SOFTWARE\\Microsoft\\Cryptography).MachineGuid'
+const WIN_MODEL = '(Get-CimInstance -ClassName Win32_ComputerSystem).Model'
+
 function winSerial(): string {
-  const bios = runPowerShell('(Get-CimInstance -ClassName Win32_BIOS).SerialNumber')
+  const bios = runPowerShell(WIN_BIOS_SERIAL)
   if (isUsableSerial(bios)) return bios
-  return runPowerShell('(Get-ItemProperty -Path HKLM:\\SOFTWARE\\Microsoft\\Cryptography).MachineGuid')
+  return runPowerShell(WIN_MACHINE_GUID)
 }
 
 function winModel(): string {
-  return runPowerShell('(Get-CimInstance -ClassName Win32_ComputerSystem).Model')
+  return runPowerShell(WIN_MODEL)
 }
 
 function linuxSerial(): string {
@@ -113,6 +119,44 @@ const hardwareIdentityCache = new Map<NodeJS.Platform, { serial: string; model: 
 /** Test-only: forget the memoized hardware facts so a test can supply fresh mocks. */
 export function __resetHardwareIdentityCacheForTests(): void {
   hardwareIdentityCache.clear()
+  loading = null
+  failedLoad = null
+}
+
+/** Nothing waits on the main thread here, so a slow PC gets longer than the blocking read does. */
+function runPowerShellAsync(command: string): Promise<string> {
+  return new Promise((resolve) => {
+    try {
+      const child = execFile(
+        WINDOWS_POWERSHELL,
+        powerShellArgs(command),
+        { encoding: 'utf8', timeout: 5000, windowsHide: true },
+        (error, stdout) => resolve(error ? '' : clean(stdout))
+      )
+      child.stdin?.end() // powershell.exe can wait on an open input pipe
+    } catch {
+      resolve('')
+    }
+  })
+}
+
+let loading: Promise<void> | null = null
+let failedLoad: { at: number; identity: { serial: string; model: string } } | null = null
+
+/** Fills the memo on Windows without blocking, with the commands and fallbacks of the blocking read. A caller
+ *  that awaits this first gets its values from the memo. */
+export function loadHardwareIdentity(platform: NodeJS.Platform = process.platform): Promise<void> {
+  if (platform !== 'win32' || hardwareIdentityCache.has(platform)) return Promise.resolve()
+  loading ??= (async () => {
+    const bios = await runPowerShellAsync(WIN_BIOS_SERIAL)
+    const serial = isUsableSerial(bios) ? bios : await runPowerShellAsync(WIN_MACHINE_GUID)
+    const model = await runPowerShellAsync(WIN_MODEL)
+    if (isUsableSerial(serial)) hardwareIdentityCache.set(platform, { serial, model })
+    else failedLoad = { at: Date.now(), identity: { serial, model } }
+  })().finally(() => {
+    loading = null
+  })
+  return loading
 }
 
 export function readHardwareIdentity(platform: NodeJS.Platform = process.platform): {
@@ -121,6 +165,8 @@ export function readHardwareIdentity(platform: NodeJS.Platform = process.platfor
 } {
   const cached = hardwareIdentityCache.get(platform)
   if (cached) return { ...cached }
+  // A caller that has just awaited a failed non-blocking read gets that answer, not a second, blocking try.
+  if (platform === 'win32' && failedLoad && Date.now() - failedLoad.at < 5000) return { ...failedLoad.identity }
   const identity = readHardwareIdentityUncached(platform)
   // Only a usable serial is final. A failed or timed-out read (busy boot on a weak laptop) is retried on the next
   // call, as before, so one slow spawn cannot pin the install-id fallback for the whole session.

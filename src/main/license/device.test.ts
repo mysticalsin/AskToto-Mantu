@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import {
   __resetHardwareIdentityCacheForTests,
+  loadHardwareIdentity,
   formatSerialDisplay,
   hashDeviceId,
   isUsableSerial,
@@ -19,7 +20,12 @@ import { WINDOWS_POWERSHELL } from '../win-security'
 const h = vi.hoisted(() => ({ fake: vi.fn() }))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
-  return { ...actual, execFileSync: h.fake }
+  // The non-blocking read gets the same answers as the blocking one.
+  const execFile = (cmd: string, args: string[], options: unknown, done: (e: Error | null, out: string) => void) => {
+    done(null, String(h.fake(cmd, args, options)))
+    return {}
+  }
+  return { ...actual, execFileSync: h.fake, execFile }
 })
 
 describe('readHardwareIdentity(win32) — every PowerShell query is the pinned System32 binary (M2-0147)', () => {
@@ -133,5 +139,28 @@ describe('device identity', () => {
   it('groups a hardware serial and last-fours an install UUID', () => {
     expect(formatSerialDisplay('C02X1234KQ8L', 'hardware')).toBe('C02X · 1234 · KQ8L')
     expect(formatSerialDisplay('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'install')).toBe('···7890')
+  })
+})
+
+describe('loadHardwareIdentity reads Windows without blocking', () => {
+  beforeEach(() => {
+    __resetHardwareIdentityCacheForTests()
+    h.fake.mockReset()
+    h.fake.mockImplementation((_cmd: string, args: string[]) => {
+      const script = args[args.length - 1] as string
+      if (/Win32_BIOS/.test(script)) return 'Default string'
+      if (/MachineGuid/.test(script)) return 'guid-1234'
+      return 'Surface Laptop 5'
+    })
+  })
+
+  it('reads once per run and leaves the same identity for the blocking callers', async () => {
+    const blocking = resolveDeviceIdentity('install-1', 'win32')
+    __resetHardwareIdentityCacheForTests()
+    h.fake.mockClear()
+    await Promise.all([loadHardwareIdentity('win32'), loadHardwareIdentity('win32')])
+    expect(h.fake).toHaveBeenCalledTimes(3)
+    expect(resolveDeviceIdentity('install-1', 'win32')).toEqual(blocking)
+    expect(h.fake).toHaveBeenCalledTimes(3)
   })
 })
