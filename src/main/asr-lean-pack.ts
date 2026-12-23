@@ -12,7 +12,7 @@ import {
   type SpeechPackReadiness
 } from './features/components'
 import { selectedAsrEngine } from './asr-selected-engine'
-import { speechBackupStatus, speechBackupUsable } from './speech-backup-status'
+import { speechBackupQueued, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 
 export interface LeanPackProfile {
   profile: 'full' | 'lean' | 'development' | null
@@ -27,7 +27,7 @@ export const ASR_SPEECH_PROFILE_INVALID =
  * only `ready` makes Parakeet usable, so this is only asked when it is not.
  */
 export function asrSpeechBackupMissingMessage(status = speechBackupStatus()): string {
-  switch (status?.state) {
+  switch (status === null && speechBackupQueued() ? 'waiting' : status?.state) {
     case 'waiting':
     case 'downloading':
     case 'verifying':

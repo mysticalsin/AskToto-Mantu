@@ -125,7 +125,8 @@ import {
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
-  type SetupRowState} from '../lib/onboarding-setup-rows'
+  type SetupRowState
+} from '../lib/onboarding-setup-rows'
 export {
   ASR_SETUP_FAIL_OPEN_MS,
   ASR_SETUP_RETRY_TIMEOUT_MS,
@@ -742,7 +743,7 @@ export function OnboardingExperience({
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean', settings?.asrEngine)
   const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
   const cloudRow = leanRow()
   const asrReady =

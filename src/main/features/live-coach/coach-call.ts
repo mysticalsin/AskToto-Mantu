@@ -135,16 +135,27 @@ export function parseCoachReply(reply: string): CoachModelOutput | null {
   } catch {
     return null
   }
-  const parsed = CoachModelOutputSchema.safeParse(clipInsights(json))
+  const parsed = CoachModelOutputSchema.safeParse(salvageInsights(json))
   return parsed.success ? parsed.data : null
 }
 
-/** A third insight must not throw away a valid checklist. Keep the first two and let the schema judge those. */
-function clipInsights(json: unknown): unknown {
+const InsightSchema = CoachModelOutputSchema.shape.insights.unwrap().element
+
+/**
+ * A cheap model writes `null` (or "") where a field should be left out, and one wrong insight used to reject the whole
+ * reply with its ticks and captures. Each insight is judged alone and the first two good ones are kept.
+ */
+function salvageInsights(json: unknown): unknown {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return json
-  const insights = (json as { insights?: unknown }).insights
-  if (!Array.isArray(insights) || insights.length <= 2) return json
-  return { ...(json as object), insights: insights.slice(0, 2) }
+  const { insights, ...rest } = json as { insights?: unknown }
+  if (insights === null) return rest
+  if (!Array.isArray(insights)) return json
+  const kept = insights.flatMap((raw: unknown) => {
+    const { sourceRef, ...withoutRef } = (raw ?? {}) as Record<string, unknown>
+    const parsed = InsightSchema.safeParse(sourceRef === null || sourceRef === '' ? withoutRef : raw)
+    return parsed.success ? [parsed.data] : []
+  })
+  return { ...rest, insights: kept.slice(0, 2) }
 }
 
 const isCli = (id: ProviderId): boolean => (CLI_PROVIDER_IDS as readonly string[]).includes(id)

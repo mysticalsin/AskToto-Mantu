@@ -246,7 +246,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // passed; the old values carried slack that would have hidden new skips.
 // The Intune detection script added two win32-only powershell.exe cases (intune-detect.contract.test.ts): +2 on
 // darwin and linux.
-const BASELINE = { win32: 39, darwin: hostedCi ? 47 : 37, linux: hostedCi ? 51 : 62 }
+// One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
+const BASELINE = { win32: 39, darwin: hostedCi ? 48 : 38, linux: hostedCi ? 52 : 63 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
