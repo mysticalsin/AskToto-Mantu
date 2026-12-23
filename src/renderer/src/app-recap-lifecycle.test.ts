@@ -3207,3 +3207,10 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
     expect(s.ctx.ask.answer?.text).toBe('4')
   })
 })
+
+describe('New chat lets a summary run on only when the meeting is saved', () => {
+  it('cancels it when the meeting was thrown away or nothing will write it', () => {
+    const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
+    expect(app).toContain("ask.cancel(persistsOnExit ? 'keep' : undefined)")
+  })
+})

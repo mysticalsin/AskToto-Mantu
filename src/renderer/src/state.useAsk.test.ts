@@ -1110,6 +1110,31 @@ describe('a summary still being written when the next meeting starts', () => {
     ])
   })
 
+  it('keeps every line of the earlier summary when a retry is left before its first word', async () => {
+    const view = renderAsk()
+    const writes: string[] = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    const priorText = 'Title: Earlier\nDecisions: ship'
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId: id, file: null, priorText }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text) => {
+          writes.push(text)
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+    await host.__settle()
+
+    expect(writes).toEqual([priorText])
+  })
+
   it('is cancelled when no save asks for it', async () => {
     const view = renderAsk()
     const id = view.result.run({ mode: 'recap' })

@@ -40,6 +40,10 @@ describe('parseRecapMarkdown never cuts words out of an action item', () => {
     )
   })
 
+  it('lists no task for an empty section that names this meeting', () => {
+    expect(actions('No action items were identified in this meeting.', 'None mentioned in this call.')).toEqual([])
+  })
+
   it('keeps both lists when a heading appears twice', () => {
     const md = '## Action items:\n- Send the deck\n## Decisions:\n- Go\n## Action items:\n- Book the room'
     expect(parseRecapMarkdown(md).actionItems.map((a) => a.text)).toEqual(['Send the deck', 'Book the room'])

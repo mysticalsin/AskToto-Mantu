@@ -244,3 +244,16 @@ describe('M2-0430: local slot size, summary warm and Apple engine qualification'
     resetLocalInteractiveQuietForTests()
   })
 })
+
+describe('a summary that runs on beside the next meeting', () => {
+  it('does not hold the slot a question about the live transcript would wait for', async () => {
+    const recap = summary(false)
+    streamLocal(recap.opts)
+    await vi.waitFor(() => expect(modelCalls).toHaveLength(1))
+
+    const question = summary(false)
+    streamLocal({ ...question.opts, req: { ...question.opts.req, id: 'ask-1', mode: 'answer', prompt: 'and?' } })
+    await vi.waitFor(() => expect(modelCalls).toHaveLength(2))
+    expect(modelCalls[1].opts.llamaSlotOptions).toEqual({ cache_prompt: true })
+  })
+})
