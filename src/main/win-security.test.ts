@@ -574,6 +574,24 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     }
   })
 
+  it('gives the one repeat after a failed probe longer than the first, so a slow PC still reads its policy', () => {
+    // A cold PowerShell behind an antivirus scan can pass 8s; two such answers switch the policy off.
+    vi.useFakeTimers()
+    const base = Date.now()
+    vi.setSystemTime(base)
+    const limits: number[] = []
+    managedBytesRace.captureProbe = (args) => limits.push((args[2] as { timeout: number }).timeout)
+    managedBytesRace.aclOutput = 'no answer'
+    expect(readTrustedAdminManaged(file)).toBeNull()
+
+    vi.setSystemTime(base + 6_000)
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
+    expect(readTrustedAdminManaged(file)).toBe(CONTENT)
+    expect(limits[0]).toBe(8000)
+    expect(limits[1]).toBeGreaterThanOrEqual(20_000)
+    managedBytesRace.captureProbe = null
+  })
+
   it('answers a burst of privileged calls on the same file from a single probe', () => {
     // MQA-007: freeze the clock, for the same reason the delete-and-replace case below does — this one
     // must prove MEMOIZATION, not that the machine is fast. The memo is deliberately time-bounded
