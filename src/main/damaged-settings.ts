@@ -282,7 +282,7 @@ export function preserveUnreadableSettings(path: string, buf: Buffer, reason: st
   try {
     writeFileSync(recoveredPath, buf, { mode: 0o600 })
   } catch {
-    /* best-effort — if we can't even write the backup, there's nothing more we can do here */
+    /* best-effort: if even the backup cannot be written, there is nothing more to do here */
   }
   mainLog.warn(`[store] ${reason}; preserved the unreadable settings file to ${recoveredPath}`)
 }
