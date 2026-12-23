@@ -64,6 +64,13 @@ describe('verifyNumericFact accepts the writing forms of an amount', () => {
   })
 })
 
+describe('verifyNumericFact with a claim that names no unit', () => {
+  it('still verifies an amount whose currency was said in words', () => {
+    expect(verdict('We pay four hundred thousand pounds a year.', 400_000, undefined)).toBe('verified')
+    expect(verdict('The pilot is priced at 48,000 euros.', 48_000, undefined)).toBe('verified')
+  })
+})
+
 describe('verifyNumericFact still rejects what was not said', () => {
   it.each(REJECTED)('%s -> %d %s', (said, value, unit) => {
     expect(verdict(said, value, unit)).toBe('unverified')
