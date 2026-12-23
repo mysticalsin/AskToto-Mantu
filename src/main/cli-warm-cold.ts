@@ -1,15 +1,24 @@
 /**
  * The one-shot CLI asks WarmCli starts itself. Holding them lets stop() settle each with a reason, and lets a
- * weak PC cap how many cold children run beside the warm one; the rest wait their turn.
+ * weak PC cap how many cold children run beside the warm one; the rest wait their turn, a person's own asks
+ * first. A person's ask never waits long: it settles with a reason, so the caller can try elsewhere.
  */
 import type { RunCliStreamOpts } from './cli'
+import type { DelayScheduler } from './infra/scheduler/timers'
+
+/** The longest a person's ask waits for a free place (less when its own idle budget is shorter). */
+export const PERSON_WAIT_MS = 20_000
+const BUSY = 'Claude Code: busy with other answers on this computer. Ask again in a moment.'
 
 type Handle = { abort: () => void }
+/** `background`: nobody pressed for this answer (coach, recap, summary), so a person's own ask goes first. */
+export type QueuedAsk = RunCliStreamOpts & { background?: boolean }
 interface Entry {
-  opts: RunCliStreamOpts
+  opts: QueuedAsk
   inner: Handle | null
   waited: boolean
   over: boolean
+  cancelWait?: () => void
 }
 
 export class ColdAsks {
@@ -20,28 +29,50 @@ export class ColdAsks {
     private readonly start: (opts: RunCliStreamOpts) => Handle,
     private readonly limit: () => number,
     /** The warm child, if it can take this ask now: faster than one more cold start. */
-    private readonly warm: (opts: RunCliStreamOpts) => Handle | null
+    private readonly warm: (opts: RunCliStreamOpts) => Handle | null,
+    private readonly timer: DelayScheduler
   ) {}
 
   get count(): number {
     return this.running.size
   }
 
-  run(opts: RunCliStreamOpts): Handle {
+  run(opts: QueuedAsk): Handle {
     const entry: Entry = { opts, inner: null, waited: false, over: false }
-    this.queue.push(entry)
+    const behind = opts.background ? -1 : this.queue.findIndex((e) => e.opts.background)
+    this.queue.splice(behind < 0 ? this.queue.length : behind, 0, entry)
     this.drain()
+    if (!opts.background && this.queue.includes(entry)) this.limitWait(entry)
     return {
       abort: () => {
         if (entry.over) return
         this.remove(entry)
         entry.inner?.abort()
-        this.drain()
+        this.drainSoon()
       }
     }
   }
 
-  /** Start what can start now, oldest first. */
+  /**
+   * After an abort, drain only once the caller has finished: a question that steps up aborts its cheap leg and
+   * asks again in the same turn, and must not lose its place to a background ask in between.
+   */
+  drainSoon(): void {
+    queueMicrotask(() => this.drain())
+  }
+
+  private limitWait(entry: Entry): void {
+    entry.cancelWait = this.timer(
+      () => {
+        this.remove(entry)
+        entry.opts.handlers.onError(BUSY)
+        this.drain()
+      },
+      Math.min(entry.opts.idleMs ?? PERSON_WAIT_MS, PERSON_WAIT_MS)
+    )
+  }
+
+  /** Start what can start now: a person's asks first, then oldest first. */
   drain(): void {
     for (let entry = this.queue[0]; entry; entry = this.queue[0]) {
       // Only an ask that had to wait: one that just came from the warm child must not bounce back to it.
@@ -51,6 +82,7 @@ export class ColdAsks {
         return
       }
       this.queue.shift()
+      entry.cancelWait?.()
       if (warm) entry.inner = warm
       else this.spawn(entry)
     }
@@ -60,7 +92,10 @@ export class ColdAsks {
   stop(message: string): void {
     const all = [...this.running, ...this.queue.splice(0)]
     this.running.clear()
-    for (const entry of all) entry.over = true
+    for (const entry of all) {
+      entry.over = true
+      entry.cancelWait?.()
+    }
     for (const entry of all) {
       entry.inner?.abort()
       entry.opts.handlers.onError(message)
@@ -88,6 +123,7 @@ export class ColdAsks {
 
   private remove(entry: Entry): void {
     entry.over = true
+    entry.cancelWait?.()
     this.running.delete(entry)
     const at = this.queue.indexOf(entry)
     if (at >= 0) this.queue.splice(at, 1)
