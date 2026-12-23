@@ -30,7 +30,8 @@ describe('onboarding coach showcase, presented on the coach step', () => {
   it('names the coach as a right-edge slide and never as a setting to pick', () => {
     expect(ONBOARDING_COACH_HEADING).toBe('You have a coach')
     expect(ONBOARDING_COACH_LEAD).toMatch(/lives on the right/i)
-    expect(ONBOARDING_COACH_LEAD).toMatch(/not a setting/i)
+    // The same screen says the coach is off until turned on, so the lead must not deny it is a choice.
+    expect(ONBOARDING_COACH_LEAD).not.toMatch(/not a setting/i)
     expect(ONBOARDING_COACH_LEAD).not.toMatch(/choose the top/i)
     expect(ONBOARDING_COACH_CAPTION).toMatch(/slides in from the right/i)
     expect(ONBOARDING_COACH_CUE).toBe('Who they are, and what came up before.')
