@@ -25,6 +25,8 @@ export interface BoundTarget {
   readonly target: DictationTarget
   readonly caretRect?: DictationCaretRect | null
   readonly surrounding?: { readonly before: string; readonly after: string } | null
+  /** Title of the field's window, read only to choose a writing style. Never part of the target, never stored. */
+  readonly windowTitle?: string
 }
 
 export type DictationTargetObservation =

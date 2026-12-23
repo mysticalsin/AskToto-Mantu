@@ -2,8 +2,8 @@
  * V1: Spoken Structural Commands for the dictation text pipeline. Pure.
  *
  * Converts spoken layout commands (`new paragraph`, `new line`, `bullet point`, etc.)
- * into structural whitespace while protecting ordinary prose via a 34-determiner
- * preceding-word guard and a following `of` guard.
+ * into structural whitespace. A phrase is a command only when a pause (punctuation or an end of the text) stands on
+ * at least one side of it; a 34-determiner preceding-word guard and a following `of` guard protect the rest.
  */
 
 const PROSE_DETERMINERS: ReadonlySet<string> = new Set([
@@ -49,6 +49,10 @@ const SPOKEN_COMMAND_RE =
 
 const PRECEDING_WORD_RE = /([\p{L}]+)[ \t]+$/u
 const FOLLOWING_OF_RE = /^[ \t]+of(?![\p{L}\p{N}_-])/iu
+const PAUSE_BEFORE_RE = /(?:^|[.!?,;:…—\n])[ \t]*$/u
+const PAUSE_AFTER_RE = /^[ \t]*(?:[.!?,;:…—\n]|$)/u
+const SENTENCE_START_RE = /(?:^|[.!?…\n])[ \t]*$/u
+const LOWERCASE_NEXT_RE = /^[ \t]+\p{Ll}/u
 
 function commandReplacement(rawCommand: string): string {
   const normalized = rawCommand.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -80,7 +84,10 @@ function isGuardedProse(text: string, start: number, end: number): boolean {
   if (FOLLOWING_OF_RE.test(after)) {
     return true
   }
-  return false
+  if (PAUSE_AFTER_RE.test(after)) return false
+  // A sentence that merely opens with the phrase ("New line items were added.") carries on in lower case.
+  if (SENTENCE_START_RE.test(before) && LOWERCASE_NEXT_RE.test(after)) return true
+  return !PAUSE_BEFORE_RE.test(before)
 }
 
 function tidyCommandBoundaries(text: string): string {

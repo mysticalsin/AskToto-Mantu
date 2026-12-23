@@ -9,6 +9,7 @@ import type { DictationTarget } from '../desktop-contract'
 import type { AudioHealthMetrics, AudioHealthMonitor } from './audio-health'
 import type { ClipRecoveryStore } from './clip-recovery'
 import type { DictationPipelineOptions } from './dictation-pipeline'
+import type { BoundTarget } from './dictation-ports'
 import type { MediaAutoPauseController } from './media-auto-pause'
 import type { ContactsNameIndex } from './smart-lists'
 import type { SurroundingContext } from './smart-spacing'
@@ -54,7 +55,7 @@ export function createAssistTurnContext(
   startedAtMs: number,
   target: DictationTarget,
   language?: string,
-  surrounding?: SurroundingContext | null
+  seen?: Pick<BoundTarget, 'surrounding' | 'windowTitle'>
 ): AssistTurnContext {
   const appId = target.appId || ''
   return {
@@ -62,8 +63,8 @@ export function createAssistTurnContext(
     startedAtMs,
     language,
     appId,
-    appSurface: classifyAppSurface({ bundleId: appId, processName: appId }),
-    ...(surrounding ? { surrounding } : {})
+    appSurface: classifyAppSurface({ bundleId: appId, processName: appId, windowTitle: seen?.windowTitle }),
+    ...(seen?.surrounding ? { surrounding: seen.surrounding } : {})
   }
 }
 

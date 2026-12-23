@@ -51,17 +51,19 @@ const SnapshotSchema = z.object({
   caretRect: nul(CaretRectSchema),
   beforeCaret: nul(z.string().max(4)),
   afterCaret: nul(z.string().max(4)),
-  secureInputApp: nul(z.string().max(80))
+  secureInputApp: nul(z.string().max(80)),
+  windowTitle: nul(z.string().max(2000))
 })
 
 export type AxFocusSnapshot = Omit<
   z.infer<typeof SnapshotSchema>,
-  'caretRect' | 'beforeCaret' | 'afterCaret' | 'secureInputApp'
+  'caretRect' | 'beforeCaret' | 'afterCaret' | 'secureInputApp' | 'windowTitle'
 > & {
   caretRect?: z.infer<typeof CaretRectSchema> | null
   beforeCaret?: string | null
   afterCaret?: string | null
   secureInputApp?: string | null
+  windowTitle?: string | null
 }
 
 export const AX_REFUSAL_REASONS = [

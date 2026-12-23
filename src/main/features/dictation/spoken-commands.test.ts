@@ -6,14 +6,14 @@ describe('spoken-commands (V1)', () => {
     expect(applySpokenCommands('First paragraph. New paragraph Second paragraph.')).toBe(
       'First paragraph.\n\nSecond paragraph.'
     )
-    expect(applySpokenCommands('Intro next paragraph body')).toBe('Intro\n\nbody')
-    expect(applySpokenCommands('First item new line Second item')).toBe('First item\nSecond item')
-    expect(applySpokenCommands('First item next line Second item')).toBe('First item\nSecond item')
-    expect(applySpokenCommands('First item newline Second item')).toBe('First item\nSecond item')
-    expect(applySpokenCommands('Items: new bullet point apples next bullet point pears')).toBe(
+    expect(applySpokenCommands('Intro, next paragraph body')).toBe('Intro\n\nbody')
+    expect(applySpokenCommands('First item, new line Second item')).toBe('First item\nSecond item')
+    expect(applySpokenCommands('First item next line, Second item')).toBe('First item\nSecond item')
+    expect(applySpokenCommands('First item. Newline. Second item')).toBe('First item.\nSecond item')
+    expect(applySpokenCommands('Items: new bullet point apples, next bullet point pears')).toBe(
       'Items:\n- apples\n- pears'
     )
-    expect(applySpokenCommands('Tasks: bullet point call team new bullet send deck')).toBe(
+    expect(applySpokenCommands('Tasks: bullet point call team, new bullet send deck')).toBe(
       'Tasks:\n- call team\n- send deck'
     )
   })
@@ -78,6 +78,22 @@ describe('spoken-commands (V1)', () => {
     expect(applySpokenCommands('First. New paragraph. Second.')).toBe('First.\n\nSecond.')
     expect(applySpokenCommands('List: bullet point, alpha; next bullet point: beta')).toBe('List:\n- alpha\n- beta')
     expect(applySpokenCommands('Intro, new paragraph, next paragraph, body')).toBe('Intro\n\nbody')
+  })
+
+  it('keeps the words of a sentence when the phrase does not stand at a pause', () => {
+    for (const sentence of [
+      'The vendor will add new line items to the invoice.',
+      'Can you draft new paragraph headings for the report?',
+      'We need next line managers to approve it.',
+      'Marketing wants new bullet points on the slide.',
+      'The factory has two new line supervisors.',
+      'He joined as next line in command.',
+      'We will add one more bullet point later.',
+      'Our competitors announced new line extensions.',
+      'New line items were added to the invoice.'
+    ]) {
+      expect(applySpokenCommands(sentence)).toBe(sentence)
+    }
   })
 
   it('returns plain text untouched when no commands match', () => {

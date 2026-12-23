@@ -1128,6 +1128,8 @@ struct AxSnapshot {
     let beforeCaret: String?
     let afterCaret: String?
     let secureInputApp: String?
+    /// Chooses the writing style only. Never set for a secure field.
+    let windowTitle: String?
 }
 
 enum AxResolution {
@@ -1306,8 +1308,12 @@ func resolveFocusedElement() -> AxResolution {
     let terminal = !plainHost
 
     var windowHash = "none"
+    var windowTitle: String?
     if let windowRaw = axCopy(element, kAXWindowAttribute as String), CFGetTypeID(windowRaw) == AXUIElementGetTypeID() {
         windowHash = String(CFHash(windowRaw))
+        if !secure {
+            windowTitle = String(axText(windowRaw as! AXUIElement, kAXTitleAttribute as String).prefix(300))
+        }
     }
     let windowId = "w" + String(sha256Hex("\(owner)|\(windowHash)").prefix(16))
     let token = String(sha256Hex("\(owner)|\(windowHash)|\(role)|\(subrole)|\(CFHash(element))").prefix(32))
@@ -1342,7 +1348,7 @@ func resolveFocusedElement() -> AxResolution {
         element: element, pid: owner, bundleId: bundleId, processStartMs: launch, windowId: windowId,
         role: role, subrole: subrole, token: token, secure: secure, editable: editable, terminal: terminal,
         value: value, valueTooLarge: tooLarge, selection: selection, caretRect: caretRect,
-        beforeCaret: beforeCaret, afterCaret: afterCaret, secureInputApp: secureInputApp
+        beforeCaret: beforeCaret, afterCaret: afterCaret, secureInputApp: secureInputApp, windowTitle: windowTitle
     )
     return secure ? .secure(snapshot) : .found(snapshot)
 }
@@ -1373,6 +1379,7 @@ struct AxSnapshotResult: Encodable {
     let beforeCaret: String?
     let afterCaret: String?
     let secureInputApp: String?
+    let windowTitle: String?
 }
 
 func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
@@ -1380,7 +1387,7 @@ func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
         AxSnapshotResult(status: status, pid: nil, bundleId: nil, processStartMs: nil, windowId: nil, role: nil,
                          subrole: nil, token: nil, secure: false, editable: false, terminal: false, valueHash: nil,
                          valueLength: nil, valueTooLarge: false, selection: nil, caretRect: nil,
-                         beforeCaret: nil, afterCaret: nil, secureInputApp: nil)
+                         beforeCaret: nil, afterCaret: nil, secureInputApp: nil, windowTitle: nil)
     }
     switch resolution {
     case .permission: return empty("permission")
@@ -1395,7 +1402,8 @@ func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
             caretRect: s.caretRect,
             beforeCaret: s.beforeCaret,
             afterCaret: s.afterCaret,
-            secureInputApp: s.secureInputApp
+            secureInputApp: s.secureInputApp,
+            windowTitle: s.windowTitle
         )
     }
 }
