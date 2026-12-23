@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
-import { type CoachAnalyzeResult, coachWindow, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
+import { type CoachAnalyzeResult, nextAnalysisDue, verifyAnalysis } from '@shared/live-coach/analysis'
+import { coachText } from '@shared/live-coach/copy'
 import { verifyInsight } from '@shared/live-coach/insight-verify'
 import { arbiterStep, cueTypeBlocked } from '@shared/live-coach/arbiter'
 import type { CoachBrief } from '@shared/live-coach/brief'
@@ -21,9 +22,19 @@ import {
   contextOffer,
   markContextTaken
 } from '@shared/live-coach/live-context'
+import { meetingLang } from '@shared/live-coach/language'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { speechLines } from '@shared/live-coach/pace'
 import { detectLiveReflex, type LiveReflex } from '@shared/live-coach/reflex'
+import {
+  BACKSTOP_MS,
+  BACKSTOP_WORDS,
+  REASON_GAP_MS,
+  STALE_REPLY_MS,
+  hasUrgentSignal,
+  recentWindow,
+  wordsSince
+} from '@shared/live-coach/trigger'
 import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { CaptureDegraded } from '../listen-capture-state'
@@ -41,8 +52,10 @@ import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
 const TICK_MS = 1000
-export const URGENT_GAP_FLOOR_MS = 1_500
-const REFLEX_TTL_MS = 6_000
+export const URGENT_GAP_FLOOR_MS = REASON_GAP_MS
+/** The heard label stays until the reply lands; this is the longest a reply can take. */
+const REFLEX_TTL_MS = 13_000
+const NOTHING_NEW_MS = 6_000
 const CONSENT_LOAD_FALLBACK_MS = 5_000
 const UNAVAILABLE_PAUSE_MS = 60_000
 const FAILED_BACKOFF_BASE_MS = 15_000
@@ -51,21 +64,7 @@ const FAILURES_BEFORE_PAUSE = 2
 /** A brief older than this belongs to some earlier meeting and is not used in a call. */
 const BRIEF_MAX_AGE_MS = 60 * 60_000
 
-const URGENT_QUESTION_START =
-  /^(?:how|what|why|when|can you|do you|could you|would you|is there|what about|combien|comment|pourquoi|quand|est-ce)\b/i
-const URGENT_SIGNAL_TERMS =
-  /\b(?:price|pricing|budget|costs?|expensive|discount|renewal|roi|sla|gdpr|soc2|compliance|security|competitors?|alternatives?|contracts?|timelines?|deadlines?|implementation|integration|migration|pilot|poc|legal|concerns?|worried|risks?|stakeholders?|decision|block(?:ed|ing|er|s)?|delay(?:ed|s)?|tarifs?|concurrents?|délais?|risques?|conformité)\b/i
-
-/** True when any newly arrived final `them` line contains a direct question or high-signal commercial/risk trigger. */
-export function hasUrgentSignal(lines: readonly TranscriptLine[], sinceIndex: number): boolean {
-  const recent = speechLines(lines).slice(Math.max(0, sinceIndex))
-  for (const line of recent) {
-    if (line.speaker !== 'them') continue
-    const text = line.text.trim()
-    if (text.includes('?') || URGENT_QUESTION_START.test(text) || URGENT_SIGNAL_TERMS.test(text)) return true
-  }
-  return false
-}
+export { hasUrgentSignal }
 
 /** While no AI is ready, main is asked again every this many ticks: a tool connected mid-call starts the checks. */
 const AI_RECHECK_TICKS = 15
@@ -73,12 +72,11 @@ const AI_RECHECK_TICKS = 15
 const BRIEF_RECHECK_TICKS = 60
 
 type CoachSettings = Pick<PublicSettings, 'liveCoach' | 'liveCoachIntensity'> &
-  Partial<Pick<PublicSettings, 'audioSource'>>
+  Partial<Pick<PublicSettings, 'audioSource' | 'mode'>>
 
 /** The model check's own clock: when it last ran, what it has read, and how long to leave it alone. */
 interface Checks {
   lastAtMs: number
-  lastT: number
   sentCount: number
   inFlight: boolean
   failures: number
@@ -87,7 +85,6 @@ interface Checks {
 }
 const freshChecks = (): Checks => ({
   lastAtMs: 0,
-  lastT: 0,
   sentCount: 0,
   inFlight: false,
   failures: 0,
@@ -125,6 +122,10 @@ export interface LiveCoachApi {
   setHold?(held: boolean): void
   /** Trigger an immediate contextual model check while live, bypassing the interval cooldown. */
   nudgeNow?(): void
+  /** Set for a few seconds when Coach now found nothing worth saying. */
+  nothingNew?: boolean
+  /** The goal typed on the consent card. Kept in memory for this meeting only. */
+  setGoal?(goal: string): void
   /** Sub-millisecond local reflex while the model prepares a cue for a live buyer turn. */
   reflex?: LiveReflex | null
 }
@@ -204,6 +205,16 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   const [reflex, setReflex] = useState<LiveReflex | null>(null)
   const reflexTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const reflexScannedCountRef = useRef(0)
+  const goalRef = useRef('')
+  /** The last lines shown this meeting, so the model does not say them again. */
+  const shownRef = useRef<string[]>([])
+  const [nothingNew, setNothingNew] = useState(false)
+  const nothingNewTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const sayNothingNew = useCallback((yes: boolean): void => {
+    if (nothingNewTimer.current !== null) clearTimeout(nothingNewTimer.current)
+    nothingNewTimer.current = yes ? setTimeout(() => setNothingNew(false), NOTHING_NEW_MS) : null
+    setNothingNew(yes)
+  }, [])
 
   const clearReflex = useCallback((): void => {
     if (reflexTimerRef.current !== null) {
@@ -254,54 +265,56 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       }
       const c = checks.current
       const final = speechLines(cur.lines).length
-      if (final < c.sentCount) {
-        c.sentCount = 0
-        c.lastT = 0
-      }
+      if (final < c.sentCount) c.sentCount = 0
       const intensity = cur.settings?.liveCoachIntensity ?? 'standard'
-      let sent = [] as ReturnType<typeof coachWindow>
-      if (force) {
-        if (c.inFlight || final === 0) return
-        sent = coachWindow(cur.lines, c.lastT)
-        if (sent.length === 0) sent = coachWindow(cur.lines, 0)
-      } else {
-        const urgent = hasUrgentSignal(cur.lines, c.sentCount)
-        const due = urgent
-          ? !c.inFlight && final - c.sentCount > 0 && now - c.lastAtMs >= URGENT_GAP_FLOOR_MS && now >= c.pausedUntilMs
+      if (c.inFlight || final === 0) return
+      // A question or a worry is a reason to ask at once; otherwise only a long stretch of new talk is.
+      const due =
+        force ||
+        (hasUrgentSignal(cur.lines, c.sentCount)
+          ? now - c.lastAtMs >= REASON_GAP_MS && now >= c.pausedUntilMs
           : nextAnalysisDue({
               nowMs: now,
-              lastAtMs: c.lastAtMs,
-              minIntervalMs: INTENSITY[intensity].checkEveryMs,
+              lastAtMs: Math.max(c.lastAtMs, startedAt.current),
+              minIntervalMs: BACKSTOP_MS,
               inFlight: c.inFlight,
-              newFinalLines: final - c.sentCount,
+              newFinalLines: wordsSince(cur.lines, c.sentCount) >= BACKSTOP_WORDS ? 1 : 0,
               failures: c.failures,
               pausedUntilMs: c.pausedUntilMs
-            })
-        sent = due ? coachWindow(cur.lines, c.lastT) : []
-      }
-      const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
+            }))
+      const sent = due ? recentWindow(cur.lines) : []
       if (sent.length === 0) return
+      const mode = cur.settings?.mode
+      const sales = mode === 'sales' || mode === 'cold-call'
+      const open = sales ? CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done') : []
+      const goal = goalRef.current
+      const notes = composeCoachBrief(before.brief, cur.meetingContext ?? null)
+      sayNothingNew(false)
       c.inFlight = true
       c.lastAtMs = now
       c.sentCount = final
-      c.lastT = sent[sent.length - 1].t
       const mine = run.current
       const finish = (result: CoachAnalyzeResult): void => {
         if (run.current !== mine) return
         c.inFlight = false
+        clearReflex()
         const at = Date.now()
         if (result.kind === 'ok') {
           c.failures = 0
           c.backoffLevel = 0
+          const late = at - now > STALE_REPLY_MS
+          const lang = meetingLang(sent.filter((l) => l.speaker === 'them').map((l) => l.text))
           const insights =
-            result.output.insights?.flatMap((insight) => {
+            (late ? [] : result.output.insights)?.flatMap((insight) => {
               const cue = verifyInsight({
                 insight,
                 intensity,
                 sent,
                 sources: result.sources ?? [],
                 nowMs: at,
-                recentTokens: current.current.arbiter.recentTokens
+                recentTokens: current.current.arbiter.recentTokens,
+                known: `${goal}\n${notes ?? ''}`,
+                lang
               })
               return cue ? [cue] : []
             }) ?? []
@@ -312,6 +325,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
               insights
             })
           )
+          if (force && !current.current.arbiter.visible) sayNothingNew(true)
           return
         }
         if (result.kind === 'unavailable') {
@@ -328,18 +342,20 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         }
         publish(markModelUnavailable(current.current))
       }
-      const notes = composeCoachBrief(before.brief, cur.meetingContext ?? null)
       void window.toto.liveCoach
         .analyze({
           meetingStartedAt: meetingStart.current,
           lines: sent,
           open,
           intensity,
+          ...(mode ? { mode } : {}),
+          ...(goal ? { goal } : {}),
+          ...(shownRef.current.length > 0 ? { shown: shownRef.current } : {}),
           ...(notes ? { brief: notes } : {})
         })
         .then(finish, () => finish({ kind: 'failed' }))
     },
-    [publish]
+    [publish, clearReflex, sayNothingNew]
   )
 
   const applyReady = useCallback(
@@ -398,6 +414,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       meetingStartMs: cur.meetingStartMs || startedAt.current,
       plannedEndMs: cur.plannedEndMs ?? calendarEndMs.current,
       intensity,
+      mode: cur.settings?.mode,
       enabled: coachEnabled(cur.settings, cur.orgCoachingOff),
       sourceCues: [
         ...(sourceFeed.current?.cues(now) ?? []),
@@ -520,7 +537,10 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     setUserPaused(false)
     calendarEndMs.current = null
     reflexScannedCountRef.current = 0
+    shownRef.current = []
     clearReflex()
+    sayNothingNew(false)
+    if (!i.listening) goalRef.current = ''
     if (!i.listening || !accepted) return
     offered.current = false
     let live = true
@@ -552,7 +572,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       clearInterval(timer)
       clearReflex()
     }
-  }, [i.listening, accepted, step, askReady, askBriefMeeting, clearReflex])
+  }, [i.listening, accepted, step, askReady, askBriefMeeting, clearReflex, sayNothingNew])
 
   // Whether any AI could run the model check is main's to say: once at the start, again when the settings change.
   useEffect(() => {
@@ -664,6 +684,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     },
     [publish]
   )
+  const setGoal = useCallback((goal: string): void => {
+    goalRef.current = goal.replace(/\s+/g, ' ').trim().slice(0, 160)
+  }, [])
   const nudgeNow = useCallback((): void => {
     check(Date.now(), true)
   }, [check])
@@ -686,9 +709,14 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   useEffect(() => {
     asking.current = false
     resetActionNotice(noticeClock.current, setActionNotice)
-    if (state.arbiter.visible !== null) clearReflex()
+    const cue = state.arbiter.visible
+    if (cue !== null) {
+      clearReflex()
+      sayNothingNew(false)
+      shownRef.current = [...shownRef.current.filter((say) => say !== cue.say), cue.say.slice(0, 160)].slice(-3)
+    }
     return () => resetActionNotice(noticeClock.current, setActionNotice)
-  }, [state.arbiter.visible?.id, clearReflex])
+  }, [state.arbiter.visible?.id, clearReflex, sayNothingNew])
 
   useEffect(() => {
     if (!i.listening || !accepted || !enabled || state.status !== 'on' || userPaused || aiReady !== true) {
@@ -702,7 +730,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     const detected = detectLiveReflex(i.lines, checks.current.sentCount, now)
     reflexScannedCountRef.current = finalCount
     if (detected) {
-      showReflex(detected)
+      const lang = meetingLang(speechLines(i.lines).map((l) => l.text))
+      showReflex({ ...detected, label: coachText(lang).reflex[detected.kind] })
     }
     if (hasUrgentSignal(i.lines, checks.current.sentCount)) {
       check(now)
@@ -731,6 +760,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       actionNotice,
       setHold,
       nudgeNow,
+      nothingNew,
+      setGoal,
       reflex: exposedReflex
     }),
     [
@@ -749,6 +780,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       actionNotice,
       setHold,
       nudgeNow,
+      nothingNew,
+      setGoal,
       exposedReflex
     ]
   )

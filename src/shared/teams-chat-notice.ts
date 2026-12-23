@@ -123,6 +123,8 @@ export const TEAMS_NOTICE_LINES = {
   'no-token':
     'Could not tell the Teams meeting chat: Métis has no permission to post there. Ask your IT admin to allow it.',
   'no-teams-meeting': 'Could not tell the Teams meeting chat: no single Teams meeting is on your calendar right now.',
+  'two-meetings':
+    'Two Teams meetings match right now, so no Teams notice was posted. Tell the room yourself that you are recording.',
   'no-chat': 'Could not find the Teams meeting chat, so nothing was posted.',
   failed: 'Could not post to the Teams meeting chat. Nothing was sent.'
 } as const

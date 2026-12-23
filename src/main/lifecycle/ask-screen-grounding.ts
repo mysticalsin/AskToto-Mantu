@@ -1,42 +1,7 @@
-import { nativeImage } from 'electron'
 import type { AskStart, Settings } from '@shared/ipc'
-import type { ProviderId } from '@shared/providers'
-import type { EmbeddedCloudflareCredential } from '../embedded-cloudflare-key'
 import { isBrowserTarget, isSelfMetisTarget, isSensitiveScreenTarget } from '../features/screen-intelligence'
-import { clearClairicCache, extractWithClairic, selectClairicModel } from '../features/screen-ocr/clairic-ocr'
-import { isGarbledOcrText } from '../features/screen-ocr/host'
-import { modelSupportsVision, shouldEscalateScreenVisual } from '../features/screen-ocr/visual-escalation'
+import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
 import { latestAmbientVisionImage, type ScreenPreprocess } from '../screen-preprocess'
-
-/**
- * Downscale a screenshot base64 JPEG to <= 768px Q62 (~25-35 KB, ~336 image tokens) before uploading
- * to Cloudflare `@cf/cloudflare/clairic`.
- */
-export function compactClairicImage(rawBase64: string | undefined): string | undefined {
-  if (!rawBase64) return undefined
-  const clean = rawBase64.trim().replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
-  if (!clean) return undefined
-  try {
-    const img = nativeImage.createFromBuffer(Buffer.from(clean, 'base64'))
-    if (img.isEmpty()) return clean
-    const { width, height } = img.getSize()
-    const edge = Math.max(width, height)
-    if (edge <= 768) {
-      const reencoded = img.toJPEG(62)
-      return reencoded.length > 0 && reencoded.length < (clean.length * 3) / 4 ? reencoded.toString('base64') : clean
-    }
-    const scale = 768 / edge
-    const resized = img.resize({
-      width: Math.max(1, Math.round(width * scale)),
-      height: Math.max(1, Math.round(height * scale)),
-      quality: 'good'
-    })
-    const bytes = resized.toJPEG(62)
-    return bytes.length > 0 ? bytes.toString('base64') : clean
-  } catch {
-    return clean
-  }
-}
 
 export interface LiveScreenIntelLike {
   clear: () => void
@@ -73,14 +38,12 @@ export interface AskScreenPostOcrDeps {
     forget: () => void
     escalateVisual: (image: string, req: AskStart) => { escalate: boolean; reason?: string; pictureCount?: number }
   }
-  getEmbeddedCloudflareCredential: () => EmbeddedCloudflareCredential | null
-  getApiKey: (provider: ProviderId) => string
   logInfo: (message: string, meta?: Record<string, unknown>) => void
 }
 
 /**
- * Post-OCR privacy gate, Live Screen Intelligence observation + delta enrichment,
- * Cloudflare Clairic multimodal extraction, and Step-2 visual escalation.
+ * Post-OCR privacy gate, Live Screen Intelligence observation + delta enrichment and Step-2 visual escalation.
+ * Everything here stays on the device.
  * Returns `{ blocked: true }` when a vision ask hits a sensitive screen exclusion.
  */
 export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): Promise<{ blocked: boolean }> {
@@ -95,8 +58,6 @@ export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): 
     privateViewOn,
     liveScreenIntel,
     ocrCapture,
-    getEmbeddedCloudflareCredential,
-    getApiKey,
     logInfo
   } = deps
 
@@ -120,7 +81,6 @@ export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): 
       ocrCapture.forget()
       if (postScreenExclusion.reason === 'private-view') {
         liveScreenIntel().clear()
-        clearClairicCache()
       }
       return { blocked: wasVisionAsk }
     }
@@ -153,38 +113,6 @@ export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): 
 
     const visualCandidate =
       rawAskImage ?? (req.wantsScreenContext ? (latestAmbientVisionImage(screenPreprocess) ?? undefined) : undefined)
-    const visualNeed = shouldEscalateScreenVisual({
-      ocrText: freshScreenText,
-      prompt: req.prompt,
-      garbled: isGarbledOcrText(freshScreenText)
-    })
-
-    const embeddedCf = getEmbeddedCloudflareCredential()
-    const userCfToken = getApiKey('cloudflare')
-    const cfToken = embeddedCf?.token || userCfToken || ''
-    const cfBaseUrl = embeddedCf?.baseUrl || settings.cloudflareBaseUrl
-    if ((wasVisionAsk || req.wantsScreenContext) && cfToken && cfBaseUrl && !preScreenExcluded && !privateViewOn()) {
-      const sendImageToClairic = Boolean(visualCandidate && visualNeed.escalate)
-      const clairic = await extractWithClairic({
-        token: cfToken,
-        cloudflareBaseUrl: cfBaseUrl,
-        state: freshScreenText,
-        imageBase64: sendImageToClairic ? compactClairicImage(visualCandidate) : undefined,
-        question: req.prompt,
-        model: selectClairicModel(sendImageToClairic),
-        timeoutMs: sendImageToClairic ? 16_000 : 2_500
-      })
-      if (clairic && !privateViewOn()) {
-        logInfo('[screen-ocr] clairic multimodal extraction', {
-          model: clairic.model,
-          durationMs: clairic.durationMs,
-          cached: clairic.cached
-        })
-        const existingCtx = typeof req.screenContext === 'string' ? req.screenContext : freshScreenText
-        req.screenContext = `${clairic.formatted}\n\n${existingCtx}`
-      }
-    }
-
     // Step-2 visual escalation (OCR-first, vision-only-when-needed) after all privacy checks pass.
     if ((wasVisionAsk || req.wantsScreenContext) && visualCandidate && !preScreenExcluded && !privateViewOn()) {
       const esc = ocrCapture.escalateVisual(visualCandidate, req)
@@ -216,28 +144,6 @@ export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): 
         isBrowserTarget(frontNow?.windowId, frontNow?.title) ||
         isSelfMetisTarget(frontNow?.windowId, frontNow?.title)
       if (!unverifiedSensitiveSurface && !privateViewOn()) {
-        const embeddedCf = getEmbeddedCloudflareCredential()
-        const userCfToken = getApiKey('cloudflare')
-        const cfToken = embeddedCf?.token || userCfToken || ''
-        const cfBaseUrl = embeddedCf?.baseUrl || settings.cloudflareBaseUrl
-        if (cfToken && cfBaseUrl) {
-          const clairic = await extractWithClairic({
-            token: cfToken,
-            cloudflareBaseUrl: cfBaseUrl,
-            imageBase64: compactClairicImage(fallbackVisual),
-            question: req.prompt,
-            model: selectClairicModel(true),
-            timeoutMs: 16_000
-          })
-          if (clairic && !privateViewOn()) {
-            logInfo('[screen-ocr] clairic zero-text visual extraction', {
-              model: clairic.model,
-              durationMs: clairic.durationMs,
-              cached: clairic.cached
-            })
-            req.screenContext = clairic.formatted
-          }
-        }
         const targetPid = req.providerOverride ?? settings.provider
         const targetModel = settings.providerModels[targetPid] ?? ''
         if (!privateViewOn() && modelSupportsVision(targetPid, targetModel)) {

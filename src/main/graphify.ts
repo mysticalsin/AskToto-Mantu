@@ -12,6 +12,7 @@ import { readConfidentialMeetings } from './brain/publish'
 import { brainDir } from './brain/brain-root'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
+import { PROVIDERS } from '@shared/providers'
 
 const exec = promisify(execFile)
 
@@ -383,12 +384,11 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
         }
       } else {
         const notes = graphifySourceDir(getSettings())
-        // Graph extraction is explicitly exempt from the CLI/Anthropic interactive guardrail (see
-        // shared/providers.ts applyInteractiveGuardrail) — it's a bounded, infrequent background job where
-        // extraction quality matters more than per-call cost, so it's allowed to reach for Opus. 'openai'
-        // gets no override (no Anthropic Opus equivalent) — unchanged, whatever graphifyy's own default is.
-        const modelArg =
-          picked.backend === 'claude-cli' ? 'opus' : picked.backend === 'claude' ? 'claude-opus-4-8' : undefined
+        // Graph extraction runs one step up (Sonnet), not on Opus: a background job does not need the most
+        // expensive model.
+        // 'openai' gets no override: whatever graphifyy's own default is.
+        const claudeModel = picked.backend === 'claude' ? PROVIDERS.anthropic.thinkModel : undefined
+        const modelArg = picked.backend === 'claude-cli' ? PROVIDERS['claude-cli'].thinkModel : claudeModel
         const args = [
           'build',
           '--input',

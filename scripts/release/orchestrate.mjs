@@ -50,8 +50,7 @@ function releasePrerequisites(platform) {
     ...(platform === 'win'
       ? [nodeScript('scripts/check-build-host.mjs', ['win'], { name: 'Check Windows build host' })]
       : []),
-    nodeScript('scripts/embed-cloudflare-key.mjs', [], { name: 'Embed Cloudflare key' }),
-    nodeScript('scripts/check-cloudflare-key-valid.mjs', [], { name: 'Validate embedded Cloudflare key' }),
+    nodeScript('scripts/check-no-cloudflare-key.mjs', [], { name: 'Refuse a leftover Cloudflare key bundle' }),
     nodeScript('scripts/embed-operator-enroll-token.mjs', [], { name: 'Embed Operator enrolment token' }),
     ...(mac
       ? [
@@ -108,8 +107,8 @@ const releasePlans = {
       name: 'Launch mac package',
       env: { ASKTOTO_MAC_LAUNCH_GATE: '1' }
     }),
-    nodeScript('scripts/check-embedded-cloudflare-key.mjs', ['release/mac-universal'], {
-      name: 'Check embedded key in mac package'
+    nodeScript('scripts/check-no-cloudflare-key.mjs', ['release/mac-universal'], {
+      name: 'Check mac package has no Cloudflare key'
     }),
     nodeScript('scripts/check-embedded-operator-enroll.mjs', ['release/mac-universal'], {
       name: 'Check Operator enrolment token in mac package'
@@ -130,14 +129,15 @@ const releasePlans = {
       name: 'Launch Windows package'
     }),
     nodeScript('scripts/check-packaged-asr.mjs', [], { name: 'Check Windows packaged ASR' }),
-    nodeScript('scripts/check-embedded-cloudflare-key.mjs', ['release'], {
-      name: 'Check embedded key in Windows package'
+    nodeScript('scripts/check-no-cloudflare-key.mjs', ['release'], {
+      name: 'Check Windows package has no Cloudflare key'
     }),
     nodeScript('scripts/check-embedded-operator-enroll.mjs', ['release'], {
       name: 'Check Operator enrolment token in Windows package'
     })
   ],
   mas: [
+    nodeScript('scripts/check-no-cloudflare-key.mjs', [], { name: 'Refuse a leftover Cloudflare key bundle' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check MAS Sherpa' }),
     nodeScript('scripts/provision-electron-dist.mjs', ['--platform=mas', 'arm64'], {
       name: 'Provision MAS Electron distribution'
@@ -173,6 +173,7 @@ const releasePlans = {
     )
   ],
   'win-store': [
+    nodeScript('scripts/check-no-cloudflare-key.mjs', [], { name: 'Refuse a leftover Cloudflare key bundle' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
     nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
     nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),

@@ -13,6 +13,8 @@ export const MEETING_WORKFLOWS_IPC = {
   saveRecapTemplate: 'meetingWorkflows:saveRecapTemplate',
   deleteRecapTemplate: 'meetingWorkflows:deleteRecapTemplate',
   matchRecapTemplate: 'meetingWorkflows:matchRecapTemplate',
+  getDefaultRecapTemplate: 'meetingWorkflows:getDefaultRecapTemplate',
+  setDefaultRecapTemplate: 'meetingWorkflows:setDefaultRecapTemplate',
   listAutoFilingRules: 'meetingWorkflows:listAutoFilingRules',
   saveAutoFilingRule: 'meetingWorkflows:saveAutoFilingRule',
   deleteAutoFilingRule: 'meetingWorkflows:deleteAutoFilingRule',
@@ -110,6 +112,8 @@ export const SaveRecapTemplateInputSchema = z
   })
   .strict()
 export type SaveRecapTemplateInput = z.infer<typeof SaveRecapTemplateInputSchema>
+
+export const SetDefaultRecapTemplateInputSchema = z.object({ id: z.string().trim().min(1).max(80).nullable() }).strict()
 
 export const MatchRecapTemplateInputSchema = z
   .object({

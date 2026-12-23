@@ -230,15 +230,20 @@ describe('requireProvider', () => {
       'ai',
       'Your organization restricts which providers you can use. Switch to an approved provider here.'
     )
-    const endpoint = render({ settings: { provider: 'cloudflare', cloudflareBaseUrl: '  ' } })
+    const endpoint = render({ settings: { provider: 'custom', customBaseUrl: '  ' } })
     expect(endpoint.api.requireProvider()).toBe(false)
     expect(endpoint.openSettings.mock.calls[0][1]).toMatch(/No endpoint URL set/)
     const signedOut = render({ settings: { provider: 'openai' } })
     expect(signedOut.api.requireProvider('suggest')).toBe(false)
     expect(signedOut.openSettings).toHaveBeenCalledWith(
       'ai',
-      'Sign in to use your company AI, or connect your AI CLI in Settings.'
+      'Connect an AI: sign in to an AI CLI or add an API key in Settings → AI.'
     )
+  })
+  it('says the organization allows no AI when the allow list is empty', () => {
+    const none = render({ settings: { provider: 'openai', allowedProviders: [] } })
+    expect(none.api.requireProvider()).toBe(false)
+    expect(none.openSettings.mock.calls[0][1]).toBe('Your organization allows no AI. Ask your IT team.')
   })
 })
 

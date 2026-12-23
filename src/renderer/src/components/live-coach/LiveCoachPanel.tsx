@@ -1,5 +1,5 @@
 import { Newspaper, Sparkles } from 'lucide-react'
-import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { LIVE_COACH_COPY, coachText } from '@shared/live-coach/copy'
 import type { CoachState } from '@shared/live-coach/engine'
 import { followUpCount, nextQuestion, visibleCue } from '@shared/live-coach/next-question'
 import type { LiveReflex } from '@shared/live-coach/reflex'
@@ -16,6 +16,7 @@ export function LiveCoachPanel({
   state,
   aiReady,
   reflex,
+  nothingNew,
   onDone,
   onNotUseful,
   onAction,
@@ -30,6 +31,8 @@ export function LiveCoachPanel({
   state: CoachState
   /** Instant sub-millisecond local reflex while the model prepares a cue. */
   reflex?: LiveReflex | null
+  /** Coach now found nothing worth saying. */
+  nothingNew?: boolean
   onDone(): void
   onNotUseful(): void
   onAction?(): void
@@ -56,9 +59,11 @@ export function LiveCoachPanel({
   // Main said no AI is ready: that is the reason, so the "checks are off" line (a check was tried and failed) stays out.
   const modelOff = state.modelAttempted && !state.modelAvailable && !flags.noAi
   const copy = LIVE_COACH_COPY
+  const spoken = coachText(state.lang)
   return (
     <div
       data-live-coach-panel
+      lang={state.lang ?? 'en'}
       className="no-drag flex flex-col gap-3 rounded-[12px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3.5 py-3"
     >
       {displayCue && (
@@ -85,6 +90,7 @@ export function LiveCoachPanel({
               <CueCard
                 key={displayCue.id}
                 cue={displayCue}
+                lang={state.lang}
                 paused={state.arbiter.pausedAtMs != null}
                 onDone={onDone}
                 onNotUseful={onNotUseful}
@@ -120,7 +126,7 @@ export function LiveCoachPanel({
         </div>
       )}
       {listening && !showReflex && (
-        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{copy.idle}</p>
+        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{spoken.idle}</p>
       )}
       {canNudge && (
         <div className="flex items-center">
@@ -131,25 +137,30 @@ export function LiveCoachPanel({
             className="coach-nudge-btn no-drag cl-focus inline-flex w-fit items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium"
           >
             <Sparkles size={13} aria-hidden="true" />
-            {copy.nudgeNow}
+            {spoken.nudgeNow}
           </button>
         </div>
       )}
+      {nothingNew && !cue && !showReflex && (
+        <p role="status" data-coach-nothing-new className="text-[12px] text-[color:var(--color-ink-2)]">
+          {spoken.nothingNew}
+        </p>
+      )}
       {!cue && !question && followUps === 0 && !listening && (
-        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{copy.waiting}</p>
+        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{spoken.waiting}</p>
       )}
       <CoachStatusLines state={state} aiReady={aiReady} />
       {question && (
         <div className="flex flex-col gap-1 rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-3 py-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
-            {cue ? copy.thenAsk : copy.nextLabel}
+            {cue ? spoken.thenAsk : spoken.nextLabel}
           </span>
           <p className="text-[13px] font-medium leading-snug text-[color:var(--color-ink)]">{question}</p>
         </div>
       )}
       {followUps > 0 && (
         <p className="text-[11px] text-[color:var(--color-ink-3)]">
-          {followUps === 1 ? copy.followUpsOne : copy.followUps.replace('{n}', String(followUps))}
+          {followUps === 1 ? spoken.followUpsOne : spoken.followUps.replace('{n}', String(followUps))}
         </p>
       )}
       {modelOff && (

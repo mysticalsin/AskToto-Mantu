@@ -123,7 +123,8 @@ function rig(
   return { cli, gate, oneShot, launches }
 }
 
-async function until(cond: () => boolean, ms = 4000): Promise<void> {
+// Each launch is a real child process: a loaded Windows runner needs far more than a few seconds to start one.
+async function until(cond: () => boolean, ms = 20_000): Promise<void> {
   const t0 = Date.now()
   while (!cond()) {
     if (Date.now() - t0 > ms) throw new Error('timed out waiting for condition')
@@ -276,8 +277,13 @@ describe('warm claude-cli session', () => {
     expect(r.cli.hasSession()).toBe(false) // an Opus ask also ends the warm child: nothing user-waiting may use it
     const r2 = rig()
     await warmed(r2, 'haiku')
-    expect(ask(r2.cli, 'x', 'sonnet').handle).toBeNull() // different model: one-shot, child follows the new model
-    await until(() => r2.launches.includes('sonnet'))
+    expect(ask(r2.cli, 'x', 'sonnet').handle).toBeNull() // step-up: one-shot, beside the warm Haiku child
+    await new Promise((x) => setTimeout(x, 100))
+    expect(r2.launches).toEqual(['haiku'])
+    expect(r2.cli.hasSession()).toBe(true)
+    const base = ask(r2.cli, 'next ordinary question')
+    expect(base.handle).not.toBeNull() // still warm
+    await until(() => base.out.done)
     const r3 = rig()
     await warmed(r3)
     const busy = ask(r3.cli, 'HANG', 'haiku', 60_000)
@@ -286,6 +292,15 @@ describe('warm claude-cli session', () => {
     await new Promise((x) => setTimeout(x, 150))
     expect(ask(r3.cli, 'second at once').handle).toBeNull()
     busy.handle?.abort()
+  })
+
+  it('warms the base model when no model is named', async () => {
+    const r = rig()
+    r.cli.prewarm('')
+    await until(() => r.cli.hasSession())
+    expect(r.launches).toEqual(['haiku'])
+    const { out } = ask(r.cli, 'x', '')
+    await until(() => out.done)
   })
 
   it('never warms when signed out, disconnected or parked (gate), or with the kill switch', async () => {

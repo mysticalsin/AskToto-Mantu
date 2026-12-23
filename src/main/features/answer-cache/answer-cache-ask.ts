@@ -10,7 +10,8 @@ import {
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
-  type GeneralCacheKey
+  type GeneralCacheKey,
+  type CachedGeneralAnswer
 } from '@shared/general-answer-cache'
 import { DEFAULT_SETTINGS, IPC, type AskStart, type Settings } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
@@ -146,7 +147,7 @@ export async function recordGeneralAnswerToCache(
   prompt: string,
   answer: string,
   usage: { inputTokens?: number; outputTokens?: number },
-  deps: Pick<AnswerCacheAskDeps, 'cache' | 'audit'>
+  deps: Pick<AnswerCacheAskDeps, 'cache' | 'audit'> & { answeredBy?: CachedGeneralAnswer['answeredBy'] }
 ): Promise<boolean> {
   if (!key) return false
   if (!isCacheableGeneralAnswer(answer)) return false
@@ -159,7 +160,7 @@ export async function recordGeneralAnswerToCache(
       ? usage.outputTokens
       : estimateTokensForText(answer)
   try {
-    const stored = await deps.cache.put(key, answer.trim(), { inputTokens, outputTokens })
+    const stored = await deps.cache.put(key, answer.trim(), { inputTokens, outputTokens, answeredBy: deps.answeredBy })
     if (stored) {
       deps.audit('ask.cache.store', { inputTokens, outputTokens })
     }

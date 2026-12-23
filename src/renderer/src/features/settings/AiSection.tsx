@@ -13,8 +13,6 @@ import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import { AiConnectCard } from '../../components/AiConnectCard'
-import { useCloudflareConnect } from './CloudflareConnect'
-import { CompanyAiSection } from './CompanyAiSection'
 import { CodingLevelSetting } from './CodingLevelSetting'
 import { DustSetup } from './DustSetup'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
@@ -99,8 +97,6 @@ export function AiSection({
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = locked || modelPolicyLocked
 
-  const [connectCloudflare, cloudflareError] = useCloudflareConnect(patch)
-
   const activateSaved = (id: ProviderId): void => {
     if (id === 'custom' && !/^https:\/\//i.test(settings.customBaseUrl)) {
       void patch({ provider: id, customBaseUrl: 'https://your-endpoint/v1' })
@@ -159,7 +155,7 @@ export function AiSection({
           setConfirmRemove(true)
         }}
         onCancelRemove={() => setConfirmRemove(false)}
-        onActivate={(id) => (id === 'cloudflare' ? connectCloudflare() : activateSaved(id))}
+        onActivate={activateSaved}
       />
 
       <DustSignInCard settings={settings} patch={patch} clearKey={clearKey} refresh={refresh} />
@@ -181,16 +177,6 @@ export function AiSection({
 
       {/* Backups & limits: the resilience layer when a provider runs out of tokens or credit. */}
       <ResilienceSection settings={settings} patch={patch} />
-
-      {/* Company AI (Cloudflare) stays its own section, reachable without a provider tile. People see its status;
-          administrators also get the browser log-in and the gateway ids (specs/006-settings-focus, D-3). */}
-      <CompanyAiSection
-        settings={settings}
-        patch={patch}
-        locked={providerLocked}
-        onConnect={() => connectCloudflare()}
-        connectError={cloudflareError}
-      />
 
       {/* Thinking mode: applies to whatever is active (raw model tiers, or your two Dust agents) */}
       <Section title="Thinking mode" icon={Lightbulb}>
@@ -223,9 +209,7 @@ export function AiSection({
         </div>
         <span className="mt-1.5 block text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {settings.thinkingMode === 'auto'
-            ? provider === 'dust'
-              ? `Auto: quick questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; hard ones use ${prettyModel(guardedThinkModelName, provider, 'think')}.`
-              : `Auto: quick questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; hard ones (analysis, long input, debugging) use ${prettyModel(guardedThinkModelName, provider, 'think')}.`
+            ? `Auto: every question starts on ${prettyModel(guardedBaseModelName, provider, 'base')}. ${prettyModel(guardedThinkModelName, provider, 'think')} takes over when that model finds the question needs more, or when you ask it to think hard.`
             : settings.thinkingMode === 'always'
               ? `Every answer uses ${prettyModel(guardedDeepModelName, provider, 'deep')} (deep mode).`
               : `Every answer uses ${prettyModel(guardedBaseModelName, provider, 'base')} (fastest & cheapest).`}

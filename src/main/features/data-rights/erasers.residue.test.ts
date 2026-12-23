@@ -93,3 +93,33 @@ describe('eraseDeleteAllResidue reports honestly', () => {
     expect(existsSync(join(l.user, 'voiceprints.bin'))).toBe(false)
   })
 })
+
+describe('delete all removes conversations, memory and assistants', () => {
+  const files = [
+    'conversations/legacy.bin',
+    'conversations/legacy/turns.bin',
+    'conversations/ask-attachment-names.json',
+    'conversation-workspace/legacy.bin',
+    'assistants/legacy.bin',
+    'user-memory/legacy.um1'
+  ]
+
+  it('erases them, with the memory notes Metis wrote, and keeps files the person made', async () => {
+    const l = layout()
+    for (const f of files) put(join(l.user, f))
+    const note = join(l.meetings, `memory-${'a'.repeat(32)}.md`)
+    put(note)
+    put(join(l.meetings, 'memory-of-the-offsite.md'))
+    expect(await eraseDeleteAllResidue(hostFor(l))).toEqual({ ok: true, failed: [] })
+    for (const f of files) expect(existsSync(join(l.user, f))).toBe(false)
+    expect(existsSync(note)).toBe(false)
+    expect(existsSync(join(l.meetings, 'memory-of-the-offsite.md'))).toBe(true)
+  })
+
+  it('does not report success when it cannot tell whose files are there', async () => {
+    const l = layout()
+    put(join(l.user, 'assistants', 'legacy.bin'))
+    const result = await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })
+    expect(result).toEqual({ ok: false, failed: ['assistants'] })
+  })
+})

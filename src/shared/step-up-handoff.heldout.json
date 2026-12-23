@@ -1,0 +1,170 @@
+[
+  {
+    "label": "simple",
+    "q": "how do you spell accommodate"
+  },
+  {
+    "label": "simple",
+    "q": "What should I wear to a business dinner?"
+  },
+  {
+    "label": "simple",
+    "q": "Can you book a room for Tuesday? Just tell me how to do it in Outlook."
+  },
+  {
+    "label": "simple",
+    "q": "is there a keyboard shortcut to strike through text in Excel"
+  },
+  {
+    "label": "simple",
+    "q": "What time zone is Sao Paulo in?"
+  },
+  {
+    "label": "simple",
+    "q": "Give me a polite way to say I am running late."
+  },
+  {
+    "label": "simple",
+    "q": "what did they mean by \"circle back\"?"
+  },
+  {
+    "label": "simple",
+    "q": "Name three colours that go well with navy."
+  },
+  {
+    "label": "simple",
+    "q": "How do I export a PDF from PowerPoint?"
+  },
+  {
+    "label": "simple",
+    "q": "Who won the last football world cup?"
+  },
+  {
+    "label": "simple",
+    "q": "my wifi keeps dropping, any quick tips?"
+  },
+  {
+    "label": "simple",
+    "q": "Turn these words into a sentence: budget, Friday, approval"
+  },
+  {
+    "label": "simple",
+    "q": "Shorten this message: I wanted to check whether you had a chance to look at the contract I sent."
+  },
+  {
+    "label": "simple",
+    "q": "comment dit-on « deadline » en français ?"
+  },
+  {
+    "label": "simple",
+    "q": "Tu peux me donner un synonyme de « important » ?"
+  },
+  {
+    "label": "simple",
+    "q": "Comment exporter un PDF depuis Word ?"
+  },
+  {
+    "label": "simple",
+    "q": "Qu'est-ce que je porte pour un dîner professionnel ?"
+  },
+  {
+    "label": "simple",
+    "q": "raccourci clavier pour barrer du texte ?"
+  },
+  {
+    "label": "simple",
+    "q": "Traduction de « bonne journée » en espagnol"
+  },
+  {
+    "label": "simple",
+    "q": "Il est quelle heure à Tokyo"
+  },
+  {
+    "label": "simple",
+    "q": "Envoie-moi une idée de titre pour la présentation de lundi."
+  },
+  {
+    "label": "simple",
+    "q": "Qu'a dit le client à la fin ?"
+  },
+  {
+    "label": "hard",
+    "q": "Our server returns 502 under load and the logs show connection resets, where do I start?"
+  },
+  {
+    "label": "hard",
+    "q": "I have two offers, one pays more and one is closer to home. How do I decide?"
+  },
+  {
+    "label": "hard",
+    "q": "Work out whether we can still deliver on time if two developers leave in March."
+  },
+  {
+    "label": "hard",
+    "q": "What could go wrong with this rollout plan and how do we protect ourselves?"
+  },
+  {
+    "label": "hard",
+    "q": "How would you structure the pricing so we win without losing money?"
+  },
+  {
+    "label": "hard",
+    "q": "This query takes 40 seconds on a million rows. Make it faster."
+  },
+  {
+    "label": "hard",
+    "q": "Design an API for a room booking system that prevents double booking."
+  },
+  {
+    "label": "hard",
+    "q": "Explain why this recursive function overflows the stack and fix it."
+  },
+  {
+    "label": "hard",
+    "q": "Reconcile these figures: the invoice total is 48,200 but the line items add up to 46,950. Where can the gap come from?"
+  },
+  {
+    "label": "hard",
+    "q": "We are losing the Globex account. Give me a recovery plan."
+  },
+  {
+    "label": "hard",
+    "q": "Est-ce qu’on doit répondre à cet appel d’offres ? Le budget est faible et le délai très court."
+  },
+  {
+    "label": "hard",
+    "q": "Mon programme se fige quand deux utilisateurs enregistrent en même temps, pourquoi ?"
+  },
+  {
+    "label": "hard",
+    "q": "Comment structurer le prix pour gagner sans perdre d’argent ?"
+  },
+  {
+    "label": "hard",
+    "q": "Quels risques ce plan de déploiement fait-il courir et comment s’en protéger ?"
+  },
+  {
+    "label": "hard",
+    "q": "Cette requête prend 40 secondes sur un million de lignes, comment l’accélérer ?"
+  },
+  {
+    "label": "hard",
+    "q": "Construis un plan de redressement pour le compte Globex."
+  },
+  {
+    "label": "hard",
+    "q": "Trouve d’où vient l’écart entre le total de la facture et la somme des lignes."
+  },
+  {
+    "label": "hard",
+    "q": "Propose une architecture pour un outil de réservation de salles sans double réservation."
+  },
+  {
+    "label": "hard",
+    "q": "Compare the two contract versions and flag anything that shifts liability to us."
+  },
+  {
+    "label": "hard",
+    "q": "How should we respond if procurement insists on unlimited penalties?"
+  }
+]

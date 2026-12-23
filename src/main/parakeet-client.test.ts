@@ -778,6 +778,49 @@ describe('Parakeet utilityProcess client', () => {
     expect(api.parakeetIdleUnloadMs(10, 32 * GIB, 'darwin')).toBe(90_000)
   })
 
+  it('keeps the helper loaded past the idle timer while a meeting is recording', async () => {
+    const { holdParakeetWhile } = await import('./parakeet-hold')
+    let recording = true
+    holdParakeetWhile(() => recording)
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+    vi.useFakeTimers()
+    child.emit('message', { type: 'result', id: req.id, text: 'one' })
+    await expect(first).resolves.toBe('one')
+
+    await vi.advanceTimersByTimeAsync(10 * 90_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    recording = false
+    const second = api.parakeetTranscribe(speechChunk(16))
+    await vi.waitFor(() => expect(child.postMessage).toHaveBeenCalledTimes(2))
+    const next = child.postMessage.mock.calls[1]![0] as { id: string }
+    child.emit('message', { type: 'result', id: next.id, text: 'two' })
+    await expect(second).resolves.toBe('two')
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
+  it('does not reclaim the helper for memory while a meeting holds it', async () => {
+    const { holdParakeetWhile } = await import('./parakeet-hold')
+    let recording = true
+    holdParakeetWhile(() => recording)
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req.id, text: 'one' })
+    await first
+
+    await api.parakeetReleaseIfIdle()
+    expect(child.kill).not.toHaveBeenCalled()
+
+    recording = false
+    const released = api.parakeetReleaseIfIdle()
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+    await released
+  })
+
   it('parakeetReleaseIfIdle reclaims an idle helper without interrupting an active transcription', async () => {
     const active = api.parakeetTranscribe(speechChunk(16))
     const req = await waitForRequest(child, 'transcribe')

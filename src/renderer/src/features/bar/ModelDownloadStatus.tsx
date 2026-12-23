@@ -12,7 +12,7 @@ export function ModelDownloadStatus(): JSX.Element | null {
 }
 
 function DownloadLine(): JSX.Element | null {
-  const status = modelDownloadStatus(useOnDeviceSpeech(true))
+  const status = modelDownloadStatus(useOnDeviceSpeech(true, 'downloading'))
   if (!status) return null
   return (
     <div className="fade-up flex items-center rounded-xl px-3 py-1.5 text-[11px] text-[color:var(--color-ink-3)]">

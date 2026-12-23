@@ -31,7 +31,9 @@ function buildHarness(options: { signedIn?: boolean; refuse?: boolean } = {}) {
       sections: input.sections
     })),
     remove: vi.fn(async () => true),
-    match: vi.fn(async () => BUILT_IN_RECAP_TEMPLATES[2])
+    match: vi.fn(async () => BUILT_IN_RECAP_TEMPLATES[2]),
+    choose: vi.fn(async () => null),
+    chosen: vi.fn(async () => null)
   }
   const autoFiler = {
     list: vi.fn(async () => []),

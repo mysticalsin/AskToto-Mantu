@@ -5,7 +5,7 @@ import { ToggleRow } from '../../ui/Toggle'
 
 /**
  * Settings, About (specs/006-settings-focus, D-5): the one switch that shows the settings IT uses to set Métis up
- * (licence keys, the Operator address, Cloudflare and Microsoft ids, local tools). Development builds show them
+ * (licence keys, the Operator address, cloud speech and Microsoft ids, local tools). Development builds show them
  * already, so the switch is on and locked there.
  */
 export function AdminSettingsToggle({
@@ -31,7 +31,7 @@ export function AdminSettingsToggle({
         <p id={helpId} className="m-0 mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {devBuild
             ? 'Always shown in development builds.'
-            : 'Licence keys, the Operator address, Cloudflare and Microsoft ids, and local tools. Your IT team uses these to set Métis up.'}
+            : 'Licence keys, the Operator address, cloud speech and Microsoft ids, and local tools. Your IT team uses these to set Métis up.'}
         </p>
       </ToggleRow>
     </Section>

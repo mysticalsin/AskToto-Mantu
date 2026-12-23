@@ -307,7 +307,8 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
       return ''
     }
     const resolved = await resolveInstalledForFeed(engine)
-    if (!resolved) return ''
+    // Not '': the renderer reads that as silence, and the speech would vanish without being counted.
+    if (!resolved) throw new Error('No installed speech model can decode this window.')
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
     const labeling = !partial && p.speaker === 'them'

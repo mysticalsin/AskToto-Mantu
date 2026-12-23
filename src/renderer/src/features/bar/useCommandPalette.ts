@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { reportImportCommandError } from '../../components/import-command-error'
+import { pickedFiles, skippedImportMessage, unstartedImportMessage } from '../../components/import-queue'
 import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { DEFAULT_SHORTCUTS, type HotkeyAction, type PublicSettings } from '@shared/ipc'
 import type { CoachCue } from '@shared/live-coach/types'
@@ -109,21 +111,20 @@ export async function importMeetingAudioFromCommand(onOpenHistory?: () => void, 
   if (typeof pick !== 'function') return
   try {
     const picked = await pick()
-    if (!picked || picked.cancelled || picked.error) return
-    const tokens =
-      Array.isArray(picked.files) && picked.files.length > 0
-        ? picked.files
-            .map((file) => file.token)
-            .filter((token): token is string => typeof token === 'string' && token.length > 0)
-        : typeof picked.token === 'string' && picked.token.length > 0
-          ? [picked.token]
-          : []
-    if (tokens.length === 0) return
-    await window.toto?.importAudioStartBatch?.(tokens)
+    if (!picked || picked.cancelled) return
+    const tokens = pickedFiles(picked)
+      .map((file) => file.token)
+      .filter(Boolean)
+    const started = tokens.length ? await window.toto.importAudioStartBatch(tokens) : []
+    const problem = tokens.length
+      ? (unstartedImportMessage(tokens.length, started?.length ?? tokens.length) ?? skippedImportMessage(picked))
+      : (skippedImportMessage(picked) ?? 'Could not prepare the selected recordings.')
+    if (problem) reportImportCommandError(problem)
     afterRun?.()
     onOpenHistory?.()
-  } catch {
-    // Picker or batch start failed; leave the current view intact.
+  } catch (caught) {
+    reportImportCommandError(caught instanceof Error ? caught.message : 'Could not start the import.')
+    onOpenHistory?.()
   }
 }
 
@@ -358,7 +359,7 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
       label: 'Power and integrations',
       group: 'Settings',
       icon: 'settings',
-      keywords: ['mcp', 'webhooks', 'phone', 'qr', 'companion', 'local tools', 'connections'],
+      keywords: ['mcp', 'phone', 'qr', 'companion', 'local tools', 'connections'],
       run: () => openSettingsTab?.('connections')
     },
     {

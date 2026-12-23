@@ -235,6 +235,31 @@ export function recapPromptFor(mode: string): string {
 }
 
 /**
+ * Recap prompt for a template the person picked: its sections, between the title and tags the app names meetings by,
+ * with action items kept in the shape follow-ups are read from. Pure function.
+ */
+export function templateRecapPrompt(sections: readonly string[]): string {
+  const [title, tags, action] = ['title', 'tags', 'action-items'].map(
+    (id) => MODE_RECAP_LAYOUTS.general.find((s) => s.id === id)!
+  )
+  const named = sections
+    .map((s) => s.replace(/\s+/g, ' ').replace(/^[#\s]+|[:\s]+$/g, ''))
+    .filter((s) => s && !/^(?:title|tags)$/i.test(s))
+  const isAction = (heading: string): boolean => /^(?:action items?|next steps|follow[- ]up actions)$/i.test(heading)
+  const body = [
+    `## ${title.heading}: ${title.instruction}`,
+    `## ${tags.heading}: ${tags.instruction}`,
+    ...[...new Set(named)].map((heading) =>
+      isAction(heading)
+        ? `## ${heading}: ${action.instruction}`
+        : `## ${heading}: what the transcript says about ${heading}, as tight bullets. Write "None." if it says nothing.`
+    ),
+    ...(named.some(isAction) ? [] : [`## ${action.heading}: ${action.instruction}`])
+  ].join('\n')
+  return `You are M\u00e9tis writing a recap from the transcript. Use clean markdown with these sections:\n${body}\nBe thorough and specific. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
+}
+
+/**
  * Local / token-tight summary for a conversation mode: the SAME section layout as that mode's recap, so the
  * format does not depend on which provider ran it. Custom / unknown ids keep SUMMARY_PROMPT. Pure function.
  */

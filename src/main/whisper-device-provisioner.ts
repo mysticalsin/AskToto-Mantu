@@ -503,7 +503,13 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         }
         if (controller.signal.aborted) return null
 
-        assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+        try {
+          assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+        } catch (error) {
+          status = 'error'
+          lastError = whisperDeviceUserError(error)
+          throw error
+        }
 
         const seq = ++transferSeq
         activeDownloadTierId = spec.id
@@ -595,7 +601,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     if (isUserRemoved()) return null
     if (!(await deps.runtimeAvailable())) return null
     if (deps.isCloudOnly()) return null
-    if (!deps.egressAllowed(HUGGINGFACE_HOST)) return null
+    // A blocked host is left to installTier, which records why; a silent return read as "still downloading".
     try {
       return await installTier({ explicit: false })
     } catch (error) {

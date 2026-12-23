@@ -1,18 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Cpu, QrCode, RefreshCw, Smartphone } from 'lucide-react'
-import type {
-  LocalMcpStatus,
-  LocalToolsApi,
-  McpClientId,
-  MeetingWebhookConfig,
-  MeetingWebhookEvent,
-  PhoneCompanionStatus,
-  VoiceCommandRoute,
-  VoiceCommandTargetKind
-} from '@shared/local-tools'
+import type { LocalMcpStatus, LocalToolsApi, McpClientId, PhoneCompanionStatus } from '@shared/local-tools'
 import { Section } from '../../ui/Section'
 import { Toggle } from '../../ui/Toggle'
-import { LocalToolsWebhooksCard } from './LocalToolsWebhooksCard'
 
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
@@ -25,26 +15,16 @@ function getWindowLocalToolsApi(): LocalToolsApi | undefined {
 export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } = {}): JSX.Element {
   const api = injectedApi ?? getWindowLocalToolsApi()
   const [mcp, setMcp] = useState<LocalMcpStatus | null>(null)
-  const [webhooks, setWebhooks] = useState<MeetingWebhookConfig[]>([])
-  const [routes, setRoutes] = useState<VoiceCommandRoute[]>([])
   const [phone, setPhone] = useState<PhoneCompanionStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [testNote, setTestNote] = useState<Record<string, string>>({})
   const running = useRef(false)
 
   const reload = useCallback(async (): Promise<void> => {
     if (!api) return
     try {
-      const [mRes, wRes, rRes, pRes] = await Promise.all([
-        api.mcpStatus(),
-        api.webhooksList(),
-        api.voiceRoutesList(),
-        api.phoneStatus()
-      ])
+      const [mRes, pRes] = await Promise.all([api.mcpStatus(), api.phoneStatus()])
       if (mRes?.ok) setMcp(mRes.status)
-      if (wRes?.ok) setWebhooks(wRes.webhooks)
-      if (rRes?.ok) setRoutes(rRes.routes)
       if (pRes?.ok) setPhone(pRes.status)
     } catch {
       setNotice('Could not load local tools status. Try again.')
@@ -85,77 +65,6 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
       const res = installed ? await api!.mcpUninstallClient(clientId) : await api!.mcpInstallClient(clientId)
       if (res.ok) setMcp(res.status)
       else setNotice('Could not update client configuration.')
-    })
-  }
-
-  const saveWebhook = (input: {
-    name: string
-    url: string
-    secret?: string
-    events: MeetingWebhookEvent[]
-  }): Promise<boolean> => {
-    if (!input.name || !input.url) {
-      setNotice('Enter a webhook name and an https:// or localhost URL.')
-      return Promise.resolve(false)
-    }
-    return runAction(async () => {
-      const res = await api!.webhooksSave({ ...input, enabled: true })
-      if (res.ok) {
-        await reload()
-        return true
-      }
-      setNotice('Could not save webhook. Check the URL and try again.')
-      return false
-    })
-  }
-
-  const testWebhook = (id: string): void => {
-    void runAction(async () => {
-      const res = await api!.webhooksTest(id)
-      if (res.ok) {
-        const summary = res.result.ok
-          ? `OK (${res.result.httpStatus ?? 200}, ${res.result.latencyMs}ms)`
-          : `Failed (${res.result.error ?? 'error'})`
-        setTestNote((prev) => ({ ...prev, [id]: summary }))
-      } else {
-        setTestNote((prev) => ({ ...prev, [id]: 'Test failed' }))
-      }
-    })
-  }
-
-  const removeWebhook = (id: string): void => {
-    void runAction(async () => {
-      const res = await api!.webhooksRemove(id)
-      if (res.ok) await reload()
-      else setNotice('Could not remove webhook.')
-    })
-  }
-
-  const saveRoute = (input: {
-    triggerPhrase: string
-    targetKind: VoiceCommandTargetKind
-    target: string
-  }): Promise<boolean> => {
-    if (!input.triggerPhrase || !input.target) {
-      setNotice('Enter both a spoken trigger phrase and a target.')
-      return Promise.resolve(false)
-    }
-    return runAction(async () => {
-      const res = await api!.voiceRoutesSave({ ...input, enabled: true })
-      if (res.ok) {
-        await reload()
-        return true
-      }
-      setNotice('Could not save voice command route.')
-      return false
-    })
-  }
-
-  const removeRoute = (id: string): void => {
-    void runAction(async () => {
-      const res = await api!.voiceRoutesRemove(id)
-      if (res.ok) await reload()
-      else setNotice('Could not remove voice command route.')
     })
   }
 
@@ -227,19 +136,6 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
           )}
         </div>
       </Section>
-
-      <LocalToolsWebhooksCard
-        webhooks={webhooks}
-        routes={routes}
-        busy={busy}
-        disabled={!api}
-        testNote={testNote}
-        onSaveWebhook={saveWebhook}
-        onTestWebhook={testWebhook}
-        onRemoveWebhook={removeWebhook}
-        onSaveRoute={saveRoute}
-        onRemoveRoute={removeRoute}
-      />
 
       <Section
         title="Phone Companion (Wi-Fi QR)"

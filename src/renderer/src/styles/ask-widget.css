@@ -247,6 +247,10 @@
 .overlay-peek__glyph--pulse {
   animation: overlay-peek-pulse 1.6s ease-in-out infinite;
 }
+/* The island paints its state on its canvases; this copy is clipped to 1px. Animating it costs frames nobody sees. */
+.overlay-peek__sr .overlay-peek__glyph--pulse {
+  animation: none;
+}
 .overlay-peek__badge {
   flex: none;
   font-size: 11px;
