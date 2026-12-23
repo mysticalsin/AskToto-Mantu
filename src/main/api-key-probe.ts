@@ -77,8 +77,20 @@ function probeCall(provider: ProviderId, baseUrl: string): ProbeCall | { error: 
   return { url: target.url, method: 'GET', body: null }
 }
 
+/** The sentence inside a provider's error body, so nobody is shown raw JSON. */
+function providerSentence(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: unknown } | string; message?: unknown }
+    const error = parsed.error
+    const message = typeof error === 'string' ? error : (error?.message ?? parsed.message)
+    return typeof message === 'string' && message.trim() ? message : body
+  } catch {
+    return body
+  }
+}
+
 function failureText(status: number, body: string): string {
-  const text = body.replace(/\s+/g, ' ').trim().slice(0, 240)
+  const text = providerSentence(body).replace(/\s+/g, ' ').trim().slice(0, 240)
   if (status === 401 || status === 403) return text || 'This key was rejected.'
   if (status === 404) return 'This provider has no models list at that address.'
   if (status === 429) return text || 'The provider is rate-limiting this key.'
@@ -90,10 +102,10 @@ function isTimeout(error: unknown): boolean {
   return name === 'TimeoutError' || name === 'AbortError'
 }
 
-function networkFailure(error: unknown, key: string): ProbeResult {
+function networkFailure(error: unknown): ProbeResult {
   if (isTimeout(error)) return { ok: false, error: 'Timed out checking this key. Nothing was saved.' }
-  const message = scrubKey(error instanceof Error ? error.message : 'Could not reach the provider.', key)
-  return { ok: false, error: message || 'Could not reach the provider.' }
+  // The transport's own words ("fetch failed") name neither the problem nor the fix.
+  return { ok: false, error: 'Could not reach the provider. Check your connection. Nothing was saved.' }
 }
 
 function bearerHeaders(key: string, json: boolean): Record<string, string> {
@@ -193,7 +205,7 @@ async function probeOnce(input: ProbeInput, key: string): Promise<ProbeResult> {
       signal: AbortSignal.timeout(input.timeoutMs ?? API_KEY_PROBE_TIMEOUT_MS)
     })
   } catch (error) {
-    return networkFailure(error, key)
+    return networkFailure(error)
   }
   if (response.ok) {
     await discard(response)
@@ -217,7 +229,7 @@ async function probeNvidia(input: ProbeInput, key: string): Promise<ProbeResult>
       signal
     })
   } catch (error) {
-    return networkFailure(error, key)
+    return networkFailure(error)
   }
   if (!listed.ok) return rejected(listed.status, await readText(listed), key)
   const ids = catalogIds(await readText(listed), key)
@@ -234,7 +246,7 @@ async function probeNvidia(input: ProbeInput, key: string): Promise<ProbeResult>
         signal
       })
     } catch (error) {
-      return networkFailure(error, key)
+      return networkFailure(error)
     }
     if (response.status === 404 || response.status === 410) {
       await discard(response)
