@@ -565,6 +565,23 @@ describe('a window needs a voice before it is transcribed', () => {
     expect(hasVoice(pcm, pcm.length)).toBe(true)
   })
 
+  it('keeps a whispered word, which has no pitch but sits high', () => {
+    let seed = 11
+    const next = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
+    let last = 0
+    const hiss = (sec: number): Float32Array =>
+      new Float32Array(Math.round(sec * SR)).map(() => {
+        const white = next()
+        const high = white - last
+        last = white
+        return high * 0.03
+      })
+    const word = concat(silence(1), hiss(0.3), silence(1))
+    expect(hasVoice(word, word.length)).toBe(true)
+    const click = concat(silence(1), hiss(0.012), silence(1))
+    expect(hasVoice(click, click.length)).toBe(false)
+  })
+
   it('does not judge a flat signal or a window too short to hold a pitch', () => {
     expect(hasVoice(new Float32Array(SR).fill(0.2), SR)).toBe(true)
     expect(hasVoice(knocks(0.05), Math.round(0.05 * SR))).toBe(true)
