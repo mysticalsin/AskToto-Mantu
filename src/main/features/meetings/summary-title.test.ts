@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from './meeting-document'
-import { retitledFromSummary, titleTakenFromSpeech } from './recap-speaker-renames'
+import { retitledFromSummary, titleTakenFromSpeech } from './recap-title'
 
 const saved = (marker: string): string =>
   `---\ntitle: "Hi Dana, this is Sam from Northwind. Thank you…"\n${marker}---\n# Hi Dana, this is Sam from Northwind. Thank you…\n\n## Full transcript\n`

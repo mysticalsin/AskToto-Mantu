@@ -78,6 +78,8 @@ export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean
 export function buildMeetingSaveDocument(input: {
   meeting: SaveMeeting
   title: string
+  /** The title is the meeting's own first words: the summary may replace it. */
+  titleFromSpeech?: boolean
   mode: string
   started: number
   durationMin: number
@@ -103,6 +105,7 @@ export function buildMeetingSaveDocument(input: {
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
+    ...(input.titleFromSpeech ? ['title_from: speech'] : []),
     `participants: [${participants.map(yamlSafe).join(', ')}]`,
     `duration_min: ${minutes}`,
     ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
