@@ -5137,11 +5137,8 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background intervals do network or disk work. One firing during teardown can trip a SIGTRAP on a
+// blocking-pool thread, so will-quit cancels all of them first.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
@@ -5196,12 +5193,8 @@ function startMeetingNotifier(): void {
     },
     notify: (title, body) => {
       try {
-        showQuietNotification({
-          title,
-          body,
-          heldForMs: 600_000,
-          onClick: () => reveal('notification-click', { focus: false })
-        })
+        const onClick = (): void => reveal('notification-click', { focus: false })
+        showQuietNotification({ title, body, heldForMs: 600_000, onClick })
       } catch {
         /* OS notifications blocked */
       }
