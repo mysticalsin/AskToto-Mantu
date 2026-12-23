@@ -76,10 +76,7 @@ const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), 
 async function engineModelPending(): Promise<boolean> {
   if (!holdsForEngine()) return false
   const engine = getSettings().asrEngine
-  const model =
-    engine === 'cohere'
-      ? await getCohereDeviceState()
-      : await getWhisperDeviceTierState()
+  const model = engine === 'cohere' ? await getCohereDeviceState() : await getWhisperDeviceTierState()
   return !engineModelSettled(model)
 }
 
