@@ -8,7 +8,7 @@ import { loadMembers } from './account-members'
 import { retractField } from './retract-entity'
 import { retainExtraction } from './retention-stage'
 import { shownClaim } from './shown-claim'
-import { ownPromiseOwners } from './who-said'
+import { ownPromiseOwners, speakerLines } from './who-said'
 
 vi.mock('../logger', () => ({
   auditLog: vi.fn(),
@@ -112,6 +112,32 @@ describe('whose promise', () => {
     const md = '---\nmode: meeting\n---\n\n**[10:00:00] You:** I will send the deck\n'
     const out = retainExtraction({ profile: { name: 'Alex Kim' } } as never, x, md, md)
     expect(by(out.commitments)).toEqual(['you'])
+  })
+})
+
+describe('a promise in a teammate folder is renamed once', () => {
+  const user = 'Alex Tremblay'
+  const md = '---\nmode: meeting\n---\n\n**[10:00:00] You:** I will send the deck\n'
+  const s = { profile: { name: user } } as never
+  // Ingest runs the retention stage, stores the result, then the merge names the owners.
+  const owners = (category: 'internal' | 'sales', team: string): string[] => {
+    const x = MeetingExtractionSchema.parse({
+      schema_version: 2,
+      source_file: 'a.md',
+      date: '2026-10-01',
+      call_type: { category, confidence: 0.9 },
+      commitments: [
+        { by: user, text: 'send the deck', quote: 'I will send the deck' },
+        { by: 'you', text: 'book the room', quote: 'I will send the deck' }
+      ]
+    })
+    const stored = retainExtraction(s, x, md, md, team)
+    return ownPromiseOwners(stored.commitments, user, speakerLines(md), team).map((c) => c.by)
+  }
+
+  it.each(['internal', 'sales'] as const)('%s meeting', (category) => {
+    expect(owners(category, 'Marc')).toEqual(['you', 'Marc'])
+    expect(owners(category, '')).toEqual(['you', 'you'])
   })
 })
 

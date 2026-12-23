@@ -7,7 +7,7 @@
  *   after extraction   retainExtraction()   CallType routing + the authoritative validator
  *   on a skip          recordRetentionSkip() ingest-log entry with the reason and CallType, plus the audit event
  */
-import { ownPromiseOwners, speakerLines } from './who-said'
+import { isUser, ownPromiseOwners, speakerLines } from './who-said'
 import { access } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type BrainIndex, type MeetingExtraction } from '@shared/brain'
@@ -15,7 +15,7 @@ import { computeCallMetrics, nextStepFrom } from '@shared/brain-call-metrics'
 import { stripContactPii } from '@shared/brain-contact-pii'
 import { interviewerTalkShare } from '@shared/brain-recruiting'
 import { BRAIN_RECRUITING_RULES } from '@shared/brain-retention-prompt'
-import { applyRetentionFilter, retentionAuditDetail } from '@shared/brain-retention-filter'
+import { applyRetentionFilter, ownedByUser, retentionAuditDetail } from '@shared/brain-retention-filter'
 import { resolveBrainRetentionPolicy, type BrainRetentionPolicy } from '@shared/brain-retention-policy'
 import {
   classifyCallDeterministic,
@@ -184,7 +184,8 @@ export function retainExtraction(
   s: Settings,
   x: MeetingExtraction,
   preparedText: string,
-  md: string
+  md: string,
+  team: string = x.source_team ?? ''
 ): MeetingExtraction {
   if (x.retention_skipped) return x
   const policy = readBrainRetentionPolicy(s)
@@ -195,8 +196,12 @@ export function retainExtraction(
     return policySkipMarker('employment_excluded', callType)
 
   // The user's promises may be filed under their name; name them 'you' before an internal call keeps only those.
-  const commitments = ownPromiseOwners(x.commitments, s.profile?.name ?? '', speakerLines(md), x.source_team)
-  const { extraction, report } = applyRetentionFilter({ ...x, commitments }, preparedText, route, policy)
+  // In a teammate's file 'you' is the teammate, so the owners are only renamed once, by the merge.
+  const user = s.profile?.name ?? ''
+  const lines = speakerLines(md).filter((l) => !team || l.name.toLowerCase() !== user.trim().toLowerCase())
+  const commitments = team ? x.commitments : ownPromiseOwners(x.commitments, user, lines, team)
+  const owned = (by: string): boolean => ownedByUser(by) || (!!team && isUser(by, user, lines))
+  const { extraction, report } = applyRetentionFilter({ ...x, commitments }, preparedText, route, policy, owned)
   const out: MeetingExtraction = { ...extraction, call_type: callType }
   if (policy.coaching && (route === 'sales' || route === 'delivery')) {
     // S3b: deterministic metrics from the whole saved transcript (not the overlapping windows), no model involved.
