@@ -11,13 +11,15 @@ const END = /(?=[ \t]*\|[ \t]*\**(?:owner|responsable|due|echeance|échéance)\b
 const QUOTED = new RegExp(`${FIELD}(?=["“«]|$).*?${END}`, 'gim')
 const ANY = new RegExp(`${FIELD}(.*?)${END}`, 'gi')
 
+const BRACKETED = /[ \t]*\((?:Said|Dit)[ \t]*:[ \t]*["“«][^\r\n]*?["”»][ \t]*\)/gi
+
 /** For text on its way to the screen or the clipboard. Also takes off a citation that is still streaming in. */
-export const stripCitations = (text: string): string => text.replace(QUOTED, '')
+export const stripCitations = (text: string): string => text.replace(BRACKETED, '').replace(QUOTED, '')
 
 /** A row without its citations, and the first cited words. */
 export function splitCitation(row: string): { row: string; said: string } {
   let said = ''
-  const rest = row.replace(ANY, (_, cited: string) => {
+  const rest = row.replace(BRACKETED, '').replace(ANY, (_, cited: string) => {
     said ||= cited
     return ''
   })
