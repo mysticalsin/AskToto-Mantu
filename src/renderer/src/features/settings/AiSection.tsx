@@ -209,9 +209,7 @@ export function AiSection({
         </div>
         <span className="mt-1.5 block text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
           {settings.thinkingMode === 'auto'
-            ? provider === 'dust'
-              ? `Auto: quick questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; hard ones use ${prettyModel(guardedThinkModelName, provider, 'think')}.`
-              : `Auto: quick questions use ${prettyModel(guardedBaseModelName, provider, 'base')}; hard ones (analysis, long input, debugging) use ${prettyModel(guardedThinkModelName, provider, 'think')}.`
+            ? `Auto: every question starts on ${prettyModel(guardedBaseModelName, provider, 'base')}. ${prettyModel(guardedThinkModelName, provider, 'think')} takes over when that model finds the question needs more, or when you ask it to think hard.`
             : settings.thinkingMode === 'always'
               ? `Every answer uses ${prettyModel(guardedDeepModelName, provider, 'deep')} (deep mode).`
               : `Every answer uses ${prettyModel(guardedBaseModelName, provider, 'base')} (fastest & cheapest).`}

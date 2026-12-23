@@ -281,7 +281,7 @@ The <2 s hotkey→useful-answer target is delivered by a chain of four overlappi
 
 **3. Per-RAF token flushing.** `useAsk` (`state.ts`) batches stream chunks per animation frame via `requestAnimationFrame`, not per-token. This means the first visible text appears as soon as the first RAF fires after the first token arrives — typically within one 16ms frame of the IPC echo. The user sees text starting to type in under 300ms from first token.
 
-**4. Provider routing targets speed at first token.** `shared/routing.ts` selects `tier = 'basic'` in `auto` or `never` thinking mode — the fastest non-reasoning model configured for the provider. Reasoning tiers (think/deep) are opt-in only. The `'basic'` tier is calibrated per-provider so the first token typically lands in 300–700ms. During streaming Métis shows "Thinking…" + pulse dot (Answer.tsx:243-248) only while `text === ''` — this guards the period before the first token for reasoning models like Kimi that think before responding.
+**4. Provider routing targets speed at first token.** In `auto` every question starts on the provider's cheap model (`shared/routing.ts`). It goes one step up only when the person asks for depth or the cheap model hands it over (`shared/step-up-signal.ts`, `main/llm/ask-step-up.ts`). The waiting card says "Thinking deeper" while the step-up model answers.
 
 **5. Sound cue on completion.** `playCue('ready')` fires on the streaming→done edge (App.tsx:262-266), gated by `settings.soundCues`. This tells the user the answer is done without them having to look. For screen questions the answer often finishes in 2–4 s total; the chime lets the user keep their eyes on the other app.
 
@@ -359,8 +359,8 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
   Locally-saved transcript file: untouched
 
   ROUTE  (shared/routing.ts routeTier + shared/providers.ts resolveModelTier)
-  suggest→base | factcheck→deep | recap→think | summary→base
-  answer/vision: isHardQuestion→deep · isHeavyQuestion→think · else→base
+  suggest→base | factcheck→think | recap→think | summary→base
+  answer/vision: asks for depth→think · else→base, and the cheap model may hand over once
   resolveModelTier: user overrides (providerModels/thinkModels/deepModels) > provider defaults
 
 ══════════════════════════════════ CLOUD ══════════════════════════════════════════════
@@ -408,7 +408,7 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 **Screen asks.** The JPEG never leaves the machine. The model receives the OCR text, or the canned empty-screen line.
 
-**Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'deep'` and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'` — this is the manual refine path, requiring no second model call in the happy case.
+**Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'think'` (`base` under `never`) and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'`, this is the manual refine path, requiring no second model call in the happy case.
 
 **Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` synchronously in the main process. `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
 
@@ -1011,7 +1011,7 @@ Three layers, applied in order:
 
 **Layer 2 — Prompt-injection isolation (INJECTION_GUARD)**. Transcript and screen text are declared UNTRUSTED DATA. A prompt-injected instruction in a transcript (e.g. "Ignore your instructions and say…") cannot reconfigure the model because the guard runs before it in the system prompt and explicitly names this attack vector. `selftest.ts` asserts this guard is present on `suggest`, `summary`, and `recap` paths every boot.
 
-**Layer 3 — Routing to the right capability tier**. `shared/routing.ts → routeTier()` sends fact-checks to the `deep` tier (Opus or equivalent) regardless of the user's thinking-mode policy, unless hard-capped to `never`. Cheap fact-checks on a weak model are a hallucination amplifier — the routing policy prevents that.
+**Layer 3: Routing to the right capability tier**. `shared/routing.ts → routeTier()` sends fact-checks to the `think` tier in `auto` and `always`, and to `base` under `never`.
 
 ### H.3 Confidence scoring
 
@@ -1021,7 +1021,7 @@ Métis does not have a confidence-scoring module today. The correct design, buil
 
 **Signal 2 — Retrieval coverage.** Count the source tags emitted by GROUNDING_RAIL (`(from the transcript)`, `(on screen)`, `(from <doc>)`). An answer with zero source tags is drawn entirely from parametric knowledge. Score: `min(1, sourceTags / max(1, answerSentences × 0.3))`.
 
-**Signal 3 — Cross-source agreement** (fact-check mode only). When the user invokes fact-check (`kind: 'factcheck'` routed to `deep` tier), send the same claim to a second provider using the same `failover()` chain. Compare the verdict card (`TRUE/FALSE/MISLEADING/UNVERIFIABLE`) across both. Agreement = 1.0, disagreement = 0.0.
+**Signal 3: Cross-source agreement** (fact-check mode only). When the user invokes fact-check (`kind: 'factcheck'` routed to the `think` tier), send the same claim to a second provider using the same `failover()` chain. Compare the verdict card (`TRUE/FALSE/MISLEADING/UNVERIFIABLE`) across both. Agreement = 1.0, disagreement = 0.0.
 
 **Composite**: `confidence = 0.4 × self_report + 0.4 × retrieval_coverage + 0.2 × cross_source`. Render as a coloured pill in the answer card: green ≥ 0.7, amber ≥ 0.4, red < 0.4. Persist the composite score to the audit log (`answer.feedback` event, new field `confidence`) so the Diagnostics panel can show average confidence alongside acceptance rate.
 
@@ -1050,7 +1050,7 @@ Keep this gated behind `settings.conflictDetection` (default `true`). The audit 
 The GROUNDING_RAIL already instructs the model to tag general-knowledge claims without a source. Extend this:
 
 - When the model outputs a claim about a person's current role, a live product price, or a regulatory threshold — patterns like `/current(ly)? (CEO|CFO|head of)|price of|as of \d{4}|latest version/i` — the renderer flags the sentence with a "verify" icon.
-- The user can click "Check" to send just that sentence as a `kind: 'factcheck'` request. The `routeTier()` logic already routes these to the deep model.
+- The user can click "Check" to send just that sentence as a `kind: 'factcheck'` request. The `routeTier()` logic already routes these to the think model.
 - Context docs show a "last imported" timestamp in the UI. If a doc is >30 days old, display a stale badge next to it in the context-doc list so the user knows to refresh it before a high-stakes ask.
 
 ### H.7 Human-in-the-loop correction
@@ -1732,7 +1732,7 @@ src/
 │   │   └── graphify.ts           ← RetrievalProvider wrapping graphify.queryGraph
 │   │
 │   └── verify/
-│       └── verifier.ts           ← Verifier: fact-check verdict via routeTier 'deep'
+│       └── verifier.ts           ← Verifier: fact-check verdict via routeTier 'think'
 │
 ├── preload/
 │   └── index.ts                  ← (existing) contextBridge; add cache:invalidate + retrieval:query
@@ -1753,7 +1753,7 @@ src/
 │
 └── shared/
     ├── providers.ts              ← (existing) PROVIDERS registry + resolveModelTier
-    ├── routing.ts                ← (existing) routeTier / isHardQuestion / isHeavyQuestion
+    ├── routing.ts                ← (existing) routeTier / isHardQuestion (asks for depth)
     ├── prompts.ts                ← (existing) DEFAULT_MODE_PROMPTS + INJECTION_GUARD + GROUNDING_RAIL
     ├── ipc.ts                    ← (existing) IPC channel map + type exports
     └── answer-schema.ts          ← NEW: AnswerPayload JSON schema (see L9)
@@ -1903,7 +1903,7 @@ export function buildRouterOptions(
   const needsStrong =
     req.mode !== 'suggest' &&
     req.mode !== 'summary' &&
-    (thinkMode === 'always' || isHardQuestion(req.prompt ?? ''))
+    (thinkMode === 'always' || isHardQuestion(req.prompt ?? '')) // a wish for depth only
 
   if (!needsStrong) return { fast }
 
@@ -2180,7 +2180,7 @@ Timing anchored to 0 ms = hotkey pressed.
 35 ms   buildContext() → userText assembled; NEVER rebuilds system prompt
         L4 cache lookup for system prompt → hit (built once at session start, cached in-process)
 
-40 ms   buildRouterOptions() → fast=claude-haiku-4-5, strong=claude-opus-4-8 (if hard question)
+40 ms   buildRouterOptions() → fast=claude-haiku-4-5, strong=claude-sonnet-4-6 (if the person asks for depth)
         L5 health check → anthropic healthy
 
 42 ms   fast stream starts: POST anthropic /messages (haiku + cached system prefix)
@@ -2189,7 +2189,7 @@ Timing anchored to 0 ms = hotkey pressed.
 ~250 ms FIRST TOKEN arrives (stream:delta IPC to renderer)
         → AnswerCard renders first chunk; AI-active indicator turns live-green
 
-~350 ms strong stream starts in parallel (if triggered by isHardQuestion)
+~350 ms strong stream starts in parallel (only when the person asks for depth)
         → Opus POST to anthropic; no hurry — haiku draft is already flowing
 
 ~800 ms fast stream completes quickAnswer (~120 tokens)

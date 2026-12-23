@@ -79,6 +79,8 @@ export interface CachedGeneralAnswer {
   createdAt: number
   lastHitAt: number
   hitCount: number
+  /** Which model and step wrote it, so a cheaper answer is not served where a stronger one is due. */
+  answeredBy?: { provider: string; model: string; tier: string; steppedUp: boolean }
 }
 
 export interface CacheMatchResult {

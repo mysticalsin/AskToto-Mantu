@@ -265,6 +265,7 @@ export const Answer = memo(function Answer({
   cached,
   savedTokens,
   awaitingFirst,
+  deeper,
   onRetry,
   onOpenSettings,
   onGoDeeper,
@@ -301,6 +302,8 @@ export const Answer = memo(function Answer({
   savedTokens?: number
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
+  /** The cheap model handed this question over and the step-up model is on it. */
+  deeper?: boolean
   onRetry?: () => void
   /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
   onOpenSettings?: () => void
@@ -668,7 +671,7 @@ export const Answer = memo(function Answer({
       <div className={containerClass}>
         {header}
         {notice}
-        <AgentStatus kind="thinking" size="hero" />
+        <AgentStatus kind="thinking" size="hero" caption={deeper ? 'Thinking deeper' : undefined} />
       </div>
     )
   }
