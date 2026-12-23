@@ -48,7 +48,8 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
     const attendees = ['Elena Rostova', 'Claire Moreau', 'Mateo Silva', 'Tony Amaris']
     const turns = Array.from({ length: 200 }, (_, i) => {
       if (i === 0) return { t: 1000, speaker: 'them' as const, name: 'Speaker 1', text: "Hi, I'm Elena Rostova." }
-      if (i === 1) return { t: 2000, speaker: 'them' as const, name: 'Speaker 2', text: 'Bonjour, je suis Claire Moreau.' }
+      if (i === 1)
+        return { t: 2000, speaker: 'them' as const, name: 'Speaker 2', text: 'Bonjour, je suis Claire Moreau.' }
       if (i === 2) return { t: 3000, speaker: 'them' as const, name: 'Speaker 3', text: 'Hola, soy Mateo Silva.' }
       const cluster = `Speaker ${(i % 3) + 1}`
       return { t: 4000 + i * 1000, speaker: 'them' as const, name: cluster, text: `Status update item ${i}.` }
@@ -107,23 +108,13 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
     expect(profile.releaseHelperAfterPostStopDiarize).toBe(true)
 
     const winSwitches: Array<[string, string | undefined]> = []
-    applyLowSpecChromiumSwitches(
-      { appendSwitch: (k, v) => winSwitches.push([k, v]) },
-      2,
-      4 * 1024 ** 3,
-      'win32'
-    )
+    applyLowSpecChromiumSwitches({ appendSwitch: (k, v) => winSwitches.push([k, v]) }, 2, 4 * 1024 ** 3, 'win32')
     expect(winSwitches).toContainEqual(['js-flags', '--max-old-space-size=384'])
     expect(winSwitches).toContainEqual(['renderer-process-limit', '2'])
     expect(winSwitches).not.toContainEqual(['disable-gpu-shader-disk-cache', undefined])
 
     const highSwitches: Array<[string, string | undefined]> = []
-    applyLowSpecChromiumSwitches(
-      { appendSwitch: (k, v) => highSwitches.push([k, v]) },
-      8,
-      16 * 1024 ** 3,
-      'darwin'
-    )
+    applyLowSpecChromiumSwitches({ appendSwitch: (k, v) => highSwitches.push([k, v]) }, 8, 16 * 1024 ** 3, 'darwin')
     expect(highSwitches).toHaveLength(0)
 
     expect(
@@ -176,7 +167,11 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
   it('4. Privacy & Secret Redaction: scrubs API keys, bearer tokens, and JWTs in sub-millisecond hot path', () => {
     const fakeAnthropic = ['sk-ant-api03', 'abcdefghijklmnopqrstuvwxyz123456'].join('-')
     const fakeGithub = ['ghp', '1234567890abcdef1234567890abcdef1234'].join('_')
-    const fakeJwt = ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'eyJzdWIiOiIxMjM0NTY3ODkwIn0', 'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'].join('.')
+    const fakeJwt = [
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+      'eyJzdWIiOiIxMjM0NTY3ODkwIn0',
+      'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U'
+    ].join('.')
     const sample = `Token ${fakeAnthropic} and ${fakeGithub} plus ${fakeJwt}`
     const t0 = performance.now()
     const clean = redactSecrets(sample)
@@ -191,7 +186,10 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
     const short = 'Speaker 1: Quick check.\nSpeaker 2: Looks good.'
     expect(stableTranscriptTail(short)).toBe(short)
 
-    const baseLines = Array.from({ length: 130 }, (_, i) => `Speaker ${(i % 3) + 1}: Line ${i} reviewing quarterly roadmap milestones.`).join('\n')
+    const baseLines = Array.from(
+      { length: 130 },
+      (_, i) => `Speaker ${(i % 3) + 1}: Line ${i} reviewing quarterly roadmap milestones.`
+    ).join('\n')
     expect(baseLines.length).toBeGreaterThan(6_500)
 
     const t1 = `${baseLines}\nSpeaker 1: First new question about launch date?`

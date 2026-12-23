@@ -17,8 +17,10 @@ export function isCodingLevel(value: unknown): value is CodingLevel {
   return typeof value === 'string' && (CODING_LEVELS as readonly string[]).includes(value)
 }
 
-const BEGINNER_CUES = /\b(i'?m (?:a )?(?:new|beginner)|new to (?:coding|programming|python|javascript)|just started (?:coding|learning)|eli5|explain (?:it )?(?:like|simply)|for (?:a )?beginners?|what does .{1,40} mean)\b/i
-const EXPERT_CUES = /\b(i'?m (?:a )?(?:senior|staff|principal)|senior (?:engineer|dev)|no (?:need to )?explain|skip the basics|just the code|code only|idiomatic|big-?o|lock-?free|zero-?copy|monomorphi[sz]ation|vtable|simd)\b/i
+const BEGINNER_CUES =
+  /\b(i'?m (?:a )?(?:new|beginner)|new to (?:coding|programming|python|javascript)|just started (?:coding|learning)|eli5|explain (?:it )?(?:like|simply)|for (?:a )?beginners?|what does .{1,40} mean)\b/i
+const EXPERT_CUES =
+  /\b(i'?m (?:a )?(?:senior|staff|principal)|senior (?:engineer|dev)|no (?:need to )?explain|skip the basics|just the code|code only|idiomatic|big-?o|lock-?free|zero-?copy|monomorphi[sz]ation|vtable|simd)\b/i
 
 /** The level a question makes obvious, or null to follow the setting. */
 export function inferCodingLevel(question: string): CodingLevel | null {

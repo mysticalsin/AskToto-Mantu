@@ -7,7 +7,9 @@ describe('coding level line', () => {
   it('defaults to intermediate and follows the setting', () => {
     expect(DEFAULT_CODING_LEVEL).toBe('intermediate')
     expect(codingLevelLine(undefined, 'reverse a string')).toMatch(/codes regularly/)
-    expect(codingLevelLine('beginner', 'reverse a string')).toMatch(/step-by-step explanation in plain words, comments inside the code/)
+    expect(codingLevelLine('beginner', 'reverse a string')).toMatch(
+      /step-by-step explanation in plain words, comments inside the code/
+    )
     expect(codingLevelLine('expert', 'reverse a string')).toMatch(/code first, minimal prose, no basics/)
     expect(isCodingLevel('guru')).toBe(false)
   })

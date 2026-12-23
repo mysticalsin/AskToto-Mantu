@@ -119,9 +119,61 @@ export function acceptsImages(id: string, model: string): boolean | undefined {
   return stepFor(id, model)?.images
 }
 
-/** Ids some accounts can still use: replaced only after the provider has refused them. */
+/**
+ * Retired or superseded id -> the id of the same level that replaces it. A saved setting is never rewritten: the
+ * id is asked as saved, and only when the provider refuses it is its successor tried. Some accounts can still use
+ * some of these (Groq's Llama ids on Enterprise, the older OpenAI ids).
+ */
 const SUCCESSORS: Readonly<Record<string, Readonly<Record<string, string>> | undefined>> = {
-  groq: { 'llama-3.1-8b-instant': 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile': 'openai/gpt-oss-120b' }
+  anthropic: {
+    'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
+    'claude-3-haiku-20240307': 'claude-haiku-5-5',
+    'claude-3-7-sonnet-20250219': 'claude-sonnet-5-6',
+    'claude-sonnet-4-5': 'claude-sonnet-5-6',
+    'claude-sonnet-4-5-20250929': 'claude-sonnet-5-6'
+  },
+  openai: { 'o4-mini': 'gpt-6-luna', 'gpt-4o-mini': 'gpt-6-luna', 'gpt-4o': 'gpt-6.1-terra' },
+  gemini: {
+    'gemini-2.0-flash': 'gemini-3.5-flash-lite',
+    'gemini-2.0-flash-001': 'gemini-3.5-flash-lite',
+    'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    'gemini-2.5-pro': 'gemini-3.8-flash'
+  },
+  groq: {
+    'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
+    'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
+    'moonshotai/kimi-k2-instruct': 'openai/gpt-oss-120b'
+  },
+  grok: { 'grok-3-mini': 'grok-4.3', 'grok-3': 'grok-4.3', 'grok-4': 'grok-4.3', 'grok-4-0709': 'grok-4.3' },
+  nvidia: {
+    'meta/llama-3.1-8b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'meta/llama-3.3-70b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'nvidia/llama-3.1-nemotron-70b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'deepseek-ai/deepseek-r1': 'nvidia/nemotron-3-ultra-550b-a55b'
+  },
+  minimax: { 'MiniMax-Text-01': 'MiniMax-M3', 'abab6.5s-chat': 'MiniMax-M3' },
+  deepseek: {
+    'deepseek-chat': 'deepseek-flash',
+    'deepseek-reasoner': 'deepseek-flash',
+    'deepseek-v4-flash': 'deepseek-flash'
+  },
+  openrouter: {
+    'deepseek/deepseek-chat': 'deepseek/deepseek-v4-flash',
+    'deepseek/deepseek-reasoner': 'deepseek/deepseek-v4-flash',
+    'google/gemini-2.0-flash-001': 'openai/gpt-6-luna',
+    'openai/gpt-4o-mini': 'openai/gpt-6-luna'
+  }
+}
+
+/** A retired id is also refused with a 400 that only says the model is unknown (DeepSeek's "Model Not Exist"). */
+function isRetiredRefusal(id: string, model: string, message: string): boolean {
+  return (
+    !!SUCCESSORS[id]?.[model] &&
+    /^400\b/.test(message) &&
+    /model not exist|not a valid model|invalid model|unknown model|model[^\n]{0,80}(does not exist|not found)/i.test(
+      message
+    )
+  )
 }
 
 /** What to try after a provider refused `model` itself. A saved pick outside the ladder falls to the base model. */
@@ -152,9 +204,31 @@ export function workingModel(id: string, model: string, key?: string): string {
   const known = working.get(memoryKey(id, model, key))
   return known && Date.now() < known.until ? known.model : model
 }
-export const rememberModel = (id: string, refused: string, answered: string, key?: string): void =>
-  void working.set(memoryKey(id, refused, key), { model: answered, until: Date.now() + MEMORY_MS })
-export const resetModelMemory = (): void => working.clear()
+/** A refused model another one answered for. Recorded once per refused id, so the person is told once. */
+export interface ModelSwap {
+  provider: string
+  from: string
+  to: string
+  at: number
+}
+const swapped = new Set<string>()
+let lastSwap: ModelSwap | null = null
+export const latestModelSwap = (): ModelSwap | null => lastSwap
+
+export function rememberModel(id: string, refused: string, answered: string, key?: string): void {
+  working.set(memoryKey(id, refused, key), { model: answered, until: Date.now() + MEMORY_MS })
+  const [from = refused] = refused.split('#')
+  const [to = answered] = answered.split('#')
+  if (from === to || swapped.has(`${id}\0${from}`)) return
+  swapped.add(`${id}\0${from}`)
+  lastSwap = { provider: id, from, to, at: Date.now() }
+}
+
+export function resetModelMemory(): void {
+  working.clear()
+  swapped.clear()
+  lastSwap = null
+}
 
 /**
  * True only when the provider says the model itself does not exist, is retired or is not allowed for this account:
@@ -238,7 +312,8 @@ export function withModelFallback<T extends FallbackOptions>(
         },
         onError: (message: string) => {
           if (aborted) return
-          if (retried || streamed || !isModelUnavailable(message)) return opts.handlers.onError(message)
+          const gone = isModelUnavailable(message) || isRetiredRefusal(opts.providerId, model, message)
+          if (retried || streamed || !gone) return opts.handlers.onError(message)
           retried = true
           // The request context is revalidated before any replay; a refusal there ends the ask.
           void Promise.resolve()

@@ -228,9 +228,7 @@ function baseUserText(req: AskStart): string {
         (req.brainContext ? brainContextBlock(req.brainContext) : '') +
         (req.researchContext ? researchContextBlock(req.researchContext) : '') +
         (req.screenContext ? screenContextBlock(req.screenContext) : '') +
-        (req.mode === 'vision' && !req.prompt.trim()
-          ? 'What is on my screen right now? Help me with it.'
-          : req.prompt)
+        (req.mode === 'vision' && !req.prompt.trim() ? 'What is on my screen right now? Help me with it.' : req.prompt)
       )
   }
 }

@@ -327,7 +327,11 @@ import { createOverlayReconciler } from './features/overlay-state'
 import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
 import { getDisplayMetrics } from './island/metrics'
 import { clampToDisplayBounds, containOnOneDisplay, displayTarget, followDisplayTarget } from './display-target-runtime'
-import { createPointerDisplayFollower, shouldWatchForPointerDisplayFollow, syncOverlayToPointerDisplay } from './display-pointer-follow'
+import {
+  createPointerDisplayFollower,
+  shouldWatchForPointerDisplayFollow,
+  syncOverlayToPointerDisplay
+} from './display-pointer-follow'
 import { createOrbPositionMemory, shouldParkHideLayoutOnBlur } from './island/orb-position-memory'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
@@ -1158,24 +1162,39 @@ if (!app.isPackaged && !process.env.ASKTOTO_USERDATA) {
 applyResolvedChromiumProfile(app, process.env.ASKTOTO_USERDATA)
 
 if (!app.isPackaged) {
-  try { const ud = app.getPath('userData'); app.setName('Métis'); app.setPath('userData', ud) } catch { /* headless */ }
+  try {
+    const ud = app.getPath('userData')
+    app.setName('Métis')
+    app.setPath('userData', ud)
+  } catch {
+    /* headless */
+  }
 }
 // Profile-dir migration across product-name changes; runs before anything opens userData.
 if (app.isPackaged && !process.env.ASKTOTO_USERDATA) {
   try {
     const ud = app.getPath('userData')
     if (!existsSync(join(ud, 'settings.json'))) {
-      const legacy = ['Métis', 'AskToto'].map((n) => join(dirname(ud), n)).find((p) => existsSync(join(p, 'settings.json')))
-      if (legacy) { if (existsSync(ud)) rmdirSync(ud); renameSync(legacy, ud) }
+      const legacy = ['Métis', 'AskToto']
+        .map((n) => join(dirname(ud), n))
+        .find((p) => existsSync(join(p, 'settings.json')))
+      if (legacy) {
+        if (existsSync(ud)) rmdirSync(ud)
+        renameSync(legacy, ud)
+      }
     }
-  } catch { /* non-fatal */ }
+  } catch {
+    /* non-fatal */
+  }
 }
 if (app.isPackaged && /^asktoto/i.test(app.getName())) {
   try {
     const ud = app.getPath('userData')
     app.setName(brandedAppName(app.getName(), QA_IDENTITY_BUILD))
     app.setPath('userData', ud)
-  } catch { /* headless */ }
+  } catch {
+    /* headless */
+  }
 }
 
 // Local-only native crash capture (zero telemetry; minidumps stay in userData/crashDumps). Must run before ready.
@@ -1356,7 +1375,8 @@ const meetingAutoStart = bindMeetingAutoStartHost(
 )
 function setListeningActive(on: boolean): void {
   const listeningActive = isMeetingListening()
-  meetingAutoStart.noteListening(on); nextWaveRuntime?.noteListening(on)
+  meetingAutoStart.noteListening(on)
+  nextWaveRuntime?.noteListening(on)
   if (listeningActive === on) return
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
@@ -1425,7 +1445,8 @@ let lastBarHeight = BAR_HEIGHT // remember the bar's content height to restore o
 // the raised y back as the new position, and shrinking never undid it. One long answer therefore walked a
 // bar parked near the bottom all the way to the top of the screen, 24px at a time, and it stayed there.
 // Keeping the anchor separate lets the slide be temporary — up to fit, back down when the content shrinks.
-const userAnchor = createUserAnchor(() => win, screen); const orbPositionMemory = createOrbPositionMemory()
+const userAnchor = createUserAnchor(() => win, screen)
+const orbPositionMemory = createOrbPositionMemory()
 let currentWidth = BAR_WIDTH // window width; narrows to PILL_WIDTH while collapsed to the control mini-pill
 // Session chrome lives in overlay-state.ts. These read it; applyOverlayChrome is the only writer.
 // Mini-pill. Its short height must not replace lastBarHeight, or expanding flashes that tiny height.
@@ -2653,7 +2674,8 @@ function commitParkedOverlayBounds(park: { x: number; y: number; width: number; 
     applyRightEdgeBounds('rest', display)
     return
   }
-  win.setBounds(park, false); if (process.platform === 'win32') win.setBounds(park, false)
+  win.setBounds(park, false)
+  if (process.platform === 'win32') win.setBounds(park, false)
   try {
     const after = win.getBounds()
     if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
@@ -2684,7 +2706,11 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
       return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
     ownsDisplay: () =>
-      exclusiveStageLive() && !overlayWindowTransparent && win === w && !w.isMinimized() && !onboardingWindowMode.isWindowed()
+      exclusiveStageLive() &&
+      !overlayWindowTransparent &&
+      win === w &&
+      !w.isMinimized() &&
+      !onboardingWindowMode.isWindowed()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2879,10 +2905,18 @@ const onboardingWindowMode = createOnboardingWindowModeController({
   getWindow: () => win,
   isOnboardingLive: exclusiveStageLive,
   getDisplayForWindow: (w) => screen.getDisplayMatching(w.getBounds()),
-  stopExclusiveLocks: () => { stopExclusiveBoundsWatch(); stopExclusiveBoundsEventGuard() },
-  restoreExclusiveStage: (w) => { applyExclusiveOnboardingStage(w as BrowserWindow, screen.getDisplayMatching(w.getBounds())) },
+  stopExclusiveLocks: () => {
+    stopExclusiveBoundsWatch()
+    stopExclusiveBoundsEventGuard()
+  },
+  restoreExclusiveStage: (w) => {
+    applyExclusiveOnboardingStage(w as BrowserWindow, screen.getDisplayMatching(w.getBounds()))
+  },
   applyAlwaysOnTop: (w) => applyOverlayAlwaysOnTop(w as BrowserWindow),
-  onBoundsChange: (rect) => { currentWidth = rect.width; lastBarHeight = rect.height }
+  onBoundsChange: (rect) => {
+    currentWidth = rect.width
+    lastBarHeight = rect.height
+  }
 })
 function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
   return overlayAppWindow({
@@ -3439,9 +3473,20 @@ function setMinimizedWidth(narrow: boolean): void {
     })
     if (circleRest) {
       currentWidth = circleRest.width
-      const r = orbPositionMemory.restore(screen.getAllDisplays(), circleRest.width, circleRest.height, RESIZE_EDGE_MARGIN)
-      if (r && win && !win.isDestroyed()) { userAnchor.set(r.y, r.displayId); win.setBounds({ x: r.x, y: r.y, width: circleRest.width, height: circleRest.height }, false); orbDrag.resized(); return }
-      resizeTo(circleRest.height); return
+      const r = orbPositionMemory.restore(
+        screen.getAllDisplays(),
+        circleRest.width,
+        circleRest.height,
+        RESIZE_EDGE_MARGIN
+      )
+      if (r && win && !win.isDestroyed()) {
+        userAnchor.set(r.y, r.displayId)
+        win.setBounds({ x: r.x, y: r.y, width: circleRest.width, height: circleRest.height }, false)
+        orbDrag.resized()
+        return
+      }
+      resizeTo(circleRest.height)
+      return
     }
     currentWidth = PILL_WIDTH
     resizeTo(rememberBarContentHeight(lastBarHeight, BAR_IDLE_HEIGHT_PX))
@@ -3599,7 +3644,20 @@ function applyRightEdgeBounds(
 const pointerDisplayFollower = createPointerDisplayFollower<Electron.Display>()
 function overlayCursorWatchWanted(): boolean {
   if (exclusiveStageLive()) return false
-  try { const d = getSettings().onboardingDone; return shouldWatchOverlayCursor(process.platform, d, liveOverlayLayout()) || shouldWatchForPointerDisplayFollow({ platform: process.platform, onboardingDone: d, pinnedDisplay: displayTarget.pinned(), displayCount: screen.getAllDisplays().length }) } catch { return false }
+  try {
+    const d = getSettings().onboardingDone
+    return (
+      shouldWatchOverlayCursor(process.platform, d, liveOverlayLayout()) ||
+      shouldWatchForPointerDisplayFollow({
+        platform: process.platform,
+        onboardingDone: d,
+        pinnedDisplay: displayTarget.pinned(),
+        displayCount: screen.getAllDisplays().length
+      })
+    )
+  } catch {
+    return false
+  }
 }
 
 function stopOverlayCursorWatch(): void {
@@ -3610,8 +3668,11 @@ function stopOverlayCursorWatch(): void {
   overlayCursorWatchHovering = false
   overlayCursorWatchHeldCursor = null
   overlayCursorWatchEnteredAt = null
-  overlayCursorWatchLastPoint = null; overlayCursorWatchLastGeometryAt = 0; pointerDisplayFollower.reset()
-  releaseSettingsMtimeLease(); cancelOverlayLeavePark()
+  overlayCursorWatchLastPoint = null
+  overlayCursorWatchLastGeometryAt = 0
+  pointerDisplayFollower.reset()
+  releaseSettingsMtimeLease()
+  cancelOverlayLeavePark()
 }
 
 /** One cursor sample. A still pointer returns the next delay without getBounds or getSettings. */
@@ -3687,17 +3748,42 @@ function tickOverlayCursorWatch(): void {
     overlayCursorWatchEnteredAt = null
     return
   }
-  const layout = liveOverlayLayout(); const windowVisible = win.isVisible(); const cursor = screen.getCursorScreenPoint()
+  const layout = liveOverlayLayout()
+  const windowVisible = win.isVisible()
+  const cursor = screen.getCursorScreenPoint()
   let bounds = win.getBounds()
   const display = syncOverlayToPointerDisplay({
-    follower: pointerDisplayFollower, now: performance.now(), screen, pinnedDisplay: displayTarget.pinned(),
-    windowDisplay: screen.getDisplayMatching(bounds), cursor, layout, islandResting: islandResting(), windowVisible,
-    settingsSurfaceOpen: settingsSurfaceOpen(), windowMinimized: win.isMinimized(), bounds,
-    moveParked: (d) => { const p = parkedOverlayBounds(layout, d); currentWidth = p.width; commitParkedOverlayBounds(p); if (win) bounds = win.getBounds() },
-    moveBar: (d, b) => { const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN); const r = { ...pos, width: b.width, height: b.height }; if (win) { win.setBounds(r, false); win.setBounds(r, false); bounds = win.getBounds() } }
+    follower: pointerDisplayFollower,
+    now: performance.now(),
+    screen,
+    pinnedDisplay: displayTarget.pinned(),
+    windowDisplay: screen.getDisplayMatching(bounds),
+    cursor,
+    layout,
+    islandResting: islandResting(),
+    windowVisible,
+    settingsSurfaceOpen: settingsSurfaceOpen(),
+    windowMinimized: win.isMinimized(),
+    bounds,
+    moveParked: (d) => {
+      const p = parkedOverlayBounds(layout, d)
+      currentWidth = p.width
+      commitParkedOverlayBounds(p)
+      if (win) bounds = win.getBounds()
+    },
+    moveBar: (d, b) => {
+      const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN)
+      const r = { ...pos, width: b.width, height: b.height }
+      if (win) {
+        win.setBounds(r, false)
+        win.setBounds(r, false)
+        bounds = win.getBounds()
+      }
+    }
   })
   if (!overlayUsesHover(layout)) return
-  const placement = resolvedOverlayPlacementForDisplay(display); const rest = overlayHoverRestRect(layout, display)
+  const placement = resolvedOverlayPlacementForDisplay(display)
+  const rest = overlayHoverRestRect(layout, display)
   // An explicit Hide parks under the pointer. Reopening from the zone it is still in would undo the Hide.
   if (overlayParkLatched() && islandResting() && pointInRect(cursor, rest)) return
   applyOverlayChrome({ type: 'clear-latch' })
@@ -4053,7 +4139,9 @@ function applySettingsSurface(): void {
   applyOverlayChrome({ type: 'open-settings' })
   const display = displayTarget.current()
   const base = fitSettingsSurface(
-    settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN), display.workArea.height, BAR_MIN_HEIGHT
+    settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN),
+    display.workArea.height,
+    BAR_MIN_HEIGHT
   )
   const rect = {
     ...base,
@@ -4173,7 +4261,16 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
   if (!win || win.isDestroyed() || islandResting()) return
-  const topCenterHide = resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) !== 'right-edge' && shouldParkHideLayoutOnBlur({ layout: liveOverlayLayout(), islandResting: islandResting(), settingsOpen: settingsSurfaceOpen(), exclusiveStage: exclusiveStageLive(), listening: isMeetingListening(), minimized: isMinimized() })
+  const topCenterHide =
+    resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) !== 'right-edge' &&
+    shouldParkHideLayoutOnBlur({
+      layout: liveOverlayLayout(),
+      islandResting: islandResting(),
+      settingsOpen: settingsSurfaceOpen(),
+      exclusiveStage: exclusiveStageLive(),
+      listening: isMeetingListening(),
+      minimized: isMinimized()
+    })
   if (!rightEdgeSession.readerPending() && !topCenterHide) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
@@ -4945,9 +5042,11 @@ const { onFatal } = createFatalHandler({
   platform: process.platform,
   isOrphanScreenSourcesRejection,
   persistCrash,
-  warnCaptureRefusal: () => mainLog.warn('[capture] desktopCapturer rejected a screen-source request (Screen Recording not in effect)'),
+  warnCaptureRefusal: () =>
+    mainLog.warn('[capture] desktopCapturer rejected a screen-source request (Screen Recording not in effect)'),
   warnBenignTeardown: (msg) => mainLog.warn('[fatal-ignored] benign teardown error:', msg),
-  showMessageBox: (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)),
+  showMessageBox: (options) =>
+    win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options),
   exitAndRelaunch
 })
 
@@ -5062,7 +5161,13 @@ function startMeetingNotifier(): void {
     ownDomains,
     onExternalPreBrief: async (ev, info) => {
       const enrichment = await nextWaveRuntime?.getPreBriefEnrichment().catch(() => undefined)
-      const payload = await buildExternalPreBrief(ev, info, (meeting, ext) => loadExternalPreBriefContext(meeting, ext, ownDomains()), Date.now(), enrichment)
+      const payload = await buildExternalPreBrief(
+        ev,
+        info,
+        (meeting, ext) => loadExternalPreBriefContext(meeting, ext, ownDomains()),
+        Date.now(),
+        enrichment
+      )
       const targetWin = win && !win.isDestroyed() && getSettings().onboardingDone === true ? win : null
       if (targetWin) targetWin.webContents.send(IPC.externalPreBrief, payload)
       if (!targetWin || !targetWin.isVisible() || islandResting()) {
@@ -5072,15 +5177,24 @@ function startMeetingNotifier(): void {
             body: externalPreBriefNotificationText(payload),
             onClick: () => reveal('notification-click', { focus: false })
           })
-        } catch { /* OS notifications blocked */ }
+        } catch {
+          /* OS notifications blocked */
+        }
       }
     },
     notify: (title, body) => {
-      try { showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) }) } catch { /* OS notifications blocked */ }
+      try {
+        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
+      } catch {
+        /* OS notifications blocked */
+      }
     },
     warn: (message, error) => mainLog.warn(message, error)
   })
-  const runTick = (): void => void tick().catch((e) => mainLog.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e)))
+  const runTick = (): void =>
+    void tick().catch((e) =>
+      mainLog.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e))
+    )
   runTick()
   notifTimer = setInterval(runTick, 15_000)
   if (typeof notifTimer.unref === 'function') notifTimer.unref()
@@ -5122,10 +5236,22 @@ function buildTrayMenu(): Menu {
     {
       label: 'Troubleshooting',
       submenu: [
-        { label: 'Copy diagnostics summary', click: () => void copyDiagnosticsSummary({ auditTrailPath: auditLogPath(), identity: diagnosticsIdentity(), writeText: (text) => clipboard.writeText(text) }) },
+        {
+          label: 'Copy diagnostics summary',
+          click: () =>
+            void copyDiagnosticsSummary({
+              auditTrailPath: auditLogPath(),
+              identity: diagnosticsIdentity(),
+              writeText: (text) => clipboard.writeText(text)
+            })
+        },
         { label: 'Restart Métis window', enabled: !captureActiveForWindowRestart(), click: restartMetisWindow },
         { type: 'separator' },
-        { label: 'Force Quit Métis', accelerator: process.platform === 'darwin' ? EMERGENCY_FORCE_QUIT_ACCELERATOR : undefined, click: forceQuitMétis }
+        {
+          label: 'Force Quit Métis',
+          accelerator: process.platform === 'darwin' ? EMERGENCY_FORCE_QUIT_ACCELERATOR : undefined,
+          click: forceQuitMétis
+        }
       ]
     },
     { type: 'separator' },
@@ -5448,7 +5574,9 @@ function registerIpc(): void {
     return commandControl.cancel({ ...parsed.data, webContentsId: e.sender.id })
   })
   // Open the Privacy pane, and the M2-0429 Screen Recording Repair / "It's already on" / Show in Finder.
-  registerScreenPermissionIpc(assertMainWindow, { beforeOpenExternal: () => onboardingWindowMode.yieldForExternalApp() })
+  registerScreenPermissionIpc(assertMainWindow, {
+    beforeOpenExternal: () => onboardingWindowMode.yieldForExternalApp()
+  })
   registerSettingsSystemIpc({
     assertMainWindow,
     requireAuth,
@@ -5776,7 +5904,10 @@ function registerIpc(): void {
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
     if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
-    if ('showOnDisplay' in p) { displayTarget.refresh(); startOverlayCursorWatch() }
+    if ('showOnDisplay' in p) {
+      displayTarget.refresh()
+      startOverlayCursorWatch()
+    }
     // Only re-register global shortcuts when shortcuts changed; unregisterAll drops active dictation Escape.
     if ('shortcuts' in p) registerShortcuts()
     rebuildTrayMenu()
@@ -6000,7 +6131,14 @@ function registerIpc(): void {
     })
     return { ok: true }
   })
-  registerDustLoginCancelIpc({ ipcMain, assertMainWindow, cancel: () => { cancelDustDeviceLogin(); onboardingWindowMode.restoreFromBrowserHandoff() } })
+  registerDustLoginCancelIpc({
+    ipcMain,
+    assertMainWindow,
+    cancel: () => {
+      cancelDustDeviceLogin()
+      onboardingWindowMode.restoreFromBrowserHandoff()
+    }
+  })
 
   // --- CLI providers (Claude Code / Codex / Gemini) ---
   ipcMain.handle(IPC.cliTest, async (e, provider: unknown) => {
@@ -6437,14 +6575,27 @@ function registerIpc(): void {
     captureActive: () => captureActiveForWindowRestart() || voiceActions?.dictationActive() === true
   }).openReporter
   nextWaveRuntime = createProductionNextWaveWiring({
-    ipcMain, assertMainWindow, requireAuth, getSettings,
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
     userDataDir: app.getPath('userData'),
     getMainWindow: () => win,
     isListening: isMeetingListening,
-    stopListening: (reason) => { if (isMeetingListening()) { mainLog.info('[smart-auto-stop] stopping:', reason); sendHotkey('toggle-listen') } },
-    notify: (title, body) => { try { showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) }) } catch {} },
+    stopListening: (reason) => {
+      if (isMeetingListening()) {
+        mainLog.info('[smart-auto-stop] stopping:', reason)
+        sendHotkey('toggle-listen')
+      }
+    },
+    notify: (title, body) => {
+      try {
+        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
+      } catch {}
+    },
     getForegroundTitle: () => screenPreprocess.foreground()?.title ?? null,
-    logWarn: (m, d) => mainLog.warn(m, d), logError: (m, d) => mainLog.error(m, d)
+    logWarn: (m, d) => mainLog.warn(m, d),
+    logError: (m, d) => mainLog.error(m, d)
   })
 
   registerDiscardSavedTranscriptIpc({
@@ -8207,8 +8358,12 @@ function registerIpc(): void {
     noteOverlay('renderer')
   })
   registerWindowControlsIpc({
-    ipcMain, assertMainWindow, getWindow: () => win, onRestore: applyOverlayAlwaysOnTop,
-    toggleOnboardingWindowed: () => onboardingWindowMode.toggle(), getOnboardingWindowed: () => onboardingWindowMode.getState()
+    ipcMain,
+    assertMainWindow,
+    getWindow: () => win,
+    onRestore: applyOverlayAlwaysOnTop,
+    toggleOnboardingWindowed: () => onboardingWindowMode.toggle(),
+    getOnboardingWindowed: () => onboardingWindowMode.getState()
   })
   // Quit, Relaunch and the quit-flush ack (Q02); see quit-ipc.ts.
   registerQuitIpc({

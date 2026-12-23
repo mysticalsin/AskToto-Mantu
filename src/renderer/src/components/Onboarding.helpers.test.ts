@@ -617,7 +617,11 @@ describe('Q09 D1-11: a slow download is not an error', () => {
 describe('the Métis AI row always resolves', () => {
   const nowait = (): Promise<void> => Promise.resolve()
   it('settles on what settings say once they are there', async () => {
-    const out = await settleAiRowStatus(() => ({ providerReady: true, provider: 'anthropic' as const }), aiRowStatus, nowait)
+    const out = await settleAiRowStatus(
+      () => ({ providerReady: true, provider: 'anthropic' as const }),
+      aiRowStatus,
+      nowait
+    )
     expect(out.state).toBe('ready')
   })
   it('waits for settings that arrive late', async () => {

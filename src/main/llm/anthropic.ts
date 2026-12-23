@@ -46,7 +46,8 @@ function anthropicMessages(req: AskStart, includeVisionImage = true): Anthropic.
 }
 
 function isTtlRejection(e: unknown): boolean {
-  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  const blob =
+    `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
   return (
     (blob.includes('400') || blob.includes('invalid')) &&
     (blob.includes('ttl') || blob.includes('cache_control') || blob.includes('1h'))
@@ -55,7 +56,8 @@ function isTtlRejection(e: unknown): boolean {
 
 function isVisionRejection(e: unknown): boolean {
   const status = (e as { status?: number })?.status
-  const blob = `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
+  const blob =
+    `${e instanceof Error ? e.message : String(e)} ${JSON.stringify((e as { error?: unknown })?.error ?? '')}`.toLowerCase()
   // A refused model is not a refused picture: it goes to the next candidate instead.
   if (isModelUnavailable(errMsg(e))) return false
   return status === 400 || blob.includes('400') || blob.includes('image') || blob.includes('invalid_request_error')
@@ -68,9 +70,7 @@ function systemBlocks(opts: StreamOptions, ttl: CacheTtl): Anthropic.TextBlockPa
     ttl === '1h'
       ? ({ type: 'ephemeral', ttl: '1h' } as Anthropic.TextBlockParam['cache_control'] & { ttl: '1h' })
       : ({ type: 'ephemeral' } as Anthropic.TextBlockParam['cache_control'])
-  const blocks: Anthropic.TextBlockParam[] = [
-    { type: 'text', text: cached, cache_control: cacheControl }
-  ]
+  const blocks: Anthropic.TextBlockParam[] = [{ type: 'text', text: cached, cache_control: cacheControl }]
   if (volatile) blocks.push({ type: 'text', text: volatile })
   return blocks
 }
@@ -160,7 +160,9 @@ function streamClaudeModel(opts: StreamOptions): StreamHandle {
         wd.clear()
         const stopReason = typeof m.stop_reason === 'string' && m.stop_reason ? m.stop_reason : 'unexpected_eof'
         if (stopReason === 'refusal' && !emittedText) {
-          opts.handlers.onError('Claude declined to answer this request. Reword it, or pick another provider in Settings.')
+          opts.handlers.onError(
+            'Claude declined to answer this request. Reword it, or pick another provider in Settings.'
+          )
           return
         }
         const completion: StreamCompletion = {

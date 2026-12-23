@@ -61,9 +61,7 @@ export interface GeneralCacheKey {
   quoted: string[]
 }
 
-export type GeneralCacheEligibility =
-  | { eligible: true; key: GeneralCacheKey }
-  | { eligible: false; reason: string }
+export type GeneralCacheEligibility = { eligible: true; key: GeneralCacheKey } | { eligible: false; reason: string }
 
 export interface CachedGeneralAnswer {
   exactKey: string
@@ -122,17 +120,118 @@ const CONTRACTION_PAIRS: readonly [RegExp, string][] = [
 ]
 
 const STOPWORDS = new Set([
-  'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am',
-  'what', 'how', 'why', 'when', 'where', 'which', 'who', 'whom',
-  'do', 'does', 'did', 'can', 'could', 'would', 'should', 'will', 'shall', 'may', 'might',
-  'to', 'of', 'in', 'on', 'at', 'by', 'for', 'with', 'about', 'into', 'from', 'as', 'between', 'vs', 'versus',
-  'and', 'or', 'but', 'if', 'then', 'than', 'so', 'that', 'it', 'its', 'there', 'their',
-  'explain', 'define', 'describe', 'give', 'me', 'tell', 'please', 'briefly', 'short', 'simple', 'simply', 'quickly',
-  'mean', 'means', 'meaning', 'definition', 'work', 'works', 'used', 'use', 'using',
+  'a',
+  'an',
+  'the',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'being',
+  'am',
+  'what',
+  'how',
+  'why',
+  'when',
+  'where',
+  'which',
+  'who',
+  'whom',
+  'do',
+  'does',
+  'did',
+  'can',
+  'could',
+  'would',
+  'should',
+  'will',
+  'shall',
+  'may',
+  'might',
+  'to',
+  'of',
+  'in',
+  'on',
+  'at',
+  'by',
+  'for',
+  'with',
+  'about',
+  'into',
+  'from',
+  'as',
+  'between',
+  'vs',
+  'versus',
+  'and',
+  'or',
+  'but',
+  'if',
+  'then',
+  'than',
+  'so',
+  'that',
+  'it',
+  'its',
+  'there',
+  'their',
+  'explain',
+  'define',
+  'describe',
+  'give',
+  'me',
+  'tell',
+  'please',
+  'briefly',
+  'short',
+  'simple',
+  'simply',
+  'quickly',
+  'mean',
+  'means',
+  'meaning',
+  'definition',
+  'work',
+  'works',
+  'used',
+  'use',
+  'using',
   // French common question wrappers/articles
-  'le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'd', 'et', 'ou', 'en', 'au', 'aux', 'pour', 'par', 'sur',
-  'est', 'sont', 'que', 'quoi', 'quel', 'quelle', 'quels', 'quelles', 'comment', 'pourquoi', 'entre',
-  'explique', 'expliquer', 'definition', 'c', 'qu'
+  'le',
+  'la',
+  'les',
+  'un',
+  'une',
+  'des',
+  'du',
+  'de',
+  'd',
+  'et',
+  'ou',
+  'en',
+  'au',
+  'aux',
+  'pour',
+  'par',
+  'sur',
+  'est',
+  'sont',
+  'que',
+  'quoi',
+  'quel',
+  'quelle',
+  'quels',
+  'quelles',
+  'comment',
+  'pourquoi',
+  'entre',
+  'explique',
+  'expliquer',
+  'definition',
+  'c',
+  'qu'
 ])
 
 /** Build the cache scope partition key so language/register switches never cross-pollinate. */
@@ -218,11 +317,7 @@ function extractLockedTokens(raw: string, contentTokens: string[]): string[] {
 }
 
 /** Build the structured cache key for a prompt + output scope. */
-export function buildGeneralCacheKey(
-  rawPrompt: string,
-  outputLanguage: string,
-  askCaveman: string
-): GeneralCacheKey {
+export function buildGeneralCacheKey(rawPrompt: string, outputLanguage: string, askCaveman: string): GeneralCacheKey {
   const scopeKey = buildCacheScopeKey(outputLanguage, askCaveman)
   const canonicalPrompt = canonicalizeGeneralPrompt(rawPrompt)
   const contentTokens = extractContentTokens(canonicalPrompt)

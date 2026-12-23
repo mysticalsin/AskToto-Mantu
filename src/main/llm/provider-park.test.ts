@@ -11,7 +11,8 @@ vi.mock('../store', () => ({
   }
 }))
 
-import { limitReason } from '@shared/failover-line'
+import { failoverLine, limitReason } from '@shared/failover-line'
+import { resetModelMemory, withModelFallback } from '@shared/model-ladder'
 import { classifyExhaustion } from './exhaustion'
 import { markCliConnected, parkCliLimit, withParkReason } from './provider-park'
 import { isCoolingDown, recordExhausted, recordRateLimited, resetAllProviderHealth } from './provider-health'
@@ -114,5 +115,34 @@ describe('a signed-in but capped CLI is parked, not cleared (one source of truth
   it('a live verdict parks nothing', () => {
     parkCliLimit('claude-cli', 'live', 'ok')
     expect(isCoolingDown('claude-cli')).toBe(false)
+  })
+})
+
+describe('a model the provider refused', () => {
+  it('is told once, in the one-shot line under the bar', async () => {
+    resetModelMemory()
+    const ask = async (): Promise<void> => {
+      let calls = 0
+      withModelFallback(
+        { providerId: 'openai', model: 'gpt-4o', handlers: { onDelta: () => {}, onError: () => {} } },
+        (o) => {
+          if (o.model === 'gpt-4o' && calls++ === 0) o.handlers.onError('404 The model does not exist')
+          else o.handlers.onDelta('ok')
+          return { abort: () => {} }
+        }
+      )
+      await new Promise((r) => setTimeout(r, 0))
+    }
+    await ask()
+    const told = withParkReason(null)
+    expect(told).toMatchObject({ from: 'gpt-4o', to: 'gpt-6.1-terra' })
+    expect(failoverLine(told!.from, told!.to, told!.reason)).toBe(
+      'GPT · OpenAI did not accept gpt-4o, so gpt-6.1-terra answered.'
+    )
+    await ask()
+    expect(withParkReason(null)?.at).toBe(told!.at)
+    expect(withParkReason({ from: 'openai', to: 'groq', at: told!.at + 1, reason: 'failover' })?.to).toBe('groq')
+    resetModelMemory()
+    expect(withParkReason(null)).toBeNull()
   })
 })

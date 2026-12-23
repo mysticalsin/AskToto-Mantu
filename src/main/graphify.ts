@@ -685,7 +685,9 @@ export function pruneGraphData<T extends { nodes: GNode[]; links: GLink[] }>(
   }
 
   const nextNodes = remainingNodes.filter((n) => keptIds.has(n.id))
-  const nextLinks = remainingLinks.filter((l) => keptIds.has(linkEndpointId(l.source)) && keptIds.has(linkEndpointId(l.target)))
+  const nextLinks = remainingLinks.filter(
+    (l) => keptIds.has(linkEndpointId(l.source)) && keptIds.has(linkEndpointId(l.target))
+  )
   return {
     graph: { ...graph, nodes: nextNodes, links: nextLinks },
     removedNodes: nodes.length - nextNodes.length,
@@ -1039,9 +1041,7 @@ export async function syncGraphFromBrain(s: Settings = getSettings()): Promise<b
       if (existing.source !== 'metis-brain' && Array.isArray(existing.nodes) && existing.nodes.length > 0) {
         const brainGraph = readGraph(s)
         const existingDocs = new Set(
-          existing.nodes
-            .filter((n) => isDocumentNode(n))
-            .map((n) => (n.source_file ? basename(n.source_file) : n.id))
+          existing.nodes.filter((n) => isDocumentNode(n)).map((n) => (n.source_file ? basename(n.source_file) : n.id))
         )
         const idx = readIndex(s)
         const allRepresented = brainGraph.nodes

@@ -88,9 +88,7 @@ function pruneEntries(
   maxEntries: number,
   maxBytes: number
 ): CachedGeneralAnswer[] {
-  const live = entries
-    .filter((e) => nowMs - e.createdAt <= ttlMs)
-    .sort((a, b) => a.lastHitAt - b.lastHitAt)
+  const live = entries.filter((e) => nowMs - e.createdAt <= ttlMs).sort((a, b) => a.lastHitAt - b.lastHitAt)
   let totalBytes = live.reduce((sum, e) => sum + entryBytes(e), 0)
   while (live.length > maxEntries || totalBytes > maxBytes) {
     const evicted = live.shift()
@@ -162,10 +160,7 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
         lastHitAt: nowMs,
         hitCount: hit.entry.hitCount + 1
       }
-      const nextEntries = [
-        ...doc.entries.filter((e) => e.exactKey !== hit.entry.exactKey),
-        updatedEntry
-      ]
+      const nextEntries = [...doc.entries.filter((e) => e.exactKey !== hit.entry.exactKey), updatedEntry]
       const nextDoc: Doc = {
         ...doc,
         totalHits: doc.totalHits + 1,
@@ -175,12 +170,7 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
       hotScopeTag = scopeTag(scope)
       hotDoc = nextDoc
       // Persist hit stats & LRU bump asynchronously so the hit path stays sub-millisecond.
-      void core
-        .transact(
-          () => ({ commit: true, doc: nextDoc, value: true }),
-          scope
-        )
-        .catch(() => {})
+      void core.transact(() => ({ commit: true, doc: nextDoc, value: true }), scope).catch(() => {})
       return { ...hit, entry: updatedEntry }
     },
 
@@ -201,10 +191,7 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
       if (entryBytes(nextEntry) > maxBytes) return false
 
       const res = await core.transact((doc) => {
-        const merged = [
-          ...doc.entries.filter((e) => e.exactKey !== key.exactKey),
-          nextEntry
-        ]
+        const merged = [...doc.entries.filter((e) => e.exactKey !== key.exactKey), nextEntry]
         const pruned = pruneEntries(merged, nowMs, ttlMs, maxEntries, maxBytes)
         const nextDoc: Doc = { ...doc, entries: pruned }
         return { commit: true, doc: nextDoc, value: nextDoc }

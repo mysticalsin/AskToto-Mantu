@@ -10,7 +10,6 @@
  */
 import { PROVIDERS, PROVIDER_IDS, isDustReady, type ProviderId } from './providers'
 
-
 /**
  * The CLIs Ask can run, in pick order: Claude Code, Codex, Gemini CLI. (Cursor agent has no reliable stdin one-shot,
  * so it is detect-only.)

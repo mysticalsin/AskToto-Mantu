@@ -32,13 +32,20 @@ describe('general-answer-cache-store', () => {
     const cache1 = createGeneralAnswerCache(dir, ownerSession, codec, () => PID)
 
     const key = buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'auto', 'off')
-    expect(await cache1.put(key, 'CAPEX is capital expenditure; OPEX is operating expense.', { inputTokens: 300, outputTokens: 120 })).toBe(true)
+    expect(
+      await cache1.put(key, 'CAPEX is capital expenditure; OPEX is operating expense.', {
+        inputTokens: 300,
+        outputTokens: 120
+      })
+    ).toBe(true)
     expect(existsSync(join(dir, 'general-answer-cache'))).toBe(true)
     expect(readdirSync(join(dir, 'general-answer-cache'))).toEqual([`${PID}.bin`])
 
     // Fresh instance simulates app restart (cold load from sealed file)
     const cache2 = createGeneralAnswerCache(dir, ownerSession, codec, () => PID)
-    const hit = await cache2.lookup(buildGeneralCacheKey("Hey Metis, what's the difference between CAPEX and OPEX?", 'auto', 'off'))
+    const hit = await cache2.lookup(
+      buildGeneralCacheKey("Hey Metis, what's the difference between CAPEX and OPEX?", 'auto', 'off')
+    )
     expect(hit).not.toBeNull()
     expect(hit?.matchKind).toBe('exact')
     expect(hit?.entry.answer).toContain('CAPEX')
