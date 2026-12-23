@@ -77,6 +77,7 @@ export function createSpeechPackBridge(transport: {
     },
     whisperTierInstall(options?: {
       target?: 'whisper' | 'voxtral' | 'cohere'
+      automatic?: boolean
     }): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
       const invokeInstall = options
         ? transport.invoke(IPC.whisperTierInstall, options)

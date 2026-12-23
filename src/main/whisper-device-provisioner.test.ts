@@ -197,6 +197,13 @@ describe('whisper-device-provisioner', () => {
     expect(h.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('gives a meeting start Base after a removal, and keeps the removal for later automatic runs', async () => {
+    const h = setupHarness()
+    await h.provisioner.removeWhisperDeviceModels()
+    expect((await h.provisioner.installRecommendedWhisperTier({ explicit: false }))?.tier.id).toBe('whisper-base')
+    expect(await h.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+  })
+
   it('respects cloud-only policy, egress block, and user removal', async () => {
     const cloudOnly = setupHarness({ isCloudOnly: () => true })
     expect(await cloudOnly.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()

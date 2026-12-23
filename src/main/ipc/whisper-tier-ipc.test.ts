@@ -132,6 +132,9 @@ describe('whisper-tier-ipc', () => {
     const installed = await h.handlers.get(IPC.whisperTierInstall)!({})
     expect(installed).toMatchObject({ ok: true })
     expect(h.installRecommendedTier).toHaveBeenCalledTimes(1)
+    expect(h.installRecommendedTier).toHaveBeenLastCalledWith(false)
+    await h.handlers.get(IPC.whisperTierInstall)!({}, { automatic: true })
+    expect(h.installRecommendedTier).toHaveBeenLastCalledWith(true)
 
     const removed = await h.handlers.get(IPC.whisperTierRemove)!({})
     expect(removed).toMatchObject({ ok: true })

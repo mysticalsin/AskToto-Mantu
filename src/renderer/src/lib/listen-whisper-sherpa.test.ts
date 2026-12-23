@@ -59,6 +59,7 @@ describe('listen-whisper-sherpa', () => {
     })
 
     expect(whisperTierInstall).toHaveBeenCalledTimes(1)
+    expect(whisperTierInstall).toHaveBeenCalledWith({ automatic: true })
     expect(setReadyNow).toHaveBeenLastCalledWith(true)
     expect(onReady).toHaveBeenCalledWith({
       engine: 'whisper',

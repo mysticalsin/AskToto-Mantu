@@ -42,7 +42,8 @@ export interface WhisperTierIpcDependencies {
   requireAuth(): boolean
   takeHotPath(bucket: 'asr-feed'): boolean
   getTierState(): Promise<WhisperDeviceTierState>
-  installRecommendedTier(): Promise<InstalledWhisperTier | null>
+  /** `automatic` is a meeting start asking; a click in Settings is not. */
+  installRecommendedTier(automatic: boolean): Promise<InstalledWhisperTier | null>
   removeModels(): Promise<void>
   getVoxtralState?(): Promise<VoxtralDeviceState>
   installVoxtral?(): Promise<InstalledVoxtralFiles | null>
@@ -215,7 +216,8 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
         }
         return { ok: true, state }
       }
-      const installed = await installRecommendedTier()
+      const automatic = (raw as { automatic?: unknown } | null | undefined)?.automatic === true
+      const installed = await installRecommendedTier(automatic)
       invalidateCaches()
       const state = await readCombinedState({ bypassCache: true })
       if (!installed && !state.ready) {

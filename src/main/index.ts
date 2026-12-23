@@ -6563,7 +6563,7 @@ function registerIpc(): void {
     requireAuth,
     takeHotPath,
     getTierState: getWhisperDeviceTierState,
-    installRecommendedTier: () => installRecommendedWhisperTier({ explicit: true }),
+    installRecommendedTier: (automatic) => installRecommendedWhisperTier({ explicit: !automatic }),
     removeModels: removeWhisperDeviceModels,
     getVoxtralState: getVoxtralDeviceState,
     installVoxtral: installVoxtralModel,
