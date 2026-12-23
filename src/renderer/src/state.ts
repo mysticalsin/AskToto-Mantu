@@ -388,8 +388,8 @@ export function useAsk(): {
               instant: m.instant,
               cached: m.cached,
               savedTokens: m.savedTokens,
-              // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
-              // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
+              deeper: m.deeper,
+              // Screen grounding is MAIN's verdict (MQA-180): run() only knows the intent it sent. Absent = no verdict.
               ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})
             }
           : a

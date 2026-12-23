@@ -898,10 +898,9 @@ export const StreamMetaSchema = z.object({
   id: z.string(),
   provider: ProviderIdSchema,
   tier: z.enum(['base', 'think', 'deep']),
-  /** Whether THIS answer is really grounded in the user's screen. Sent only where main is the authority:
-   *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay
-   *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
+  /** Whether THIS answer is really grounded in the user's screen. Sent only where main is the authority: a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
   usedScreen: z.boolean().optional(),
+  deeper: z.boolean().optional(), // the cheap model handed this question over
   instant: z.boolean().optional(), // computed on this device: no provider answered
   cached: z.boolean().optional(), // answered from the local general-question cache at 0 LLM tokens
   savedTokens: z.number().optional() // estimated LLM tokens saved by this cache hit

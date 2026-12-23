@@ -285,6 +285,7 @@ function runCompletionOnce(
       kind: def.kind,
       apiKey: picked.operatorTransport ? '' : key,
       viaOperator: !!picked.operatorTransport,
+      modelPinned: def.kind !== 'cli' && resolveManagedModel(s, 'recap', provider, '') !== '',
       operatorTransport: picked.operatorTransport,
       baseURL: picked.operatorTransport ? undefined : providerBaseUrl(provider, s),
       workspaceId: s.dustWorkspaceId,
@@ -294,13 +295,12 @@ function runCompletionOnce(
       maxOutputTokens: isLocal ? LOCAL_EXTRACTION_OUTPUT_TOKENS : undefined,
       // A meeting recap pre-empts this call; runCompletionYielding resends it once the recap is done.
       background: isLocal ? true : undefined,
-      // MQA-100: force syntactically valid JSON out of the small bundled model. Extraction parses the
-      // reply as JSON, and the 0.8B model intermittently returns an unterminated object — observed live
-      // as "No complete JSON object in model output" on a real meeting, which leaves that meeting
-      // unindexed until a later reconcile happens to retry it. llama-server compiles this into a GBNF
-      // grammar and masks every token that would break the syntax, so truncation becomes impossible
-      // rather than merely unlikely. Local only: cloud providers already return well-formed JSON, and
-      // sending them a param some proxies reject would risk a working path to fix one that isn't.
+      // MQA-100: force syntactically valid JSON out of the small bundled model. Extraction parses the reply as JSON, and
+      // the 0.8B model intermittently returns an unterminated object, observed live as "No complete JSON object in
+      // model output" on a real meeting, which leaves that meeting unindexed until a later reconcile happens to retry
+      // it. llama-server compiles this into a GBNF grammar and masks every token that would break the syntax, so
+      // truncation becomes impossible rather than merely unlikely. Local only: cloud providers already return
+      // well-formed JSON, and sending them a param some proxies reject would risk a working path to fix one that isn't.
       responseFormat: isLocal ? { type: 'json_object' } : undefined,
       freshConversation: true, // Isolates non-Dust providers from the live meeting; ingest never reaches Dust.
       system,

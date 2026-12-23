@@ -205,6 +205,8 @@ import {
   allowCrossProviderFailover,
   resolveRoutingMode
 } from './llm/local-routing'
+import { createAskStepUp } from './llm/ask-step-up'
+import { failoverOrder } from './llm/failover-order'
 import {
   CLI_PROVIDER_IDS,
   isDustChatForbidden,
@@ -1080,7 +1082,7 @@ import {
   reasoningEffortFor,
   type ProviderId
 } from '@shared/providers'
-import { askMetrics, planAsk } from './ask-route'
+import { askMetrics, planAsk, isLocalOnlyOrg } from './ask-route'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
 import { adaptAcceleratorForPlatform, isSafeAccelerator } from '@shared/accelerator'
@@ -7099,36 +7101,10 @@ function registerIpc(): void {
         // failover line), letting the flow fall through to the reconnect-Dust message instead.
         if (!allowCrossProviderFailover(req)) return null
         const tier = route.tier
-        // MQA-269: a user-authored chain IS the priority. When present it replaces both sort keys —
-        // providerPriority's CLI bucket-swap and preferFree's free-tier float — because both exist to GUESS
-        // an order the user has now stated outright. Silently re-sorting a chain the user typed is the
-        // failure mode this field exists to end; preferFree in particular would reorder it at exactly the
-        // moment the order matters most (the primary just ran out). Providers not in the chain are appended
-        // after it, still in declaration order — a chain is a preference, not an allowlist, so a key added
-        // later remains a reachable backup without re-editing the chain.
-        // Ids are filtered through PROVIDERS so a stale profile naming a retired provider cannot crash, and
-        // deduped so a hand-edited settings file cannot make one provider eat two attempts.
-        const userOrder = s.providerFallbackOrder.filter(
-          (p, i, a) => p in PROVIDERS && a.indexOf(p) === i
-        ) as ProviderId[]
-        const all = Object.keys(PROVIDERS) as ProviderId[]
-        // Candidate order (no chain) honors the CLI-vs-API priority: when 'cli', CLI-kind providers sort
-        // first so a failover reaches for another local CLI before a metered API. V8's Array.sort is
-        // stable, so equal-rank providers keep their PROVIDERS declaration order; 'api' (default) leaves
-        // the order unchanged. `preferFree` (set when the primary just ran OUT of credit/tokens, gated on
-        // resilience.preferFreeOnExhaustion) adds a secondary key that floats free-tier providers ahead of
-        // paid ones — "prefer a free backup when the paid one is spent" — without touching the normal order.
-        const order = userOrder.length
-          ? [...userOrder, ...all.filter((p) => !userOrder.includes(p))]
-          : all.slice().sort((a, b) => {
-              const cliRank =
-                s.providerPriority === 'cli'
-                  ? (PROVIDERS[a].kind === 'cli' ? 0 : 1) - (PROVIDERS[b].kind === 'cli' ? 0 : 1)
-                  : 0
-              if (cliRank !== 0) return cliRank
-              if (preferFree) return (PROVIDERS[a].freeTier ? 0 : 1) - (PROVIDERS[b].freeTier ? 0 : 1)
-              return 0
-            })
+        // MQA-269: a user-authored chain IS the priority; without one the cheapest ready provider goes first.
+        const userOrder = s.providerFallbackOrder.filter((p) => p in PROVIDERS)
+        const cliFirst = s.providerPriority === 'cli'
+        const order = failoverOrder({ userOrder, cliFirst })
         const eligible = (p: ProviderId): boolean => {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
@@ -7168,12 +7144,12 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit.
+        // OPERATOR.md order 2: the other connected CLI is next, unless the person wrote their own order.
         const cliNext = workingCliOrder({
           cliConnected: s.cliConnected,
           lastClickedCli: s.lastClickedCli,
           allowed
-        }).find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
+        }).find((p) => !userOrder.length && eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
         if (cliNext) return cliNext
         const fundedNext = operatorFundedProviders().find(
           (p) =>
@@ -7225,6 +7201,13 @@ function registerIpc(): void {
         return true
       }
 
+      const stepUp = createAskStepUp({
+        req,
+        settings: s,
+        localOnly: isLocalOnlyOrg(orgAllowed),
+        pinned: (p) =>
+          resolveManagedModel(s, 'askChat', p, '') !== '' || (!getApiKey(p) && operatorFundedProviders().includes(p))
+      })
       // Validate a provider, start the stream, and on a PRE-token (TTFT) failure retry the same provider
       // (transient errors) then fall over to the next one. `retryCount` tracks same-provider transient
       // retries; failover resets it (each provider gets its own retry budget).
@@ -7383,7 +7366,7 @@ function registerIpc(): void {
         auditLog('provider.request', { provider, model, mode: req.mode, tier, retry: attempted.length > 0 })
         // Tell the waiting UI WHO is answering ("Asking your Dust agent…") — re-sent on retry/failover so
         // the display follows the live attempt. Metadata only (provider id + tier), never the model/agent id.
-        turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded })
+        turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded, deeper: stepUp.taken })
         // Per-tier idle budget: a live suggest gives up fast to stay real-time; recaps + deep answers get the
         // full headroom. Bounds time-to-first-token and triggers failover when a provider stalls before a token.
         const baseIdleMs =
@@ -7432,13 +7415,20 @@ function registerIpc(): void {
         // this one onDelta, so the guarantee holds for cloud, CLI, Dust, a custom endpoint and on-device
         // alike, instead of being re-implemented per strategy and drifting.
         const think = new ThinkStripper()
+        // The cheap step may hand the question over: then this leg stops and the same ask runs one step up.
+        const leg = stepUp.leg(provider, tier, () => {
+          streams.delete(req.id)
+          route.tier = 'think'
+          attempt(provider, attempted, 0)
+        })
         const cacheAnswerChunks: string[] = []
         let cacheAnswerChars = 0
         // Every visible token goes through here. `gotToken` tracks VISIBLE output, not raw deltas:
         // a model part-way through a think block has not answered yet, so it must not stop the
         // empty-answer failover or report a TTFT it has not earned. The provider stall watchdog still
         // sees the raw deltas, so a long think cannot trip a timeout.
-        const paint = (text: string): void => {
+        const paint = (raw: string): void => show(leg.push(raw))
+        const show = (text: string): void => {
           if (!text) return
           if (!gotToken) {
             ttftMs = Date.now() - startedAt
@@ -7456,6 +7446,7 @@ function registerIpc(): void {
         }
         // Transport errors and explicit incomplete terminals share the same retry policy.
         const failAttempt = (message: string): void => {
+          if (leg.handedOver) return
           streams.delete(req.id)
           auditLog('provider.failed', { provider, gotToken, retry: retryCount })
           // "You ran out" — a rate limit (429), spent credit, or a Claude Pro / Codex subscription
@@ -7594,11 +7585,13 @@ function registerIpc(): void {
           s.askCaveman,
           s.codingLevel
         )
+        systemParts.volatile += leg.rule
         const handle = createStream({
           providerId: provider,
           kind: def.kind,
           apiKey: viaOperator ? '' : key,
           viaOperator,
+          modelPinned: def.kind !== 'cli' && resolveManagedModel(s, 'askChat', provider, '') !== '',
           operatorTransport: operatorTransport ?? undefined,
           baseURL,
           workspaceId: s.dustWorkspaceId,
@@ -7630,6 +7623,9 @@ function registerIpc(): void {
               // BEFORE the !gotToken check below, or a response that was entirely one unclosed think block
               // would be judged content-less and fail over despite having something to show.
               paint(think.flush())
+              show(leg.end())
+              // An empty or declined cheap answer is asked once more one step up before any error.
+              if (leg.handedOver || (!gotToken && leg.escalate())) return
               // Terminal transport delivery is not necessarily a completed answer (token ceiling,
               // unexpected EOF, etc.). Keep partial output, but never count it as delivered success.
               // Do not expose the raw provider-controlled reason in feedback or audit logs.
@@ -7672,9 +7668,10 @@ function registerIpc(): void {
                 req,
                 settings: s,
                 provider,
-                model,
+                model: completion?.model ?? model,
                 tier,
                 viaOperator,
+                steppedUp: stepUp.taken,
                 ttftMs,
                 startedAt,
                 usage: u,
@@ -7690,7 +7687,7 @@ function registerIpc(): void {
             onError: failAttempt
           }
         })
-        streams.set(req.id, handle)
+        if (leg.attach(handle)) streams.set(req.id, handle)
       }
 
       // OPERATOR.md: a connected working CLI wins every user question (last-clicked primary).

@@ -163,6 +163,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         cached={visibleAskAnswer?.cached}
         savedTokens={visibleAskAnswer?.savedTokens}
         awaitingFirst={visibleAskAnswer?.awaitingFirst}
+        deeper={visibleAskAnswer?.deeper}
         completion={capturing ? undefined : answerEnding(visibleAskAnswer)}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:''.
         // There is nothing for retryAnswer to replay, so the button must not render at all
