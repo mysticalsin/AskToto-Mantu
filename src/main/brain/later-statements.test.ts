@@ -78,6 +78,26 @@ describe('a value corrected later is kept in its later form', () => {
     expect(out.commitments[0].due_hint).toBe('September')
   })
 
+  it('reaches the fact quoted from where the refused value was first said', () => {
+    const t = md(
+      'T: The hosting contract with the current supplier ends end of June.',
+      'Y: Noted.',
+      'T: A small correction, the hosting contract ends end of September, not end of June.'
+    )
+    const out = verifyExtraction(
+      x({
+        signals: [
+          signal(
+            'The hosting contract ends end of June',
+            'The hosting contract with the current supplier ends end of June.'
+          )
+        ]
+      }),
+      t
+    )
+    expect(out.signals[0].statement).toBe('The hosting contract ends end of September')
+  })
+
   it('gives a promise to the person who took it over', () => {
     const out = verifyExtraction(
       x({
@@ -119,6 +139,22 @@ describe('what cannot be settled is marked unconfirmed', () => {
 })
 
 describe('correct facts are left alone', () => {
+  it('does not take back a decision because the model added a word another sentence holds', () => {
+    const said = 'T: The committee approved the scope. The billing part is on hold for another project.'
+    const out = verifyExtraction(
+      x({ signals: [signal('The committee approved the project scope', 'The committee approved the scope.')] }),
+      md(said)
+    )
+    expect(out.signals[0].confidence).toBe('EXTRACTED')
+  })
+
+  it('leaves a fact that already tells the change, in another language than the correction', () => {
+    const said = ['T: São 18 usuários no piloto.', 'T: Não são 18 usuários, são 25 usuários.']
+    const statement = 'Pilot grew from 18 to 25 users'
+    const out = verifyExtraction(x({ signals: [signal(statement, said[0].slice(3))] }), md(...said))
+    expect(out.signals[0].statement).toBe(statement)
+  })
+
   it.each([
     ['T: The pilot ends on the 5th. The rollout starts on the 12th.', 'Pilot ends on the 5th'],
     ['T: We can accept an uplift, but not 15 percent.', 'Client refuses 15 percent'],

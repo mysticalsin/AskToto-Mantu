@@ -247,10 +247,16 @@ describe('reading one meeting', () => {
     }
   })
 
-  it('tells the cheap model, and only it, that a joke is not a finding', async () => {
+  it('tells both measured models that a line said for laughs is not a finding', async () => {
     const { systems, result } = run(JSON.stringify(AMOUNT_READ))
     await result
-    expect(systems.map((s) => /\bjoke\b/i.test(s))).toEqual([true, false])
+    expect(systems.map((s) => /\bjoke\b/i.test(s))).toEqual([true, true])
+  })
+
+  it('leaves the request as it was for a picked model or an unmeasured provider', async () => {
+    const { systems, result } = run(null)
+    await result
+    expect(systems.map((s) => /\bjoke\b/i.test(s))).toEqual([false])
   })
 
   it('asks the step-up model once when the cheap reply is unreadable or cut', async () => {
