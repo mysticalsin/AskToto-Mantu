@@ -107,3 +107,19 @@ describe('Today', () => {
     expect(findTargets(data, 'contoso').map((t) => t.kind)).toEqual(['account', 'deal'])
   })
 })
+
+describe('timing words become a date from the day of the meeting', () => {
+  // Met on Wednesday 9 December with no calendar invite: the meeting's own day is all there is.
+  const data = {
+    deals: [deal('d1', 'Contoso', [promise('Send the quote', 'you', '2026-12-09', { due_hint: 'by Friday' })], ['2026-12-09'])],
+    people: [],
+    accounts: [],
+    calls: [],
+    meetings_feed: []
+  } as unknown as DashboardData
+
+  it('lists it as overdue, keeping the words said', () => {
+    expect(openPromises(data, TODAY).yours[0]).toMatchObject({ due: '2026-12-11', said: 'by Friday', old: false })
+    expect(todoRows(data, TODAY).first[0]).toMatchObject({ kind: 'due', due: '2026-12-11', said: 'by Friday' })
+  })
+})
