@@ -20,8 +20,7 @@ import {
   selectActiveCalendarMeeting,
   setActiveMeetingContext
 } from './meeting-attendees-context'
-import { noteCallWindowTitles, pinRecordingInvite } from '../../recording-invite'
-import { noteRecording } from '../live-coach/recording-session'
+import { noteCallWindowTitles, noteRecording, pinRecordingInvite } from '../../recording-invite'
 import type { CalendarEventWithAttendees } from '../../calendar'
 
 const NOW = Date.parse('2026-11-30T14:00:00Z')

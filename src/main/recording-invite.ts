@@ -6,7 +6,7 @@
 import { judgeCallWindows } from './call-window-match'
 import { recordingMeetingStart } from './features/live-coach/recording-session'
 
-export { onRecordingEnded, recordingMeetingStart } from './features/live-coach/recording-session'
+export { noteRecording, onRecordingEnded, recordingMeetingStart } from './features/live-coach/recording-session'
 
 export interface RecordingInvite {
   operatorName: string | null

@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -19,6 +17,7 @@ vi.mock('./credential-account-switch', () => ({
 }))
 vi.mock('./lifecycle/owner-session-wiring', () => ({ currentOwnerSession: () => null }))
 
+import { readModuleSource } from '../test-helpers/module-source'
 import type { CalendarEventWithAttendees } from './calendar'
 import { noteRecording } from './features/live-coach/recording-session'
 import * as meetingState from './features/speaker-attribution/active-meeting-state'
@@ -58,12 +57,8 @@ afterEach(() => noteRecording(false))
 describe('speaker naming after stop', () => {
   /** Runs main's own completeLiveSpeakerReceipt, with its speaker-naming dependencies, out of index.ts. */
   function completeReceipt(startedAt: number, seen: (readonly string[] | undefined)[]): void {
-    const source = ts.createSourceFile(
-      'index.ts',
-      readFileSync(join(__dirname, 'index.ts'), 'utf8'),
-      ts.ScriptTarget.Latest,
-      true
-    )
+    const main = readModuleSource(__dirname, './index')
+    const source = ts.createSourceFile(main.path, main.text, ts.ScriptTarget.Latest, true)
     const wanted = [
       'completeLiveSpeakerReceipt',
       'speakerPostStopDeps',

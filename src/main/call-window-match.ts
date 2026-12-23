@@ -8,12 +8,12 @@ export type CallWindowVerdict = 'matched' | 'other' | 'unknown'
 const PLAIN_SUBJECTS = new Set(['meeting', 'call', 'sync', 'chat', 'calendar', 'microsoft teams', 'zoom meeting'])
 const MEET_CODE = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/
 const NAMED_TEAMS_CALL = /^(?:call with|meeting with|appel avec|réunion avec) (.+?) \|.*teams/
-const NAMED_MEET = /^meet [-–—] (.+?)(?: [-–—] .*)?$/
+const NAMED_MEET = /^meet [-\u2013\u2014] (.+?)(?: [-\u2013\u2014] .*)?$/
 
 const normalize = (raw: string): string => raw.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim()
 const framed = (raw: string): string =>
   `|${normalize(raw)
-    .split(/ *\| *| [-–—] /)
+    .split(/ *\| *| [-\u2013\u2014] /)
     .join('|')}|`
 
 export function judgeCallWindows(
