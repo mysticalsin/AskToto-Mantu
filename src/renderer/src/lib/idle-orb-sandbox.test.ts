@@ -36,14 +36,14 @@ describe('sandboxed idle-orb bridge and 120 fps visible cadence', () => {
     delete host.metisPerf
     expect(readIdleOrbSources()).toEqual({ envValue: undefined, argv: undefined, bridged: false })
     expect(idleOrbCadenceOff(readIdleOrbSources())).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
 
     host.metisPerf = { idleOrbOff: true }
     expect(readIdleOrbSources()).toEqual({ envValue: undefined, argv: undefined, bridged: true })
     expect(idleOrbCadenceOff(readIdleOrbSources())).toBe(true)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_AMBIENT)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_ENGAGED)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_AMBIENT)
     expect(REST_ORB_FPS_IDLE).toBe(15)
     expect(REST_ORB_FPS_ENGAGED).toBe(120)
     expect(REST_ORB_FPS_AMBIENT).toBe(120)
@@ -53,32 +53,32 @@ describe('sandboxed idle-orb bridge and 120 fps visible cadence', () => {
     host.process = undefined
     delete host.metisPerf
     expect(readIdleOrbSources().bridged).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
     host.metisPerf = {}
     expect(readIdleOrbSources().bridged).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
     host.metisPerf = { idleOrbOff: false }
     expect(readIdleOrbSources().bridged).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
     host.metisPerf = { idleOrbOff: 1 as unknown as boolean }
     expect(readIdleOrbSources().bridged).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
     delete host.metisPerf
     expect(readIdleOrbSources().bridged).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
-    expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: false, engaged: false, lowSpecHardware: false })).toBe(ORB_FPS_MAX)
   })
 
   it('paces the Jarvis cloud by state with and without the bridge when process is absent', () => {
     host.process = undefined
     delete host.metisPerf
-    expect(jarvisLoopFps('idle')).toBe(15)
-    expect(jarvisLoopFps('idle')).toBe(REST_ORB_FPS_IDLE)
-    expect(jarvisLoopFps('listening')).toBe(CALM_ORB_FPS)
+    expect(jarvisLoopFps('idle', undefined, false)).toBe(15)
+    expect(jarvisLoopFps('idle', undefined, false)).toBe(REST_ORB_FPS_IDLE)
+    expect(jarvisLoopFps('listening', undefined, false)).toBe(CALM_ORB_FPS)
     expect(jarvisLoopFps('thinking')).toBe(ORB_FPS_MAX)
     expect(jarvisLoopFps('speaking')).toBe(ORB_FPS_MAX)
     host.metisPerf = { idleOrbOff: true }
-    expect(jarvisLoopFps('idle')).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', undefined, false)).toBe(ORB_FPS_MAX)
     expect(jarvisLoopFps('speaking')).toBe(ORB_FPS_MAX)
   })
 })

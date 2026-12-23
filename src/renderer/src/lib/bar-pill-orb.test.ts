@@ -149,7 +149,7 @@ describe('bar pill thinking-orb circle', () => {
     const recAt = block.indexOf('.rec-dot {')
     expect(recAt).toBeGreaterThan(block.indexOf('animation-duration: 0ms !important'))
     const recRule = block.slice(recAt, block.indexOf('}', recAt) + 1)
-    expect(recRule).toMatch(/animation:\s*asktoto-loading-pulse 1\.4s ease-in-out infinite !important;/)
+    expect(recRule).toMatch(/animation:\s*asktoto-loading-pulse 1\.4s steps\(6\) infinite !important;/)
     expect(recRule).toMatch(/animation-duration:\s*1\.4s\s*!important;/)
     expect(recRule).not.toMatch(/transform|scale/)
     expect(block).not.toMatch(/\.rec-dot::before/)

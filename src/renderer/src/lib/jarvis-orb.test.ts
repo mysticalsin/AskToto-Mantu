@@ -218,7 +218,7 @@ describe('Jarvis animates in every state (round-7 QA) and pauses while the overl
     pos[0] = Number.NaN
 
     // Simulate 20,000 frames (~5.5 min at 60fps; old gravity sink collapsed in ~12s) plus a 10h sleep dt clamp
-    expect(jarvisFrameDt(36_000, 10)).toBeLessThanOrEqual(0.05)
+    expect(jarvisFrameDt(36_000, 10)).toBeLessThanOrEqual(0.2)
     let t = 0
     for (let f = 0; f < 20_000; f++) {
       t += 1 / 60

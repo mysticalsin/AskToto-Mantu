@@ -1,7 +1,7 @@
 /**
  * Lane L2. A running animation makes the transparent overlay recomposite on every vsync, and an animated conic
- * angle also repaints. The low tier runs none of the endless ones; other tiers animate opacity or transform in
- * held steps.
+ * angle also repaints. The low tier runs none of the endless decorative ones; other tiers animate opacity or
+ * transform in held steps. The recording dot is a consent signal: it always moves, in steps.
  */
 import { describe, expect, it } from 'vitest'
 import { readAppCss } from '../../../scripts/lib/read-app-css.mjs'
@@ -18,8 +18,8 @@ function rules(selector: string): string[] {
 }
 
 describe('idle motion', () => {
-  it('the low tier disables the endless ring, rim and recording-dot animations', () => {
-    for (const selector of ['.rainbow-ring::before', '.aw-hidden-rainbow::before', '.rec-dot']) {
+  it('the low tier disables the endless ring and rim animations', () => {
+    for (const selector of ['.rainbow-ring::before', '.aw-hidden-rainbow::before']) {
       const low = rules(`:root[data-quality-tier="low"] ${selector}`).join('\n')
       expect(low).toMatch(/animation:\s*none/)
     }
@@ -39,9 +39,26 @@ describe('idle motion', () => {
     expect(rules('.rec-dot').join('\n')).toMatch(/animation:\s*pulse-dot 1\.1s steps\(\d+\) infinite/)
   })
 
-  it('reduced motion stops the ring and the dot', () => {
-    expect(css).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.rainbow-ring::before,\s*\.rec-dot\s*\{\s*animation:\s*none/
+  it('reduced motion stops the ring', () => {
+    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.rainbow-ring::before\s*\{\s*animation:\s*none/)
+  })
+
+  it('the recording dot never stands still: every rule that animates it moves in steps', () => {
+    const all = [...rules('.rec-dot'), ...rules(':root[data-quality-tier="low"] .rec-dot')]
+    const animations = all.flatMap((body) => [...body.matchAll(/(?<![-\w])animation:\s*([^;]+)/g)].map((m) => m[1]))
+    expect(animations.length).toBeGreaterThanOrEqual(3) // base, reduced motion, low tier
+    for (const value of animations) expect(value).toMatch(/infinite/)
+    for (const value of animations) expect(value).toMatch(/steps\(\d+\)/)
+  })
+
+  it('on the low tier the dot changes about once a second, also under reduced motion', () => {
+    // Two held states per 2 s cycle. !important outranks the reduced-motion rule for every tier.
+    expect(rules(':root[data-quality-tier="low"] .rec-dot').join('\n')).toMatch(
+      /animation:\s*asktoto-loading-pulse 2s steps\(1\) infinite !important/
     )
+  })
+
+  it('the pulse inside the clipped screen-reader span does not run', () => {
+    expect(rules('.overlay-peek__sr .overlay-peek__glyph--pulse').join('\n')).toMatch(/animation:\s*none/)
   })
 })
