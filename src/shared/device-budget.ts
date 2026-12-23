@@ -2,6 +2,9 @@
 
 const GIB = 1024 ** 3
 
+/** The longest a backed-off background reader waits between looks at an unchanged screen. */
+export const MAX_IDLE_INTERVAL_MS = 60_000
+
 /** Advertised RAM class. 7.6 GiB and an 8 GB (decimal) label both count as 8. */
 export function marketedRamGB(bytes: number): number {
   if (!Number.isFinite(bytes) || bytes <= 0) return 0
