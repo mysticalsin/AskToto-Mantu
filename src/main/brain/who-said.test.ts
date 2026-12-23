@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -10,7 +10,8 @@ import { isUsersEntry } from './who-said'
 vi.mock('electron')
 
 const { mergeExtraction } = await import('./ingest')
-const { readPerson, readAccount } = await import('./store')
+const { readPerson, readAccount, writePerson } = await import('./store')
+const { publishAll } = await import('./publish')
 
 const TRANSCRIPT = [
   '## Full transcript',
@@ -78,6 +79,15 @@ describe('who said it', () => {
     const alex = readPerson(s, 'alex')!
     expect(alex.stance_trail.map((t) => t.statement)).toEqual(['Budget is fixed'])
     expect(isUsersEntry(alex, s)).toBe(false)
+  })
+
+  it('publishes no page for an entry stored for the user', async () => {
+    await writePerson(s, 'alex', PersonEntitySchema.parse({ id: 'alex', name: 'Alex' }))
+    await writePerson(s, 'dana', PersonEntitySchema.parse({ id: 'dana', name: 'Dana' }))
+    await publishAll({ ...s, publishBrainPages: true })
+    expect(existsSync(join(dir, 'wiki', 'people', 'dana.md'))).toBe(true)
+    expect(existsSync(join(dir, 'wiki', 'people', 'alex.md'))).toBe(false)
+    expect(readFileSync(join(dir, 'wiki', 'index.md'), 'utf8')).not.toContain('people/alex.md')
   })
 
   it('knows a contact an earlier version filed for the user', () => {
