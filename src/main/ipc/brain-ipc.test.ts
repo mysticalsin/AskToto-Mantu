@@ -128,6 +128,7 @@ const READER_CHANNELS = [
   'brain:okfStatus',
   IPC.brainRead,
   IPC.brainFieldDecision,
+  IPC.brainOpenSource,
   'brain:companyMerge',
   'brain:companyKeepApart',
   'brain:companyUndo'

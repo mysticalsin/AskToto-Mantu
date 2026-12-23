@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { shortDate } from '../lib/dates'
 import { sourceIndex } from '../lib/sources'
 import type { DashboardData } from '../types/data'
-import { Source, SourcesContext } from './Source'
+import { askToOpen, Source, SourcesContext } from './Source'
 import { Timeline } from './Timeline'
 
 const FILE = '2026-12-10-1400-52.md'
@@ -54,5 +54,23 @@ describe('a source names the meeting and the day, never the file', () => {
     const html = render(<Timeline meetings={[twin('0900'), twin('1430')]} />)
     expect(html).toContain('09:00')
     expect(html).toContain('14:30')
+  })
+})
+
+describe('a source opens its meeting in Métis', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('is a button when the app can open it, and plain text for a meeting the data does not know', () => {
+    vi.stubGlobal('window', { intelligence: { openSource: vi.fn() } })
+    expect(render(<Source file={FILE} quote="I will send it" />)).toContain('<button type="button"')
+    expect(render(<Source file="gone.md" />)).not.toContain('<button')
+    expect(render(<Timeline meetings={[{ file: FILE, date: '2026-12-10', title: 'Contoso pricing review' }]} />)).toContain('<button')
+  })
+
+  it('sends the file and the passage, and says in words when main refuses', async () => {
+    const openSource = vi.fn(async () => ({ ok: false, error: 'This meeting is not available.' }))
+    vi.stubGlobal('window', { intelligence: { openSource } })
+    expect(await askToOpen(FILE, 'I will send it')).toBe('This meeting is not available.')
+    expect(openSource).toHaveBeenCalledWith(FILE, 'I will send it')
   })
 })
