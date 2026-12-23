@@ -503,14 +503,12 @@ function meetingPhaseTransitionDeps(): MeetingPhaseTransitionDeps {
     reserveMeeting: (startedAt) => inputSessionAuthority.reserveMeeting(startedAt),
     releaseMeeting: (startedAt, options) => inputSessionAuthority.releaseMeeting(startedAt, options),
     hardStopMeetingCapture: (reason) => hardStopMeetingCapture(reason),
-    bumpContextRevision: () => {
-      inputSessionContextRevision += 1
-    },
+    bumpContextRevision: () => void (inputSessionContextRevision += 1),
     setCaptureOwnerWebContentsId: (id) => {
       meetingCaptureOwnerWebContentsId = id
     },
     currentWebContentsId: () => win?.webContents.id ?? null,
-    revokeMeetingStartGrants: () => meetingStartActivationAuthority.revokeAll(),
+    revokeMeetingStartGrants: () => meetingStartActivationAuthority.meetingReleased(),
     revokeMeetingMicGrants: (startedAt, reason) => revokeMeetingMicCaptureGrants(startedAt, reason),
     closeLiveSpeakerReceipt,
     cleanupExpiredLiveSpeakerReceipts,
@@ -1538,6 +1536,7 @@ const meetingStartActivationAuthority = new MeetingStartActivationAuthority({
       isWindowVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
       isAuthenticated: requireAuth(),
       isStartAllowed: !inputSessionAuthority.isClosing,
+      isMeetingStopping: inputSessionAuthority.meetingPhase === 'stopping',
       currentUrl: win && !win.isDestroyed() ? win.webContents.getURL() : '',
       context: currentInputSessionContext()
     }
