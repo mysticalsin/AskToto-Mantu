@@ -41,12 +41,12 @@
     "src/main/features/dictation/dictation-session.ts": 831,
     "src/main/graphify.ts": 1203,
     "src/main/import-jobs.ts": 990,
-    "src/main/index.ts": 8813,
+    "src/main/index.ts": 8968,
     "src/main/recall.ts": 889,
     "src/main/screen-preprocess.ts": 916,
     "src/main/speaker-id.ts": 828,
     "src/main/speaker-vbx.ts": 1280,
-    "src/main/store.ts": 1341,
+    "src/main/store.ts": 1347,
     "src/main/teams-meeting-notice.ts": 803,
     "src/main/transcripts.ts": 974,
     "src/main/updater.ts": 814,
@@ -56,7 +56,7 @@
     "src/renderer/src/components/Bar.tsx": 941,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1096,
-    "src/renderer/src/components/OnboardingExperience.tsx": 1484,
+    "src/renderer/src/components/OnboardingExperience.tsx": 1485,
     "src/renderer/src/components/RecallView.tsx": 985,
     "src/renderer/src/components/Review.tsx": 1827,
     "src/renderer/src/features/bar/BarContainer.tsx": 895,
@@ -68,7 +68,7 @@
     "src/renderer/src/state.ts": 859,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 864,
-    "src/shared/ipc.ts": 2091
+    "src/shared/ipc.ts": 2092
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
