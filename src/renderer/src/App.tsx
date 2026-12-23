@@ -1530,8 +1530,7 @@ export function App(): JSX.Element {
   const logOut = useCallback(async (): Promise<void> => {
     if (!(await okToLeave(navigationGuard))) return
     await flushLiveMeeting()
-    // auth.signOut(), not window.toto.signOut(): only it also refresh()es auth.status, so the SignInWall gate
-    // flips as soon as this resolves (see useAuth's signOut).
+    // auth.signOut(), not window.toto.signOut(): only it refreshes auth.status, which flips the SignInWall gate.
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
@@ -1615,10 +1614,8 @@ export function App(): JSX.Element {
     meetingSaveRetry
   ])
 
-  // Summary "Disregard": throw this meeting away instead of keeping it. By the time the post-meeting
-  // Review shows, the transcript has usually auto-saved to the meetings folder, so discard = delete that
-  // file (main pops its own native confirm) then leave. A session that never saved (no savedPath) has
-  // nothing on disk — just leave. Either way, mark this meeting handled so no exit-path re-persists it.
+  // Summary "Disregard": the transcript has usually auto-saved by now, so discard deletes that file (main asks first)
+  // and leaves; a never-saved session just leaves. Marked handled, so no exit path saves it again.
   const discardMeeting = useCallback(async (): Promise<void> => {
     const started = meetingStartRef.current
     const ownerId = String(started)
