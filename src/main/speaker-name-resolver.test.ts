@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  extractAddressHandoffNames,
-  extractSelfIntroName,
-  resolveClusterDisplayNames
-} from './speaker-name-resolver'
+import { extractAddressHandoffNames, extractSelfIntroName, resolveClusterDisplayNames } from './speaker-name-resolver'
 
 describe('Multi-signal real speaker name resolver', () => {
   it('extracts EN, FR, and ES self-introductions accurately without false positives on common words', () => {
@@ -50,7 +46,12 @@ describe('Multi-signal real speaker name resolver', () => {
     const res = resolveClusterDisplayNames({
       turns: [
         { speaker: 'unknown', name: 'Speaker 1', text: "Hi, I'm Alice.", t: t0 },
-        { speaker: 'unknown', name: 'Speaker 2', text: 'Thanks Alice, nice to meet you. My name is Bob speaking from Paris.', t: t0 + 5_000 }
+        {
+          speaker: 'unknown',
+          name: 'Speaker 2',
+          text: 'Thanks Alice, nice to meet you. My name is Bob speaking from Paris.',
+          t: t0 + 5_000
+        }
       ]
     })
     expect(res.mapping.get('Speaker 1')).toBe('Alice')
