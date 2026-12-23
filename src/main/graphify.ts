@@ -11,8 +11,7 @@ import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
 import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
-import { wikiDir } from './brain/wiki-files'
-import { localMark, visibleMarks } from './memory-partition/item-owner'
+import { graphDirName, graphMarkArgs, graphifySourceDir } from './graph-scope'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
@@ -96,8 +95,7 @@ function runnerPath(): string {
 }
 
 function outDir(): string {
-  // One graph per account: what one builds is never opened or searched by another.
-  return join(app.getPath('userData'), `graph${localMark()}`)
+  return join(app.getPath('userData'), graphDirName())
 }
 function graphJsonPath(): string {
   return join(outDir(), 'graph.json')
@@ -281,15 +279,7 @@ export function graphifyRefusalReason(s: Settings): string | null {
   return null
 }
 
-/** Task MI-5 — the directory graphify should scan: the plaintext `wiki/` mirror when transcripts are
- *  encrypted AND the user has explicitly consented to publish it (`publishBrainPages`), otherwise the
- *  meetings folder directly (unchanged pre-MI-5 behavior). Pure, same testability rationale as
- *  graphifyRefusalReason above. */
-export function graphifySourceDir(s: Settings): string {
-  // The plaintext wiki/ mirror when publishing is on: readable under encryption and without confidential
-  // meetings. Else the raw folder, which confidentialGraphRefusal() blocks if any meeting is confidential. (QA #10)
-  return s.publishBrainPages ? wikiDir(s) : resolveMeetingsFolder(s)
-}
+export { graphifySourceDir }
 
 /** Non-pure companion to graphifyRefusalReason (it does file I/O): the published wiki/ mirror excludes
  *  confidential meetings, the raw meetings folder does not. So with publishing OFF and any meeting flagged
@@ -398,8 +388,7 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
           ...(modelArg ? ['--model', modelArg] : [])
         ]
         if (incremental) args.push('--incremental')
-        // The meetings folder is shared by the accounts of this computer; the wiki is already one account's.
-        if (!getSettings().publishBrainPages) args.push(`--marks=${visibleMarks(readdirSync(notes)).join(',')}`)
+        args.push(...(await graphMarkArgs(getSettings())))
         const { stdout } = await exec(
           python,
           [runnerPath(), ...args],

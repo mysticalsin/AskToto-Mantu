@@ -1,5 +1,4 @@
 import type { MemoryScope, RecallStatus } from '@shared/contracts/memory-partition'
-import type { ExistingDataRole } from './first-account-record'
 import {
   LEGACY_PARTITION,
   loadLedger,
@@ -30,6 +29,9 @@ export interface MemoryPartitionChange {
   from: string | null
   to: string | null
 }
+
+/** How this install sees an account: it already holds the existing data, is about to take it, or neither. */
+export type ExistingDataRole = 'holds' | 'adopting' | 'other'
 
 export interface MemoryPartitionsDeps {
   source: {

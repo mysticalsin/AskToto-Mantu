@@ -16,10 +16,7 @@ let signedInTag: (() => string | null) | null = null
 let existingItemsTag: string | null = null
 
 export const accountTag = (email: string): string =>
-  createHash('sha256')
-    .update(`metis.item-owner.v1\0${email.trim().toLowerCase()}`)
-    .digest('hex')
-    .slice(0, 24)
+  createHash('sha256').update(`metis.item-owner.v1\0${email.trim().toLowerCase()}`).digest('hex').slice(0, 24)
 
 /** Main's wiring: the tag of the signed-in account, or null while nobody is signed in. */
 export function configureItemOwner(tag: (() => string | null) | null): void {

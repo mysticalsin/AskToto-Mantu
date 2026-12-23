@@ -93,7 +93,7 @@ import {
 } from './transcript-markdown-documents'
 import { draftCleanupCandidates } from './transcript-draft-cleanup'
 import { readEnvelopeLocalKey } from './transcript-envelope-reader'
-import { markOf, settledMark } from './memory-partition/item-owner'
+import { settledMark } from './memory-partition/item-owner'
 
 // Optional at-rest encryption for transcripts/notes. Two on-disk formats share one fixed-length
 // `ATKENC<n>\n` magic prefix so detection stays a simple prefix check:
@@ -614,8 +614,6 @@ export function appendIndexRow(
   durMin: number,
   fileName: string
 ): void {
-  // index.md is one file for the whole folder: an item with an account's mark is not listed in it.
-  if (markOf(fileName)) return
   try {
     const index = join(folder, 'index.md')
     if (!existsSync(index)) writeFileSync(index, INDEX_HEADER, 'utf8')

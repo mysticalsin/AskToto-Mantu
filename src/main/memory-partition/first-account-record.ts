@@ -6,11 +6,9 @@
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { recordExistingItemsAccount } from './item-owner'
+import type { ExistingDataRole } from './memory-partitions'
 
 const RECORD_DIR = '.metis-first-account'
-
-/** How this install sees the account: it already holds the existing data, is about to take it, or neither. */
-export type ExistingDataRole = 'holds' | 'adopting' | 'other'
 
 /** True when the items without a mark are this account's too. Never rejects. */
 export async function openFirstAccountRecord(

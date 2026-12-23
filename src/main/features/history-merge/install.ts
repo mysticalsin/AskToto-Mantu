@@ -58,7 +58,9 @@ async function migrateNow(): Promise<void> {
   const own = openAccountFiles(listing.names)
   const stored = (name: string): string => own.get(name) ?? withCurrentMark(name)
   const names = [...own.keys()].filter((name) => ASK_FILE.test(name))
-  const files = await Promise.all(names.map(async (name) => ({ name, text: await readAsk(folder, name, stored(name)) })))
+  const files = await Promise.all(
+    names.map(async (name) => ({ name, text: await readAsk(folder, name, stored(name)) }))
+  )
   const settled = await settleAskMigration(loaded.asks, pending, fingerprint, {
     files,
     async write(name, document) {
