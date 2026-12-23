@@ -9,6 +9,8 @@ import { rememberFeedVoice } from './speaker-voice-memory'
 
 // Above main's own 120 s request limit: the first window waits for the model to load.
 const COHERE_SHERPA_FEED_TIMEOUT_MS = 125_000
+// The capture session whose model has already answered once, well or badly.
+let answeredEpoch: number | null = null
 const TIER_POLL_MS = 500
 
 type Speaker = 'them' | 'you'
@@ -157,8 +159,9 @@ export function dispatchCohereSherpaWindow(opts: {
     timer = setTimeout(() => reject(new Error('cohere sherpa feed timed out')), COHERE_SHERPA_FEED_TIMEOUT_MS)
   })
   const decode = Promise.race([feed, timeout])
-  // Stop's idle limit is shorter than a model load: a decode in flight counts as progress, not as a stuck engine.
-  holdFeedsUntil(decode)
+  // Stop's idle limit is shorter than a model load: until the model answers, a decode in flight counts as progress.
+  // Not after that, or a stuck engine would keep Stop waiting for every queued window.
+  if (answeredEpoch !== opts.jobEpoch) holdFeedsUntil(decode)
   void decode
     .then((res) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return
@@ -180,6 +183,7 @@ export function dispatchCohereSherpaWindow(opts: {
     })
     .finally(() => {
       if (timer) clearTimeout(timer)
+      answeredEpoch = opts.jobEpoch
       if (opts.currentEpoch() !== opts.jobEpoch) return
       opts.clearProvisional()
       opts.setBusy(false)
