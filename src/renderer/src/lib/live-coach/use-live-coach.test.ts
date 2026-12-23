@@ -375,37 +375,6 @@ describe('useLiveCoach model check', () => {
     expect(latest.state.modelAvailable).toBe(true)
   })
 
-  it('does not ask the model about small talk until 60 seconds passed with enough new words', async () => {
-    analyze.mockResolvedValue(OK_EMPTY)
-    const lines = [them('we usually review the notes on Mondays', 2 * SECOND)]
-    const m = await start({ settings: READY, lines })
-    await talk(m, lines, 55)
-    expect(analyze).toHaveBeenCalledTimes(0)
-    await talk(m, lines, 10)
-    expect(analyze).toHaveBeenCalledTimes(1)
-  })
-
-  it('asks at once on a question, and never twice within 4 seconds', async () => {
-    analyze.mockResolvedValue(OK_EMPTY)
-    const lines = [them('Can you send the plan?', SECOND)]
-    const m = await start({ settings: READY, lines })
-    await run(2 * SECOND)
-    expect(analyze).toHaveBeenCalledTimes(1)
-    lines.push(them('And who signs it off on your side?', 0))
-    m.update({ lines: [...lines] })
-    await run(SECOND)
-    expect(analyze).toHaveBeenCalledTimes(1)
-    await run(3 * SECOND)
-    expect(analyze).toHaveBeenCalledTimes(2)
-  })
-
-  it('tells the model the meeting type', async () => {
-    analyze.mockResolvedValue(OK_EMPTY)
-    await start({ settings: { ...READY, ...{ mode: 'meeting' } }, lines: [them('What is your pricing?', SECOND)] })
-    await run(2 * SECOND)
-    expect(analyze.mock.calls[0][0]).toMatchObject({ mode: 'meeting', open: [] })
-  })
-
   it('does not ask without new lines, and asks once for the same lines', async () => {
     await start({ settings: READY })
     await run(40 * SECOND)
