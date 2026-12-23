@@ -75,7 +75,7 @@
     "src/main/asr-model-path.ts": 1,
     "src/main/asr-model-protocol.ts": 3,
     "src/main/auth-enforcement.ts": 1,
-    "src/main/auth.ts": 20,
+    "src/main/auth.ts": 19,
     "src/main/boot-sentinel.ts": 12,
     "src/main/brain/agenda-memory.ts": 4,
     "src/main/brain/corrections.ts": 10,

@@ -14,7 +14,7 @@ import {
   type LocalModelDownloadState,
   type LocalModelFile
 } from './local-models'
-import { renameWhenFreeSync } from '../infra/storage/durable-write'
+import { renameWhenFree } from '../infra/storage/durable-write'
 
 /**
  * Provisioning for optional Métis Local models. The installed compact model is verified in place and
@@ -219,8 +219,9 @@ async function downloadOne(
     }
     // Only now is the file allowed to exist under its real name.
     if (authorize && !(await authorize())) throw new Error('local model authority changed before activation')
-    if (validateCurrent && !validateCurrent()) throw new Error('local model authority changed before activation')
-    renameWhenFreeSync(partial, dest)
+    await renameWhenFree(partial, dest, () => {
+      if (validateCurrent && !validateCurrent()) throw new Error('local model authority changed before activation')
+    })
   } catch (err) {
     ctrl.abort()
     if (output && outputClosed) {

@@ -22,8 +22,9 @@ import {
   parseExtractionPayload,
   verifyDealAmount,
   verifyDealCloseDate,
-  verifyExtraction
+  verifySteps
 } from './extraction-normalization'
+import { allAtOnce, inSteps, type Steps } from './in-steps'
 import { EXTRACTION_REMINDER, isContextOverflow } from './local-extraction-fit'
 import { CUT_REPLY, readMeeting } from './long-read'
 import { commitmentKey } from './store'
@@ -57,19 +58,23 @@ export function cheapReadCandidate<T extends Candidate>(s: Picks, first: T | und
 const aligned = (quote: string, text: string): boolean => !!alignQuote(quote, text)
 
 /** Each fact of a reading that a check can judge: true when it passes. */
-function checks(x: MeetingExtraction, preparedText: string): boolean[] {
-  const verified = verifyExtraction(x, preparedText)
-  const out = [
-    // A changed owner means the model guessed which of two same-named people promised.
-    ...x.commitments.flatMap((c, i) =>
-      c.quote ? [aligned(c.quote, preparedText) && verified.commitments[i].by === c.by] : []
-    ),
-    ...x.numeric_facts.map(
-      (f) =>
-        verifyNumericFact({ value: f.value, quote: f.quote, unit: f.unit ?? undefined }, preparedText) === 'verified'
-    ),
-    ...x.signals.flatMap((s) => (s.quote ? [aligned(s.quote, preparedText)] : []))
-  ]
+function* checks(x: MeetingExtraction, preparedText: string): Steps<boolean[]> {
+  const verified = yield* verifySteps(x, preparedText)
+  const out: boolean[] = []
+  // A changed owner means the model guessed which of two same-named people promised.
+  for (const [i, c] of x.commitments.entries()) {
+    yield
+    if (c.quote) out.push(aligned(c.quote, preparedText) && verified.commitments[i].by === c.by)
+  }
+  for (const f of x.numeric_facts) {
+    yield
+    const stated = { value: f.value, quote: f.quote, unit: f.unit ?? undefined }
+    out.push(verifyNumericFact(stated, preparedText) === 'verified')
+  }
+  for (const s of x.signals) {
+    yield
+    if (s.quote) out.push(aligned(s.quote, preparedText))
+  }
   if (x.deal?.amount) out.push(verifyDealAmount(x.deal.amount, preparedText))
   const close = x.deal?.close_date
   // A date said without a digit ("end of September") has no number to check, only its quote.
@@ -83,8 +88,8 @@ function checks(x: MeetingExtraction, preparedText: string): boolean[] {
   return out
 }
 
-export function rejectedShare(x: MeetingExtraction, preparedText: string): number {
-  const passed = checks(x, preparedText)
+function* rejectedShare(x: MeetingExtraction, preparedText: string): Steps<number> {
+  const passed = yield* checks(x, preparedText)
   return passed.length ? passed.filter((ok) => !ok).length / passed.length : 0
 }
 
@@ -106,7 +111,11 @@ function statesAmount(text: string): boolean {
 }
 
 export function stepUpReason(x: MeetingExtraction, preparedText: string): StepUpReason | null {
-  if (rejectedShare(x, preparedText) > REJECTED_SHARE_LIMIT) return 'rejected-facts'
+  return allAtOnce(stepUpSteps(x, preparedText))
+}
+
+function* stepUpSteps(x: MeetingExtraction, preparedText: string): Steps<StepUpReason | null> {
+  if ((yield* rejectedShare(x, preparedText)) > REJECTED_SHARE_LIMIT) return 'rejected-facts'
   const found = x.people.length + x.commitments.length + x.signals.length + x.numeric_facts.length
   if (preparedText.length >= LONG_MEETING_CHARS && found < LONG_MEETING_MIN_FACTS) return 'nearly-nothing'
   // The transcript stated none that could be read, yet the cheap model lists one.
@@ -150,8 +159,16 @@ export function verifiedUnion(
   cheap: MeetingExtraction,
   preparedText: string
 ): MeetingExtraction {
+  return allAtOnce(unionSteps(strong, cheap, preparedText))
+}
+
+function* unionSteps(
+  strong: MeetingExtraction,
+  cheap: MeetingExtraction,
+  preparedText: string
+): Steps<MeetingExtraction> {
   const said = new Set(words(preparedText))
-  const checked = verifyExtraction(cheap, preparedText)
+  const checked = yield* verifySteps(cheap, preparedText)
   return {
     ...strong,
     people: addNew(
@@ -231,8 +248,8 @@ export async function readExtraction(p: MeetingReadPorts): Promise<MeetingReadin
         const system = buildExtractionSystem(NOT_A_FINDING + p.rules)
         for (const w of windows) results.push(parseCheap(await p.cheap(system, user(w))))
         cheap = combineWindowExtractions(results)
-        reason = stepUpReason(cheap, preparedText)
-        if (!reason) return { windows, preparedText, extraction: verifyExtraction(cheap, preparedText) }
+        reason = await inSteps(stepUpSteps(cheap, preparedText))
+        if (!reason) return { windows, preparedText, extraction: await inSteps(verifySteps(cheap, preparedText)) }
       } catch (e) {
         if (isCancel(e)) throw e
         // A reply that does not parse or was cut is the model's; any other failure means it never replied.
@@ -273,10 +290,10 @@ export async function readExtraction(p: MeetingReadPorts): Promise<MeetingReadin
   awaitingStepUp.delete(key)
   // One window is returned unchanged by both joins: the exact text the model saw.
   const text = read.windows.join('\n')
-  const strong = verifyExtraction(combineWindowExtractions(read.results), text)
+  const strong = await inSteps(verifySteps(combineWindowExtractions(read.results), text))
   return {
     windows: read.windows,
     preparedText: text,
-    extraction: cheap ? verifiedUnion(strong, cheap, text) : strong
+    extraction: cheap ? await inSteps(unionSteps(strong, cheap, text)) : strong
   }
 }
