@@ -132,7 +132,7 @@ export class WarmCli {
 
   /** Sign-out, quit and the like: settle every ask held here, then end the child. */
   stop(why = 'Claude Code was stopped', only?: ProviderId): void {
-    const message = `${PROVIDERS['claude-cli'].label}: this answer was stopped because ${why}.`
+    const message = `${PROVIDERS[only ?? 'claude-cli'].label}: this answer was stopped because ${why}.`
     const asks = [...this.live]
     this.live.clear()
     this.dropChild()
