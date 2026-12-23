@@ -1,11 +1,13 @@
 /**
- * A saved meeting is read on the cheapest model of its provider first. Checks that need no model judge that
- * reading; when it is unreadable or cut, loses too many facts to the checks, gives nearly nothing for a long
- * meeting, or money is involved, the step-up model (the one that read every meeting before) is asked too. What is
- * kept then is its reading plus the cheap reading's people and promises that pass the checks and are not already there.
+ * A saved meeting is read on the cheapest model of its provider first, unless its transcript states money or a large
+ * number: that goes straight to the step-up model (the one that read every meeting before), as before. Checks that
+ * need no model judge the cheap reading; when it is unreadable or cut, loses too many facts to the checks, gives
+ * nearly nothing for a long meeting, or lists an amount after all, the step-up model is asked too. What is kept then
+ * is its reading plus the cheap reading's people and promises that pass the checks and are not already there.
  *
  * Limits from invented meetings read on 2026-12-23 (figures: scans/extraction/CHEAPEST-FIRST.md).
  */
+import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 import type { MeetingExtraction } from '@shared/brain'
 import { alignQuote, extractNumerals, verifyNumericFact } from '@shared/grounding'
@@ -88,22 +90,28 @@ export function rejectedShare(x: MeetingExtraction, preparedText: string): numbe
 /** The saved file's own header: its line offsets are large numbers nobody said. */
 const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/
 
-/** A number with a currency, or 1,000 or more that is not written as a year. */
-const statesAmount = (text: string): boolean =>
-  extractNumerals(text.replace(FRONTMATTER, '')).some(({ value, unit, raw }) =>
-    unit ? unit !== '%' : Math.abs(value) >= 1000 && !/^(19|20)\d\d$/.test(raw.trim())
-  )
+/** Money and large numbers as Spanish and Portuguese say them, which extractNumerals does not read, and written
+ *  forms it misses: a sign against a digit, thousands groups with decimals. */
+const MORE_AMOUNTS =
+  /(?<!\p{L})(?:mil|miles de|mill[oó]n|millones|milh[aã]o|milh[oõ]es|d[oó]lar(?:es)?|euros|reais|reales|pesos|soles|contos)(?!\p{L})|[€$£] ?\d|\d ?[€$£]|\d{1,3}(?:[.,]\d{3})+/iu
 
-/**
- * No check can tell a price from the one that replaced it later in the meeting, and the cheap model repeated a
- * corrected one (measured). So money is never taken from it, whether it read the amount or left it out.
- */
+/** A number with a currency, or 1,000 or more that is not written as a year. */
+function statesAmount(text: string): boolean {
+  const said = text.replace(FRONTMATTER, '').normalize('NFC')
+  return (
+    MORE_AMOUNTS.test(said) ||
+    extractNumerals(said).some(({ value, unit, raw }) =>
+      unit ? unit !== '%' : Math.abs(value) >= 1000 && !/^(19|20)\d\d$/.test(raw.trim())
+    )
+  )
+}
+
 export function stepUpReason(x: MeetingExtraction, preparedText: string): StepUpReason | null {
   if (rejectedShare(x, preparedText) > REJECTED_SHARE_LIMIT) return 'rejected-facts'
   const found = x.people.length + x.commitments.length + x.signals.length + x.numeric_facts.length
   if (preparedText.length >= LONG_MEETING_CHARS && found < LONG_MEETING_MIN_FACTS) return 'nearly-nothing'
-  const money = x.deal?.amount || x.numeric_facts.some((f) => f.kind === 'amount') || statesAmount(preparedText)
-  return money ? 'amounts' : null
+  // The transcript stated none that could be read, yet the cheap model lists one.
+  return x.deal?.amount || x.numeric_facts.some((f) => f.kind === 'amount') ? 'amounts' : null
 }
 
 /** The words of a text, without case, accents or punctuation. Not slugify: that one cuts long text short. */
@@ -181,6 +189,15 @@ export interface MeetingReading {
   extraction: MeetingExtraction
 }
 
+/** What only the cheap model is told: it turned a dare into doubt about the product (measured). */
+const NOT_A_FINDING =
+  'A joke, a dare, a bet or a figure of speech is not a signal, a missed signal, feedback or a commitment: ' +
+  'leave it out, and never read doubt, interest or a plan into it.\n'
+
+/** Cheap readings still waiting for the step-up model, so a meeting retried in this run is not billed on the cheap
+ *  model again for the same text. */
+const awaitingStepUp = new Map<string, { cheap: MeetingExtraction | null; reason: StepUpReason }>()
+
 class UnreadableReply extends Error {}
 
 function parseCheap(text: string): MeetingExtraction {
@@ -200,20 +217,30 @@ export async function readExtraction(p: MeetingReadPorts): Promise<MeetingReadin
   let cheap: MeetingExtraction | null = null
   // Why the step-up model is asked after the cheap one replied. Unset: today's route, untouched.
   let reason: StepUpReason | null = null
-  if (p.cheap) {
-    const windows = p.prepare(p.fit.size)
-    const preparedText = windows.join('\n')
-    try {
-      const results: MeetingExtraction[] = []
-      for (const w of windows) results.push(parseCheap(await p.cheap(buildExtractionSystem(p.rules), user(w))))
-      cheap = combineWindowExtractions(results)
-      reason = stepUpReason(cheap, preparedText)
-      if (!reason) return { windows, preparedText, extraction: verifyExtraction(cheap, preparedText) }
-    } catch (e) {
-      if (isCancel(e)) throw e
-      // A reply that does not parse or was cut is the model's; any other failure means it never replied.
-      if (e instanceof UnreadableReply || (e as Error).message === CUT_REPLY) reason = 'unreadable'
-      else mainLog.warn('[brain] the cheap model did not answer:', (e as Error).message)
+  let key = ''
+  const windows = p.cheap ? p.prepare(p.fit.size) : []
+  const preparedText = windows.join('\n')
+  // No check can tell a price from the one that replaced it later, and the cheap model repeated a corrected one
+  // (measured). So a transcript that states money is never read on it: one call, on the step-up model.
+  if (p.cheap && !statesAmount(preparedText)) {
+    key = createHash('sha256').update(`${p.sourceFile}\n${p.rules}\n${preparedText}`).digest('hex')
+    const waiting = awaitingStepUp.get(key)
+    if (waiting) ({ cheap, reason } = waiting)
+    else {
+      try {
+        const results: MeetingExtraction[] = []
+        const system = buildExtractionSystem(NOT_A_FINDING + p.rules)
+        for (const w of windows) results.push(parseCheap(await p.cheap(system, user(w))))
+        cheap = combineWindowExtractions(results)
+        reason = stepUpReason(cheap, preparedText)
+        if (!reason) return { windows, preparedText, extraction: verifyExtraction(cheap, preparedText) }
+      } catch (e) {
+        if (isCancel(e)) throw e
+        // A reply that does not parse or was cut is the model's; any other failure means it never replied.
+        if (e instanceof UnreadableReply || (e as Error).message === CUT_REPLY) reason = 'unreadable'
+        else mainLog.warn('[brain] the cheap model did not answer:', (e as Error).message)
+      }
+      if (reason) awaitingStepUp.set(key, { cheap, reason })
     }
     if (reason) mainLog.info('[brain] reading again on the step-up model:', reason)
   }
@@ -241,9 +268,14 @@ export async function readExtraction(p: MeetingReadPorts): Promise<MeetingReadin
     }
   }
 
-  const { windows, results } = await readMeeting(p.fit, p.transcriptMd.length, p.prepare, readWindow)
+  const read = await readMeeting(p.fit, p.transcriptMd.length, p.prepare, readWindow)
+  awaitingStepUp.delete(key)
   // One window is returned unchanged by both joins: the exact text the model saw.
-  const preparedText = windows.join('\n')
-  const strong = verifyExtraction(combineWindowExtractions(results), preparedText)
-  return { windows, preparedText, extraction: cheap ? verifiedUnion(strong, cheap, preparedText) : strong }
+  const text = read.windows.join('\n')
+  const strong = verifyExtraction(combineWindowExtractions(read.results), text)
+  return {
+    windows: read.windows,
+    preparedText: text,
+    extraction: cheap ? verifiedUnion(strong, cheap, text) : strong
+  }
 }
