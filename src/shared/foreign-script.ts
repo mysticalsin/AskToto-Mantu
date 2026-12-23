@@ -21,6 +21,9 @@ const SHORT_LINE_LETTERS = 8
 
 const scriptOf = (word: string): number => SCRIPTS.findIndex((script) => script.test(word))
 
+const isShort = (words: string[]): boolean =>
+  words.length <= SHORT_LINE_WORDS && (words.join('').match(/\p{L}/gu)?.length ?? 0) <= SHORT_LINE_LETTERS
+
 /** `text` without the words in a script the meeting has not used; empty when nothing real is left. */
 export function dropForeignScript(text: string, earlier: readonly string[]): string {
   const words = text.split(/\s+/).filter(Boolean)
@@ -32,9 +35,10 @@ export function dropForeignScript(text: string, earlier: readonly string[]): str
   if (!used.has(LATIN)) return text
   const stray = (script: number): boolean => script > LATIN && !used.has(script)
   if (latin === 0) {
-    const short = words.length <= SHORT_LINE_WORDS && (text.match(/\p{L}/gu)?.length ?? 0) <= SHORT_LINE_LETTERS
-    return short && scripts.every((s) => s < 0 || stray(s)) ? '' : text
+    return isShort(words) && scripts.every((s) => s < 0 || stray(s)) ? '' : text
   }
-  if (foreign >= latin) return text
+  // More than a short slip is someone changing language inside the line.
+  const added = words.filter((_, i) => stray(scripts[i]))
+  if (foreign >= latin || !isShort(added)) return text
   return words.filter((_, i) => !stray(scripts[i])).join(' ')
 }
