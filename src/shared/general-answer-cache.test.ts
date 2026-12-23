@@ -261,3 +261,36 @@ describe('nothing wrong is served (v2 rules)', () => {
     expect(matchGeneralCacheEntry(key, entries, 1_000_000 + 8 * 86_400_000)).toBeNull()
   })
 })
+
+describe('nothing wrong is served (review)', () => {
+  const key = (prompt: string) => buildGeneralCacheKey(prompt, 'auto', 'off').exactKey
+
+  it('keeps the case of a unit, where it changes the amount', () => {
+    const pairs: [string, string][] = [
+      ['How many bytes in 100 MB?', 'How many bytes in 100 Mb?'],
+      ['Convert 100MB per second to hours', 'Convert 100Mb per second to hours'],
+      ['Explain a 5 mW laser pointer', 'Explain a 5 MW laser pointer'],
+      ['What does a budget of 5M buy', 'What does a budget of 5m buy']
+    ]
+    for (const [a, b] of pairs) expect(key(a), b).not.toBe(key(b))
+  })
+
+  it('treats relative periods and running totals as time-sensitive, even in an answer from meetings', () => {
+    for (const prompt of [
+      'What did Acme promise in the past week',
+      'What did Acme promise the previous month',
+      'What did Acme ask for in the coming weeks',
+      'What has Acme paid so far',
+      'How many days until the Acme renewal',
+      'Qu’a-t-on promis à Acme la semaine passée'
+    ]) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt, fromMeetings: true })).eligible, prompt).toBe(false)
+    }
+  })
+
+  it('treats a French "them" or "that one" as pointing elsewhere', () => {
+    for (const prompt of ['Et pour eux, on fait comment ?', 'Explique plutôt celui de droite']) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
+    }
+  })
+})
