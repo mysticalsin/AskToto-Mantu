@@ -74,7 +74,7 @@ export function Source({ file = '', title, date, quote, said, showQuote, classNa
         </span>
       )}
       {name ? (
-        <OpensMeeting file={file} passage={quote || said}>
+        <OpensMeeting file={file} passage={quote}>
           {[name, day].filter(Boolean).join(', ')}
         </OpensMeeting>
       ) : (

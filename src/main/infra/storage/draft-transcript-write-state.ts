@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { withCurrentMark } from '../../memory-partition/item-owner'
 
 // Keyed by the meeting's OWN startedAt (like saveMeeting's real filename), not a single fixed name.
 // A fixed name would let the NEXT meeting's very first autosave tick silently overwrite a PREVIOUS
@@ -8,7 +9,7 @@ import { resolve } from 'node:path'
 // as "<HHMMSS>-<ms>" for recall.ts's FILENAME_TIMESTAMP retention regex, which only requires a literal
 // "-" right after the 6-digit time) closes that gap down to true per-meeting uniqueness.
 export const draftFilename = (started: number, timestamp: string): string =>
-  `.autosave-draft-${timestamp}-${String(started % 1000).padStart(3, '0')}.md`
+  withCurrentMark(`.autosave-draft-${timestamp}-${String(started % 1000).padStart(3, '0')}.md`)
 
 // Cleanup joins autosaves already rendering/encrypting/replacing a draft in any folder used by its
 // meeting, then seals the startedAt identity so a late autosave cannot recreate an orphan elsewhere.

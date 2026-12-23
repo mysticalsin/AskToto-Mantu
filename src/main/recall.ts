@@ -43,7 +43,7 @@ import { writeWithAdmission } from './infra/storage/write-with-admission'
 import type { HydrationProgress, ReadOptions } from './infra/storage/gateway'
 import { UNREADABLE, askRecallRead, isMeetingDocumentType, meetingFiles, readMeetings } from './history-read'
 import { isOwnedMeetingFile } from './meeting-privacy'
-import { editMeetingIndex, removeMeetingFile } from './meeting-files'
+import { editMeetingIndex, removeMeetingFile, removeMeetingIndex } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
 import { brainDir } from './brain/brain-root'
@@ -863,7 +863,7 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
   }
   // The index (header-only, recreated on the next save) goes with the files; a sweep the owner left keeps it for them.
   // Best-effort: a missing or unwritable index does not fail the wipe.
-  if (ownerCurrent()) await removeMeetingFile(folder, 'index.md').catch(() => undefined)
+  if (ownerCurrent()) await removeMeetingIndex(folder).catch(() => undefined)
   return { ok: failed.length === 0, deleted, failed, skipped }
 }
 export { countExpiredMeetings } from './meeting-retention'

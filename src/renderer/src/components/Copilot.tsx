@@ -339,7 +339,14 @@ export const Copilot = memo(function Copilot({
         </div>
       )}
       {listening && <PaceNotice />}
-      {loading && <AgentStatus kind="loading-model" size="inline" caption percent={loadingPct} />}
+      {loading && (
+        <AgentStatus
+          kind="loading-model"
+          size="inline"
+          caption="Getting speech ready, your words are kept"
+          percent={loadingPct}
+        />
+      )}
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (
         <section>

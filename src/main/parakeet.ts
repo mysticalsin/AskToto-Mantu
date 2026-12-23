@@ -589,12 +589,30 @@ export async function parakeetTranscribe(
   )
 }
 
+function warmWhisperSherpa(files: WhisperSherpaFiles, language?: string): Promise<string> {
+  return admitted(0, async (revision) => {
+    await assertPackagedParakeetRuntime()
+    assertCurrentOperation(revision)
+    await requestHost(
+      {
+        type: 'warmup',
+        files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+        ...(language?.trim() ? { language } : {})
+      },
+      revision
+    )
+    return ''
+  })
+}
+
 /** Transcribe one mono 16kHz Float32 PCM window using a verified sherpa-onnx Whisper model in the isolated helper. */
 export async function whisperSherpaTranscribe(
   samples: Float32Array,
   files: WhisperSherpaFiles,
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
+  // An empty window asks only for the model to be in memory, ahead of the first words.
+  if (samples.length === 0) return warmWhisperSherpa(files, options?.language)
   if (validatePcmAndCheckSilent(samples, 'Whisper')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'

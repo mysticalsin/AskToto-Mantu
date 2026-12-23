@@ -1,6 +1,7 @@
 // The one date style of the dashboard, in local days. Meeting dates are calendar days ("2026-12-21"), so they are
 // read from the string itself: going through Date would move them by the time zone.
 import { localDay } from '../../../src/shared/brain-decision-labels'
+import { UNCONFIRMED } from '../../../src/shared/unconfirmed'
 import { dueDate } from './spokenDue'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -24,9 +25,10 @@ export function daysSince(date: string | null | undefined, today: string = local
 }
 
 /** A promise's timing: the words as said, then the date they mean when there is only one. */
-export function dueText(said: string, meetingDate: string, today: string = localDay()): string {
+export function dueText(said: string, meetingDate: string, today: string = localDay(), promise = ''): string {
   if (!said.trim()) return ''
-  const due = dueDate(said, meetingDate)
+  // A promise a later line disputes keeps its words and gets no firm date.
+  const due = promise.includes(UNCONFIRMED) ? '' : dueDate(said, meetingDate)
   const when = due && `${due < today ? 'was due' : 'due'} ${shortDate(due, today)}`
   // A stored calendar date was not "said" that way: show it in the one date style.
   return due === said.trim() ? when : [`said "${said.trim()}"`, when].filter(Boolean).join(', ')

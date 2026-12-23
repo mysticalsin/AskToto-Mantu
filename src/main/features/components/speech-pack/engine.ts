@@ -1,32 +1,26 @@
 /**
  * engine.ts — the on-device speech-pack engine (M2-0475).
- *
  * Layout under `rootDir` (userData/speech-packs):
- *
  *   .staging/<id>/<version>/   files land here, each verified before it gets its real name
  *   .staging/<id>/work/        archive download and extraction scratch (removed before activation)
  *   <id>/<version>/            the activated pack — appears by ONE rename of the staging directory
  *   <id>/active.json           written last, via a temporary file and a rename
- *
  * ACTIVATION ORDER, AND WHY IT IS SAFE TO KILL THE PROCESS BETWEEN ANY TWO STEPS
- *
  *   1. every file in staging re-verified (length + sha256)
  *   2. the injected self-test decodes the pinned fixture to non-empty text
  *   3. an existing <id>/<version> is renamed aside to <version>.old-<ts>   (never deleted first)
  *   4. rename staging -> <id>/<version>      (atomic: the directory is whole or absent)
  *   5. write active.json.tmp, rename to active.json, and retain the aside until a verified later startup
- *
  * A marker exists only after step 4 completed, and step 4 only runs on a fully verified, self-tested set,
  * so no crash can leave a marker without a complete directory or a half-filled directory behind a marker.
  * A crash between 4 and 5 leaves a complete but unmarked directory; startup never activates it. An explicit
  * repair/resume plan must verify and self-test it again before promotion.
  * Cancel is checked before the self-test, before activation, after the marker switch and before 'ready'.
- *
  * State and events carry component ids, byte counts and error kinds only — no path, transcript, audio or
  * user text ever enters a state, an event or a log line.
  */
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { renameWhenFree } from '../../../infra/storage/durable-write'
 import { dirname, join } from 'node:path'
 import { adoptExtracted, createArchiveSink, type ExtractArchive } from './archive'
 import {
@@ -241,7 +235,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     await activationStep('marker-tmp-written')
     await assertActivationAuthorized(c, signal)
     assertAuthorized(c, signal)
-    await rename(`${markerPath(c)}.tmp`, markerPath(c))
+    await renameWhenFree(`${markerPath(c)}.tmp`, markerPath(c))
     await activationStep('marker-written')
   }
 
@@ -686,14 +680,14 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
       if (await exists(dest)) {
         await assertActivationAuthorized(c, signal)
         assertAuthorized(c, signal)
-        await rename(dest, aside)
+        await renameWhenFree(dest, aside)
         movedAside = true
         await activationStep('old-moved-aside')
         await assertActivationAuthorized(c, signal)
       }
       await assertActivationAuthorized(c, signal)
       assertAuthorized(c, signal)
-      await rename(staging, dest)
+      await renameWhenFree(staging, dest)
       promoted = true
       await activationStep('renamed')
       await writeMarker(c, signal)
@@ -731,7 +725,13 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
           set(id, { status: 'paused' })
         }
       } else if (err instanceof SpeechPackError) {
-        set(id, { status: 'error', kind: err.kind, detail: err.detail ?? err.message, requiredBytes: err.requiredBytes, freeBytes: err.freeBytes })
+        set(id, {
+          status: 'error',
+          kind: err.kind,
+          detail: err.detail ?? err.message,
+          requiredBytes: err.requiredBytes,
+          freeBytes: err.freeBytes
+        })
       } else {
         set(id, { status: 'error', kind: 'http' })
       }

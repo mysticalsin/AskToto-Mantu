@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
 import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-device-tier'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
@@ -59,6 +60,7 @@ export function buildSpeechHardwareDefaults(input: {
   arch?: string
   recommendedTierId?: WhisperDeviceTierId
   voxtralEligible?: boolean
+  locale?: string
 }): {
   recommendedEngine: SpeechEngineOption
   recommendedAudioModel: 'mistral-voxtral-4b' | 'superwhisper-s1-mini'
@@ -83,19 +85,26 @@ export function buildSpeechHardwareDefaults(input: {
   const whisperSize = formatWhisperTierSize(whisperSpec.totalBytes)
   const voxtralEligible = input.voxtralEligible ?? profile.voxtral.eligible
   const recommendedAudioModel = voxtralEligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
+  // The same rule that picks the first engine: a different "default" here would fetch a second model.
+  const recommendedEngine = preferredFreshAsrEngine(safeRam * GIB, safeCores, input.locale)
+  const engineLabel = {
+    parakeet: 'Parakeet v3',
+    cohere: COHERE_NANO_SPEC.label,
+    whisper: whisperSpec.label
+  }[recommendedEngine]
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
     profile.hardwareClass === 'high-end' ? 'High-spec' : profile.hardwareClass === 'balanced' ? 'Balanced' : 'Compact'
   const defaultAudioLabel =
     recommendedAudioModel === 'mistral-voxtral-4b' ? 'Mistral Voxtral Realtime 4B' : 'Superwhisper S1-mini'
   return {
-    recommendedEngine: profile.recommendedEngine,
+    recommendedEngine,
     recommendedAudioModel,
     whisperLabel: whisperSpec.label,
     whisperSize,
     voxtralEligible,
     s1MiniDefault: profile.s1MiniDefaultActive,
-    summaryLine: `${tierLabel} device (${safeRam} GB RAM · ${coreLabel}) · Default: ${whisperSpec.label} + ${defaultAudioLabel}`
+    summaryLine: `${tierLabel} device (${safeRam} GB RAM · ${coreLabel}) · Default: ${engineLabel} + ${defaultAudioLabel}`
   }
 }
 
@@ -132,6 +141,7 @@ export function SpeechModelCatalog({
         ramGB,
         cpuCores,
         windows: platformWindows,
+        locale: typeof navigator === 'undefined' ? undefined : navigator.language,
         platform: tierState?.platform,
         arch: tierState?.arch,
         recommendedTierId: hardwareUnverified ? 'whisper-base' : tierState?.recommendedTierId,

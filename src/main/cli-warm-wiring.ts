@@ -62,7 +62,7 @@ function watchOwnership(): void {
   try {
     subscribeSpeechAuthLeaseInvalidation(stopIfOwnerChanged)
     onMemoryPartitionChange(() => warmCli.stop('the signed-in memory changed'))
-    onChildProxyChange(() => warmCli.stopIfIdle('the network proxy changed'))
+    onChildProxyChange(() => warmCli.stopIfIdle())
     app?.once?.('will-quit', () => warmCli.stop('Métis is quitting'))
   } catch {
     /* the per-ask gate still holds without the watchers */

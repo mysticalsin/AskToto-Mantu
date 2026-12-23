@@ -320,7 +320,7 @@ GROUNDING & HONESTY:
 - If you're genuinely unsure, still lead with your best answer and flag the uncertainty in one short line. Never refuse, never pad.
 - Ask at most ONE clarifying question, and only when you truly can't give a useful answer without it. Default to answering.
 - If a "KNOWLEDGE FROM YOUR PAST MEETINGS" block is present, treat it as fact from the user's own history. When you use one of its facts, cite the exact source meeting it names, e.g. "(from your SAP pricing defense, May 14)". Do NOT invent meetings, dates, quotes, or commitments beyond what that block states.
-- When the user asks about a person, company, or deal and that block is absent or has no entry for it, say plainly you have nothing on them in the recorded meetings (e.g. "I don't have any past meetings with Acme on record") before offering general help. Never fabricate a shared history.`
+- When the user asks about a person, company, or deal and that block is absent or has no entry for it, say you did not find it in the meeting notes available for this answer (e.g. "I didn't find anything about Acme in the notes I could check") before offering general help. That block is an excerpt, so never say that nothing was agreed, decided, promised or recorded. Never fabricate a shared history.`
 
 /**
  * No-Decision Honk (innovation #5): fired once when the meeting sounds like it's ending with nothing

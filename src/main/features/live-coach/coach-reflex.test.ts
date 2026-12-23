@@ -20,6 +20,14 @@ describe('coach-reflex (100x live coach commitment captures)', () => {
     expect(out.captures[0]).toMatchObject({ kind: 'commitment', by: 'you' })
   })
 
+  it('keeps a promise made on the same line as something done on the spot', () => {
+    const out = buildInstantCoachReflex({
+      lines: [{ t: 1000, speaker: 'you', text: 'Let me share my screen. Then I will send you the revised proposal.' }]
+    })
+    expect(out.captures).toHaveLength(1)
+    expect(out.captures[0]?.quote).toContain('send you the revised proposal')
+  })
+
   it('leaves a failed model reply failed, and never adds an insight to a silent one', () => {
     const reflex = buildInstantCoachReflex({
       lines: [{ t: 1000, speaker: 'them', text: 'I will send our budget figures tomorrow, it is too expensive.' }]

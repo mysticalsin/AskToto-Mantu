@@ -2,6 +2,7 @@ import { freemem, totalmem } from 'node:os'
 import { hasVadV2MemoryHeadroom } from '@shared/asr-hardware-preference'
 import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
+import { currentMark, isOpenAccountMark } from './memory-partition/item-owner'
 import {
   consumeVadPcm,
   finalizeImportJob,
@@ -11,6 +12,13 @@ import {
   type ImportJobPipelineHost
 } from './import-job-pipelines'
 export { assembleVadPcmAndRelease } from './import-job-pipelines'
+export {
+  armDecoderReadyWait,
+  catchFailDecoder,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
+  type ImportRecoverySchedule
+} from './import-decoder-waits'
 import {
   ImportJobRetentionCoordinator,
   StaleImportJobWriteError,
@@ -24,7 +32,8 @@ import type {
   ImportSpeakerAttempt,
   ImportDecodeMemoryAdmission,
   ImportJobsSnapshot,
-  ImportJobManagerDeps} from './import-job-types'
+  ImportJobManagerDeps
+} from './import-job-types'
 export type {
   ImportJobState,
   ImportJobSource,
@@ -80,78 +89,6 @@ export function decoderSlotIsStale(state: ImportJobState | undefined): boolean {
 export function decodeSkipThrough(job: Pick<ImportJob, 'pipeline' | 'cursor'>): number {
   return job.pipeline === 'vad-v1' || job.pipeline === 'vad-v2' ? 0 : job.cursor
 }
-export interface DecoderReadyWait {
-  resolve: () => void
-  reject: (error: Error) => void
-  timer: ReturnType<typeof setTimeout>
-}
-/** An older decoder-ready timer clears the slot only while that entry is still current. */
-export function armDecoderReadyWait(slot: { current: DecoderReadyWait | null }): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const entry: DecoderReadyWait = {
-      resolve,
-      reject,
-      timer: setTimeout(() => {
-        if (slot.current === entry) slot.current = null
-        reject(new Error('Import decoder did not start.'))
-      }, 15_000)
-    }
-    slot.current = entry
-  })
-}
-export function catchFailDecoder(
-  pending: Promise<unknown> | undefined,
-  warn: (message: string, error: unknown) => void
-): void {
-  void pending?.catch((error: unknown) => warn('[import] failDecoder failed:', error))
-}
-type RecoveryTimer = ReturnType<typeof setTimeout>
-
-export interface ImportRecoverySchedule {
-  signedIn: () => boolean
-  recover: () => Promise<unknown>
-  timers: RecoveryTimer[]
-  pending: { current: RecoveryTimer | null }
-  warn: (message: string, error: unknown) => void
-  delayMs: number
-  /** Custom arm must call onFire, then re-enter, so quit still clears the one retry. */
-  arm?: (delayMs: number, onFire: () => void) => RecoveryTimer
-}
-function armRecoveryTimer(delayMs: number, onFire: () => void, again: () => void): RecoveryTimer {
-  return setTimeout(() => {
-    onFire()
-    again()
-  }, delayMs)
-}
-/** One signed-out retry on the quit-cleared list. Sign-in recovers; a rejection is logged. */
-export function scheduleImportRecovery(options: ImportRecoverySchedule): Promise<unknown> | undefined {
-  const release = (timer: RecoveryTimer): void => {
-    clearTimeout(timer)
-    const at = options.timers.indexOf(timer)
-    if (at >= 0) options.timers.splice(at, 1)
-    if (options.pending.current === timer) options.pending.current = null
-  }
-  const waiting = options.pending.current
-  if (!options.signedIn()) {
-    if (waiting && options.timers.includes(waiting)) return undefined
-    if (waiting) release(waiting)
-    const held: { timer: RecoveryTimer | null } = { timer: null }
-    const onFire = (): void => { if (held.timer) release(held.timer) }
-    const timer = options.arm
-      ? options.arm(options.delayMs, onFire)
-      : armRecoveryTimer(options.delayMs, onFire, () => void scheduleImportRecovery(options))
-    held.timer = timer
-    options.pending.current = timer
-    options.timers.push(timer)
-    return undefined
-  }
-  if (waiting) release(waiting)
-  return Promise.resolve(options.recover()).catch((error: unknown) => {
-    options.warn('[import-jobs] recovery failed:', error)
-    return undefined
-  })
-}
-
 function titleFromSource(name: string): string {
   const base = name.replace(/\.[^./\\]+$/, '')
   const words = base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
@@ -217,6 +154,7 @@ export class ImportJobManager {
         chunkSec: IMPORT_CHUNK_SECONDS,
         ...(pipeline ? { pipeline } : {}),
         ...(this.deps.personaMode ? { mode: this.deps.personaMode() } : {}),
+        accountMark: currentMark() || undefined,
         createdAt: now,
         updatedAt: now
       }
@@ -240,7 +178,7 @@ export class ImportJobManager {
   list(): ImportJob[] {
     if (!this.retentionAllowed()) return []
     return [...this.jobs.values()]
-      .filter((job) => job.state !== 'policy-held')
+      .filter((job) => job.state !== 'policy-held' && isOpenAccountMark(job.accountMark))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(copy)
   }
@@ -644,11 +582,10 @@ export class ImportJobManager {
       this.takePcm(jobId) // leftover buffers from a prior attempt at THIS job must not mix with a resume
       // A vad-v2 job that failed mid-transcription already had `totalChunks` overwritten to the WINDOW
       // count by consumeVadPcm (phase 2). A resume always re-decodes from scratch (phase 1), whose
-      // streaming decoder (renderer import-decoder.ts) always reports totalChunks 0 per slab — left un-reset,
-      // that stale window count would trip acceptDecodedChunk's "decoder changed the recording chunk
-      // count" guard on the very first re-fed slab, permanently breaking resume for any job that failed
-      // past segmentation. Legacy (non-vad-v2) jobs are untouched: their totalChunks IS the real slab
-      // count and resuming from a non-zero cursor legitimately depends on it staying put.
+      // streaming decoder (renderer import-decoder.ts) always reports totalChunks 0 per slab: left un-reset,
+      // that stale count would trip acceptDecodedChunk's "decoder changed the recording chunk count" guard
+      // on the first re-fed slab and break resume. Legacy jobs keep their totalChunks, the real slab count,
+      // which resuming from a non-zero cursor depends on.
       if (job.pipeline === 'vad-v2') job.totalChunks = 0
       this.decodeSlotIds.add(jobId)
       this.activeJobIds.add(jobId)
@@ -713,7 +650,9 @@ export class ImportJobManager {
   }
 
   /** Whisper / Intelligence idle: no admitted recording and no leftover ASR/recap work. */
-  private maybeIdle(): void { if (!this.decodeSlotIds.size && !this.activeJobIds.size) this.deps.onIdle?.() }
+  private maybeIdle(): void {
+    if (!this.decodeSlotIds.size && !this.activeJobIds.size) this.deps.onIdle?.()
+  }
 
   private createAttempt(job: ImportJob): SpeakerAttemptState {
     const identity = Object.freeze({ jobId: job.jobId, attemptId: ++this.nextAttemptId })
@@ -794,8 +733,12 @@ export class ImportJobManager {
     )
   }
 
-  private retentionAllowed(): boolean { return this.deps.canRetainTranscript?.() !== false }
-  private assertRetentionAllowed(): void { if (!this.retentionAllowed()) throw new ImportRetentionBlockedError() }
+  private retentionAllowed(): boolean {
+    return this.deps.canRetainTranscript?.() !== false
+  }
+  private assertRetentionAllowed(): void {
+    if (!this.retentionAllowed()) throw new ImportRetentionBlockedError()
+  }
 
   private assertJobWriteAllowed(job: ImportJob, attempt?: SpeakerAttemptState): void {
     this.assertRetentionAllowed()
@@ -821,7 +764,9 @@ export class ImportJobManager {
     await this.retention.holdAll(this.jobs.values(), this.retentionHost(), this.deps.store)
   }
 
-  private async releaseHold(job: ImportJob): Promise<void> { await this.retention.release(job, this.deps.store) }
+  private async releaseHold(job: ImportJob): Promise<void> {
+    await this.retention.release(job, this.deps.store)
+  }
 
   private retentionHost(): ImportRetentionHost {
     return {
@@ -894,8 +839,7 @@ export class ImportJobManager {
     try {
       await this.deps.store.remove(jobId)
     } catch {
-      // A terminal job is already safely represented by the meeting file; a stale encrypted manifest
-      // is preferable to turning a successful import into a failure.
+      // The meeting file already represents a terminal job: a stale manifest is better than failing the import.
     }
   }
 
@@ -926,9 +870,15 @@ export class ImportJobManager {
     return job
   }
 
-  private now(): number { return this.deps.now?.() ?? Date.now() }
-  private isCancelled(job: ImportJob): boolean { return job.state === 'cancelled' }
-  private newId(): string { return this.deps.newId?.() ?? crypto.randomUUID() }
+  private now(): number {
+    return this.deps.now?.() ?? Date.now()
+  }
+  private isCancelled(job: ImportJob): boolean {
+    return job.state === 'cancelled'
+  }
+  private newId(): string {
+    return this.deps.newId?.() ?? crypto.randomUUID()
+  }
 
   /** Select once for a fresh job. Low/unknown memory uses the existing fixed-slab, bounded pipeline. */
   private selectFreshPipeline(): 'vad-v2' | undefined {
@@ -971,7 +921,9 @@ export class ImportJobManager {
   }
 
   /** This runs only for a fresh job, before the decoder can retain its first PCM slab. */
-  private downgradeToBoundedPipeline(job: ImportJob): void { job.pipeline = undefined }
+  private downgradeToBoundedPipeline(job: ImportJob): void {
+    job.pipeline = undefined
+  }
 
   /** A VAD-window cursor cannot be applied to fixed decoder slabs. Restart safely on low memory. */
   private restartVadOnBoundedPipeline(job: ImportJob): void {

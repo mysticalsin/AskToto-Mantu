@@ -15,6 +15,8 @@ export interface Mention {
   start: number
   end: number
   noun?: string
+  /** For an amount: what its digits are multiplied by ("20k" is 1000). */
+  scale?: number
 }
 
 export interface Correction {
@@ -139,7 +141,11 @@ export function mentionsIn(text: string): Mention[] {
     if (at < 0) continue
     const end = at + n.raw.trim().length
     from = end
-    const value = /^[\d][\d., \u202f]*\d|^\d/.exec(s.slice(at, end))?.[0] ?? n.raw.trim()
+    // The digits alone, so a currency sign before them stays when the value is replaced.
+    const digits = /\d(?:[\d., \u202f]*\d)?/.exec(s.slice(at, end))
+    const start = at + (digits?.index ?? 0)
+    const value = digits?.[0] ?? n.raw.trim()
+    const bare = digits ? extractNumerals(value)[0]?.value : undefined
     const after = s.slice(end)
     const noun = /^ ?([a-z][a-z-]{2,})/.exec(after)?.[1]?.replace(/s$/, '')
     let kind: Kind = 'num'
@@ -152,8 +158,9 @@ export function mentionsIn(text: string): Mention[] {
       kind,
       key: n.value,
       raw: value,
-      start: at,
-      end: at + value.length,
+      start,
+      end: start + value.length,
+      scale: bare ? Math.round(Math.abs(n.value / bare)) : 1,
       noun: kind === 'count' ? noun : undefined
     })
   }
@@ -219,14 +226,33 @@ const STOP = new Set([
       'actually sorry instead after all again hold off'
   )
 ])
+const MONTH_WORDS = new Set(MONTHS.flat())
 const content = (text: string): string[] => [
   ...new Set(
     fold(text)
       .split(/[^a-z]+/)
-      .filter((w) => w.length > 2 && !STOP.has(w) && !APPROVAL.test(w) && !MONTHS.flat().includes(w))
+      .filter((w) => w.length > 2 && !STOP.has(w) && !APPROVAL.test(w) && !MONTH_WORDS.has(w))
       .map((w) => w.replace(/s$/, ''))
   )
 ]
+
+/** "You said the 5th": the value is being given back, not stated. */
+const GIVEN_BACK = new RegExp(
+  `${MARKER.source}|${SAID_BEFORE.source}|\\b(?:we said|you said|on a dit|vous avez dit)\\b`
+)
+
+/** An amount replaced by one written on another scale: "20k, sorry, 25" means 25k; anything less obvious is doubted. */
+function scaled<T extends Mention>(old: Mention, next: T): { next: T; sure: boolean } {
+  if (old.kind !== 'money' && next.kind !== 'money') return { next, sure: true }
+  const [from, to] = [old.scale ?? 1, next.scale ?? 1]
+  if (from > 1 && to === 1 && Math.abs(next.key) < 1000)
+    return { next: { ...next, key: next.key * from, scale: from }, sure: true }
+  return { next, sure: from === to && Math.abs(next.key) * 100 > Math.abs(old.key) }
+}
+
+/** "15 percent of users" is not the "20 percent" of something else. */
+const ofWhat = (after: string): string | undefined =>
+  /^(?: ?%| percent| per cent| pour cent)? (?:of|de|des) (?:the |les? |la )?([a-z]+)/.exec(after)?.[1]
 
 /** The spoken lines; the whole text when it has no speaker labels. */
 function spokenLines(preparedText: string): { who: string; text: string }[] {
@@ -289,8 +315,21 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
   /** Where a value was first said before this line, when the old one is only being repeated to correct it. */
   const earlier = (m: Said): Said | undefined =>
     lastWhere(all, (e) => e.line < m.line && e.kind === m.kind && e.key === m.key && e.noun === m.noun)
-  const add = (said: Said, next: Said, certain: boolean): void => {
-    const old = said.line === next.line ? (earlier(said) ?? said) : said
+  /** The first statement of a value said again on the correction's own line, when it is the same thing. */
+  const original = (said: Said): Said => {
+    const first = earlier(said)
+    if (!first) return said
+    const lead = s.slice(breaks.filter((b) => b <= said.at).pop() ?? 0, said.at)
+    const before = content(sentenceOf(first.at))
+    const now = content(sentenceOf(said.at))
+    // "The launch is on the 5th. ... The audit is on the 5th, no, the 12th" is about the audit only.
+    return GIVEN_BACK.test(lead) || now.every((w) => before.includes(w)) ? first : said
+  }
+  const add = (said: Said, later: Said, clear: boolean): void => {
+    const old = said.line === later.line ? original(said) : said
+    const { next, sure } = scaled(old, later)
+    const of = next.kind === 'percent' ? ofWhat(s.slice(end(later))) : undefined
+    const certain = clear && sure && (!of || of === ofWhat(s.slice(end(old))))
     // Two numbers that count nothing in particular are not known to be about the same thing.
     if ((old.key === next.key && old.kind === next.kind) || (old.kind === 'num' && next.kind === 'num')) return
     if (corrections.some((c) => c.oldLine === old.line && c.old.key === old.key && c.next.key === next.key)) return
@@ -394,12 +433,22 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
       add(old, next, true)
   }
   // No correction word at all: the same sentence said again with another value. Never settled, only flagged.
-  const about = all.map((m) => content(sentenceOf(m.at)))
+  // One reading per sentence: a long meeting has many values in each.
+  const bySentence = new Map<string, string[]>()
+  const about = all.map((m) => {
+    const sentence = sentenceOf(m.at)
+    let found = bySentence.get(sentence)
+    if (!found) bySentence.set(sentence, (found = content(sentence)))
+    return found
+  })
   all.forEach((next, i) => {
     if (next.kind === 'num' || about[i].length < 2) return
     for (let j = i - 1; j >= 0; j--) {
       const m = all[j]
       if (m.line >= next.line || m.key === next.key || !sameKind(m, next)) continue
+      // Sentences of too different a size cannot reach the share below: skip the word by word comparison.
+      const few = Math.min(about[j].length, about[i].length)
+      if (few < 0.75 * Math.max(about[j].length, about[i].length)) continue
       const shared = about[j].filter((w) => about[i].includes(w)).length
       if (shared >= 2 && shared / new Set([...about[j], ...about[i]]).size >= 0.75) return add(m, next, false)
     }

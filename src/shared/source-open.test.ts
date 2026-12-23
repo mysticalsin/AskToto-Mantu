@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findPassage } from './source-open'
+import { findPassage, saidMoreThanOnce } from './source-open'
 
 const lines = [
   { text: 'Hello, thanks for joining the Contoso call.' },
@@ -26,5 +26,19 @@ describe('findPassage', () => {
     expect(findPassage(lines, '  ')).toBeNull()
     expect(findPassage(lines, 'Yes')).toBeNull()
     expect(findPassage([], 'Yes')).toBeNull()
+  })
+})
+
+describe('the unconfirmed tag is not something anyone said', () => {
+  it('finds the passage without it', () => {
+    expect(findPassage([{ text: 'Hello.' }, { text: 'We ship on Monday.' }], 'We ship on Monday (unconfirmed)')).toBe(1)
+  })
+})
+
+describe('a short quote said twice', () => {
+  it('is told apart from one that was never said', () => {
+    expect(saidMoreThanOnce(lines, 'Yes')).toBe(true)
+    expect(saidMoreThanOnce(lines, 'No thanks')).toBe(false)
+    expect(saidMoreThanOnce(lines, 'revised proposal')).toBe(false)
   })
 })

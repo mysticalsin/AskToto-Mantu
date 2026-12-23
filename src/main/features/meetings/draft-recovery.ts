@@ -30,7 +30,7 @@ import { restoreKeptMeetings } from './unsaved-meeting-keep'
 import { readRevisionCheckpoint } from './transcript-checkpoint'
 
 /** `.autosave-draft-<stamp>-<ms>.md`, capturing the second-resolution stamp every saved meeting name starts with. */
-const DRAFT_NAME = /^\.autosave-draft-(\d{4}-\d{2}-\d{2}_\d{6})-\d{3}\.md$/
+const DRAFT_NAME = /^\.autosave-draft-(\d{4}-\d{2}-\d{2}_\d{6})-\d{3}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
 const MEETING_TYPES = new Set(['meeting-transcript', 'meeting-summary'])
 
 interface MeetingDocument {

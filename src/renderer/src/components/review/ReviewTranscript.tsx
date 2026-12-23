@@ -12,7 +12,7 @@ import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { SpeakerNameChoices, useStableSpeakerChoices } from '../SpeakerNameChoices'
 import { useMeetingAttendeeNames } from '../../lib/use-meeting-attendees'
-import { findPassage } from '@shared/source-open'
+import { findPassage, saidMoreThanOnce } from '@shared/source-open'
 import { sourcePassage } from '../../lib/source-passage'
 import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
@@ -27,15 +27,20 @@ type TranscriptProps = {
   onCopy: () => void
 }
 
-const notFoundLine = (
+const passageLine = (text: string): JSX.Element => (
   <p role="status" className="text-[13px] text-[color:var(--color-ink-2)]">
-    The passage was not found in this meeting.
+    {text}
   </p>
 )
+const notFoundLine = passageLine('The passage was not found in this meeting.')
+const saidTwiceLine = passageLine('These words were said more than once in this meeting, so no line is marked.')
 
 /** The passage asked for in this meeting: its line number, -1 when the words are not there, null when none was asked. A new
  *  object for each request, so asking again scrolls there again. */
-function useAskedPassage(savedFile: string | null | undefined, lines: TranscriptLine[]): { line: number } | null {
+function useAskedPassage(
+  savedFile: string | null | undefined,
+  lines: TranscriptLine[]
+): { line: number; twice: boolean } | null {
   const asked = useSyncExternalStore(sourcePassage.subscribe, sourcePassage.get, sourcePassage.get)
   // Another meeting coming on screen ends the request. Only that change: while the asked one loads, the old one is
   // still here.
@@ -44,7 +49,10 @@ function useAskedPassage(savedFile: string | null | undefined, lines: Transcript
     if (pending && savedFile && pending.file !== savedFile) sourcePassage.set(null)
   }, [savedFile])
   return useMemo(
-    () => (asked?.passage && asked.file === savedFile ? { line: findPassage(lines, asked.passage) ?? -1 } : null),
+    () =>
+      asked?.passage && asked.file === savedFile
+        ? { line: findPassage(lines, asked.passage) ?? -1, twice: saidMoreThanOnce(lines, asked.passage) }
+        : null,
     [asked, savedFile, lines]
   )
 }
@@ -92,7 +100,7 @@ export function ReviewTranscript({
   }, [asked, onOpenChange])
   return (
     <>
-      {passage === -1 ? notFoundLine : null}
+      {passage === -1 ? (asked?.twice ? saidTwiceLine : notFoundLine) : null}
       {savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />}
       {savedFile ? (
         <MeetingRecordPanel

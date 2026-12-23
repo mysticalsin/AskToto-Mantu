@@ -29,6 +29,7 @@ import {
   type MeetingDetectionConfig
 } from '@shared/meeting-workflows'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
 import { listMeetings } from '../history-read'
@@ -698,7 +699,8 @@ export function createProductionNextWaveWiring(host: {
       const slugs = await loadEntitySlugs(s, 'person').catch(() => [])
       for (const slug of slugs.slice(0, 80)) {
         const p = await loadPerson(s, slug).catch(() => null)
-        if (p && p.name.toLowerCase().includes(q)) return p
+        if (p && !isUsersEntry(p, s) && p.name.toLowerCase().includes(q))
+          return { ...p, stance_trail: p.stance_trail.filter((t) => t.said) }
       }
       return null
     },

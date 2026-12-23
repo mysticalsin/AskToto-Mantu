@@ -7,7 +7,9 @@ import {
   isCacheableGeneralAnswer,
   matchGeneralCacheEntry,
   type CachedGeneralAnswer,
-  type GeneralCacheEligibilityInput
+  type GeneralCacheEligibilityInput,
+  standsAlone,
+  typedScreenUse
 } from './general-answer-cache'
 
 function baseInput(over: Partial<GeneralCacheEligibilityInput> = {}): GeneralCacheEligibilityInput {
@@ -293,4 +295,55 @@ describe('nothing wrong is served (review)', () => {
       expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
     }
   })
+})
+
+describe('typedScreenUse: which typed questions take the screen along', () => {
+  it.each([
+    'What is the capital of Australia?',
+    'Explain the difference between TCP and UDP',
+    "Qu'est-ce que la photosynthèse ?"
+  ])('leaves the screen out of %s', (prompt) => expect(typedScreenUse(prompt)).toBe('no'))
+  it.each([
+    'What is this error?',
+    'Summarize the slide',
+    'What is on my screen?',
+    'Explique ce tableau'
+  ])('reads %s as asking about the screen', (prompt) => expect(typedScreenUse(prompt)).toBe('asks'))
+  it.each(['How much is our renewal?', 'What did Maria Silva say?'])('lets the screen help with %s', (prompt) =>
+    expect(typedScreenUse(prompt)).toBe('may'))
+})
+
+describe('a typed question that leaves out what it is about', () => {
+  it.each([
+    "What's the total?",
+    'Translate to French',
+    'Who is the author?',
+    'Summarize the key risks'
+  ])('takes the screen along for %s', (prompt) => expect(typedScreenUse(prompt)).toBe('may'))
+  it.each(['Why is the sky blue?', 'What is Kubernetes?'])('leaves the screen out of %s', (prompt) =>
+    expect(typedScreenUse(prompt)).toBe('no'))
+})
+
+describe('standsAlone: which questions mean the same whatever was said before', () => {
+  it.each([
+    'What is the capital of Australia?',
+    'Explain the difference between TCP and UDP',
+    'Can you tell me how DNS resolution works?',
+    'What is a decorator in Python?',
+    "Qu'est-ce que la photosynthèse chez les plantes ?"
+  ])('%s', (prompt) => expect(standsAlone(prompt)).toBe(true))
+  it.each([
+    'What is the capital?',
+    'What are the main risks?',
+    'And what is a generator in Python?',
+    'What else does Kubernetes do well?',
+    'How does the payment flow work?',
+    'Explain generators too please',
+    'Why?',
+    'Give me an example in Python',
+    'How do I sort arrays?',
+    'Why is latency high?',
+    'What are the pros and cons?',
+    'Explain best practices'
+  ])('not %s', (prompt) => expect(standsAlone(prompt)).toBe(false))
 })
