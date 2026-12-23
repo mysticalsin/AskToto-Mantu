@@ -58,6 +58,9 @@ export interface ImportJob {
    *  windows recorded at two different sizes into one transcript. Absent on jobs checkpointed before this
    *  field existed, which recover() also treats as a mismatch. */
   chunkSec?: number
+  /** Set when the decoder chunks of this job end at pauses. A bounded-path cursor saved on the fixed 12 s clock does
+   *  not line up with these, so such a job restarts. */
+  slabCut?: 'pause'
   /** MQA-235: which transcription pipeline this job's cursor/lines were checkpointed against.
    *  'vad-v2' = the utterance pipeline (cursor counts VAD windows; resume re-decodes+re-segments —
    *  deterministic — and skips windows < cursor). Absent = the legacy fixed-slab pipeline. */
