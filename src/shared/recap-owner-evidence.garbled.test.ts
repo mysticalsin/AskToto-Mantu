@@ -23,6 +23,12 @@ describe('a citation written in another shape is still never shown or saved', ()
     expect(out).toBe(`## Action items\n${kept}`)
   })
 
+  it('takes off a citation in brackets, also when the owner stays', () => {
+    const lines = [them('Marie', "I'll send the contract.")]
+    const row = '- Send the contract | Owner: Marie (Said: "I\'ll send the contract") | Due: Friday'
+    expect(certainOwners(row, lines)).toBe('- Send the contract | Owner: Marie | Due: Friday')
+  })
+
   it('takes citations off a numbered row when there are no lines to check it', () => {
     expect(certainOwners('1. Send it | Owner: Sam | Said: I will send it', [])).toBe('1. Send it | Owner: Sam')
   })
