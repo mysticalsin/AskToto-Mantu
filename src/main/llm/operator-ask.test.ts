@@ -17,7 +17,8 @@ function handlers(): StreamHandlers {
 }
 
 const req = { id: 'ask-1', mode: 'answer', prompt: 'hello', history: [] } as AskStart
-const SCREENSHOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+const SCREENSHOT_PNG =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 describe('streamOperatorAsk', () => {
   beforeEach(() => {
@@ -31,10 +32,16 @@ describe('streamOperatorAsk', () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare', kind: 'openai', apiKey: '', viaOperator: true,
+      providerId: 'cloudflare',
+      kind: 'openai',
+      apiKey: '',
+      viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
-      model: '@cf/deepseek-ai/deepseek-v4-flash-0731', temperature: 0.2, system: 'sys',
-      req: { ...req, mode: 'vision', image: SCREENSHOT_PNG }, handlers: h
+      model: '@cf/deepseek-ai/deepseek-v4-flash-0731',
+      temperature: 0.2,
+      system: 'sys',
+      req: { ...req, mode: 'vision', image: SCREENSHOT_PNG },
+      handlers: h
     })
     await vi.waitFor(() => expect(h.onError).toHaveBeenCalledWith(expect.stringMatching(/device identity/i)))
     expect(fetcher).not.toHaveBeenCalled()
@@ -43,15 +50,24 @@ describe('streamOperatorAsk', () => {
 
   it('does not put a screenshot or a vision-only model on a managed ask', async () => {
     const h = handlers()
-    const fetcher = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) => new Response('data: {"t":"done"}\n\n', {
-      headers: { 'content-type': 'text/event-stream' }
-    }))
+    const fetcher = vi.fn(
+      async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+        new Response('data: {"t":"done"}\n\n', {
+          headers: { 'content-type': 'text/event-stream' }
+        })
+    )
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare', kind: 'openai', apiKey: '', viaOperator: true,
+      providerId: 'cloudflare',
+      kind: 'openai',
+      apiKey: '',
+      viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
-      model: '@cf/deepseek-ai/deepseek-v4-flash-0731', temperature: 0.2, system: 'sys',
-      req: { ...req, mode: 'vision', image: SCREENSHOT_PNG }, handlers: h
+      model: '@cf/deepseek-ai/deepseek-v4-flash-0731',
+      temperature: 0.2,
+      system: 'sys',
+      req: { ...req, mode: 'vision', image: SCREENSHOT_PNG },
+      handlers: h
     })
     await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
     expect(fetcher).toHaveBeenCalledOnce()
@@ -63,15 +79,25 @@ describe('streamOperatorAsk', () => {
 
   it('sends the Ask mode, not a client-selected fleet policy capability', async () => {
     const send = async (mode: typeof req.mode): Promise<Record<string, unknown>> => {
-      const fetcher = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) => new Response('data: {"t":"done"}\n\n', {
-        headers: { 'content-type': 'text/event-stream' }
-      }))
+      const fetcher = vi.fn(
+        async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+          new Response('data: {"t":"done"}\n\n', {
+            headers: { 'content-type': 'text/event-stream' }
+          })
+      )
       vi.stubGlobal('fetch', fetcher)
       const h = handlers()
       streamOperatorAsk({
-        providerId: 'openai', kind: 'openai', apiKey: '', viaOperator: true,
+        providerId: 'openai',
+        kind: 'openai',
+        apiKey: '',
+        viaOperator: true,
         operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
-        model: 'gpt-4o-mini', temperature: 0.2, system: 'sys', req: { ...req, mode }, handlers: h
+        model: 'gpt-4o-mini',
+        temperature: 0.2,
+        system: 'sys',
+        req: { ...req, mode },
+        handlers: h
       })
       await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
       return JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body)) as Record<string, unknown>
@@ -88,16 +114,22 @@ describe('streamOperatorAsk', () => {
     ['', 'vision']
   ] as const)('drops a screenshot instead of sending pixels (%#)', async (image, mode) => {
     const h = handlers()
-    const fetcher = vi.fn(async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) => new Response(
-      'data: {"t":"done"}\n\n',
-      { headers: { 'content-type': 'text/event-stream' } }
-    ))
+    const fetcher = vi.fn(
+      async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+        new Response('data: {"t":"done"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    )
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'openai', kind: 'openai', apiKey: '', viaOperator: true,
+      providerId: 'openai',
+      kind: 'openai',
+      apiKey: '',
+      viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
-      model: 'gpt-4o-mini', temperature: 0.2, system: 'sys',
-      req: { ...req, mode, image }, handlers: h
+      model: 'gpt-4o-mini',
+      temperature: 0.2,
+      system: 'sys',
+      req: { ...req, mode, image },
+      handlers: h
     })
     await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
     const body = JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body)) as Record<string, unknown>
@@ -139,26 +171,36 @@ describe('streamOperatorAsk', () => {
     })
     expect(fetchMock).toHaveBeenCalledOnce()
     expect(h.onDelta).toHaveBeenCalledWith('hi')
-    expect(h.onDone).toHaveBeenCalledWith(
-      { cacheStatus: 'not-reported' },
-      { status: 'complete', reason: 'done' }
-    )
+    expect(h.onDone).toHaveBeenCalledWith({ cacheStatus: 'not-reported' }, { status: 'complete', reason: 'done' })
   })
 
   it('refuses redirects instead of forwarding the licence and conversation to another origin', async () => {
     const h = handlers()
-    const fetcher = vi.fn(async () => new Response(null, { status: 307, headers: { location: 'https://elsewhere.test/ask' } }))
+    const fetcher = vi.fn(
+      async () => new Response(null, { status: 307, headers: { location: 'https://elsewhere.test/ask' } })
+    )
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'anthropic', kind: 'anthropic', apiKey: '', viaOperator: true,
+      providerId: 'anthropic',
+      kind: 'anthropic',
+      apiKey: '',
+      viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
-      model: 'fixture-model', temperature: 0.2, system: 'fixture-system', req, handlers: h
+      model: 'fixture-model',
+      temperature: 0.2,
+      system: 'fixture-system',
+      req,
+      handlers: h
     })
     await vi.waitFor(() => expect(h.onError).toHaveBeenCalled())
     expect(fetcher).toHaveBeenCalledOnce()
-    expect(fetcher).toHaveBeenCalledWith('https://operator.test/v1/ask', expect.objectContaining({
-      redirect: 'manual', headers: expect.objectContaining({ 'x-metis-license': 'METIS-OP-1.fixture' })
-    }))
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://operator.test/v1/ask',
+      expect.objectContaining({
+        redirect: 'manual',
+        headers: expect.objectContaining({ 'x-metis-license': 'METIS-OP-1.fixture' })
+      })
+    )
     expect(h.onDone).not.toHaveBeenCalled()
   })
 
@@ -166,11 +208,12 @@ describe('streamOperatorAsk', () => {
     const h = handlers()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response('data: {"t":"delta","text":"partial recap"}\n\n', {
-          status: 200,
-          headers: { 'content-type': 'text/event-stream; charset=utf-8' }
-        })
+      vi.fn(
+        async () =>
+          new Response('data: {"t":"delta","text":"partial recap"}\n\n', {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+          })
       )
     )
 
@@ -196,11 +239,53 @@ describe('streamOperatorAsk', () => {
     const h = handlers()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response('data: {"t":"delta","text":"partial recap"}\n\ndata: {"t":"done","finishReason":"length"}\n\n', {
-          status: 200,
-          headers: { 'content-type': 'text/event-stream; charset=utf-8' }
-        })
+      vi.fn(
+        async () =>
+          new Response('data: {"t":"delta","text":"partial recap"}\n\ndata: {"t":"done","finishReason":"length"}\n\n', {
+            status: 200,
+            headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+          })
+      )
+    )
+
+    streamOperatorAsk({
+      providerId: 'openai',
+      kind: 'openai',
+      apiKey: '',
+      viaOperator: true,
+      operatorTransport: { url: 'https://operator.test', secret: 'ingest-secret' },
+      model: 'gpt-4.1',
+      temperature: 0.2,
+      system: 'sys',
+      req,
+      handlers: h
+    })
+
+    await vi.waitFor(() =>
+      expect(h.onDone).toHaveBeenCalledWith({ cacheStatus: 'not-reported' }, { status: 'incomplete', reason: 'length' })
+    )
+    expect(h.onError).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'cancelled',
+    'unexpected_eof',
+    'refusal',
+    'tool_calls',
+    'vendor_new_reason'
+  ])('fails closed when Operator supplies the non-natural terminal reason %s', async (finishReason) => {
+    const h = handlers()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            `data: {"t":"delta","text":"partial recap"}\n\ndata: ${JSON.stringify({ t: 'done', finishReason })}\n\n`,
+            {
+              status: 200,
+              headers: { 'content-type': 'text/event-stream; charset=utf-8' }
+            }
+          )
       )
     )
 
@@ -220,61 +305,22 @@ describe('streamOperatorAsk', () => {
     await vi.waitFor(() =>
       expect(h.onDone).toHaveBeenCalledWith(
         { cacheStatus: 'not-reported' },
-        { status: 'incomplete', reason: 'length' }
+        { status: 'incomplete', reason: finishReason }
       )
     )
     expect(h.onError).not.toHaveBeenCalled()
   })
 
-  it.each(['cancelled', 'unexpected_eof', 'refusal', 'tool_calls', 'vendor_new_reason'])(
-    'fails closed when Operator supplies the non-natural terminal reason %s',
-    async (finishReason) => {
-      const h = handlers()
-      vi.stubGlobal(
-        'fetch',
-        vi.fn(async () =>
-          new Response(
-            `data: {"t":"delta","text":"partial recap"}\n\ndata: ${JSON.stringify({ t: 'done', finishReason })}\n\n`,
-            {
-              status: 200,
-              headers: { 'content-type': 'text/event-stream; charset=utf-8' }
-            }
-          )
-        )
-      )
-
-      streamOperatorAsk({
-        providerId: 'openai',
-        kind: 'openai',
-        apiKey: '',
-        viaOperator: true,
-        operatorTransport: { url: 'https://operator.test', secret: 'ingest-secret' },
-        model: 'gpt-4.1',
-        temperature: 0.2,
-        system: 'sys',
-        req,
-        handlers: h
-      })
-
-      await vi.waitFor(() =>
-        expect(h.onDone).toHaveBeenCalledWith(
-          { cacheStatus: 'not-reported' },
-          { status: 'incomplete', reason: finishReason }
-        )
-      )
-      expect(h.onError).not.toHaveBeenCalled()
-    }
-  )
-
   it('fails loud when Operator returns Access login HTML instead of a stream', async () => {
     const onError = vi.fn()
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        new Response(
-          '<!DOCTYPE html><html><body>Sign in · Cloudflare Access https://team.cloudflareaccess.com</body></html>',
-          { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
-        )
+      vi.fn(
+        async () =>
+          new Response(
+            '<!DOCTYPE html><html><body>Sign in · Cloudflare Access https://team.cloudflareaccess.com</body></html>',
+            { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+          )
       )
     )
     await new Promise<void>((resolve) => {
@@ -316,17 +362,19 @@ describe('streamOperatorAsk', () => {
   })
 })
 
-
 describe('enterprise-live F10 usage propagation', () => {
   it('propagates inputTokens/outputTokens from SSE done into onDone', async () => {
     const h = handlers()
     const body =
       'data: {"t":"delta","text":"ok"}\n\n' +
       'data: {"t":"done","status":"complete","finishReason":"stop","inputTokens":12,"outputTokens":34}\n\n'
-    const fetcher = vi.fn(async () => new Response(body, {
-      status: 200,
-      headers: { 'content-type': 'text/event-stream' }
-    }))
+    const fetcher = vi.fn(
+      async () =>
+        new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream' }
+        })
+    )
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
       providerId: 'cloudflare',

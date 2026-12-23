@@ -53,8 +53,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     { role: 'user' as const, content: userText(opts.req) }
   ]
   // Enterprise-live F01: pass Portal tier so Worker does not hard-remap Pro→Flash.
-  const askTier =
-    model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true ? 'deep' : 'base'
+  const askTier = model.includes('deepseek-v4-pro') || (opts as { deep?: boolean }).deep === true ? 'deep' : 'base'
   const body = JSON.stringify({
     provider: opts.providerId,
     model,
@@ -168,10 +167,18 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
             const usage: { inputTokens?: number; outputTokens?: number; cacheStatus: 'not-reported' } = {
               cacheStatus: 'not-reported'
             }
-            if (typeof parsed.inputTokens === 'number' && Number.isFinite(parsed.inputTokens) && parsed.inputTokens >= 0) {
+            if (
+              typeof parsed.inputTokens === 'number' &&
+              Number.isFinite(parsed.inputTokens) &&
+              parsed.inputTokens >= 0
+            ) {
               usage.inputTokens = parsed.inputTokens
             }
-            if (typeof parsed.outputTokens === 'number' && Number.isFinite(parsed.outputTokens) && parsed.outputTokens >= 0) {
+            if (
+              typeof parsed.outputTokens === 'number' &&
+              Number.isFinite(parsed.outputTokens) &&
+              parsed.outputTokens >= 0
+            ) {
               usage.outputTokens = parsed.outputTokens
             }
             handlers.onDone(usage, {
