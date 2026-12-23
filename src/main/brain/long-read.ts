@@ -5,7 +5,6 @@
 import { mainLog } from '../logger'
 import type { StreamCompletion } from '../llm/shared'
 import { extractionWindowSize, WINDOW_SIZE } from './extraction-normalization'
-import type { IntelligencePassCandidate } from './intelligence-pass-route'
 import { assertLocalWindowsFit, ExtractionDoesNotFitError, isContextOverflow } from './local-extraction-fit'
 
 /** What the providers that report it call a reply stopped by its output or context limit. CLI providers report
@@ -21,7 +20,7 @@ export const replyWasCut = (c?: StreamCompletion): boolean =>
 const WRAPPER_CHARS = 2000
 
 /** A text beyond the small window goes only to the candidates known to hold it. */
-export function ableToRead(candidates: IntelligencePassCandidate[], chars: number): IntelligencePassCandidate[] {
+export function ableToRead<T extends Parameters<typeof extractionWindowSize>[0]>(candidates: T[], chars: number): T[] {
   if (chars <= WINDOW_SIZE + WRAPPER_CHARS) return candidates
   const able = candidates.filter((c) => extractionWindowSize(c).size > WINDOW_SIZE)
   // None is large only when one transcript line outgrows a small window: that text has no smaller form.
