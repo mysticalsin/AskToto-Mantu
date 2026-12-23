@@ -51,6 +51,28 @@ export function parseWindowsSample(output, { mainPid, installRoot }) {
   }
 }
 
+/** What each process of the tree used between the first and the last sample, busiest first. No command lines. */
+export function busiest(samples, count = 8) {
+  const first = new Map(samples[0].processes.map((entry) => [entry.pid, entry]))
+  const last = samples[samples.length - 1]
+  const seconds = (last.wallMs - samples[0].wallMs) / 1000
+  const started = new Set(samples.slice(1).flatMap((sample) => sample.processes.map((entry) => entry.pid)))
+  for (const pid of first.keys()) started.delete(pid)
+  return {
+    // Seen only in the five-second samples, so helpers that live shorter are partly missed.
+    startedDuringWindow: started.size,
+    processes: last.processes
+      .map((entry) => ({
+        kind: entry.kind,
+        percentOfOneCore:
+          Math.round((((entry.cpuSeconds ?? 0) - (first.get(entry.pid)?.cpuSeconds ?? 0)) / seconds) * 1000) / 10,
+        memoryMb: Math.round((entry.rssBytes ?? 0) / 1024 ** 2)
+      }))
+      .sort((a, b) => b.percentOfOneCore - a.percentOfOneCore)
+      .slice(0, count)
+  }
+}
+
 export function sampleWindows({ mainPid, installRoot }) {
   const output = execFileSync(powershellPath(), [...PS_ARGS, SAMPLE_QUERY], {
     encoding: 'utf8',

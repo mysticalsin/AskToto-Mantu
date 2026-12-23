@@ -21,6 +21,11 @@ if (spec) {
   os.freemem = () => Math.min(freemem(), freeGB * 1024 ** 3)
   require('node:module').syncBuiltinESMExports()
   log({ kind: 'hardware', cores: os.cpus().length, ramGB })
+  try {
+    require('./qa-weak-pc-profile.cjs').watch(log, require('node:path').basename(module.parent?.filename ?? 'unknown'))
+  } catch {
+    // Without it the report still has its figures, only no function names.
+  }
 
   const port = process.parentPort
   if (port) {

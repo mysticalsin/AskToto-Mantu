@@ -17,6 +17,11 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      without_mac:
+        description: 'Leave the Mac out: test on Linux and Windows, then build, measure and walk the Windows package'
+        type: boolean
+        default: false
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
 # built-in token read-only, so no job needs a write scope.
@@ -61,7 +66,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # A hosted Mac can be missing for hours. A run started by hand can leave it out; a push, a pull request and
+        # main always ask for all three, and the packages still wait for every platform of their run.
+        os: ${{ fromJSON(inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     # Windows runners are consistently slower at npm ci + the Electron build than ubuntu.
     timeout-minutes: 30
     steps:
@@ -162,7 +169,7 @@ jobs:
 
   native:
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.native == 'true' && !inputs.without_mac
     # The shipped metis-mac-helper sidecar. The legacy SwiftUI app is removed.
     name: Native (mac-helper)
     runs-on: macos-latest
@@ -376,7 +383,7 @@ jobs:
     # work-in-progress branch. The cheap gates are untouched — quality (ubuntu + windows) and security
     # still run on every push, so branch feedback is unchanged.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.without_mac) ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
     runs-on: macos-latest
