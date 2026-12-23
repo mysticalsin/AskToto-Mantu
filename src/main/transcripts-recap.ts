@@ -67,7 +67,7 @@ export function recapMarkdownToHtml(markdown: string, title?: string): string {
   const heading = title ? `<h1>${escapeHtml(title)}</h1>` : ''
   const csp =
     "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'"
-  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${style}</style></head><body>${heading}${body.join('\n')}</body></html>`
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtml(title || 'Meeting recap')}</title><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${style}</style></head><body>${heading}${body.join('\n')}</body></html>`
 }
 
 const RECAP_SECTION_ALIASES: Readonly<Record<string, string>> = {
@@ -118,6 +118,10 @@ export function recapSectionKey(text: string): string {
  * reworded sections fall through to empty arrays, and the full original markdown is always included so
  * nothing is ever lost.
  */
+/** A section that only says it is empty: "None.", "None stated in the transcript.", "Aucune action mentionnée." */
+const NOTHING =
+  /^(?:none|aucun(?:e|s|es)?|neant|no (?:action items?|next steps?)|aucune? (?:action|tache|prochaine etape))(?: (?:were |was )?(?:stated|identified|mentioned|noted|recorded|mentionnee?|indiquee?))?(?: (?:in the (?:transcript|meeting|call)|dans (?:la transcription|la reunion)))?\.?$/
+
 export function parseRecapMarkdown(markdown: string): RecapExport {
   const md = typeof markdown === 'string' ? markdown : ''
 
@@ -198,7 +202,7 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
     (text || '')
       .split('\n')
       .map((l) => l.replace(/^\s*[-*]\s+(\[[ xX]\]\s+)?/, '').trim()) // strip bullet + optional [ ]/[x] checkbox
-      .filter((l) => l.length > 0 && !/^(?:none|aucun(?:e|s|es)?|neant)\.?$/.test(foldRecapLabel(l)))
+      .filter((l) => l.length > 0 && !NOTHING.test(foldRecapLabel(l)))
 
   // Best-effort trailing "by <phrase>" clause on the OWNER-STRIPPED text (e.g. "Send the deck by Friday"
   // → dueDateText "Friday"). Never parsed into a Date — RECAP_PROMPT only asks the model for "an owner
