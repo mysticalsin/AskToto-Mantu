@@ -36,6 +36,7 @@ import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import { createListenAudioChannels, type ListenAudioChannel, type ListenMicCapture } from './listen-audio-channels'
 export { playListenChime } from './listen-audio-channels'
 import { acquireLoopback, acquireMic, createListenAudioRecovery, flushCaptureChannel } from './listen-audio-recovery'
+import { rememberMicLabel } from './mic-label'
 export { acquireLoopback } from './listen-audio-recovery'
 import { failBrokerCaptureRecovery, themDeviceChangeAction } from './listen-audio-recovery'
 export { themDeviceChangeAction, themTracksLookDead } from './listen-audio-recovery'
@@ -721,6 +722,9 @@ export function useListen(
   useEffect(() => {
     publishSpeechProblem(state.error, host.loadFailedRef?.current === true)
   }, [state.error, state.listening, host])
+
+  // At start-up: a choice made before names were saved gets its name here.
+  useEffect(() => void rememberMicLabel(), [])
 
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already
