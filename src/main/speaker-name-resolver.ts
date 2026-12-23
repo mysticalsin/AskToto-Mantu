@@ -38,6 +38,8 @@ export interface NameResolutionInput {
   turns: readonly NameResolutionTurn[]
   /** Other human attendees from the calendar invite (excluding the operator and room/bot resources). */
   attendees?: readonly string[]
+  /** The call window showed the invited meeting, so the invite is evidence of who is on the line. */
+  callMatched?: boolean
   /** Operator's own display name (never assigned to a remote "Speaker N" cluster). */
   operatorName?: string | null
   /** Existing cluster -> name bindings from screen OCR or live Teams roster. */
@@ -95,7 +97,13 @@ export function resolveClusterDisplayNames(input: NameResolutionInput): Resolved
 
   const addVote = (cluster: string, rawName: string, weight: number, source: string): void => {
     if (!anonClusters.has(cluster)) return
-    const expanded = matchCandidateToRoster(rawName, attendees, operatorName)
+    let expanded = matchCandidateToRoster(rawName, attendees, operatorName)
+    // A similar spelling is another person unless the call is the invited meeting; text on screen is never misheard.
+    const swapped = expanded?.rosterMatched && !isSamePersonTokenMatch(expanded.resolved, rawName)
+    // A full name whose namesake is invited is still the name that was said.
+    if (!expanded || (swapped && (!input.callMatched || source === 'screen-ocr'))) {
+      expanded = matchCandidateToRoster(rawName, [], operatorName)
+    }
     if (!expanded) return
     // Roster-verified names get a +1.25x confidence bonus
     const finalWeight = expanded.rosterMatched ? weight * 1.25 : weight
@@ -212,12 +220,18 @@ export function resolveClusterDisplayNames(input: NameResolutionInput): Resolved
   if (unresolvedClusters.length === 1 && remainingAttendees.length === 1) {
     const soleCluster = unresolvedClusters[0]
     const soleAttendee = remainingAttendees[0]
-    if (anonClusters.size === 1) {
+    // The invite alone never names a voice: the call must be that meeting, or someone else said the name to them.
+    const saidAloud = turns.some(
+      (turn) =>
+        turn.name?.trim() !== soleCluster &&
+        (extractRosterMentions(turn.text, [soleAttendee], operatorName).length > 0 ||
+          extractAddressHandoffNames(turn.text).some((name) => isSamePersonTokenMatch(soleAttendee, name)))
+    )
+    // More voices than invitees means a guest or a shared room: elimination would be a guess.
+    const evidenced = saidAloud || (input.callMatched === true && anonClusters.size <= attendees.length)
+    if (evidenced && (anonClusters.size === 1 || mapping.size >= 1)) {
       mapping.set(soleCluster, soleAttendee)
-      sources.set(soleCluster, 'calendar-1on1')
-    } else if (mapping.size >= 1) {
-      mapping.set(soleCluster, soleAttendee)
-      sources.set(soleCluster, 'calendar-elimination')
+      sources.set(soleCluster, anonClusters.size === 1 ? 'calendar-1on1' : 'calendar-elimination')
     }
   }
 
