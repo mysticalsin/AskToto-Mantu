@@ -13,6 +13,7 @@
  */
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
@@ -147,6 +148,11 @@ async function crashLogs(host: ErasureHost): Promise<string[]> {
   } catch {
     return []
   }
+}
+
+async function damagedSettings(host: ErasureHost): Promise<string[]> {
+  const names = await readdir(host.userData()).catch((): string[] => [])
+  return names.filter((n) => n.startsWith(DAMAGED_SETTINGS_PREFIX)).map((n) => join(host.userData(), n))
 }
 
 /** Folders inside Crashpad that hold the minidumps (macOS/Linux and Windows layouts); its settings and metadata files are not dumps. */
@@ -300,6 +306,10 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'feedback-tickets': pathEraser(entry('feedback-tickets'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
+    'settings-damaged': {
+      erase: async () => outcomeOf(await removeAll(await damagedSettings(host))),
+      present: async () => (await damagedSettings(host)).length > 0
+    },
     'crash-logs': {
       async erase() {
         return outcomeOf(await removeAll(await crashLogs(host)))

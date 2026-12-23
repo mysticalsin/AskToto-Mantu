@@ -1480,7 +1480,7 @@ export function App(): JSX.Element {
   const liveError = useRevokedMeetingSave(
     { ...listen, auth: auth.status },
     { meetingStartRef, discardedMeetingRef, discardPendingOwnerRef, claimedSavesRef, savedRef },
-    () => persistAndRetireLiveMeeting(ask.cancel(), 0)
+    { persist: () => persistAndRetireLiveMeeting(ask.cancel(), 0), retire: () => reset(), save: saveMeetingNow }
   )
 
   // "New meeting" from the bar: preflight the rights, save the meeting being left, start fresh, toast to confirm.
