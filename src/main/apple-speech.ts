@@ -6,9 +6,8 @@
  * Intelligence toggle is required (SFSpeechRecognizer has shipped on-device dictation since macOS 13).
  *
  * Same batch-per-window contract as Parakeet: one mono 16kHz Float32 window in, one text result out.
- * Unlike parakeetTranscribe, this NEVER throws — any failure (non-mac, helper missing, authorization
- * denied, timeout, bad audio) resolves to '' so the renderer's engine-agnostic fallback path treats it
- * exactly like genuine silence and Listen never breaks because this engine had a bad moment.
+ * An absent engine resolves to ''; a failed run rejects and the renderer's engine-agnostic
+ * fallback counts it.
  */
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -72,13 +71,16 @@ export function encodeWav16kMono(samples: Float32Array): Buffer {
   return buffer
 }
 
+/** Why a helper run failed, or null when it did not: the recognizer reports a silent window as an error too. */
+export function appleSpeechFailure(code: number | null, stderr: string): string | null {
+  if (code === 0 || /no speech detected/i.test(stderr)) return null
+  return stderr.trim().slice(0, 300) || `Apple Speech helper exited ${code}`
+}
+
 /**
  * Transcribe one mono 16kHz Float32 PCM window → text, via the mac-helper `transcribe` subcommand.
- * NEVER throws: unavailable engine, spawn failure, timeout, non-zero exit, or a helper that prints
- * nothing all resolve to '' — the renderer cannot tell an unavailable Apple Speech engine apart from
- * genuine silence, which is exactly the same contract Parakeet's THROWN errors give it a chance to
- * distinguish (Apple Speech has no bundled-model gate to fail loudly on, so there is no separate
- * "broken vs silent" signal to preserve here).
+ * Silence and an absent engine resolve to ''. A failed run rejects, so the caller can count it and switch
+ * engines instead of treating it as silence.
  */
 export async function appleSpeechTranscribe(samples: Float32Array, locale?: string): Promise<string> {
   if (!appleSpeechAvailable()) return ''
@@ -89,11 +91,11 @@ export async function appleSpeechTranscribe(samples: Float32Array, locale?: stri
     writeFileSync(tmpPath, encodeWav16kMono(samples), { mode: 0o600 })
   } catch (e) {
     mainLog.warn('[apple-speech] wav write failed', e instanceof Error ? e.message : String(e))
-    return ''
+    throw e
   }
 
   try {
-    return await new Promise<string>((resolve) => {
+    return await new Promise<string>((resolve, reject) => {
       let proc: ReturnType<typeof spawn>
       try {
         // The optional trailing locale pins the recognizer's language (see main.swift's runTranscribe);
@@ -102,19 +104,20 @@ export async function appleSpeechTranscribe(samples: Float32Array, locale?: stri
         proc = spawn(macHelperPath(), args, { stdio: ['ignore', 'pipe', 'pipe'] })
       } catch (e) {
         mainLog.warn('[apple-speech] spawn failed', e instanceof Error ? e.message : String(e))
-        resolve('')
+        reject(e)
         return
       }
       let settled = false
-      const settle = (value: string): void => {
+      const settle = (value: string | Error): void => {
         if (settled) return
         settled = true
         clearTimeout(timer)
-        resolve(value)
+        if (typeof value === 'string') resolve(value)
+        else reject(value)
       }
       const timer = setTimeout(() => {
         proc.kill('SIGKILL')
-        settle('')
+        settle(new Error('Apple Speech timed out'))
       }, TRANSCRIBE_TIMEOUT_MS)
       let stdout = ''
       let stderr = ''
@@ -122,15 +125,16 @@ export async function appleSpeechTranscribe(samples: Float32Array, locale?: stri
       proc.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')))
       proc.once('error', (e) => {
         mainLog.warn('[apple-speech] process error', e instanceof Error ? e.message : String(e))
-        settle('')
+        settle(e)
       })
       // 'close', never 'exit' (same reasoning as mac-helper.ts's OCR path): 'exit' can fire while piped
       // stdout still has undelivered chunks in flight, truncating the transcript on exactly the longer
       // utterances this engine exists to transcribe.
       proc.once('close', (code) => {
         if (code !== 0) {
-          if (stderr.trim()) mainLog.warn(`[apple-speech] exited ${code}: ${stderr.trim().slice(0, 300)}`)
-          settle('')
+          const failure = appleSpeechFailure(code, stderr)
+          if (failure) mainLog.warn(`[apple-speech] exited ${code}: ${failure}`)
+          settle(failure ? new Error(failure) : '')
           return
         }
         settle(stdout.trim())
