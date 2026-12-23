@@ -34,6 +34,10 @@ The same letters, digits and `& + #` in any script, plus the same legal form in 
 | Unread backlog | Counts every unread meeting, although the list stops at the newest 200 |
 | Paraphrase | Plain text, no quote marks. "Quoted evidence" only when every item has a quote |
 
-## Not covered yet
+## Sources
 
-Opening the source meeting from a fact.
+Every fact with a source opens that meeting in Métis, at the passage when the words are found; otherwise the meeting, with a line saying the passage was not found. The page sends a file name and the words; the main process decides. A meeting that is deleted, confidential, outside the current account's index or unknown is neither opened nor named.
+
+## Due dates
+
+The words said stay on screen. A date is added only when fixed rules, English or French, read one date from those words and the day of the meeting; otherwise the words stand alone. Computed on read, never stored.
