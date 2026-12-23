@@ -65,7 +65,9 @@ const MULTILINGUAL_STOP_NAMES = new Set([
   'voila', 'votre', 'vous', 'what', 'when', 'where', 'which', 'who', 'why', 'c\'est',
   // German (essential because German capitalizes all nouns)
   'hallo', 'guten', 'danke', 'zusammen', 'alle', 'hier', 'bereit', 'fertig', 'gut', 'ja', 'nein',
-  'bitte', 'gerne', 'team', 'leute', 'kurz', 'mal', 'noch', 'schon', 'wieder', 'dran', 'der', 'die',
+  'bitte', 'gerne', 'team', 'leute', 'kollegen', 'kolleginnen', 'freunde', 'herrschaften', 'damen', 'herren', 'neu',
+  'lehrer', 'lehrerin', 'entwickler', 'entwicklerin', 'berater', 'beraterin', 'projektleiter', 'projektleiterin',
+  'teamleiter', 'teamleiterin', 'praktikant', 'praktikantin', 'studentin', 'kurz', 'mal', 'noch', 'schon', 'wieder', 'dran', 'der', 'die',
   'das', 'den', 'dem', 'ein', 'eine', 'einem', 'einen', 'im', 'am', 'vom', 'zum', 'zur', 'in', 'mit',
   'von', 'aus', 'bei', 'auf', 'meinung', 'buro', 'buero', 'projekt', 'kunde', 'chef', 'kollege',
   // Italian

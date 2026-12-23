@@ -265,6 +265,9 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
       "Bonjour, je suis d'accord.",
       'Hola, soy responsable de ventas.',
       'Hallo, ich bin gleich fertig.',
+      'Hallo zusammen, ich bin Entwickler bei uns.',
+      'Vielen Dank, Kollegen.',
+      "Bonjour, je suis d'Angers.",
       'Hi, this is important.',
       'Bonjour, demain nous signons.',
       'Hello, marketing is late again.'
