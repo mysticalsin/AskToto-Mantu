@@ -70,6 +70,8 @@ export interface GeneralCacheKey {
   canonicalPrompt: string
   exactKey: string
   basis?: AnswerBasis
+  /** How many meetings had been withdrawn when the question was asked: one more since, and it is not saved. */
+  withdrawals?: number
 }
 
 export type GeneralCacheEligibility = { eligible: true; key: GeneralCacheKey } | { eligible: false; reason: string }
@@ -98,7 +100,7 @@ export interface CacheMatchResult {
 // The four word lists are matched on lower-case text without accents, so French needs no accented forms.
 /** True only at the moment it is asked. */
 const CLOCK_RE =
-  /\b(today|tonight|now|currently|at the moment|latest|newest|recent|recently|upcoming|next|last|ago|still|yet|anymore|deadline|this (week|month|quarter|year)|yesterday|tomorrow|weather|forecast|temperature|exchange rate|news|who won|score of|live score|what time|what date|what day|current|how old|in 20\d\d|aujourd'?hui|ce (matin|soir)|maintenant|actuel(le)?s?|actuellement|en ce moment|derniere?s?|prochaine?s?|cette (semaine|annee)|ce (mois|trimestre)|hier|demain|meteo|actualites?|quelle heure|quel jour|echeance|encore|toujours)\b/
+  /\b(today|tonight|now|currently|at the moment|latest|newest|recent|recently|upcoming|coming|next|last|ago|past (week|month|quarter|year|few|\d+)|previous (week|month|quarter|year|meeting|call)|so far|to date|ytd|until|days (left|remaining)|(semaine|mois|annee|trimestre|an) passee?|a ce jour|jusqu'a|d'ici|still|yet|anymore|deadline|this (week|month|quarter|year)|yesterday|tomorrow|weather|forecast|temperature|exchange rate|news|who won|score of|live score|what time|what date|what day|current|how old|in 20\d\d|aujourd'?hui|ce (matin|soir)|maintenant|actuel(le)?s?|actuellement|en ce moment|derniere?s?|prochaine?s?|cette (semaine|annee)|ce (mois|trimestre)|hier|demain|meteo|actualites?|quelle heure|quel jour|echeance|encore|toujours)\b/
 
 /** Changes in the world. An answer built on meetings may still hold it: a changed meeting is already a miss. */
 const WORLD_FACT_RE =
@@ -106,7 +108,7 @@ const WORLD_FACT_RE =
 
 /** Points at something that is not in the question (the screen, a file, an earlier turn). */
 const DEICTIC_RE =
-  /\b(this|that|these|those|it|its|them|they|their|theirs|he|she|him|her|his|here|there|on screen|my screen|my (calendar|inbox|notes|emails?)|attached|attachment|clipboard|transcript|above|below|earlier|previous answer|ca|cela|ceci|cette|cet|ces|ici|il|elle|ils|elles|lui|leurs?|ci-(joint|dessus|dessous))\b|\bce (?!qu)[a-z]/
+  /\b(this|that|these|those|it|its|them|they|their|theirs|he|she|him|her|his|here|there|on screen|my screen|my (calendar|inbox|notes|emails?)|attached|attachment|clipboard|transcript|above|below|earlier|previous answer|ca|cela|ceci|eux|celui|celle|ceux|celles|cette|cet|ces|ici|il|elle|ils|elles|lui|leurs?|ci-(joint|dessus|dessous))\b|\bce (?!qu)[a-z]/
 
 /** About the asker: only the second brain can answer it. */
 const OWN_RE = /\b(my|mine|our|ours|we|us|mon|ma|mes|notre|nos|nous|moi|je)\b/
@@ -155,6 +157,8 @@ export function canonicalizeGeneralPrompt(raw: string): string {
   for (const [re, rep] of CONTRACTION_PAIRS) {
     s = s.replace(re, rep)
   }
+  // "MB" and "Mb", "MW" and "mW", "5M" and "5m" are different amounts: how they were written stays in the key.
+  const units = s.match(/(?<![A-Za-z])(?:[kKmMgGtTpP][bB](?:ps|it)?|[mM][wW]h?)(?![A-Za-z])|(?<=\d ?)[mM](?![A-Za-z])/g)
   s = s.toLowerCase()
   // Strip repeated conversational prefixes like "Hey Metis, can you tell me..."
   let prev = ''
@@ -167,7 +171,7 @@ export function canonicalizeGeneralPrompt(raw: string): string {
     .replace(/[?;:"'“”‘’]+|(?<!\d)!+|,(?!\d)|\.+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  return s
+  return units ? `${s} |${units.join(' ').slice(0, 30)}` : s
 }
 
 /** Build the structured cache key for a prompt + output scope. */
@@ -237,7 +241,7 @@ export function isCacheableGeneralAnswer(text: string): boolean {
 }
 
 /** The one rewording that is certain: the two English ways to ask for a difference. */
-const sameAsk = (exactKey: string): string =>
+export const sameAsk = (exactKey: string): string =>
   exactKey.replace(/::(?:(?:what is|explain|describe) )?(?:the )?difference between /, '::difference between ')
 
 /** Match a query key against saved answers: the same words, or the one certain rewording. */

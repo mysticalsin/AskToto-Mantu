@@ -9,6 +9,7 @@ import { wantsDepth } from '@shared/ask-difficulty'
 import type { AnswerBasis, CachedGeneralAnswer, GeneralCacheKey } from '@shared/general-answer-cache'
 import type { AskStart, Settings } from '@shared/ipc'
 import { classifyQuestionType } from '@shared/question-type'
+import { meetingWithdrawals } from '../../infra/meeting-withdrawn'
 import {
   type AnswerCacheAskDeps,
   type AnswerCacheContextFlags,
@@ -59,6 +60,7 @@ export function createAskMemory(host: AskMemoryHost) {
   const { req, settings } = host
   // The question as the person sent it: later steps add context to req.prompt.
   const asked = { ...req }
+  const withdrawals = meetingWithdrawals()
   const needs = settings.thinkingMode === 'always' || wantsDepth(req.prompt) ? RANK.think : RANK.base
   const idle: AnswerCacheContextFlags = {
     listeningActive: host.listening,
@@ -146,7 +148,7 @@ export function createAskMemory(host: AskMemoryHost) {
         const now = { ...idle, ...flags }
         if (saw.status === 'empty') {
           const key = keyFor(req, now, false)
-          return key && { ...key, basis: { brain } }
+          return key && { ...key, withdrawals, basis: { brain } }
         }
         const records = saw.recordFingerprints ?? []
         if (saw.status !== 'ready' || !saw.sourceReferences.length || !records.length) return null
@@ -156,7 +158,9 @@ export function createAskMemory(host: AskMemoryHost) {
           sourceRootId,
           sourceDigest
         }))
-        return key && { ...key, basis: { brain, meetings: { corpus: await host.proofs.corpus(), sources, records } } }
+        if (!key) return null
+        const meetings = { corpus: await host.proofs.corpus(), sources, records }
+        return { ...key, withdrawals, basis: { brain, meetings } }
       } catch {
         return null
       }

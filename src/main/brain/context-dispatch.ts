@@ -64,15 +64,20 @@ export function holdForCancel(
   }
 }
 
-/** A typed or bar answer waits at most this long for the brain proofs, memory recall and research before it goes
- *  out without them, whoever answers it. A live suggestion has its own cap; vision waits for the full result. */
-const ANSWER_CONTEXT_WAIT_MS = 1_500
+/** A CLI answer starts within about a second or it feels broken, and the CLI itself is the slow part, so a typed
+ *  or bar answer routed to one waits at most this long for the brain proofs, memory recall and research before it
+ *  goes out without them. */
+const CLI_CONTEXT_WAIT_MS = 1_500
+/** Every other provider kind waits longer: the first read after a launch or a changed meeting opens every saved
+ *  meeting (2 s for 2000 on a fast Mac, far more on a slow PC), and an answer without the notes is a worse one. */
+const ANSWER_CONTEXT_WAIT_MS = 10_000
 
 /** How long a dispatch may wait on the context lookups: undefined means no cap. A read that loses the race keeps
  *  running in the background (its late result is dropped). */
-export function contextWaitCapMs(_providerKind: string, mode: string): number | undefined {
+export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
   // A live suggestion has its own hard cap on every provider (ASK-FR-26).
-  return askBrainPolicy(mode).waitCapMs ?? (mode === 'answer' ? ANSWER_CONTEXT_WAIT_MS : undefined)
+  const typed = providerKind === 'cli' ? CLI_CONTEXT_WAIT_MS : ANSWER_CONTEXT_WAIT_MS
+  return askBrainPolicy(mode).waitCapMs ?? (mode === 'answer' ? typed : undefined)
 }
 
 /**

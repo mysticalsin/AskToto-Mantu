@@ -4745,7 +4745,7 @@ function refreshScreenPreprocess(): void {
 }
 
 /** Active general-question answer cache handle so sign-out and G82 erasure can drop in-memory entries immediately. */
-let activeGeneralAnswerCache: { dropMemory(): void; dropMeetingAnswers(): Promise<void> } | null = null
+let activeGeneralAnswerCache: { dropMemory(): void } | null = null
 
 /** Revoke every privileged surface that outlives one IPC call at a session boundary. */
 function revokePrivilegedSurface(): void {
@@ -7014,7 +7014,7 @@ function registerIpc(): void {
         betterReady: () => Object.entries(publicSettings().providerReady).some(([p, ok]) => p !== 'local' && ok),
         audit: (event, detail) => auditLog(event, detail),
         firstVisible: (askId) => askTiming.firstVisible(askId),
-        operatorHit: recordOperatorCacheHitAsk
+        operatorHit: (hit) => (noteQualifyingUse(hit.mode, req.prompt), recordOperatorCacheHitAsk(hit))
       })
       const saved = askMemory.serve()
       if ((await brain.held(saved)) || (await saved)) return
@@ -7045,7 +7045,8 @@ function registerIpc(): void {
         const hold = brain.hold()
         try {
           const owner = (held = currentBrainContextOwner(s))
-          const wait = contextWaitCapMs('', req.mode) // the same cap whoever answers
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: harmless
           const raced = await askBrainLookup(
             { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
             async () => {
@@ -8623,7 +8624,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
               // `void` attaches no handler, so a transient index.json write failure would escape as an
               // unhandledRejection and write a crash-*.log + an app.crash audit line for something that never
               // crashed — same shape as MQA-075. The refresh flag is re-requested by the 60s reconcile tick.
-              void activeGeneralAnswerCache?.dropMeetingAnswers().catch(() => {}) // nothing outlives its meeting
               void requestSourceRefresh(getSettings()).catch((e) =>
                 mainLog.warn(
                   '[brain] source refresh after retention sweep failed:',

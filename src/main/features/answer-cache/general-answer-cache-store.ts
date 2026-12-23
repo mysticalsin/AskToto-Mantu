@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import {
@@ -6,11 +6,13 @@ import {
   GENERAL_CACHE_MAX_ENTRIES,
   GENERAL_CACHE_TTL_MS,
   matchGeneralCacheEntry,
+  sameAsk,
   type CachedGeneralAnswer,
   type CacheMatchResult,
   type GeneralCacheKey
 } from '@shared/general-answer-cache'
 import type { GeneralAnswerCacheStats } from '@shared/general-answer-cache-settings'
+import { meetingWithdrawals, onMeetingWithdrawn } from '../../infra/meeting-withdrawn'
 import { atomicSavedWrite } from '../../infra/storage/atomic-saved-write'
 import { createSealedScopedStore, type SealedScope } from '../../infra/storage/sealed-scoped-store'
 import { ownerPartitionScope } from '../../lifecycle/owner-partition-scope'
@@ -64,7 +66,7 @@ export interface GeneralAnswerCachePort {
     accept?: (entry: CachedGeneralAnswer) => Promise<boolean>
   ): Promise<CacheMatchResult | null>
   drop(exactKey: string, scope?: SealedScope): Promise<void>
-  /** Removes every answer built on meetings (meetings were deleted by retention). */
+  /** Removes every answer built on meetings (a meeting was deleted or marked confidential). */
   dropMeetingAnswers(scope?: SealedScope): Promise<void>
   put(
     key: GeneralCacheKey,
@@ -158,21 +160,22 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
     return hotDoc
   }
 
-  /** Applies a removal to the stored document and the hot copy together. */
+  /** Applies a removal to the stored document and the hot copy together. It queues behind a save in progress. */
   async function remove(gone: (e: CachedGeneralAnswer) => boolean, explicitScope?: SealedScope): Promise<void> {
     const scope = resolveScope(explicitScope)
     if (!scope) return
-    const doc = await ensureLoaded(scope)
-    if (!doc?.entries.some(gone)) return
     const res = await core.transact((current) => {
+      if (!current.entries.some(gone)) return { commit: false, value: current }
       const next: Doc = { ...current, entries: current.entries.filter((e) => !gone(e)) }
       return { commit: true, doc: next, value: next }
     }, scope)
-    if (res.ok) hotDoc = res.value
+    if (!res.ok) return
+    hotScopeTag = scopeTag(scope)
+    hotDoc = res.value
   }
 
   return {
-    drop: (exactKey, scope) => remove((e) => e.exactKey === exactKey, scope),
+    drop: (exactKey, scope) => remove((e) => sameAsk(e.exactKey) === sameAsk(exactKey), scope),
     dropMeetingAnswers: (scope) => remove((e) => !!e.basis?.meetings, scope),
 
     dropMemory() {
@@ -219,8 +222,9 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
       const scope = resolveScope(explicitScope)
       if (!scope) return false
       const nowMs = now()
+      const { withdrawals, ...saved } = key
       const nextEntry: CachedGeneralAnswer = {
-        ...key,
+        ...saved,
         answer,
         savedInputTokens: Math.max(0, Math.round(tokens.inputTokens)),
         savedOutputTokens: Math.max(0, Math.round(tokens.outputTokens)),
@@ -231,7 +235,9 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
       }
       if (entryBytes(nextEntry) > maxBytes) return false
 
-      const res = await core.transact((doc) => {
+      const res = await core.transact<Doc | null>((doc) => {
+        // A meeting was deleted while this answer was written: it may quote it, so it is not kept.
+        if (withdrawals !== undefined && withdrawals !== meetingWithdrawals()) return { commit: false, value: null }
         // An answer from an older set of meetings can never be served again: it is not kept either.
         const corpus = key.basis?.meetings?.corpus
         const kept = doc.entries.filter(
@@ -242,7 +248,7 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
         const nextDoc: Doc = { ...doc, entries: pruned }
         return { commit: true, doc: nextDoc, value: nextDoc }
       }, scope)
-      if (!res.ok) return false
+      if (!res.ok || !res.value) return false
       hotScopeTag = scopeTag(scope)
       hotDoc = res.value
       return true
@@ -294,7 +300,8 @@ export function createGeneralAnswerCache(
     if (!/^(?:legacy|[0-9a-f]{24})$/.test(partitionId)) throw new Error('invalid memory partition')
     return join(folder(), `${partitionId}.bin`)
   }
-  return createGeneralAnswerCacheStore({
+  const scope = ownerPartitionScope({ ownerSession, partition })
+  const store = createGeneralAnswerCacheStore({
     io: {
       async read(partitionId) {
         try {
@@ -312,6 +319,16 @@ export function createGeneralAnswerCache(
     },
     seal: codec.seal,
     open: codec.open,
-    scope: ownerPartitionScope({ ownerSession, partition })
+    scope
   })
+  onMeetingWithdrawn(async (everything) => {
+    // Another account's file (or any file while signed out) cannot be opened to look inside: it goes whole.
+    const mine = everything ? undefined : scope()?.partitionId
+    const names = await readdir(folder()).catch(() => [])
+    const others = names.filter((name) => name !== `${mine}.bin`)
+    await Promise.all(others.map((name) => rm(join(folder(), name), { force: true })))
+    if (mine) await store.dropMeetingAnswers()
+    else store.dropMemory()
+  })
+  return store
 }
