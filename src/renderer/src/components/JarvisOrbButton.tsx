@@ -10,6 +10,7 @@ import {
   BAR_PILL_BACKING_PX,
   BAR_PILL_SIZE_PX,
   BAR_PILL_VISIBLE_PX,
+  ORB_STATE,
   orbIsProducing,
   resolveBarOrbState,
   shouldShowOrbRecDot,
@@ -71,7 +72,8 @@ export function JarvisOrbButton({
           theme={BAR_ORB_THEME}
           speed={BAR_ORB_SPEED}
           animate={animate}
-          calm={orbState === 'listening' && !orbIsProducing(orbMood)}
+          // Listening and connecting only wait. `solving` is the resting state and has its own, slower rate.
+          calm={orbState !== ORB_STATE.idle && !orbIsProducing(orbMood)}
           minDpr={BAR_PILL_BACKING_DPR}
           className="aw-orb__canvas"
           aria-hidden="true"

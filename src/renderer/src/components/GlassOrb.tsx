@@ -241,7 +241,7 @@ export function GlassOrb({
   const orbState = resolveBarOrbState({ mood: orbMood, listening })
   const rings = glassOrbRingCount(listening, handsFree)
   const active = listening || orbMood !== 'idle'
-  const calm = orbState === 'listening' && !orbIsProducing(orbMood)
+  const calm = orbState !== ORB_STATE.idle && !orbIsProducing(orbMood)
 
   useEffect(() => {
     const canvas = canvasRef.current
