@@ -1,4 +1,6 @@
 import { shortDate } from '../lib/dates'
+import { scopeGraph } from '../lib/graphScope'
+import { AccountPicker } from '../components/AccountPicker'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DataSet } from 'vis-data'
@@ -128,11 +130,11 @@ export function GraphView({ data }: Props) {
     accounts,
     people,
   } = data
-  const graph = useMemo(
+  const fullGraph = useMemo(
     () => graphWithoutEmptyMeetings(rawGraph, data.meetings_feed),
     [rawGraph, data.meetings_feed]
   )
-  const showGraph = graph.nodes.length > 0
+  const showGraph = fullGraph.nodes.length > 0
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -140,7 +142,7 @@ export function GraphView({ data }: Props) {
   const nodesDsRef = useRef<DataSet<any> | null>(null)
   const edgesDsRef = useRef<DataSet<any> | null>(null)
   // The click handler is registered once. It must read the latest nodes, not the mount closure.
-  const liveNodesRef = useRef(graph.nodes)
+  const liveNodesRef = useRef(fullGraph.nodes)
   const searchInputRef = useRef<HTMLInputElement>(null)
   // A poll that refreshes nodes must not re-apply ?focus= and yank the camera off the user's selection.
   const appliedFocusRef = useRef<string | null>(null)
@@ -156,6 +158,9 @@ export function GraphView({ data }: Props) {
   const [hiddenSectors, setHiddenSectors] = useState<Set<string>>(new Set())
   const [hiddenCommunities, setHiddenCommunities] = useState<Set<number>>(new Set())
   const [roiScope, setRoiScope] = useState<{ type: 'all' | 'account' | 'sector'; key?: string }>({ type: 'all' })
+
+  const picked = roiScope.type === 'account' ? (roiScope.key ?? '') : ''
+  const graph = useMemo(() => scopeGraph(fullGraph, `account:${picked}`), [fullGraph, picked])
 
   const accountGroups = useMemo(() => {
     const m = new Map<string, number>()
@@ -368,13 +373,15 @@ export function GraphView({ data }: Props) {
   const searchMatches = useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return []
-    return graph.nodes.filter((n) => n.label.toLowerCase().includes(q)).slice(0, 20)
-  }, [search, graph.nodes])
+    return fullGraph.nodes.filter((n) => n.label.toLowerCase().includes(q)).slice(0, 20)
+  }, [search, fullGraph.nodes])
 
   function focusNode(id: string) {
     const network = networkRef.current
     if (!network) return
-    const n = graph.nodes.find((x) => x.id === id) ?? null
+    const n = fullGraph.nodes.find((x) => x.id === id) ?? null
+    // Not drawn in a capped graph: draw its account.
+    if (n?.account && !nodesDsRef.current?.get(id)) setRoiScope({ type: 'account', key: slug(n.account) })
     // Guard against nodes filtered out of the rendered DataSet (e.g. a going-cold row whose
     // underlying meeting/entity is not in the live canvas): vis-network throws on missing ids.
     if (nodesDsRef.current?.get(id)) {
@@ -411,8 +418,9 @@ export function GraphView({ data }: Props) {
   const roiSummary = useMemo(() => {
     if (roiScope.type === 'account') return accountSummaries.find((s) => s.key === roiScope.key) ?? emptySummary(roiScope.key ?? '', roiScope.key ?? '')
     if (roiScope.type === 'sector') return sectorSummaries.find((s) => s.key === roiScope.key) ?? emptySummary(roiScope.key ?? '', roiScope.key ?? '')
-    return mergeSummaries(accountSummaries)
-  }, [roiScope, accountSummaries, sectorSummaries])
+    // Deals without an account are in no account summary: count the deals themselves.
+    return { ...mergeSummaries(accountSummaries), deal_count: data.deals.length }
+  }, [roiScope, accountSummaries, sectorSummaries, data.deals])
 
   const roiInsights = useMemo(
     () => insights.filter((i) => roiSummary.insight_ids.includes(i.insight_id)),
@@ -433,7 +441,8 @@ export function GraphView({ data }: Props) {
     return people.find((p) => p.slug === bare) ?? null
   }, [selected, people])
 
-  const isThin = accountGroups.length <= 1 && sectorGroups.length <= 1
+  // Accounts only: a quiet person is not an action on its own.
+  const goingCold = (data.going_cold ?? []).filter((r) => r.type === 'account').slice(0, 6)
 
   if (!showGraph) {
     return (
@@ -459,6 +468,7 @@ export function GraphView({ data }: Props) {
           'border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]'
         }
       >
+        <AccountPicker nodes={fullGraph.nodes} picked={picked} onPick={(key) => setRoiScope(key ? { type: 'account', key } : { type: 'all' })} />
         {/* Search */}
         <div className="relative shrink-0 border-b border-[var(--color-mantu-border)] p-3">
           <input
@@ -630,11 +640,11 @@ export function GraphView({ data }: Props) {
         </div>
 
         {/* Going cold — relationship entropy, named and actionable (innovation #8) */}
-        {(data.going_cold?.length ?? 0) > 0 && (
+        {goingCold.length > 0 && (
           <div className="shrink-0 border-b border-[var(--color-mantu-border)] p-4">
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Going cold</h3>
             <div className="max-h-56 space-y-1.5 overflow-y-auto">
-              {data.going_cold!.slice(0, 6).map((r) => (
+              {goingCold.map((r) => (
                 <button
                   key={r.nodeId}
                   onClick={() => focusNode(r.nodeId)}
@@ -654,10 +664,6 @@ export function GraphView({ data }: Props) {
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-white/30">
-              Hooks come from your own open promises and last real topics, never invented. Faded nodes in
-              the graph are these relationships decaying in place.
-            </p>
           </div>
         )}
 
@@ -685,9 +691,6 @@ export function GraphView({ data }: Props) {
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-white/30">
-              Deals with one mapped contact, or accounts with zero. Structural exposure, not a prediction.
-            </p>
           </div>
         )}
 
@@ -805,13 +808,6 @@ export function GraphView({ data }: Props) {
 
         {/* Filters + community legend */}
         <div className="shrink-0 p-4">
-          {isThin && (
-            <p className="mb-3 rounded-md border border-amber-400/20 bg-amber-400/5 px-2.5 py-2 text-[11px] leading-relaxed text-amber-200/80">
-              {accountGroups.length} account · {sectorGroups.length} sector · {communityGroups.length} community in
-              today's data. The filters below work, there just isn't enough variety yet to filter across.
-            </p>
-          )}
-
           <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Account</h3>
           <div className="mb-4 space-y-1">
             {accountGroups.map(([key, count]) => (
