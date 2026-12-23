@@ -1,3 +1,4 @@
+import { holdQuitForWaitingSpeech } from './quit-waiting-speech'
 import type { QuitTrace } from './quit-trace'
 import { subscribeBeforeQuit, subscribeWillQuit, type BeforeQuitEvent } from './quit-listeners'
 
@@ -102,6 +103,8 @@ export function installAppQuitLifecycle(
   const onBeforeQuit = (event: BeforeQuitEvent): void => {
     deps.quitTrace.requestQuit()
     deps.quitTrace.mark('BEFORE_QUIT_ENTER')
+    // Asked before anything is torn down, so keeping Métis open leaves the meeting as it was.
+    if (holdQuitForWaitingSpeech(event, deps.window(), deps.meetingFlushPending(), () => app.quit())) return
     if (!inputShutdownBegun) {
       inputShutdownBegun = true
       deps.beginInputShutdown()

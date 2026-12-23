@@ -591,7 +591,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 busy={capturing || ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
                 stoppable={ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
                 body={barBody}
-                listening={listen.listening}
+                listening={listen.listening && !stopInProgress(meetingSessionRef.current)}
                 paused={listen.paused}
                 startedAt={meetingStartRef.current}
                 pausedMs={meetingPauseRef.current.pausedMs}
