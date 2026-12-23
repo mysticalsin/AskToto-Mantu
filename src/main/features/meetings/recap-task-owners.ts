@@ -44,7 +44,7 @@ const words = (text: string): Set<string> =>
 
 function realName(line: TranscriptLine): string {
   const name = line.name?.trim() ?? ''
-  if (!name || line.overlap) return ''
+  if (!name) return ''
   return isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name) || isOverlapSpeakerLabel(name) ? '' : name
 }
 
