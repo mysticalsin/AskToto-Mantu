@@ -322,14 +322,38 @@ const NUM_TOKEN_RE = /\d+(?:\u202f\d{3})+|\d+(?:[.,]\d+)*/g
 const SPACED_AMOUNT_RE = /(?<![\d.,])\d{1,3}(?:[ \u202f]\d{3})+(?:[.,]\d{1,2})?(?![.,]?\d)/g
 
 const EN_UNITS: Record<string, number> = {
-  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9
 }
 const EN_TEENS: Record<string, number> = {
-  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
-  sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19
 }
 const EN_TENS: Record<string, number> = {
-  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90
 }
 
 function parseEnglishTensUnits(tokens: string[], i: number): { value: number; next: number } | null {
@@ -402,13 +426,33 @@ function parseEnglishNumber(tokens: string[], i: number): { value: number; next:
 }
 
 const FR_UNITS: Record<string, number> = {
-  zero: 0, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9
+  zero: 0,
+  un: 1,
+  une: 1,
+  deux: 2,
+  trois: 3,
+  quatre: 4,
+  cinq: 5,
+  six: 6,
+  sept: 7,
+  huit: 8,
+  neuf: 9
 }
 const FR_TEENS: Record<string, number> = {
-  dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16
+  dix: 10,
+  onze: 11,
+  douze: 12,
+  treize: 13,
+  quatorze: 14,
+  quinze: 15,
+  seize: 16
 }
 const FR_TENS: Record<string, number> = {
-  vingt: 20, trente: 30, quarante: 40, cinquante: 50, soixante: 60
+  vingt: 20,
+  trente: 30,
+  quarante: 40,
+  cinquante: 50,
+  soixante: 60
 }
 
 function parseFrenchTensUnits(tokens: string[], i: number): { value: number; next: number } | null {
@@ -596,13 +640,19 @@ export function extractNumerals(span: string): NumeralHit[] {
     return true
   }
 
+  // A minus written against an amount or its sign makes it another amount. A hyphen after a word or a number
+  // ("40-48", "covid-19") is not a minus.
+  const signAt = (at: number): 1 | -1 => (/(?<![\p{L}\p{N}])[-\u2212]$/u.test(s.slice(0, at)) ? -1 : 1)
+  const sign = (preStart: number, numberStart: number): 1 | -1 => (signAt(preStart) < 0 ? -1 : signAt(numberStart))
+
   // Pass 0: space-grouped amounts of money.
   for (const m of s.matchAll(SPACED_AMOUNT_RE)) {
     const pre = consumePrefix(s, m.index!)
     const post = consumeSuffix(s, m.index! + m[0].length)
     const money = currencyOf(pre, post)
     if (money.unit === null || money.unit === '%') continue
-    const value = Number(m[0].replace(/[ \u202f]/g, '').replace(',', '.')) * post.magnitude
+    const magnitude = post.magnitude * sign(pre.start, m.index!)
+    const value = Number(m[0].replace(/[ \u202f]/g, '').replace(',', '.')) * magnitude
     mark(pre.start, post.end)
     located.push({ start: pre.start, hit: { value, ...money, raw: span.slice(pre.start, post.end) } })
   }
@@ -621,7 +671,11 @@ export function extractNumerals(span: string): NumeralHit[] {
     mark(start, end)
     located.push({
       start,
-      hit: { value: base * post.magnitude, ...currencyOf(pre, post), raw: span.slice(start, end) }
+      hit: {
+        value: base * post.magnitude * sign(start, rawStart),
+        ...currencyOf(pre, post),
+        raw: span.slice(start, end)
+      }
     })
   }
 

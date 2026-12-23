@@ -29,7 +29,9 @@ const BEFORE = [
 ] as const
 
 /** "$ CA" and "$ canadiens" are Canadian dollars, not US dollars. */
-const CANADIAN_AFTER_SIGN = / ?(?:cad|ca|canadiens?)(?!\p{L})/uy
+const CANADIAN_AFTER_SIGN = / ?(?:cad|ca|canadiens?|canadian)(?!\p{L})/uy
+/** "pounds of steel": a currency word directly followed by "of" is a weight or a quantity, not money. */
+const OF_SOMETHING = / of(?!\p{L})/uy
 const SIGNS: Record<string, string> = { '€': 'EUR', $: 'USD', '£': 'GBP' }
 
 /** The currency written at `pos`, or one space after it. */
@@ -53,6 +55,8 @@ export function currencyAfter(s: string, pos: number): CurrencyMatch | null {
       re.lastIndex = start
       if (!re.test(s)) continue
       const isCode = /^(eur|usd|gbp)$/.test(s.slice(start, re.lastIndex))
+      OF_SOMETHING.lastIndex = re.lastIndex
+      if (!isCode && OF_SOMETHING.test(s)) continue
       return { unit, start, end: re.lastIndex, ...(isCode ? {} : { inWords: true }) }
     }
   }

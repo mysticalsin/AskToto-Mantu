@@ -220,7 +220,8 @@ const HONORIFIC = /^(mr|mrs|ms|miss|dr|prof|m|mme|mlle)\.?$/
 const nameParts = (name: string): string[] => name.trim().toLowerCase().split(/\s+/)
 
 /** Two participants share a first name and a transcript label often carries only that. A full name the model
- *  chose for a promise is then a guess unless the quoted line says it: keep the first name alone otherwise. */
+ *  chose for a promise is then a guess unless the quoted line says it, or only that one of the two is in the
+ *  speaker labels: keep the first name alone otherwise. */
 function withoutGuessedOwners(x: MeetingExtraction, transcript: string): MeetingExtraction['commitments'] {
   const fullNames = new Set(
     x.people
@@ -232,9 +233,12 @@ function withoutGuessedOwners(x: MeetingExtraction, transcript: string): Meeting
   const shared = new Set(firsts.filter((f, i) => firsts.indexOf(f) !== i && !HONORIFIC.test(f)))
   if (shared.size === 0) return x.commitments
   const lines = transcript.toLowerCase().split('\n')
+  const labelled = new Set([...transcript.toLowerCase().matchAll(/\(([^()\n]+)\):\*\*/g)].map((m) => m[1]))
   return x.commitments.map((c) => {
     const parts = nameParts(c.by)
     if (parts.length < 2 || !shared.has(parts[0])) return c
+    const present = [...fullNames].filter((n) => n.startsWith(parts[0] + ' ') && labelled.has(n))
+    if (!labelled.has(parts[0]) && present.length === 1 && present[0] === parts.join(' ')) return c
     const quote = c.quote.toLowerCase()
     const said = (quote && lines.find((l) => l.includes(quote))) || quote
     return said.includes(parts.join(' ')) ? c : { ...c, by: c.by.trim().split(/\s+/)[0] }

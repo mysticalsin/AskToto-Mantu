@@ -629,14 +629,16 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     return calls
   }
 
-  it.each<Reply>(['refused', 'length', 'max_tokens', 'model_context_window_exceeded'])(
-    'redoes a large read that ends in "%s" in small windows',
-    async (large) => {
-      const calls = await ingestLongMeeting(large)
-      expect(calls[0].chars).toBeGreaterThan(30_000)
-      expect(calls.filter((c) => c.chars <= 30_000).length).toBeGreaterThan(1)
-    }
-  )
+  it.each<Reply>([
+    'refused',
+    'length',
+    'max_tokens',
+    'model_context_window_exceeded'
+  ])('redoes a large read that ends in "%s" in small windows', async (large) => {
+    const calls = await ingestLongMeeting(large)
+    expect(calls[0].chars).toBeGreaterThan(30_000)
+    expect(calls.filter((c) => c.chars <= 30_000).length).toBeGreaterThan(1)
+  })
 
   it('never fails a large text over to a provider with a small window', async () => {
     setApiKey('groq', 'fake-test-key-not-real')
