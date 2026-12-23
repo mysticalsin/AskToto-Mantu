@@ -13,9 +13,11 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { inspectBundleResponse } from '@shared/bundle-response'
 import { resolveOperatorBaseUrl } from '@shared/operator'
 import { operatorManagedCredential } from './operator-seat'
+import { registerFleetPolicy } from './settings-origin'
 import {
   canonicalModelPolicyPayload,
   canonicalUnmanagedModelPolicyPayload,
@@ -186,9 +188,6 @@ function ensureLoadedFromDisk(secret: string, settings: ModelPolicyClientSetting
     mainLog.warn('[model-policy] failed to read disk cache:', e)
   }
 }
-
-/** Identity of the policy in force, for callers that cache a result worked out under it. Loads nothing. */
-export const peekModelPolicy = (): ModelPolicyDocument | null => currentPolicy
 
 /** The last verified policy — from this session's fetches, or from disk if nothing has been fetched
  *  yet this run. `null` means "not managed": every call site must fall back to today's defaults. */
@@ -492,6 +491,13 @@ export function narrowAllowedForCapability(
 ): string[] | null {
   return narrowAllowedProvidersForCapability(allowed, getActiveModelPolicy(settings), capability, alwaysAllow)
 }
+
+// The provider a never-chosen profile gets is narrowed the way Ask narrows, and worked out again on a new policy.
+registerFleetPolicy({
+  narrow: (settings, allowed) =>
+    narrowAllowedForCapability(settings, allowed, 'askChat', [...CLI_PROVIDER_IDS, 'local']),
+  current: () => currentPolicy
+})
 
 /** Pins `provider`'s model to what the fleet policy declares for `capability`, or returns
  *  `currentModel` unchanged when there is no policy or the policy does not name this provider for

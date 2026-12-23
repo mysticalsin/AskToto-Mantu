@@ -12,17 +12,17 @@ import {
   setSettings
 } from './store'
 import { decryptSecret } from './secrets'
+import { registerFleetPolicy } from './settings-origin'
 
 vi.mock('electron')
 
 /** A fleet model policy that approves one provider for chat, or none published. */
-const fleet = vi.hoisted(() => ({ only: null as string | null }))
-vi.mock('./model-policy-client', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./model-policy-client')>()),
-  peekModelPolicy: () => fleet.only,
-  narrowAllowedForCapability: (_s: unknown, allowed: string[] | null) =>
+const fleet = { only: null as string | null }
+registerFleetPolicy({
+  current: () => fleet.only,
+  narrow: (_settings, allowed) =>
     fleet.only === null ? allowed : [fleet.only].filter((p) => !allowed || allowed.includes(p))
-}))
+})
 
 const ENC = Buffer.from('ATKENC2\n')
 

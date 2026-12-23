@@ -23,6 +23,7 @@ Cloud speech (`cloudflare-nova3`) still runs through Cloudflare, on one of two t
   therefore lost on a device using on-device speech at that first launch (add it again in Settings > Audio),
   and an older build installed afterwards finds no key.
 - An `allowedProviders` list that named only `cloudflare` becomes empty, which allows no provider.
+- A managed policy that locks `provider` to `cloudflare` also allows no provider.
 
 ## Operator dashboard
 
