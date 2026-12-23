@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { recapMarkdownToHtml } from './transcripts-recap'
+import { parseRecapMarkdown, recapMarkdownToHtml } from './transcripts-recap'
 
 describe('recapMarkdownToHtml (PDF export)', () => {
   it('renders numbered lists, ### headings, nested bullets and bold, escaping the text first', () => {
