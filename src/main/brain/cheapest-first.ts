@@ -1,8 +1,8 @@
 /**
  * A saved meeting is read on the cheapest model of its provider first. Checks that need no model judge that
- * reading; only when it is unreadable or cut, loses too many facts to the checks, or gives nearly nothing for a
- * long meeting is the step-up model (the one that read every meeting before) asked, once. What is kept then is its
- * reading plus the cheap reading's people and promises that pass the checks and are not already there.
+ * reading; when it is unreadable or cut, loses too many facts to the checks, gives nearly nothing for a long
+ * meeting, or money is involved, the step-up model (the one that read every meeting before) is asked too. What is
+ * kept then is its reading plus the cheap reading's people and promises that pass the checks and are not already there.
  *
  * Limits from invented meetings read on 2026-12-23 (figures: scans/extraction/CHEAPEST-FIRST.md).
  */
@@ -36,7 +36,7 @@ export const LONG_MEETING_CHARS = 20_000
 /** ... must give at least this many people, promises, signals and numbers together. */
 export const LONG_MEETING_MIN_FACTS = 4
 
-export type StepUpReason = 'unreadable' | 'rejected-facts' | 'nearly-nothing'
+export type StepUpReason = 'unreadable' | 'rejected-facts' | 'nearly-nothing' | 'amounts'
 
 type Picks = Pick<Settings, 'providerModels' | 'providerModelsThinking' | 'providerModelsDeep'>
 type Candidate = { provider: ProviderId; model: string; operatorTransport?: unknown }
@@ -85,11 +85,25 @@ export function rejectedShare(x: MeetingExtraction, preparedText: string): numbe
   return passed.length ? passed.filter((ok) => !ok).length / passed.length : 0
 }
 
+/** The saved file's own header: its line offsets are large numbers nobody said. */
+const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/
+
+/** A number with a currency, or 1,000 or more that is not written as a year. */
+const statesAmount = (text: string): boolean =>
+  extractNumerals(text.replace(FRONTMATTER, '')).some(({ value, unit, raw }) =>
+    unit ? unit !== '%' : Math.abs(value) >= 1000 && !/^(19|20)\d\d$/.test(raw.trim())
+  )
+
+/**
+ * No check can tell a price from the one that replaced it later in the meeting, and the cheap model repeated a
+ * corrected one (measured). So money is never taken from it, whether it read the amount or left it out.
+ */
 export function stepUpReason(x: MeetingExtraction, preparedText: string): StepUpReason | null {
   if (rejectedShare(x, preparedText) > REJECTED_SHARE_LIMIT) return 'rejected-facts'
   const found = x.people.length + x.commitments.length + x.signals.length + x.numeric_facts.length
   if (preparedText.length >= LONG_MEETING_CHARS && found < LONG_MEETING_MIN_FACTS) return 'nearly-nothing'
-  return null
+  const money = x.deal?.amount || x.numeric_facts.some((f) => f.kind === 'amount') || statesAmount(preparedText)
+  return money ? 'amounts' : null
 }
 
 /** The words of a text, without case, accents or punctuation. Not slugify: that one cuts long text short. */
@@ -140,7 +154,9 @@ export function verifiedUnion(
     ),
     commitments: addNew(
       strong.commitments,
-      checked.commitments.filter((c) => c.confidence !== 'AMBIGUOUS' && c.quote && aligned(c.quote, preparedText)),
+      checked.commitments.filter(
+        (c) => c.confidence !== 'AMBIGUOUS' && c.quote && aligned(c.quote, preparedText) && !statesAmount(c.text)
+      ),
       (a, b) => commitmentKey(a.text) === commitmentKey(b.text) || sameQuote(a.quote, b.quote)
     )
   }
@@ -211,8 +227,9 @@ export async function readExtraction(p: MeetingReadPorts): Promise<MeetingReadin
       servedBy = provider
       return parseExtractionPayload(text)
     }
-    // After a cheap reply the step-up model is asked once per text, with the reminder if that reply was bad.
-    if (reason) return attempt(reason === 'unreadable' ? EXTRACTION_REMINDER : '')
+    // After a bad cheap reply the step-up model is asked once, with the reminder. A readable one keeps today's
+    // route below: the step-up model has not been asked yet, and keeps its retry.
+    if (reason === 'unreadable') return attempt(EXTRACTION_REMINDER)
     try {
       return await attempt('')
     } catch (e) {
