@@ -244,6 +244,7 @@ describe('retired ids are replaced when used, never on read', () => {
       await new Promise((r) => setTimeout(r, 0))
       return models
     }
+    // MQA-001: a saved id the provider retired must not read as a broken key.
     expect(await asked('deepseek-chat', '400 Model Not Exist')).toEqual(['deepseek-chat', 'deepseek-flash'])
     expect(await asked('my-own-model', '400 Model Not Exist')).toEqual(['my-own-model'])
     expect(await asked('deepseek-reasoner', "400 'temperature' is not supported with this model")).toEqual([
