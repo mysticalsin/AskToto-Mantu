@@ -82,8 +82,9 @@ export type TeamsNoticeOutcome =
 
 /** A line that stays until dismissed, with one button per meeting whose chat the person may choose. */
 export interface TeamsNoticeExtra {
-  sticky: true
+  sticky?: true
   offers?: string[]
+  withdrawn?: true
 }
 
 export interface TeamsNoticeDeps {
@@ -93,6 +94,8 @@ export interface TeamsNoticeDeps {
   log: (message: string) => void
   /** Shows the person the outcome as one line (the overlay's own notice line). */
   notify?: (line: string, extra?: TeamsNoticeExtra) => void
+  /** Takes the waiting line back: the recording it spoke about is over. */
+  withdraw?: () => void
   /** Open window titles, the evidence of which call is running. Unset or null proves nothing. */
   callTitles?: () => Promise<readonly string[] | null>
   /** Test seam: directory of the told-thread file. Production uses userData. */
@@ -142,6 +145,8 @@ const defaultDeps: TeamsNoticeDeps = {
     }
   }
 }
+
+defaultDeps.withdraw = () => defaultDeps.notify?.(TEAMS_NOTICE_LINES.stopped, { withdrawn: true })
 
 const TOLD_FILE = 'teams-notice-told.json'
 const TOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -233,12 +238,20 @@ function clearObjectionPoll(): void {
 // Moves at every Stop: work started for an earlier recording posts and watches nothing.
 let run = 0
 let offered: { run: number; meetings: TeamsMeeting[] } | null = null
+/** Set while a line waits for the person. */
+let takeBack: (() => void) | null = null
 
 /** Listen stopped: nothing still in flight may post or start watching, and an offered button is spent. */
 export function stopTeamsObjectionWatch(): void {
   run += 1
   offered = null
   clearObjectionPoll()
+  try {
+    takeBack?.()
+  } catch {
+    // A display failure never changes Stop.
+  }
+  takeBack = null
 }
 
 async function chatReadToken(deps: TeamsNoticeDeps): Promise<string | null> {
@@ -655,6 +668,7 @@ function report(outcome: TeamsNoticeOutcome, deps: TeamsNoticeDeps, mine: number
     outcome === 'posted' || outcome === 'already-told' ? undefined : { sticky: true, ...(offers ? { offers } : {}) }
   try {
     deps.notify?.(TEAMS_NOTICE_LINES[outcome], extra)
+    if (extra) takeBack = deps.withdraw ?? null
   } catch {
     // A display failure never changes the outcome.
   }

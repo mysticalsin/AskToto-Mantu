@@ -60,6 +60,8 @@ export const MetisCommandNoticeSchema = z
     settingsKind: z.enum(METIS_COMMAND_SETTINGS_KINDS).optional(),
     /** The line stays until dismissed. */
     sticky: z.boolean().optional(),
+    /** Takes back the waiting line with this code: what it asked for is over. */
+    withdrawn: z.boolean().optional(),
     /** Meetings whose Teams chat the person may choose to tell; a button each. */
     offers: z.array(z.string().min(1).max(80)).max(3).optional()
   })
