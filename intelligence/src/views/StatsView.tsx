@@ -233,7 +233,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
           ) : (
             <>
               <div className="space-y-3">
-                {cadence.slice(0, 6).map((c, i) => {
+                {cadence.slice(0, 6).map((c) => {
                   const bar = (
                     <BarRow
                       label={c.account}
