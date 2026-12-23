@@ -459,7 +459,10 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     }
     if (engineRef.current === 'whisper' && hasWhisperSherpaFeed()) {
       dispatchWhisperSherpaWindow({
-        audio: job.audio, speaker: job.speaker, startedAt: job.startedAt, partial: job.partial,
+        audio: job.audio,
+        speaker: job.speaker,
+        startedAt: job.startedAt,
+        partial: job.partial,
         // Never the pin: it is read from this recognizer's own text, and Whisper told a language writes that language.
         language: asrLanguageRef?.current ?? 'auto',
         jobEpoch,
@@ -468,7 +471,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         dropProvisionalSpeaker,
         commitLine,
         onTranscript: observeDecodedLanguage,
-        onSuccess: () => { parakeetFailures.current = 0 },
+        onSuccess: () => {
+          parakeetFailures.current = 0
+        },
         onFailure: () => {
           noteLostWindow(queue)
           parakeetFailures.current += 1 // Stop reads this: a stuck decoder is not waited for
