@@ -1,6 +1,6 @@
 /** A cut model download keeps its bytes and asks only for the rest. The caller still checks size and digest. */
 import { createHash, type Hash } from 'node:crypto'
-import { createReadStream, rmSync } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { rm, stat } from 'node:fs/promises'
 
 export interface ResumablePart {
@@ -40,9 +40,9 @@ export function sha256Of(path: string): Promise<string> {
  * True when the reply continues the file; a 200 reply sends the whole file again. Any other partial reply drops what
  * is on disk, or every later try would ask the same way and fail the same way.
  */
-export function continuesPart(response: Response, part: ResumablePart): boolean {
+export async function continuesPart(response: Response, part: ResumablePart): Promise<boolean> {
   if (response.status !== 206) return false
   if (part.have > 0 && response.headers.get('content-range')?.startsWith(`bytes ${part.have}-`)) return true
-  rmSync(part.path, { force: true })
+  await rm(part.path, { force: true })
   throw new Error('HTTP 206')
 }
