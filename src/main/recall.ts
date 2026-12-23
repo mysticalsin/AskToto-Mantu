@@ -54,9 +54,9 @@ import {
   extractSavedTranscriptClocks,
   formatTranscriptWithClocks,
   participantsFromLines,
-  syncRenamedClustersInRecap,
   transcriptClock
 } from './features/meetings/transcript-format'
+import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -532,7 +532,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   const recap = sanitizeRecap(newRecap)
-  const body = recap.trim()
+  const body = recapWithCurrentSpeakers(safeName, recap).trim()
   const fullPath = join(folder, safeName)
   const read = await readMeetingText(folder, safeName)
   if (!read.ok) return read
@@ -626,7 +626,7 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRenamedClustersInRecap(docText, renames)
+    let next = syncRecapAfterRename(safeName, docText, renames, lines)
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>

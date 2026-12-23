@@ -71,9 +71,9 @@ export function extractSavedTranscriptClocks(text: string): string[] {
 }
 
 /**
- * Derive unambiguous cluster-to-real-name renames (`Speaker 1` -> `Sarah Chen`) when an existing saved
- * transcript is upgraded by post-stop neural diarization or Teams backfill.
- * Only emits a rename when an anonymous `Speaker N` maps cleanly to a single non-cluster name.
+ * Derive unambiguous renames (`Speaker 1` -> `Sarah Chen`, or `Speaker 2` -> `Speaker 1` when two live voices were
+ * one) when an existing saved transcript is upgraded by post-stop neural diarization or Teams backfill.
+ * Only emits a rename when a `Speaker N` is on no line any more and all its lines went to a single name.
  */
 export function deriveClusterRenames(
   oldLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[],
@@ -91,12 +91,13 @@ export function deriveClusterRenames(
     return map
   }
   const after = namesAt(newLines)
+  const stillUsed = new Set(newLines.map((line) => sanitizeSpeakerName(line.name)))
   const votes = new Map<string, Set<string>>()
   for (const [at, names] of namesAt(oldLines)) {
     const [oldName] = names
-    if (names.size !== 1 || !oldName || !isClusterLabel(oldName)) continue
+    if (names.size !== 1 || !oldName || !isClusterLabel(oldName) || stillUsed.has(oldName)) continue
     for (const newName of after.get(at) ?? []) {
-      if (!newName || isClusterLabel(newName)) continue
+      if (!newName) continue
       const targets = votes.get(oldName) ?? new Set<string>()
       targets.add(newName)
       votes.set(oldName, targets)
@@ -132,17 +133,16 @@ export function syncRenamedClustersInRecap(text: string, renames: ReadonlyMap<st
     .sort((a, b) => b[0].length - a[0].length)
   if (ordered.length === 0) return text
 
-  const replaceClusters = (chunk: string): string => {
-    let next = chunk
-    for (const [from, rawTo] of ordered) {
-      const to = sanitizeSpeakerName(rawTo)
-      const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      // Replace wrapped forms ("Them (Speaker 1)", "Speaker (Speaker 1)") and bare whole-token "Speaker 1"
-      next = next.replace(new RegExp(`\\b(?:Them|Speaker) \\(${escaped}\\)`, 'g'), to)
-      next = next.replace(new RegExp(`\\b${escaped}(?!\\d)`, 'g'), to)
-    }
-    return next
-  }
+  const byLabel = new Map(ordered.map(([from, to]) => [from, sanitizeSpeakerName(to)]))
+  const labels = [...byLabel.keys()].map((from) => from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  // All labels in one pass, so a number that moved onto another is not renamed twice. Wrapped forms
+  // ("Them (Speaker 1)") come first, then the bare whole token.
+  const pattern = new RegExp(`\\b(?:Them|Speaker) \\((${labels})\\)|\\b(${labels})(?!\\d)`, 'g')
+  const replaceClusters = (chunk: string): string =>
+    chunk.replace(
+      pattern,
+      (_match, wrapped: string | undefined, bare: string) => byLabel.get(wrapped ?? bare) as string
+    )
 
   // Split by markdown level-2 subheadings inside Notes & follow-ups so `## Notable quotes` stays verbatim.
   const sections = notesBody.split(/(?=^## )/m)

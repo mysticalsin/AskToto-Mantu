@@ -42,7 +42,7 @@
     "src/main/graphify.ts": 1203,
     "src/main/import-jobs.ts": 990,
     "src/main/index.ts": 8864,
-    "src/main/recall.ts": 886,
+    "src/main/recall.ts": 885,
     "src/main/screen-preprocess.ts": 916,
     "src/main/speaker-id.ts": 828,
     "src/main/speaker-vbx.ts": 1280,
@@ -63,7 +63,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 885,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 832,
     "src/renderer/src/lib/bar-speak-to-write.ts": 813,
-    "src/renderer/src/state.ts": 859,
+    "src/renderer/src/state.ts": 857,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 864,
     "src/shared/ipc.ts": 2130
