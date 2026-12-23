@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  createMicOnlyOnce,
   isListenRightsNotice,
   rememberRights,
   runPendingStart,
@@ -18,16 +19,22 @@ export function useRightsStart(notice: string | null, setNotice: (message: strin
     if (!isListenRightsNotice(notice)) ref.current.current = null
   }, [notice])
   const refuseTo = useCallback((entry: RightsEntry) => rememberRights(ref.current, entry, setNotice), [setNotice])
+  const [micOnly] = useState(() => createMicOnlyOnce())
   const runPending = useCallback(
-    (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
-      runPendingStart(ref.current, handlers, listening),
-    []
+    (handlers: Record<RightsEntry, () => void>, listening: boolean, withMicOnly?: boolean) => {
+      if (withMicOnly) {
+        micOnly.arm()
+        ref.current.at = undefined // the press is now: an old refusal must not count as abandoned
+      }
+      runPendingStart(ref.current, handlers, listening)
+    },
+    [micOnly]
   )
   /** Start through the rights preflight; a refusal posts the rights notice and remembers `entry`. */
   const start = useCallback(
     (entry: RightsEntry, source: string | undefined, run: () => void) =>
-      startUnlessRightsOff(source, refuseTo(entry), run),
-    [refuseTo]
+      startUnlessRightsOff(micOnly.sourceFor(source), refuseTo(entry), run),
+    [micOnly, refuseTo]
   )
-  return { refuseTo, runPending, start }
+  return { refuseTo, runPending, start, sourceFor: micOnly.sourceFor, spend: micOnly.spend }
 }

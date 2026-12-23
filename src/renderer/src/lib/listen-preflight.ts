@@ -85,6 +85,25 @@ export function runPendingStart(
   if (!listening && !stale) handlers[entry]()
 }
 
+/**
+ * "Use microphone only" on the rights message: the next start listens with the microphone alone. The saved
+ * "Listen to" choice is not touched, and the override is spent by that start or lapses with the refused one.
+ */
+export function createMicOnlyOnce(now: () => number = Date.now) {
+  let until = 0
+  return {
+    arm: (): void => {
+      until = now() + RIGHTS_START_TTL_MS
+    },
+    sourceFor: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
+      until > now() ? 'mic' : (saved ?? 'both'),
+    spend: <S>(source: S): S => {
+      until = 0
+      return source
+    }
+  }
+}
+
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
   // The mic-missing line names "system audio", but the problem is the microphone.

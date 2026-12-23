@@ -17,8 +17,8 @@ export function RightsToastClose({ onDismiss }: { onDismiss: () => void }): JSX.
       aria-label="Close"
       onClick={onDismiss}
       className={
-        "no-drag focus-ring shrink-0 rounded-full p-1 text-[color:var(--color-ink-3)] " +
-        "hover:text-[color:var(--color-ink)]"
+        'no-drag focus-ring shrink-0 rounded-full p-1 text-[color:var(--color-ink-3)] ' +
+        'hover:text-[color:var(--color-ink)]'
       }
     >
       <X size={13} aria-hidden="true" />
@@ -29,14 +29,18 @@ export function RightsToastClose({ onDismiss }: { onDismiss: () => void }): JSX.
 export interface OperatorGateToastProps {
   message: string | null
   onDismiss: () => void
-  /** The meeting-audio right turned Ready from the toast's own fix: start Listen now. */
-  onListenRightsReady?: () => void
+  /** Start the refused Listen now: the right turned Ready, or (`true`) the person chose the microphone alone. */
+  onListenRightsReady?: (micOnly?: boolean) => void
 }
 
 /** PLAN.md P2.2b #2: an Operator-gated action (Listen today) refused because this seat's tier doesn't
  *  include it, Operator hasn't confirmed the seat yet, or the grace window has elapsed. Mirrors
  *  MeetingOpenErrorToast's shape (auto-dismiss, role="alert") — same toast family, different reason. */
-export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: OperatorGateToastProps): JSX.Element | null {
+export function OperatorGateToast({
+  message,
+  onDismiss,
+  onListenRightsReady
+}: OperatorGateToastProps): JSX.Element | null {
   const onDismissRef = useRef(onDismiss)
   onDismissRef.current = onDismiss
   // A held Listen start says what it is waiting for and stays until the start goes ahead; it is not a refusal.
@@ -57,8 +61,12 @@ export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: O
           <ShieldAlert size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{rights ? 'Meeting audio' : waiting ? 'On-device speech' : 'Not available'}</div>
-          <div className={`${rights ? '' : 'truncate '}text-[11px] leading-snug text-[color:var(--color-ink-2)]`}>{message}</div>
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
+            {rights ? 'Meeting audio' : waiting ? 'On-device speech' : 'Not available'}
+          </div>
+          <div className={`${rights ? '' : 'truncate '}text-[11px] leading-snug text-[color:var(--color-ink-2)]`}>
+            {message}
+          </div>
           {rights && (
             <ListenRightsFix
               onReady={() => {
@@ -66,6 +74,22 @@ export function OperatorGateToast({ message, onDismiss, onListenRightsReady }: O
                 onListenRightsReady?.()
               }}
             />
+          )}
+          {rights && (
+            <button
+              type="button"
+              data-metis-meeting-start=""
+              onClick={() => {
+                onDismiss()
+                onListenRightsReady?.(true)
+              }}
+              className={
+                'no-drag focus-ring mt-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold ' +
+                'text-[color:var(--color-ink)] hover:bg-white/16'
+              }
+            >
+              Use microphone only
+            </button>
           )}
         </div>
         {rights && <RightsToastClose onDismiss={onDismiss} />}

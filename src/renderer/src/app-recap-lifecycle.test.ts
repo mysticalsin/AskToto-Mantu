@@ -129,8 +129,6 @@ function namedExpression(source: ts.SourceFile, name: string): string {
 const compiledScripts = new Map<string, vm.Script>()
 
 function evaluate<T>(expression: string, context: vm.Context): T {
-  // New meeting and Resume start through the rights preflight (lib/listen-preflight.test.ts covers it); here the rights
-  // are on, so the start runs at once, which is what these lifecycle tests drive.
   context.startUnlessRightsOff ??= (_source: unknown, _notify: unknown, start: () => void) => start()
   if (!context.rightsStart) {
     const remembered = { current: null as RightsEntry | null }
@@ -138,6 +136,8 @@ function evaluate<T>(expression: string, context: vm.Context): T {
       rememberRights(remembered, entry, (m) => (context.setOperatorGateNotice as (m: string) => void)(m))
     context.rightsStart = {
       refuseTo: notifyFor,
+      sourceFor: (saved: unknown) => saved ?? 'both',
+      spend: (source: unknown) => source,
       start: (entry: RightsEntry, source: unknown, run: () => void) =>
         (context.startUnlessRightsOff as (...a: unknown[]) => void)(source, notifyFor(entry), run),
       runPending: (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
