@@ -316,13 +316,18 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
 /** A whole answer can be one fact: "Canberra", "330 m". Anything else that short is a reply, not an answer. */
 const SHORT_FACT_RE = /^(\*\*)?(\p{Lu}\p{Ll}{2,}(?:[ -]\p{Lu}\p{Ll}+)?|\d+(?:[.,]\d+)? ?[\p{L}%°]{0,3})\1\.?$/u
 const NOT_A_FACT_RE =
-  /^\W*(yes|sure|okay|done|maybe|unknown|none|unsure|sorry|not|it|the|which|what|who|why|how|hmm|error|pardon|depends|oui|non|peut)\b/i
+  /^\W*(yes|yeah|yep|nope|nah|sure|okay|done|maybe|unknown|none|unsure|sorry|not|it|the|which|what|who|why|how|hmm|error|pardon|depends|oui|non|peut)\b/i
+/** A bare verdict or greeting, which only means something next to the question as it was put. */
+const BARE_REPLY_RE =
+  /^\W*(absolutely|certainly|definitely|indeed|exactly|correct|incorrect|right|wrong|true|false|probably|possibly|perhaps|likely|unlikely|unclear|nothing|nobody|never|always|both|neither|thanks|hello|bonjour|merci|absolument|certainement|exactement|exact|vrai|faux|aucun|rien|loading|timeout|forbidden|unauthorized)\W*$/i
 
 /** Validate an LLM answer before caching it so errors, blanks, or refusals are never memorized. */
 export function isCacheableGeneralAnswer(text: string): boolean {
   const trimmed = text.trim()
   if (trimmed.length < GENERAL_CACHE_MIN_ANSWER_CHARS)
-    return SHORT_FACT_RE.test(trimmed) && !NOT_A_FACT_RE.test(trimmed.replace(/\*/g, ''))
+    return (
+      SHORT_FACT_RE.test(trimmed) && ![NOT_A_FACT_RE, BARE_REPLY_RE].some((re) => re.test(trimmed.replace(/\*/g, '')))
+    )
   if (trimmed.length > GENERAL_CACHE_MAX_ANSWER_CHARS) return false
   if (REFUSAL_OR_ERROR_RE.test(trimmed)) return false
   return true

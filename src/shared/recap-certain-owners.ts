@@ -7,7 +7,27 @@
 import type { TranscriptLine } from './transcript-line'
 import { commitments, folded, realName, words } from './task-speakers'
 
-type Promised = { you: boolean; name: string; said: Set<string> }
+type Promised = { you: boolean; name: string; said: Set<string>; act: string }
+
+/** What a name is said to be doing, after "will", "needs to", "doit"... */
+const DOES =
+  /^\s*(?:(?:still|also) )?(?:(?:needs? to|has to|must|will|is to|is going to|agreed to|commits to|to|doit|va|devra) )?(?:(?:also|then|still) )?([\p{L}-]+)/u
+
+/**
+ * The promises that are about the same action. Sharing the subject is not enough: "Priya will review the
+ * proposal" says nothing against the voice that promised to send it.
+ */
+function sameAction(after: string, possessive: boolean, promises: readonly Promised[]): Promised[] {
+  if (possessive) {
+    const said = words(after)
+    return promises.filter((p) => said.has(p.act))
+  }
+  // "enverra" is its own verb, in a form no promise uses.
+  const verb = DOES.exec(after)?.[1] ?? ''
+  if (verb === 'enverra') return [...promises]
+  const [act] = words(verb)
+  return promises.filter((p) => p.said.has(act))
+}
 
 const firstName = (name: string): string => folded(name).match(/[a-z]+(?:-[a-z]+)*/)?.[0] ?? ''
 
@@ -72,7 +92,7 @@ function renamed(text: string, name: string, promises: readonly Promised[]): str
   )
   return text.replace(doing, (found: string, possessive: string | undefined, at: number) => {
     const sentence = text.slice(at + found.length).split(/(?<=[.!?])\s/)[0]
-    const { took, shared } = closest(words(sentence), promises)
+    const { took, shared } = closest(words(sentence), sameAction(sentence, !!possessive, promises))
     const who = firstName(name)
     const theirs = took.some((p) => !p.you && firstName(p.name) === who)
     if (shared < 2 || theirs) return found
@@ -93,12 +113,16 @@ export function certainOwners(text: string, lines: readonly TranscriptLine[]): s
     commitments(line.text).map((what) => ({
       you: line.speaker === 'you',
       name: realName(line),
-      said: words(what)
+      said: words(what),
+      act: [...words(what)][0] ?? ''
     }))
   )
   const others = otherSide(lines)
   const out = text.split('\n')
-  for (let i = 0; i < out.length; i++) {
+  // In a saved meeting only the notes are the model's: the title and the heading may be the person's own.
+  const notes = out.findIndex((row) => row.startsWith('## Notes & follow-ups'))
+  if (notes < 0 && text.startsWith('---')) return text
+  for (let i = Math.max(0, notes); i < out.length; i++) {
     if (/^## (?:Full transcript|Marked moments|Retention)\b/.test(out[i])) break
     let next = out[i]
     const owner = /^\s*[-*] /.test(next) ? OWNER.exec(next) : null
