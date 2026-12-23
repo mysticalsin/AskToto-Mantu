@@ -11,6 +11,7 @@
  * `.brain-p-*` folders and partition files are never listed, let alone removed. An eraser that is still running when
  * the partition goes away stops before it reaches another store or the Operator.
  */
+import { forgetHeldWrite } from '../../infra/storage/held-writes'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
@@ -58,6 +59,7 @@ async function removeAll(paths: readonly string[]): Promise<{ removed: number; f
   let removed = 0
   let failed = false
   for (const path of paths) {
+    forgetHeldWrite(path) // a save still waiting for this file must not bring it back
     if (!(await exists(path))) continue
     try {
       await rm(path, { recursive: true, force: true })

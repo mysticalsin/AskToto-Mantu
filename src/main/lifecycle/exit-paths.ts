@@ -1,3 +1,4 @@
+import { flushHeldWrites } from '../infra/storage/held-writes'
 import { cleanupDecryptedTemps } from '../transcripts'
 import { settleQuitFlushForHardExit } from './app-quit-lifecycle'
 import { subscribeWillQuit, type QuitListenerTarget } from './quit-listeners'
@@ -45,10 +46,7 @@ export interface ExitPaths {
 export const EMERGENCY_FORCE_QUIT_GRACE_MS = 4000
 
 /** Run each quit cleanup on its own. One throw cannot skip the remaining steps or the exit that follows. */
-export function runQuitCleanups(
-  steps: readonly (() => void)[],
-  warn: (message: string, error: unknown) => void
-): void {
+export function runQuitCleanups(steps: readonly (() => void)[], warn: (message: string, error: unknown) => void): void {
   for (const step of steps) {
     try {
       step()
@@ -71,10 +69,14 @@ export function installExitPaths(
 ): ExitPaths {
   exitUnsubscribers.get(app)?.()
   // ExitApp only types will-quit. The hub's target also names before-quit; Electron's app has both.
-  const unsubscribe = subscribeWillQuit(app as unknown as QuitListenerTarget, () => stopAll())
+  const unsubscribe = subscribeWillQuit(app as unknown as QuitListenerTarget, () => {
+    flushHeldWrites() // saves still waiting for Windows to release a file
+    stopAll()
+  })
   exitUnsubscribers.set(app, unsubscribe)
 
   const releaseResources = (): void => {
+    flushHeldWrites() // app.exit() does not emit will-quit
     try {
       settleQuitFlushForHardExit()
     } catch (error) {

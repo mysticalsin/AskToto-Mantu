@@ -1,6 +1,6 @@
 import { app, shell, safeStorage } from 'electron'
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
-import { renameWhenFreeSync } from './infra/storage/durable-write'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest } from './infra/storage/held-writes'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
@@ -204,17 +204,12 @@ function msalCachePath(): string {
   return join(app.getPath('userData'), 'msal-cache.bin')
 }
 
-/** Write a secret file via tmp+rename so a crash or full disk never leaves a truncated session or token
- *  cache. `bestEffort` swallows the failure for the read-path migrations, which retry on the next launch. */
+/** Durable write; a held file is written later. `bestEffort` is for the read-path migrations, which retry next launch. */
 function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = false): void {
-  const tmp = `${path}.tmp`
   try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameWhenFreeSync(tmp, path)
+    saveKeepingNewest(path, blob, 0o600)
   } catch (e) {
     if (!bestEffort) throw e
-  } finally {
-    rmSync(tmp, { force: true }) // gone already after a successful rename
   }
 }
 
@@ -230,7 +225,7 @@ export function makeCachePlugin(): ICachePlugin {
     beforeCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
       let json: string | null = null
       try {
-        const buf = readFileSync(msalCachePath())
+        const buf = heldBytes(msalCachePath()) ?? readFileSync(msalCachePath())
         cacheFileRead = true
         if (usesMasterKeyBackend()) {
           try {
@@ -410,6 +405,8 @@ function clearSession(): void {
   invalidateSpeechAuthLease()
   speechAuthSessionEpoch += 1
   session = null
+  forgetHeldWrite(sessionPath())
+  forgetHeldWrite(msalCachePath())
   try {
     if (existsSync(sessionPath())) rmSync(sessionPath())
   } catch {
@@ -546,7 +543,7 @@ function loadSession(): void {
   loaded = true
   loadedForUserData = currentUserData
   try {
-    const buf = readFileSync(sessionPath())
+    const buf = heldBytes(sessionPath()) ?? readFileSync(sessionPath())
     let json: string | null = null
 
     // Try the master-key backend first (dev/QA file keystore AND packaged macOS login-Keychain master key).
@@ -720,7 +717,10 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
 
 const purgeDeps: PurgeDeps = {
   hasSession: () => (loadSession(), !!session),
-  wipeCache: () => rmSync(msalCachePath(), { force: true })
+  wipeCache: () => {
+    forgetHeldWrite(msalCachePath())
+    rmSync(msalCachePath(), { force: true })
+  }
 }
 
 export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise<SignInResult> {
