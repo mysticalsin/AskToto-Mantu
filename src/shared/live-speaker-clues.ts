@@ -41,6 +41,21 @@ export type LiveSpokenClueLine = Pick<TranscriptLine, 'speaker' | 'text' | 't'> 
   provisional?: boolean
 }
 
+/**
+ * The pipeline scans the whole meeting after every line, so what one line says is worked out once and kept with that
+ * line (lines are replaced, never changed). Entries go when the transcript does.
+ */
+const perLine = new WeakMap<LiveSpokenClueLine, Map<string, unknown>>()
+function once<T>(line: LiveSpokenClueLine, key: string, read: () => T): T {
+  let known = perLine.get(line)
+  if (!known) {
+    known = new Map()
+    perLine.set(line, known)
+  }
+  if (!known.has(key)) known.set(key, read())
+  return known.get(key) as T
+}
+
 const NAME_TOKEN = `([\\p{L}][\\p{L}'-]{1,40})`
 const THANKS_RE = new RegExp(
   `(?:^|[\\s.!?])(?:thanks|thank\\s+you|merci|gracias|danke|grazie|obrigado|obrigada|bedankt|tack|takk|tak|over\\s+to\\s+you|go\\s+ahead|à\\s+toi|a\\s+toi|vas-y)\\b[,!]?\\s+${NAME_TOKEN}(?:\\s+${NAME_TOKEN})?`,
@@ -135,6 +150,9 @@ function cleanAttendees(attendeeNames: readonly string[]): string[] {
   return out
 }
 
+const mentioned = (line: LiveSpokenClueLine, names: readonly string[], operatorName: string | null): string[] =>
+  once(line, JSON.stringify([names, operatorName]), () => extractRosterMentions(line.text, names, operatorName))
+
 /**
  * Scan committed transcript lines and return a cluster-to-attendee binding map
  * (e.g. `{ 'Speaker 2' => 'Orin Pell' }`) backed by self-intros, adjacent-turn spoken-address
@@ -165,8 +183,10 @@ export function resolveLiveSpokenAttendeeBindings(
     const label = line.name?.trim() ?? ''
     if (!label) continue
     if (line.nameState === 'corrected-by-user') locked.add(label.toLowerCase())
-    if (!isAnonymousSpeakerName(label)) assignedAttendees.add(normalizeMultilingualToken(label))
-    else if (line.speaker === 'them' && isSessionSpeakerLabel(label)) allAnonClusters.add(label)
+    if (!once(line, 'anonymous', () => isAnonymousSpeakerName(label)))
+      assignedAttendees.add(once(line, 'label', () => normalizeMultilingualToken(label)))
+    else if (line.speaker === 'them' && once(line, 'session', () => isSessionSpeakerLabel(label)))
+      allAnonClusters.add(label)
   }
 
   const boundClusters = new Set<string>()
@@ -175,11 +195,11 @@ export function resolveLiveSpokenAttendeeBindings(
   for (const line of committed) {
     if (line.speaker !== 'them') continue
     const cluster = line.name?.trim() ?? ''
-    if (!cluster || !isSessionSpeakerLabel(cluster)) continue
+    if (!cluster || !once(line, 'session', () => isSessionSpeakerLabel(cluster))) continue
     const clusterKey = cluster.toLowerCase()
     if (locked.has(clusterKey) || boundClusters.has(clusterKey)) continue
 
-    const intro = extractMultilingualSelfIntro(line.text)
+    const intro = once(line, 'intro', () => extractMultilingualSelfIntro(line.text))
     if (!intro) continue
     const tokens = intro.toLowerCase().split(/\s+/).filter(Boolean)
     let resolvedName: string | null = null
@@ -210,7 +230,7 @@ export function resolveLiveSpokenAttendeeBindings(
       const here = committed[index]!
       if (here.speaker !== 'them') continue
       const cluster = here.name?.trim() ?? ''
-      if (!cluster || !isSessionSpeakerLabel(cluster)) continue
+      if (!cluster || !once(here, 'session', () => isSessionSpeakerLabel(cluster))) continue
       const clusterKey = cluster.toLowerCase()
       if (locked.has(clusterKey) || boundClusters.has(clusterKey)) continue
 
@@ -234,7 +254,7 @@ export function resolveLiveSpokenAttendeeBindings(
         }
         if (firstNextSpeakerKey !== hereSpeakerKey) continue
 
-        const phrases = extractLiveAddressPhrases(prior.text)
+        const phrases = once(prior, 'phrases', () => extractLiveAddressPhrases(prior.text))
         let matchedAttendee: string | null = null
         for (const tokens of phrases) {
           const match = uniqueAttendeeMatch(tokens, attendees, operatorName)
@@ -248,8 +268,8 @@ export function resolveLiveSpokenAttendeeBindings(
 
         // Universal 72-language roster vocative fallback when no explicit phrase fired
         if (!matchedAttendee) {
-          const priorIntro = extractMultilingualSelfIntro(prior.text)
-          const mentions = extractRosterMentions(prior.text, attendees, operatorName).filter((m) => {
+          const priorIntro = once(prior, 'intro', () => extractMultilingualSelfIntro(prior.text))
+          const mentions = mentioned(prior, attendees, operatorName).filter((m) => {
             if (!priorIntro) return true
             return !isSamePersonTokenMatch(m, priorIntro)
           })
@@ -277,9 +297,7 @@ export function resolveLiveSpokenAttendeeBindings(
     const remainingAttendees = attendees.filter((a) => !assignedAttendees.has(normalizeMultilingualToken(a)))
     // Being invited is not being there: the remaining name must have been said to someone else.
     const saidAloud = (name: string, cluster: string): boolean =>
-      committed.some(
-        (line) => line.name?.trim() !== cluster && extractRosterMentions(line.text, [name], operatorName).length > 0
-      )
+      committed.some((line) => line.name?.trim() !== cluster && mentioned(line, [name], operatorName).length > 0)
     if (
       remainingClusters.length === 1 &&
       remainingAttendees.length === 1 &&

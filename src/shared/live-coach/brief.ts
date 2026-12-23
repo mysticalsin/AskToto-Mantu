@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { coachDay } from './coach-day'
 
 /** Main tells the renderer that a brief is ready ten minutes before a meeting. The payload holds only the key. */
 export const BRIEF_DUE_EVENT = 'live-coach:brief-due'
@@ -95,11 +96,13 @@ function sourced(fact: BriefFact | null): BriefFact | null {
   if (!fact) return null
   const source = oneLine(fact.source).slice(0, MAX_SOURCE_CHARS)
   const text = clip(fact.text)
-  return source && text ? { text, source, date: fact.date && fact.date.trim() ? fact.date.trim() : null } : null
+  return source && text
+    ? { text, source, date: fact.date && fact.date.trim() ? coachDay(fact.date.trim()) : null }
+    : null
 }
 
 /** `[meeting, date]` after a question, so every question can be checked against its meeting. */
-export const citation = (fact: BriefFact): string => `[${fact.source}, ${fact.date ?? 'undated'}]`
+export const citation = (fact: BriefFact): string => `[${fact.source}, ${fact.date ? coachDay(fact.date) : 'undated'}]`
 
 /** The fixed question for one fact. The live coach asks for a fact's question by building it again, never by search. */
 export const BRIEF_QUESTION = {

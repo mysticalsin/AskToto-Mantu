@@ -29,6 +29,11 @@ rl.on('line', (l) => {
     return
   }
   out({ type: 'system', subtype: 'init', session_id: cur })
+  if (text === 'BREAK') {
+    out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'part' } } })
+    process.stderr.write('proxy http://fabrikam:hunter2@gate.example:3128 refused\\n')
+    return setTimeout(() => process.exit(1), 100)
+  }
   const file = text.split('WAIT ')[1]
   if (!file) return answer()
   const poll = setInterval(() => fs.existsSync(file) && (clearInterval(poll), answer()), 10)
@@ -317,5 +322,30 @@ describe('weak PC: Codex takes a place too', () => {
 
   it('is left to start by itself on a PC that is not weak', () => {
     expect(codex(rig(), 'one').handle).toBeNull()
+  })
+})
+
+describe('a new network proxy', () => {
+  it('replaces the unused child and leaves a running cold answer alone', async () => {
+    const r = rig(true)
+    await warmed(r)
+    const other = ask(r.cli, 'x', 'sonnet')
+
+    r.cli.stopIfIdle()
+
+    expect(other.out.errors).toEqual([])
+    expect(r.cold.map((c) => c.aborted)).toEqual([false])
+    expect(r.killed).toHaveLength(1)
+  })
+})
+
+describe('a child that dies mid-answer', () => {
+  it('reports what it printed without the proxy password', async () => {
+    const r = rig()
+    await warmed(r)
+    const first = ask(r.cli, 'BREAK')
+    await until(() => first.out.errors.length === 1)
+    expect(first.out.errors[0]).toContain('gate.example:3128')
+    expect(first.out.errors[0]).not.toContain('hunter2')
   })
 })

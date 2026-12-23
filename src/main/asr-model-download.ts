@@ -26,16 +26,7 @@
  * transcribed by the floor model, as before", never "the app is worse than it was".
  */
 import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  renameSync,
-  rmSync,
-  statSync,
-  statfsSync
-} from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join } from 'node:path'
 import { app, net } from 'electron'
@@ -47,6 +38,7 @@ import {
   type AsrModelFile,
   type AsrModelSpec
 } from './asr-model-manifest'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 
 /** Same headroom rule and rationale as the LLM downloader — see assertRoomFor there. */
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
@@ -295,7 +287,7 @@ async function downloadOne(
     }
     // Only now may it exist under its real name. A removal must not rename onto a newer transfer.
     stopped()
-    renameSync(partial, dest)
+    renameWhenFreeSync(partial, dest)
   } catch (err) {
     ctrl.abort()
     if (output && outputClosed) {

@@ -8,6 +8,7 @@
  */
 import type { MeetingExtraction } from '@shared/brain'
 import { alignQuote, extractNumerals } from '@shared/grounding'
+import { UNCONFIRMED } from '@shared/unconfirmed'
 import {
   findCorrections,
   fold,
@@ -19,7 +20,7 @@ import {
   type Reading
 } from './later-mentions'
 
-export const UNCONFIRMED = ' (unconfirmed)'
+export { UNCONFIRMED }
 
 /** The later value, written the way the old one was: same language, same capital, an ordinal stays an ordinal. */
 function written(next: Mention, old: Mention): string {
@@ -30,6 +31,12 @@ function written(next: Mention, old: Mention): string {
     return /^\p{Lu}/u.test(old.raw) ? word[0].toUpperCase() + word.slice(1) : word
   }
   if (!/^\d/.test(old.raw)) return next.raw
+  if (old.kind === 'money') {
+    const said = extractNumerals(next.raw)[0]?.value
+    if (said !== undefined && said * (old.scale ?? 1) === next.key) return next.raw
+    const n = next.key / (old.scale ?? 1)
+    return /,\d{3}/.test(old.raw) ? n.toLocaleString('en-US') : String(n)
+  }
   if (old.kind !== 'day' || !/\D/.test(old.raw)) return String(next.key)
   const n = next.key
   const suffix = n % 100 > 10 && n % 100 < 14 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')
@@ -48,25 +55,43 @@ function stale(field: string, c: Correction): Mention | undefined {
   return found.find((m) => sameValue(m, c.old!))
 }
 
-const holds = (quote: string, line: string | undefined): boolean =>
-  !!quote && !!line && fold(line).includes(fold(quote))
-const inLine = (quote: string, line: string | undefined): boolean =>
-  holds(quote, line) || (!!quote && !!line && !!alignQuote(quote, line))
-
 const contentShared = (r: Reading, a: string, b: string): number => {
   const other = new Set(r.content(b))
   return r.content(a).filter((w) => other.has(w)).length
 }
 
-/** The fact and the correction are about the same thing: its quote is one of the two statements, or its words are. */
-const linked = (r: Reading, c: Correction, text: string, quote: string): boolean =>
-  inLine(quote, r.lines[c.oldLine]) || inLine(quote, r.lines[c.line]) || contentShared(r, text, c.oldText) >= 2
+/** Per reading: its folded lines, and where each quote was found. A long meeting has thousands of lines. */
+const seen = new WeakMap<Reading, { folded: string[]; at: Map<string, number> }>()
 
 /** Where a quote was said: the first speaker line that holds it, or -1. */
-const lineOf = (r: Reading, quote: string): number => {
-  // The exact words first: aligning a quote against every line of a long meeting is slow.
-  const exact = r.lines.findIndex((l) => holds(quote, l))
-  return exact >= 0 ? exact : r.lines.findIndex((l) => inLine(quote, l))
+function lineOf(r: Reading, quote: string): number {
+  if (!quote) return -1
+  let memo = seen.get(r)
+  if (!memo) seen.set(r, (memo = { folded: r.lines.map(fold), at: new Map() }))
+  let found = memo.at.get(quote)
+  if (found !== undefined) return found
+  // The exact words first. Aligning is slow, so only lines holding most of the quote's words are aligned:
+  // a match needs 85 percent of them.
+  const wanted = fold(quote)
+  found = memo.folded.findIndex((l) => l.includes(wanted))
+  if (found < 0) {
+    const words = wanted.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+    const near = (line: string): boolean => words.filter((w) => line.includes(w)).length >= words.length * 0.7
+    found = memo.folded.findIndex((l, i) => near(l) && !!alignQuote(quote, r.lines[i]))
+  }
+  memo.at.set(quote, found)
+  return found
+}
+
+/** The fact and the correction are about the same thing: its quote is one of the two statements, or its words are. */
+function linked(r: Reading, c: Correction, text: string, quote: string): boolean {
+  const at = lineOf(r, quote)
+  const wanted = fold(quote)
+  // The correction's own line may repeat words first said earlier, so it counts when it holds them exactly.
+  return (
+    (at >= 0 && (at === c.oldLine || at === c.line || fold(r.lines[c.line]).includes(wanted))) ||
+    contentShared(r, text, c.oldText) >= 2
+  )
 }
 
 interface Fact {
@@ -78,7 +103,7 @@ interface Fact {
 }
 
 function takenBack(r: Reading, fact: Fact): boolean {
-  if (!fact.quote) return false
+  if (!fact.quote || !r.reversals.length) return false
   const at = lineOf(r, fact.quote)
   const about = `${fact.text} ${fact.quote}`
   return r.reversals.some((v) => {
@@ -102,7 +127,7 @@ function settleFact(r: Reading, fact: Fact): Fact {
       m ? field.slice(0, m.start) + written(c.next!, m) + field.slice(m.end) : field
     out = { ...out, text: put(out.text, inText), due: put(out.due, inDue), quote: r.lines[c.line] }
   }
-  if (out.by !== undefined) {
+  if (out.by !== undefined && r.takeovers.length) {
     const at = lineOf(r, out.quote)
     for (const t of r.takeovers) {
       if (at < 0 || at > t.line || t.line - at > 2 || !r.isFirstPerson(r.lines[at])) continue
