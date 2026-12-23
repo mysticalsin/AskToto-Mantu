@@ -18,9 +18,9 @@ import {
   createScreenTextMemory,
   followUpVerdict,
   groundScreenAsk,
-  NO_SCREEN_TEXT_MESSAGE,
   PICTURE_UNSEEN_NOTE
 } from './screen-ask'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
 import { shouldEscalateScreenVisual, type VisualEscalationDecision } from './visual-escalation'
