@@ -18,7 +18,8 @@ function closest(task: Set<string>, promises: readonly Promised[]): { took: Prom
   return { took: shared ? scored.filter(({ n }) => n === shared).map(({ p }) => p) : [], shared }
 }
 
-const INTRODUCED = /(?:\b[Tt]his is|\bI am|\bI'm|\b[Mm]y name is|\b[Cc]'est|\b[Jj]e suis|\b[Jj]e m'appelle) (\p{Lu}[\p{L}-]+)/gu
+const INTRODUCED =
+  /(?:\b[Tt]his is|\bI am|\bI'm|\b[Mm]y name is|\b[Cc]'est|\b[Jj]e suis|\b[Jj]e m'appelle) (\p{Lu}[\p{L}-]+)/gu
 const GREETED = /\b(?:[Tt]hanks|[Tt]hank you|[Hh]i|[Hh]ello|[Mm]erci|[Bb]onjour)[, ]+(\p{Lu}[\p{L}-]+)/gu
 
 /** First names of the people on the other side, as spoken or as their lines are named. */
@@ -49,7 +50,13 @@ function ownerIsShown(
   const wanted = words(task)
   const verb = [...words(task.split(/\s+/)[0] ?? '')][0]
   return lines.some((line) => {
-    if (commitments(line.text).length || !folded(line.text).split(/[^a-z-]+/).includes(who)) return false
+    if (
+      commitments(line.text).length ||
+      !folded(line.text)
+        .split(/[^a-z-]+/)
+        .includes(who)
+    )
+      return false
     const said = words(line.text)
     return (!verb || said.has(verb)) && [...wanted].filter((word) => said.has(word)).length >= 2
   })

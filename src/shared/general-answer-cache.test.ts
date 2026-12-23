@@ -5,7 +5,6 @@ import {
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
-  typedScreenUse,
   matchGeneralCacheEntry,
   type CachedGeneralAnswer,
   type GeneralCacheEligibilityInput,
