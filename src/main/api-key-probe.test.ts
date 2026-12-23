@@ -121,6 +121,26 @@ describe('probeApiKey', () => {
     expect(result.error).not.toContain(secret)
   })
 
+  it('says in words what a wrong key and no connection look like', async () => {
+    const wrong = capture(401, '{"error":{"message":"Incorrect API key provided.","type":"invalid_request_error"}}')
+    const rejected = await probeApiKey({
+      provider: 'groq',
+      key: secret,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      fetchImpl: wrong.fetchImpl
+    })
+    expect(rejected.error).toBe('Incorrect API key provided.')
+    const offline = await probeApiKey({
+      provider: 'groq',
+      key: secret,
+      baseUrl: 'https://api.groq.com/openai/v1',
+      fetchImpl: async () => {
+        throw new TypeError('fetch failed')
+      }
+    })
+    expect(offline.error).toBe('Could not reach the provider. Check your connection. Nothing was saved.')
+  })
+
   it('names a missing models list and a rate limit without the secret', async () => {
     const missing = capture(404, secret)
     const notFound = await probeApiKey({

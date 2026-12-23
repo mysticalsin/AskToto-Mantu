@@ -26,8 +26,11 @@ export function meetingShownByCall(titles: readonly string[], meetings: readonly
   })
   if (shown.length !== 1) return null
   const subject = normalize(shown[0].subject)
-  const otherCall = open.some(
-    (title) => !showsSubject(title, subject) && (NAMED_CALL.test(title) || hasActiveCallWindow([title]))
-  )
+  // Beside the idle main window, a second named Teams window may be the call actually running (a one to one call
+  // is titled with the other person's name), so it counts as another call.
+  const otherCall = open.some((title) => {
+    if (showsSubject(title, subject)) return false
+    return NAMED_CALL.test(title) || hasActiveCallWindow(['Microsoft Teams', title.replace(/^\(\d+\) /, '')])
+  })
   return otherCall ? null : shown[0]
 }

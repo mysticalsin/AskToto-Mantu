@@ -268,6 +268,45 @@ describe('a Whisper download that cannot start says why, so setup does not show 
     expect(h.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('downloads nothing while the company blocks on-device speech, and says why', async () => {
+    const h = setupHarness({ downloadsBlocked: () => true })
+    expect(await h.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+    expect(await h.provisioner.ensureBestWhisperForDevice()).toBeNull()
+    expect(await h.provisioner.installRecommendedWhisperTier({ explicit: true })).toBeNull()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect((await h.provisioner.getWhisperDeviceTierState()).error).toBe(
+      'Your organization turned off on-device speech.'
+    )
+  })
+
+  it('asks only for the missing bytes after a cut download', async () => {
+    const h = setupHarness()
+    const whole = h.tiers.turbo.blobs[h.tiers.turbo.spec.encoderFile]
+    const asked: Array<string | undefined> = []
+    let cut = true
+    h.fetchImpl.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+      const name = url.split('/').pop() ?? ''
+      const blob = h.tiers.turbo.blobs[name]
+      if (name !== h.tiers.turbo.spec.encoderFile) return streamResponse(blob)
+      const range = init?.headers?.Range
+      asked.push(range)
+      if (cut) {
+        cut = false
+        // The connection ends after ten bytes.
+        return new Response(new Uint8Array(whole.subarray(0, 10)), { status: 200 })
+      }
+      const from = Number(/bytes=(\d+)-/.exec(range ?? '')?.[1] ?? 0)
+      return new Response(new Uint8Array(whole.subarray(from)), {
+        status: from ? 206 : 200,
+        headers: from ? { 'content-range': `bytes ${from}-${whole.length - 1}/${whole.length}` } : {}
+      })
+    })
+    await expect(h.provisioner.installRecommendedWhisperTier({ explicit: true })).rejects.toThrow()
+    const installed = await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    expect(asked).toEqual([undefined, 'bytes=10-'])
+    expect(readFileSync(installed!.files.encoder)).toEqual(whole)
+  })
+
   it('reports a full disk', async () => {
     const h = setupHarness()
     h.setSpecs({ freeDiskBytes: 0 })

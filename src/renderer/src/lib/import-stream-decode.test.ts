@@ -142,6 +142,18 @@ describe('a sentence is never cut between two import chunks', () => {
   })
 })
 
+describe('a quiet recording is cut in its pause too', () => {
+  it('does not take faint speech for a pause', () => {
+    const RATE = 16_000
+    // Faint speech (under the live emit floor, above main's silence gate) with one real pause at 9.0 to 9.6 s.
+    const faint = tone(220, RATE, 12, 0.005)
+    faint.fill(0, 9 * RATE, 9.6 * RATE)
+    const [[, end]] = splitAtPauses(faint, 12 * RATE)
+    expect(end).toBeGreaterThanOrEqual(9 * RATE)
+    expect(end).toBeLessThanOrEqual(9.6 * RATE)
+  })
+})
+
 describe('pcmToMono', () => {
   it('reads 16-bit stereo, 24-bit mono and 8-bit unsigned WAV samples', () => {
     expect(Array.from(pcmToMono(new Uint8Array([0x00, 0x40, 0x00, 0xc0]), 's16', 2))).toEqual([0])

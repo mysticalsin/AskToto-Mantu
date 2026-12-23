@@ -71,7 +71,7 @@ function errnoCode(error: unknown): string {
   return typeof code === 'string' ? code : ''
 }
 
-function defaultFs(): DurableWriteFs {
+export function defaultFs(renameSync: DurableWriteFs['renameSync'] = renameWhenFreeSync): DurableWriteFs {
   // Bound when the write runs, so a test that replaces node:fs is the implementation that runs.
   const openFile = fs.openSync
   const writeFile = fs.writeSync
@@ -85,7 +85,7 @@ function defaultFs(): DurableWriteFs {
       syncFile(fd)
     },
     closeSync: (fd) => closeFile(fd),
-    renameSync: renameWhenFreeSync,
+    renameSync,
     unlinkSync: (path) => removeFile(path)
   }
 }

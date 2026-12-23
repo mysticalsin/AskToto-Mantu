@@ -21,8 +21,25 @@ export async function storedSpeechLines(text: string): Promise<TranscriptLine[]>
 
 const PROMISE =
   /\b(?:i will(?! not)|i'll(?! not)|i can(?!['a-z]| not)|i am going to|i'm going to|i need to|i still need to|i have to|let me|i'm on it|je vais|je m'en|je dois|je ferai|je peux|j'envoie|j'enverrai|je m'occupe)\b/i
-/** Handing a task on is not taking it. */
-const HANDS_ON = /\b(?:i will|i'll|i can|let me|je vais|je peux)\s+(?:ask|tell|remind|demander)\b/i
+/** Words just before a promise that take it back. */
+const DOUBT =
+  /\b(?:if|whether|si|wish|doubt|not sure|don.t think|doesn.t think|not think|pense pas|pas sûr)(?: that| que)?\s*$/i
+/** Handing a task on, or finding something out, is not taking it. */
+const NOT_A_TASK =
+  /^\s*(?:just )?(?:ask|tell|remind|let|wait|see|know|understand|hear|have|never|demander|savoir|attendre|te laisser|vous laisser|laisser)\b/i
+/** From here on the sentence is about what somebody else does. */
+const SOMEONE_ELSE =
+  /\b(?:for|want|need|sure|that|when|once|until|after|if|que) (?:you|he|she|they|him|her|them|tu|vous)\b/i
+
+/** What each sentence of a line says its speaker will do. Questions and talk about a task give nothing. */
+function commitments(text: string): string[] {
+  return text.split(/(?<=[.!?…])\s+/).flatMap((sentence) => {
+    const promise = PROMISE.exec(sentence)
+    if (!promise || sentence.endsWith('?') || DOUBT.test(sentence.slice(0, promise.index))) return []
+    const rest = sentence.slice(promise.index + promise[0].length)
+    return NOT_A_TASK.test(rest) ? [] : [rest.split(SOMEONE_ELSE)[0]]
+  })
+}
 
 const SKIPPED = new Set(
   'will would with that this them they from have need going about before after your their pour avec dans vais dois les des une'.split(
@@ -48,20 +65,17 @@ function realName(line: TranscriptLine): string {
   return isSessionSpeakerLabel(name) || isUnknownSpeakerLabel(name) || isOverlapSpeakerLabel(name) ? '' : name
 }
 
-/** The one person who took the task on, by the line that says it best. Null when unclear. */
-function taker(task: string, promises: readonly TranscriptLine[]): TranscriptLine | null {
+type Promised = { line: TranscriptLine; said: Set<string> }
+
+/** The one person who took the task on. Null when nobody or more than one voice did. */
+function taker(task: string, promises: readonly Promised[]): TranscriptLine | null {
   const wanted = words(task)
-  let best: TranscriptLine[] = []
-  let top = 0
-  for (const line of promises) {
-    const said = words(line.text)
+  const took = promises.filter(({ said }) => {
     const shared = [...wanted].filter((word) => said.has(word)).length
-    if (shared < 2 || shared / wanted.size < 0.6 || shared < top) continue
-    if (shared > top) best = []
-    top = shared
-    best.push(line)
-  }
-  return new Set(best.map(realName)).size === 1 && realName(best[0]) ? best[0] : null
+    return shared >= 2 && shared / wanted.size >= 0.6
+  })
+  const names = new Set(took.map(({ line }) => realName(line)))
+  return names.size === 1 && !names.has('') ? took[0].line : null
 }
 
 /**
@@ -73,7 +87,7 @@ export function correctTaskOwners(
   lines: readonly TranscriptLine[],
   before?: readonly TranscriptLine[]
 ): string {
-  const promises = lines.filter((line) => PROMISE.test(line.text) && !HANDS_ON.test(line.text))
+  const promises = lines.flatMap((line) => commitments(line.text).map((what) => ({ line, said: words(what) })))
   if (!promises.length) return docText
   const known = new Set(before?.map((line) => `${line.text}\u0000${line.name ?? ''}`))
   const out = docText.split('\n')

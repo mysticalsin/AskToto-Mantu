@@ -171,4 +171,7 @@ describe('an untimed call in French', () => {
     'On cale un point mardi.',
     'C’est validé de notre côté.'
   ])('stays silent once a next step is owned: %s', (text) => expect(honk(text, 'Merci à tous.')).toBe(false))
+
+  it('does not take a passing agreement for a next step', () =>
+    expect(honk('On est d’accord que c’est compliqué.', 'Merci à tous.')).toBe(true))
 })

@@ -47,12 +47,24 @@ export function settingsForAccount(stored: Raw, scope: string | null): Raw {
   return scope === null ? shared : { ...shared, ...profilesOf(stored)[scope] }
 }
 
-/** The patch to merge into the stored file when `scope` saves `patch`. A personal value with no owner is dropped. */
+/** Counted by the app as it runs, not typed by anyone: dropped without a word while no account is open. */
+const COUNTERS: readonly string[] = ['usageStats', 'timeSaved']
+
+/**
+ * The patch to merge into the stored file when `scope` saves `patch`. What a person entered while their account could
+ * not be confirmed has nowhere to go: the save is refused and says so, so the entry is never lost silently.
+ */
 export function writeForAccount(stored: Raw, patch: Raw, scope: string | null): Raw {
   if (scope === 'legacy') return patch
   const shared = without(patch, PERSONAL_KEYS)
   const own = without(patch, Object.keys(shared))
-  if (scope === null || Object.keys(own).length === 0) return shared
+  if (scope === null) {
+    if (Object.keys(own).every((key) => COUNTERS.includes(key))) return shared
+    throw new Error(
+      'Your account could not be confirmed yet, so this was not saved. Check the connection and try again.'
+    )
+  }
+  if (Object.keys(own).length === 0) return shared
   const profiles = profilesOf(stored)
   return { ...shared, accountProfiles: { ...profiles, [scope]: { ...profiles[scope], ...own } } }
 }

@@ -569,6 +569,8 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     mkdirSync(tmpDir, { recursive: true })
     writeFileSync(file, CONTENT)
     setPlatform('win32')
+    // An answered probe by default: a failed one (no PowerShell off Windows) is repeated, which changes the counts.
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
     probes.count = 0
   })
   afterEach(() => {
@@ -580,8 +582,8 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     }
   })
 
-  it('gives a PC too slow for both probes a longer look off the main thread, so it still reads its policy', async () => {
-    // A cold PowerShell behind an antivirus scan can pass 8s; two such answers switch the policy off.
+  it('gives a PC too slow for the first probe a longer look off the main thread, so it still reads its policy', async () => {
+    // A cold PowerShell behind an antivirus scan can pass 8s; without a longer look the policy stays off.
     vi.useFakeTimers()
     const base = Date.now()
     vi.setSystemTime(base)
@@ -590,8 +592,8 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     managedBytesRace.aclOutput = 'no answer'
     managedBytesRace.captureProbe = (args) => {
       limits.push((args[2] as { timeout: number }).timeout)
-      // The third probe is the background one, and it is answered.
-      if (limits.length === 3)
+      // The second probe is the background one, and it is answered.
+      if (limits.length === 2)
         managedBytesRace.aclOutput = JSON.stringify({
           owner: SYSTEM,
           aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }]
@@ -604,9 +606,9 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     await settleAclRefreshForTests()
     expect(readTrustedAdminManaged(file)).toBe(CONTENT)
     // Nothing that holds the main thread waits longer than the first probe.
-    expect(limits.slice(0, 2)).toEqual([8000, 8000])
-    expect(limits[2]).toBeGreaterThanOrEqual(20_000)
-    expect(limits).toHaveLength(3)
+    expect(limits[0]).toBe(8000)
+    expect(limits[1]).toBeGreaterThanOrEqual(20_000)
+    expect(limits).toHaveLength(2)
     managedBytesRace.captureProbe = null
   })
 
@@ -707,6 +709,8 @@ describe('policy accessors — the ACL probe is off the per-ask and per-tick pat
     process.env.ProgramData = programData
     setPlatform('win32')
     resetAdminManagedCache()
+    // An answered probe: a failed one is repeated, which changes the counts.
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
     probes.count = 0
   })
   afterEach(() => {

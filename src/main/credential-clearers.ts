@@ -9,6 +9,7 @@
  * lists. A clearer reports `cleared`, `nothing` (nothing was there), `refused` (a stored value could not be read to
  * decide) or throws, which the executor records as failed. None of them logs a value, a path or an error message.
  */
+import { forgetHeldWrite, heldNamesIn } from './infra/storage/held-writes'
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -50,6 +51,8 @@ async function profileFiles(id: CredentialId): Promise<string[]> {
   } catch {
     return []
   }
+  // A file still waiting for Windows to release it counts: a sign-out must not leave it to be written later.
+  names = [...new Set([...names, ...heldNamesIn(app.getPath('userData'))])]
   return names.filter((name) => holder.files.some((file) => file.match.test(name)))
 }
 
@@ -83,6 +86,7 @@ async function removeFiles(id: CredentialId, superseded?: () => boolean): Promis
   for (const name of names) {
     // Checked before every removal: a sign-in that landed since the session ended owns these files now.
     if (superseded?.()) return 'superseded'
+    forgetHeldWrite(join(app.getPath('userData'), name))
     await rm(join(app.getPath('userData'), name), { force: true })
     removed += 1
   }

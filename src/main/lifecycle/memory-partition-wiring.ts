@@ -5,6 +5,7 @@ import { ownerRecordStore } from '../credential-account-switch'
 import { purgeDecryptedTemps } from '../decrypted-temps'
 import { clearHistoryReadCache, currentMeetingsFolder } from '../history-read'
 import { resetDustConversation } from '../llm/dust'
+import { resetVoiceprintCaches } from '../speaker-id-cache'
 import { auditLog } from '../logger'
 import { bootMemoryPartitions, type MemoryPartitionBootDeps } from '../memory-partition/boot'
 import { openFirstAccountRecord } from '../memory-partition/first-account-record'
@@ -41,6 +42,7 @@ export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['
       // The renderer's past meeting, ask answer, and coach feed are not those caches.
       resetDustConversation()
       clearHistoryReadCache()
+      resetVoiceprintCaches() // the kept voice is the account's own
       publishMemoryPartitionChanged()
       void purgeDecryptedTemps()
     }

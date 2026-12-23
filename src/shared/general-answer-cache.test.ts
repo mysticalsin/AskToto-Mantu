@@ -318,7 +318,9 @@ describe('a typed question that leaves out what it is about', () => {
     "What's the total?",
     'Translate to French',
     'Who is the author?',
-    'Summarize the key risks'
+    'Summarize the key risks',
+    'What should I reply?',
+    'Which option should I pick?'
   ])('takes the screen along for %s', (prompt) => expect(typedScreenUse(prompt)).toBe('may'))
   it.each(['Why is the sky blue?', 'What is Kubernetes?'])('leaves the screen out of %s', (prompt) =>
     expect(typedScreenUse(prompt)).toBe('no'))
@@ -344,6 +346,17 @@ describe('standsAlone: which questions mean the same whatever was said before', 
     'How do I sort arrays?',
     'Why is latency high?',
     'What are the pros and cons?',
-    'Explain best practices'
+    'Explain best practices',
+    'Explain in plain English',
+    "Explain like I'm five",
+    'Explain to a new hire',
+    'Explain with a code sample',
+    'Describe a concrete example',
+    'What are some counter arguments?',
+    'What is a typical timeline?',
+    'What are your thoughts?',
+    'What is a good follow up?',
+    'Explique avec un exemple concret',
+    'Explique en anglais simple'
   ])('not %s', (prompt) => expect(standsAlone(prompt)).toBe(false))
 })

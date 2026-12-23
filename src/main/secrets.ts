@@ -36,7 +36,8 @@
  */
 
 import { app, safeStorage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 import { dirname, join } from 'node:path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { isEncryptedProfileFileName } from './profile-recovery-files'
@@ -267,7 +268,7 @@ function persistKeyFileAtomically(p: string, key: Buffer): void {
   const tmp = `${p}.migrate.tmp`
   try {
     writeFileSync(tmp, key, { mode: 0o600 })
-    renameSync(tmp, p)
+    renameWhenFreeSync(tmp, p)
   } finally {
     try {
       rmSync(tmp, { force: true })

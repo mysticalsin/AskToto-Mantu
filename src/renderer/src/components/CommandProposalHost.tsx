@@ -4,7 +4,7 @@ import type { MetisCommandNotice, MetisCommandPreview, MetisCommandState } from 
 import { AccountChoiceHost } from './AccountChoiceHost'
 import { CommandProposalCard } from './CommandProposalCard'
 
-type Line = { text: string; settingsKind?: MetisCommandNotice['settingsKind'] }
+type Line = { text: string } & Pick<MetisCommandNotice, 'settingsKind' | 'sticky' | 'offers'>
 
 /** How long an honest sentence stays up when nothing needs the person's attention. */
 const LINE_MS = 8_000

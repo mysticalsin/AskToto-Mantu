@@ -10,7 +10,7 @@ const OTHER = 'b'.repeat(24)
 describe('personal settings follow the memory partition in force', () => {
   let userData: string
   let priorLocalKeystore: string | undefined
-  let inForce: 'legacy' | 'other' | 'none'
+  let inForce: 'legacy' | 'other' | 'none' | 'unverified'
 
   beforeEach(async () => {
     vi.resetModules()
@@ -34,9 +34,11 @@ describe('personal settings follow the memory partition in force', () => {
       access: () =>
         inForce === 'none'
           ? { status: 'signed-out' }
-          : inForce === 'legacy'
-            ? { status: 'ok', partitionId: 'legacy', relRoot: '.brain', legacy: true }
-            : { status: 'ok', partitionId: OTHER, relRoot: `.brain-p-${OTHER}`, legacy: false },
+          : inForce === 'unverified'
+            ? { status: 'unavailable' }
+            : inForce === 'legacy'
+              ? { status: 'ok', partitionId: 'legacy', relRoot: '.brain', legacy: true }
+              : { status: 'ok', partitionId: OTHER, relRoot: `.brain-p-${OTHER}`, legacy: false },
       verifiedScope: () => null,
       activate: async () => ({ status: 'signed-out' }),
       onChange: () => () => undefined
@@ -54,6 +56,14 @@ describe('personal settings follow the memory partition in force', () => {
     profile: { name, role: '', company: 'Northwind', resume: `${name} resume`, jobDescription: '', notes: '' },
     contextDocs: { general: [{ name: `${name}.txt`, text: `${name} reference` }] },
     systemPrompt: `${name} instructions`
+  })
+
+  it('says so when an entry cannot be kept yet, instead of dropping it', async () => {
+    const { getSettings, setSettings } = await import('./store')
+    inForce = 'unverified'
+    expect(() => setSettings(personal('Robin'))).toThrow(/not saved/i)
+    inForce = 'legacy'
+    expect(getSettings().systemPrompt).not.toBe('Robin instructions')
   })
 
   it('shows each partition only what it saved, and gives it back on return', async () => {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, startTransition, type Dispatch, type SetStateAction } from 'react'
+import { typedScreenUse } from '@shared/general-answer-cache'
 import { type AuthStatus, type ChatTurn, type ConversationMode, type PublicSettings } from '@shared/ipc'
 import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { RendererView } from '@shared/renderer-view'
