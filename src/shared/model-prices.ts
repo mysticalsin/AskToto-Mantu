@@ -11,6 +11,9 @@ export interface ListPrice {
   family: string
 }
 
+/** Google doubles the Gemini 3 Flash list prices from this date, so the row reads the clock. */
+const flashFactor = (): number => (Date.now() < Date.UTC(2027, 0, 1) ? 1 : 2)
+
 export const LADDER_PRICES: readonly ListPrice[] = [
   {
     test: (m) => /claude-haiku-5[-.]5/i.test(m),
@@ -61,12 +64,17 @@ export const LADDER_PRICES: readonly ListPrice[] = [
     cachedInPerMTok: 0.025,
     family: 'Gemini 3.1 Flash-Lite'
   },
-  // These two double on 2027-01-01.
   {
     test: (m) => /gemini-3\.[68]-flash$/i.test(m),
-    inputPerMTok: 0.75,
-    outputPerMTok: 3.75,
-    cachedInPerMTok: 0.075,
+    get inputPerMTok() {
+      return 0.75 * flashFactor()
+    },
+    get outputPerMTok() {
+      return 3.75 * flashFactor()
+    },
+    get cachedInPerMTok() {
+      return 0.075 * flashFactor()
+    },
     family: 'Gemini 3 Flash'
   },
   // Off-peak; DeepSeek charges double at peak hours.

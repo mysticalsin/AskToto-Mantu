@@ -120,8 +120,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'featured',
     baseUrl: 'https://api.deepseek.com/v1',
-    // 'deepseek-chat' / 'deepseek-reasoner' were discontinued: they are only migration sources (RETIRED_MODEL_IDS).
-    models: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash'],
+    // Retired ids are never offered: model-ladder.ts SUCCESSORS replaces one when a saved setting still uses it.
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
     ...ladderModels('deepseek'),
     keyHint: 'sk-…',
     keyPattern: '', // sk- ambiguous
@@ -473,64 +473,24 @@ export const MODEL_TIERS = ['base', 'think', 'deep'] as const
 export type ModelTier = (typeof MODEL_TIERS)[number]
 
 /**
- * Resolve the model/agent for a routing tier.
- *  - base  → the user's chosen base model, else the provider's fast/cheap model (e.g. Haiku).
- *  - think → the user's chosen thinking model, else the provider's reasoning model (e.g. Sonnet),
- *            else falls back to the base/default so a provider without a distinct think model still works.
- *  - deep  → the user's chosen deep model, else the provider's deepest model (e.g. Opus), else the
- *            think model, so a provider without a distinct deep model degrades to its reasoning model.
+ * Resolve the model/agent for a routing tier. What a person or a company picked answers on every level: a base
+ * pick also answers think and deep unless a separate model was picked for that level (a thinking pick also
+ * covers deep). The registry's own models, cheapest first, apply only when nothing was picked.
  * For Dust the "model" is an agent sId: base/think/deep = providerModels.dust / thinkModels.dust / deepModels.dust.
  */
-/**
- * Model ids a PROVIDER retired on its own schedule, mapped to the successor that serves the same slot.
- *
- * A persisted `providerModels` override outlives any registry edit (it is the user's explicit choice and
- * beats every default in resolveModelTier), so a provider sunsetting an id silently turns that user's
- * every request into a 400 that no amount of key-fixing resolves. Migrating on read is the only place
- * that can catch it — the value is already on disk by the time anything else runs.
- *
- * deepseek: 'deepseek-chat' / 'deepseek-reasoner' were announced for discontinuation on 2026-07-24.
- * DeepSeek documents both as aliases for V4-Flash's non-thinking / thinking modes, so V4-Flash is the
- * faithful successor for BOTH — deliberately not V4-Pro, which would silently triple a user's token
- * cost. Users who want the stronger model still get it through the think/deep tier defaults above.
- */
-const RETIRED_MODEL_IDS: Partial<Record<ProviderId, Record<string, string>>> = {
-  anthropic: {
-    'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
-    'claude-3-haiku-20240307': 'claude-haiku-5-5',
-    'claude-3-7-sonnet-20250219': 'claude-sonnet-5-6',
-    'claude-sonnet-4-5': 'claude-sonnet-5-6',
-    'claude-sonnet-4-5-20250929': 'claude-sonnet-5-6'
-  },
-  // '' = no choice: these were the app's own default, saved by key detection, so the ladder decides.
-  openai: { 'o4-mini': 'gpt-6-luna', 'gpt-4o': '', 'gpt-4o-mini': '' },
-  gemini: {
-    'gemini-2.0-flash': 'gemini-3.5-flash-lite',
-    'gemini-2.0-flash-001': 'gemini-3.5-flash-lite',
-    'gemini-2.5-flash': 'gemini-3.5-flash-lite',
-    'gemini-2.5-pro': 'gemini-3.8-flash'
-  },
-  // The Groq Llama ids are not here: Enterprise accounts may still use them (model-ladder.ts SUCCESSORS).
-  groq: { 'moonshotai/kimi-k2-instruct': 'openai/gpt-oss-120b' },
-  grok: { 'grok-3': 'grok-4.3', 'grok-4-0709': 'grok-4.3' },
-  nvidia: {
-    'meta/llama-3.1-8b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
-    'meta/llama-3.3-70b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
-    'nvidia/llama-3.1-nemotron-70b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
-    'deepseek-ai/deepseek-r1': 'nvidia/nemotron-3-ultra-550b-a55b'
-  },
-  minimax: { 'MiniMax-Text-01': 'MiniMax-M3', 'abab6.5s-chat': 'MiniMax-M3' },
-  deepseek: {
-    'deepseek-chat': 'deepseek-flash',
-    'deepseek-reasoner': 'deepseek-flash',
-    'deepseek-v4-flash': 'deepseek-flash'
-  },
-  openrouter: {
-    'deepseek/deepseek-chat': 'deepseek/deepseek-v4-flash',
-    'deepseek/deepseek-reasoner': 'deepseek/deepseek-v4-flash',
-    'google/gemini-2.0-flash-001': 'openai/gpt-6-luna',
-    'openai/gpt-4o-mini': ''
-  }
+export function resolveModelTier(
+  id: ProviderId,
+  providerModels: Partial<Record<string, string>>,
+  thinkModels: Partial<Record<string, string>>,
+  tier: ModelTier,
+  deepModels: Partial<Record<string, string>> = {}
+): string {
+  const def = PROVIDERS[id]
+  const base = (providerModels[id] || '').trim()
+  if (tier === 'base') return base || def.fastModel || def.defaultModel || ''
+  const picked = (thinkModels[id] || '').trim() || base
+  if (tier === 'think') return picked || def.thinkModel || def.defaultModel || ''
+  return (deepModels[id] || '').trim() || picked || def.deepModel || def.thinkModel || def.defaultModel || ''
 }
 
 /**
@@ -543,88 +503,35 @@ export function reasoningEffortFor(id: ProviderId, tier: ModelTier, thinkingAlwa
   return MODEL_LADDER[id]?.[tier].effort
 }
 
-/** Successor id for a retired model ('' for an old app default), or the input unchanged. Unknown/custom ids always pass through,
- *  a user pointing at their own fine-tune must never be rewritten. */
-export function migrateRetiredModelId(id: ProviderId, model: string): string {
-  const trimmed = (model || '').trim()
-  if (!trimmed) return model
-  return RETIRED_MODEL_IDS[id]?.[trimmed] ?? model
-}
-
-/** Whole-map migration for one persisted providerModels-shaped record. Returns the SAME object when
- *  nothing changed, so callers can cheaply detect a no-op and skip a settings rewrite. */
-export function migrateRetiredModelMap(models: Partial<Record<string, string>>): Partial<Record<string, string>> {
-  let changed = false
-  const next: Partial<Record<string, string>> = {}
-  for (const [providerId, model] of Object.entries(models)) {
-    const migrated = typeof model === 'string' ? migrateRetiredModelId(providerId as ProviderId, model) : model
-    if (migrated !== model) changed = true
-    next[providerId] = migrated
-  }
-  return changed ? next : models
-}
-
-export function resolveModelTier(
-  id: ProviderId,
-  providerModels: Partial<Record<string, string>>,
-  thinkModels: Partial<Record<string, string>>,
-  tier: ModelTier,
-  deepModels: Partial<Record<string, string>> = {}
-): string {
-  const def = PROVIDERS[id]
-  const base = (providerModels[id] || '').trim()
-  const think = (thinkModels[id] || '').trim() || def.thinkModel || ''
-  if (tier === 'deep') {
-    const deep = (deepModels[id] || '').trim()
-    return deep || def.deepModel || think || base || def.defaultModel || ''
-  }
-  if (tier === 'think') {
-    return think || base || def.defaultModel || ''
-  }
-  return base || def.fastModel || def.defaultModel || ''
-}
-
 /** Codex CLI model ids for a normal question and the step above (main/cli-lean.ts steps down on an old CLI and
  *  retries a refused model once). The CLI has no model list of its own to read, so the interactive ask pins them. */
 export const CODEX_BASE_MODEL = MODEL_LADDER['codex-cli']!.base.ids[0]
 export const CODEX_THINK_MODEL = MODEL_LADDER['codex-cli']!.think.ids[0]
 
-/** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
- *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
- *  ids above for codex-cli. Never Opus here, regardless of routeTier's escalation (hard/coding questions,
- *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key is pinned the
- *  same way (base Haiku, think and deep Sonnet) so a stray providerModels edit can't drift it. Background work
- *  calls resolveModelTier directly and gets Sonnet too; it gets Opus only when the user names it. */
+/** The interactive default for the CLI providers and the Anthropic key: their fastest model for a normal question,
+ *  the step above for think/deep, never Opus. `model` comes from resolveModelTier, so a non-empty value is
+ *  already that default or what a person or company picked, and it stands. */
 export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model: string): string {
-  if (id === 'claude-cli') {
-    return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')
-  }
+  if (model) return model
   if (id === 'codex-cli') return tier === 'base' ? CODEX_BASE_MODEL : CODEX_THINK_MODEL
   if (id === 'gemini-cli') return tier === 'base' ? GEMINI_CLI_BASE_MODEL : GEMINI_CLI_THINK_MODEL
-  if (id === 'anthropic') {
-    return tier === 'base' ? PROVIDERS.anthropic.fastModel : (PROVIDERS.anthropic.thinkModel ?? model)
+  if (id === 'claude-cli' || id === 'anthropic') {
+    const { fastModel, thinkModel } = PROVIDERS[id]
+    return tier === 'base' ? fastModel : (thinkModel ?? fastModel)
   }
   return model
 }
 
-/** A fleet policy picks the model but never the tier class: base stays on the guardrailed pick (the registry fast
- *  model when that pick is Opus-class), think and deep never reach an Opus-class id (the guarded model stands in).
- *  An ask the Worker enforces (Operator-funded) keeps the policy model, since the Worker refuses any other pair,
- *  except an Opus-class one: that becomes the family's fast model at base and its think model above. */
+/** A company policy's model answers on every level, on seat keys and Operator-funded asks alike. `managed` is the
+ *  guarded model itself when no policy names this provider. The other arguments are kept for the ask path's call. */
 export function holdTierClass(
-  id: ProviderId,
-  tier: ModelTier,
-  guarded: string,
+  _id: ProviderId,
+  _tier: ModelTier,
+  _guarded: string,
   managed: string,
-  workerEnforced = false
+  _workerEnforced = false
 ): string {
-  if (managed === guarded) return managed
-  const { fastModel, thinkModel } = PROVIDERS[id]
-  const opus = /opus/i.test(managed)
-  if (workerEnforced) return opus ? (tier === 'base' ? fastModel : thinkModel) || guarded : managed
-  if (tier !== 'base') return opus ? guarded : managed
-  if (!fastModel) return managed
-  return guarded && !/opus/i.test(guarded) ? guarded : fastModel
+  return managed
 }
 
 /** Dust interactive speed pin: whether an ask is held on the base agent. Think/deep Dust agents run server-side

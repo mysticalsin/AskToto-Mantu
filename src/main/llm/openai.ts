@@ -123,7 +123,8 @@ function isVisionImageRejection(e: unknown): boolean {
 
 /** Resolve the completion ceiling without changing established cloud-provider budgets. */
 export function outputTokenBudget(model: string, mode: AskStart['mode'], override?: number, thinks = false): number {
-  if (override !== undefined) return override
+  // gpt-oss always reasons inside the same ceiling, so a small one could end before any answer.
+  if (override !== undefined) return /gpt-oss/i.test(model) ? override + 4096 : override
   const fixedTemperature = /(^|\/)o\d/i.test(model) || /kimi-for-coding/i.test(model)
   return fixedTemperature || thinks || mode === 'recap' ? 8192 : 4096
 }
@@ -164,7 +165,8 @@ function streamOpenAIModel(opts: StreamOptions): StreamHandle {
     // OpenAI reasoning models (o-series, GPT-5 and later) reject `max_tokens` (they use `max_completion_tokens`)
     // and a custom `temperature`, so the params branch.
     const isOSeries = /(^|\/)o\d/i.test(opts.model) || (opts.providerId === 'openai' && /^gpt-[5-9]/i.test(opts.model))
-    const wire = wireParams(opts.providerId, opts.model, opts.reasoningEffort)
+    const boundedOss = opts.maxOutputTokens !== undefined && /gpt-oss/i.test(opts.model)
+    const wire = wireParams(opts.providerId, opts.model, boundedOss ? 'low' : opts.reasoningEffort)
     // Some reasoning models reject a CUSTOM temperature — only the default (1) is allowed, and sending
     // any other value 400s. OpenAI o-series and Kimi Code's kimi-for-coding both behave this way, so we
     // omit `temperature` entirely for them (and let the provider use its required default).
