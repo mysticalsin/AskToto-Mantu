@@ -1532,20 +1532,23 @@ export function App(): JSX.Element {
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
-  const retryLiveRecap = useCallback((better?: TranscriptLine[]) => {
-    const p = ask.answer?.prompt
-    if (!p) return
-    const priorText = ask.answer?.text ?? ''
-    const runId = ask.retry(better && transcriptToText(better))
-    if (!runId) return
-    liveRecapTargetRef.current = {
-      ownerId: String(meetingStartRef.current),
-      runId,
-      file: savedPath,
-      priorText
-    }
-    setRecapSaveError(null)
-  }, [ask.answer, ask.retry, savedPath])
+  const retryLiveRecap = useCallback(
+    (better?: TranscriptLine[]) => {
+      const p = ask.answer?.prompt
+      if (!p) return
+      const priorText = ask.answer?.text ?? ''
+      const runId = ask.retry(better && transcriptToText(better))
+      if (!runId) return
+      liveRecapTargetRef.current = {
+        ownerId: String(meetingStartRef.current),
+        runId,
+        file: savedPath,
+        priorText
+      }
+      setRecapSaveError(null)
+    },
+    [ask.answer, ask.retry, savedPath]
+  )
 
   const reset = useCallback(() => {
     setDemoDismissed(true)

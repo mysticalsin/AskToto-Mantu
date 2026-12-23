@@ -64,7 +64,12 @@ import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import { speechRouteField } from '@shared/speech-route'
-import { readRecapStatus, RECAP_MAX_CHARS as RECAP_MAX, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
+import {
+  readRecapStatus,
+  RECAP_MAX_CHARS as RECAP_MAX,
+  recapStatusValidationError,
+  type RecapStatus
+} from '@shared/recap-status'
 import {
   PUSH_MARKER_FIELDS,
   type PushMarkerField,
