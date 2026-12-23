@@ -30,6 +30,7 @@ import {
   threadIdFromJoinUrl
 } from './teams-notice-calendar'
 import { meetingShownByCall } from './teams-notice-proof'
+import type { TeamsNoticeDeps, TeamsNoticeExtra, TeamsNoticeOutcome } from './teams-notice-types'
 import {
   CHAIN_TIMEOUT_MS,
   EARLY_START_MS,
@@ -40,6 +41,7 @@ import {
 } from './teams-meeting-notice-assets'
 
 export { TEAMS_NOTICE_LOGO_FILE, TEAMS_NOTICE_TEXT, teamsNoticeLogoPaths }
+export type { TeamsNoticeDeps, TeamsNoticeExtra, TeamsNoticeOutcome }
 export { calendarRowsShape, calendarRowsSummary, threadIdFromJoinUrl }
 
 /**
@@ -67,53 +69,6 @@ const CALENDAR_SCOPES = ['Calendars.Read']
 const POST_SCOPES = ['ChatMessage.Send']
 /** Short join links only. Requested alone when the URL has no thread id. */
 const ONLINE_MEETING_SCOPES = ['OnlineMeetings.Read']
-
-export type TeamsNoticeOutcome =
-  | 'posted'
-  | 'off'
-  | 'already-told'
-  | 'no-token'
-  | 'no-teams-meeting'
-  | 'two-meetings'
-  | 'unproven'
-  | 'stopped'
-  | 'no-chat'
-  | 'failed'
-
-/** A line that stays until dismissed, with one button per meeting whose chat the person may choose. */
-export interface TeamsNoticeExtra {
-  sticky?: true
-  offers?: string[]
-  withdrawn?: true
-}
-
-export interface TeamsNoticeDeps {
-  now: () => number
-  getToken: (scopes: string[]) => Promise<string | null>
-  fetch: typeof fetch
-  log: (message: string) => void
-  /** Shows the person the outcome as one line (the overlay's own notice line). */
-  notify?: (line: string, extra?: TeamsNoticeExtra) => void
-  /** Takes the waiting line back: the recording it spoke about is over. */
-  withdraw?: () => void
-  /** Open window titles, the evidence of which call is running. Unset or null proves nothing. */
-  callTitles?: () => Promise<readonly string[] | null>
-  /** Test seam: directory of the told-thread file. Production uses userData. */
-  toldDir?: string
-  /** Logo bytes. Production leaves this unset and reads the packaged PNG. */
-  readLogo?: () => Promise<Buffer>
-  /**
-   * Calendar rows already in hand. When this is set, that array is the whole answer and Graph is not
-   * read to decide whether a meeting is happening. Omit it to read the calendar.
-   */
-  knownEvents?: () => readonly CalendarEventLite[] | null | undefined
-  /** Test seam: opt into the production bilingual consent payload with custom deps. */
-  bilingualConsent?: boolean
-  userLanguage?: string | null
-  systemLocale?: string | null
-  /** Test seam: called on a participant's objection. Production tells every window (IPC.consentObjection). */
-  onObjection?: (locale: ConsentNoticeLocale, phrase: string) => void
-}
 
 /** The one Teams meeting on now (or within 10 minutes). Listen carries no link, so two at once means no guess. */
 export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: number): string | null {
