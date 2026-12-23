@@ -154,8 +154,8 @@ export async function quitApp({ pid, exited, remaining, ask, kill, politeMs, wai
 }
 
 /** Start the app. `stop` ends the whole tree and waits until nothing is left under the install root. */
-export function startApp(exe, { profile, args = [] }) {
-  const child = spawn(exe, args, { stdio: 'ignore', env: throwawayEnv(profile) })
+export function startApp(exe, { profile, args = [], env = {} }) {
+  const child = spawn(exe, args, { stdio: 'ignore', env: { ...throwawayEnv(profile), ...env } })
   let exited = false
   child.once('exit', () => (exited = true))
   child.once('error', () => (exited = true))
