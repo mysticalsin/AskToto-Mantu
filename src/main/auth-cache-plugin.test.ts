@@ -166,6 +166,7 @@ describe('the sign-in token cache plugin keeps the file as the authority', () =>
     await plugin.beforeCacheAccess(asContext(ctx))
     ctx.store = cacheWith(B, 'synthetic-rt-b')
     ctx.changed = true
+    secrets.encryptSecret('creates the key file before the hold')
     held.times = 2
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     try {

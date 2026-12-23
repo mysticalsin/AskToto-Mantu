@@ -1,5 +1,6 @@
 import { app, shell, safeStorage } from 'electron'
-import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
@@ -209,7 +210,7 @@ function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = fals
   const tmp = `${path}.tmp`
   try {
     writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, path)
+    renameWhenFreeSync(tmp, path)
   } catch (e) {
     if (!bestEffort) throw e
   } finally {
@@ -218,11 +219,10 @@ function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = fals
 }
 
 /**
- * An MSAL token cache persisted to disk, encrypted at rest (same discipline as saveSession + the
- * API-key vault). File backend is used in dev; safeStorage in prod. Migration: if the file was
- * written by safeStorage it is re-saved with the current backend on first read.
- * This is what lets a Graph access token survive past the interactive sign-in so getGraphToken()
- * can acquireTokenSilent later (e.g. to read the calendar). Never logged.
+ * An MSAL token cache persisted to disk, encrypted at rest (same discipline as saveSession + the API-key vault).
+ * File backend in dev, safeStorage in prod; a file written by safeStorage is re-saved with the current backend on
+ * first read. This is what lets a Graph access token survive past the interactive sign-in, so getGraphToken() can
+ * acquireTokenSilent later (e.g. to read the calendar). Never logged.
  */
 export function makeCachePlugin(): ICachePlugin {
   let cacheFileRead = false // set by beforeCacheAccess; afterCacheAccess never creates the file for an emptied store
