@@ -41,7 +41,7 @@
     "src/main/features/dictation/dictation-session.ts": 831,
     "src/main/graphify.ts": 1203,
     "src/main/import-jobs.ts": 990,
-    "src/main/index.ts": 8816,
+    "src/main/index.ts": 8813,
     "src/main/recall.ts": 886,
     "src/main/screen-preprocess.ts": 916,
     "src/main/speaker-id.ts": 828,
@@ -66,7 +66,7 @@
     "src/renderer/src/state.ts": 859,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 864,
-    "src/shared/ipc.ts": 2092
+    "src/shared/ipc.ts": 2091
   },
   "FF-05a": {
     "src/main/apple-speech.ts": 2,
