@@ -52,7 +52,8 @@ const SnapshotSchema = z.object({
   beforeCaret: nul(z.string().max(4)),
   afterCaret: nul(z.string().max(4)),
   secureInputApp: nul(z.string().max(80)),
-  windowTitle: nul(z.string().max(2000))
+  // A title only picks a writing style: one that does not fit is dropped, never the field it came with.
+  windowTitle: nul(z.string().max(2000)).catch(null)
 })
 
 export type AxFocusSnapshot = Omit<

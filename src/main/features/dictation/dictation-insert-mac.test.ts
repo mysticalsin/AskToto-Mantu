@@ -99,6 +99,12 @@ describe('window title for the writing style', () => {
     expect(context.appSurface).toBe('email')
     expect(JSON.stringify(context)).not.toContain('Gmail')
   })
+
+  it('drops a title that does not fit and keeps the field', () => {
+    const parsed = parseAxFocusSnapshot(JSON.stringify(snapshot({ windowTitle: 'x'.repeat(2001) })))
+    expect(parsed).not.toBeNull()
+    expect(parsed?.windowTitle).toBeNull()
+  })
 })
 
 describe('targetFromSnapshot (G23)', () => {
