@@ -67,7 +67,7 @@ afterEach(() => {
 
 describe('the notice goes only into the chat of the call being recorded', () => {
   it('posts when the call window carries the meeting name', async () => {
-    const t = desk([REVIEW], ['Weekly review | Microsoft Teams', 'Chat | Sam | Microsoft Teams'])
+    const t = desk([REVIEW], ['Weekly review | Microsoft Teams', '(2) Chat | Sam | Microsoft Teams'])
     expect(await tellTeamsMeetingChat(true, t.d)).toBe('posted')
     expect(t.posted).toHaveLength(1)
     expect(t.posted[0]).toContain(chat('a'))
@@ -78,6 +78,10 @@ describe('the notice goes only into the chat of the call being recorded', () => 
     ['a call in another app', ['Zoom Meeting']],
     ['only the meeting chat being read', ['Chat | Weekly review | Microsoft Teams']],
     ['the meeting window beside another call', ['Weekly review | Microsoft Teams', 'Zoom Meeting']],
+    [
+      'the meeting name beside a window that may be a one to one call',
+      ['Weekly review | Microsoft Teams', 'Sam | Microsoft Teams']
+    ],
     ['window titles that cannot be read', null]
   ])('during an event, %s posts nothing and offers a button', async (_name, titles) => {
     const t = desk([REVIEW], titles)
