@@ -15,6 +15,12 @@ Cohere has no language detection. Measured on 2026-12-23 with the wrong language
 speech, French on English speech, one to three word answers, mixed speech; synthetic voices): every output
 stayed in the spoken language and word errors stayed below Whisper Base in each group.
 
+## When cloud speech fails
+
+A weak PC never downloads Parakeet as a backup. The selected engine's own model takes the meeting over; when Cohere
+cannot run (free memory or disk), Whisper Base is downloaded and takes it over. A PC that already has Parakeet keeps
+using it.
+
 ## Where
 
 Settings, AI Models: one card group "Speech on this computer". "Speech & dictation" keeps the live controls and links to it. One card per row of `src/shared/speech-model-table.ts`, plus one summary line.

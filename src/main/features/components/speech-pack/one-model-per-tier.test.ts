@@ -30,6 +30,7 @@ function harness(options: {
   holdsForEngine?: () => boolean
   nextAttemptAt?: number
   ready?: boolean
+  standInReady?: () => Promise<boolean>
 }) {
   const published: Array<BackupStatus | null> = []
   const queued: unknown[] = []
@@ -66,6 +67,7 @@ function harness(options: {
     blockReason: () => null,
     captureActive: () => false,
     secondModel: options.secondModel,
+    standInReady: options.standInReady,
     engineModelPending: options.engineModelPending,
     holdsForEngine: options.holdsForEngine,
     admit,
@@ -101,22 +103,54 @@ describe('when the Parakeet backup is not downloaded at all', () => {
     expect(skip({ ...onlyWhisper, voiceActions: { enabled: null, dictation: { enabled: true } } })).toBe(true)
   })
 
+  // The owner's rule: a PC downloads only what it can handle. On the cloud route the model for this PC stands in.
   it.each([
     ['the broker cloud route', { brokerSpeech: { transport: 'broker-v1' } }],
     [
       'the legacy cloud provider',
       { enterpriseLive: { managed: true, inferenceMode: 'cloud-only' }, cloudSttProvider: 'cloudflare-nova3' }
-    ],
+    ]
+  ])('skips it with %s on a weak PC', (_name, change) => {
+    expect(skip({ ...onlyWhisper, ...change })).toBe(true)
+  })
+
+  it('skips it when Cohere cannot run right now: Whisper Base stands in, never a larger model', () => {
+    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(8, 4, 1))).toBe(true)
+    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(4, 2))).toBe(true)
+  })
+
+  it.each([
     ['Parakeet selected', { asrEngine: 'parakeet' }],
     ['Apple Speech selected', { asrEngine: 'apple' }]
   ])('downloads it with %s', (_name, change) => {
     expect(skip({ ...onlyWhisper, ...change })).toBe(false)
   })
 
-  it('downloads it when Cohere cannot run on this PC, or the PC is not weak', () => {
-    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(8, 4, 1))).toBe(false)
-    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(4, 2))).toBe(false)
+  it('downloads it on a PC that is not weak', () => {
     expect(skip(onlyWhisper, hardware(32, 12))).toBe(false)
+  })
+})
+
+describe('the model for this PC stands in for the backup', () => {
+  it('reports ready once that model is on the PC, without downloading Parakeet', async () => {
+    let ready = false
+    const h = harness({ secondModel: () => true, standInReady: async () => ready })
+    await h.backup.start()
+    await h.fire()
+    expect(h.published.at(-1)).toBeNull()
+    ready = true
+    await h.fire()
+    expect(h.published.at(-1)?.state).toBe('ready')
+    expect(h.admit).not.toHaveBeenCalled()
+  })
+
+  it('never reports ready while the person has the backup turned off', async () => {
+    const h = harness({ secondModel: () => true, standInReady: async () => true })
+    await h.backup.start()
+    await h.fire()
+    await h.backup.action('backup-disable')
+    await h.fire()
+    expect(h.published.at(-1)).toBeNull()
   })
 })
 

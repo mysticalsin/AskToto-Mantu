@@ -93,12 +93,14 @@ function tierOf(row: SpeechModelRow) {
   }
 }
 
-async function automaticProgress(row: SpeechModelRow): Promise<number | undefined> {
+async function automaticDownload(row: SpeechModelRow): Promise<{ progress?: number; error?: string } | undefined> {
   const state =
     row.engine === 'whisper'
       ? await getWhisperDeviceTierState().catch(() => null)
       : await getCohereDeviceState().catch(() => null)
-  return state?.status === 'downloading' && state.label === row.label ? state.progress : undefined
+  if (state?.label !== row.label) return undefined
+  if (state.status === 'downloading') return { progress: state.progress }
+  return state.status === 'error' ? { error: state.error ?? 'Try again' } : undefined
 }
 
 async function parakeetState() {
@@ -130,7 +132,7 @@ function speechModels(): SpeechModelLibrary {
     osLocale: () => app.getLocale?.() ?? null,
     speed: readSpeechSpeed,
     tier: tierOf,
-    automatic: automaticProgress,
+    automatic: automaticDownload,
     fetchImpl: (url, init) => net.fetch(url as string, init),
     releaseHost: parakeetRelease,
     stopAutomatic: async (engine) => (engine === 'cohere' ? removeCohereModel() : removeWhisperDeviceModels()),
@@ -179,8 +181,19 @@ export async function noteAutomaticEngine(): Promise<void> {
   await writeFile(userFile(AUTOMATIC_ENGINE), settings.asrEngine, 'utf8')
 }
 
+/** Cohere cannot run here right now (free memory or disk): Whisper Base, so this PC still has a working model. */
+export async function installBaseIfCohereCannot(): Promise<void> {
+  if (getSettings().asrEngine !== 'cohere') return
+  const cohere = await getCohereDeviceState()
+  if (cohere.ready || cohere.eligible || cohere.userRemoved) return
+  const whisper = await getWhisperDeviceTierState()
+  if (whisper.ready || whisper.userRemoved) return
+  await speechModels().act('download', 'whisper-base')
+  await speechModels().finished('whisper-base')
+}
+
 /** The speed check found this PC too slow: move an automatic engine one step down, once its model is here. */
-export async function stepDownIfSlow(speed: SpeechSpeed): Promise<void> {
+export async function stepDownIfSlow(speed: SpeechSpeed, captureActive: () => boolean): Promise<void> {
   const marker = userFile(AUTOMATIC_ENGINE)
   const automatic = await readFile(marker, 'utf8').catch(() => null)
   if (automatic === null || companyEngine()) return
@@ -197,7 +210,8 @@ export async function stepDownIfSlow(speed: SpeechSpeed): Promise<void> {
   const id = down === 'cohere' ? 'cohere-transcribe-2-nano' : 'whisper-base'
   await speechModels().act('download', id)
   await speechModels().finished(id)
-  if (!(await speechModels().present(id))) return
+  // The download can outlast the wait for a meeting: never switch under one. The next start switches.
+  if (!(await speechModels().present(id)) || captureActive()) return
   // Written before the switch, so the runtime loads Base and not a larger size already on disk.
   if (down === 'whisper') await writeChosenTier(whisperSherpaRoot(), id)
   await writeFile(marker, down, 'utf8')

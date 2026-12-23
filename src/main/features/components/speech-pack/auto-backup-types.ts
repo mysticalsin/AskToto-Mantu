@@ -45,6 +45,8 @@ export interface AutoBackupPorts {
   captureActive: () => boolean
   /** True when this download would be a second speech model on this PC (see `speechBackupIsSecondModel`). */
   secondModel?: () => boolean
+  /** Whether the PC's own model can take over from cloud speech in place of the backup that is not downloaded. */
+  standInReady?: () => Promise<boolean>
   /** True while the selected engine's own model is still to arrive on a PC that takes one download at a time. */
   engineModelPending?: () => Promise<boolean>
   /** The cheap half of `engineModelPending` (settings and hardware only), read on the 1 s authority poll. */

@@ -44,8 +44,8 @@ export interface SpeechModelLibraryDeps {
   speed: () => Promise<SpeechSpeed | null>
   /** Null for Parakeet, which has its own pack. */
   tier: (row: SpeechModelRow) => SpeechModelTier | null
-  /** Progress of a download the app started by itself. */
-  automatic?: (row: SpeechModelRow) => Promise<number | undefined>
+  /** Progress or failure of a download the app started by itself. */
+  automatic?: (row: SpeechModelRow) => Promise<{ progress?: number; error?: string } | undefined>
   fetchImpl: typeof globalThis.fetch
   releaseHost: () => Promise<void>
   stopAutomatic: (engine: SpeechModelRow['engine']) => Promise<void>
@@ -109,8 +109,8 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     return SPEECH_MODELS.map((row, index) => {
       const tier = deps.tier(row)
       const parakeet = tier ? null : pack
-      const progress = running.get(row.id)?.progress ?? parakeet?.progress ?? automatic[index]
-      const error = failed.get(row.id) ?? parakeet?.error
+      const progress = running.get(row.id)?.progress ?? parakeet?.progress ?? automatic[index]?.progress
+      const error = failed.get(row.id) ?? parakeet?.error ?? automatic[index]?.error
       const ready = onDisk[index]
       let state: SpeechModelCardState = 'not-downloaded'
       if (locked && row.engine !== locked) state = 'blocked'

@@ -6657,9 +6657,9 @@ function registerIpc(): void {
     ipcMain,
     assertMainWindow,
     requireAuth,
-    modelReady: parakeetModelReady,
+    modelReady: commandSpeech.meetingSpeechReady,
     addonError: () => peekParakeetHostFault(),
-    ensureModel: ensureParakeetModel,
+    ensureModel: commandSpeech.ensureMeetingSpeech,
     publishProgress: (progress) => win?.webContents.send(IPC.parakeetProgress, progress)
   })
   registerAsrFeedIpc({
@@ -6667,7 +6667,7 @@ function registerIpc(): void {
     assertMainWindow,
     requireAuth,
     takeHotPath,
-    parakeetTranscribe,
+    parakeetTranscribe: commandSpeech.transcribeMeetingSpeech,
     appleSpeechTranscribe,
     appleSpeechLocale,
     getSettings,

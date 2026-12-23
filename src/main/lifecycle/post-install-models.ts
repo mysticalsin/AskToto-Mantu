@@ -6,6 +6,7 @@ import { ensureSegmentationModel } from '../speaker-segmentation-ensure'
 import { maybeAutoInstallBestWhisperForDevice } from '../whisper-device-provisioner'
 import { maybeAutoInstallCohereForDevice } from '../cohere-device-provisioner'
 import { runAsMaintenance } from '../infra/scheduler/maintenance'
+import { installBaseIfCohereCannot } from './speech-models-wiring'
 import { runSpeechSpeedCheck } from './speech-speed-wiring'
 
 export interface PostInstallModelDeps {
@@ -63,7 +64,7 @@ export function triggerDefaultPostInstallModels(
     getSettings,
     getAllowedProviders,
     installWhisper: () => maybeAutoInstallBestWhisperForDevice(),
-    installCohere: () => maybeAutoInstallCohereForDevice(),
+    installCohere: () => maybeAutoInstallCohereForDevice().then(installBaseIfCohereCannot),
     ensureLocalModel: (modelId) => ensureLocalModel(modelId),
     ensureSpeakerEmbedding: () => ensureSpeakerEmbeddingModel(),
     ensureSpeakerSegmentation: () => ensureSegmentationModel(),

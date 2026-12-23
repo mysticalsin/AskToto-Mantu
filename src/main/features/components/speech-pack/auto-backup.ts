@@ -1,6 +1,4 @@
 import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
-import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
-import { evaluateCohereHardware } from '@shared/cohere-device-tier'
 import type { Settings } from '@shared/ipc'
 import type { SpeechPackProgress } from '@shared/speech-pack'
 import { BACKUP_MIN_FIRST_ATTEMPT_MS, backupBackoff } from '../../../infra/scheduler/speech-backup-schedule'
@@ -63,20 +61,11 @@ export function speechBackupHoldsForEngine(
 }
 
 /**
- * Whether the backup is a second model that nothing on this PC needs. Parakeet is what takes over when cloud
- * speech fails, so the cloud route keeps it. Voice commands and dictation use the live model on a weak PC.
+ * Whether the backup is a second model this PC should not have. On a weak PC the selected engine's own model hears
+ * commands and dictation, and stands in when cloud speech fails.
  */
-export function speechBackupIsSecondModel(
-  settings: Pick<Settings, 'asrEngine' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>,
-  hardware: SpeechHardware
-): boolean {
-  if (!speechBackupWaitsForEngineModel(settings.asrEngine, hardware)) return false
-  const specs = { ...hardware, cpuCores: hardware.cpuCount, arch: process.arch, platform: process.platform }
-  if (settings.asrEngine === 'cohere' && !evaluateCohereHardware(specs).eligible) return false
-  return !(
-    settings.brokerSpeech?.transport === 'broker-v1' ||
-    shouldUseCloudSttEngine(settings.enterpriseLive, settings.cloudSttProvider)
-  )
+export function speechBackupIsSecondModel(settings: Pick<Settings, 'asrEngine'>, hardware: SpeechHardware): boolean {
+  return speechBackupWaitsForEngineModel(settings.asrEngine, hardware)
 }
 
 /** Whether the engine's own model will not use the network any further: ready, failed, refused or removed. */
@@ -161,6 +150,20 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     return true
   }
 
+  /** While deferred, the PC's own model answers for the backup: cloud speech falls back to it. */
+  const watchStandIn = async (): Promise<void> => {
+    const offered = (): boolean =>
+      !stopped && deferred && !state?.userDisabled && !['policy', 'cloud-only'].includes(ports.blockReason() ?? '')
+    const ready = offered() && (await ports.standInReady?.().catch(() => false)) === true
+    if (stopped || !deferred) return
+    if (ready && offered()) {
+      const bytes = ports.bytesTotal
+      ports.onStatus?.({ state: 'ready', bytesDone: bytes, bytesTotal: bytes, nextAttemptAt: null })
+    } else ports.onDeferred?.(false)
+    clearTimer()
+    cancelTimer = ports.arm(RECHECK_MS, () => void watchStandIn())
+  }
+
   /** Never touches bytes on disk: a ready pack stays in use and a partial one can resume later. */
   const applyDeferral = (): boolean => {
     const next = !ready && !inFlight && ports.secondModel?.() === true
@@ -170,6 +173,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       holding = false
       clearTimer()
       setStatus({ state: 'off' })
+      if (ports.standInReady) void watchStandIn()
     } else if (state?.userDisabled) setStatus({ state: 'off' })
     else resume()
     return next
@@ -190,7 +194,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     if (stopped || !state || inFlight || ready) return
     if (state.userDisabled) return setStatus({ state: 'off' })
     if (await ports.isReady().catch(() => false)) return markReady(false)
-    if (applyBlock() || applyDeferral()) return
+    if (applyBlock()) return
+    if (applyDeferral()) return ports.standInReady ? watchStandIn() : undefined
     if (ports.engineModelPending) {
       holding = await engineModelPending()
       if (stopped || inFlight || state.userDisabled) return

@@ -13,8 +13,6 @@ import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
 import { SpeechModelCards } from './SpeechModelCards'
 import { SpeechModelCatalog } from './SpeechModelCatalog'
-import { CohereDeviceModelCard } from './CohereDeviceModelCard'
-import { WhisperDeviceModelCard } from './WhisperDeviceModelCard'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
@@ -51,8 +49,6 @@ export function OnDeviceSpeechSettings({
       ) : null}
       <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
-      <WhisperDeviceModelCard engine={settings.asrEngine} />
-      <CohereDeviceModelCard engine={settings.asrEngine} />
       <VoxtralAudioModelCard />
       <SpeechModelCards onUse={(asrEngine) => patch({ asrEngine })} />
       <div className="flex flex-col gap-1.5 px-1 py-1">

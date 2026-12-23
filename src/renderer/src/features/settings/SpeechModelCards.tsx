@@ -5,6 +5,7 @@ import type { SpeechModelProblem } from '@shared/speech-model-choice'
 import type { SpeechModelId } from '@shared/speech-model-table'
 import { formatWhisperTierSize } from '@shared/whisper-device-tier'
 import { TextButton } from '../../components/ui'
+import { dispatchSpeechTierChanged } from './speech-tier-store'
 
 const WARNINGS: Readonly<Record<SpeechModelProblem, string>> = {
   slow: 'Too slow here for live meetings',
@@ -111,6 +112,8 @@ export function SpeechModelCards({
       void bridge()?.(request)
         .then((reply) => {
           setCards(reply.cards)
+          // The catalog and the active-engine line read the tier store: tell it something may have moved.
+          if (request) dispatchSpeechTierChanged()
           const used = request?.action === 'use' && reply.cards.find((card) => card.id === request.id)
           if (used && used.state === 'in-use') onUse(used.id.split('-')[0] as 'whisper' | 'cohere' | 'parakeet')
         })

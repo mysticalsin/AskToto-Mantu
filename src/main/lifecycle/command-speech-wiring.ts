@@ -14,6 +14,8 @@ import { commandsUseLiveModel } from '../speech-command-model'
 import { getSettings } from '../store'
 import { bestInstalledWhisperTier } from '../whisper-device-provisioner'
 
+export { ensureMeetingSpeech, meetingSpeechReady, transcribeMeetingSpeech } from './speech-stand-in'
+
 /** Whether the selected engine's own model is on this computer. */
 export async function liveSpeechModelReady(): Promise<boolean> {
   const engine = getSettings().asrEngine

@@ -32,6 +32,7 @@ import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
 import { parakeetWanted, registerSpeechModels } from './lifecycle/speech-models-wiring'
+import { speechStandInReady } from './lifecycle/speech-stand-in'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
 import { createSpeechPackEngine } from './features/components/speech-pack/engine'
@@ -281,6 +282,7 @@ export function startSpeechPackDesktopFromMain(options: {
             secondModel: () => !parakeetWanted() && speechBackupIsSecondModel(getSettings(), speechHardware()),
             engineModelPending,
             holdsForEngine,
+            standInReady: speechStandInReady,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.

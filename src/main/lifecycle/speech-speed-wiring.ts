@@ -56,5 +56,5 @@ export async function runSpeechSpeedCheck(captureActive: () => boolean): Promise
   if (result.outcome === 'measured') {
     mainLog.info(`[speech-speed] ${record.modelId} real-time factor ${record.realTimeFactor.toFixed(2)}`)
   }
-  await stepDownIfSlow(record)
+  await stepDownIfSlow(record, captureActive)
 }
