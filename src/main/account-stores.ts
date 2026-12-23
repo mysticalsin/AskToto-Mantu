@@ -95,13 +95,14 @@ async function ownPaths(id: AccountStoreId, userData: string): Promise<string[]>
 async function receipts(userData: string) {
   const dir = join(userData, 'transcript-receipts')
   const journal = createReceiptJournal(join(dir, RECEIPT_FILE))
+  // No folder, nothing to attribute: that is true with no account open too.
+  if (!(await stat(dir).catch(() => null))) return { dir, journal, own: [], whole: false }
   const loaded = await journal.load()
   const records = loaded.ok ? loaded.records : []
   const own = records.filter((r) => isOpenAccountName(r.savedBasename ?? ''))
   const { first } = eraser()
-  const present = !!(await stat(dir).catch(() => null))
   // Nothing of anyone else's in it: the whole folder goes, with any half-written copy beside the file.
-  const whole = present && own.length === records.length && (first || records.length > 0)
+  const whole = own.length === records.length && (first || records.length > 0)
   return { dir, journal, own, whole }
 }
 
