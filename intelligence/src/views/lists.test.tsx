@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DashboardData } from '../types/data'
 import { NavBar } from '../components/NavBar'
 import { Trend } from '../components/opportunity/Trend'
+import { Sparkline } from '../components/charts'
 import { AccountsView } from './AccountsView'
 import { PromiseList } from './BriefingView'
 import { CoachingView } from './CoachingView'
@@ -94,6 +95,12 @@ describe('searchable lists and five tabs', () => {
     const points = many(200, (i) => ({ date: day(i), title: `Call ${i}`, value: i % 7 }))
     const html = renderToStaticMarkup(<Trend title="Questions you asked" points={points} format={String} />)
     expect(html.match(/<circle/g)).toHaveLength(30)
+  })
+
+  it('draws no dot per meeting once there are too many to tell apart', () => {
+    const series = (n: number) => many(n, (i) => ({ date: day(i), score: (i % 3) - 1 }))
+    expect(renderToStaticMarkup(<Sparkline series={series(20)} />).match(/<circle/g)).toHaveLength(20)
+    expect(renderToStaticMarkup(<Sparkline series={series(500)} />)).not.toContain('<circle')
   })
 
   it('shows no internal counter in Numbers', () => {
