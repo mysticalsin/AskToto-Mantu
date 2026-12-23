@@ -16,6 +16,8 @@ import {
   getSpeechPackSelectionIdentity,
   readSettingsAtAuthorityBoundary
 } from './store'
+import { getCohereDeviceState } from './cohere-device-provisioner'
+import { getWhisperDeviceTierState } from './whisper-device-provisioner'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
 import { speechPolicyIsConfigured } from './speech-policy-authority'
@@ -70,14 +72,14 @@ const speechHardware = () => ({
 
 const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), speechHardware())
 
-/** The provisioners load on demand: only a weak PC with Whisper or Cohere selected ever asks them. */
+/** Only a weak PC with Whisper or Cohere selected ever asks the provisioners. */
 async function engineModelPending(): Promise<boolean> {
   if (!holdsForEngine()) return false
   const engine = getSettings().asrEngine
   const model =
     engine === 'cohere'
-      ? await (await import('./cohere-device-provisioner')).getCohereDeviceState()
-      : await (await import('./whisper-device-provisioner')).getWhisperDeviceTierState()
+      ? await getCohereDeviceState()
+      : await getWhisperDeviceTierState()
   return !engineModelSettled(model)
 }
 

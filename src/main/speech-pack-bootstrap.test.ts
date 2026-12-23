@@ -56,6 +56,8 @@ vi.mock('./asr-model-manifest', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./asr-model-manifest')>()),
   HIGH_TIER_ASR_MODEL: mocks.asrFixture
 }))
+vi.mock('./cohere-device-provisioner', () => ({ getCohereDeviceState: vi.fn() }))
+vi.mock('./whisper-device-provisioner', () => ({ getWhisperDeviceTierState: vi.fn() }))
 vi.mock('./features/components', () => ({
   createSpeechPackService: mocks.createSpeechPackService,
   createPackageRuntimeContractProvider: mocks.createPackageRuntimeContractProvider,
