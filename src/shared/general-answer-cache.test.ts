@@ -5,6 +5,7 @@ import {
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
+  typedScreenUse,
   matchGeneralCacheEntry,
   type CachedGeneralAnswer,
   type GeneralCacheEligibilityInput,
@@ -212,6 +213,20 @@ describe('general-answer-cache matching precision (zero false collisions)', () =
       isCacheableGeneralAnswer('CAPEX covers long-term capital investments; OPEX covers day-to-day operating costs.')
     ).toBe(true)
     expect(estimateTokensForText('hello world!')).toBe(3)
+  })
+
+  it('keeps an answer that is one short fact, and nothing short that is not one', () => {
+    for (const answer of ['Canberra', 'Canberra.', '**Canberra**', 'Buenos Aires', '330 m'])
+      expect(isCacheableGeneralAnswer(answer), answer).toBe(true)
+    for (const answer of ['Yes', 'No.', 'Sure', 'Not sure', 'Which one?', 'Unknown', 'It depends', 'The', 'canber'])
+      expect(isCacheableGeneralAnswer(answer), answer).toBe(false)
+  })
+
+  it('takes the capital of a place with a two-word name for a place, not a person', () => {
+    expect(typedScreenUse('What is the capital of New Zealand?')).toBe('no')
+    expect(typedScreenUse("What's the capital city of the United Kingdom?")).toBe('no')
+    expect(typedScreenUse('What is Priya Raman working on?')).toBe('may')
+    expect(typedScreenUse('What is the capital of the account Priya Raman runs?')).toBe('may')
   })
 })
 
