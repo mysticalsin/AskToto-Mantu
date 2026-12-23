@@ -1,6 +1,6 @@
 /**
  * Tony: the after-meeting coach is on whenever a cloud coach is configured.
- * Cold-call mode is not the switch. Coach paths use the base-tier model and never Opus.
+ * Cold-call mode is not the switch. Coach paths use the base-tier model, never Opus by default.
  */
 import { describe, expect, it } from 'vitest'
 import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
@@ -22,11 +22,15 @@ function configuredCoachModel(id: ProviderId, models: Partial<Record<string, str
   return applyInteractiveGuardrail(id, 'base', raw).trim()
 }
 
-/** Spec: a cloud provider counts when its coach model exists and is not Opus. Local never counts. */
+/** Claude and the CLIs: a picked model wins there, so a picked Opus keeps the coach. */
+const ANY_PICK_COUNTS: readonly string[] = ['anthropic', 'claude-cli', 'codex-cli', 'gemini-cli']
+
+/** Spec: a cloud provider counts when its coach model exists and, outside Claude and the CLIs, is not Opus.
+ *  Local never counts. */
 function providerCounts(id: string, model: string): boolean {
   if (id === 'local') return false
   if (!model) return false
-  return !OPUS_MODEL.test(model)
+  return ANY_PICK_COUNTS.includes(id) || !OPUS_MODEL.test(model)
 }
 
 const MODEL_OVERRIDES = ['', 'claude-opus-4-8', 'opus', 'OPUS', 'purpose-mini', 'claude-haiku-4-5-20251001', '  opus  ']
@@ -160,7 +164,8 @@ describe('afterMeetingCoachEnabled', () => {
           expect(enabled, `${id} / ${JSON.stringify(override)} / ${mode}`).toBe(providerCounts(id, model))
         }
         expect(coachPathModel(id, providerModels), id).toBe(model)
-        if (providerCounts(id, model)) expect(model).not.toMatch(OPUS_MODEL)
+        // Opus is only ever the person's own pick.
+        if (OPUS_MODEL.test(model)) expect(model).toBe(override.trim())
       }
     }
   })
