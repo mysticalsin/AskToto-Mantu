@@ -45,7 +45,7 @@
     "src/main/recall.ts": 875,
     "src/main/screen-preprocess.ts": 916,
     "src/main/speaker-id.ts": 827,
-    "src/main/speaker-vbx.ts": 1280,
+    "src/main/speaker-vbx.ts": 936,
     "src/main/store.ts": 1322,
     "src/main/teams-meeting-notice.ts": 803,
     "src/main/transcripts.ts": 969,

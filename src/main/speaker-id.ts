@@ -59,7 +59,7 @@ import {
 } from './speaker-segmentation-ensure'
 import { registerVoiceprintCache } from './speaker-id-cache'
 import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
-import { refineDiarizationWithVBx, type VBxClusteringOptions, type VBxRefinedResult } from './speaker-vbx'
+import { refineDiarizationWithVBxInTurns, type VBxClusteringOptions, type VBxRefinedResult } from './speaker-vbx'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
@@ -641,9 +641,8 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   return {
     /**
-     * Neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings + SpeakerKit VBx clustering.
-     * Runs inside the isolated native utility process on both macOS and Windows; fails closed (null)
-     * when speaker ID is disabled or models are unavailable.
+     * PyAnnote segmentation and CAM++ embeddings in the isolated native utility process, then VBx clustering here
+     * in steps (macOS and Windows). Fails closed (null) when speaker ID is disabled or models are unavailable.
      */
     diarizeAudio: async (
       samples: Float32Array,
@@ -656,7 +655,8 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       try {
         const raw = await runDiarize(samples, owner)
         if (!raw || epoch !== policyEpoch) return null
-        const refined = refineDiarizationWithVBx(raw, opts?.vbx)
+        const refined = await refineDiarizationWithVBxInTurns(raw, opts?.vbx)
+        if (epoch !== policyEpoch) return null // switched off while it clustered
         // Filter any speaker cluster whose centroid matches the operator's own voiceprint (echo bleed).
         const session = opts?.sessionKey ? (sessions.get(opts.sessionKey) ?? legacySession) : legacySession
         const opCentroid = operatorCentroid(session)
