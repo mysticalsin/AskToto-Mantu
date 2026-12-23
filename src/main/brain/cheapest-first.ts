@@ -14,6 +14,7 @@ import { alignQuote, extractNumerals, verifyNumericFact } from '@shared/groundin
 import { MODEL_LADDER } from '@shared/model-ladder'
 import type { Settings } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
+import { stripMeetingFrontmatter } from '../features/meetings/meeting-document'
 import { mainLog } from '../logger'
 import {
   buildExtractionSystem,
@@ -87,9 +88,6 @@ export function rejectedShare(x: MeetingExtraction, preparedText: string): numbe
   return passed.length ? passed.filter((ok) => !ok).length / passed.length : 0
 }
 
-/** The saved file's own header: its line offsets are large numbers nobody said. */
-const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---\r?\n/
-
 /** Money and large numbers as Spanish and Portuguese say them, which extractNumerals does not read, and written
  *  forms it misses: a sign against a digit, thousands groups with decimals. */
 const MORE_AMOUNTS =
@@ -97,7 +95,8 @@ const MORE_AMOUNTS =
 
 /** A number with a currency, or 1,000 or more that is not written as a year. */
 function statesAmount(text: string): boolean {
-  const said = text.replace(FRONTMATTER, '').normalize('NFC')
+  // Without the saved file's own header: its line offsets are large numbers nobody said.
+  const said = stripMeetingFrontmatter(text).normalize('NFC')
   return (
     MORE_AMOUNTS.test(said) ||
     extractNumerals(said).some(({ value, unit, raw }) =>
