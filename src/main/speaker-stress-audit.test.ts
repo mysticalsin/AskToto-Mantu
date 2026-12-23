@@ -3,12 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings, type TranscriptLine } from '@shared/ipc'
-import {
-  EMAIL_RECAP_PROMPT,
-  RECAP_PROMPT,
-  SUMMARY_PROMPT,
-  recapPromptFor
-} from '@shared/prompts'
+import { EMAIL_RECAP_PROMPT, RECAP_PROMPT, SUMMARY_PROMPT, recapPromptFor } from '@shared/prompts'
 import {
   extractMultilingualAddressHandoffs,
   extractMultilingualSelfIntro,

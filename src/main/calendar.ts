@@ -270,13 +270,18 @@ function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
     forcedType?: string
   ) => {
     if (!entry?.emailAddress) return
-    if (!forcedType && typeof entry.status?.response === 'string' && entry.status.response.toLowerCase() === 'declined') {
+    if (
+      !forcedType &&
+      typeof entry.status?.response === 'string' &&
+      entry.status.response.toLowerCase() === 'declined'
+    ) {
       return
     }
     const name = typeof entry.emailAddress.name === 'string' ? entry.emailAddress.name : undefined
     const email = typeof entry.emailAddress.address === 'string' ? entry.emailAddress.address : undefined
     const type = forcedType ?? (typeof entry.type === 'string' ? entry.type.toLowerCase() : undefined)
-    if (name || email) attendees.push({ ...(name ? { name } : {}), ...(email ? { email } : {}), ...(type ? { type } : {}) })
+    if (name || email)
+      attendees.push({ ...(name ? { name } : {}), ...(email ? { email } : {}), ...(type ? { type } : {}) })
   }
   if (ev?.organizer) push(ev.organizer, 'organizer')
   if (Array.isArray(ev?.attendees)) {

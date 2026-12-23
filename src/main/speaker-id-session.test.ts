@@ -17,10 +17,7 @@ import {
   resetTeamsRosterSession,
   replaceRosterCandidates
 } from './features/speaker-attribution/roster-bindings'
-import {
-  clearActiveMeetingState,
-  setActiveMeetingContext
-} from './features/speaker-attribution/active-meeting-state'
+import { clearActiveMeetingState, setActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
 import { noteCallWindowTitles, pinRecordingInvite } from './recording-invite'
 import { noteRecording } from './features/live-coach/recording-session'
 

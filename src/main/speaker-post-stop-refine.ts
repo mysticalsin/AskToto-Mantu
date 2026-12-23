@@ -47,7 +47,8 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   const settings = deps.getSettings()
   const safeName = deps.safeMeetingBasename(file)
   if (!safeName) return 0
-  const hw = deps.lowResourceProfile ?? computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+  const hw =
+    deps.lowResourceProfile ?? computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
   let helperReleased = false
   let shouldReingest = false
   try {

@@ -13,17 +13,11 @@ import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { join, basename } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
-import type {
-  SaveDraftTranscriptResult,
-  SaveMeeting,
-  SaveNote,
-  Settings} from '@shared/ipc'
+import type { SaveDraftTranscriptResult, SaveMeeting, SaveNote, Settings } from '@shared/ipc'
 import { LiveMeetingStartedAtSchema } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { localKeystoreEnabled, useFileBackend } from './secrets'
-import {
-  clearTrackedDecryptedTemps, trackDecryptedTempPath, trackedDecryptedTempPaths
-} from './decrypted-temp-files'
+import { clearTrackedDecryptedTemps, trackDecryptedTempPath, trackedDecryptedTempPaths } from './decrypted-temp-files'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import {
   generateContentKey,
@@ -45,7 +39,14 @@ import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { makeDisposableCopyReadOnly } from './infra/storage/readonly-copy'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
-import { draftFilename, finalizeDraftMeeting, isDraftMeetingFinalized, serializeDraftWrite, knownDraftPathsForMeeting, trackDraftWrite } from './infra/storage/draft-transcript-write-state'
+import {
+  draftFilename,
+  finalizeDraftMeeting,
+  isDraftMeetingFinalized,
+  serializeDraftWrite,
+  knownDraftPathsForMeeting,
+  trackDraftWrite
+} from './infra/storage/draft-transcript-write-state'
 import { unlinkDraftFiles } from './infra/storage/draft-file-unlink'
 import { createWriteAdmissionGuard } from './infra/storage/write-with-admission'
 import type { FileClass } from './infra/storage/gateway'
@@ -493,7 +494,11 @@ let tempCleanupHooked = false
 /** Unlink decrypted transcript temps. A second call is a no-op. */
 export function cleanupDecryptedTemps(): void {
   for (const path of trackedDecryptedTempPaths()) {
-    try { if (existsSync(path)) unlinkSync(path) } catch { /* best-effort cleanup */ }
+    try {
+      if (existsSync(path)) unlinkSync(path)
+    } catch {
+      /* best-effort cleanup */
+    }
   }
   clearTrackedDecryptedTemps()
 }
@@ -956,4 +961,9 @@ export async function recoverOrphanDrafts(
   return { recovered }
 }
 
-export { recapMarkdownToHtml, recapSectionKey, parseRecapMarkdown, frontmatterTopicsFromRecap } from './transcripts-recap'
+export {
+  recapMarkdownToHtml,
+  recapSectionKey,
+  parseRecapMarkdown,
+  frontmatterTopicsFromRecap
+} from './transcripts-recap'

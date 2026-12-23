@@ -19,9 +19,11 @@ describe('microsoftAccountFromStatus', () => {
   })
 
   it('hides the account when Microsoft sign-in is not set up and nobody is signed in', () => {
-    expect(
-      microsoftAccountFromStatus({ configured: false, signedIn: false, enforced: false })
-    ).toMatchObject({ visible: false, signedIn: false, email: '' })
+    expect(microsoftAccountFromStatus({ configured: false, signedIn: false, enforced: false })).toMatchObject({
+      visible: false,
+      signedIn: false,
+      email: ''
+    })
   })
 
   it('shows one snapshot for a configured, enforced, or already signed-in seat', () => {

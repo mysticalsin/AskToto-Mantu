@@ -1,7 +1,4 @@
-import {
-  formatRecordingConsentNotice,
-  formatRecordingStoppedNotice
-} from './recording-consent-notice'
+import { formatRecordingConsentNotice, formatRecordingStoppedNotice } from './recording-consent-notice'
 
 /**
  * The sentence Métis posts in a Teams meeting chat, as the signed-in user, when Settings > Calendar >
