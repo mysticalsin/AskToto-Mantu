@@ -28,7 +28,7 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
  *  2. verifyExtraction — post-parse, pre-merge demotion of fabricated numeric_facts/commitment quotes.
  *  3. mergeExtraction's deal amount/close_date/band merge, verification-gated.
  * Plus one true end-to-end proof (mocked createStream, real queue/pump/merge) that a fact stated only
- * in the FINAL window of a >24k transcript survives windowing all the way into the stored extraction.
+ * in the FINAL window of a >120k transcript survives windowing all the way into the stored extraction.
  */
 
 // S3b: the focused opportunity pass adds its own model call for sales/delivery meetings; it has its own suites
@@ -529,16 +529,16 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
         { length: n },
         (_, i) => `${label}-${i}: We discussed routine agenda item number ${i} in today's call.`
       ).join('\n')
-    const part1 = filler('P1', 420) // comfortably over 24000 chars on its own
-    const part2 = filler('P2', 420) // pushes well past a second window's worth
+    const part1 = filler('P1', 1000) // over half of the 120k large-context window on its own
+    const part2 = filler('P2', 1000) // pushes well past it, so this meeting still needs two windows
     const part3tail = filler('P3', 30)
     const body = [part1, part2, FINAL_COMMITMENT_QUOTE, part3tail].join('\n')
     return `---\ndate: 2026-04-01\n---\n${body}`
   }
 
-  it('a commitment stated only in the FINAL third of a >24k transcript survives windowing into the stored extraction', async () => {
+  it('a commitment stated only in the FINAL third of a >120k transcript survives windowing into the stored extraction', async () => {
     const transcript = buildOversizedTranscript()
-    expect(transcript.length).toBeGreaterThan(48000) // sanity: guarantees at least 2 windows at the 24k/1k defaults
+    expect(transcript.length).toBeGreaterThan(120_000) // sanity: guarantees at least 2 windows at any window size
 
     const { createStream } = await import('../llm')
     vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
