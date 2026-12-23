@@ -71,10 +71,10 @@ export interface OverlayToastsProps {
   /** User's Métis language selection for English-first bilingual recording consent notices. */
   consentLanguage?: string | null
   /** True ONLY after recording has fully stopped due to a participant objection. */
-  consentObjectionStopped?: boolean
+  /** An object while the stopped recording still waits to be deleted or kept. */
+  consentObjectionStopped?: boolean | ObjectionChoice
   onDismissConsentObjectionStopped?: () => void
   onConsentObjectionStop?: () => void
-  objectionChoice?: ObjectionChoice
 }
 
 const DICTATION_CAPTURE = new Set(['starting', 'listening', 'thinking', 'inserting'])
@@ -337,7 +337,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         objectionStopped={Boolean(props.consentObjectionStopped) && !props.minimized}
         onDismissObjectionStopped={props.onDismissConsentObjectionStopped}
         onObjectionStop={props.onConsentObjectionStop}
-        objectionChoice={props.objectionChoice}
+        objectionChoice={typeof props.consentObjectionStopped === 'object' ? props.consentObjectionStopped : undefined}
       />
       {restartNotice && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">

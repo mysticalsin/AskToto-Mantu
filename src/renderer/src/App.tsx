@@ -2459,10 +2459,9 @@ export function App(): JSX.Element {
       listen={listen}
       consentReminderOpen={consentReminderOpen}
       setConsentReminderOpen={setConsentReminderOpen}
-      consentObjectionStopped={consentObjectionStopped}
+      consentObjectionStopped={objectionChoice ?? consentObjectionStopped}
       onDismissConsentObjectionStopped={() => setConsentObjectionStopped(false)}
       onConsentObjectionStop={stopForObjection}
-      objectionChoice={objectionChoice}
       patch={patch}
       openSettings={openSettings}
       coach={coach}

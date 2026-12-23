@@ -165,7 +165,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     consentObjectionStopped,
     onDismissConsentObjectionStopped,
     onConsentObjectionStop,
-    objectionChoice,
     submitAskPrompt,
     coachToolReq: externalCoachToolReq,
     onClearCoachToolReq,
@@ -504,10 +503,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               ? settings.outputLanguage
               : settings?.asrLanguage) || null
           }
-          consentObjectionStopped={consentObjectionStopped === true}
+          consentObjectionStopped={consentObjectionStopped}
           onDismissConsentObjectionStopped={onDismissConsentObjectionStopped}
           onConsentObjectionStop={onConsentObjectionStop}
-          objectionChoice={objectionChoice}
         />
       )}
       {externalPreBrief}
