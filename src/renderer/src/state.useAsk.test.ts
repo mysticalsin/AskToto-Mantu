@@ -1074,6 +1074,13 @@ describe('streamed text batching', () => {
 })
 
 describe('a summary still being written when the next meeting starts', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
   const leave = (view: ReturnType<typeof renderAsk>, runId: string, writes: Array<[string, string]>) =>
     beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
       void persistRecapOnExit({
