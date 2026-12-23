@@ -20,7 +20,9 @@ const render = (text: string, streaming = true): Record<string, unknown> => {
   return seen[seen.length - 1]
 }
 
-const ANSWER = '## Plan\n\nAcme ships **Friday**.\n\n```ts\nconst a = 1\n```\n\n- one\n- two\n\nClosing words.'
+const ANSWER =
+  '## Plan\n\nAcme ships **Friday**.\n\n```ts\nconst a = 1\n```\n\n- one\n- two\n\nClosing words.' +
+  '\n\n## Next\n\nCall Acme.\n\n1. first\n2. second\n\nBye.'
 
 describe('Markdown while streaming', () => {
   it('hands Streamdown the same theme and component objects on every update', () => {
