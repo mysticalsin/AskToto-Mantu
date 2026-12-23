@@ -330,7 +330,6 @@ describe('right-edge dock', () => {
       'System audio needs Screen Recording permission. Listening to microphone only.'
     )
   })
-
   it('does not expose an inert dismissal control while the dock must remain open', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -343,7 +342,6 @@ describe('right-edge dock', () => {
         onSubmit={() => undefined}
       />
     )
-
     expect(markup).not.toContain('aria-label="Close Métis"')
     expect(markup).not.toContain('aria-label="Hide Métis"')
     expect(markup).toContain('tabindex="-1"')
