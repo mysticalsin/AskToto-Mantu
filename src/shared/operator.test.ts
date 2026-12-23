@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   cacheBadge,
-  cloudflareConnectHref,
   DEFAULT_OPERATOR_URL,
   operatorAddressCleared,
   resolveOperatorBaseUrl,
@@ -102,28 +101,6 @@ describe('estimateCacheCost', () => {
     expect(est!.label).toBe('estimate, list price')
     expect(est!.usd).toBeGreaterThan(0)
     expect(formatUsdEstimate(est!.usd)).toMatch(/^≈\$/)
-  })
-})
-
-describe('cloudflareConnectHref', () => {
-  it('does not build a connect path when no Operator URL is configured', () => {
-    expect(cloudflareConnectHref({}, {})).toBeNull()
-  })
-
-  it('uses Settings operatorUrl when https', () => {
-    expect(cloudflareConnectHref({ operatorUrl: 'https://op.example.workers.dev/' }, {})).toBe(
-      'https://op.example.workers.dev/cloudflare/connect'
-    )
-  })
-
-  it('refuses http', () => {
-    expect(cloudflareConnectHref({ operatorUrl: 'http://localhost:8787' }, {})).toBeNull()
-  })
-
-  it('treats a whitespace Settings URL as empty and uses the env https address', () => {
-    expect(cloudflareConnectHref({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'https://env.example.test/' })).toBe(
-      'https://env.example.test/cloudflare/connect'
-    )
   })
 })
 
@@ -579,7 +556,6 @@ describe('explicitly empty Operator address', () => {
   it('resolves to no Operator when the address is explicitly cleared to empty', () => {
     expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
     expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '' })).toBe(false)
-    expect(cloudflareConnectHref({}, { METIS_OPERATOR_URL: '' })).toBeNull()
   })
 
   it('treats an omitted METIS_OPERATOR_URL as unset, and an empty string as an explicit clear', () => {

@@ -38,7 +38,8 @@ export function setExternalPreBriefEnricher(enricher: ExternalPreBriefEnricher |
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
 const MAX_DEALS = 6
-const PUBLIC_EMAIL_DOMAINS = new Set([
+/** Consumer mail domains name no company, so the pre-brief never derives a company name from one. */
+export const PUBLIC_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
   'gmail.com',
   'googlemail.com',
   'outlook.com',

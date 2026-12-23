@@ -22,7 +22,7 @@ async function fixture(profile: 'full' | 'lean' = 'lean'): Promise<string> {
       bytes: profileBytes.byteLength,
       sha256: createHash('sha256').update(profileBytes).digest('hex')
     },
-    ...['cloudflare-embed/.gitkeep', 'license-lease/.gitkeep', 'operator/.gitkeep'].map((path) => ({
+    ...['license-lease/.gitkeep', 'operator/.gitkeep'].map((path) => ({
       path,
       bytes: 0,
       sha256: createHash('sha256').update(Buffer.alloc(0)).digest('hex')
