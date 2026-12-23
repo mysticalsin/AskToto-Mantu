@@ -589,20 +589,34 @@ export async function parakeetTranscribe(
   )
 }
 
-function warmWhisperSherpa(files: WhisperSherpaFiles, language?: string): Promise<string> {
+function warmSherpa(
+  kind: 'whisper' | 'cohere',
+  files: WhisperSherpaFiles | CohereSherpaFiles,
+  language?: string
+): Promise<string> {
   return admitted(0, async (revision) => {
     await assertPackagedParakeetRuntime()
     assertCurrentOperation(revision)
     await requestHost(
       {
         type: 'warmup',
-        files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+        files: { kind, encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
         ...(language?.trim() ? { language } : {})
       },
       revision
     )
     return ''
   })
+}
+
+function cohereSessionLanguage(requested?: string): string {
+  let osLocale: string | null = null
+  try {
+    osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
+  } catch {
+    osLocale = null
+  }
+  return cohereIsoLanguageCode(requested, currentAsrLanguagePin() ?? osLocale)
 }
 
 /** Transcribe one mono 16kHz Float32 PCM window using a verified sherpa-onnx Whisper model in the isolated helper. */
@@ -612,7 +626,7 @@ export async function whisperSherpaTranscribe(
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
   // An empty window asks only for the model to be in memory, ahead of the first words.
-  if (samples.length === 0) return warmWhisperSherpa(files, options?.language)
+  if (samples.length === 0) return warmSherpa('whisper', files, options?.language)
   if (validatePcmAndCheckSilent(samples, 'Whisper')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
@@ -650,6 +664,8 @@ export async function cohereSherpaTranscribe(
   files: CohereSherpaFiles,
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
+  // The same language as the first window will ask for, or the helper would load the model twice.
+  if (samples.length === 0) return warmSherpa('cohere', files, cohereSessionLanguage(options?.language))
   if (validatePcmAndCheckSilent(samples, 'Cohere')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
@@ -663,13 +679,7 @@ export async function cohereSherpaTranscribe(
         const peeked = peekAsrVocabulary(options?.vocabulary)
         const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
         assertCurrentOperation(revision)
-        let osLocale: string | null = null
-        try {
-          osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
-        } catch {
-          osLocale = null
-        }
-        const language = cohereIsoLanguageCode(options?.language, currentAsrLanguagePin() ?? osLocale)
+        const language = cohereSessionLanguage(options?.language)
         const response = await requestHost(
           {
             type: 'transcribe',
