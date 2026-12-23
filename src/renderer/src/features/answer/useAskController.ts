@@ -453,7 +453,8 @@ export function useAskController(deps: AskControllerDeps) {
         prompt: q,
         inputOrigin: 'user-typed',
         history: historyRef.current,
-        ...(settings?.backgroundScreenContext ? { wantsScreenContext: true } : {})
+        // A question that stands on its own goes without the screen, so its answer can be saved and reused.
+        ...(settings?.backgroundScreenContext && typedScreenUse(q) !== 'no' ? { wantsScreenContext: true } : {})
       })
       pendingUserRef.current = { id, q }
     } else {

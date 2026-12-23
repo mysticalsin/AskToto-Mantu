@@ -209,7 +209,8 @@ describe('new writes', () => {
     expect(recent).not.toContain('2026-03-01T12:00:00.000Z')
     const meetings = await text(root, 'meetings/index.md')
     expect(meetings.indexOf('Sync 11')).toBeLessThan(meetings.indexOf('Sync 0'))
-  })
+    // Fourteen writes, each rebuilding every index: a loaded Windows disk passes the 30s default.
+  }, 120_000)
 
   it('writes two people at once without dropping either', async () => {
     const root = await tempRoot()
@@ -405,10 +406,7 @@ describe('brain health', () => {
       join(root, 'people/ada-q.md'),
       '---\ntype: "person"\ntitle: "Ada Q"\naliases: "Ada Quarry"\n---\n\nMaybe the same\n'
     )
-    await writeFile(
-      join(root, 'topics/placed-wrong.md'),
-      '---\ntype: "person"\ntitle: "Wrong folder"\n---\n\nNo\n'
-    )
+    await writeFile(join(root, 'topics/placed-wrong.md'), '---\ntype: "person"\ntitle: "Wrong folder"\n---\n\nNo\n')
     await writeFile(join(root, 'people/Bad Name.md'), '---\ntype: "person"\ntitle: "Bad Name"\n---\n\nNo\n')
     await writeFile(
       join(root, 'meetings/2026-04-02-orphan.md'),

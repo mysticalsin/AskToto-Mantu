@@ -39,6 +39,6 @@ export function useRightsStart(
       startUnlessRightsOff(micOnly.sourceFor(source), refuseTo(entry), run),
     [micOnly, refuseTo]
   )
-  const { sourceFor, forMeeting, spend } = micOnly
-  return { refuseTo, runPending, start, sourceFor, forMeeting, spend, micBarred: micOnlyBarred(settings) }
+  const { sourceFor, forMeeting, spend, disarm } = micOnly
+  return { refuseTo, runPending, start, sourceFor, forMeeting, spend, disarm, micBarred: micOnlyBarred(settings) }
 }

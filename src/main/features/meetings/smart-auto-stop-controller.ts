@@ -150,11 +150,10 @@ export interface LinkedCalendarWindow {
 }
 
 const CALENDAR_START_LEAD_MS = 15 * 60_000
-const CALENDAR_END_GRACE_MS = 5 * 60_000
 
 /**
- * Find the scheduled non-all-day calendar meeting overlapping `sessionStartedAt`.
- * Returns null if no event overlaps or timestamps are unparseable.
+ * Find the scheduled meeting on, or about to start, at `sessionStartedAt`. A meeting already over or a block with
+ * nobody else and no call link says nothing about this recording: its end must not stop an unplanned call.
  */
 export function resolveLinkedCalendarWindow(
   events: readonly CalendarEvent[],
@@ -164,10 +163,11 @@ export function resolveLinkedCalendarWindow(
   let best: { title: string; endsAt: number; distance: number } | null = null
   for (const ev of events) {
     if (ev.allDay || !ev.start || !ev.end) continue
+    if (ev.attendees === 0 && !ev.online) continue
     const startMs = parseTimeMs(ev.start)
     const endMs = parseTimeMs(ev.end)
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) continue
-    if (sessionStartedAt < startMs - CALENDAR_START_LEAD_MS || sessionStartedAt > endMs + CALENDAR_END_GRACE_MS) {
+    if (sessionStartedAt < startMs - CALENDAR_START_LEAD_MS || sessionStartedAt >= endMs) {
       continue
     }
     const distance = Math.abs(sessionStartedAt - startMs)

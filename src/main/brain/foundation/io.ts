@@ -24,6 +24,7 @@ import {
   staysInside,
   VaultEscape
 } from './contain'
+import { renameWhenFree } from '../../infra/storage/durable-write'
 
 const held = new AsyncLocalStorage<Set<string>>()
 const tails = new Map<string, Promise<void>>()
@@ -378,7 +379,7 @@ export async function replaceText(path: string, text: string): Promise<void> {
     if (!back.equals(Buffer.from(text, 'utf8'))) throw new Error('verify')
     replaceStageHook?.()
     await notLink(path)
-    await rename(partial, path)
+    await renameWhenFree(partial, path)
   } catch (err) {
     await rm(partial, { force: true }).catch(() => undefined)
     throw err

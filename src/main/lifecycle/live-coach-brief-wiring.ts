@@ -76,6 +76,10 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
     person: loadPerson,
     deal: loadDeal,
     ownOrg: () => orgOfAddress(authStatus().email),
+    self: () => ({
+      email: authStatus().email ?? undefined,
+      names: [readableSettings()?.profile?.name, authStatus().name]
+    }),
     ownDomains: () => deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain }),
     aliasToAccount() {
       const settings = readableSettings()

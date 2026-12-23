@@ -14,11 +14,12 @@
 
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import managedNodeManifest from '@shared/managed-node-manifest.json'
 import { system32Path } from './windows-system-root'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 
 export const MANAGED_NODE_VERSION = managedNodeManifest.version
 export const MANAGED_NODE_ASSETS = managedNodeManifest.assets
@@ -158,7 +159,7 @@ export function vcredistQuietArgs(): string[] {
 export function promoteManagedNodeExtract(tmpDir: string, destRoot: string): void {
   mkdirSync(dirname(destRoot), { recursive: true })
   rmSync(destRoot, { recursive: true, force: true })
-  renameSync(tmpDir, destRoot)
+  renameWhenFreeSync(tmpDir, destRoot)
   writeManagedNodeMarker(destRoot)
 }
 

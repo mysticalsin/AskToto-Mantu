@@ -747,7 +747,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
 
   const status: StatusCounts = {
     meetings: indexedMeetings.length,
-    people: rawPeople.length,
+    // 'you' is the user's own promise ledger, not a person they met.
+    people: rawPeople.filter((p) => p.id !== 'you').length,
     accounts: rawAccounts.length,
     deals: rawDeals.length,
     nodes: rawNodes.length,

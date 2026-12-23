@@ -92,7 +92,14 @@ type CurrentSettingsRef = {
   } | null
 }
 
-export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice: (message: string | null) => void) {
+export function useCloudSpeechConsent(
+  settingsRef: CurrentSettingsRef,
+  onNotice: (message: string | null) => void,
+  /** A start was given up (cancelled, or refused before consent): nothing chosen for it may carry over. */
+  onAbandoned?: () => void
+) {
+  const abandoned = useRef(onAbandoned)
+  abandoned.current = onAbandoned
   if (!onDevicePrimed || settingsRef.current?.asrEngine !== primedEngine) {
     primedEngine = settingsRef.current?.asrEngine
     void primeOnDeviceSpeech()
@@ -106,6 +113,10 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
     (rescueExisting: boolean, engine: CloudSpeechEngine, source: AudioSource, afterStart?: () => void): void => {
       if (checking.current) return
       checking.current = true
+      const refuse = (message: string): void => {
+        onNotice(message)
+        abandoned.current?.()
+      }
       const tracks: Track[] =
         source === 'mic' ? ['microphone'] : source === 'system' ? ['system'] : ['microphone', 'system']
       void window.toto
@@ -117,7 +128,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
             latest.brokerSpeech.engine !== engine ||
             !stillAsksFor(latest.audioSource, source)
           ) {
-            onNotice('Cloud speech settings changed. Start Listen again to review the current selection.')
+            refuse('Cloud speech settings changed. Start Listen again to review the current selection.')
             return
           }
           const selected = selectCloudSpeechStartRoute(capability, engine)
@@ -136,7 +147,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
             return
           }
           if (!selected.ok) {
-            onNotice(
+            refuse(
               leanStartMessage(selected.code, plan?.facts ?? null) ??
                 cloudSpeechStartMessage(undefined, plan?.facts?.backup)
             )
@@ -144,7 +155,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
           }
           setRequest({ rescueExisting, engine, source, tracks, route: selected.selected, afterStart })
         })
-        .catch(() => onNotice('Cloud speech readiness could not be verified. Listen did not start.'))
+        .catch(() => refuse('Cloud speech readiness could not be verified. Listen did not start.'))
         .finally(() => {
           checking.current = false
         })
@@ -155,6 +166,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
   const cancel = useCallback((): void => {
     waiting.current = null // a held first-run start is abandoned too
     setRequest(null)
+    abandoned.current?.()
   }, [])
   /** True when this start is held (or already being held) until on-device speech is ready; it then starts by itself. */
   const holdForOnDevice = useCallback(

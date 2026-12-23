@@ -27,7 +27,6 @@ import { hasMeetingFlag, parse, readMeetingFields } from '../features/meetings/m
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, writeSaved, parseRecapMarkdown } from '../transcripts'
 import {
   listEntities,
-  readPerson,
   readAccount,
   readDeal,
   readIndex,
@@ -36,6 +35,7 @@ import {
   slugify
 } from './store'
 import { readAliasMap, resolveEntitySlug, type AliasMap } from './corrections'
+import { isUser, readContact } from './who-said'
 import {
   AGENTS_MD,
   AI_NOTICE,
@@ -463,7 +463,7 @@ export async function publishEntity(
   let md: string | null = null
   let meetings: MeetingRef[] = []
   if (kind === 'person') {
-    const p = readPerson(s, id)
+    const p = readContact(s, id)
     if (p) {
       meetings = p.meetings
       md = renderPersonPage(p, confidential)
@@ -582,7 +582,7 @@ export async function publishMeetingCard(
   const attendeeLinks: string[] = []
   if (extraction) {
     for (const p of extraction.people) {
-      if (!p.name.trim()) continue
+      if (!p.name.trim() || isUser(p.name, s.profile?.name ?? '')) continue
       const pid = resolveEntitySlug(aliasMap, 'person', p.name)
       attendeeLinks.push(mdLink(p.name, `../people/${pid}.md`))
     }
@@ -679,7 +679,7 @@ function readAllMeetingRefs(s: Settings): MeetingRef[] {
   const seen = new Map<string, MeetingRef>()
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) {
-      const e = kind === 'person' ? readPerson(s, id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
+      const e = kind === 'person' ? readContact(s, id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
       for (const m of e?.meetings ?? []) if (!seen.has(m.file)) seen.set(m.file, m)
     }
   }
@@ -697,7 +697,7 @@ export async function publishIndexes(s: Settings, knownConfidential?: Set<string
     .map((id) => readAccount(s, id))
     .filter((a): a is AccountEntity => !!a)
   const people = listEntities(s, 'person')
-    .map((id) => readPerson(s, id))
+    .map((id) => readContact(s, id))
     .filter((p): p is PersonEntity => !!p)
   const deals = listEntities(s, 'deal')
     .map((id) => readDeal(s, id))
