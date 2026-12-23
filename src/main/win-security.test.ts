@@ -724,6 +724,13 @@ describe('policy accessors — the ACL probe is off the per-ask and per-tick pat
     }
   })
 
+  it('honours a policy an editor or PowerShell saved with a byte order mark', () => {
+    writeFileSync(policy, '\uFEFF' + JSON.stringify({ allowedProviders: ['dust'], lockedKeys: ['provider'] }))
+    expect(getLockedKeys()).toEqual(['provider'])
+    expect(getAllowedProviders()).toEqual(['dust'])
+    expect(JSON.parse(readTrustedAdminManaged(policy) as string).lockedKeys).toEqual(['provider'])
+  }, 20_000)
+
   it('does not re-probe once per call — five ticks worth of reads cost one spawn', () => {
     const base = Date.now()
     vi.useFakeTimers()
