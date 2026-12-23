@@ -4,13 +4,17 @@ import type { DashboardData } from '../types/data'
 
 const meetings = (n: number): string => `${n} meeting${n === 1 ? '' : 's'}`
 
+export function unreadCounts(data: DashboardData): { failed: number; waiting: number } {
+  const listed = (state: 'waiting' | 'failed'): number =>
+    data.unread_total?.[state] ?? (data.unread_meetings ?? []).filter((m) => m.state === state).length
+  return { failed: Math.max(data.ingest_errors.length, listed('failed')), waiting: listed('waiting') }
+}
+
 /** Meetings nothing is known about yet, said out loud: could not be read, waiting, or waiting for an AI. */
 export function UnreadMeetings({ data }: { data: DashboardData }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
-  const unread = data.unread_meetings ?? []
-  const failed = Math.max(data.ingest_errors.length, unread.filter((m) => m.state === 'failed').length)
-  const waiting = unread.filter((m) => m.state === 'waiting').length
+  const { failed, waiting } = unreadCounts(data)
   if (failed + waiting === 0) return null
   const ready = data.ai_ready !== false
   const retry = (): void => {

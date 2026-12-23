@@ -385,6 +385,8 @@ export interface DashboardData {
   ingest_errors: IngestError[]
   /** Absent only in older fixtures. */
   unread_meetings?: UnreadMeeting[]
+  /** Every unread meeting; the list above stops at the newest ones. */
+  unread_total?: Record<UnreadMeeting['state'], number>
   ai_ready?: boolean
   company_suggestions?: CompanySuggestion[]
   status: StatusCounts

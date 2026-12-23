@@ -178,9 +178,14 @@ export function scrubJournalEntry(entry: CorrectionEntry, scope: JournalScope): 
         const deadForms = fromDead && !intoDead ? { kind, fromId, intoId, forms: from.forms } : undefined
         return tombstone(entry, deadForms)
       }
-      if (!from.touched && !into.touched) return keep(entry)
+      // What Undo would put back on other records is dropped when it cites the meeting.
+      const citedByUndo = mentions(snap.undo, scope.file)
+      if (!from.touched && !into.touched && !citedByUndo) return keep(entry)
       return {
-        item: { ...entry, snapshot: { fromEntity: from.side, intoEntity: into.side } },
+        item: {
+          ...entry,
+          snapshot: { fromEntity: from.side, intoEntity: into.side, ...(citedByUndo ? {} : { undo: snap.undo }) }
+        },
         tombstoned: false,
         redacted: true
       }

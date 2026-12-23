@@ -33,7 +33,7 @@ import {
 } from './store'
 import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
 import { resolveAccountSlug, sameCompany } from './company-name'
-import { verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
+import { groundedQuote, verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
 
 /** The user's own ledger (MQA-244). Deliberately one of the role labels extraction filters out, so it can never
  *  mint a competing person entity with this slug — those names are filtered out before they reach the
@@ -419,7 +419,7 @@ export async function mergeExtraction(
           value: x.deal.win_likelihood_band,
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.band_evidence,
+          quote: bandConfidence === 'EXTRACTED' ? x.deal.band_evidence : '',
           confidence: bandConfidence
         },
         eqStrict
@@ -457,7 +457,7 @@ export async function mergeExtraction(
           value: { value: x.deal.amount.value, currency: x.deal.amount.currency },
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.amount.quote,
+          quote: groundedQuote(x.deal.amount.quote, preparedText),
           confidence: verified ? 'EXTRACTED' : 'AMBIGUOUS',
           state: verified ? 'verified' : 'extracted'
         },
@@ -472,7 +472,7 @@ export async function mergeExtraction(
           value: x.deal.close_date.value,
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.close_date.quote,
+          quote: groundedQuote(x.deal.close_date.quote, preparedText),
           confidence: verified ? 'EXTRACTED' : 'AMBIGUOUS',
           state: verified ? 'verified' : 'extracted'
         },

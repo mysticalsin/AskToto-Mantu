@@ -53,6 +53,7 @@ import {
 } from './store'
 import { cachedAliasMap } from './alias-map-cache'
 import { acceptIsStale, VALUE_CHANGED_ERROR } from './field-provenance'
+import { changedSinceMerge, renamedByMerge, restoreRenamed } from './merge-undo'
 import { laterEditTouchesMerge, UNMERGE_BLOCKED_ERROR } from './unmerge-guard'
 
 export { readFieldProvenance } from './field-provenance'
@@ -802,11 +803,8 @@ function unionAliases(existing: string[], additions: string[]): string[] {
 
 // ── entity_rename ────────────────────────────────────────────────────────────
 
-/** Normalized "known surface forms" of an entity right before a rename mutates its own aliases: the old
- *  name plus every alias already on file (itself accumulated from earlier renames/merges). This is the
- *  match set the retroactive sweep below uses to decide whether an already-baked display string
- *  elsewhere is "about this entity" — slugify-normalized, matching every other alias lookup in this
- *  file, so an accented/cased variant still matches. */
+/** The old name plus every alias, slugified: what the sweep below matches baked display strings against, so an
+ *  accented or cased variant still matches. */
 function surfaceFormKeys(oldName: string, priorAliases: string[]): Set<string> {
   const keys = new Set<string>()
   for (const name of [oldName, ...priorAliases]) {
@@ -1117,7 +1115,7 @@ async function applyMerge(
 function precheckMerge(
   s: Settings,
   payload: { kind: EntityKind; fromId: string; intoId: string }
-): { ok: true; snapshot: { fromEntity: unknown; intoEntity: unknown } } | { ok: false; error: string } {
+): { ok: true; snapshot: { fromEntity: unknown; intoEntity: unknown; undo: unknown } } | { ok: false; error: string } {
   if (payload.fromId === payload.intoId) return { ok: false, error: 'Cannot merge an entity into itself.' }
   const from = readTypedEntity(s, payload.kind, payload.fromId)
   const into = readTypedEntity(s, payload.kind, payload.intoId)
@@ -1125,7 +1123,11 @@ function precheckMerge(
   if (!into) return { ok: false, error: 'Target entity not found.' }
   return {
     ok: true,
-    snapshot: { fromEntity: JSON.parse(JSON.stringify(from)), intoEntity: JSON.parse(JSON.stringify(into)) }
+    snapshot: {
+      fromEntity: JSON.parse(JSON.stringify(from)),
+      intoEntity: JSON.parse(JSON.stringify(into)),
+      undo: renamedByMerge(s, payload.kind, from, into.name)
+    }
   }
 }
 
@@ -1175,11 +1177,8 @@ type ResolvedUnmerge = {
   intoEntity: PersonEntity | AccountEntity | DealEntity
 }
 
-/** Read-only validation for an unmerge — finds the target `entity_merge` entry, confirms it carries a
- *  snapshot, and schema-parses both sides. Split out from applyUnmerge (Fix D) so unmergeEntities can run
- *  this BEFORE appending the journal entry (the commit point must precede the mutation), while
- *  replayCorrections' call into applyUnmerge still gets the identical validation, once, not a second
- *  parallel implementation of it. */
+/** Read-only validation for an unmerge: finds the `entity_merge` entry, confirms it carries a snapshot and parses
+ *  both sides. Separate from applyUnmerge so the journal entry can commit before the mutation (Fix D). */
 function resolveUnmergeRestore(
   payload: { targetSeq: number },
   journal: CorrectionEntry[]
@@ -1188,10 +1187,8 @@ function resolveUnmergeRestore(
     (e): e is Extract<CorrectionEntry, { kind: 'entity_merge' }> =>
       e.seq === payload.targetSeq && e.kind === 'entity_merge'
   )
-  // MQA-016: a journal that reached this build with a duplicated seq (written by a pre-fix build, or by a
-  // fork resolved elsewhere) makes "Undo" ambiguous — and applyUnmerge whole-file overwrites BOTH sides
-  // from the snapshot, so picking the first match silently restores an unrelated pair of entities over
-  // their current state. Refuse instead; nothing is restored and nothing is journaled.
+  // MQA-016: a duplicated seq makes Undo ambiguous, and the first match could restore an unrelated pair over their
+  // current state. Refuse instead; nothing is restored and nothing is journaled.
   if (matches.length > 1) {
     return {
       ok: false,
@@ -1218,15 +1215,12 @@ async function applyUnmerge(
   const { entry, fromEntity, intoEntity } = resolved.resolved
   await writeTypedEntity(s, entry.payload.kind, entry.payload.fromId, fromEntity)
   await writeTypedEntity(s, entry.payload.kind, entry.payload.intoId, intoEntity)
+  await restoreRenamed(s, entry.payload.kind, intoEntity.name, entry.snapshot?.undo)
   return { ok: true }
 }
 
-/** Restore both entity files from the `entity_merge` journal entry at `targetSeq`, exactly as they were
- *  before that merge — un-tombstoning the source. Refuses (never partially applies) when the target
- *  entry doesn't exist, carries no snapshot, or (Q05 / D8-8) when any later journal entry touched either
- *  side: the restore is a point-in-time snapshot, so it would discard that later edit. Graph edges and the
- *  merge-time dependents repaint are NOT reverted; a rebuild replays the merge, the sweep and this unmerge
- *  in order, so live and rebuilt dependents converge anyway. */
+/** Puts both records and what the merge renamed back. Refuses, never partially, when the merge entry is unusable or
+ *  either side changed since (Q05 / D8-8): an edit, or a meeting read into the target. Graph edges are not reverted. */
 export async function unmergeEntities(
   s: Settings,
   payload: { targetSeq: number }
@@ -1237,7 +1231,10 @@ export async function unmergeEntities(
     if (!gate.ok) return { ok: false, error: gate.error }
     const resolved = resolveUnmergeRestore(payload, gate.entries)
     if (!resolved.ok) return { ok: false, error: resolved.error }
-    if (laterEditTouchesMerge(gate.entries, resolved.resolved.entry)) return { ok: false, error: UNMERGE_BLOCKED_ERROR }
+    const { entry, fromEntity, intoEntity } = resolved.resolved
+    const target = readTypedEntity(s, entry.payload.kind, entry.payload.intoId)
+    if (laterEditTouchesMerge(gate.entries, entry) || changedSinceMerge(target, fromEntity, intoEntity))
+      return { ok: false, error: UNMERGE_BLOCKED_ERROR }
     await appendCorrectionEntry(s, { seq: 0, at, kind: 'entity_unmerge', payload }, gate)
     const r = await applyUnmerge(s, payload, gate.entries)
     if (!r.ok) return { ok: false, error: r.error }

@@ -1,6 +1,6 @@
 /**
- * When two written names are certainly one company: the same letters and digits, in any script, and the same legal
- * form in any spelling. A different or missing form is only ever a suggestion for a person to decide.
+ * When two written names are certainly one company: the same letters, digits and `& + #`, in any script, and the same
+ * legal form in any spelling. A different or missing form is only ever a suggestion for a person to decide.
  */
 import { createHash } from 'node:crypto'
 import type { EntityKind, MeetingExtraction } from '@shared/brain'
@@ -31,7 +31,8 @@ function parse(name: string): { base: string; form: string } {
   // "Ferro & Co" is a name, not "Ferro &" plus a legal form.
   while (tokens.length > 1 && Object.hasOwn(FORMS, tokens.at(-1)!) && !/^(&|and|et)$/.test(tokens.at(-2)!))
     forms.unshift(FORMS[tokens.pop()!]!)
-  const base = tokens.join('').replace(/[^\p{L}\p{N}\p{M}]+/gu, '')
+  // & + # tell companies apart (AT&T / ATT, C# Labs / C Labs); other punctuation does not.
+  const base = tokens.join('').replace(/[^\p{L}\p{N}\p{M}&+#]+/gu, '')
   return { base: base || name, form: forms.join(' ') }
 }
 

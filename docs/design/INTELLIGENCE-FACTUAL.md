@@ -4,7 +4,7 @@ Scope: the Intelligence window. It reuses the existing tokens and components; no
 
 ## Rule
 
-A meeting no model has read is stored as its state only. Nothing is guessed from its text: no company, person, deal, promise, signal or topic. What older versions stored that way is removed after start, in batches, and the meeting is queued again. A name a person typed stays, with none of the guessed items. A name a person typed stays, with none of the guessed items.
+A meeting no model has read is stored as its state only. Nothing is guessed from its text: no company, person, deal, promise, signal or topic. What older versions stored that way is removed after start, in batches, and the meeting is queued again. A name a person typed stays, with none of the guessed items. A record with a decision, mark, reason, done state, pin, edit or merge by a person is left exactly as it is, guessed items included, and the person's own files are not touched. The choice is saved with the pending removal, so a quit halfway spares the same records. Nothing is removed while one of those files cannot be read.
 
 ## Unread meetings
 
@@ -22,7 +22,7 @@ Newest meeting first, up to three at once (one with a local model), paused while
 
 ## One company
 
-The same letters and digits in any script, plus the same legal form in any spelling, is one record. A different or missing legal form is only suggested, in Accounts: "Same company? Acme / Acme Inc." with Merge and Keep apart. Merge is the journaled merge, with Undo while the app stays open (afterwards from the record page in Métis).
+The same letters, digits and `& + #` in any script, plus the same legal form in any spelling, is one record. A different or missing legal form is only suggested, in Accounts: "Same company? Acme / Acme Inc." with Merge and Keep apart. Merge is the journaled merge, with Undo while the app stays open (afterwards from the record page in Métis). Undo puts both records back, and the company name on every deal and person the merge renamed. It is refused when the merged record changed since: an edit, a mark or a newly read meeting.
 
 ## Facts
 
@@ -30,6 +30,8 @@ The same letters and digits in any script, plus the same legal form in any spell
 |---|---|
 | Win likelihood nobody reviewed | "Good (unconfirmed)" with the existing Accept control; no colour, no chart count |
 | Stage not stated | "Stage unknown" |
+| Band, amount or date evidence not found in the transcript | The value stays, without the quote |
+| Unread backlog | Counts every unread meeting, although the list stops at the newest 200 |
 | Paraphrase | Plain text, no quote marks. "Quoted evidence" only when every item has a quote |
 
 ## Not covered yet

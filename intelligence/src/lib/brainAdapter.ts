@@ -231,6 +231,7 @@ export interface BrainRead {
   decisionsUnavailable?: boolean
   /** Meetings no model has read yet, with only what is certain about them. */
   unread?: UnreadMeeting[]
+  unread_total?: DashboardData['unread_total']
   /** False when no AI is set up to read them. */
   ai_ready?: boolean
   company_suggestions?: CompanySuggestion[]
@@ -761,6 +762,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     people: peopleOut,
     meetings_feed: meetingsFeed,
     unread_meetings: b.unread ?? [],
+    unread_total: b.unread_total,
     ai_ready: b.ai_ready ?? true,
     company_suggestions: b.company_suggestions ?? [],
     warnings: rawWarnings,

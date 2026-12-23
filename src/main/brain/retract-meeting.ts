@@ -18,6 +18,7 @@ import {
   removeMeetingCard,
   wikiDir
 } from './publish'
+import { type CleanupProtection, protector } from './cleanup-protection'
 import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
 import { readAliasMap, resolveEntitySlug } from './corrections'
@@ -112,6 +113,8 @@ interface PendingItem {
   reason: RetractReason
   dead: string[]
   removed: string[]
+  /** Set for a cleanup of old guesses: what it must not touch, so a resume after a quit spares the same records. */
+  cleanup?: CleanupProtection
   /** Lower-cased names of deleted entities, kept only until the retraction completes (lint warning pruning). */
   names?: string[]
 }
@@ -124,6 +127,22 @@ const PENDING_REL = 'retract-pending.json'
 const KINDS = ['person', 'account', 'deal'] as const
 type Entity = PersonEntity | AccountEntity | DealEntity
 type Store = Record<EntityKind, Map<string, Entity>>
+
+/** What several retractions in one batch share, so each file is read once. */
+interface Batch {
+  store: Store
+  /** Per stored extraction: its meeting and the fingerprints of its promises. */
+  extractions?: Map<string, { source: string; keys: string[] }>
+}
+
+function readExtractions(s: Settings): NonNullable<Batch['extractions']> {
+  const out: NonNullable<Batch['extractions']> = new Map()
+  for (const slug of listMeetingExtractions(s)) {
+    const x = readMeetingExtraction(s, slug)
+    if (x) out.set(slug, { source: x.source_file ?? '', keys: x.commitments.map((c) => keyFp(c.text)) })
+  }
+  return out
+}
 
 const emptyCounts = (): RetractionCounts => ({
   items: 0,
@@ -301,8 +320,8 @@ async function retractLocked(
   file: string,
   reason: RetractReason,
   counts: RetractionCounts,
-  shared?: Store,
-  keep?: ReadonlySet<string>
+  batch: Batch = { store: loadStore(s) },
+  cleanup?: CleanupProtection
 ): Promise<{
   complete: boolean
   store: Store
@@ -313,9 +332,16 @@ async function retractLocked(
   const pending = readPending(s)
   const prior = pending.items[file]
   const item: PendingItem = prior ?? { at: new Date().toISOString(), reason, dead: [], removed: [] }
+  // A later retraction for another reason (the person deletes the meeting) spares nothing.
+  if (item.reason !== reason) {
+    delete item.cleanup
+    item.reason = reason
+  }
+  if (cleanup) item.cleanup = cleanup
   await writePending(s, { v: 1, items: { ...pending.items, [file]: item } })
 
-  const store = shared ?? loadStore(s)
+  const { store } = batch
+  const protect = item.cleanup ? protector(store, item.cleanup) : undefined
   const aliasMap = readAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
   const tally = newTally()
   const dead = new Set(item.dead)
@@ -340,13 +366,15 @@ async function retractLocked(
 
   for (const kind of KINDS) {
     for (const [slug, entity] of [...store[kind]]) {
+      const protection = protect?.(kind, slug, entity)
+      if (protection === 'hold') continue
       const r = retract(kind, entity)
       if (!r.touched) continue
       touched.add(`${kind}:${slug}`)
       if (r.supported) {
         store[kind].set(slug, r.entity)
         changed.add(`${kind}:${slug}`)
-      } else if (r.humanKept || keep?.has(`${kind}:${slug}`)) {
+      } else if (r.humanKept || protection === 'keep') {
         store[kind].set(slug, reduce(kind, r.entity))
         changed.add(`${kind}:${slug}`)
         counts.entities_reduced += 1
@@ -367,12 +395,11 @@ async function retractLocked(
   const removed = new Set(item.removed)
   const surviving = new Set<string>()
   let extractionSeen = false
-  for (const slug of listMeetingExtractions(s)) {
-    const x = readMeetingExtraction(s, slug)
-    if (!x) continue
-    const own = x.source_file === file
+  batch.extractions ??= readExtractions(s)
+  for (const x of batch.extractions.values()) {
+    const own = x.source === file
     extractionSeen ||= own
-    for (const c of x.commitments) (own ? removed : surviving).add(keyFp(c.text))
+    for (const key of x.keys) (own ? removed : surviving).add(key)
   }
   counts.extractions = extractionSeen ? 1 : 0
   for (const k of tally.commitmentKeys) removed.add(keyFp(k))
@@ -386,12 +413,16 @@ async function retractLocked(
   const scope: JournalScope = {
     file,
     dead,
-    removedKeys: removed,
+    // The cleanup never scrubs what a person wrote about a promise, not even in an old copy.
+    removedKeys: item.cleanup ? new Set() : removed,
     survivingKeys: surviving,
     resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
   }
   let complete = true
-  const journal = await scrubLiveJournal(s, scope)
+  // Nothing a person entered is about a record the cleanup removes, so their own files stay untouched.
+  const journal = item.cleanup
+    ? { ok: true, tombstoned: 0, redacted: 0, deadForms: [] }
+    : await scrubLiveJournal(s, scope)
   if (journal.ok) {
     counts.journal_tombstoned = journal.tombstoned
     counts.journal_redacted = journal.redacted
@@ -409,21 +440,23 @@ async function retractLocked(
       changed.add(`${gone.kind}:${gone.intoId}`)
     }
   } else complete = false
-  try {
-    const marks = scrubHumanMarks(await readHumanMarks(s), scope)
-    if (marks.removed > 0) await writeMarks(s, marks.marks)
-    counts.marks_removed = marks.removed
-  } catch (error) {
-    mainLog.warn(`[brain] human marks could not be scrubbed after a retraction: ${String(error)}`)
-    complete = false
-  }
-  try {
-    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
-    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
-  } catch (error) {
-    mainLog.warn(`[brain] deal decisions could not be scrubbed after a retraction: ${String(error)}`)
-    complete = false
-  }
+  if (!item.cleanup)
+    try {
+      const marks = scrubHumanMarks(await readHumanMarks(s), scope)
+      if (marks.removed > 0) await writeMarks(s, marks.marks)
+      counts.marks_removed = marks.removed
+    } catch (error) {
+      mainLog.warn(`[brain] human marks could not be scrubbed after a retraction: ${String(error)}`)
+      complete = false
+    }
+  if (!item.cleanup)
+    try {
+      const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+      if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+    } catch (error) {
+      mainLog.warn(`[brain] deal decisions could not be scrubbed after a retraction: ${String(error)}`)
+      complete = false
+    }
 
   for (const key of changed) {
     const [kind, slug] = [key.slice(0, key.indexOf(':')) as EntityKind, key.slice(key.indexOf(':') + 1)]
@@ -552,37 +585,44 @@ export async function retractMeeting(
 }
 
 /**
- * Several meetings at once, for cleanup jobs: the entity files are read once and the wiki is refreshed once.
- * `settled` runs under the entity lock for each meeting whose retraction is complete; the rest stay pending.
+ * Several meetings at once, for cleanup jobs: the entity files and stored extractions are read once and the wiki is
+ * refreshed once. `settled` runs under the entity lock for each meeting whose retraction is complete, and removes its
+ * stored extraction; the rest stay pending.
  */
 export async function retractMeetings(
   s: Settings,
   files: readonly string[],
   reason: RetractReason,
   settled: (file: string) => void,
-  /** `kind:id` of entities to keep with their human fields only, even when no meeting supports them any more. */
-  keep?: ReadonlySet<string>
+  /** Read under the entity lock, so nothing a person enters meanwhile is missed. null: remove nothing. */
+  protection: () => Promise<CleanupProtection | null>
 ): Promise<void> {
   if (!(await exists(brainDir(s)))) return files.forEach(settled)
   const counts = emptyCounts()
   const changed = new Set<string>()
   const deleted: Array<[EntityKind, string]> = []
   const store = await withEntityLock(async () => {
-    const shared = loadStore(s)
+    const batch: Batch = { store: loadStore(s) }
+    const cleanup = await protection()
+    if (!cleanup) return batch.store
     for (const file of files) {
       let complete = false
       try {
-        const run = await retractLocked(s, file, reason, counts, shared, keep)
+        const run = await retractLocked(s, file, reason, counts, batch, cleanup)
         for (const key of run.changed) changed.add(key)
         deleted.push(...run.deleted)
         complete = run.complete
-        if (complete) settled(file)
+        if (complete) {
+          settled(file)
+          // Its promises no longer count as stated by a surviving meeting.
+          for (const [slug, x] of batch.extractions ?? []) if (x.source === file) batch.extractions?.delete(slug)
+        }
       } catch (error) {
         mainLog.warn(`[brain] retraction of a meeting did not finish: ${String(error)}`)
       }
       auditLog('brain.meeting_retracted', { meetingRef: auditMeetingRef(file), reason, complete })
     }
-    return shared
+    return batch.store
   })
   await refreshWiki(s, files, { store, changed, deleted }, counts).catch((error) =>
     mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)

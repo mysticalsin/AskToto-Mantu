@@ -20,7 +20,7 @@ export interface UnreadMeeting {
   state: 'waiting' | 'failed'
 }
 
-/** The most meetings whose note is opened for a title; a longer backlog shows its newest ones. */
+/** The most meetings whose note is opened for a title; a longer backlog lists its newest ones and counts them all. */
 const LIMIT = 200
 const headers = new Map<string, { version: string; header: Omit<UnreadMeeting, 'state' | 'file'> | null }>()
 
@@ -45,11 +45,15 @@ export async function unreadMeetings(
   s: Settings,
   ledger: BrainIndex['ingested'],
   confidential: ReadonlySet<string>
-): Promise<UnreadMeeting[]> {
+): Promise<{ unread: UnreadMeeting[]; unread_total: Record<UnreadMeeting['state'], number> }> {
   const rows = Object.entries(ledger)
     // Team-folder meetings are not on the user's own list.
     .filter(([key, r]) => !r.ok && !key.includes('/') && !confidential.has(key) && !APP_NOTE_FILE.test(basename(key)))
     .map(([key, record]) => ({ key, record }))
+  const stateOf = (record: BrainIndex['ingested'][string]): UnreadMeeting['state'] =>
+    isPendingIngestRecord(record) ? 'waiting' : 'failed'
+  const total = { waiting: 0, failed: 0 }
+  for (const { record } of rows) total[stateOf(record)] += 1
   const out: UnreadMeeting[] = []
   for (const { key, record } of newestFirst(rows).slice(0, LIMIT)) {
     const version = record.sourceVersion ?? String(record.at)
@@ -57,7 +61,10 @@ export async function unreadMeetings(
     if (cached?.version !== version) {
       const source = await readSourceText(join(resolveMeetingsFolder(s), key))
       // A note that is gone, not on this device, or covered by a retention rule is not listed.
-      if (source.status !== 'ok' || retentionGate(s, source.text)) continue
+      if (source.status !== 'ok' || retentionGate(s, source.text)) {
+        total[stateOf(record)] -= 1
+        continue
+      }
       const fields = readMeetingFields(source.text)
       const header = {
         title: fields.title || key.replace(/\.md$/, ''),
@@ -67,8 +74,7 @@ export async function unreadMeetings(
       cached = { version, header }
       headers.set(key, cached)
     }
-    if (cached.header)
-      out.push({ file: key, ...cached.header, state: isPendingIngestRecord(record) ? 'waiting' : 'failed' })
+    if (cached.header) out.push({ file: key, ...cached.header, state: stateOf(record) })
   }
-  return out
+  return { unread: out, unread_total: total }
 }
