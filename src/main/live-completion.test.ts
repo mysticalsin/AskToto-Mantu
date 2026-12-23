@@ -589,6 +589,25 @@ describe('the cheap model hands a question over', () => {
     expect(stepUpModule?.hasStepUpModel('custom', none, { mode: 'answer' })).toBe(false)
   })
 
+  it.each([
+    ['codex-cli', 'gpt-6-luna'],
+    ['codex-cli', 'gpt-6.3-astra'],
+    ['openai', 'gpt-4.1'],
+    ['anthropic', 'claude-haiku-4-5']
+  ] as const)('%s with %s picked does not hand over to the same request, billed twice', (provider, model) => {
+    const picked = { providerModels: { [provider]: model }, providerModelsThinking: {}, providerModelsDeep: {} }
+    expect(stepUpModule?.hasStepUpModel(provider, picked, { mode: 'answer' })).toBe(false)
+  })
+
+  it('a picked model that takes more effort one step up still hands over', () => {
+    const picked = {
+      providerModels: { anthropic: 'claude-sonnet-5-6' },
+      providerModelsThinking: {},
+      providerModelsDeep: {}
+    }
+    expect(stepUpModule?.hasStepUpModel('anthropic', picked, { mode: 'answer' })).toBe(true)
+  })
+
   it('a second question starts cheap again, with the rule', () => {
     const a = ask()
     a.say(0, MARKER)

@@ -6,10 +6,12 @@
  * ask, and the request after it carries no rule.
  */
 import type { AskStart, Settings } from '@shared/ipc'
+import { claudeParams, wireParams } from '@shared/model-ladder'
 import {
   applyInteractiveGuardrail,
   type ModelTier,
   pinsDustBaseAgent,
+  PROVIDERS,
   type ProviderId,
   reasoningEffortFor,
   resolveModelTier
@@ -17,6 +19,19 @@ import {
 import { createStepUpGate, mayAskForStepUp, STEP_UP_RULE } from '@shared/step-up-signal'
 
 type ModelSettings = Pick<Settings, 'providerModels' | 'providerModelsThinking' | 'providerModelsDeep'>
+
+/** True when asking `model` again one step up sends a different request. A CLI's flags follow the model. */
+function sendsMoreEffort(provider: ProviderId, model: string, mode: string): boolean {
+  const { kind } = PROVIDERS[provider]
+  if (kind === 'cli') return false
+  const sent = (tier: ModelTier): string => {
+    const effort = reasoningEffortFor(provider, tier, false)
+    return JSON.stringify(
+      kind === 'anthropic' ? claudeParams(model, { mode, effort }).body : wireParams(provider, model, effort).fields
+    )
+  }
+  return sent('think') !== sent('base')
+}
 
 /** True when one step up is a different model on `provider`, or the same model with more effort. */
 export function hasStepUpModel(
@@ -40,8 +55,7 @@ export function hasStepUpModel(
           )
         )
   const up = at('think')
-  const moreEffort = reasoningEffortFor(provider, 'think', false) !== reasoningEffortFor(provider, 'base', false)
-  return up !== '' && (up !== at('base') || moreEffort)
+  return up !== '' && (up !== at('base') || sendsMoreEffort(provider, up, ask.mode))
 }
 
 export interface StepUpLeg {

@@ -4,19 +4,19 @@
  */
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 
-// Approximate rank of each paid provider's cheap model by list price; free tiers come ahead of all of them.
+// Rank of each provider's cheap model by list price (model-prices.ts, unknown ones last); free tiers come first.
 const BY_PRICE: readonly ProviderId[] = [
   'nvidia',
   'groq',
   'mistral',
   'gemini',
   'openrouter',
-  'deepseek',
   'openai',
+  'anthropic',
+  'deepseek',
   'minimax',
   'grok',
-  'kimi',
-  'anthropic'
+  'kimi'
 ]
 
 export function failoverOrder(input: { userOrder: readonly string[]; cliFirst: boolean }): ProviderId[] {

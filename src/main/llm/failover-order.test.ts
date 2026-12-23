@@ -10,8 +10,10 @@ describe('failoverOrder', () => {
   it('puts the cheaper ready provider first when the person set no order', () => {
     const order = failoverOrder({ userOrder: [], cliFirst: false })
     expect(at(order, 'groq')).toBeLessThan(at(order, 'openai'))
-    expect(at(order, 'deepseek')).toBeLessThan(at(order, 'anthropic'))
-    expect(at(order, 'openai')).toBeLessThan(at(order, 'anthropic'))
+    // Haiku 5.5 lists below DeepSeek Flash, and both below Grok.
+    expect(at(order, 'anthropic')).toBeLessThan(at(order, 'deepseek'))
+    expect(at(order, 'openai')).toBeLessThan(at(order, 'deepseek'))
+    expect(at(order, 'anthropic')).toBeLessThan(at(order, 'grok'))
   })
 
   it("the person's own order wins, then the rest cheapest first", () => {
