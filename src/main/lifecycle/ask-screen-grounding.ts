@@ -117,7 +117,7 @@ export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): 
     if ((wasVisionAsk || req.wantsScreenContext) && visualCandidate && !preScreenExcluded && !privateViewOn()) {
       const esc = ocrCapture.escalateVisual(visualCandidate, req)
       if (esc.escalate) {
-        logInfo('[screen-ocr] step-2 visual escalation', {
+        logInfo('[screen-ocr] a picture would have helped; text only sent', {
           reason: esc.reason,
           pictureCount: esc.pictureCount
         })
@@ -149,7 +149,7 @@ export async function applyPostOcrScreenEnrichment(deps: AskScreenPostOcrDeps): 
         if (!privateViewOn() && modelSupportsVision(targetPid, targetModel)) {
           const esc = ocrCapture.escalateVisual(fallbackVisual, req)
           if (esc.escalate) {
-            logInfo('[screen-ocr] step-2 visual escalation (zero-text visual)', {
+            logInfo('[screen-ocr] picture with no text; nothing sent', {
               reason: esc.reason,
               pictureCount: esc.pictureCount
             })

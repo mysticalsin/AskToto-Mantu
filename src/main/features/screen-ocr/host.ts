@@ -13,7 +13,7 @@ import { decodeMainFrame, mainFingerprintBase64, mainNativeOps } from './main-na
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
-import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk, imageBytes } from './screen-ask'
+import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk } from './screen-ask'
 import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
 import { shouldEscalateScreenVisual, type VisualEscalationDecision } from './visual-escalation'
@@ -506,12 +506,11 @@ export const ocrCapture = {
     return ok
   },
   /**
-   * Step-2 visual escalation: called ONLY AFTER Step-1 on-device OCR AND all privacy gates pass.
-   * Attaches a compact base64 JPEG (`req.visionImage`) ONLY when charts, images, diagrams, visual
-   * prompts, or sparse/garbled OCR need deeper multimodal inspection on a vision-capable provider.
+   * Step-2 verdict: would a picture have helped (chart, photo, too little text)? It is logged only. The
+   * settings copy and `ProviderDef.vision` promise that no model gets pixels, so none are attached.
    */
   escalateVisual: (
-    rawImage: string | undefined,
+    _rawImage: string | undefined,
     req: { prompt: string; screenContext?: string; visionImage?: string }
   ): VisualEscalationDecision => {
     const ocrText = typeof req.screenContext === 'string' ? req.screenContext : ''
@@ -520,10 +519,6 @@ export const ocrCapture = {
       prompt: req.prompt,
       garbled: isGarbledOcrText(ocrText)
     })
-    if (decision.escalate && rawImage) {
-      const clean = imageBytes(rawImage)
-      if (clean.length > 0) req.visionImage = clean
-    }
     return decision
   },
   /**

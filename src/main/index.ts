@@ -7369,7 +7369,7 @@ function registerIpc(): void {
                 ? 120_000
                 : tier === 'think'
                   ? 90_000
-                  : req.mode === 'vision'
+                  : wasVisionAsk
                     ? 60_000
                     : 45_000
         // Each failover attempt re-derives a fresh, full idle budget with no shared cross-provider deadline —

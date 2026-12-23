@@ -25,6 +25,7 @@ export interface GroundRequest {
   prompt: string
   image?: string
   screenContext?: string
+  aboutScreen?: true
 }
 
 export interface GroundSnap {
@@ -88,6 +89,7 @@ export async function groundScreenAsk(req: GroundRequest, deps: GroundDeps): Pro
   if (deps.redact && text.trim()) text = redactSecrets(text)
   const usable = text.trim()
   req.mode = 'answer'
+  req.aboutScreen = true
   delete req.image
   req.screenContext = usable || NO_SCREEN_TEXT_MESSAGE
   if (!req.prompt.trim()) req.prompt = DEFAULT_SCREEN_PROMPT

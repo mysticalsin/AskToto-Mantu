@@ -1,3 +1,4 @@
+import type { AskMarks } from '@shared/ask-marks'
 import { contextRecord, neutralizeDelimiters, quoteAsData } from '@shared/context-authority'
 import type { AskStart } from '@shared/ipc'
 import type { ProviderKind, ProviderId } from '@shared/providers'
@@ -194,7 +195,9 @@ export function stableTranscriptTail(
 }
 
 /** The base user turn text for each ask mode (provider-agnostic). */
-function baseUserText(req: AskStart): string {
+function baseUserText(req: AskStart & AskMarks): string {
+  // A background job (coach, translation, extraction) words its own order; no document order around it.
+  if (req.job) return clippedTranscript(req.transcript, RECAP_TRANSCRIPT_CAP)
   switch (req.mode) {
     case 'summary':
       return (
