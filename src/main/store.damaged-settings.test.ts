@@ -204,7 +204,11 @@ describe('there is never a moment without a settings file', () => {
     writeFileSync(file(), 'half a fi')
     mkdirSync(file('settings.json.tmp'))
 
+    const pause = vi.spyOn(Atomics, 'wait')
     getSettings()
+    // Not saved, but what is served meanwhile is the backup on the protected side, without a pause at each read.
+    expect(getSettings()).toMatchObject({ ...PROTECTED, temperature: 0.33 })
+    expect(pause).toHaveBeenCalledTimes(1)
     expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
 
     expect(readFileSync(file(), 'utf8')).toBe('half a fi')

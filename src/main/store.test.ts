@@ -915,12 +915,12 @@ describe('store', () => {
   })
 
   describe('durable settings replace', () => {
-    it('writes settings through writeFileDurableSync at the save and the legacy migration', () => {
+    it('writes settings through writeFileDurableSync at the save, the legacy migration and a recovery', () => {
       const text = readModuleSource(__dirname, './store').text
       const calls = text.match(
         /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
       )
-      expect(calls).toHaveLength(2)
+      expect(calls).toHaveLength(3)
     })
   })
 

@@ -18,7 +18,7 @@
  * Pure and Electron free.
  */
 
-import { SETTINGS_STORES } from './data-store-settings'
+import { SETTINGS_STORES } from './data-store-settings-rows'
 
 export type DataStoreId =
   | 'meetings'

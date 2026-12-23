@@ -86,6 +86,7 @@ import {
   refusedSaveMessage,
   restoreMissingSettings,
   retireRecoveredCopy,
+  unsavedRecovery,
   type RecoveryIo
 } from './damaged-settings'
 import { preferredFreshAsrEngine, type FreshAsrEngine } from '@shared/asr-hardware-preference'
@@ -380,9 +381,9 @@ const recoveryIo: RecoveryIo = {
   policy: () => validatedManaged()
 }
 
-/** A file judged damaged is read once more first: an in-place writer may have been caught half way. */
+/** A damaged file is read once more first (a writer may be half way), but not again once a recovery failed. */
 function replaceDamaged(buf: Buffer, secondLook: boolean): Record<string, unknown> | null {
-  if (secondLook) return recoverDamagedSettings(settingsPath(), buf, recoveryIo)
+  if (secondLook || unsavedRecovery(settingsPath())) return recoverDamagedSettings(settingsPath(), buf, recoveryIo)
   pauseForWriter()
   return readUserRawDecoded(true)
 }
@@ -404,7 +405,6 @@ function readUserRawDecoded(secondLook = false): Record<string, unknown> | null 
   if (buf.length >= ENC_MARKER_V2.length && buf.subarray(0, ENC_MARKER_V2.length).equals(ENC_MARKER_V2)) {
     const parsed = tryParseSettingsBuffer(buf)
     if (parsed) return parsed
-    // Cut off under a working key: recover. Without that proof the file may still open later, so it stays.
     if (keyOpensOwnFiles(dir(), true)) return replaceDamaged(buf, secondLook)
     const recovered = fallbackSettings(settingsPath(), recoveryIo)
     if (recovered) return recovered
@@ -678,7 +678,7 @@ export function getSettings(): Settings {
   // the live file's mtime is unchanged, so a cached "no overrides" would outlive the lock and keep showing
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
-  const raw = stored ?? {}
+  const raw = stored ?? unsavedRecovery(settingsPath()) ?? {}
   // Migration: 'together' and 'fireworks' were removed as LLM providers. A settings.json written before
   // the removal may still name one as the active provider — coerce it back to the default so a stale
   // value never resurfaces a provider the UI no longer offers. (managed-config is already filtered

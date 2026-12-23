@@ -6,7 +6,7 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings'
+import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
 import { CURRENT_SETTINGS_SCHEMA_VERSION, settingsFileVersion } from '@shared/settings-migrations'
 import { showOverlayMessageBox } from './lifecycle/overlay-native-dialog'
 import { mainLog } from './logger'
@@ -38,6 +38,10 @@ const SECOND_LOOK_MS = 150
 const NOTICE_DELAY_MS = 3_000
 const announced = new Set<string>()
 let newerProfile = false
+let unsaved: { path: string; raw: Raw } | null = null
+
+/** What a recovery that could not reach the disk would have restored: served protected, never saved. */
+export const unsavedRecovery = (path: string): Raw | null => (unsaved?.path === path ? { ...unsaved.raw } : null)
 
 export function isSettingsObject(value: unknown): value is Raw {
   return !!value && typeof value === 'object' && !Array.isArray(value)
@@ -163,8 +167,10 @@ function writeRecovered(path: string, raw: Raw, io: RecoveryIo): boolean {
     io.write(raw)
   } catch (e) {
     mainLog.warn('[store] could not write the recovered settings:', reason(e))
+    unsaved = { path, raw }
     return false
   }
+  unsaved = null
   retireRecoveredCopy(path)
   return true
 }
@@ -175,11 +181,12 @@ function writeRecovered(path: string, raw: Raw, io: RecoveryIo): boolean {
  */
 export function recoverDamagedSettings(path: string, bytes: Buffer, io: RecoveryIo): Raw | null {
   let kept: string
-  let backup: Backup | null
+  let backup: Backup | null = null
   try {
+    backup = usableBackup(path, io.parse) // read first: a full disk stops the copy, not this
     kept = keepCopy(path, bytes)
-    backup = usableBackup(path, io.parse)
   } catch (e) {
+    unsaved = { path, raw: protectedSide(backup?.raw ?? {}, io.policy()) }
     mainLog.warn('[store] settings.json is damaged and could not be copied aside:', reason(e))
     return null
   }
@@ -316,6 +323,7 @@ export function noteNewerProfile(): null {
 export function guardSettingsVersion(raw: Raw | null, log: SettingsMigrationLog): Raw | null {
   const checked = rejectUnsupportedSettingsVersion(raw, log)
   if (raw) newerProfile = false
+  if (checked) unsaved = null
   if (raw && !checked && settingsFileVersion(raw) !== null) noteNewerProfile()
   return checked
 }

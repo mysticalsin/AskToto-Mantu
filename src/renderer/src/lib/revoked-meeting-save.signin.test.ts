@@ -95,7 +95,11 @@ describe('meeting ended by the sign-in', () => {
   })
 
   it('is saved when its own account comes back', async () => {
-    const { input, save, lines } = meeting('auth-revoked', 'other@example.com')
+    const { input, save, lines, held, ownership } = meeting('auth-revoked', 'other@example.com')
+    // As the app's save does: a meeting marked discarded is refused.
+    save.mockImplementation(async (_lines, startedAt) =>
+      ownership.discardedMeetingRef.current === String(startedAt) ? null : '/meetings/cut.md'
+    )
     await saveRevokedMeeting(input)
 
     await saveRevokedMeeting({ ...input, ended: null, lineCount: 0, account: OWNER })
@@ -103,6 +107,7 @@ describe('meeting ended by the sign-in', () => {
 
     expect(save).toHaveBeenCalledTimes(1)
     expect(save).toHaveBeenCalledWith(lines, 100, '')
+    expect(held.current).toEqual([])
   })
 
   it('is taken off the screen and never held when no account can be named', async () => {

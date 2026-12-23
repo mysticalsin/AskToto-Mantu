@@ -27,11 +27,19 @@ export type AccountChange = {
   save: (lines: TranscriptLine[], startedAt: number, recap: string) => Promise<string | null>
 }
 
-async function saveReturned({ held, save }: Partial<AccountChange>, account: string): Promise<void> {
+async function saveReturned(
+  { held, save }: Partial<AccountChange>,
+  ownership: RevokedSaveOwnership,
+  account: string
+): Promise<void> {
   if (!held || !save) return
   const mine = held.current.filter((m) => m.account === account)
   held.current = held.current.filter((m) => m.account !== account)
   for (const meeting of mine) {
+    // `setAside` closed every save path while another account was in. Its own account is back and the screen is
+    // long cleared, so the mark is lifted or the save below would be refused.
+    if (ownership.discardedMeetingRef.current === String(meeting.startedAt))
+      ownership.discardedMeetingRef.current = null
     const path = await save(meeting.lines, meeting.startedAt, '').catch(() => null)
     if (!path) held.current.push(meeting) // tried again at the next sign-in
   }
@@ -74,7 +82,7 @@ export async function saveRevokedMeeting(
   }
 ): Promise<string | null> {
   const { ended, ownership } = input
-  if (input.account != null) await saveReturned(input, input.account)
+  if (input.account != null) await saveReturned(input, input.ownership, input.account)
   if (!ended || input.lineCount === 0) return null
   const otherAccount =
     input.account != null && input.meetingAccount !== undefined && input.account !== input.meetingAccount
