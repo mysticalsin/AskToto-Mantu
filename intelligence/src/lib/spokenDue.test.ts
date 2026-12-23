@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dueDate } from './spoken-due'
+import { dueDate } from './spokenDue'
 
 // 2026-12-23 is a Wednesday, 2026-12-25 a Friday.
 const WED = '2026-12-23'

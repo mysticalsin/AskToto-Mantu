@@ -1,7 +1,7 @@
 // What the first screen says. Every row carries the meeting it came from: a line without one is left out,
 // and no date, name or advice is added to what was said.
 import type { Commitment, DashboardData, Deal } from '../types/data'
-import { dueDate } from '../../../src/shared/spoken-due.ts'
+import { dueDate } from './spokenDue.ts'
 import { daysSince } from './dates.ts'
 import { chronological, isAnalysed } from './opportunity/types.ts'
 import { slug } from './slug.ts'

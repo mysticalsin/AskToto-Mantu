@@ -3,7 +3,7 @@
  * of the MEETING. Fixed rules, no model. A date is given only when the whole phrase has one reading; anything else
  * keeps just the words.
  */
-import { localDay } from './brain-decision-labels'
+import { localDay } from '../../../src/shared/brain-decision-labels'
 
 /** How far ahead a month or a date said without a year can plausibly lie. Further is more likely the past. */
 const MONTHS_AHEAD = 6

@@ -1,7 +1,7 @@
 // The one date style of the dashboard, in local days. Meeting dates are calendar days ("2026-12-21"), so they are
 // read from the string itself: going through Date would move them by the time zone.
 import { localDay } from '../../../src/shared/brain-decision-labels'
-import { dueDate } from '../../../src/shared/spoken-due'
+import { dueDate } from './spokenDue'
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const YMD = /^(\d{4})-(\d{2})-(\d{2})/
