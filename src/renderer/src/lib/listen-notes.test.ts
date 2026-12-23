@@ -291,9 +291,7 @@ describe('missingSideCapture (Windows keeps the Mic only chip)', () => {
       expect(banner).toBeNull()
       expect(captureDegraded).toEqual({ side: 'them', note: MEETING_AUDIO_OFF, permission: denied })
       expect(captureDegraded?.note).not.toMatch(/System Settings|Screen Recording|default output device/)
-      const chip = renderToStaticMarkup(
-        createElement(Bar, barProps({ listening: true, captureDegraded }))
-      )
+      const chip = renderToStaticMarkup(createElement(Bar, barProps({ listening: true, captureDegraded })))
       expect(chip).toContain('Mic only')
       expect(chip).not.toContain('Heard live')
       expect(chip).toContain(MEETING_AUDIO_OFF)
@@ -331,9 +329,7 @@ describe('missingSideCapture (Windows keeps the Mic only chip)', () => {
       expect(note).toBe(MIC_MISSING)
       expect(captureDegraded).toEqual({ side: 'you', note: MIC_MISSING, permission: false })
       expect(isMeetingAudioNote(banner ?? '')).toBe(false)
-      const chip = renderToStaticMarkup(
-        createElement(Bar, barProps({ listening: true, captureDegraded }))
-      )
+      const chip = renderToStaticMarkup(createElement(Bar, barProps({ listening: true, captureDegraded })))
       expect(chip).toContain('No mic')
       expect(chip).not.toContain('Mic only')
       expect(chip).not.toContain('Heard live')

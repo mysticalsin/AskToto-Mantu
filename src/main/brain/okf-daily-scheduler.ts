@@ -10,7 +10,13 @@ import { powerMonitor } from 'electron'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { mainLog, auditLog } from '../logger'
-import { OKF_DIR_NAME, readOkfState, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
+import {
+  OKF_DIR_NAME,
+  readOkfState,
+  runOkfDailyOrganize,
+  shouldRunDailyOkf,
+  type OkfOrganizeReceipt
+} from './okf-daily-organizer'
 
 export interface OkfDailySchedulerDeps {
   getSettings: () => Settings
@@ -26,9 +32,21 @@ let stopSchedulerFn: (() => void) | null = null
 export async function triggerOkfOrganize(
   deps: OkfDailySchedulerDeps,
   options: { force: boolean; reason: 'boot' | 'resume' | 'unlock' | 'daily-tick' | 'force-click' }
-): Promise<{ ok: boolean; ran: boolean; skipped?: 'already-ran-today' | 'empty' | 'signed-out'; receipt: OkfOrganizeReceipt | null; error?: string }> {
+): Promise<{
+  ok: boolean
+  ran: boolean
+  skipped?: 'already-ran-today' | 'empty' | 'signed-out'
+  receipt: OkfOrganizeReceipt | null
+  error?: string
+}> {
   if (!deps.requireAuth()) {
-    return { ok: false, ran: false, skipped: 'signed-out', receipt: null, error: 'Sign in with your Mantu account first.' }
+    return {
+      ok: false,
+      ran: false,
+      skipped: 'signed-out',
+      receipt: null,
+      error: 'Sign in with your Mantu account first.'
+    }
   }
   if (inFlight) {
     try {

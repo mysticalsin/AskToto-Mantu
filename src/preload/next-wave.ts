@@ -62,7 +62,9 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
         }
         return wrapped.config
       }
-      return res && typeof res === 'object' && 'config' in res ? (res as { config: MeetingDetectionConfig }).config : res
+      return res && typeof res === 'object' && 'config' in res
+        ? (res as { config: MeetingDetectionConfig }).config
+        : res
     },
     dismissDetectedCall: (callKey: string): Promise<{ ok: boolean }> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.dismissDetectedCall, { callKey }),

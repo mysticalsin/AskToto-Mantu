@@ -305,6 +305,8 @@ const TAG_HEADING_RE = /^##[ \t]+(?:tags|[eé]tiquettes|mots[- ]cl[eé]s)\b/im
 export function frontmatterTopicsFromRecap(body: string, hadTopics: boolean): string | null | undefined {
   const hasTagHeading = TAG_HEADING_RE.test(body)
   if (!hasTagHeading) return hadTopics ? null : undefined
-  const tags = parseRecapMarkdown(body).tags.map((t) => t.replace(/[\r\n,[\]\\"'`:]+/g, ' ').trim()).filter(Boolean)
+  const tags = parseRecapMarkdown(body)
+    .tags.map((t) => t.replace(/[\r\n,[\]\\"'`:]+/g, ' ').trim())
+    .filter(Boolean)
   return tags.length > 0 ? `[${tags.join(', ')}]` : null
 }
