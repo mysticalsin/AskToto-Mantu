@@ -304,7 +304,11 @@ if (bridge && host) {
     }
   }
 
-  const applyAudioWarning = (warning: AudioHealthWarning | null | undefined): void => {
+  /** Holds through main clearing audio-health warnings, until the turn it belongs to is over. */
+  let micNotice: AudioHealthWarning | null = null
+
+  const applyAudioWarning = (next: AudioHealthWarning | null | undefined): void => {
+    const warning = next ?? micNotice
     if (!warning) {
       host.dataset.warning = ''
       if (warn && warn.textContent !== '') warn.textContent = ''
@@ -391,6 +395,10 @@ if (bridge && host) {
 
   const capture = new HudCapture({
     send: (event) => bridge.send(event),
+    onMicMissing: () => {
+      micNotice = { kind: 'mic-missing', message: 'Chosen mic not found, using default' }
+      applyAudioWarning(micNotice)
+    },
     onLevel: (raw) => {
       lastMicAt = Date.now()
       previewUntil = 0
@@ -499,6 +507,10 @@ if (bridge && host) {
         }
         if (command.view.handsFree !== undefined) host.dataset.handsFree = command.view.handsFree ? 'true' : 'false'
         if (command.view.audioWarning !== undefined) applyAudioWarning(command.view.audioWarning)
+        if (micNotice && (command.view.state === 'done' || command.view.state === 'failed')) {
+          micNotice = null
+          applyAudioWarning(null)
+        }
         const text = viewLabel(command.view)
         // Rewriting the same sentence would make a live region announce it again.
         if (label && label.textContent !== text) label.textContent = text

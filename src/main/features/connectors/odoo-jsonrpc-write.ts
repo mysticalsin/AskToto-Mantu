@@ -30,7 +30,7 @@ async function rpcCall(
   url: string,
   fetchImpl: OdooAuthenticateDeps['fetch'],
   args: { database: string; uid: number; key: string; model: string; method: string; params: unknown[]; kwargs?: Record<string, unknown> }
-): Promise<{ ok: true; result: unknown } | { ok: false; error: string }> {
+): Promise<{ ok: true; result: unknown } | { ok: false; error: string; toolRefused?: true }> {
   const callArgs: unknown[] = [args.database, args.uid, args.key, args.model, args.method, args.params]
   if (args.kwargs) callArgs.push(args.kwargs)
   const payload = {
@@ -70,7 +70,7 @@ async function rpcCall(
       return { ok: false, error: 'Odoo did not return a JSON-RPC object.' }
     }
     const reply = parsed as { error?: unknown; result?: unknown }
-    if (reply.error != null) return { ok: false, error: 'Odoo rejected the write request.' }
+    if (reply.error != null) return { ok: false, error: 'Odoo rejected the write request.', toolRefused: true }
     return { ok: true, result: reply.result }
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
@@ -142,7 +142,7 @@ export async function writeOdooMeeting(
             params: [[leadId]],
             kwargs: { body: bodyText, message_type: 'comment' }
           })
-          if (!posted.ok) return { ok: false, error: posted.error }
+          if (!posted.ok) return posted
           return { ok: true, result: { model: 'crm.lead', id: leadId, action: 'message_post' } }
         }
       }
@@ -156,7 +156,7 @@ export async function writeOdooMeeting(
       method: 'create',
       params: [{ name: title, description: bodyText }]
     })
-    if (!created.ok) return { ok: false, error: created.error }
+    if (!created.ok) return created
     return { ok: true, result: { model: 'crm.lead', id: created.result, action: 'create' } }
   } finally {
     await pinned.close()

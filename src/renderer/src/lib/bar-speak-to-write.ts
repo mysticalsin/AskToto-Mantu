@@ -16,6 +16,9 @@ import {
   stopMediaTracks,
   type SpeakFeedReply
 } from './bar-speak-audio'
+import { createMemoPieces } from './memo-pieces'
+import { speechEngines } from './speak-engines'
+import { choiceMissed, createMicFollower, listMicrophones, MIC_NOTICES } from './memo-mic'
 import { acquireInteractiveMic, isTransientAdmissionFailure, type InputMicAdmission } from './input-mic-admission'
 
 export {
@@ -42,6 +45,8 @@ export const BAR_SPEAK_MAX_DURATION_MS = BAR_SPEAK_MAX_SECONDS * 1000
 const DEFAULT_ERROR_RESET_MS = 2500
 const PARTIAL_DECODE_TIMEOUT_MS = 8_000
 const FINAL_DECODE_TIMEOUT_MS = 15_000
+/** A memo piece is not waited on by anyone speaking, and a cold model on a slow PC needs the time. */
+const PIECE_DECODE_TIMEOUT_MS = 60_000
 
 export interface BarSpeakAudioTrack {
   stop: () => void
@@ -88,7 +93,11 @@ export interface BarSpeakToWriteDeps {
   /** Test seam: raw stream override. Production uses `acquireMic` (input-session admission lease + getUserMedia). */
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<BarSpeakMediaStream>
   /** Production seam: acquires a main-authorized interactive mic lease + MediaStream. */
-  acquireMic?: (constraints: MediaStreamConstraints, signal: AbortSignal) => Promise<BarSpeakAcquiredMic>
+  acquireMic?: (
+    constraints: MediaStreamConstraints,
+    signal: AbortSignal,
+    onDeviceChange?: () => void
+  ) => Promise<BarSpeakAcquiredMic>
   /** Optional OS permission prompt contingency before retrying mic acquisition. */
   requestMicPermission?: () => Promise<{ microphone?: string } | null | undefined>
   createAudioContext?: () => BarSpeakAudioContext
@@ -135,6 +144,9 @@ export interface BarSpeakToWriteDeps {
   segmentMs?: number
   /** A piece of a long capture could not be transcribed; the rest was still delivered. */
   onIncomplete?: () => void
+  /** One sentence about the microphone: chosen one not found, changed, or lost. */
+  onMicNotice?: (notice: string) => void
+  listMics?: () => Promise<Array<{ deviceId: string; groupId?: string }>>
   errorResetMs?: number
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimer?: (id: ReturnType<typeof setTimeout>) => void
@@ -157,9 +169,13 @@ function defaultGetUserMedia(constraints: MediaStreamConstraints): Promise<BarSp
   return navigator.mediaDevices.getUserMedia(constraints)
 }
 
-function defaultAcquireMic(constraints: MediaStreamConstraints, signal: AbortSignal): Promise<BarSpeakAcquiredMic> {
+function defaultAcquireMic(
+  constraints: MediaStreamConstraints,
+  signal: AbortSignal,
+  onDeviceChange?: () => void
+): Promise<BarSpeakAcquiredMic> {
   if (typeof window !== 'undefined' && typeof window.toto?.startInputSession === 'function') {
-    return acquireInteractiveMic(constraints, 'conversation', 'deliberate-talk', signal)
+    return acquireInteractiveMic(constraints, 'conversation', 'deliberate-talk', signal, { onDeviceChange })
   }
   return defaultGetUserMedia(constraints).then((stream) => ({ stream }))
 }
@@ -212,9 +228,8 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let lastPartialText = ''
   /** Long captures: samples not yet handed to the engine, the text so far, and the decode queue (one at a time). */
   let pendingSamples = 0
-  let segmentTexts: string[] = []
-  let segmentFailed = false
-  let segmentQueue: Promise<void> = Promise.resolve()
+  let pieces: ReturnType<typeof createMemoPieces> | null = null
+  let devicesMoved = false
 
   const publicState = (): BarSpeakToWriteState =>
     phase.kind === 'starting' || phase.kind === 'disposed' ? 'idle' : phase.kind
@@ -354,16 +369,22 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     lastPartialDecodedSamples = 0
     lastPartialText = ''
     pendingSamples = 0
-    segmentTexts = []
-    segmentFailed = false
-    segmentQueue = Promise.resolve()
+    pieces = deps.segmentMs ? createPieces(currentRun) : null
+    devicesMoved = false
+    // Without this the admission ends the capture on any device change. A memo carries on instead.
+    const onDeviceChange = deps.segmentMs
+      ? (): void => {
+          devicesMoved = true
+          void followDevices()
+        }
+      : undefined
 
     const micDeviceId = deps.getMicDeviceId?.()
     const audioConstraint: MediaTrackConstraints | boolean = micDeviceId
       ? { deviceId: { ideal: micDeviceId }, channelCount: 1 }
       : { channelCount: 1 }
 
-    const acquire: (constraints: MediaStreamConstraints, signal: AbortSignal) => Promise<BarSpeakAcquiredMic> =
+    const acquire: NonNullable<BarSpeakToWriteDeps['acquireMic']> =
       deps.acquireMic ??
       (deps.getUserMedia
         ? async (constraints) => ({ stream: await deps.getUserMedia!(constraints) })
@@ -381,7 +402,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         err.message === 'Microphone admission denied: meeting_reserved')
     try {
       try {
-        acquired = await acquire({ audio: audioConstraint }, abortController.signal)
+        acquired = await acquire({ audio: audioConstraint }, abortController.signal, onDeviceChange)
       } catch (firstErr) {
         lastAcquireErr = firstErr
         if (!isStillStarting() || isBusyOrReserved(firstErr)) throw firstErr
@@ -393,7 +414,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
         try {
           // Disconnected/stale deviceId, strict channelCount, or settled startup devicechange: retry with default mic.
-          acquired = await acquire({ audio: true }, abortController.signal)
+          acquired = await acquire({ audio: true }, abortController.signal, onDeviceChange)
         } catch (secondErr) {
           lastAcquireErr = secondErr
           if (!isStillStarting() || isBusyOrReserved(secondErr)) throw secondErr
@@ -405,7 +426,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
             await waitRetry(120, abortController.signal)
           }
           if (!isStillStarting()) throw secondErr
-          acquired = await acquire({ audio: true }, abortController.signal)
+          acquired = await acquire({ audio: true }, abortController.signal, onDeviceChange)
         }
       }
     } catch (finalErr) {
@@ -512,6 +533,8 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       }
       transition({ kind: 'listening', runId: currentRun, partialInFlight: false }, null)
       schedulePartialPass(currentRun)
+      if (choiceMissed(micDeviceId, acquiredStream.getTracks()[0])) deps.onMicNotice?.(MIC_NOTICES.missing)
+      if (devicesMoved) void followDevices()
 
       autoStopTimer = setTimer(() => {
         autoStopTimer = null
@@ -537,45 +560,14 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     partial: boolean,
     currentRun: number
   ): Promise<{ text: string; hadError: boolean; unavailable: boolean }> => {
-    const backend = deps.getAsrBackend?.()
-    const useApple = backend === 'apple' || backend === 'apple-speech'
-    const useWhisper = backend === 'whisper'
-    const useCohere = backend === 'cohere'
-    const language = deps.getLanguage?.()
-    const normalizedLang = language && language !== 'auto' ? language : undefined
-
-    type EngineAttempt = {
-      id: 'whisper' | 'apple' | 'parakeet' | 'cohere'
-      run: () => Promise<SpeakFeedReply>
-    }
-    const cohereAttempt: EngineAttempt | null = deps.cohereSherpaFeed
-      ? { id: 'cohere', run: () => deps.cohereSherpaFeed!(samples, 'you', startedAt, partial, normalizedLang) }
-      : null
-    const whisperAttempt: EngineAttempt | null = deps.whisperSherpaFeed
-      ? { id: 'whisper', run: () => deps.whisperSherpaFeed!(samples, 'you', startedAt, partial, normalizedLang) }
-      : null
-    const appleAttempt: EngineAttempt | null = deps.appleSpeechFeed
-      ? { id: 'apple', run: () => deps.appleSpeechFeed!(samples, 'you', startedAt, partial) }
-      : null
-    const parakeetAttempt: EngineAttempt | null = deps.parakeetFeed
-      ? { id: 'parakeet', run: () => deps.parakeetFeed!(samples, 'you', startedAt, partial, normalizedLang) }
-      : null
-
-    const ordered: EngineAttempt[] = (
-      useCohere
-        ? [cohereAttempt, whisperAttempt, appleAttempt, parakeetAttempt]
-        : useWhisper
-          ? [whisperAttempt, appleAttempt, parakeetAttempt]
-          : useApple
-            ? [appleAttempt, whisperAttempt, parakeetAttempt]
-            : [parakeetAttempt, whisperAttempt, appleAttempt]
-    ).filter((a): a is EngineAttempt => a !== null)
+    const ordered = speechEngines(deps, samples, startedAt, partial)
 
     if (ordered.length === 0) return { text: '', hadError: false, unavailable: true }
 
     let text = ''
     let hadError = false
-    const timeoutMs = partial ? PARTIAL_DECODE_TIMEOUT_MS : FINAL_DECODE_TIMEOUT_MS
+    const finalMs = deps.segmentMs ? PIECE_DECODE_TIMEOUT_MS : FINAL_DECODE_TIMEOUT_MS
+    const timeoutMs = partial ? PARTIAL_DECODE_TIMEOUT_MS : finalMs
     const runBounded = (run: () => Promise<SpeakFeedReply>): Promise<SpeakFeedReply> =>
       new Promise<SpeakFeedReply>((resolve, reject) => {
         let settled = false
@@ -616,35 +608,54 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     return { text, hadError, unavailable: false }
   }
 
-  const queueSegment = (samples: Float32Array, currentRun: number): void => {
-    segmentQueue = segmentQueue.then(async () => {
-      if (isDisposed() || currentRun !== runId) return
-      const { text, hadError, unavailable } = await decodeSamples(samples, false, currentRun)
-      if (currentRun !== runId) return
-      if (text) segmentTexts.push(text)
-      else if (hadError || unavailable) segmentFailed = true
-    })
-  }
+  const createPieces = (currentRun: number): ReturnType<typeof createMemoPieces> =>
+    createMemoPieces(
+      async (samples) => {
+        const { text, hadError, unavailable } = await decodeSamples(samples, false, currentRun)
+        return { text, failed: hadError || unavailable }
+      },
+      () => !isDisposed() && currentRun === runId
+    )
+
+  const followDevices = createMicFollower<BarSpeakMediaStream>({
+    current: () => (phase.kind === 'listening' ? stream : null),
+    list: deps.listMics ?? listMicrophones,
+    openDefault: () => (deps.getUserMedia ?? defaultGetUserMedia)({ audio: { channelCount: 1 } }),
+    swap: (next) => {
+      const source = audioCtx!.createMediaStreamSource(next)
+      source.connect(processorNode!)
+      disconnectNode(sourceNode)
+      stopMediaTracks(stream)
+      sourceNode = source
+      stream = next
+    },
+    discard: stopMediaTracks,
+    moved: () => deps.onMicNotice?.(MIC_NOTICES.moved),
+    lost: () => {
+      deps.onMicNotice?.(MIC_NOTICES.lost)
+      void stop()
+    }
+  })
 
   const cutSegment = (currentRun: number): void => {
     const raw = mergeChunks(chunks, pendingSamples)
     const cut = quietestCut(raw, sampleRate)
     chunks = [raw.slice(cut)]
     pendingSamples = raw.length - cut
-    queueSegment(downsampleTo16kMono(raw.subarray(0, cut), sampleRate), currentRun)
+    pieces?.add(downsampleTo16kMono(raw.subarray(0, cut), sampleRate))
   }
 
   const finishSegmented = async (currentRun: number, tail: Float32Array): Promise<string> => {
-    if (tail.length > 0) queueSegment(tail, currentRun)
+    const memo = pieces!
+    if (tail.length > 0) memo.add(tail)
     transition({ kind: 'transcribing', runId: currentRun }, null)
-    await segmentQueue
+    const { text, missing } = await memo.finish()
     if (!isTranscribingRun(currentRun)) return ''
-    const text = segmentTexts.join(' ')
     if (!text) {
-      emitTemporaryError(segmentFailed ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.')
+      emitTemporaryError(missing ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.')
       return ''
     }
-    if (segmentFailed) deps.onIncomplete?.()
+    if (missing) deps.onIncomplete?.()
     return commitTranscript(text)
   }
 

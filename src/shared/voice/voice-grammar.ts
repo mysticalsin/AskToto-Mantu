@@ -16,7 +16,8 @@ import type { DesktopActionRequest, DesktopAdapterId } from '../desktop-actions'
 import { NOTE_BODY_MAX_CHARS, NOTE_TITLE_MAX_CHARS, SEARCH_QUERY_MAX_CHARS, validateDesktopRequest } from './catalog'
 
 export type VoiceUtterance =
-  | { kind: 'action'; request: DesktopActionRequest }
+  /** `confirm`: it closes with words that may take it back, so it waits for the card. */
+  | { kind: 'action'; request: DesktopActionRequest; confirm?: true }
   | { kind: 'question'; text: string }
   | { kind: 'cancelled' }
   | { kind: 'incomplete'; missing: 'title' | 'query' | 'too_long' }
@@ -81,15 +82,17 @@ const NEGATION_LEAD = rx(
 const NEGATION_TAIL = rx(
   '(?:^|[\\s,.;])(?:actually[, ]+)?(?:' +
     [
-      'never ?mind',
-      "don['’]t",
-      'do not',
+      'never ?mind(?: that| it)?',
+      "don['’]t(?: do (?:it|that))?",
+      'do not(?: do (?:it|that))?',
       'scratch that',
-      'cancel that',
-      'forget it',
+      'cancel (?:that|it)',
+      'forget (?:it|that|about it)',
       'laisse tomber',
       'annule ça',
       'oublie ça',
+      'ne (?:le )?fais pas(?: ça)?',
+      'fais pas ça',
       'deixa pra lá',
       'esquece isso',
       'olvídalo',
@@ -105,12 +108,30 @@ const CLEAR_RETRACTION = rx(
 /** A bare "do not" or "forget it" takes it back only as its own sentence; after a comma it is still the content. */
 const OWN_SENTENCE = rx("[.;!?…]\\s*(?:don['’]t|do not|forget it)\\s*[.!]*$")
 
-/** A closing negative phrase cancels. In a search or a dictated note those words may be the content itself. */
-function retracts(text: string): boolean {
-  if (!NEGATION_TAIL.test(text)) return false
+/** In a search, a pause or a word of hesitation before the closing phrase makes it a retraction, not the query. */
+const HESITATION =
+  "(?:no|nope|wait|please|ah|oh|uh|um|sorry|actually|non|attends|attendez|euh|en fait|finalement|stp|svp|s['’]il (?:te|vous) pla[iî]t)"
+const SEARCH_RETRACTION = rx(
+  `(?:[,.;:!?…\u2014\u2013](?:\\s*${HESITATION}[\\s,.;!]+)*|\\s${HESITATION}[\\s,.;!]+)\\s*(?:actually[, ]+)?` +
+    `(?:never ?mind(?: that| it)?|don['’]t(?: do (?:it|that))?|do not(?: do (?:it|that))?|scratch that|cancel(?: that| it)?|` +
+    `forget (?:it|that|about it)|stop|abort|laisse tomber|annule(?: ça)?|oublie(?: ça)?|arrête|ne (?:le )?fais pas(?: ça)?|` +
+    `fais pas ça)\\s*[.!]*$`
+)
+
+/**
+ * A closing negative phrase cancels. In a search or a dictated note those words may be the content itself: a note
+ * always shows its card; a search with nothing setting the phrase apart is `unsure`, so it asks before it runs.
+ */
+function retraction(text: string): 'cancel' | 'unsure' | null {
   const note = NOTE_RULE.exec(text)?.[1]
-  const freeText = note !== undefined ? NOTE_WITH_TITLE.test(note) || NOTE_BODY_ONLY.test(note) : SEARCH_RULE.test(text)
-  return !freeText || CLEAR_RETRACTION.test(text) || OWN_SENTENCE.test(text)
+  if (note !== undefined) {
+    if (!NEGATION_TAIL.test(text)) return null
+    const freeText = NOTE_WITH_TITLE.test(note) || NOTE_BODY_ONLY.test(note)
+    return !freeText || CLEAR_RETRACTION.test(text) || OWN_SENTENCE.test(text) ? 'cancel' : null
+  }
+  if (!SEARCH_RULE.test(text)) return NEGATION_TAIL.test(text) ? 'cancel' : null
+  if (SEARCH_RETRACTION.test(text)) return 'cancel'
+  return NEGATION_TAIL.test(text) ? 'unsure' : null
 }
 
 const DET = `(?:(?:the|my|le|la|les|mon|ma|mes|el|los|las|mi|o|a|os|as|meu|minha)\\s+|l['’])`
@@ -329,7 +350,8 @@ export function parseVoiceUtterance(raw: string): VoiceUtterance {
   if (typeof raw !== 'string' || raw.length > MAX_UTTERANCE_CHARS) return { kind: 'none' }
   const { text, question } = prepare(raw)
   if (!text) return { kind: 'none' }
-  if (NEGATION_LEAD.test(text) || retracts(text)) return { kind: 'cancelled' }
+  const takenBack = retraction(text)
+  if (NEGATION_LEAD.test(text) || takenBack === 'cancel') return { kind: 'cancelled' }
 
   const open = OPEN_RULE.exec(text)
   if (open) return parseOpen(open)
@@ -341,7 +363,10 @@ export function parseVoiceUtterance(raw: string): VoiceUtterance {
   }
   if (SEARCH_BARE.test(text)) return { kind: 'incomplete', missing: 'query' }
   const search = SEARCH_RULE.exec(text)
-  if (search) return parseSearch(search, raw.normalize('NFC').trim())
+  if (search) {
+    const parsed = parseSearch(search, raw.normalize('NFC').trim())
+    return takenBack === 'unsure' && parsed.kind === 'action' ? { ...parsed, confirm: true } : parsed
+  }
 
   if (question || QUESTION_LEAD.test(text)) return { kind: 'question', text: raw.normalize('NFC').trim() }
   if (ACTION_VERBS.test(text)) return { kind: 'unsupported' }

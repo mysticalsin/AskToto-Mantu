@@ -26,7 +26,7 @@
  *     script text (see resolveBin).
  */
 
-import { execFile, spawn } from './infra/process/tracked-child-process'
+import { execFile, spawn, spawnUntracked } from './infra/process/tracked-child-process'
 import { promisify } from 'node:util'
 import { extraPosixNodeBinCandidates, extraWindowsNodeBinCandidates } from './cli-bin-candidates'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -792,10 +792,8 @@ export async function detectCli(provider: ProviderId): Promise<CliActionResult> 
   if (!absBin) return { ok: false, error: `${label} not installed` }
 
   // Windows .cmd shims must go through cmd.exe (see resolveSpawnTarget) — the same EINVAL landmine
-  // as the spawn() call sites below, just reached via execFile here instead. This must be its OWN
-  // try/catch: a resolveSpawnTarget throw (unsafe shim path) is a real failure and must not be
-  // swallowed by the --version catch below, which is only meant for "binary present but --version
-  // errored" and would otherwise misreport a broken CLI as connected.
+  // as the spawn() call sites below. Its OWN try/catch: an unsafe shim path is a real failure that the
+  // --version catch below (binary present but --version errored or hung) would report as connected.
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }
   try {
     spawnTarget = resolveSpawnTarget(absBin, ['--version'])
@@ -806,6 +804,7 @@ export async function detectCli(provider: ProviderId): Promise<CliActionResult> 
     const { stdout } = await execFileAsync(spawnTarget.command, spawnTarget.args, {
       windowsHide: true,
       windowsVerbatimArguments: spawnTarget.windowsVerbatimArguments,
+      timeout: 10_000,
       env: cliEnv(provider)
     })
     return { ok: true, version: stdout.trim().slice(0, 40) }
@@ -1403,14 +1402,14 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
     // pkg is a compile-time constant — no user input is interpolated here.
     const child =
       process.platform === 'win32'
-        ? spawn(resolveComSpec(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
+        ? spawnUntracked(resolveComSpec(), ['/d', '/s', '/c', 'npm', 'i', '-g', pkg], {
             env: childEnv(),
             shell: false,
             // Avoid a flashing console window for the cmd.exe install step.
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe']
           })
-        : spawn(loginShell, ['-lc', `npm i -g ${pkg}`], {
+        : spawnUntracked(loginShell, ['-lc', `npm i -g ${pkg}`], {
             env: childEnv(),
             shell: false,
             stdio: ['ignore', 'pipe', 'pipe']

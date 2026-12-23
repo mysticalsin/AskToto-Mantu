@@ -41,14 +41,14 @@ export function outboundActionId(input: {
   return createHash('sha256').update(basis).digest('hex').slice(0, 24)
 }
 
-/** A refusal already says that nothing changed. A failure on the way is told apart from one that may have arrived. */
+/**
+ * A refusal of ours already says that nothing changed, and one from the tool is a plain "Not sent". Any other
+ * failure (a dropped connection, a 502, a timeout) may have arrived, so it never claims the push was not sent.
+ */
 function notSent(result: McpCallResult): McpCallResult {
   if (result.ok || result.refusal) return result
-  const reason = result.error ?? ''
-  const lead = /timed? ?out/i.test(reason)
-    ? 'Not confirmed as sent. Check the tool before you push again.'
-    : 'Not sent.'
-  return { ...result, error: `${lead} ${reason}`.trim() }
+  const lead = result.toolRefused ? 'Not sent.' : 'Not confirmed as sent. Check the tool before you push again.'
+  return { ...result, error: `${lead} ${result.error ?? ''}`.trim() }
 }
 
 const inFlight = new Set<string>()
@@ -82,6 +82,8 @@ export async function runMcpPush(input: McpPushInput): Promise<McpCallResult> {
       recheck,
       transport: createMcpPushTransport(conn)
     })
+  } catch (e) {
+    r = { ok: false, error: e instanceof Error ? e.message : String(e) }
   } finally {
     inFlight.delete(id)
   }

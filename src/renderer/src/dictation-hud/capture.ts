@@ -42,13 +42,20 @@ export function dictationMicTrackConstraints(windows: boolean): MediaTrackConstr
  * The constraints for the microphone chosen in Settings. It is found by label because this window has its own
  * device ids. Not chosen, not connected or not listable leaves the system default.
  */
-async function chosenMicConstraints(windows: boolean, label: string): Promise<MediaTrackConstraints> {
+async function chosenMicConstraints(
+  windows: boolean,
+  label: string,
+  missing: () => void
+): Promise<MediaTrackConstraints> {
   const base = dictationMicTrackConstraints(windows)
   if (!label) return base
   try {
     const inputs = await navigator.mediaDevices.enumerateDevices()
     const mine = inputs.find((d) => d.kind === 'audioinput' && d.label === label)
-    return mine ? { ...base, deviceId: { ideal: mine.deviceId } } : base
+    if (mine) return { ...base, deviceId: { ideal: mine.deviceId } }
+    // Without any readable name there is nothing to compare, so nothing is claimed.
+    if (inputs.some((d) => d.kind === 'audioinput' && d.label)) missing()
+    return base
   } catch {
     return base
   }
@@ -116,6 +123,8 @@ export interface HudCaptureOptions {
   send(event: DictationHudEvent): void
   /** The meter: one level (0..1) per frame while a turn is live. */
   onLevel(level: number): void
+  /** The microphone chosen in Settings is not connected, so the default is used. Said once per choice. */
+  onMicMissing?(): void
   now?(): number
 }
 
@@ -133,6 +142,7 @@ export class HudCapture {
   #warmTimer: ReturnType<typeof setTimeout> | null = null
   #warmMs = 0
   #micLabel = ''
+  #missingSaid = ''
   #flushWaiter: (() => void) | null = null
   #generation = 0
   /**
@@ -347,7 +357,7 @@ export class HudCapture {
 
   async #build(): Promise<Graph> {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: await chosenMicConstraints(captureUsesWindows(), this.#micLabel)
+      audio: await chosenMicConstraints(captureUsesWindows(), this.#micLabel, () => this.#sayMissing())
     })
     let context: AudioContext | null = null
     try {
@@ -385,6 +395,12 @@ export class HudCapture {
       for (const t of stream.getTracks()) t.stop()
       throw error
     }
+  }
+
+  #sayMissing(): void {
+    if (this.#missingSaid === this.#micLabel) return
+    this.#missingSaid = this.#micLabel
+    this.options.onMicMissing?.()
   }
 
   #alive(graph: Graph): boolean {

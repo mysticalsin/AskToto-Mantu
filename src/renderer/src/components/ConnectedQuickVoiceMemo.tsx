@@ -49,6 +49,7 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
         tags: ['memo']
       })
       if (!created) {
+        setNotice(null)
         setErrorMessage('Could not save voice memo.')
         return false
       }
@@ -58,6 +59,7 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
       onSavedRef.current?.()
       return true
     } catch {
+      setNotice(null)
       setErrorMessage('Could not save voice memo.')
       return false
     }
@@ -87,6 +89,7 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
     const controller = createBarSpeakToWriteController({
       maxDurationMs: VOICE_MEMO_MAX_MS,
       segmentMs: VOICE_MEMO_SEGMENT_MS,
+      onMicNotice: setNotice,
       onIncomplete: () => {
         incompleteRef.current = true
       },

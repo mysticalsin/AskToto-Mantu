@@ -35,6 +35,7 @@ import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import { createListenAudioChannels, type ListenAudioChannel, type ListenMicCapture } from './listen-audio-channels'
 export { playListenChime } from './listen-audio-channels'
 import { acquireLoopback, acquireMic, createListenAudioRecovery } from './listen-audio-recovery'
+import { rememberMicLabel } from './mic-label'
 export { acquireLoopback } from './listen-audio-recovery'
 import { failBrokerCaptureRecovery, themDeviceChangeAction } from './listen-audio-recovery'
 export { themDeviceChangeAction, themTracksLookDead } from './listen-audio-recovery'
@@ -320,6 +321,8 @@ export function useListen(
   onQRef.current = onQuestion
   const onFallbackRef = useRef(onEngineFallback)
   onFallbackRef.current = onEngineFallback
+  // At start-up: a choice made before names were saved gets its name here.
+  useEffect(() => void rememberMicLabel(), [])
   const micDeviceIdRef = useRef<string>('')
   micDeviceIdRef.current = micDeviceId ?? ''
   const linesRef = useRef<TranscriptLine[]>([])

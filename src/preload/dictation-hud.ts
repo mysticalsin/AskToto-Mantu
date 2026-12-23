@@ -35,7 +35,7 @@ const STYLES = new Set(['pill', 'caret', 'glass', 'slit', 'circle', 'sliver', 'p
 const PILL_LAYOUTS = new Set(['glass', 'compact', 'minimal'])
 const GLASS_TINTS = new Set(['clear', 'violet', 'blue', 'mint', 'amber', 'pink', 'graphite'])
 const GLASS_SIZES = new Set(['small', 'medium', 'large'])
-const AUDIO_WARNINGS = new Set(['clipping', 'low-snr', 'clamshell-mic'])
+const AUDIO_WARNINGS = new Set(['clipping', 'low-snr', 'clamshell-mic', 'mic-missing'])
 const EVENTS = new Set(['ready', 'opened', 'frame', 'sealed', 'failed', 'action'])
 
 const text = (v: unknown, max: number): boolean => typeof v === 'string' && v.length > 0 && v.length <= max

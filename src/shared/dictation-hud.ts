@@ -54,7 +54,7 @@ export type HudViewState = (typeof HUD_VIEW_STATES)[number]
 export const HUD_CUE_KINDS = ['start', 'stop', 'lock', 'done', 'warning', 'command', 'error'] as const
 export type HudCueKind = (typeof HUD_CUE_KINDS)[number]
 
-export const AUDIO_HEALTH_KINDS = ['clipping', 'low-snr', 'clamshell-mic'] as const
+export const AUDIO_HEALTH_KINDS = ['clipping', 'low-snr', 'clamshell-mic', 'mic-missing'] as const
 export type AudioHealthKind = (typeof AUDIO_HEALTH_KINDS)[number]
 
 export interface AudioHealthWarning {

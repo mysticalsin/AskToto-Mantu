@@ -10,7 +10,7 @@ export interface QuickVoiceMemoButtonProps {
   onStopAndSave?: (durationSec: number) => boolean | Promise<boolean>
   /** Optional error hint surfaced when capture or save fails. */
   errorMessage?: string | null
-  /** What happened to a memo that ended on its own or was saved incomplete. */
+  /** What happened to the microphone, or to a memo that ended on its own or was saved incomplete. */
   notice?: string | null
   disabled?: boolean
 }
@@ -136,6 +136,11 @@ export function QuickVoiceMemoButton({
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-[var(--color-danger)]" />
           <Square size={12} fill="currentColor" aria-hidden="true" />
           <span className="text-[11px] font-semibold tabular-nums">{formatDuration(elapsedSec)}</span>
+          {notice ? (
+            <span role="status" className="text-[11px] font-medium">
+              {notice}
+            </span>
+          ) : null}
         </>
       ) : showNotice ? (
         <>
