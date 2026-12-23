@@ -57,7 +57,7 @@ import {
   ensureSegmentationModel,
   resolveSegmentationModelPath
 } from './speaker-segmentation-ensure'
-import { registerVoiceprintCache } from './speaker-id-cache'
+import { registerVoiceprintCache, voiceprintMark } from './speaker-id-cache'
 import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import { refineDiarizationWithVBxInTurns, type VBxClusteringOptions, type VBxRefinedResult } from './speaker-vbx'
 import { isReservedSpeakerName } from '@shared/speaker-names'
@@ -266,7 +266,7 @@ export interface SpeakerId {
 
 export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   const now = deps.now ?? (() => Date.now())
-  const storePath = deps.storePath ?? (() => join(app.getPath('userData'), 'voiceprints.json'))
+  const storePath = deps.storePath ?? (() => join(app.getPath('userData'), `voiceprints${voiceprintMark()}.json`))
   const canSaveVoiceprints = deps.canSaveVoiceprints ?? (() => false)
   const legacyClusterer = deps.clusterer ?? createSpeakerClusterer({ stickMargin: 0.08 })
   const createExtractor = deps.createExtractor ?? buildSherpaExtractor
@@ -299,7 +299,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   let policyEpoch = 0
 
   const seal = deps.seal ?? { encrypt: encryptSecret, decrypt: decryptSecret }
-  const sealedPath = (): string => join(dirname(storePath()), 'voiceprints.bin')
+  const sealedPath = (): string => join(dirname(storePath()), `voiceprints${voiceprintMark()}.bin`)
 
   const parseProfiles = (text: string): VoiceProfile[] => {
     const parsed = JSON.parse(text) as { profiles?: VoiceProfile[] }

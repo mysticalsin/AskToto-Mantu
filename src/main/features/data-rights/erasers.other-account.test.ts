@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { liveMeetingJournalId } from '../meetings/live-meeting-journal'
+import { liveMeetingJournalId } from '../meetings'
 import { configureMemoryPartitions } from '../../memory-partition/memory-access'
 import type { MemoryPartitions } from '../../memory-partition/memory-partitions'
 import { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
