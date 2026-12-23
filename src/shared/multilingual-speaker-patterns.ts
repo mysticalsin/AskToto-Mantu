@@ -447,11 +447,17 @@ const ADDRESS_HANDOFF_REGEXES: readonly RegExp[] = [
   new RegExp(`(?:^|[,.\\s])${KOREAN_NAME}(?:님|씨)[,.\\s]*(?:어떻게 생각|부탁|말씀해|차례)`, 'gu')
 ]
 
+/** Written text gives a name its capital, so "Hello, our team" and "Hola, soy nuevo" name nobody. A text without
+ *  any capital cannot tell, and scripts without capitals are not affected. */
+function writtenAsName(word: string, text: string): boolean {
+  return !/^\p{Ll}/u.test(word) || !/\p{Lu}/u.test(text)
+}
+
 /** Extract a self-introduced speaker name from an utterance in any supported language. */
 export function extractMultilingualSelfIntro(text: string): string | null {
   for (const re of SELF_INTRO_REGEXES) {
     const m = re.exec(text)
-    if (m?.[1]) {
+    if (m?.[1] && writtenAsName(m[1], text)) {
       const cleaned = cleanExtractedName(m[1])
       if (cleaned) return cleaned
     }
@@ -473,7 +479,7 @@ export function extractMultilingualAddressHandoffs(text: string): string[] {
         const afterMatch = text.slice(m.index + m[0].length)
         if (PAST_THANKS_PRAISE_RE.test(afterMatch)) continue
       }
-      const cleaned = m[1] ? cleanExtractedName(m[1]) : null
+      const cleaned = m[1] && writtenAsName(m[1], text) ? cleanExtractedName(m[1]) : null
       if (!cleaned) continue
       const key = normalizeMultilingualToken(cleaned)
       if (!seen.has(key)) {
