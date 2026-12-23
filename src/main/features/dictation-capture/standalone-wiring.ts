@@ -218,6 +218,7 @@ export function createStandaloneDictationCapture(
     transcribe: (samples) => transcribeStandaloneDictation(samples, speechDeps),
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
+    micLabel: () => getSettings().micDeviceLabel,
     micGranted: () => {
       try {
         return systemPreferences.getMediaAccessStatus('microphone') === 'granted'

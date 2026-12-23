@@ -332,7 +332,7 @@ export function OnboardingDemoScene({
           error={null}
           label={DEMO_FACTCHECK_LABEL}
           kind="factcheck"
-          provider="cloudflare"
+          provider="anthropic"
         />
       </Suspense>
     ) : (

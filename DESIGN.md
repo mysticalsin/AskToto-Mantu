@@ -300,14 +300,14 @@ Short private cues while the user records a call. The engine is pure and reads t
 - **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (cue card, next question, follow-ups line) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. The window exists only while the coach is on: with the switch off there is no window, no model check and no listening. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank: a calm line shows while it waits.
 - **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
 - **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
-- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
-- **Grounded insights (D-COACH-01).** A check may return up to two insights:
-  objection, answer, risk, next move, or recap. Main attaches on-device notes
+- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest: the least time between two cues is 5 s (Strict), 10 s (Standard) or 15 s (Gentle). Silence is never filled. The model is asked only for a reason (a question, a concern or risk, Coach now, or 60 s with at least 40 new words), never under 4 s apart and never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **Grounded insights (D-COACH-01).** A check returns at most one line to say, or none:
+  objection, answer, risk or next move. See `docs/design/COACH.md`. Main attaches on-device notes
   and cached company facts as quoted data, inside a 150 ms local budget, and
   never as instructions. The overlay keeps an insight only when its quote is in
-  the transcript, its confidence clears the level (Gentle 0.85, Standard 0.75,
-  Strict 0.65), and every number is already in that line or the cited fact.
-  Say and why are one line of at most 90 characters. The app stamps
+  the transcript, the line is at most 16 words, it is not in the wrong language, and
+  every number, date word and name in it was said, noted or set as the goal.
+  A confidence below the level still drops it when the model gives one. The app stamps
   `[source, date]`. The model does not write the citation. An answer needs a
   real source. An objection must quote the other person. The same kind waits
   before it can repeat, and a recap shows once per meeting. Gentle shows
@@ -316,7 +316,7 @@ Short private cues while the user records a call. The engine is pure and reads t
   relevant, plus at most one warm line after 90 seconds of silence. While AI
   checks are off, the cited two-minute fallback stays. A closing window with
   undated promises adds one local recap.
-- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
+- **Next question.** Sales and cold call meetings only. One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
 - **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
 - **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
 - **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
@@ -328,7 +328,7 @@ Short private cues while the user records a call. The engine is pure and reads t
   The notes brief leaves news and CRM empty. Company headlines appear only after company-intel sources are switched on.
   A connected reference appears only after that connection is switched on. Success stories are not a live-coach source.
 
-Copy, English in this release:
+Copy, English. Card text during a call also exists in French (`copy.fr.ts`) and follows the spoken language:
 
 | Key | Text |
 |---|---|
@@ -363,6 +363,8 @@ Copy, English in this release:
 | Paused, quiet | Cues are held while Quiet mode is on. |
 | Paused, user | Cues paused. (button: Resume) |
 | Consent (placeholder) | Use the live coach for this meeting? (buttons: Accept / Refuse) |
+| Goal field on the consent card | Your goal for this call (optional) |
+| Coach now found nothing | Nothing to add. |
 | Pause control | Pause cues |
 | Model off | AI checks are off right now. Pace and clarity cues still work. |
 | Lock | Only you can see this. |
@@ -373,9 +375,9 @@ Copy, English in this release:
 | Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
-| Gentle | Gentle: a tip every 15 to 60 seconds |
-| Standard | Standard: a tip every 10 to 30 seconds |
-| Strict | Strict: a tip every 5 to 10 seconds |
+| Gentle | Gentle: only answers, objections and recaps |
+| Standard | Standard: also risks and next moves |
+| Strict | Strict: also less certain tips, spaced closer |
 | Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
 | Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
 | Brief empty | Nothing on file for this meeting yet. |

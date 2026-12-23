@@ -187,7 +187,7 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
           company: null,
           people: [],
           estimatedCostUsd: 0,
-          error: 'Configure your Monid API key in Settings -> Coach first.'
+          error: 'Configure your Monid API key in Settings → Live assistance first.'
         }
       }
       const parsed = MonidAttendeeQuerySchema.safeParse(raw)
@@ -240,7 +240,7 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
           company: null,
           people: [],
           estimatedCostUsd: 0,
-          error: 'Configure your Monid API key in Settings -> Coach first.'
+          error: 'Configure your Monid API key in Settings → Live assistance first.'
         }
       }
       const parsed = MonidMeetingPrepRequestSchema.safeParse(raw)

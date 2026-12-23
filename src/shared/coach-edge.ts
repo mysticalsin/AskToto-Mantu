@@ -46,7 +46,13 @@ export type CoachEdgeAskDeeperAction = {
   citation?: string
   why?: string
 }
-export type CoachEdgeAction = CoachEdgeActionToken | CoachEdgePrepAction | CoachEdgeAskDeeperAction
+/** The goal typed on the consent card, on its way to the overlay where the engine runs. */
+export type CoachEdgeGoalAction = { type: 'goal'; goal: string }
+export type CoachEdgeAction =
+  | CoachEdgeActionToken
+  | CoachEdgePrepAction
+  | CoachEdgeAskDeeperAction
+  | CoachEdgeGoalAction
 
 const isCleanOptionalText = (value: unknown, maxLen: number): boolean =>
   value === undefined || (typeof value === 'string' && value.length <= maxLen && !/[\x00-\x1f]/.test(value))
@@ -62,7 +68,9 @@ export const isCoachEdgeAction = (value: unknown): value is CoachEdgeAction => {
       chip?: unknown
       citation?: unknown
       why?: unknown
+      goal?: unknown
     }
+    if (rec.type === 'goal') return typeof rec.goal === 'string' && isCleanOptionalText(rec.goal, 160)
     if (rec.type === 'prep-company' && typeof rec.company === 'string') {
       const trimmed = rec.company.trim()
       const seqValid =
@@ -112,6 +120,8 @@ export interface CoachEdgeView {
   context: CoachMeetingContext | null
   /** Sub-second local reflex pulse while the model prepares a cue. */
   reflex?: LiveReflex | null
+  /** Coach now found nothing worth saying. */
+  nothingNew?: boolean
   /** Coach-only on-demand company prep dossier published from the overlay's company-intel bridge. */
   prep?: CoachEdgePrepState | null
   /** Requested Coach-side tool drawer ('prep' or 'demo') opened from the right edge. */

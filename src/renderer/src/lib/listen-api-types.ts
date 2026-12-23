@@ -57,6 +57,9 @@ export interface ListenApi {
    *  `revoked` when main forcibly ends the owning capture. `text()` is current at callback time but not
    *  guaranteed complete. Skipped if a fresh start() supersedes Stop. */
   stop: (onDrained?: StopDrainCallback) => void
+  /** Stop is waiting for a speech model; `endStopWait` gives that wait up so a new meeting can start. */
+  stopWaiting: () => boolean
+  endStopWait: () => boolean
   /** Suspend capture without ending the meeting — the transcript, worker, and (on macOS) the fragile
    *  system-audio loopback session all stay warm so resume() picks back up mid-session. */
   pause: () => void

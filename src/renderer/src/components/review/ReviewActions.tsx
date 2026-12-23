@@ -41,7 +41,7 @@ export function crmCopy(label: string): { connect: string; pushed: string; tool:
   const noTools =
     `${label} has no tools in this key's scope, so there's nothing to push to. ` + "Check the key's scopes in Settings."
   return {
-    connect: `Connect ${label} in Settings → Mantu Intelligence to push this recap to your CRM.`,
+    connect: `Connect ${label} in Settings → Connections to push this recap to your CRM.`,
     pushed: `Pushed to ${label}.`,
     tool: `${label} tool`,
     noTools

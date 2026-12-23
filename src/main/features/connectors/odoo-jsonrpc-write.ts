@@ -29,8 +29,16 @@ function safe(message: string, key: string): string {
 async function rpcCall(
   url: string,
   fetchImpl: OdooAuthenticateDeps['fetch'],
-  args: { database: string; uid: number; key: string; model: string; method: string; params: unknown[]; kwargs?: Record<string, unknown> }
-): Promise<{ ok: true; result: unknown } | { ok: false; error: string }> {
+  args: {
+    database: string
+    uid: number
+    key: string
+    model: string
+    method: string
+    params: unknown[]
+    kwargs?: Record<string, unknown>
+  }
+): Promise<{ ok: true; result: unknown } | { ok: false; error: string; toolRefused?: true }> {
   const callArgs: unknown[] = [args.database, args.uid, args.key, args.model, args.method, args.params]
   if (args.kwargs) callArgs.push(args.kwargs)
   const payload = {
@@ -70,7 +78,7 @@ async function rpcCall(
       return { ok: false, error: 'Odoo did not return a JSON-RPC object.' }
     }
     const reply = parsed as { error?: unknown; result?: unknown }
-    if (reply.error != null) return { ok: false, error: 'Odoo rejected the write request.' }
+    if (reply.error != null) return { ok: false, error: 'Odoo rejected the write request.', toolRefused: true }
     return { ok: true, result: reply.result }
   } catch (error) {
     if (error instanceof Error && error.name === 'AbortError') {
@@ -106,10 +114,15 @@ export async function writeOdooMeeting(
   if (!rpcUrl || !database || !login || !key) {
     return { ok: false, error: 'Odoo is missing its server URL, database, login, or API key.' }
   }
-  const title = String(rawArgs.title ?? 'Meeting recap').trim().slice(0, 240) || 'Meeting recap'
+  const title =
+    String(rawArgs.title ?? 'Meeting recap')
+      .trim()
+      .slice(0, 240) || 'Meeting recap'
   const date = String(rawArgs.date ?? '').trim()
   const summary = String(rawArgs.summary ?? rawArgs.description ?? '').trim()
-  const bodyText = [title, date ? `Date: ${date}` : '', '', summary].filter((line, i) => i === 2 || Boolean(line)).join('\n')
+  const bodyText = [title, date ? `Date: ${date}` : '', '', summary]
+    .filter((line, i) => i === 2 || Boolean(line))
+    .join('\n')
 
   const pinned = createOdooPinnedFetch(deps.fetch)
   try {
@@ -120,7 +133,11 @@ export async function writeOdooMeeting(
     if (!auth.ok) return { ok: false, error: safe(auth.error.message, key) }
 
     if (toolName === 'odoo_log_meeting_note') {
-      const searchTerm = title.replace(/[%_\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+      const searchTerm = title
+        .replace(/[%_\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80)
       if (searchTerm) {
         const found = await rpcCall(rpcUrl.toString(), pinned.fetch, {
           database,
@@ -142,7 +159,7 @@ export async function writeOdooMeeting(
             params: [[leadId]],
             kwargs: { body: bodyText, message_type: 'comment' }
           })
-          if (!posted.ok) return { ok: false, error: posted.error }
+          if (!posted.ok) return posted
           return { ok: true, result: { model: 'crm.lead', id: leadId, action: 'message_post' } }
         }
       }
@@ -156,7 +173,7 @@ export async function writeOdooMeeting(
       method: 'create',
       params: [{ name: title, description: bodyText }]
     })
-    if (!created.ok) return { ok: false, error: created.error }
+    if (!created.ok) return created
     return { ok: true, result: { model: 'crm.lead', id: created.result, action: 'create' } }
   } finally {
     await pinned.close()

@@ -58,13 +58,17 @@ grounded markdown answer from the provider they chose, with honest failover when
 
 **Thinking mode and routing**
 
-- **ASK-FR-14**: Thinking mode `auto` MUST route by question: coding/maths/long/"think deeply" → deep tier, analytical
-  or multi-sentence → think tier, otherwise base; `always` → deep, `never` → base; live suggestions always base;
-  fact-check → think (base under `never`). Injected `"""…"""` context is ignored when judging the question.
-- **ASK-FR-15**: In interactive Ask, `claude-cli` MUST always use `sonnet`, and `anthropic` base/think MUST use
-  `claude-haiku-4-5-20251001` / `claude-sonnet-4-6`; the deep tier is not pinned.
+- **ASK-FR-14**: In thinking mode `auto` every question MUST start on the cheap step. It goes one step up only when the
+  person asks for depth, or when the cheap model hands it over (the marker of `shared/step-up-signal.ts`, or an empty or
+  declined answer), at most once per ask, in the same answer, and the marker is never shown, cached or logged. There is
+  no hand-over under `never`, for live suggestions, recap, fixed actions, fact-check, on-device-only, a policy or
+  operator pinned model, or a provider with no different step-up model. `always` → deep, `never` → base; fact-check →
+  think (base under `never`). The automatic recap after a meeting goes to think in `auto`: the cheapest model dropped
+  names in French when measured. Injected `"""…"""` context never counts as a wish for depth.
+- **ASK-FR-15**: Interactive Ask MUST take each step's model from `shared/providers.ts` (`resolveModelTier` and
+  `applyInteractiveGuardrail`); no step a person waits on reaches an Opus-class model.
 - **ASK-FR-16**: Failover MUST walk the user's `providerFallbackOrder` first (unlisted configured providers appended
-  after it), else declaration order with CLI-first under `providerPriority: 'cli'` and free-tier providers floated
+  after it), else the cheapest ready provider first, with CLI providers first under `providerPriority: 'cli'` and free-tier providers
   ahead after a quota/credit/usage-cap exhaustion (`preferFreeOnExhaustion`); unconfigured or cooling-down providers are
   skipped, and a provider near its rate limit is skipped when `budgetPreempt` is on.
 - **ASK-FR-17**: An ask MUST use one provider chain. It MUST NOT start a second provider in parallel. Failover
@@ -112,7 +116,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 | Id | Given | When | Then | Checked by |
 |---|---|---|---|---|
 | ASK-AC-1 | Thinking mode `auto` | a live suggestion is routed | tier is base | test `resources/metis/src/shared/routing.test.ts` |
-| ASK-AC-2 | Thinking mode `auto` | a coding question is asked | tier is deep; an analytical one gets think; a casual one base | test `resources/metis/src/shared/routing.test.ts` |
+| ASK-AC-2 | Thinking mode `auto` | a hard question is asked | it starts on base and the cheap model hands it over once; a wish for depth starts on think | tests `resources/metis/src/shared/routing.test.ts`, `resources/metis/src/main/ask-step-up.live.test.ts` |
 | ASK-AC-3 | Any thinking mode but `never` | a fact-check is routed | tier is think | test `resources/metis/src/shared/routing.test.ts` |
 | ASK-AC-4 | A key starting `sk-ant-` | it is pasted | provider becomes `anthropic`; a bare `sk-` key detects nothing | test `resources/metis/src/shared/providers.test.ts` |
 | ASK-AC-5 | Provider `claude-cli` | any tier is resolved for interactive Ask | model is `sonnet` | test `resources/metis/src/shared/providers.test.ts` |

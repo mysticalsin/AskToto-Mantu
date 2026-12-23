@@ -103,6 +103,19 @@ describe('createReaderGates', () => {
     expect(quiet().listenHeadroomLow).toBe(false)
   })
 
+  it('pauses for a whole meeting on a local speech engine, which records no listen partials', () => {
+    let meeting = true
+    const gates = createReaderGates(
+      fakePower(),
+      () => [],
+      () => false,
+      () => meeting
+    )
+    expect(gates().listenHeadroomLow).toBe(true)
+    meeting = false
+    expect(gates().listenHeadroomLow).toBe(false)
+  })
+
   it('stays open when the power API is missing', () => {
     const gates = createReaderGates(fakePower({ onThrows: true, thermalThrows: true }))
     expect(gates()).toEqual({

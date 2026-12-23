@@ -901,7 +901,7 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       await publishAll(s)
       expect(existsSync(wikiDir(s))).toBe(true)
 
-      const r = removeWiki(s)
+      const r = await removeWiki(s)
       expect(r.ok).toBe(true)
       expect(existsSync(wikiDir(s))).toBe(false)
     })
@@ -919,7 +919,7 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       mkdirSync(join(wikiDir(s), 'personal'), { recursive: true })
       writeFileSync(join(wikiDir(s), 'personal', 'journal.md'), 'private\n', 'utf8')
 
-      const r = removeWiki(s)
+      const r = await removeWiki(s)
 
       expect(existsSync(mine)).toBe(true)
       expect(readFileSync(join(wikiDir(s), 'personal', 'journal.md'), 'utf8')).toBe('private\n')

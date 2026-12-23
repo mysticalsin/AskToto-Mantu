@@ -35,10 +35,7 @@ function askedToPost(getToken: TeamsNoticeDeps['getToken']): boolean {
   return vi.mocked(getToken).mock.calls.some((call) => call[0].includes('ChatMessage.Send'))
 }
 
-function deps(
-  events: unknown[],
-  opts: { token?: (scopes: string[]) => string | null; meeting?: unknown } = {}
-) {
+function deps(events: unknown[], opts: { token?: (scopes: string[]) => string | null; meeting?: unknown } = {}) {
   const calls: Array<{ url: string; init?: RequestInit }> = []
   const toldDir = mkdtempSync(join(tmpdir(), 'teams-notice-scope-'))
   temps.push(toldDir)
@@ -121,13 +118,27 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(lines).toEqual([])
   })
 
-  it('a known calendar with no single Teams meeting does not fetch a token or banner', async () => {
+  it('two known Teams meetings at once post nothing, ask for no token, and say so in one line', async () => {
     const rows = [
       event('2026-11-24T09:00:00Z', '2026-11-24T10:00:00Z', CLASSIC),
       event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z'),
       event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z', SHORT, { isCancelled: true }),
       event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z', CLASSIC),
       event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z', SHORT)
+    ]
+    const { d, calls, lines } = deps([NOW_EVENT], { token: splitToken })
+    know(d, rows)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('two-meetings')
+    expect(d.getToken).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['two-meetings']])
+  })
+
+  it('a known calendar with no Teams meeting on now does not fetch a token or banner', async () => {
+    const rows = [
+      event('2026-11-24T09:00:00Z', '2026-11-24T10:00:00Z', CLASSIC),
+      event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z'),
+      event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z', SHORT, { isCancelled: true })
     ]
     const { d, calls, lines } = deps([NOW_EVENT], { token: splitToken })
     know(d, rows)
@@ -300,11 +311,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(calls.filter((call) => call.url.includes('/messages'))).toHaveLength(1)
     const online = scopeLists(d.getToken).filter((scopes) => sameScopes(scopes, ['OnlineMeetings.Read']))
     expect(online).toHaveLength(1)
-    expect(scopeLists(d.getToken)).toEqual([
-      ['Calendars.Read'],
-      ['OnlineMeetings.Read'],
-      ['ChatMessage.Send']
-    ])
+    expect(scopeLists(d.getToken)).toEqual([['Calendars.Read'], ['OnlineMeetings.Read'], ['ChatMessage.Send']])
   })
 
   it('an empty calendar, a calendar error, or a missing calendar token stays silent', async () => {

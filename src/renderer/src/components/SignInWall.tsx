@@ -70,7 +70,7 @@ export function SignInWall({
       // as success would silently strand the user behind the wall with a stopped spinner and no
       // feedback or way forward.
       //
-      // MQA-066: the remedy names Settings → Calendar, which is where the Entra client/tenant/domain
+      // MQA-066: the remedy names Settings → Meetings, which is where the Entra client/tenant/domain
       // fields actually live — there is no "Account" tab, so the old copy pointed at a screen that does
       // not exist, from behind a wall that made every Settings route unreachable anyway. The button
       // below is the route; main permits exactly those three fields to be written from this state.
@@ -183,7 +183,7 @@ export function SignInWall({
               onClick={onOpenSettings}
               className="no-drag cl-focus w-[280px] rounded-[12px] border border-[var(--cl-border)] px-5 py-2.5 text-[13px] font-semibold text-[color:var(--cl-foreground)] transition hover:brightness-110"
             >
-              Open Settings → Calendar
+              Open Settings → Meetings
             </button>
           )}
 

@@ -41,7 +41,9 @@ function thisMachinePausesOnBattery(): boolean {
 export function createReaderGates(
   power: PowerEvents = powerMonitor,
   listen: () => readonly number[] = defaultListenSamples,
-  pauseOnBattery: () => boolean = thisMachinePausesOnBattery
+  pauseOnBattery: () => boolean = thisMachinePausesOnBattery,
+  /** A meeting decoded on this machine. Only cloud speech records listen partials, so lateness cannot be seen. */
+  localSpeechMeeting: () => boolean = () => false
 ): () => ReaderGateSnapshot {
   let locked = false
   let asleep = false
@@ -85,7 +87,7 @@ export function createReaderGates(
     }
     let listenHeadroomLow = false
     try {
-      listenHeadroomLow = listenPartialIsSlow(listen())
+      listenHeadroomLow = localSpeechMeeting() || listenPartialIsSlow(listen())
     } catch {
       listenHeadroomLow = false
     }

@@ -89,12 +89,12 @@ describe('resolveLiveSpokenAttendeeBindings', () => {
     expect(resolveLiveSpokenAttendeeBindings(alreadyAssigned, ATTENDEES)).toEqual(new Map())
   })
 
-  it('resolves multilingual self-intros from Turn 1, French handoffs, ad-hoc calls, and live N-1 elimination', () => {
+  it('resolves multilingual self-intros from Turn 1, French handoffs and ad-hoc calls, and names no unheard attendee', () => {
     // Ad-hoc call without calendar attendees still resolves Turn-1 self-intro immediately
     const adHoc = [turn('them', "Hi everyone, I'm Sarah Chen. Let's get started.", 0, 'Speaker 1')]
     expect(resolveLiveSpokenAttendeeBindings(adHoc, [])).toEqual(new Map([['Speaker 1', 'Sarah Chen']]))
 
-    // French 3-speaker meeting: self-intro + French Merci/à toi handoff + live N-1 elimination
+    // French 3-speaker meeting: self-intro + French Merci/à toi handoff; Jacques is never named aloud
     const frAttendees = ['Amélie Tremblay', 'Thomas Lefèvre', 'Jacques Moreau']
     const frLines = [
       turn('them', 'Bonjour à tous, je suis Amélie. On commence le point projet.', 0, 'Speaker 1'),
@@ -105,8 +105,7 @@ describe('resolveLiveSpokenAttendeeBindings', () => {
     expect(resolveLiveSpokenAttendeeBindings(frLines, frAttendees)).toEqual(
       new Map([
         ['Speaker 1', 'Amélie Tremblay'],
-        ['Speaker 2', 'Thomas Lefèvre'],
-        ['Speaker 3', 'Jacques Moreau']
+        ['Speaker 2', 'Thomas Lefèvre']
       ])
     )
   })

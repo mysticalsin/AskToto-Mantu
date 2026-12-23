@@ -406,7 +406,6 @@ describe('ApiKeyOne', () => {
       'deepseek',
       'mistral',
       'dust',
-      'cloudflare',
       'custom'
     ]
     const hasKeys = Object.fromEntries(ids.map((id) => [id, true]))
@@ -670,11 +669,11 @@ describe('ApiKeyOne', () => {
     await flush()
     const after = ui.view()
     expect(after.text).toContain('gpt-4.5-live')
-    const pill = after.all.find((el) => el.type === 'button' && textOf(el.props.children) === 'gpt-4o-mini')
+    const pill = after.all.find((el) => el.type === 'button' && textOf(el.props.children) === 'gpt-6.1-terra')
     if (!pill) throw new Error('missing quick model pill')
     pill.props.onClick()
     expect(ui.patch).toHaveBeenCalledWith(
-      expect.objectContaining({ providerModels: expect.objectContaining({ openai: 'gpt-4o-mini' }) })
+      expect.objectContaining({ providerModels: expect.objectContaining({ openai: 'gpt-6.1-terra' }) })
     )
   })
 

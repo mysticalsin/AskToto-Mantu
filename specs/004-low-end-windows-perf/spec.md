@@ -69,8 +69,8 @@ launch; unplug the charger and confirm background screen reading pauses.
    capped, as they already are on ultra-low-end; the V8 heap cap stays ultra-low-end only. A low-end Mac gets no cap.
 3. **Given** a low-end (Windows) or ultra-low-end (any OS) device on battery power, **When** background screen reading
    would run, **Then** it pauses until the charger is back, the same way macOS low-power mode pauses it today.
-4. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** no screen frame has been read for 20 s,
-   **Then** the OCR helper process exits (120 s today, kept on mid and high-end devices and on low-end Macs).
+4. **Given** any device, **When** no screen frame has been read for 120 s, **Then** the OCR helper process exits
+   (twice the slowest background read pace, so a weak PC does not restart it at every read).
 5. **Given** the Rust ontology engine was started, **When** it has had no request for 5 minutes, **Then** it exits
    and restarts on the next request.
 6. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** the overlay renders, **Then** it uses the
@@ -180,8 +180,8 @@ uploads the binaries as artifacts.
   heap cap and renderer-process limit stay ultra-low-end only. Ultra-low-end keeps its caps on all platforms.
 - **FR-004**: Background screen reading MUST pause on battery power on low-end (Windows) and ultra-low-end (all
   platforms) devices. macOS already pauses it in low-power mode.
-- **FR-005**: The OCR helper MUST exit after 20 s idle on low-end (Windows) and ultra-low-end (all platforms) devices
-  (120 s otherwise).
+- **FR-005**: The OCR helper MUST exit after 120 s idle on every device. It was 20 s on low tiers, which restarted the
+  helper, and reloaded the reader, at each change after a quiet spell.
 - **FR-006**: The ontology engine child process MUST exit after 5 minutes without a request and restart on demand.
   *Deferred (tasks T014)*: no release packages the engine yet, so no shipped app runs this child; it lands with the
   change that packages it.
