@@ -23,14 +23,14 @@ const promise = (text: string, quote: string, by = 'you') => ({
 const amount = (value: number, quote: string, kind = 'amount', unit = 'EUR') => ({
   kind,
   value,
-  unit,
+  unit: unit || null,
   quote,
   confidence: 'EXTRACTED'
 })
 
 const CHECKLIST = promise('Send the checklist', 'I will send the checklist by Thursday.')
 const VOLUMES = promise('Send the site volumes', 'I will send the site volumes next week.', 'them')
-const USERS = amount(48, 'The pilot has 48 users.', 'headcount', 'users')
+const USERS = amount(48, 'The pilot has 48 users.', 'headcount', '')
 const GOOD = { commitments: [CHECKLIST], numeric_facts: [USERS] }
 const PRICED = `${PREPARED}
 **[14:00:28] You:** Wave one is two hundred and thirty thousand dollars.
@@ -93,7 +93,7 @@ describe('when the step-up model is asked', () => {
   })
 
   it('is not asked for dates, years, percentages or small counts', () => {
-    const text = `---\ndate: 2026-12-15\n---\n${PREPARED}\n**[14:00:28] Them:** In 2027, 8 percent of 12 sites.`
+    const text = `---\ndate: 2026-12-15T14:00:00.000Z\noffset_ms: [50400123,50407456]\n---\n${PREPARED}\n**[14:00:28] Them:** In 2027, 8 percent of 12 sites.`
     expect(stepUpReason(reading(GOOD), text)).toBeNull()
   })
 
