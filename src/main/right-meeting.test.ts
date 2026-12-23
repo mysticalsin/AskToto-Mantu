@@ -432,6 +432,12 @@ describe('N1: only a meeting that is running, or about to, names a recording', (
     expect(got.title).toBe('Focus block')
     expect(got.document).not.toContain('Orin Pell')
   })
+
+  it('a block nobody else is in, with no call link, does not title a call taken during it', async () => {
+    const start = T0 + 6 * day
+    const block: CalendarEventWithAttendees = { ...acme(start), subject: 'Focus block', attendees: [], online: false }
+    await expectNoMeeting(start + 10 * MIN, [block])
+  })
 })
 
 describe('N7: a calendar answer that may no longer be true', () => {
