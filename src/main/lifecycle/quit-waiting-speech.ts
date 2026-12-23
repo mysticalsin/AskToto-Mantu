@@ -2,6 +2,8 @@
  * A tray or keyboard quit while captured speech has no text yet asks first: the audio exists only in the renderer's
  * memory, and the quit flush waits a few seconds at most.
  */
+import * as electron from 'electron'
+
 const WAITING = 'window.__metisQuitAccepted ? 0 : window.__metisWaitingSpeechSeconds || 0'
 /** A renderer that cannot answer must not hold the app open. */
 const ANSWER_MS = 1_000
@@ -26,8 +28,7 @@ async function waitingSeconds(run: (code: string) => Promise<unknown>): Promise<
 }
 
 async function confirmLoss(seconds: number): Promise<boolean> {
-  const { dialog } = await import('electron')
-  const { response } = await dialog.showMessageBox({
+  const { response } = await electron.dialog.showMessageBox({
     type: 'warning',
     message: `About ${seconds} seconds of speech are not transcribed yet and will be lost if you quit.`,
     buttons: ['Keep Métis open', 'Quit anyway'],
