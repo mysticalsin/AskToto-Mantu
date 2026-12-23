@@ -12,8 +12,9 @@ const DIRECTORY_FSYNC_UNSUPPORTED = new Set(['EINVAL', 'EPERM'])
 // Windows refuses a rename while an antivirus or a sync client still holds the file, or a file inside the
 // folder. That hold ends within a moment; failing at once loses a save or a finished download.
 const HELD_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
-// The synchronous waits stop the main thread, so they add up to far less than the others.
-const SYNC_WAITS_MS = [20, 40, 80, 160, 320, 640]
+// The synchronous waits stop the main thread, so together they stay under what a person notices (50 ms). Work that
+// can wait longer, such as putting a finished download in place, uses `renameWhenFree`.
+const SYNC_WAITS_MS = [5, 10, 15, 20]
 const ASYNC_WAITS_MS = [50, 100, 200, 400, 800, 1600, 3200]
 
 function isHeld(error: unknown): boolean {
@@ -35,11 +36,17 @@ export function renameWhenFreeSync(from: string, to: string): void {
   }
 }
 
-/** `rename` that waits out a brief Windows hold. */
-export async function renameWhenFree(from: string, to: string): Promise<void> {
+/**
+ * `rename` that waits out a brief Windows hold without stopping the main thread. With `stillWanted` (it throws to
+ * give up) each attempt is that check and the rename in one turn, so a removal cannot slip between them.
+ */
+export async function renameWhenFree(from: string, to: string, stillWanted?: () => void): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
-      await rename(from, to)
+      if (stillWanted) {
+        stillWanted()
+        fs.renameSync(from, to)
+      } else await rename(from, to)
       return
     } catch (error) {
       if (attempt >= ASYNC_WAITS_MS.length || !isHeld(error)) throw error
