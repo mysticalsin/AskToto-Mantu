@@ -50,6 +50,7 @@ import {
   usesMasterKeyBackend
 } from './secrets'
 import { renameWhenFreeSync, writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest } from './infra/storage/held-writes'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
 import { openSealedCredential } from './sealed-credential'
 import {
@@ -172,17 +173,11 @@ function ensureDir(): void {
   mkdirSync(dir(), { recursive: true })
 }
 
+/** A key or token file; a held one is written later. */
 function writeSealedBlobAtomic(p: string, blob: Buffer, errPrefix: string): void {
-  const tmp = `${p}.tmp`
   try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameWhenFreeSync(tmp, p)
+    saveKeepingNewest(p, blob, 0o600)
   } catch (e) {
-    try {
-      rmSync(tmp, { force: true })
-    } catch {
-      /* ignore */
-    }
     const suffix = e instanceof Error && e.message ? ` (${e.message})` : ''
     throw new Error(`${errPrefix}${suffix}.`)
   }
@@ -395,7 +390,7 @@ function replaceDamaged(buf: Buffer, secondLook: boolean): Record<string, unknow
 function readUserRawDecoded(secondLook = false): Record<string, unknown> | null {
   let buf: Buffer
   try {
-    buf = readFileSync(settingsPath())
+    buf = heldBytes(settingsPath()) ?? readFileSync(settingsPath())
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return null
     // No live file — nothing to preserve, but a previous unreadable-settings event may have already left
@@ -863,8 +858,9 @@ export function setSettings(patch: Partial<Settings>): Settings {
   }
   // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
   // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
+  let onDisk: boolean
   try {
-    writeFileDurableSync(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
+    onDisk = saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
   } catch (e) {
     // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
     _settingsCache = null
@@ -874,7 +870,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
       }. Check that the disk isn't full and the folder is writable.`
     )
   }
-  retireRecoveredCopy(settingsPath())
+  if (onDisk) retireRecoveredCopy(settingsPath()) // the backup stays while the new file is still waiting
   _settingsCache = null // invalidate so getSettings re-reads the just-written file
   return getSettings()
 }
@@ -910,6 +906,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
     throw new Error('No encrypted profile files were found to archive.')
   }
 
+  forgetHeldWrite() // nothing of the archived profile may be written back
   const backupDir = mkdtempSync(join(d, '.metis-recovery-'))
   const moved: string[] = []
   try {
@@ -988,6 +985,7 @@ export function clearApiKey(provider: KeyId): void {
   forgetRefusal('provider-api-key', provider)
   _apiKeyCache.delete(provider)
   _settingsCache = null
+  forgetHeldWrite(p)
   if (!fileExists(p)) return
   try {
     rmSync(p)
@@ -1139,7 +1137,7 @@ export function getApiKey(provider: KeyId): string {
   // One `key` assignment so every disk branch can be cached.
   let key = ''
   try {
-    const buf = readFileSync(keyPath(provider))
+    const buf = heldBytes(keyPath(provider)) ?? readFileSync(keyPath(provider))
     if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
       const legacy = buf.subarray(6).toString('utf8')
       const canSeal = !!legacy && (usesMasterKeyBackend() || safeStorage.isEncryptionAvailable())
@@ -1215,7 +1213,7 @@ export function setDustRefreshToken(token: string): void {
 
 export function getDustRefreshToken(): string {
   try {
-    return openSealedCredential(readFileSync(dustRefreshTokenPath()), {
+    return openSealedCredential(heldBytes(dustRefreshTokenPath()) ?? readFileSync(dustRefreshTokenPath()), {
       marker: AES_KEY_MARKER,
       credential: 'dust-oauth-refresh'
     }).value
@@ -1230,6 +1228,7 @@ export function getDustRefreshToken(): string {
 export function clearDustRefreshToken(): boolean {
   const p = dustRefreshTokenPath()
   forgetRefusal('dust-oauth-refresh')
+  forgetHeldWrite(p)
   if (!existsSync(p)) return true
   try {
     rmSync(p)
@@ -1270,15 +1269,14 @@ export function setSonioxApiKey(key: string): void {
     }
     blob = safeStorage.encryptString(trimmed)
   }
-  const tmp = `${path}.tmp`
-  writeFileSync(tmp, blob, { mode: 0o600 })
-  renameWhenFreeSync(tmp, path)
+  saveKeepingNewest(path, blob, 0o600)
   _sonioxKeyCache = trimmed
   forgetRefusal('soniox-api-key')
 }
 
 export function clearSonioxApiKey(): void {
   const path = sonioxKeyPath()
+  forgetHeldWrite(path)
   const unlinkIfPresent = (target: string): void => {
     try {
       unlinkSync(target)
@@ -1311,9 +1309,8 @@ export function getSonioxApiKeyStored(): string {
   let key = ''
   try {
     const path = sonioxKeyPath()
-    if (existsSync(path)) {
-      key = openSealedCredential(readFileSync(path), { marker: AES_KEY_MARKER, credential: 'soniox-api-key' }).value
-    }
+    const buf = heldBytes(path) ?? (existsSync(path) ? readFileSync(path) : null)
+    if (buf) key = openSealedCredential(buf, { marker: AES_KEY_MARKER, credential: 'soniox-api-key' }).value
   } catch (e) {
     mainLog.warn('[store] soniox key file unreadable', (e as NodeJS.ErrnoException | undefined)?.code)
   }
