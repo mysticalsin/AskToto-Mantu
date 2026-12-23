@@ -96,20 +96,9 @@ export function toInsights(deals: BrainDeal[]): CoachingInsight[] {
       pattern: lead.text,
       n_observations: group.length,
       deals: dealsIn,
-      what_happened: lead.kind === 'missed' ? lead.text : `Observed during ${lead.meeting}`,
-      why_it_matters:
-        lead.why ||
-        (meetingsIn.size > 1
-          ? `Recurred across ${meetingsIn.size} meetings: a pattern, not a one-off.`
-          : lead.kind === 'missed'
-            ? 'An opening the seller did not pursue.'
-            : 'Coaching note grounded in this call.'),
-      // Both branches prefix lead.text rather than echo it bare, so the card never prints the same
-      // sentence twice under "pattern" and "coaching move" (it used to for every non-missed insight).
-      coaching_move:
-        lead.kind === 'missed'
-          ? `Next call, pursue this directly: ${lead.text}`
-          : `Bring this up directly next call and get their real read: ${lead.text}`,
+      // Only what the extraction said: no templated sentence stands in for a missing one.
+      what_happened: lead.kind === 'missed' ? lead.text : '',
+      why_it_matters: lead.why,
       category: categorize(lead.text),
       confidence,
       grounding,

@@ -1,3 +1,4 @@
+import { shortDate } from '../dates.ts'
 import type { Deal } from '../../types/data'
 import { evidenceOf } from './adapt'
 import { chronological, isAnalysed, type CallInsight, type Evidence } from './types'
@@ -59,8 +60,8 @@ export function assessDeal(deal: Deal0, dealCalls: readonly CallInsight[], now: 
       ...base,
       action: {
         id: 'no-evidence',
-        action: 'No call of this deal has been analysed yet',
-        rule: 'Risk and next best action need at least one call analysed by the opportunity pass. Calls recorded before it existed are analysed when they are re-indexed.',
+        action: 'Not known yet: no call of this deal has been analysed.',
+        rule: 'Risk and the next step need at least one analysed call.',
         evidence: []
       }
     }
@@ -179,7 +180,7 @@ function nextBestAction(deal: Deal0, latest: CallInsight, factors: RiskFactor[],
     return {
       id: 'next-step',
       action: 'Get a dated next step agreed before you hang up',
-      rule: `Rule 1: the latest analysed call (${latest.date}) ended without an agreed, dated next step.`,
+      rule: `The latest analysed call (${shortDate(latest.date)}) ended without an agreed, dated next step.`,
       evidence: nextStep.evidence
     }
   }
@@ -188,7 +189,7 @@ function nextBestAction(deal: Deal0, latest: CallInsight, factors: RiskFactor[],
     return {
       id: 'objection',
       action: `Resolve the open ${open.category} objection: "${open.objection}"`,
-      rule: `Rule 2: an objection raised on ${latest.date} is still open.`,
+      rule: `An objection raised on ${shortDate(latest.date)} is still open.`,
       evidence: [evidenceOf(latest, open.quote)]
     }
   }
@@ -196,7 +197,7 @@ function nextBestAction(deal: Deal0, latest: CallInsight, factors: RiskFactor[],
     return {
       id: 'economic-buyer',
       action: 'Ask who signs off and ask for a conversation with them',
-      rule: 'Rule 3: no analysed call identifies the economic buyer.',
+      rule: 'No analysed call identifies the economic buyer.',
       evidence: []
     }
   }
@@ -205,7 +206,7 @@ function nextBestAction(deal: Deal0, latest: CallInsight, factors: RiskFactor[],
     return {
       id: 'competitor',
       action: `Ask what they value most in ${comp.subject} and where it falls short`,
-      rule: 'Rule 4: a competitor is the preferred option or the incumbent.',
+      rule: 'A competitor is the preferred option or the incumbent.',
       evidence: comp.evidence
     }
   }
@@ -214,7 +215,7 @@ function nextBestAction(deal: Deal0, latest: CallInsight, factors: RiskFactor[],
     return {
       id: 'commitment',
       action: `Deliver what you promised: ${mine.text}`,
-      rule: 'Rule 5: you have an open commitment on this deal.',
+      rule: 'You have an open commitment on this deal.',
       evidence: [{ meeting: mine.meeting, date: mine.date, title: '', quote: mine.quote || mine.text }]
     }
   }
@@ -222,14 +223,14 @@ function nextBestAction(deal: Deal0, latest: CallInsight, factors: RiskFactor[],
     return {
       id: 'quiet',
       action: `Re-engage: it has been ${quiet} days since the last meeting`,
-      rule: `Rule 6: no meeting for ${COOLING_DAYS} days or more.`,
+      rule: `No meeting for ${COOLING_DAYS} days or more.`,
       evidence: []
     }
   }
   return {
     id: 'momentum',
     action: 'Confirm the agreed next step in writing and keep the date',
-    rule: 'Rule 7: none of rules 1 to 6 applies to the latest analysed call.',
+    rule: 'Nothing else stands out on the latest analysed call.',
     evidence: []
   }
 }

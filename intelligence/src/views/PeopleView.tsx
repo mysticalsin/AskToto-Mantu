@@ -1,11 +1,13 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingRef } from '../types/data'
 import { freshnessColor, freshnessLabel } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
+import { AccountsOrPeople, EntityList } from '../components/EntityList'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
 
@@ -144,42 +146,28 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">People</h1>
-      <p className="mt-1 text-sm text-white/50">Every mapped contact: role, commitments, and the stances they've taken.</p>
-
-      <div className="mt-6 flex flex-wrap gap-2">
-        {data.people.map((p) => {
-          const n = nodeById.get(`person:${p.slug}`)
-          return (
-            <button
-              key={p.slug}
-              onClick={() => selectPerson(p.slug)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                p.slug === person.slug
-                  ? 'border-mantu bg-mantu text-white'
-                  : 'border-white/10 bg-white/5 text-white/60 hover:border-mantu/40'
-              }`}
-            >
-              <span
-                className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
-                style={{ background: freshnessColor(n?.freshness) }}
-                title={n?.freshness ? `${freshnessLabel(n.freshness)} · ${n.days_quiet}d quiet` : undefined}
-              />
-              {p.name}
-            </button>
-          )
-        })}
-      </div>
-
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={person.slug}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.25 }}
-          className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3"
-        >
-          <div className="lg:col-span-1 space-y-4">
+      <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <EntityList
+          label="people"
+          selected={person.slug}
+          onSelect={selectPerson}
+          header={<AccountsOrPeople
+            active="people"
+            link={(to, label, current) => (
+              <Link
+                key={to}
+                to={to}
+                aria-current={current ? 'page' : undefined}
+                className={`rounded-md px-3 py-1 text-xs font-semibold ${current ? 'bg-mantu text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'}`}
+              >
+                {label}
+              </Link>
+            )}
+          />}
+          items={data.people.map((p) => ({ id: p.slug, name: p.name, meta: [p.role, p.account].filter(Boolean).join(' · ') }))}
+        />
+        <div key={person.slug} className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">
+          <div className="space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h2 className="text-lg font-semibold text-white/90">{person.name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
@@ -215,8 +203,8 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                 />
                 {node?.freshness && (
                   <Row
-                    label="Last touched"
-                    value={node.days_quiet === 0 ? 'today' : `${node.days_quiet}d ago`}
+                    label="Last met"
+                    value={shortDate(node.last_touch) || 'Unknown'}
                     dot={freshnessColor(node.freshness)}
                     title={freshnessLabel(node.freshness)}
                   />
@@ -232,61 +220,55 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <div className="mb-3 flex items-baseline justify-between">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-white/60">Commitments</h3>
-                <span className="text-[11px] text-white/40">
+                <span className="text-xs text-white/60">
                   {commitmentTotals.open} open · {commitmentTotals.kept} kept · {commitmentTotals.broken} broken
                 </span>
               </div>
               <div className="space-y-3">
                 {sortedCommitments.map((c, i) => (
-                  <div key={i} className="rounded-lg border border-white/5 bg-black/20 p-3" title={c.quote || undefined}>
+                  <div key={i} className="rounded-lg border border-white/5 bg-black/20 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}>
                         {c.status}
                       </span>
-                      <span className="text-[11px] text-white/40">{c.date}</span>
+                      <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} showQuote />
                     </div>
                     <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                    {c.due_hint && <div className="mt-1 text-[11px] text-white/40">Due {c.due_hint}</div>}
+                    {c.due_hint && <div className="mt-1 text-xs text-white/60">Due {c.due_hint}</div>}
                   </div>
                 ))}
                 {commitments.length === 0 && (
-                  <div className="text-xs text-white/30">No commitments captured for this person yet.</div>
+                  <div className="text-xs text-white/60">No commitments captured for this person yet.</div>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="xl:col-span-2">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-              Stance trail ({sortedStanceTrail.length})
+              What they said ({sortedStanceTrail.length})
             </h3>
             <div className="space-y-3">
               {sortedStanceTrail.map((entry, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: i * 0.05 }}
-                  className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4"
-                >
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stanceStyle[entry.kind] ?? 'bg-white/10 text-white/60'}`}>
+                <div key={i} className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${stanceStyle[entry.kind] ?? 'bg-white/10 text-white/60'}`}>
                     {stanceLabel(entry.kind)}
                   </span>
                   <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{entry.statement}</p>
-                  <div className="mt-2 font-mono text-[10px] text-mantu-light/80">{entry.meeting}</div>
-                </motion.div>
+                  <Source file={entry.meeting} className="mt-2" />
+                </div>
               ))}
               {sortedStanceTrail.length === 0 && (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
-                  No stance trail recorded for this person yet.
-                </div>
+                <p className="text-xs text-white/60">
+                  Nothing noted from what this person said yet.
+                </p>
               )}
             </div>
           </div>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+      </div>
     </div>
   )
 })
@@ -299,6 +281,7 @@ function Row({
   linkTo,
   linkTitle,
   extra,
+  quote,
 }: {
   label: string
   value: string
@@ -308,21 +291,28 @@ function Row({
   linkTitle?: string
   // Rendered after the value — the dashboard's Accept-suggestion affordance, when a caller has one.
   extra?: React.ReactNode
+  /** The words behind an unconfirmed value: read them before pressing Accept. */
+  quote?: string
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/40">{label}</dt>
-      <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
-        {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
-        {linkTo ? (
-          <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
-            {value}
-          </Link>
-        ) : (
-          value
-        )}
-        {extra}
-      </dd>
+    <div className="border-b border-white/5 pb-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <dt className="text-white/60">{label}</dt>
+        <dd className="ml-auto flex min-w-0 items-center gap-1.5 text-right font-medium text-white/85 [overflow-wrap:anywhere]" title={title}>
+          {dot && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: dot }} />}
+          {linkTo ? (
+            <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
+              {value}
+            </Link>
+          ) : (
+            value
+          )}
+        </dd>
+      </div>
+      {quote !== undefined && (
+        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
+      )}
+      {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )
 }

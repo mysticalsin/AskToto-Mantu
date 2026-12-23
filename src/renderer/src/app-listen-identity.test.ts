@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import vm from 'node:vm'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
+import { createMicOnlyOnce } from './lib/listen-preflight'
 import { nextMeetingStart } from './lib/recap-write-coordinator'
 import { resolveListenEngine } from './lib/listen-startup-policy'
 
@@ -57,6 +58,7 @@ function runStartListenSnippet(
         : {})
     },
     resolveListenEngine,
+    rightsStart: createMicOnlyOnce(), // App's source choice; not armed, so the saved one is used
     acceptedCloudConsent: undefined,
     listen: { start },
     Date: { now: () => 42 }

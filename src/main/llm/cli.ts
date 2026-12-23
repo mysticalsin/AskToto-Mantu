@@ -19,6 +19,7 @@ export function streamCli(opts: StreamOptions): StreamHandle {
     prompt,
     // per-tier budget: live suggest must fail over fast, not block 120s; a silent base-tier ask fails over at 25s
     idleMs: cliAskIdleMs({ mode: opts.req.mode, model: opts.model, idleMs: opts.idleMs }),
+    background: opts.req.outputIntent === 'ambient' || opts.req.mode === 'recap' || opts.req.mode === 'summary',
     handlers: opts.handlers
   }
   if (opts.providerId === 'codex-cli' && opts.model === CODEX_THINK_MODEL) return runCodexStepUp(ask)

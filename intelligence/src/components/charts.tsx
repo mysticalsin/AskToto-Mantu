@@ -6,6 +6,7 @@
 
 import { motion } from 'framer-motion'
 import { CountUp } from './CountUp'
+import { shortDate } from '../lib/dates'
 
 const MANTU_GRADIENT = 'linear-gradient(to right, var(--color-mantu), var(--color-mantu-light))'
 
@@ -40,8 +41,8 @@ export function StatTile({
           value
         )}
       </div>
-      <div className="mt-1 text-xs text-white/50">{label}</div>
-      {hint && <div className="mt-0.5 text-[11px] text-white/50">{hint}</div>}
+      <div className="mt-1 text-xs text-white/60">{label}</div>
+      {hint && <div className="mt-0.5 text-xs text-white/60">{hint}</div>}
     </motion.div>
   )
 }
@@ -66,7 +67,7 @@ export function BarRow({
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0
   return (
     <div className="flex items-center gap-3">
-      <div className="w-36 flex-shrink-0 truncate text-xs text-white/60" title={label}>
+      <div className="w-36 flex-shrink-0 text-xs text-white/60 [overflow-wrap:anywhere]">
         {label}
       </div>
       <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/5">
@@ -78,7 +79,7 @@ export function BarRow({
           style={{ background: color ?? MANTU_GRADIENT }}
         />
       </div>
-      <div className="min-w-[2.5rem] flex-shrink-0 whitespace-nowrap text-right text-xs text-white/50">
+      <div className="min-w-[2.5rem] flex-shrink-0 whitespace-nowrap text-right text-xs text-white/60">
         {valueLabel ?? value}
       </div>
     </div>
@@ -94,7 +95,7 @@ function shortWeekLabel(iso: string): string {
 /** A mini vertical bar chart of meeting counts per week (meetingsPerWeek's buckets). Fixed pixel width,
  *  meant to sit inside an `overflow-x-auto` wrapper rather than stretch/distort. */
 export function WeeklyBars({ buckets }: { buckets: { weekStartISO: string; count: number }[] }) {
-  if (buckets.length === 0) return <div className="text-xs text-white/50">No meetings recorded yet.</div>
+  if (buckets.length === 0) return <div className="text-xs text-white/60">No meetings recorded yet.</div>
 
   const max = Math.max(1, ...buckets.map((b) => b.count))
   const barW = 26
@@ -149,7 +150,7 @@ export function Sparkline({
   rolling?: { date: string; avg: number }[]
   height?: number
 }) {
-  if (series.length === 0) return <div className="text-xs text-white/50">No sentiment data yet.</div>
+  if (series.length === 0) return <div className="text-xs text-white/60">No sentiment data yet.</div>
 
   const viewW = 600
   const pad = 10
@@ -200,55 +201,9 @@ export function Sparkline({
       />
       {series.map((p, i) => (
         <circle key={`${p.date}-${i}`} cx={x(i)} cy={y(p.score)} r={2.5} fill={dotColor(p.score)}>
-          <title>{`${p.date}: ${p.score > 0 ? 'positive' : p.score < 0 ? 'negative' : 'neutral'}`}</title>
+          <title>{`${shortDate(p.date)}: ${p.score > 0 ? 'positive' : p.score < 0 ? 'negative' : 'neutral'}`}</title>
         </circle>
       ))}
     </svg>
-  )
-}
-
-/** A single-row stacked bar (e.g. stance mix within a category) — 2px gaps between segments, direct
- *  labels underneath rather than a separate legend (segment count here is always ≤4). */
-export function StackedBar({
-  title,
-  segments,
-}: {
-  title: string
-  segments: { key: string; label: string; value: number; color: string }[]
-}) {
-  const total = segments.reduce((sum, s) => sum + s.value, 0)
-  const visible = segments.filter((s) => s.value > 0)
-
-  return (
-    <div>
-      <div className="mb-1 flex items-center justify-between text-xs text-white/60">
-        <span>{title}</span>
-        <span className="text-white/50">{total}</span>
-      </div>
-      {total === 0 ? (
-        <div className="h-3 rounded-full bg-white/5" />
-      ) : (
-        <div className="flex h-3 gap-[2px]">
-          {visible.map((seg) => (
-            <div
-              key={seg.key}
-              className="h-full first:rounded-l-full last:rounded-r-full"
-              style={{ width: `${(seg.value / total) * 100}%`, background: seg.color }}
-              title={`${seg.label}: ${seg.value}`}
-            />
-          ))}
-        </div>
-      )}
-      {visible.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-white/55">
-          {visible.map((seg) => (
-            <span key={seg.key} className="inline-flex items-center gap-1">
-              <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: seg.color }} />
-              {seg.label} {seg.value}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
   )
 }

@@ -419,7 +419,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'general-answer-cache',
-    label: 'Cached general answers (zero-token reuse)',
+    label: 'Remembered answers (zero-token reuse)',
     dataClass: 'cache',
     location: 'user-data',
     encryptedAtRest: 'always',

@@ -1,3 +1,6 @@
+import { shortDate } from '../lib/dates'
+import { scopeGraph } from '../lib/graphScope'
+import { AccountPicker } from '../components/AccountPicker'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DataSet } from 'vis-data'
@@ -54,7 +57,7 @@ function buildNodeItem(n: GraphNode) {
   return {
     id: n.id,
     label: n.label,
-    title: `${n.label}${quiet}${n.single_threaded ? ' · SINGLE-THREADED' : ''}${n.unmapped ? ' · no people mapped' : ''}`,
+    title: `${n.label}${quiet}${n.single_threaded ? ' · one contact only' : ''}${n.unmapped ? ' · no people known yet' : ''}`,
     shape: 'dot',
     size: TYPE_SIZE[n.type],
     color: {
@@ -127,11 +130,11 @@ export function GraphView({ data }: Props) {
     accounts,
     people,
   } = data
-  const graph = useMemo(
+  const fullGraph = useMemo(
     () => graphWithoutEmptyMeetings(rawGraph, data.meetings_feed),
     [rawGraph, data.meetings_feed]
   )
-  const showGraph = graph.nodes.length > 0
+  const showGraph = fullGraph.nodes.length > 0
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -139,7 +142,7 @@ export function GraphView({ data }: Props) {
   const nodesDsRef = useRef<DataSet<any> | null>(null)
   const edgesDsRef = useRef<DataSet<any> | null>(null)
   // The click handler is registered once. It must read the latest nodes, not the mount closure.
-  const liveNodesRef = useRef(graph.nodes)
+  const liveNodesRef = useRef(fullGraph.nodes)
   const searchInputRef = useRef<HTMLInputElement>(null)
   // A poll that refreshes nodes must not re-apply ?focus= and yank the camera off the user's selection.
   const appliedFocusRef = useRef<string | null>(null)
@@ -155,6 +158,9 @@ export function GraphView({ data }: Props) {
   const [hiddenSectors, setHiddenSectors] = useState<Set<string>>(new Set())
   const [hiddenCommunities, setHiddenCommunities] = useState<Set<number>>(new Set())
   const [roiScope, setRoiScope] = useState<{ type: 'all' | 'account' | 'sector'; key?: string }>({ type: 'all' })
+
+  const picked = roiScope.type === 'account' ? (roiScope.key ?? '') : ''
+  const graph = useMemo(() => scopeGraph(fullGraph, `account:${picked}`), [fullGraph, picked])
 
   const accountGroups = useMemo(() => {
     const m = new Map<string, number>()
@@ -367,13 +373,15 @@ export function GraphView({ data }: Props) {
   const searchMatches = useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return []
-    return graph.nodes.filter((n) => n.label.toLowerCase().includes(q)).slice(0, 20)
-  }, [search, graph.nodes])
+    return fullGraph.nodes.filter((n) => n.label.toLowerCase().includes(q)).slice(0, 20)
+  }, [search, fullGraph.nodes])
 
   function focusNode(id: string) {
     const network = networkRef.current
     if (!network) return
-    const n = graph.nodes.find((x) => x.id === id) ?? null
+    const n = fullGraph.nodes.find((x) => x.id === id) ?? null
+    // Not drawn in a capped graph: draw its account.
+    if (n?.account && !nodesDsRef.current?.get(id)) setRoiScope({ type: 'account', key: slug(n.account) })
     // Guard against nodes filtered out of the rendered DataSet (e.g. a going-cold row whose
     // underlying meeting/entity is not in the live canvas): vis-network throws on missing ids.
     if (nodesDsRef.current?.get(id)) {
@@ -410,8 +418,9 @@ export function GraphView({ data }: Props) {
   const roiSummary = useMemo(() => {
     if (roiScope.type === 'account') return accountSummaries.find((s) => s.key === roiScope.key) ?? emptySummary(roiScope.key ?? '', roiScope.key ?? '')
     if (roiScope.type === 'sector') return sectorSummaries.find((s) => s.key === roiScope.key) ?? emptySummary(roiScope.key ?? '', roiScope.key ?? '')
-    return mergeSummaries(accountSummaries)
-  }, [roiScope, accountSummaries, sectorSummaries])
+    // Deals without an account are in no account summary: count the deals themselves.
+    return { ...mergeSummaries(accountSummaries), deal_count: data.deals.length }
+  }, [roiScope, accountSummaries, sectorSummaries, data.deals])
 
   const roiInsights = useMemo(
     () => insights.filter((i) => roiSummary.insight_ids.includes(i.insight_id)),
@@ -432,7 +441,8 @@ export function GraphView({ data }: Props) {
     return people.find((p) => p.slug === bare) ?? null
   }, [selected, people])
 
-  const isThin = accountGroups.length <= 1 && sectorGroups.length <= 1
+  // Accounts only: a quiet person is not an action on its own.
+  const goingCold = (data.going_cold ?? []).filter((r) => r.type === 'account').slice(0, 6)
 
   if (!showGraph) {
     return (
@@ -458,6 +468,7 @@ export function GraphView({ data }: Props) {
           'border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]'
         }
       >
+        <AccountPicker nodes={fullGraph.nodes} picked={picked} onPick={(key) => setRoiScope(key ? { type: 'account', key } : { type: 'all' })} />
         {/* Search */}
         <div className="relative shrink-0 border-b border-[var(--color-mantu-border)] p-3">
           <input
@@ -499,7 +510,7 @@ export function GraphView({ data }: Props) {
             'border-[var(--color-mantu-border)] p-4'
           }
         >
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Node info</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Node info</h3>
           {selected ? (
             <div className="space-y-1 text-xs text-white/70">
               <div className="text-sm font-semibold text-white/90">{selected.label}</div>
@@ -520,12 +531,12 @@ export function GraphView({ data }: Props) {
                   {bandLabel[selected.win_likelihood_band]}
                 </div>
               )}
-              {selected.date && <div>Date: {selected.date}</div>}
+              {selected.date && <div>Date: {shortDate(selected.date)}</div>}
               {selected.days_quiet !== undefined && (
                 <div className="flex items-center gap-1.5">
-                  Last touched:
+                  Last met:
                   <span
-                    className="rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+                    className="rounded-full px-1.5 py-0.5 text-xs font-semibold"
                     style={{
                       // Neutral grey when freshness is unknown — don't default to green ("fresh"), which
                       // would fabricate a healthy signal the data never carried.
@@ -539,37 +550,36 @@ export function GraphView({ data }: Props) {
                 </div>
               )}
               {selected.single_threaded && (
-                <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200/90">
-                  Single-threaded: this deal's account has one mapped contact. One departure kills the thread; map a second stakeholder.
+                <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1 text-xs text-amber-200/90">
+                  Only one contact is known at this deal's account.
                 </div>
               )}
               {selected.unmapped && (
-                <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1 text-[11px] text-amber-200/90">
-                  Unexplored: no people mapped at this account yet. The relationship exists only on paper.
+                <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1 text-xs text-amber-200/90">
+                  No person is known at this account yet.
                 </div>
               )}
               {selected.is_client_facing !== undefined && (
                 <div>{selected.is_client_facing ? 'Client-facing' : 'Internal (not client-facing)'}</div>
               )}
-              {selected.ref && <div className="truncate">Source: {selected.ref}</div>}
               <div>Degree: {selected.degree}</div>
               {selected.type === 'deal' && selected.bid_id && (
                 <button
                   onClick={() => navigate(`/deals?bid=${selected.bid_id}`)}
-                  className="mt-2 rounded-md bg-mantu px-2.5 py-1 text-[11px] font-medium text-white hover:bg-mantu-light"
+                  className="mt-2 rounded-md bg-mantu px-2.5 py-1 text-xs font-medium text-white hover:bg-mantu-light"
                 >
                   Open in Deal view →
                 </button>
               )}
               {selectedPerson && selectedPerson.stance_trail.length > 0 && (
                 <div className="mt-2">
-                  <div className="mb-1 text-[11px] text-white/40">
+                  <div className="mb-1 text-xs text-white/60">
                     Stance trail ({selectedPerson.stance_trail.length})
                   </div>
                   <div className="max-h-32 space-y-1 overflow-y-auto">
                     {selectedPerson.stance_trail.map((s, i) => (
-                      <div key={i} className="rounded bg-black/20 px-2 py-1 text-[11px] leading-snug" title={s.meeting}>
-                        <span className={`mr-1.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${STANCE_KIND_STYLE[s.kind] ?? 'bg-white/10 text-white/60'}`}>
+                      <div key={i} className="rounded bg-black/20 px-2 py-1 text-xs leading-snug">
+                        <span className={`mr-1.5 rounded-full px-1.5 py-0.5 text-xs font-semibold ${STANCE_KIND_STYLE[s.kind] ?? 'bg-white/10 text-white/60'}`}>
                           {s.kind}
                         </span>
                         <span className="text-white/70">{s.statement}</span>
@@ -580,7 +590,7 @@ export function GraphView({ data }: Props) {
               )}
               {selectedPerson && selectedPerson.commitments.length > 0 && (
                 <div className="mt-2">
-                  <div className="mb-1 text-[11px] text-white/40">
+                  <div className="mb-1 text-xs text-white/60">
                     Commitments ({selectedPerson.commitments.length})
                   </div>
                   <div className="max-h-32 space-y-1.5 overflow-y-auto">
@@ -588,16 +598,16 @@ export function GraphView({ data }: Props) {
                       <div
                         key={i}
                         title={c.quote || undefined}
-                        className="rounded-md border border-white/5 bg-black/20 px-2 py-1.5 text-[11px]"
+                        className="rounded-md border border-white/5 bg-black/20 px-2 py-1.5 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${COMMITMENT_STATUS_STYLE[c.status] ?? ''}`}>
+                          <span className={`rounded-full px-1.5 py-0.5 text-xs font-semibold ${COMMITMENT_STATUS_STYLE[c.status] ?? ''}`}>
                             {c.status}
                           </span>
-                          <span className="text-white/40">{c.date}</span>
+                          <span className="text-white/60">{shortDate(c.date)}</span>
                         </div>
                         <p className="mt-1 break-words text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                        <div className="mt-0.5 text-white/40">
+                        <div className="mt-0.5 text-white/60">
                           By {c.by}
                           {c.due_hint && ` · Due ${c.due_hint}`}
                         </div>
@@ -608,13 +618,13 @@ export function GraphView({ data }: Props) {
               )}
               {neighbors.length > 0 && (
                 <div className="mt-2">
-                  <div className="mb-1 text-[11px] text-white/40">Neighbors ({neighbors.length})</div>
+                  <div className="mb-1 text-xs text-white/60">Neighbors ({neighbors.length})</div>
                   <div className="max-h-32 space-y-1 overflow-y-auto">
                     {neighbors.map((nb) => (
                       <button
                         key={nb.id}
                         onClick={() => focusNode(nb.id)}
-                        className="block w-full truncate rounded border-l-2 px-2 py-1 text-left text-[11px] text-white/70 hover:bg-white/5"
+                        className="block w-full truncate rounded border-l-2 px-2 py-1 text-left text-xs text-white/70 hover:bg-white/5"
                         style={{ borderLeftColor: communityColor(nb.community_id) }}
                       >
                         {nb.label}
@@ -625,16 +635,16 @@ export function GraphView({ data }: Props) {
               )}
             </div>
           ) : (
-            <p className="text-xs italic text-white/30">Click a node to inspect it</p>
+            <p className="text-xs italic text-white/60">Click a node to inspect it</p>
           )}
         </div>
 
         {/* Going cold — relationship entropy, named and actionable (innovation #8) */}
-        {(data.going_cold?.length ?? 0) > 0 && (
+        {goingCold.length > 0 && (
           <div className="shrink-0 border-b border-[var(--color-mantu-border)] p-4">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Going cold</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Going cold</h3>
             <div className="max-h-56 space-y-1.5 overflow-y-auto">
-              {data.going_cold!.slice(0, 6).map((r) => (
+              {goingCold.map((r) => (
                 <button
                   key={r.nodeId}
                   onClick={() => focusNode(r.nodeId)}
@@ -642,22 +652,18 @@ export function GraphView({ data }: Props) {
                 >
                   <div className="flex items-center gap-2 text-xs">
                     <span className="truncate font-medium text-white/85">{r.label}</span>
-                    {r.account && <span className="truncate text-[10px] text-white/35">{r.account}</span>}
+                    {r.account && <span className="truncate text-xs text-white/60">{r.account}</span>}
                     <span
-                      className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
+                      className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-xs font-semibold"
                       style={{ color: r.daysQuiet > 45 ? '#f7768e' : '#e0af68', background: 'rgba(255,255,255,0.06)' }}
                     >
                       {r.daysQuiet}d quiet
                     </span>
                   </div>
-                  <div className="mt-0.5 text-[11px] leading-snug text-white/50">{r.hook}</div>
+                  <div className="mt-0.5 text-xs leading-snug text-white/60">{r.hook}</div>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-white/30">
-              Hooks come from your own open promises and last real topics, never invented. Faded nodes in
-              the graph are these relationships decaying in place.
-            </p>
           </div>
         )}
 
@@ -665,7 +671,7 @@ export function GraphView({ data }: Props) {
             already, surfaced in aggregate instead of requiring a click through each one to find them. */}
         {relationshipRisk.length > 0 && (
           <div className="shrink-0 border-b border-[var(--color-mantu-border)] p-4">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Relationship risk</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Relationship risk</h3>
             <div className="max-h-56 space-y-1.5 overflow-y-auto">
               {relationshipRisk.map((n) => (
                 <button
@@ -676,18 +682,15 @@ export function GraphView({ data }: Props) {
                   <div className="flex items-center gap-2 text-xs">
                     <span className="truncate font-medium text-white/85">{n.label}</span>
                     {n.account && n.account !== n.label && (
-                      <span className="truncate text-[10px] text-white/35">{n.account}</span>
+                      <span className="truncate text-xs text-white/60">{n.account}</span>
                     )}
-                    <span className="ml-auto shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200/90">
-                      {n.single_threaded ? 'single-threaded' : 'unmapped'}
+                    <span className="ml-auto shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-xs font-semibold text-amber-200/90">
+                      {n.single_threaded ? 'one contact' : 'no people known'}
                     </span>
                   </div>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-white/30">
-              Deals with one mapped contact, or accounts with zero. Structural exposure, not a prediction.
-            </p>
           </div>
         )}
 
@@ -696,7 +699,7 @@ export function GraphView({ data }: Props) {
             in isolation, and a well-connected bridge looks healthy to both. */}
         {bridges.length > 0 && (
           <div className="shrink-0 border-b border-[var(--color-mantu-border)] p-4">
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Connectors</h3>
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Connectors</h3>
             <div className="max-h-56 space-y-1.5 overflow-y-auto">
               {bridges.map((b) => (
                 <button
@@ -707,19 +710,19 @@ export function GraphView({ data }: Props) {
                   <div className="flex items-center gap-2 text-xs">
                     <span className="truncate font-medium text-white/85">{b.label}</span>
                     {b.account && b.account !== b.label && (
-                      <span className="truncate text-[10px] text-white/35">{b.account}</span>
+                      <span className="truncate text-xs text-white/60">{b.account}</span>
                     )}
-                    <span className="ml-auto shrink-0 rounded-full bg-[var(--color-mantu-light)]/15 px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-mantu-light)]">
+                    <span className="ml-auto shrink-0 rounded-full bg-[var(--color-mantu-light)]/15 px-1.5 py-0.5 text-xs font-semibold text-[var(--color-mantu-light)]">
                       {b.spans} groups
                     </span>
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] leading-snug text-white/50">
+                  <div className="mt-0.5 truncate text-xs leading-snug text-white/60">
                     connects {b.communityLabels.join(' · ')}
                   </div>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-[10px] leading-relaxed text-white/30">
+            <p className="mt-2 text-xs leading-relaxed text-white/60">
               People and deals whose links cross more than one detected group — the paths between
               otherwise-separate parts of your map. Structural, computed from existing edges only.
             </p>
@@ -728,7 +731,7 @@ export function GraphView({ data }: Props) {
 
         {/* Win/Loss & ROI intelligence */}
         <div className="shrink-0 border-b border-[var(--color-mantu-border)] p-4">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Win/Loss &amp; ROI</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Wins and losses</h3>
           <select
             value={roiScope.type === 'all' ? 'all' : `${roiScope.type}:${roiScope.key}`}
             onChange={(e) => {
@@ -759,20 +762,20 @@ export function GraphView({ data }: Props) {
           </select>
           <div className="grid grid-cols-2 gap-2 text-xs">
             <div className="rounded-md bg-black/20 p-2">
-              <div className="text-white/40">Deals</div>
+              <div className="text-white/60">Deals</div>
               <div className="text-base font-semibold text-white/90">{roiSummary.deal_count}</div>
             </div>
             <div className="rounded-md bg-black/20 p-2">
-              <div className="text-white/40">Value at stake</div>
+              <div className="text-white/60">Value at stake</div>
               <div className="text-base font-semibold text-white/90">{fmtScopeTotal(roiSummary.total_value)}</div>
               {roiSummary.total_value.length === 0 && (
-                <div className="text-[9px] leading-tight text-white/30">no confirmed value data yet</div>
+                <div className="text-xs leading-tight text-white/60">no confirmed value data yet</div>
               )}
             </div>
           </div>
           <div className="mt-2 flex gap-1.5">
             {(['good', 'mixed', 'concerning'] as WinLikelihoodBand[]).map((b) => (
-              <div key={b} className="flex flex-1 items-center gap-1 rounded-md bg-black/20 px-2 py-1 text-[11px]">
+              <div key={b} className="flex flex-1 items-center gap-1 rounded-md bg-black/20 px-2 py-1 text-xs">
                 <span className="h-2 w-2 rounded-full" style={{ background: bandColor[b] }} />
                 {roiSummary.band_counts[b]} {bandLabel[b]}
               </div>
@@ -786,17 +789,17 @@ export function GraphView({ data }: Props) {
           )}
           {roiInsights.length > 0 ? (
             <div className="mt-3 space-y-1.5">
-              <div className="text-[11px] uppercase tracking-wide text-white/40">Why (grounded insights)</div>
+              <div className="text-xs uppercase tracking-wide text-white/60">Why (grounded insights)</div>
               {roiInsights.slice(0, 3).map((i) => (
-                <div key={i.insight_id} className="rounded-md border-l-2 border-mantu/60 bg-black/20 px-2 py-1.5 text-[11px] text-white/70">
+                <div key={i.insight_id} className="rounded-md border-l-2 border-mantu/60 bg-black/20 px-2 py-1.5 text-xs text-white/70">
                   {i.pattern}
                 </div>
               ))}
             </div>
           ) : (
-            <p className="mt-3 text-[11px] italic text-white/30">No grounded coaching insights tied to this scope yet.</p>
+            <p className="mt-3 text-xs italic text-white/60">No grounded coaching insights tied to this scope yet.</p>
           )}
-          <p className="mt-2 text-[10px] leading-relaxed text-white/30">
+          <p className="mt-2 text-xs leading-relaxed text-white/60">
             Win-likelihood distribution is real, cited data. Deal value shows only when a source
             recorded one. Transcripts carry no money data, so the live brain never invents a figure.
             No fabricated ROI % either: there's no cost/spend data to compute one against.
@@ -805,14 +808,7 @@ export function GraphView({ data }: Props) {
 
         {/* Filters + community legend */}
         <div className="shrink-0 p-4">
-          {isThin && (
-            <p className="mb-3 rounded-md border border-amber-400/20 bg-amber-400/5 px-2.5 py-2 text-[11px] leading-relaxed text-amber-200/80">
-              {accountGroups.length} account · {sectorGroups.length} sector · {communityGroups.length} community in
-              today's data. The filters below work, there just isn't enough variety yet to filter across.
-            </p>
-          )}
-
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Account</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Account</h3>
           <div className="mb-4 space-y-1">
             {accountGroups.map(([key, count]) => (
               <label
@@ -826,12 +822,12 @@ export function GraphView({ data }: Props) {
                   className="accent-mantu"
                 />
                 <span className="flex-1 truncate text-white/70">{key}</span>
-                <span className="text-[10px] text-white/30">{count}</span>
+                <span className="text-xs text-white/60">{count}</span>
               </label>
             ))}
           </div>
 
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Sector</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Sector</h3>
           <div className="mb-4 space-y-1">
             {sectorGroups.map(([key, count]) => (
               <label
@@ -845,14 +841,14 @@ export function GraphView({ data }: Props) {
                   className="accent-mantu"
                 />
                 <span className="flex-1 truncate text-white/70">{key}</span>
-                <span className="text-[10px] text-white/30">{count}</span>
+                <span className="text-xs text-white/60">{count}</span>
               </label>
             ))}
           </div>
 
           <div className="mb-2 flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-white/40">Communities</h3>
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-white/50 hover:text-white/80">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-white/60">Communities</h3>
+            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-white/60 hover:text-white/80">
               <input
                 type="checkbox"
                 checked={hiddenCommunities.size === 0}
@@ -879,12 +875,12 @@ export function GraphView({ data }: Props) {
                 />
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: communityColor(id) }} />
                 <span className="flex-1 truncate text-white/70">{label}</span>
-                <span className="text-[10px] text-white/30">{count}</span>
+                <span className="text-xs text-white/60">{count}</span>
               </label>
             ))}
           </div>
 
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/40">Win-likelihood band</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Win-likelihood band</h3>
           <div className="space-y-1">
             {(['good', 'mixed', 'concerning'] as WinLikelihoodBand[]).map((band) => (
               <label
@@ -903,17 +899,12 @@ export function GraphView({ data }: Props) {
             ))}
           </div>
 
-          <p className="mt-4 text-[10px] leading-relaxed text-white/30">
-            Node fill = community (real connected-component clustering, not hand-assigned). Deal-node ring =
-            win-likelihood band. Solid edges = extracted directly from source. Dashed = inferred or ambiguous.
-            Fading = going cold: full strength ≤14 days since last meeting, dimmed ≤45, ghosted beyond.
-            Relationship entropy made visible.
+          <p className="mt-4 text-xs leading-relaxed text-white/60">
+            Colour: records that are linked. Ring on a deal: win likelihood. Solid line: said in a meeting;
+            dashed: inferred. The longer since the last meeting, the fainter: full up to 14 days, dimmed up to 45.
           </p>
         </div>
 
-        <div className="shrink-0 border-t border-[var(--color-mantu-border)] px-4 py-2 text-[11px] text-white/30">
-          {graph.nodes.length} nodes · {graph.edges.length} edges · {communityGroups.length} communit{communityGroups.length === 1 ? 'y' : 'ies'}
-        </div>
       </aside>
     </div>
   )
@@ -927,7 +918,7 @@ function ReasonList({ title, tone, reasons }: { title: string; tone: WinLikeliho
   const extra = reasons.length - shown.length
   return (
     <div>
-      <div className="mb-1 flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-white/40">
+      <div className="mb-1 flex items-center gap-1.5 text-xs uppercase tracking-wide text-white/60">
         <span className="h-2 w-2 rounded-full" style={{ background: bandColor[tone] }} />
         {title}
       </div>
@@ -936,13 +927,13 @@ function ReasonList({ title, tone, reasons }: { title: string; tone: WinLikeliho
           <div
             key={i}
             title={r.quote}
-            className="rounded-md border-l-2 bg-black/20 px-2 py-1.5 text-[11px] text-white/70"
+            className="rounded-md border-l-2 bg-black/20 px-2 py-1.5 text-xs text-white/70"
             style={{ borderLeftColor: bandColor[tone] }}
           >
             {r.statement}
           </div>
         ))}
-        {extra > 0 && <div className="pl-2 text-[10px] text-white/30">+{extra} more</div>}
+        {extra > 0 && <div className="pl-2 text-xs text-white/60">+{extra} more</div>}
       </div>
     </div>
   )

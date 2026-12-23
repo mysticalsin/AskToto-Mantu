@@ -104,6 +104,17 @@ describe('background screen reading on a weak PC', () => {
     h.sp.stop()
   })
 
+  it('still answers from the held text inside the base wait, without a capture for the ask', async () => {
+    const h = harness()
+    h.sp.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    while (h.shots() < 2) await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(18_000)
+    expect(h.sp.currentFreshContext()?.description).toBe('Roadmap for the Northwind review')
+    expect(h.shots()).toBe(2)
+    h.sp.stop()
+  })
+
   it('still looks now and then on a PC that never stops being busy', async () => {
     const h = harness({ cpuSample: () => 90 })
     h.sp.refresh()

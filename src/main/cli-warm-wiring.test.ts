@@ -83,7 +83,7 @@ describe('warm claude-cli gate', () => {
     expect(realWarmGate.generation()).not.toBe(c)
   })
 
-  it('boot warm-up does not spawn; a signed-in demand does, and sign-out still stops the child', () => {
+  it('boot warm-up does not spawn; a signed-in demand does, and sign-out still stops the child', async () => {
     const prewarm = vi.spyOn(warmCli, 'prewarm').mockImplementation(() => undefined)
     const stop = vi.spyOn(warmCli, 'stop').mockImplementation(() => undefined)
     cliWarmHooks.onPrewarm?.()
@@ -93,7 +93,15 @@ describe('warm claude-cli gate', () => {
     expect(prewarm).toHaveBeenCalledWith('haiku')
     demandWarmCli()
     expect(prewarm).toHaveBeenCalledTimes(2)
+    // The lease also ages out on its own: the same signed-in owner keeps the answers that are running.
     h.authListener?.()
+    await Promise.resolve()
+    expect(stop).not.toHaveBeenCalled()
+    // Auth notifies first and swaps the session right after, as sign-out does.
+    h.authListener?.()
+    h.gen += 1
+    await Promise.resolve()
+    expect(stop).toHaveBeenCalledTimes(1)
     h.partitionListener?.()
     h.quitListener?.()
     expect(stop).toHaveBeenCalledTimes(3)

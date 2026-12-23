@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { Commitment, DashboardData, GraphNode, Grounding, MeetingRef } from '../types/data'
-import type { CallInsight } from '../lib/opportunity/types'
+import { isAnalysed, type CallInsight } from '../lib/opportunity/types'
+import { EntityList } from '../components/EntityList'
+import { lastMet } from '../lib/today'
 import {
   bandColor,
   bandLabel,
@@ -14,6 +15,8 @@ import {
 } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { repeats, Source } from '../components/Source'
 import { EmptyState } from '../components/EmptyState'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
@@ -44,9 +47,9 @@ const gradeGlyph: Record<string, string> = {
 
 // Humanized labels for the brain's velocity-signal vocabulary (deal.velocity.signal).
 const velocityLabel: Record<string, string> = {
-  'hard-calendar-gate': 'Hard date on calendar',
-  'soft-organizational-gate': 'Soft organizational gate',
-  'no-hard-date-found': 'No hard date found',
+  'hard-calendar-gate': 'Tied to a fixed date',
+  'soft-organizational-gate': 'Waits on their internal approval',
+  'no-hard-date-found': 'No fixed date said',
 }
 
 // Same chip language as StanceTag below — open/kept/broken commitment status.
@@ -86,20 +89,17 @@ function dealRisk(commitments: Commitment[], node: GraphNode | undefined): DealR
   const broken = ledgerTotals(commitments).broken
   let score = 0
   const reasons: string[] = []
-  if (node?.freshness === 'cold') {
-    score += 3
-    reasons.push('going cold')
-  } else if (node?.freshness === 'cooling') {
-    score += 1
-    reasons.push('cooling')
+  if (node?.freshness === 'cold' || node?.freshness === 'cooling') {
+    score += node.freshness === 'cold' ? 3 : 1
+    reasons.push(`No meeting for ${node.days_quiet} days`)
   }
   if (node?.single_threaded) {
     score += 2
-    reasons.push('single-threaded')
+    reasons.push('One contact only')
   }
   if (broken > 0) {
     score += broken * 2
-    reasons.push(`${broken} broken commitment${broken > 1 ? 's' : ''}`)
+    reasons.push(`${broken} promise${broken > 1 ? 's' : ''} not kept`)
   }
   return { score, reasons }
 }
@@ -107,7 +107,7 @@ function dealRisk(commitments: Commitment[], node: GraphNode | undefined): DealR
 export const DealView = memo(function DealView({ data }: Props) {
   const [params, setParams] = useSearchParams()
   const bidParam = params.get('bid')
-  const [selected, setSelected] = useState(bidParam ?? data.deals[0]?.bid_id ?? '')
+  const [selected, setSelected] = useState(bidParam ?? '')
   const now = Math.floor(Date.now() / 60_000) * 60_000
   const calls = data.calls ?? EMPTY_CALLS
 
@@ -116,17 +116,32 @@ export const DealView = memo(function DealView({ data }: Props) {
       setSelected(bidParam)
     } else if (
       !bidParam &&
-      (!selected || !data.deals.some((d) => d.bid_id === selected || slug(d.display_name) === selected)) &&
-      data.deals.length > 0
+      selected &&
+      !data.deals.some((d) => d.bid_id === selected || slug(d.display_name) === selected)
     ) {
-      setSelected(data.deals[0].bid_id)
+      setSelected('')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bidParam, data.deals])
 
+  // The list is risk-first: join each deal to its own account_graph node (by type + bid_id) for the
+  // relationship-health signals, score it alongside its broken-commitment count, and put the deal that
+  // most needs attention at the top, so no separate screen required to find it.
+  const rankedDeals = useMemo(() => {
+    const dealNodeByBidId = new Map<string, GraphNode>()
+    for (const n of data.account_graph.nodes) {
+      if (n.type === 'deal' && n.bid_id) dealNodeByBidId.set(n.bid_id, n)
+    }
+    return data.deals
+      .map((d) => ({ deal: d, risk: dealRisk(d.commitments ?? [], dealNodeByBidId.get(d.bid_id)) }))
+      .sort((a, b) => b.risk.score - a.risk.score)
+  }, [data.deals, data.account_graph.nodes])
+
+  // Nothing named yet: show the top of the list.
+  const wanted = selected || (rankedDeals[0]?.deal.bid_id ?? '')
   const deal = useMemo(
-    () => data.deals.find((d) => d.bid_id === selected || slug(d.display_name) === selected),
-    [data.deals, selected],
+    () => data.deals.find((d) => d.bid_id === wanted || slug(d.display_name) === wanted),
+    [data.deals, wanted],
   )
 
   // Real node ids from the same graph the Relationships tab renders — a mention only becomes a link
@@ -178,19 +193,6 @@ export const DealView = memo(function DealView({ data }: Props) {
     return personNodeByKey.get(s) ?? personNodeId(trimmed)
   }
 
-  // Chip picker, risk-first: join each deal to its own account_graph node (by type + bid_id) for the
-  // relationship-health signals, score it alongside its broken-commitment count, and put the deal that
-  // most needs attention leftmost — no separate screen required to find it.
-  const rankedDeals = useMemo(() => {
-    const dealNodeByBidId = new Map<string, GraphNode>()
-    for (const n of data.account_graph.nodes) {
-      if (n.type === 'deal' && n.bid_id) dealNodeByBidId.set(n.bid_id, n)
-    }
-    return data.deals
-      .map((d) => ({ deal: d, risk: dealRisk(d.commitments ?? [], dealNodeByBidId.get(d.bid_id)) }))
-      .sort((a, b) => b.risk.score - a.risk.score)
-  }, [data.deals, data.account_graph.nodes])
-
   function selectDeal(bidId: string) {
     setSelected(bidId)
     setParams({ bid: bidId })
@@ -202,7 +204,7 @@ export const DealView = memo(function DealView({ data }: Props) {
     if (bidParam && data.deals.length > 0) {
       return (
         <div className="mx-auto max-w-7xl px-6 py-8">
-          <h1 className="text-2xl font-semibold text-white/95">Deal breakdown</h1>
+          <h1 className="text-2xl font-semibold text-white/95">Deals</h1>
           <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-sm text-white/60">
             No deal named &ldquo;{bidParam}&rdquo;. It may have been renamed or merged. {' '}
             <button
@@ -219,7 +221,7 @@ export const DealView = memo(function DealView({ data }: Props) {
     return (
       <EmptyState
         title="Deals"
-        standfirst="Pipeline and deal psychology from meetings you already captured."
+        standfirst="Your deals, from the meetings you recorded."
         headline="No deals mapped yet."
         body="Deals appear here after Métis extracts them from meeting summaries. Record or import meetings that mention opportunities, then click Update Intelligence. An empty list is not fake demo data."
       />
@@ -230,6 +232,7 @@ export const DealView = memo(function DealView({ data }: Props) {
   // can omit them — read them unguarded and one absent field would crash the whole view (now also caught
   // by the route ErrorBoundary, but degrade in place rather than blanking the view).
   const commitments = deal.commitments ?? []
+  const analysed = calls.some((c) => c.dealBid === deal.bid_id && c.category === 'sales' && isAnalysed(c))
   const commitmentTotals = ledgerTotals(commitments)
   // Open commitments surface first (they need attention); within each group, newest first.
   const sortedCommitments = [...commitments].sort((a, b) => {
@@ -243,52 +246,21 @@ export const DealView = memo(function DealView({ data }: Props) {
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      <h1 className="text-2xl font-semibold text-white/95">Deal breakdown</h1>
-      <p className="mt-1 text-sm text-white/50">
-        Per-deal psychology claims and call-grade timeline.
-      </p>
-
-      <PortfolioPatterns deals={data.deals} calls={calls} accounts={data.accounts} />
-
-      <div className="mt-6 flex flex-wrap gap-2">
-        {rankedDeals.map(({ deal: d, risk }) => (
-          <button
-            key={d.bid_id}
-            onClick={() => selectDeal(d.bid_id)}
-            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-              d.bid_id === deal.bid_id
-                ? 'border-mantu bg-mantu text-white'
-                : 'border-white/10 bg-white/5 text-white/60 hover:border-mantu/40'
-            }`}
-          >
-            <span
-              className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
-              style={{ background: d.win_likelihood_band ? bandColor[d.win_likelihood_band] : 'rgba(255,255,255,0.28)' }}
-            />
-            {risk.score > 0 && (
-              <span
-                className="mr-1.5 inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-full align-middle text-[8px] font-bold text-black/80"
-                style={{ background: gradeColor.concerning }}
-                title={`At risk: ${risk.reasons.join(', ')}`}
-              >
-                !
-              </span>
-            )}
-            {d.display_name}
-          </button>
-        ))}
-      </div>
-
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={deal.bid_id}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.25 }}
-          className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3"
-        >
-          <div className="lg:col-span-1 space-y-4">
+      <h1 className="text-2xl font-semibold text-white/95">Deals</h1>
+      <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <EntityList
+          label="deals"
+          selected={deal.bid_id}
+          onSelect={selectDeal}
+          items={rankedDeals.map(({ deal: d, risk }) => ({
+            id: d.bid_id,
+            name: d.display_name,
+            meta: [d.account, d.stage, shortDate(lastMet(d)) && `last met ${shortDate(lastMet(d))}`].filter(Boolean).join(' · '),
+            reason: risk.reasons[0]
+          }))}
+        />
+        <div key={deal.bid_id} className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">
+          <div className="space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h2 className="text-lg font-semibold text-white/90">{deal.display_name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
@@ -326,7 +298,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <Row
                       label="Value"
                       value={`${fmtAmount(deal.amount_pending.currency, deal.amount_pending.value)} (unconfirmed)`}
-                      title={deal.amount_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
+                      quote={deal.amount_pending.quote}
                       extra={
                         <AcceptSuggestion
                           entityKind="deal"
@@ -339,13 +311,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                   )
                 )}
                 {deal.close_date ? (
-                  <Row label="Close date" value={deal.close_date} />
+                  <Row label="Close date" value={shortDate(deal.close_date)} />
                 ) : (
                   deal.close_date_pending && (
                     <Row
                       label="Close date"
-                      value={`${deal.close_date_pending.value} (unconfirmed)`}
-                      title={deal.close_date_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
+                      value={`${shortDate(deal.close_date_pending.value) || deal.close_date_pending.value} (unconfirmed)`}
+                      quote={deal.close_date_pending.quote}
                       extra={
                         <AcceptSuggestion
                           entityKind="deal"
@@ -364,8 +336,9 @@ export const DealView = memo(function DealView({ data }: Props) {
                       ? bandLabel[deal.win_likelihood_band]
                       : deal.win_likelihood_band_pending
                         ? `${bandLabel[deal.win_likelihood_band_pending]} (unconfirmed)`
-                        : 'Ungraded (no cited evidence)'
+                        : 'Not rated'
                   }
+                  quote={deal.win_likelihood_band_pending ? (deal.win_likelihood_band_pending_evidence ?? '') : undefined}
                   dot={deal.win_likelihood_band ? bandColor[deal.win_likelihood_band] : 'rgba(255,255,255,0.28)'}
                   extra={
                     deal.field_state?.win_likelihood_band === 'extracted' && (
@@ -379,14 +352,14 @@ export const DealView = memo(function DealView({ data }: Props) {
                   }
                 />
                 {deal.band_evidence && (
-                  <div className="border-b border-white/5 pb-1.5 text-[11px] italic text-white/40">
-                    Why this band: &ldquo;{deal.band_evidence}&rdquo;
+                  <div className="border-b border-white/5 pb-1.5 text-xs italic text-white/60">
+                    Why this rating: &ldquo;{deal.band_evidence}&rdquo;
                   </div>
                 )}
                 {deal.velocity && (
                   <>
                     <Row
-                      label="Velocity"
+                      label="Timing"
                       value={velocityLabel[deal.velocity.signal] ?? deal.velocity.signal}
                       title={deal.velocity.evidence || undefined}
                       extra={
@@ -401,7 +374,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                       }
                     />
                     {deal.velocity.evidence && (
-                      <div className="text-[11px] text-white/40">{deal.velocity.evidence}</div>
+                      <div className="text-xs text-white/60">{deal.velocity.evidence}</div>
                     )}
                   </>
                 )}
@@ -416,11 +389,11 @@ export const DealView = memo(function DealView({ data }: Props) {
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <div className="mb-3 flex items-baseline justify-between">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-white/60">
                   Commitments
                 </h3>
-                <span className="text-[11px] text-white/40">
+                <span className="text-xs text-white/60">
                   {commitmentTotals.open} open · {commitmentTotals.kept} kept ·{' '}
                   {commitmentTotals.broken} broken
                 </span>
@@ -433,18 +406,17 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <div
                       key={i}
                       className="rounded-lg border border-white/5 bg-black/20 p-3"
-                      title={c.quote || undefined}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}
                         >
                           {c.status}
                         </span>
-                        <span className="text-[11px] text-white/40">{c.date}</span>
+                        <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} showQuote />
                       </div>
                       <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-white/40">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-white/60">
                         <span>
                           By{' '}
                           {byIsLinkable ? (
@@ -465,7 +437,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   )
                 })}
                 {commitments.length === 0 && (
-                  <div className="text-xs text-white/30">
+                  <div className="text-xs text-white/60">
                     No commitments captured on this deal yet.
                   </div>
                 )}
@@ -474,17 +446,11 @@ export const DealView = memo(function DealView({ data }: Props) {
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-                Call-grade timeline
+                How each call went
               </h3>
               <div className="space-y-3">
                 {deal.call_grades.map((cg, i) => (
-                  <motion.div
-                    key={i}
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.08 }}
-                    className="flex items-start gap-3"
-                  >
+                  <div key={i} className="flex items-start gap-3">
                     <div
                       className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold text-black/80"
                       style={{ background: gradeColor[cg.grade] }}
@@ -498,45 +464,45 @@ export const DealView = memo(function DealView({ data }: Props) {
                         {/* `=== false` on purpose: undefined means the extraction never named an
                             account, which is missing attribution, not proof of an internal call. */}
                         {cg.is_client_facing === false && (
-                          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9px] font-normal uppercase tracking-wide text-white/40">
+                          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-xs font-normal uppercase tracking-wide text-white/60">
                             internal
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-white/40">{cg.date}</div>
-                      <div className="mt-0.5 text-xs text-white/50">{cg.note}</div>
+                      <div className="text-xs text-white/60">{shortDate(cg.date)}</div>
+                      <div className="mt-0.5 text-xs text-white/60">{cg.note}</div>
                     </div>
-                  </motion.div>
+                  </div>
                 ))}
                 {deal.call_grades.length === 0 && (
-                  <div className="text-xs text-white/30">No call grades recorded.</div>
+                  <div className="text-xs text-white/60">No call read yet.</div>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="xl:col-span-2">
             <div className="mb-6">
               <DealIntelligence deal={deal} calls={calls} now={now} />
             </div>
+            {/* With analysed calls the objections and signals above say the same thing, with their words. */}
+            {!analysed && (
+            <>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-              Psychology claims ({deal.claims.length})
+              What was said ({deal.claims.length})
             </h3>
             <div className="space-y-3">
               {deal.claims.map((claim, i) => {
                 const raisedById = resolvePersonNodeId(claim.raised_by)
                 const raisedByIsLinkable = raisedById !== null && graphNodeIds.has(raisedById)
                 return (
-                  <motion.div
+                  <div
                     key={claim.claim_id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.05 }}
                     className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="rounded-full bg-mantu/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-mantu-light">
+                        <span className="rounded-full bg-mantu/20 px-2 py-0.5 text-xs font-semibold uppercase text-mantu-light">
                           {categoryLabel[claim.category]}
                         </span>
                         <StanceTag stance={claim.stance} />
@@ -544,13 +510,11 @@ export const DealView = memo(function DealView({ data }: Props) {
                       <GroundingBadge g={claim.source.grounding} />
                     </div>
                     <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{claim.statement}</p>
-                    <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/50">
+                    <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
                       <div className="mb-1 flex items-center justify-between">
-                        <span className="font-mono text-[10px] text-mantu-light/80">
-                          {claim.source.file}
-                        </span>
+                        <Source file={claim.source.file} />
                         {claim.raised_by && (
-                          <span className="text-[10px]">
+                          <span className="text-xs">
                             Raised by{' '}
                             {raisedByIsLinkable ? (
                               <Link
@@ -566,7 +530,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                           </span>
                         )}
                       </div>
-                      {claim.source.quoted === false ? (
+                      {repeats(claim.source.quote_or_paraphrase, claim.statement) ? null : claim.source.quoted === false ? (
                         <div className="break-words [overflow-wrap:anywhere]">{claim.source.quote_or_paraphrase}</div>
                       ) : (
                         <div className="break-words italic [overflow-wrap:anywhere]">
@@ -574,18 +538,22 @@ export const DealView = memo(function DealView({ data }: Props) {
                         </div>
                       )}
                     </div>
-                  </motion.div>
+                  </div>
                 )
               })}
               {deal.claims.length === 0 && (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
-                  No claims extracted for this deal yet.
-                </div>
+                <p className="text-xs text-white/60">
+                  Nothing noted from the calls of this deal yet.
+                </p>
               )}
             </div>
+            </>
+            )}
           </div>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+      </div>
+
+      <PortfolioPatterns deals={data.deals} calls={calls} accounts={data.accounts} />
     </div>
   )
 })
@@ -598,6 +566,7 @@ function Row({
   linkTo,
   linkTitle,
   extra,
+  quote,
 }: {
   label: string
   value: string
@@ -607,21 +576,28 @@ function Row({
   linkTitle?: string
   // Rendered after the value — the dashboard's Accept-suggestion affordance, when a caller has one.
   extra?: React.ReactNode
+  /** The words behind an unconfirmed value: read them before pressing Accept. */
+  quote?: string
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/40">{label}</dt>
-      <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
-        {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
-        {linkTo ? (
-          <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
-            {value}
-          </Link>
-        ) : (
-          value
-        )}
-        {extra}
-      </dd>
+    <div className="border-b border-white/5 pb-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <dt className="text-white/60">{label}</dt>
+        <dd className="ml-auto flex min-w-0 items-center gap-1.5 text-right font-medium text-white/85 [overflow-wrap:anywhere]" title={title}>
+          {dot && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: dot }} />}
+          {linkTo ? (
+            <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
+              {value}
+            </Link>
+          ) : (
+            value
+          )}
+        </dd>
+      </div>
+      {quote !== undefined && (
+        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
+      )}
+      {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )
 }
@@ -633,7 +609,7 @@ function StanceTag({ stance }: { stance: string }) {
     'neutral-observation': 'bg-white/10 text-white/60',
   }
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${styles[stance] ?? ''}`}>
+    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${styles[stance] ?? ''}`}>
       {stance.replace('-', ' ')}
     </span>
   )
@@ -641,7 +617,7 @@ function StanceTag({ stance }: { stance: string }) {
 
 function GroundingBadge({ g }: { g: Grounding }) {
   return (
-    <div className="flex items-center gap-1 text-[10px] text-white/50">
+    <div className="flex items-center gap-1 text-xs text-white/60">
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: groundingColor[g] }} />
       {groundingLabel[g]}
     </div>
