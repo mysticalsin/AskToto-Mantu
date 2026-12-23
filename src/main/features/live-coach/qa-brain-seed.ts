@@ -43,7 +43,9 @@ export function acmeEntities(): { account: AccountEntity; people: Record<string,
     account: 'Acme Corp',
     meetings: [MEETING],
     commitments: [{ text: 'Send the security questionnaire', by: 'them', date: DATE, meeting: FILE, status: 'open' }],
-    stance_trail: [{ meeting: FILE, kind: 'objection', statement: 'Worried the rollout will slow the support team' }]
+    stance_trail: [
+      { meeting: FILE, kind: 'objection', statement: 'Worried the rollout will slow the support team', said: true }
+    ]
   })
   const lee = PersonEntitySchema.parse({
     id: 'lee-chen',

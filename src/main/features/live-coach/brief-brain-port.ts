@@ -248,7 +248,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           else commitments.push({ by: 'other', fact: fact(`${c.by.trim()}: ${c.text}`, c.meeting, c.date) })
         }
         const objections: BriefFact[] = [
-          ...people.flatMap((p) => p.stance_trail.filter((s) => s.kind === 'objection')),
+          ...people.flatMap((p) => p.stance_trail.filter((s) => s.said && s.kind === 'objection')),
           ...deals.flatMap((d) => d.signals.filter((s) => s.kind === 'objection'))
         ].map((s) => fact(s.statement, s.meeting))
 

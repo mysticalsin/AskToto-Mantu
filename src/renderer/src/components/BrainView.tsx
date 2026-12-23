@@ -9,7 +9,6 @@ import {
   ChevronRight,
   ExternalLink,
   FileWarning,
-  Timer,
   Users,
   VolumeX,
   X
@@ -17,12 +16,7 @@ import {
 import type { BrainRead, BrainStatus, DealEntity, EntityKind, LedgerCommitment } from '@shared/brain'
 import type { AttentionItem, MeetingSummary, Settings } from '@shared/ipc'
 import { computeSilence } from '@shared/silence'
-import {
-  DEFAULT_TIME_SAVED_ASSUMPTIONS,
-  formatSavedTime,
-  timeSavedFromTotals,
-  type TimeSavedAssumptions
-} from '@shared/time-saved'
+import { DEFAULT_TIME_SAVED_ASSUMPTIONS, type TimeSavedAssumptions } from '@shared/time-saved'
 import { MantuMark } from './MantuMark'
 import { TextButton } from './ui'
 import { DealRow, MIXED_COLOR } from './BrainDealRow'
@@ -40,9 +34,16 @@ import {
   type RecentMerge
 } from './BrainRecordPage'
 import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
+import { TimeSavedCard } from './brain/TimeSavedCard'
 import {
-  brainStatusError, brainStatusIsWorking, createBrainSnapshotRead, applyStatusRead,
-  brainStatusPollInterval, createStatusSequencer, failStatusRead, shouldRefreshAfterBrainStatus
+  brainStatusError,
+  brainStatusIsWorking,
+  createBrainSnapshotRead,
+  applyStatusRead,
+  brainStatusPollInterval,
+  createStatusSequencer,
+  failStatusRead,
+  shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
 import {
@@ -64,68 +65,6 @@ import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intel
  * Charts follow the dataviz discipline: single-hue bars for magnitude, status colors only for state
  * (with icon + label, never color alone), thin marks, text in ink tokens.
  */
-
-/**
- * The honest "time saved" card. Deliberately NOT styled like the measured KPI tiles beside it — it shows
- * an "≈", the word "estimate", and the assumption it rests on, because unlike meeting/people/deal counts
- * this is a projection, and this codebase never dresses a projection as a measured fact. Empty until the
- * first meeting is summarized (a "0 hours saved" would read as broken, not honest).
- */
-function TimeSavedCard({
-  usageStats,
-  assumptions,
-  nextSteps,
-  onAdjust
-}: {
-  usageStats: Settings['usageStats']
-  assumptions: TimeSavedAssumptions
-  nextSteps: number
-  onAdjust: () => void
-}): JSX.Element | null {
-  const saved = timeSavedFromTotals(usageStats, assumptions)
-  if (saved.meetings === 0) {
-    return (
-      <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3.5 py-3">
-        <div className="flex items-center gap-2 text-[color:var(--color-ink-3)]">
-          <Timer size={14} />
-          <span className="text-[12px]">Summarize your first meeting to see the time you save.</span>
-        </div>
-      </div>
-    )
-  }
-  const convHours = Math.round((saved.conversationMinutes / 60) * 10) / 10
-  return (
-    <div className="rounded-xl border border-[var(--color-hair-soft)] bg-gradient-to-b from-white/[0.04] to-white/[0.01] px-3.5 py-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            <Timer size={12} /> Time saved with Métis
-          </div>
-          <div className="mt-1 font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
-            ≈ {formatSavedTime(saved.savedMinutes)}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
-            <span>{saved.meetings} meetings summarized</span>
-            <span>{convHours}h of conversation captured</span>
-            {nextSteps > 0 && <span>{nextSteps} next-steps extracted</span>}
-          </div>
-        </div>
-      </div>
-      <div className="mt-2 flex items-center justify-between gap-2 border-t border-[var(--color-hair-soft)] pt-2">
-        <span className="text-[11px] text-[color:var(--color-ink-3)]">
-          Estimate: ~{saved.perMeetingAvgMin} min of write-up avoided per meeting.
-        </span>
-        <button
-          type="button"
-          onClick={onAdjust}
-          className="focus-ring shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-3)] transition-colors hover:text-[color:var(--color-ink)]"
-        >
-          Adjust estimate <ChevronRight size={11} className="ml-0.5 inline align-middle" />
-        </button>
-      </div>
-    </div>
-  )
-}
 
 function StatTile({ value, label }: { value: number | string; label: string }): JSX.Element {
   return (
@@ -514,7 +453,21 @@ export function BrainView({
         />
       </div>
 
-      {visibleError && (<div role="alert" className="flex flex-col gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[11px] text-[var(--color-danger)]"><span>{visibleError}</span><BrainIndexErrorBanner error={visibleError} busy={backfilling} onRebuilt={() => void refresh()} onError={setError} actionOnly /></div>)}
+      {visibleError && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[11px] text-[var(--color-danger)]"
+        >
+          <span>{visibleError}</span>
+          <BrainIndexErrorBanner
+            error={visibleError}
+            busy={backfilling}
+            onRebuilt={() => void refresh()}
+            onError={setError}
+            actionOnly
+          />
+        </div>
+      )}
 
       {durableFailed > 0 && !bf?.running && (
         <div

@@ -28,8 +28,8 @@ const dana = PersonEntitySchema.parse({
     { text: 'Already done', by: 'them', date: '2026-11-10', meeting: 'kickoff.md', status: 'kept' }
   ],
   stance_trail: [
-    { meeting: 'kickoff.md', kind: 'objection', statement: 'Worried about rollout speed' },
-    { meeting: 'secret.md', kind: 'objection', statement: 'Board doubts the budget' }
+    { meeting: 'kickoff.md', kind: 'objection', statement: 'Worried about rollout speed', said: true },
+    { meeting: 'secret.md', kind: 'objection', statement: 'Board doubts the budget', said: true }
   ]
 })
 const renewal = DealEntitySchema.parse({

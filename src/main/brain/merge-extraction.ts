@@ -31,6 +31,7 @@ import {
   cloneEntity,
   listEntities
 } from './store'
+import { isUser, namesPerson, speakerLines, spokenBy } from './who-said'
 import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
 import { resolveAccountSlug, sameCompany } from './company-name'
 import { groundedQuote, verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
@@ -299,6 +300,13 @@ export async function mergeExtraction(
   // takes all of them, and whatever neither claimed is routed to the user's own ledger below.
   const routedCommitments = new Set<string>()
 
+  // Who spoke is read from the transcript's labels. The user is not one of their own contacts.
+  const lines = speakerLines(preparedText ?? '')
+  const userName = s.profile?.name ?? ''
+  x = { ...x, people: x.people.filter((p) => !isUser(p.name, userName, lines)) }
+  const everyone = x.people.map((p) => p.name)
+  const quoted = x.signals.map((sig) => ({ sig, by: spokenBy(sig.quote, lines) })).filter((q) => q.by)
+
   for (const p of x.people) {
     if (!p.name.trim()) continue
     const pslug = resolveEntitySlug(aliasMap, 'person', p.name)
@@ -339,13 +347,13 @@ export async function mergeExtraction(
       person.role = mirrorProvenant<string | null>(person.role_provenance, null)
     }
     pushUnique(person.meetings, ref, (m) => m.file)
-    for (const sig of x.signals) {
-      if (sig.quote)
-        pushUnique(
-          person.stance_trail,
-          { meeting: ref.file, kind: sig.kind, statement: sig.statement },
-          (t) => t.meeting + t.statement
-        )
+    // A namesake of the user spoke on the other side: this entry is a real contact.
+    if (userName && isUser(p.name, userName)) person.namesake = true
+    for (const { sig, by } of quoted) {
+      if (!namesPerson(by, p.name, everyone) && resolveEntitySlug(aliasMap, 'person', by) !== pslug) continue
+      const row = person.stance_trail.find((t) => t.meeting === ref.file && t.statement === sig.statement)
+      if (row) row.said = true
+      else person.stance_trail.push({ meeting: ref.file, kind: sig.kind, statement: sig.statement, said: true })
     }
     // Commitments spoken BY this person (matched by name) join their personal ledger — over time this
     // yields a kept-promise read per counterpart, a signal no transcript-only tool can compute.
