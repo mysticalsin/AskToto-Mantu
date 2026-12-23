@@ -536,7 +536,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   const recap = sanitizeRecap(newRecap)
-  const body = recapWithCurrentSpeakers(safeName, recap).trim()
+  const body = (recapStatus ? recapWithCurrentSpeakers(safeName, recap) : recap).trim() // a person's edit stays
   const fullPath = join(folder, safeName)
   const read = await readMeetingText(folder, safeName)
   if (!read.ok) return read

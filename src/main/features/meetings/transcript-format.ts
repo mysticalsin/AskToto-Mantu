@@ -82,8 +82,9 @@ export function deriveClusterRenames(
   oldLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[],
   newLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[]
 ): Map<string, string> {
-  // Lines are paired by channel and time: a rewrite can add or merge lines, so positions do not line up.
-  const key = (line: { speaker?: string; t: number }): string => `${line.speaker ?? ''}|${line.t}`
+  // Lines are paired by channel and clock time: a rewrite can add or merge lines, so positions do not line up. A
+  // saved file keeps only the clock, so lines read back without the meeting's date carry another day and no ms.
+  const key = (line: { speaker?: string; t: number }): string => `${line.speaker ?? ''}|${transcriptClock(line.t)}`
   const namesAt = (lines: typeof oldLines): Map<string, Set<string>> => {
     const map = new Map<string, Set<string>>()
     for (const line of lines) {
