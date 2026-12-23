@@ -18,6 +18,7 @@ import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
 import { collapseRepeatedPhrase } from '@shared/transcript-filter'
 import { hasHighMemoryWhisperImportHeadroom } from '@shared/asr-hardware-preference'
 import { mainLog } from './logger'
+import { endHelper } from './end-helper'
 import { getSettings, setSettings } from './store'
 import { asrModelRoot, isHighTierAsrModelReady } from './asr-model-download'
 import { ensureWhisperFloorAssets, resolveWhisperModelsRoot } from './asr-bundled-ensure'
@@ -62,6 +63,7 @@ let importTierAdmissionVersion = 0
 let stoppingHost: UtilityProcess | null = null
 let hostStopBarrier: Promise<void> | null = null
 let resolveHostStopBarrier: (() => void) | null = null
+let cancelForcedHostEnd: (() => void) | null = null
 /** Concurrent first transcribes share one host start and its integrity verification. */
 let hostStarting: Promise<UtilityProcess> | null = null
 
@@ -122,6 +124,8 @@ function failAllPending(message: string): void {
 
 function settleHostStop(child: UtilityProcess): void {
   if (stoppingHost !== child) return
+  cancelForcedHostEnd?.()
+  cancelForcedHostEnd = null
   const resolve = resolveHostStopBarrier
   stoppingHost = null
   hostStopBarrier = null
@@ -149,12 +153,9 @@ function requestHostStop(): Promise<void> {
   stoppingHost = child
   hostStopBarrier = stopped
   resolveHostStopBarrier = resolve
-  try {
-    child.kill()
-  } catch {
-    // UtilityProcess can throw if it already exited. Treat that as complete only when Electron has
-    // delivered the exit event; the barrier remains until then so a replacement cannot overlap it.
-  }
+  // The barrier lifts on the exit event. A helper that never reports one is forced, then left behind,
+  // so that it cannot hold up the next import.
+  cancelForcedHostEnd = endHelper(child, 'whisper-host', () => settleHostStop(child))
   return stopped
 }
 
