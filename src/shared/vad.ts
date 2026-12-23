@@ -83,7 +83,7 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
 
 /**
  * True when the window holds a voice. Voiced speech: a pitch between 60 and 400 Hz that lasts about 80 ms, or shows in ten
- * frames in all. Both limits were set on audio from Chromium capture, whose noise suppression leaves a knock with a
+ * frames within three seconds. Both limits were set on audio from Chromium capture, whose noise suppression leaves a knock with a
  * few frames that look pitched. The level and envelope gates cannot tell speech from a knock, a mouse click or a breath, and Whisper
  * writes whole sentences for those (Base answered a knock with "Available to the next episode of the game"). Whispered
  * speech has no pitch and is let through by its high, sustained energy instead. Downsampled to 4 kHz so the audio thread can afford it: about 2 ms

@@ -582,6 +582,12 @@ describe('a window needs a voice before it is transcribed', () => {
     expect(hasVoice(click, click.length)).toBe(false)
   })
 
+  it('does not add up pitched frames that are seconds apart into a voice', () => {
+    const chanceHits = new Float32Array(7 * SR)
+    for (let k = 0; k < 6; k++) chanceHits.set(sineBurst(0.02, 0.2, 200), Math.round((0.3 + k * 1.1) * SR))
+    expect(hasVoice(chanceHits, chanceHits.length)).toBe(false)
+  })
+
   it('does not judge a flat signal or a window too short to hold a pitch', () => {
     expect(hasVoice(new Float32Array(SR).fill(0.2), SR)).toBe(true)
     expect(hasVoice(knocks(0.05), Math.round(0.05 * SR))).toBe(true)
