@@ -1,7 +1,6 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { CoachModelOutput } from '@shared/live-coach/analysis'
-import type { GroundedFact } from '../features/live-coach/coach-brain-context'
 import { buildInstantCoachReflex, mergeCoachReflex } from '../features/live-coach/coach-reflex'
 
 const EU_AI_ACT_EMOTION_RE =
@@ -61,19 +60,6 @@ const transcriptLineArb = fc.record({
   )
 })
 
-const safeGroundedFactArb: fc.Arbitrary<GroundedFact> = fc.record({
-  ref: fc.constantFrom('B1', 'B2', 'I1', 'I2'),
-  kind: fc.constantFrom('brain' as const, 'intel' as const),
-  source: fc.constantFrom('Acme Kickoff', 'Security Pack', 'Q1 Steerco', 'MSA Review'),
-  date: fc.constantFrom('2026-11-10', '2026-12-01'),
-  text: fc
-    .array(fc.constantFrom(...FILLER_WORDS, 'approved', 'confirmed', 'delivered', '\u2014', '\u2013'), {
-      minLength: 4,
-      maxLength: 24
-    })
-    .map((words) => words.join(' '))
-})
-
 function normalizeWs(s: string): string {
   return s.replace(/\s+/g, ' ').trim()
 }
@@ -81,47 +67,39 @@ function normalizeWs(s: string): string {
 describe('live coach reflex and EU AI Act Art. 5(1)(f) invariants (fast-check)', () => {
   it('every emitted insight has a verbatim >=4-word evidenceQuote inside the input transcript', () => {
     fc.assert(
-      fc.property(
-        fc.array(transcriptLineArb, { minLength: 0, maxLength: 12 }),
-        fc.array(safeGroundedFactArb, { minLength: 0, maxLength: 5 }),
-        (lines, facts) => {
-          const out = buildInstantCoachReflex({ lines }, facts)
-          const normalizedTranscript = lines.map((l) => normalizeWs(l.text))
+      fc.property(fc.array(transcriptLineArb, { minLength: 0, maxLength: 12 }), (lines) => {
+        const out = buildInstantCoachReflex({ lines })
+        const normalizedTranscript = lines.map((l) => normalizeWs(l.text))
 
-          for (const insight of out.insights ?? []) {
-            const words = normalizeWs(insight.evidenceQuote).split(' ').filter(Boolean)
-            expect(words.length).toBeGreaterThanOrEqual(4)
-            const appearsVerbatim = normalizedTranscript.some((line) => line.includes(insight.evidenceQuote))
-            expect(appearsVerbatim).toBe(true)
-          }
-
-          for (const capture of out.captures) {
-            const words = normalizeWs(capture.quote).split(' ').filter(Boolean)
-            expect(words.length).toBeGreaterThanOrEqual(4)
-            const appearsVerbatim = normalizedTranscript.some((line) => line.includes(capture.quote))
-            expect(appearsVerbatim).toBe(true)
-          }
+        for (const insight of out.insights ?? []) {
+          const words = normalizeWs(insight.evidenceQuote).split(' ').filter(Boolean)
+          expect(words.length).toBeGreaterThanOrEqual(4)
+          const appearsVerbatim = normalizedTranscript.some((line) => line.includes(insight.evidenceQuote))
+          expect(appearsVerbatim).toBe(true)
         }
-      ),
+
+        for (const capture of out.captures) {
+          const words = normalizeWs(capture.quote).split(' ').filter(Boolean)
+          expect(words.length).toBeGreaterThanOrEqual(4)
+          const appearsVerbatim = normalizedTranscript.some((line) => line.includes(capture.quote))
+          expect(appearsVerbatim).toBe(true)
+        }
+      }),
       { numRuns: 350 }
     )
   })
 
   it('every emitted say is <= 140 chars, has zero em/en dashes, and zero emotion/attentiveness inference words', () => {
     fc.assert(
-      fc.property(
-        fc.array(transcriptLineArb, { minLength: 1, maxLength: 10 }),
-        fc.array(safeGroundedFactArb, { minLength: 0, maxLength: 5 }),
-        (lines, facts) => {
-          const out = buildInstantCoachReflex({ lines }, facts)
-          for (const insight of out.insights ?? []) {
-            expect(insight.say.length).toBeLessThanOrEqual(140)
-            expect(insight.say).not.toMatch(/[\u2014\u2013]/)
-            expect(insight.say).not.toMatch(EU_AI_ACT_EMOTION_RE)
-            expect(insight.why).not.toMatch(EU_AI_ACT_EMOTION_RE)
-          }
+      fc.property(fc.array(transcriptLineArb, { minLength: 1, maxLength: 10 }), (lines) => {
+        const out = buildInstantCoachReflex({ lines })
+        for (const insight of out.insights ?? []) {
+          expect(insight.say.length).toBeLessThanOrEqual(140)
+          expect(insight.say).not.toMatch(/[\u2014\u2013]/)
+          expect(insight.say).not.toMatch(EU_AI_ACT_EMOTION_RE)
+          expect(insight.why).not.toMatch(EU_AI_ACT_EMOTION_RE)
         }
-      ),
+      }),
       { numRuns: 350 }
     )
   })
@@ -188,22 +166,13 @@ describe('live coach reflex and EU AI Act Art. 5(1)(f) invariants (fast-check)',
       },
       { t: 4000, speaker: 'them' as const, text: 'We are also comparing offers with Capgemini and need GDPR sign-off.' }
     ]
-    const sampleFacts: GroundedFact[] = [
-      {
-        ref: 'B1',
-        kind: 'brain',
-        source: 'Acme Architecture Review',
-        date: '2026-12-01',
-        text: 'Azure cloud migration security roadmap approved with SOC 2 and GDPR controls.'
-      }
-    ]
 
     // Warm up JIT once before measuring.
-    buildInstantCoachReflex({ lines: sampleLines }, sampleFacts)
+    buildInstantCoachReflex({ lines: sampleLines })
 
     const start = performance.now()
     for (let i = 0; i < 100; i++) {
-      buildInstantCoachReflex({ lines: sampleLines }, sampleFacts)
+      buildInstantCoachReflex({ lines: sampleLines })
     }
     const elapsedMs = performance.now() - start
     expect(elapsedMs).toBeLessThan(50)
