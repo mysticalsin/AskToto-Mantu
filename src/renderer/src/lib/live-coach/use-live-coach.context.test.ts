@@ -83,7 +83,7 @@ afterEach(() => {
 
 describe('useLiveCoach pre-call context', () => {
   const READY = { liveCoach: true, liveCoachIntensity: 'standard', providerReady: true } as const
-  const SAID = 'the weekly reporting eats two days of my team'
+  const SAID = 'the weekly reporting eats two days of my team, a real risk'
   const fact = (text: string): BriefFact => ({ text, source: 'Acme kickoff', date: '2026-11-10' })
   const briefAt = (nowMs: number): CoachBrief =>
     composeBrief(

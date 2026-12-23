@@ -109,7 +109,7 @@ describe('coachStep', () => {
     })
 
     it('still reads commitments and clarity while the far side is not heard', () => {
-      const lines = [line('you', T0 + 1_000, "I'll send you the deck tomorrow")]
+      const lines = [line('you', T0 + 1_000, "I'll send you the deck")]
       const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 2_000, farSideHeard: false }))
       expect(s.captures).toHaveLength(1)
       expect(s.arbiter.visible?.type).toBe('commitment')
@@ -117,16 +117,16 @@ describe('coachStep', () => {
   })
 
   it('(d) captures a commitment once, even when the same lines are stepped again', () => {
-    const lines = [line('you', T0 + 1_000, "I'll send you the deck tomorrow")]
+    const lines = [line('you', T0 + 1_000, "I'll send you the deck")]
     const once = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 2_000 }))
     const twice = coachStep(once, input({ lines, nowMs: T0 + 3_000 }))
     expect(twice.captures).toEqual([
-      { kind: 'commitment', text: "I'll send you the deck tomorrow", t: T0 + 1_000, by: 'you', source: 'local' }
+      { kind: 'commitment', text: "I'll send you the deck", t: T0 + 1_000, by: 'you', source: 'local' }
     ])
     expect(once.arbiter.visible?.type).toBe('commitment')
     expect(once.arbiter.visible?.chip).toBe('Pin a date')
     expect(once.arbiter.visible?.say).toBe('When do you need that from me?')
-    expect(once.arbiter.visible?.why).toBe("You promised: I'll send you the deck tomorrow")
+    expect(once.arbiter.visible?.why).toBe("You promised: I'll send you the deck")
   })
 
   it('reads a line again when its provisional placeholder is replaced by the final line', () => {

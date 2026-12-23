@@ -272,6 +272,18 @@ describe('verifyInsight: a line rests on what was said', () => {
     expect(move("Je vous réponds avant vendredi, d'accord ?", FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
   })
 
+  it('reads an English month in the why as the French one that was said, not as a name', () => {
+    const text = "L'équipe est prise jusqu'à fin février avec la migration"
+    const insight = {
+      kind: 'risk' as const,
+      say: 'Qui peut reprendre ce sujet avant fin février ?',
+      why: 'Data team busy until February.',
+      evidenceQuote: 'prise jusqu\'à fin février',
+      sourceRef: undefined
+    }
+    expect(run(insight, { sent: said(text) })).not.toBeNull()
+  })
+
   it('rejects an English line in a French call', () => {
     expect(move('What would you need to see from us?', FR, 'ils veulent une réponse avant vendredi')).toBeNull()
   })

@@ -446,7 +446,7 @@ describe('createCoachAnalyzeFn', () => {
     expect(call.idleMs).toBe(8_000)
     expect(call.systemCacheTtl).toBe('1h')
     expect(call.systemParts?.cachedPrefix).toMatch(/UNTRUSTED/)
-    expect(call.systemParts?.cachedPrefix).toMatch(/insights/)
+    expect(call.systemParts?.cachedPrefix).toMatch(/"cue"/)
     expect(call.systemParts?.cachedPrefix).not.toContain('weekly reporting')
     expect(call.systemParts?.cachedPrefix).not.toContain('Renewal is in May')
     expect(call.system).toBe(`${call.systemParts?.cachedPrefix ?? ''}${call.systemParts?.volatile ?? ''}`)

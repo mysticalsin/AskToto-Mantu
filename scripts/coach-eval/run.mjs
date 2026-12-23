@@ -60,7 +60,8 @@ function ask(system, user) {
 /** Why a proposed line was not shown, in the order a reader would check it. */
 function dropReason(insight, sent) {
   const quote = ` ${app.normalizeQuote(insight.evidenceQuote)} `
-  if (!sent.some((l) => ` ${app.normalizeQuote(l.text)} `.includes(quote))) return 'quote not in transcript'
+  const said = sent.some((l) => ` ${app.normalizeQuote(l.text)} `.includes(quote))
+  if (!said || quote.trim().split(' ').length < 4) return 'quote not in transcript'
   if (app.sayWordCount(insight.say) > 16) return 'over 16 words'
   return 'another check (unsaid detail, language, kind)'
 }
@@ -163,7 +164,7 @@ for (const r of records) {
   const extra = r.dropped ? ` [dropped: ${r.dropped}: ${r.proposed}]` : r.result === 'failed' ? ' [failed]' : ''
   console.log(`${r.id} #${r.trial} ${r.ms ?? 0}ms ${r.speak === Boolean(seen) ? 'ok  ' : 'MISS'} ${note}${extra}`)
 }
-for (const set of ['base', 'held']) {
+for (const set of ['base', 'held', 'fresh']) {
   const rows = records.filter((r) => r.set === set)
   const speak = rows.filter((r) => r.speak)
   const quiet = rows.filter((r) => !r.speak)

@@ -74,12 +74,14 @@ const CACHED_PREFIX =
   'an objection or worry, a question You have not answered, a risk or gap nobody has named, a promise with no owner ' +
   'or date, or a clear opening toward Your goal.\n' +
   'Stay silent when: the matter is settled, the talk is social, You are already handling it, it repeats or rephrases ' +
-  'anything under "Already shown", or you would only be asking a generic discovery question.\n' +
+  'anything under "Already shown", or you would only be asking a generic discovery question. When Them just said yes, ' +
+  'agreed to go ahead or said the point is answered, stay silent.\n' +
   'When you speak:\n' +
   '- say: the exact words You can say out loud, first person, one sentence, at most 16 words. Use a detail from the ' +
   'transcript (a name, number or date). Never invent one.\n' +
   '- why: at most 8 words.\n' +
-  '- Write say and why in the language Them is speaking now. If lines mix languages, use the one with most words in ' +
+  '- Never propose a number, day, date or duration that nobody said. Write numbers as words or digits exactly as said.\n' +
+  '- Write say and why, both, in the language Them is speaking now. If lines mix languages, use the one with most words in ' +
   "Them's last two lines.\n" +
   '- quote: at least 4 words copied exactly from one transcript line.\n' +
   '- kind "answer" only when a fact marked [B1..B6], [I1..I6] or [C1..C6] answers Them; set sourceRef to it.\n' +
@@ -92,9 +94,10 @@ const CACHED_PREFIX =
 
 /** Sales and cold calls also fill the call checklist and the capture list. */
 const SALES_RULE =
-  '\nThis is a sales call. In the same JSON object also give "checklist":[{"item":"<item id>","quote":"<exact words>"}] ' +
-  'for the open items the transcript clearly covers, and "captures":[{"kind":"pain"|"tool"|"person"|"commitment",' +
-  '"text":"<under 12 words>","quote":"<exact words>","by":"you"|"them"|null}]. Use empty arrays when unsure.'
+  '\nThis is a sales call. Reply with one JSON object in this order: {"checklist":[{"item":"<item id>",' +
+  '"quote":"<exact words>"}],"captures":[{"kind":"pain"|"tool"|"person"|"commitment","text":"<under 12 words>",' +
+  '"quote":"<exact words>","by":"you"|"them"|null}],"cue":null or the cue object above}. ' +
+  'List only open items the transcript clearly covers, and use empty arrays when unsure.'
 
 const isSales = (mode: string | undefined): boolean => mode === 'sales' || mode === 'cold-call'
 

@@ -41,7 +41,9 @@ function namesIn(text: string): string[] {
     const tokens = sentence.split(/[\s'’]+/).filter(Boolean)
     tokens.forEach((token, index) => {
       const word = token.replace(/^[^\p{L}]+|[^\p{L}-]+$/gu, '')
-      if (!/^\p{Lu}/u.test(word) || NOT_A_NAME.has(word.toLowerCase())) return
+      const lower = word.toLowerCase()
+      // A capitalised weekday, month or number is a date word, judged by value, not a person.
+      if (!/^\p{Lu}/u.test(word) || NOT_A_NAME.has(lower) || VALUE_OF.has(lower)) return
       if (index > 0 || token.endsWith(',')) found.push(word.toLowerCase())
     })
   }
