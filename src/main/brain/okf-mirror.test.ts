@@ -372,8 +372,7 @@ describe('only what a retry can fix keeps a removal open', () => {
   })
 
   // Windows ignores a read-only folder when deleting, so the lock is only staged elsewhere.
-  it('stays open while one of our own pages cannot be removed', async () => {
-    if (process.platform === 'win32') return
+  it.skipIf(process.platform === 'win32')('stays open while one of our own pages cannot be removed', async () => {
     await organize(brainWith(1))
     chmodSync(page('meetings'), 0o500)
     try {
@@ -614,8 +613,7 @@ describe('a page that cannot be read or checked is never replaced or removed', (
   })
 
   // Windows ignores these permission bits.
-  it('counts a page of an earlier version that cannot be opened', async () => {
-    if (process.platform === 'win32') return
+  it.skipIf(process.platform === 'win32')('counts a page of an earlier version that cannot be opened', async () => {
     put('meetings/old-sync.md', '---\nmanaged_by: metis-okf\n---\nzephyr\n')
     chmodSync(page('meetings/old-sync.md'), 0o000)
     try {
