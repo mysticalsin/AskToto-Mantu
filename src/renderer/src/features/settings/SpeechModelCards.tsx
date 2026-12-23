@@ -112,8 +112,6 @@ export function SpeechModelCards({
       void bridge()?.(request)
         .then((reply) => {
           setCards(reply.cards)
-          // The catalog and the active-engine line read the tier store: tell it something may have moved.
-          if (request) dispatchSpeechTierChanged()
           const used = request?.action === 'use' && reply.cards.find((card) => card.id === request.id)
           if (used && used.state === 'in-use') onUse(used.id.split('-')[0] as 'whisper' | 'cohere' | 'parakeet')
         })
@@ -129,6 +127,12 @@ export function SpeechModelCards({
     const poll = setInterval(run, moving ? 1000 : 5000)
     return () => clearInterval(poll)
   }, [run, moving])
+  // The catalog and the active-engine line read the tier store: tell it when a model moves, which for a
+  // download is long after the click.
+  const states = cards.map((card) => card.state).join()
+  useEffect(() => {
+    if (states) dispatchSpeechTierChanged()
+  }, [states])
   if (cards.length === 0) return null
   return (
     <SpeechModelCardList

@@ -232,7 +232,7 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
 })
 
 /** The meetings that share a person, account, deal or topic with this one. Built only when asked for. */
-function Related({ links, slug: meeting }: { links: ConnectionsInput; slug: string }) {
+export function Related({ links, slug: meeting }: { links: ConnectionsInput; slug: string }) {
   const rows = useMemo(() => buildMeetingConnections(links, RELATED, meeting), [links, meeting])
   if (rows.length === 0) return <p className="w-full text-xs text-white/60">No related meeting.</p>
   return (

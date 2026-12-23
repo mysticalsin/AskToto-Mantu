@@ -240,6 +240,14 @@ describe('verifyInsight', () => {
     expect(jaccardSimilarity(cueTokens('zebra quilt'), cueTokens('budget monday'))).toBeLessThan(0.55)
   })
 
+  it('lets a line name the source it cites, but takes no date word from that name', () => {
+    const sources: InsightSource[] = [{ ...SOURCE, source: 'Friday sync' }]
+    const named = run({ say: 'The fee is 12%, per the Friday sync.' }, { sources })
+    expect(named?.citation).toBe('[Friday sync, 10 Nov]')
+    expect(run({ say: 'Send the proposal by Friday.' }, { sources })).toBeNull()
+    expect(run({ say: 'Per the Friday sync, send it Friday.' }, { sources })).toBeNull()
+  })
+
   it('drops an empty line, a short quote and a quote that was never said', () => {
     expect(run({ say: '   ', why: '   ' })).toBeNull()
     expect(run({ evidenceQuote: 'may this' })).toBeNull()

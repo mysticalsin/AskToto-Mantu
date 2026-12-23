@@ -149,10 +149,9 @@ export function verifyInsight(input: {
   const found = [...numberTokens(sayFull), ...numberTokens(whyFull)]
   for (const token of found) if (!hasNumber(hay, token)) return null
   if (sayWordCount(sayFull) > SAY_MAX_WORDS) return null
-  // The cited source's own name and date are part of what it says: the card shows them beside the line.
-  const cited = entry ? `${entry.source} ${entry.date ?? ''}` : ''
-  const known = `${hay}\n${cited}\n${sent.map((item) => item.name ?? '').join(' ')}\n${input.known ?? ''}`
-  if (addsUnsaidDetail(sayFull, known) || addsUnsaidDetail(whyFull, known)) return null
+  const known = `${hay}\n${sent.map((item) => item.name ?? '').join(' ')}\n${input.known ?? ''}`
+  // The line may name the source it cites: the card shows that name beside it.
+  if (addsUnsaidDetail(sayFull, known, entry?.source) || addsUnsaidDetail(whyFull, known, entry?.source)) return null
   const lang = input.lang ?? meetingLang(sent.map((item) => item.text))
   if (clearlyNot(lang, sayFull)) return null
   const say = sayFull.slice(0, SAY_MAX).trimEnd()
