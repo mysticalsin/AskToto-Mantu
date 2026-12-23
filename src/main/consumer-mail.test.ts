@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, shell: { openPath: vi.fn() } }))
 
-import { orgOfAddress } from '../main/calendar'
-import { isConsumerMailDomain } from './consumer-mail'
+import { orgOfAddress } from './calendar'
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 
 describe('a consumer mail domain is not a company, in any country', () => {
   it.each([

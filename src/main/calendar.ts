@@ -6,6 +6,7 @@
  * logged. When there's no token (SSO unconfigured, signed out, or consent not yet granted) we return
  * needsConsent so the UI can offer a one-click connect (re-runs sign-in) instead of erroring.
  */
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import { getGraphToken, getGraphTokenOutcome } from './auth'
 import { auditLog, mainLog } from './logger'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
@@ -192,7 +193,7 @@ export function orgOfAddress(address: unknown): string | null {
   const domain = address.split('@')[1]?.toLowerCase()
   const labels = domain?.split('.') ?? []
   const org = labels.length >= 2 ? labels[labels.length - 2] : null
-  return org && !PUBLIC_MAIL_ORGS.has(org) ? org : null
+  return org && !isConsumerMailDomain(domain ?? '') && !PUBLIC_MAIL_ORGS.has(org) ? org : null
 }
 
 /** The distinct domains of the attendees' addresses, at most 30. */

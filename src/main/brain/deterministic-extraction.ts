@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import { basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
@@ -191,7 +192,7 @@ function normalizeOwnDomains(ownDomains?: readonly string[]): { domains: Set<str
 
 function isOwnOrFreeDomain(domain: string, ownDomains: Set<string>): boolean {
   const d = domain.toLowerCase()
-  if (FREE_MAIL_DOMAINS.has(d)) return true
+  if (FREE_MAIL_DOMAINS.has(d) || isConsumerMailDomain(d)) return true
   for (const own of ownDomains) {
     if (d === own || d.endsWith(`.${own}`)) return true
   }
