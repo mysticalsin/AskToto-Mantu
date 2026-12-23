@@ -298,6 +298,7 @@ export async function runTranscriptCompletion(
             kind: def.kind,
             apiKey: viaOperator ? '' : key,
             viaOperator,
+            modelPinned: !local && resolveManagedModel(settings, request.policyCapability, provider, '') !== '',
             operatorTransport: operatorTransport ?? undefined,
             baseURL: local || viaOperator ? undefined : deps.providerBaseUrl(provider, settings),
             workspaceId: settings.dustWorkspaceId,

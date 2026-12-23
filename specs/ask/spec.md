@@ -63,7 +63,8 @@ grounded markdown answer from the provider they chose, with honest failover when
   declined answer), at most once per ask, in the same answer, and the marker is never shown, cached or logged. There is
   no hand-over under `never`, for live suggestions, recap, fixed actions, fact-check, on-device-only, a policy or
   operator pinned model, or a provider with no different step-up model. `always` → deep, `never` → base; fact-check →
-  think (base under `never`). Injected `"""…"""` context never counts as a wish for depth.
+  think (base under `never`). The automatic recap after a meeting goes to think in `auto`: the cheapest model dropped
+  names in French when measured. Injected `"""…"""` context never counts as a wish for depth.
 - **ASK-FR-15**: Interactive Ask MUST take each step's model from `shared/providers.ts` (`resolveModelTier` and
   `applyInteractiveGuardrail`); no step a person waits on reaches an Opus-class model.
 - **ASK-FR-16**: Failover MUST walk the user's `providerFallbackOrder` first (unlisted configured providers appended

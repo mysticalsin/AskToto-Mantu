@@ -279,6 +279,7 @@ function runCompletionOnce(
       kind: def.kind,
       apiKey: picked.operatorTransport ? '' : key,
       viaOperator: !!picked.operatorTransport,
+      modelPinned: resolveManagedModel(s, 'recap', provider, '') !== '',
       operatorTransport: picked.operatorTransport,
       baseURL: picked.operatorTransport ? undefined : providerBaseUrl(provider, s),
       workspaceId: s.dustWorkspaceId,
