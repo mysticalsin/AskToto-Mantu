@@ -24,9 +24,16 @@ const NOBODY: MemoryAccess = { status: 'signed-out' }
 let open: MemoryAccess
 
 const document = (title: string): string =>
-  ['---', 'type: meeting-transcript', `title: "${title}"`, 'date: "2026-01-01T10:00:00.000Z"', '---', '', 'harbour', ''].join(
-    '\n'
-  )
+  [
+    '---',
+    'type: meeting-transcript',
+    `title: "${title}"`,
+    'date: "2026-01-01T10:00:00.000Z"',
+    '---',
+    '',
+    'harbour',
+    ''
+  ].join('\n')
 
 describe('saved items stay with the account that made them', () => {
   let folder: string

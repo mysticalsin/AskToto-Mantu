@@ -975,7 +975,7 @@ import {
   asrModelProtocolSpeechPackOptions
 } from './asr-bundled-ensure'
 import { saveNoteWithEffects } from './note-save'
-import { EncryptedImportJobStore } from './import-job-store'
+import { AccountImportJobStore } from './import-job-account-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { overlayAppWindow } from './windows/overlay-app-window'
 import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
@@ -2060,7 +2060,7 @@ function initializeImportJobs(): void {
   if (importJobs) return
   wireIntelligenceIndexWork()
   importJobs = new ImportJobManager({
-    store: new EncryptedImportJobStore(getSettings),
+    store: new AccountImportJobStore(getSettings),
     onDecodeAdmission: async (_job, memory) => {
       let highTierVerified = false
       const asrEngine = getSettings().asrEngine

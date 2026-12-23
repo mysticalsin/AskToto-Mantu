@@ -64,6 +64,8 @@ export interface ImportJob {
   pipeline?: 'vad-v1' | 'vad-v2'
   /** Recording length measured from decoded PCM, not the start time of its last utterance. */
   durationMs?: number
+  /** Mark of the account that started the job (memory-partition/item-owner.ts); absent for the existing data's owner. */
+  accountMark?: string
   createdAt: number
   updatedAt: number
 }

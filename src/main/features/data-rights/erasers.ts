@@ -18,6 +18,7 @@ import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
 import { meetingAudioBase } from '../meetings'
+import { isOpenAccountName } from '../../memory-partition/item-owner'
 
 export interface ErasureHost {
   userData(): string
@@ -134,7 +135,8 @@ const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
 async function leftovers(host: ErasureHost): Promise<string[]> {
   try {
     const folder = host.meetingsFolder()
-    return (await readdir(folder)).filter((n) => OWN_LEFTOVER.test(n)).map((n) => join(folder, n))
+    const names = (await readdir(folder)).filter((n) => OWN_LEFTOVER.test(n) && isOpenAccountName(n))
+    return names.map((n) => join(folder, n))
   } catch {
     return []
   }
@@ -207,11 +209,12 @@ const DELETE_ALL_PERSONAL_STORES = [
 ] as const satisfies readonly DataStoreId[]
 
 /** The notes Métis itself writes into the meetings folder, one per remembered item. No other name matches. */
-const MEMORY_NOTE = /^memory-[0-9a-f]{32}\.md$/
+const MEMORY_NOTE = /^memory-[0-9a-f]{32}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
 
 async function memoryNotes(root: string): Promise<string[]> {
   try {
-    return (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n)).map((n) => join(dirname(root), n))
+    const names = (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n) && isOpenAccountName(n))
+    return names.map((n) => join(dirname(root), n))
   } catch {
     return []
   }

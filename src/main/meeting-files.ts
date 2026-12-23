@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { purgeDecryptedTemps } from './decrypted-temps'
 import { forgetCachedMeeting } from './history-cache'
 import { storageAt } from './infra/storage/meetings-storage'
+import { currentMark, markOf } from './memory-partition/item-owner'
 
 /** Removes one file from the meetings folder and any cleartext temp opened from it. */
 export async function removeMeetingFile(folder: string, name: string): Promise<void> {
@@ -27,4 +28,12 @@ export async function editMeetingIndex(folder: string, edit: (raw: string) => st
   const raw = read.bytes.toString('utf8')
   const edited = edit(raw)
   if (edited !== raw) await writeFile(join(folder, 'index.md'), edited, 'utf8')
+}
+
+/** index.md goes with a wipe only when no meeting is left: rows of another account's meetings stay with them. */
+export async function removeMeetingIndex(folder: string): Promise<void> {
+  const listing = await storageAt(folder).list('')
+  if (listing.status !== 'ok') return
+  if (listing.names.some((name) => name.endsWith('.md') && markOf(name) !== currentMark())) return
+  await removeMeetingFile(folder, 'index.md')
 }
