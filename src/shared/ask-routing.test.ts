@@ -102,14 +102,8 @@ describe('OPERATOR.md Ask routing law', () => {
   })
 
   it('clears last-clicked on disconnect without inventing a vault row', () => {
-    expect(
-      nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })
-    ).toBe('codex-cli')
-    expect(nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': false })).toBe(
-      null
-    )
-    expect(nextLastClickedCli('codex-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })).toBe(
-      'codex-cli'
-    )
+    expect(nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })).toBe('codex-cli')
+    expect(nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': false })).toBe(null)
+    expect(nextLastClickedCli('codex-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })).toBe('codex-cli')
   })
 })

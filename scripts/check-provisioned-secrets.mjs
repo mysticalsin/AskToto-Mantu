@@ -103,7 +103,9 @@ export function runCheck({ profile, dryRun, resourcesDir = join(REPO_ROOT, 'reso
 
   const shouldFail = profile === 'release' && unprovisionedFamilies.length > 0
   if (shouldFail && dryRun) {
-    console.log('[check:provisioned-secrets] DRY RUN — the FAIL above would stop a real release-profile build; exiting 0 anyway.')
+    console.log(
+      '[check:provisioned-secrets] DRY RUN — the FAIL above would stop a real release-profile build; exiting 0 anyway.'
+    )
     return 0
   }
   if (shouldFail) {

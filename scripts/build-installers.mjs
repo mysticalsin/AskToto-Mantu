@@ -14,8 +14,7 @@ const VALID = new Set(['current', 'mac', 'win', 'all'])
 const cliArgs = process.argv.slice(2)
 const positional = cliArgs.filter((arg) => !arg.startsWith('-'))
 const target = positional[0] || 'current'
-const useFullProfile =
-  cliArgs.includes('--full') || process.env.METIS_PACKAGE_PROFILE === 'full'
+const useFullProfile = cliArgs.includes('--full') || process.env.METIS_PACKAGE_PROFILE === 'full'
 const archFlag = cliArgs.find((arg) => arg.startsWith('--arch='))?.slice('--arch='.length)
 if (!VALID.has(target)) {
   console.error('Usage: node scripts/build-installers.mjs [current|mac|win|all] [--full] [--arch=arm64|x64]')
@@ -206,7 +205,12 @@ if (!useFullProfile) {
           'never'
         ])
       )
-      run('node', ['scripts/check-packaged-runtime.mjs', 'win', join(outDir, 'win-unpacked', 'resources'), '--post-sign'])
+      run('node', [
+        'scripts/check-packaged-runtime.mjs',
+        'win',
+        join(outDir, 'win-unpacked', 'resources'),
+        '--post-sign'
+      ])
       run('node', ['scripts/check-update-metadata.mjs', join(outDir, 'latest.yml')])
       if (verifyWindowsSignature) run('node', ['scripts/verify-signing.mjs', outDir])
       const executable = join(outDir, 'win-unpacked', 'Metis.exe')

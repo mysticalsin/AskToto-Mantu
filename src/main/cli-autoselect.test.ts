@@ -25,10 +25,7 @@ function fakeCli(name: 'claude' | 'codex', status: 'in' | 'out' | 'capped' | 'ab
       name === 'claude'
         ? `console.log('{"loggedIn":true,"authMethod":"claude.ai"}')`
         : `console.log('Logged in using an account')`,
-    out:
-      name === 'claude'
-        ? `console.log('{"loggedIn":false}')`
-        : `console.log('Not logged in'); process.exit(1)`,
+    out: name === 'claude' ? `console.log('{"loggedIn":false}')` : `console.log('Not logged in'); process.exit(1)`,
     capped:
       name === 'claude'
         ? `console.log('{"loggedIn":true}'); console.error('Weekly usage limit reached')`

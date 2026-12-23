@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { DEFAULT_SETTINGS, type AskStart } from '@shared/ipc'
+import { planAsk } from './ask-route'
 import {
   getSettings,
   resetAdminManagedCacheForTests,
@@ -11,8 +12,17 @@ import {
   setSettings
 } from './store'
 import { decryptSecret } from './secrets'
+import { registerFleetPolicy } from './settings-origin'
 
 vi.mock('electron')
+
+/** A fleet model policy that approves one provider for chat, or none published. */
+const fleet = { only: null as string | null }
+registerFleetPolicy({
+  current: () => fleet.only,
+  narrow: (_settings, allowed) =>
+    fleet.only === null ? allowed : [fleet.only].filter((p) => !allowed || allowed.includes(p))
+})
 
 const ENC = Buffer.from('ATKENC2\n')
 
@@ -30,6 +40,7 @@ describe('the provider of a profile that never chose one', () => {
   }
 
   beforeEach(() => {
+    fleet.only = null
     userData = app.getPath('userData')
     rmSync(userData, { recursive: true, force: true })
     mkdirSync(userData, { recursive: true })
@@ -58,10 +69,45 @@ describe('the provider of a profile that never chose one', () => {
     expect(getSettings().provider).toBe('codex-cli')
   })
 
-  it('uses Dust when it is fully set up and nothing else is', () => {
+  it('never picks Dust by itself, and keeps a Dust the person chose', () => {
     setApiKey('dust', 'sk-acme-dust-key-000000000000')
     setSettings({ dustWorkspaceId: 'acme' })
+    expect(getSettings().provider).toBe(DEFAULT_SETTINGS.provider)
+    setSettings({ provider: 'dust' })
     expect(getSettings().provider).toBe('dust')
+  })
+
+  it('follows the saved fallback order before the registry order', () => {
+    setApiKey('anthropic', 'sk-ant-acme-test-key-000000000000')
+    setApiKey('openai', 'sk-acme-test-key-000000000000')
+    setSettings({ providerFallbackOrder: ['openai', 'anthropic'] })
+    expect(getSettings().provider).toBe('openai')
+  })
+
+  it('stays inside the fleet model policy, also when that policy arrives after the first read', () => {
+    setApiKey('anthropic', 'sk-ant-acme-test-key-000000000000')
+    setApiKey('openai', 'sk-acme-test-key-000000000000')
+    expect(getSettings().provider).toBe('anthropic')
+    fleet.only = 'openai'
+    expect(getSettings().provider).toBe('openai')
+  })
+
+  it('picks no other vendor while the saved settings cannot be read, and Ask says why', () => {
+    setApiKey('openai', 'sk-acme-test-key-000000000000')
+    mkdirSync(join(userData, 'settings.json'))
+    reset()
+    const settings = getSettings()
+    expect(settings.provider).toBe(DEFAULT_SETTINGS.provider)
+    const req = { id: 'a', mode: 'answer', prompt: 'hello' } as unknown as AskStart
+    const plan = planAsk({
+      req,
+      settings,
+      allowed: null,
+      orgAllowed: null,
+      policy: null,
+      metrics: { increment: () => {} }
+    })
+    expect(plan.unavailable).toMatch(/cannot read your saved settings/)
   })
 
   it('leaves a saved choice alone, and a profile that chose Cloudflare counts as never having chosen', () => {

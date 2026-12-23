@@ -152,7 +152,12 @@ for (const [relativePath, label] of requiredResources) {
   await requireFile(join(resourcesRoot, relativePath), label)
 }
 // MEETINGS-FR-26: imports decode with Chromium's own decoders; no decoder binary ships.
-if (await lstat(join(resourcesRoot, 'ffmpeg')).then(() => true, () => false)) {
+if (
+  await lstat(join(resourcesRoot, 'ffmpeg')).then(
+    () => true,
+    () => false
+  )
+) {
   throw new Error('The lean package must not contain an ffmpeg directory')
 }
 for (const relativePath of [

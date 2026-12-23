@@ -100,18 +100,10 @@ describe('bar pill thinking-orb circle', () => {
 
   it('orb rAF runs on a visible Bar circle and is off on Hide, Island, or a hidden document', () => {
     for (const minimized of [false, true]) {
-      expect(
-        shouldRunOrbRaf({ minimized, barLayout: true, reducedMotion: false, documentHidden: false })
-      ).toBe(true)
-      expect(
-        shouldRunOrbRaf({ minimized, barLayout: false, reducedMotion: false, documentHidden: false })
-      ).toBe(false)
-      expect(
-        shouldRunOrbRaf({ minimized, barLayout: true, reducedMotion: false, documentHidden: true })
-      ).toBe(false)
-      expect(
-        shouldRunOrbRaf({ minimized, barLayout: false, reducedMotion: false, documentHidden: true })
-      ).toBe(false)
+      expect(shouldRunOrbRaf({ minimized, barLayout: true, reducedMotion: false, documentHidden: false })).toBe(true)
+      expect(shouldRunOrbRaf({ minimized, barLayout: false, reducedMotion: false, documentHidden: false })).toBe(false)
+      expect(shouldRunOrbRaf({ minimized, barLayout: true, reducedMotion: false, documentHidden: true })).toBe(false)
+      expect(shouldRunOrbRaf({ minimized, barLayout: false, reducedMotion: false, documentHidden: true })).toBe(false)
     }
   })
 
@@ -185,9 +177,7 @@ describe('bar pill thinking-orb circle', () => {
   it('does not paint playground captions on the orb host', () => {
     expect(orbHostPaintsText('<span class="aw-orb__host"><canvas></canvas></span>')).toBe(false)
     expect(orbHostPaintsText('<span class="aw-orb__host">Solving…</span>')).toBe(true)
-    expect(orbHostPaintsText('<button data-bar-pill-orb aria-label="Solving…"><canvas></canvas></button>')).toBe(
-      false
-    )
+    expect(orbHostPaintsText('<button data-bar-pill-orb aria-label="Solving…"><canvas></canvas></button>')).toBe(false)
     expect(orbHostPaintsText('<button data-bar-pill-orb><span>Solving</span></button>')).toBe(true)
   })
 })

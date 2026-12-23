@@ -58,11 +58,7 @@ const host = vi.hoisted(() => {
     const index = cbSlot++
     const prev = callbacks[index]
     const same =
-      prev &&
-      prev.deps &&
-      deps &&
-      prev.deps.length === deps.length &&
-      deps.every((d, i) => Object.is(d, prev.deps![i]))
+      prev && prev.deps && deps && prev.deps.length === deps.length && deps.every((d, i) => Object.is(d, prev.deps![i]))
     if (same) return prev.fn
     callbacks[index] = { fn, deps: deps ? [...deps] : deps }
     return fn
@@ -241,8 +237,13 @@ describe('requireProvider', () => {
     expect(signedOut.api.requireProvider('suggest')).toBe(false)
     expect(signedOut.openSettings).toHaveBeenCalledWith(
       'ai',
-      'Connect an AI: sign in to an AI CLI, add an API key, or set up Dust in Settings → AI.'
+      'Connect an AI: sign in to an AI CLI or add an API key in Settings → AI.'
     )
+  })
+  it('says the organization allows no AI when the allow list is empty', () => {
+    const none = render({ settings: { provider: 'openai', allowedProviders: [] } })
+    expect(none.api.requireProvider()).toBe(false)
+    expect(none.openSettings.mock.calls[0][1]).toBe('Your organization allows no AI. Ask your IT team.')
   })
 })
 

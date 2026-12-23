@@ -1,7 +1,12 @@
 import { KeyRound } from 'lucide-react'
-import { nothingConnected } from '@shared/ask-routing'
+import {
+  COMPANY_AI_REMOVED_NOTICE,
+  CONNECT_AI_NOTICE,
+  ORG_ALLOWS_NO_AI_NOTICE,
+  nothingConnected
+} from '@shared/ask-routing'
 
-export { CONNECT_AI_NOTICE } from '@shared/ask-routing'
+export { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 
 /**
  * The "add your key" prompt under the bar: a quiet inline action, never a banner. It states what is missing
@@ -16,7 +21,7 @@ export function ApiKeyPrompt({
 }: {
   label: string
   /** When given and nothing at all is connected, the prompt says so instead of naming one provider. */
-  connections?: Parameters<typeof nothingConnected>[0]
+  connections?: Parameters<typeof nothingConnected>[0] & { allowedProviders?: readonly string[] | null }
   onOpen: () => void
 }): JSX.Element {
   return (
@@ -27,7 +32,34 @@ export function ApiKeyPrompt({
       className="no-drag focus-ring fade-up flex w-fit items-center gap-1.5 rounded-full border border-[var(--color-hair-soft)] bg-[var(--glass-fill-strong)] px-3 py-1 text-[12px] text-[color:var(--color-ink-2)] transition-colors hover:text-[color:var(--color-ink)]"
     >
       <KeyRound size={12} aria-hidden="true" />
-      {connections && nothingConnected(connections) ? 'Connect an AI' : label}
+      {connections?.allowedProviders?.length === 0
+        ? 'Your organization allows no AI. Ask IT'
+        : connections && nothingConnected(connections)
+          ? 'Connect an AI'
+          : label}
     </button>
+  )
+}
+
+/**
+ * Said once to someone Company AI answered for. It shows even when the on-device model can answer, or their
+ * answers would change without a word. A plain function so the bar can fall through to its usual prompt.
+ */
+export function removedAiPrompt(
+  settings: { companyAiRemovedNotice?: boolean; allowedProviders?: readonly string[] | null } | null,
+  hidden: boolean,
+  open: (tab: 'ai', notice: string) => void,
+  patch: (p: { companyAiRemovedNotice: boolean }) => unknown
+): JSX.Element | null {
+  if (hidden || !settings?.companyAiRemovedNotice) return null
+  const none = settings.allowedProviders?.length === 0
+  return (
+    <ApiKeyPrompt
+      label={none ? 'Company AI was removed. Your organization allows no AI. Ask IT' : COMPANY_AI_REMOVED_NOTICE}
+      onOpen={() => {
+        void patch({ companyAiRemovedNotice: false })
+        open('ai', none ? ORG_ALLOWS_NO_AI_NOTICE : CONNECT_AI_NOTICE)
+      }}
+    />
   )
 }
