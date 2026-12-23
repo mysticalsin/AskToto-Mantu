@@ -1248,6 +1248,7 @@ export function App(): JSX.Element {
     lines: listen.lines,
     stopListening: listen.stop,
     meetingStartRef,
+    discardedRef: discardedMeetingRef,
     firedRef: objectionStopFiredRef,
     stopped: consentObjectionStopped,
     setStopped: setConsentObjectionStopped,

@@ -12,6 +12,8 @@ interface ConsentObjectionDeps {
   lines: readonly { text: string }[]
   stopListening: (done: () => void) => void
   meetingStartRef: MutableRefObject<number>
+  /** A meeting named here is never saved again, by any later save path. */
+  discardedRef: MutableRefObject<string | null>
   firedRef: MutableRefObject<boolean>
   stopped: boolean
   setStopped: (stopped: boolean) => void
@@ -32,10 +34,11 @@ export function useConsentObjection(deps: ConsentObjectionDeps): {
   objectionChoice: ObjectionChoice | undefined
 } {
   const { listening, lines, stopListening, meetingStartRef, firedRef, stopped, setStopped } = deps
-  const { onStopping, onStopped, onKeep } = deps
+  const { discardedRef, onStopping, onStopped, onKeep } = deps
   const [held, setHeld] = useState(0)
 
   const discard = (startedAt: number): void => {
+    discardedRef.current = String(startedAt)
     void window.toto.discardDraftTranscript?.(startedAt).catch(() => undefined)
   }
 
@@ -54,7 +57,7 @@ export function useConsentObjection(deps: ConsentObjectionDeps): {
         void window.toto.notifyConsentRecordingStopped?.()
       })
     },
-    [listening, stopListening, onStopping, onStopped, meetingStartRef, firedRef, setStopped]
+    [listening, stopListening, onStopping, onStopped, meetingStartRef, discardedRef, firedRef, setStopped]
   )
   const stopForObjection = useCallback(() => stop(false), [stop])
 

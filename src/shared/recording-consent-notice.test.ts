@@ -98,6 +98,14 @@ describe('recording-consent-notice', () => {
     [['Is this being recorded?', "We don't consent to that."]],
     [["I don't consent to that.", 'Please stop the recording.']],
     [['Je ne consens pas à cet enregistrement.']],
+    [['Moi, je ne consens pas.']],
+    [['Yo no doy mi consentimiento.']],
+    [['Eu não consinto.']],
+    [['I really do not consent.']],
+    [['Hi everyone, I do not consent either.']],
+    [["I don't consent, please stop."]],
+    [['Our meeting is recorded, please reply.', "Sorry, I don't consent to this recording."]],
+    [["Métis is Mantu's AI Notetaker.", "Sorry, I don't consent to this recording."]],
     [['No consiento que se grabe.']],
     [['Não consinto com a gravação.']]
   ])('counts a spoken objection to the recording: %j', (lines) => {
