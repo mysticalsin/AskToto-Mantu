@@ -10,12 +10,41 @@ import {
   scoreRecallCandidate,
   type TwoTierRecallEntry
 } from '../brain/recall-ranking'
-import { buildExternalPreBrief, externalPreBriefNotificationText } from '../calendar/external-prebrief'
+import {
+  buildExternalPreBrief,
+  externalPreBriefNotificationText,
+  PUBLIC_EMAIL_DOMAINS
+} from '../calendar/external-prebrief'
 
 const labelSegmentArb = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}$/).filter((s) => !s.endsWith('-'))
 const validExternalDomainArb = fc
   .tuple(labelSegmentArb, fc.constantFrom('com', 'io', 'fr', 'de', 'co.uk', 'com.au', 'org.uk', 'net'))
   .map(([org, tld]) => `${org}.${tld}`)
+// A consumer mail domain (me.com, gmail.com) is a valid external domain that names no company.
+const companyDomainArb = validExternalDomainArb.filter((domain) => !PUBLIC_EMAIL_DOMAINS.has(domain))
+
+/** The company name the pre-brief shows for one external guest, with no subject and no Brain context. */
+async function companyForGuestAt(domain: string, subject = ''): Promise<string | null> {
+  const ev: CalendarEvent = {
+    subject,
+    start: '2026-12-01T15:00:00.000Z',
+    end: '2026-12-01T15:30:00.000Z',
+    allDay: false,
+    online: true,
+    attendees: 1,
+    attendeeList: [{ name: 'Guest', email: `guest@${domain}` }]
+  }
+  const info = classifyExternalMeeting(ev.attendeeList)
+  if (!info.isExternal) return null
+  const payload = await buildExternalPreBrief(
+    ev,
+    info,
+    async () => ({ kind: 'unavailable' }),
+    Date.parse('2026-12-01T14:55:00.000Z'),
+    null
+  )
+  return payload.company
+}
 
 describe('recall ranking and external pre-brief safety invariants (fast-check)', () => {
   it('buildExternalPreBrief produces finite bounded minutesUntil [0, 60] and valid schema across arbitrary inputs', async () => {
@@ -94,32 +123,20 @@ describe('recall ranking and external pre-brief safety invariants (fast-check)',
 
   it('domainToLabel via buildExternalPreBrief never returns empty for valid external domains and handles ccTLDs', async () => {
     await fc.assert(
-      fc.asyncProperty(validExternalDomainArb, async (domain) => {
-        const ev: CalendarEvent = {
-          subject: '',
-          start: '2026-12-01T15:00:00.000Z',
-          end: '2026-12-01T15:30:00.000Z',
-          allDay: false,
-          online: true,
-          attendees: 1,
-          attendeeList: [{ name: 'Guest', email: `guest@${domain}` }]
-        }
-        const info = classifyExternalMeeting(ev.attendeeList)
-        fc.pre(info.isExternal && info.externalDomains.length > 0)
+      fc.asyncProperty(companyDomainArb, async (domain) => {
+        const company = await companyForGuestAt(domain)
+        fc.pre(company !== null)
 
-        const payload = await buildExternalPreBrief(
-          ev,
-          info,
-          async () => ({ kind: 'unavailable' }),
-          Date.parse('2026-12-01T14:55:00.000Z'),
-          null
-        )
-
-        expect(payload.company.trim().length).toBeGreaterThan(0)
-        expect(payload.company).not.toBe('External contact')
+        expect(company?.trim().length).toBeGreaterThan(0)
+        expect(company).not.toBe('External contact')
       }),
       { numRuns: 250 }
     )
+  })
+
+  it.each([...PUBLIC_EMAIL_DOMAINS])('names no company after the consumer mail domain %s', async (domain) => {
+    expect(await companyForGuestAt(domain)).toBe('External contact')
+    expect(await companyForGuestAt(domain, 'Northwind kickoff')).toBe('Northwind kickoff')
   })
 
   it('recencyNudge is always finite and strictly bounded to [0.9, 1.1]', () => {
