@@ -7,6 +7,7 @@ export interface ScreenAskCarrier {
   image?: string
   screenContext?: string
   visionImage?: string
+  aboutScreen?: true
 }
 
 /**
@@ -19,12 +20,14 @@ export function settleScreenAsk(req: ScreenAskCarrier): 'empty' | 'continue' {
   const hadPixels = req.image !== undefined
   const text = req.screenContext
   // A meeting tail after the canned line is still an empty read. A shorter prefix is not.
-  const wrappedEmpty =
-    typeof text === 'string' && text.startsWith(`${NO_SCREEN_TEXT_MESSAGE}\n\nRecent conversation`)
+  const wrappedEmpty = typeof text === 'string' && text.startsWith(`${NO_SCREEN_TEXT_MESSAGE}\n\nRecent conversation`)
   const blank = text === NO_SCREEN_TEXT_MESSAGE || wrappedEmpty
   if (wasVision || blank) {
     if (req.image !== undefined) delete req.image
-    if (wasVision) req.mode = 'answer'
+    if (wasVision) {
+      req.mode = 'answer'
+      req.aboutScreen = true
+    }
   }
   const hasEscalatedVisual = typeof req.visionImage === 'string' && req.visionImage.length > 0
   if (blank) {

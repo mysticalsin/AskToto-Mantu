@@ -4,6 +4,7 @@
  * The system prefix is byte-stable (no Date.now, no per-job ids) so Anthropic/OpenAI can cache it.
  * The transcript is the variable suffix. Import recap uses the summary/base tier, not think.
  */
+import type { AskMarks } from '@shared/ask-marks'
 import { chosenRecapTemplate } from './features/meetings/recap-templates'
 import type { AskStart, Settings } from '@shared/ipc'
 import {
@@ -218,6 +219,8 @@ export interface TranscriptCompletionRequest {
   signal?: AbortSignal
   /** Only a user-started one-off (the imported recap) may open a Dust conversation. Default false. */
   allowDust?: boolean
+  /** The imported recap: the payload is a meeting to write up. Every other caller words its own order. */
+  document?: boolean
 }
 
 /**
@@ -264,12 +267,13 @@ export async function runTranscriptCompletion(
       continue
     }
     const viaOperator = !!operatorTransport
-    const req: AskStart = {
+    const req: AskStart & AskMarks = {
       id: request.reqId,
       mode: local ? 'summary' : 'recap',
       prompt: '',
       transcript,
-      history: []
+      history: [],
+      ...(request.document ? {} : { job: true as const })
     }
     const rawModel = importRecapModel(provider, settings)
     // M2-0412: fleet policy pins the final model for a provider it governs, same as the ask/ingest
@@ -405,6 +409,7 @@ export async function runImportedRecap(
     importRecapLanguageDirective(settings.summaryLanguage, settings.outputLanguage)
   return runTranscriptCompletion(
     {
+      document: true,
       reqId: `import-recap-${job.jobId}`,
       system: prefix + systemTail,
       systemParts: { cachedPrefix: prefix, volatile: systemTail },

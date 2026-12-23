@@ -1,3 +1,4 @@
+import type { AskMarks } from '@shared/ask-marks'
 import { contextRecord } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { AskStart } from '@shared/ipc'
@@ -38,7 +39,7 @@ const MAIN_DERIVED_MODES: ReadonlySet<string> = new Set(['suggest', 'answer', 'v
  * before the request is handed to any provider. Typed text is never touched. Recap and summary requests, whose
  * transcript is the saved meeting, pass through unchanged.
  */
-export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskContextGate): string | null {
+export function applyAskContext(req: AskStart & AskMarks, deps: AskContextDeps, gate: AskContextGate): string | null {
   // CAP-30: the owner's own question, taken BEFORE the transcript is filled into req.prompt below. Research reads this,
   // never req.prompt, so meeting content cannot reach a research tool.
   gate.clear(ownerTypedResearchQuery(req))
@@ -67,6 +68,7 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
   // With no line from the other side yet, the claim falls back to the bounded transcript, as the renderer used to.
   const lastThem = (handle ? redact(lastThemText(handle.snapshot, request.tailChars)) : '') || transcript
   // Both are captured speech: tagged by who spoke, and data whatever they say.
+  req.goalWords = req.prompt
   req.prompt = fillSlots(req.prompt, {
     transcript: contextRecord(handle ? transcriptBlockOrigin(handle.snapshot) : 'other-speaker', transcript),
     lastThem: contextRecord('other-speaker', lastThem)
@@ -92,7 +94,8 @@ export function applyAskContext(req: AskStart, deps: AskContextDeps, gate: AskCo
  */
 function redactCarried(req: AskStart, deps: AskContextDeps): null {
   if (deps.redact && req.transcript) req.transcript = redactSecrets(req.transcript)
-  if (req.history.length) req.history = boundAskHistory(req.history, { redact: deps.redact ? redactSecrets : undefined })
+  if (req.history.length)
+    req.history = boundAskHistory(req.history, { redact: deps.redact ? redactSecrets : undefined })
   return null
 }
 

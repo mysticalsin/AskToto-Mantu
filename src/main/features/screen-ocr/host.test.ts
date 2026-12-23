@@ -340,3 +340,11 @@ describe('screen-ocr host stability and async-only fallback', () => {
     }
   })
 })
+
+describe('a screen ask sends text only', () => {
+  it.each(['what does this chart show?', 'help me'])('attaches no picture for %s', (prompt) => {
+    const req: { prompt: string; screenContext?: string; visionImage?: string } = { prompt, screenContext: 'Q3' }
+    ocrCapture.escalateVisual('QUJD', req)
+    expect(req.visionImage).toBeUndefined()
+  })
+})

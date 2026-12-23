@@ -1,3 +1,4 @@
+import { heldQuestion } from './ask-context'
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import type { ChatTurn } from '@shared/ipc'
 import type { AnswerState } from '../state'
@@ -109,7 +110,7 @@ export function useConversationMemory(
     if (!a || a.streaming || a.error || !a.prompt || staleRuns.current.includes(a.id)) return
     // A suggestion requested in another mode finishing after a switch is not context for the current mode.
     if (!answerThread(a.modeId, assistantId).current) return
-    const question: ChatTurn = { role: 'user', content: a.prompt }
+    const question: ChatTurn = { role: 'user', content: heldQuestion(a.prompt) }
     rememberTurn(question, a.id)
     const next: ChatTurn[] = [...copilotHistory.current, question, { role: 'assistant', content: a.text }]
     copilotHistory.current = next.slice(-12)

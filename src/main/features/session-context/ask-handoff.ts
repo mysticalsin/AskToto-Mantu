@@ -46,6 +46,8 @@ export function anchorOf(handle: Pick<ContextHandle, 'snapshot'> | null): Handof
 export interface AskGoal {
   readonly mode: string
   readonly prompt?: string
+  /** The prompt before main filled the transcript into it; the goal is read from this when present. */
+  readonly goalWords?: string
   readonly kind?: string
   readonly depth?: string
   /** Carried so the quiet gate sees an unsolicited ask; not part of the goal digest. */
@@ -54,7 +56,7 @@ export interface AskGoal {
 
 /** The goal of a turn: its mode, kind and words, whitespace-normalised. The deeper flag is not part of the goal. */
 export function goalDigestOf(ask: AskGoal): string {
-  const words = (ask.prompt ?? '').replace(/\s+/g, ' ').trim()
+  const words = (ask.goalWords ?? ask.prompt ?? '').replace(/\s+/g, ' ').trim()
   return createHash('sha256')
     .update(`${ask.mode}\n${ask.kind ?? ''}\n${words}`)
     .digest('hex')

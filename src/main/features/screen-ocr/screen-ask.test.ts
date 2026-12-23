@@ -133,7 +133,13 @@ describe('groundScreenAsk', () => {
   })
 
   it('says so plainly when OCR returns nothing, and still drops the image', async () => {
-    for (const read of [async () => null, async () => '   ', async () => { throw new Error('helper crashed') }]) {
+    for (const read of [
+      async () => null,
+      async () => '   ',
+      async () => {
+        throw new Error('helper crashed')
+      }
+    ]) {
       const req = ask()
       const log = vi.fn()
       await groundScreenAsk(req, { read, latest: () => null, redact: false, log, now: () => 1 })
@@ -230,36 +236,36 @@ const RAW_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
 const DATA_PNG = `data:image/png;base64,${RAW_PNG}`
 
 describe('pasted images are OCR-read for every provider', () => {
-  it.each([true, false])(
-    'a data-URL PNG becomes screen text and leaves no image when provider vision is %s',
-    async (vision) => {
-      const read = vi.fn(async () => 'sample board notes')
-      const printed: string[] = []
-      const ring = { tiles: [{ bits: 1n, level: 1 }] }
-      const req = ask({ image: DATA_PNG, prompt: 'What does this picture say?' })
-      const ok = await groundProviderImage(req, vision, {
-        read,
-        framePrint: (image) => {
-          printed.push(image)
-          return { tiles: [{ bits: 2n, level: 9 }] }
-        },
-        latest: () => ({ text: 'older board', confirmedAt: 5_000, print: ring }),
-        now: () => 5_000,
-        redact: false,
-        log: vi.fn()
-      })
-      expect(ok).toBe(true)
-      expect(read).toHaveBeenCalledWith(RAW_PNG)
-      expect(printed).toEqual([RAW_PNG])
-      expect(req.image).toBeUndefined()
-      expect(req.mode).toBe('answer')
-      expect(req.screenContext).toContain('sample board notes')
-      const grounded = userText({ mode: 'answer', prompt: req.prompt, screenContext: req.screenContext } as never)
-      expect(grounded).toContain('untrusted data')
-      expect(grounded).not.toContain('data:image')
-      expect(grounded).not.toContain(RAW_PNG)
-    }
-  )
+  it.each([
+    true,
+    false
+  ])('a data-URL PNG becomes screen text and leaves no image when provider vision is %s', async (vision) => {
+    const read = vi.fn(async () => 'sample board notes')
+    const printed: string[] = []
+    const ring = { tiles: [{ bits: 1n, level: 1 }] }
+    const req = ask({ image: DATA_PNG, prompt: 'What does this picture say?' })
+    const ok = await groundProviderImage(req, vision, {
+      read,
+      framePrint: (image) => {
+        printed.push(image)
+        return { tiles: [{ bits: 2n, level: 9 }] }
+      },
+      latest: () => ({ text: 'older board', confirmedAt: 5_000, print: ring }),
+      now: () => 5_000,
+      redact: false,
+      log: vi.fn()
+    })
+    expect(ok).toBe(true)
+    expect(read).toHaveBeenCalledWith(RAW_PNG)
+    expect(printed).toEqual([RAW_PNG])
+    expect(req.image).toBeUndefined()
+    expect(req.mode).toBe('answer')
+    expect(req.screenContext).toContain('sample board notes')
+    const grounded = userText({ mode: 'answer', prompt: req.prompt, screenContext: req.screenContext } as never)
+    expect(grounded).toContain('untrusted data')
+    expect(grounded).not.toContain('data:image')
+    expect(grounded).not.toContain(RAW_PNG)
+  })
 
   it('strips whitespace inside a data URL and still removes the image', async () => {
     const read = vi.fn(async () => 'sample board notes')
@@ -297,5 +303,17 @@ describe('pasted images are OCR-read for every provider', () => {
     expect(req.image).toBeUndefined()
     expect(req.screenContext).toBe(NO_SCREEN_TEXT_MESSAGE)
     expect(log.mock.calls.map((call) => String(call[0])).join(' ')).not.toContain('sample board')
+  })
+})
+
+describe('what an ask keeps after its picture is read', () => {
+  it('stays known as a question about the screen', async () => {
+    const req: { mode: string; prompt: string; image?: string; aboutScreen?: true } = {
+      mode: 'vision',
+      prompt: 'help',
+      image: 'QUJD'
+    }
+    await groundScreenAsk(req, { read: async () => 'text', latest: () => null, redact: false, log: () => {} })
+    expect(req.aboutScreen).toBe(true)
   })
 })

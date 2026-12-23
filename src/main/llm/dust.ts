@@ -81,7 +81,8 @@ const activeConversations = new Map<string, DustConversationRef>()
 const creationInFlight = new Map<string, Promise<void>>()
 // Bumped on every reset so an in-flight createConversation that straddles a meeting-boundary reset can
 // detect it happened and skip repopulating the cache with the (now-stale) previous meeting's conversation.
-let conversationEpoch = 0
+// Starts at the launch time, so a stamp saved by an earlier run never matches this one.
+let conversationEpoch = Date.now()
 // G49: persisted conversations stamp this epoch, so a thread can tell its remote conversation was dropped.
 registerDustConversationState(() => ({
   epoch: conversationEpoch,

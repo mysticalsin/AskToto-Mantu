@@ -1,3 +1,4 @@
+import type { AskMarks } from '@shared/ask-marks'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { CacheBadge, CacheTtl } from '@shared/operator'
 import type { ProviderId } from '@shared/providers'
@@ -49,7 +50,7 @@ export function recordOperatorCacheHitAsk(input: AskCacheHitTelemetryInput): voi
 }
 
 export interface AskDoneTelemetryInput {
-  req: AskStart
+  req: AskStart & AskMarks
   settings: Settings
   provider: ProviderId
   model: string
@@ -143,8 +144,8 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
     cacheTtl: usage.cacheTtl,
     outcome: 'answered',
     // Do not pass the prompt to telemetry. Empty/background prompts remain honestly 'unknown'.
-    questionType: classifyQuestionType(req.prompt, { vision: req.mode === 'vision' }),
-    vision: req.mode === 'vision',
+    questionType: classifyQuestionType(req.prompt, { vision: req.mode === 'vision' || req.aboutScreen }),
+    vision: req.mode === 'vision' || req.aboutScreen === true,
     pathTag: pathTagForSeatProvider(provider, viaOperator)
   })
 
