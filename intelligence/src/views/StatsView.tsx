@@ -15,6 +15,7 @@ import {
   stanceMix,
 } from '../lib/ledgerstats'
 import { BarRow, Sparkline, StackedBar, StatTile, WeeklyBars } from '../components/charts'
+import { unreadCounts } from '../components/UnreadMeetings'
 import { formatSavedMinutes, minutesSavedForFeed } from '../lib/meetingContent'
 
 interface Props {
@@ -466,7 +467,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
           <Card>
             <CardLabel>Ingest errors</CardLabel>
             {data.ingest_errors.length === 0 ? (
-              <Empty text={`All ${data.status.meetings} meeting${data.status.meetings === 1 ? '' : 's'} ingested cleanly.`} />
+              <Empty text={ingestSummary(data)} />
             ) : (
               <ul className="space-y-2 text-xs text-white/60">
                 {data.ingest_errors.map((e, i) => (
@@ -484,6 +485,13 @@ export const StatsView = memo(function StatsView({ data }: Props) {
     </div>
   )
 })
+
+function ingestSummary(data: DashboardData): string {
+  const { failed, waiting } = unreadCounts(data)
+  const unread = failed + waiting
+  if (unread > 0) return `${unread} meeting${unread === 1 ? '' : 's'} not read yet.`
+  return `All ${data.status.meetings} meeting${data.status.meetings === 1 ? '' : 's'} ingested cleanly.`
+}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (

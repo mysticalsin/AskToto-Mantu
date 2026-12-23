@@ -32,10 +32,14 @@ import {
   migrateRetiredModelMap,
   providerBaseUrl,
   requiresUserBaseUrl,
-  type ProviderId
+  type ProviderId,
+  type KeyId,
+  SPEECH_TOKEN_ID
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
+import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
+import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
 import {
   KeychainKeyRecoveryError,
   decryptSecret,
@@ -146,7 +150,8 @@ export function resetAdminManagedCache(): void {
 }
 export const resetAdminManagedCacheForTests = resetAdminManagedCache
 const settingsPath = () => join(dir(), 'settings.json')
-const keyPath = (provider: ProviderId) => join(dir(), `key-${provider}.bin`)
+const keyPath = (provider: KeyId) => join(dir(), `key-${provider}.bin`)
+const fileExists = (path: string): boolean => existsSync(path)
 
 /** Package facts and pre-initialization absence are bound once before the first settings read. */
 export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
@@ -230,9 +235,10 @@ function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, 
   return res.raw === null ? fallback : parse(res.raw)
 }
 
+const validManagedKeys = (o: Record<string, unknown>) => validSettingsKeysOnly(withoutCloudflareAi(o))
 /** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
 const readManagedFrom = (path: string): Record<string, unknown> =>
-  readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validSettingsKeysOnly))
+  readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validManagedKeys))
 const readRawPolicyFrom = (path: string, source: 'user' | 'admin' = 'user'): string | null =>
   readPolicyFile(path, source, null, (raw) => raw)
 
@@ -242,7 +248,7 @@ export function validatedManaged(): Record<string, unknown> {
   const admin = adminManagedContent()
   return {
     ...readManagedFrom(join(dir(), 'managed-config.json')),
-    ...(admin ? managedPolicyAuthority.parseManaged(admin, 'admin', validSettingsKeysOnly) : {}) // machine policy wins over the per-user file (win32: only if admin-trusted)
+    ...(admin ? managedPolicyAuthority.parseManaged(admin, 'admin', validManagedKeys) : {}) // machine policy wins over the per-user file (win32: only if admin-trusted)
   }
 }
 
@@ -281,16 +287,14 @@ export function getEgressAllowlist(): string[] | null {
   return user ? parseEgressAllowlist(user) : null
 }
 
-/** Raw managed provider allowlist. Machine (admin) policy wins over the per-user managed file, mirroring
- *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
- *  settings-schema key, and an explicit empty array is a deny-all policy. */
+/** Managed provider allowlist, from raw JSON (a policy key, not a setting). Machine policy wins; [] denies all. */
 export const getAllowedProviders = (): string[] | null =>
-  cachedPolicyParse(
-    'allowed',
-    (admin, user) =>
+  cachedPolicyParse('allowed', (admin, user) => {
+    const listed =
       (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
       (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
-  )
+    return allowedProvidersFrom([admin, user], getLockedKeys, listed)
+  })
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -477,7 +481,8 @@ function readUserRawDecoded(secondLook = false): Record<string, unknown> | null 
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-const readUserRaw = (): Record<string, unknown> | null => guardSettingsVersion(readUserRawDecoded(), mainLog)
+const readUserRaw = (): Record<string, unknown> | null =>
+  withoutCloudflareAi(guardSettingsVersion(readUserRawDecoded(), mainLog))
 
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
@@ -659,6 +664,7 @@ export function getSettings(): Settings {
   const m = currentSettingsMtimes()
   if (
     _settingsCache &&
+    !isPickStale(_settingsCache.value) &&
     _settingsCache.userPath === m.userPath &&
     _settingsCache.userMtime === m.userMtime &&
     _settingsCache.managedMtime === m.managedMtime &&
@@ -678,13 +684,9 @@ export function getSettings(): Settings {
   // the live file's mtime is unchanged, so a cached "no overrides" would outlive the lock and keep showing
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
-  const raw = stored ?? unsavedRecovery(settingsPath()) ?? {}
-  // Migration: 'together' and 'fireworks' were removed as LLM providers. A settings.json written before
-  // the removal may still name one as the active provider — coerce it back to the default so a stale
-  // value never resurfaces a provider the UI no longer offers. (managed-config is already filtered
-  // through validKeysOnly() above, via validatedManaged(), so it can't carry a stale provider through.)
-  // Any saved key file for that provider is left untouched on disk; it's simply never surfaced again.
-  if (raw.provider === 'together' || raw.provider === 'fireworks') raw.provider = DEFAULT_SETTINGS.provider
+  const raw = stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}
+  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Its key file stays, unused.
+  if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
   // DeepSeek's 'deepseek-chat'/'deepseek-reasoner', discontinued 2026-07-24). A persisted per-provider
@@ -775,6 +777,7 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
+  value = withFirstReadyProvider(value, stored && [raw, managed], getAllowedProviders, (id) => fileExists(keyPath(id)))
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -897,7 +900,7 @@ const AES_KEY_MARKER = Buffer.from('ATKAES1\n')
 // getApiKey() is called inside every IPC handler that needs the key (ask, test, dust agents…).
 // Each call hits the filesystem + runs AES-GCM decryption. Cache per provider; invalidated on
 // setApiKey / clearApiKey so a rotation is always reflected immediately.
-const _apiKeyCache = new Map<ProviderId, string>()
+const _apiKeyCache = new Map<KeyId, string>()
 const REFUSED_KEY_TTL_MS = 30_000
 
 export interface EncryptedProfileArchive {
@@ -958,7 +961,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
   return { backupDir, files: moved }
 }
 
-export function setApiKey(provider: ProviderId, key: string): void {
+export function setApiKey(provider: KeyId, key: string): void {
   ensureDir()
   const trimmed = key.trim()
   const p = keyPath(provider)
@@ -994,12 +997,12 @@ export function setApiKey(provider: ProviderId, key: string): void {
   _settingsCache = null
 }
 
-export function clearApiKey(provider: ProviderId): void {
+export function clearApiKey(provider: KeyId): void {
   const p = keyPath(provider)
   forgetRefusal('provider-api-key', provider)
   _apiKeyCache.delete(provider)
   _settingsCache = null
-  if (!existsSync(p)) return
+  if (!fileExists(p)) return
   try {
     rmSync(p)
   } catch (e) {
@@ -1051,11 +1054,7 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
     } else {
       const baseURL = providerBaseUrl(provider, settings)
       if (requiresUserBaseUrl(provider) && !baseURL) {
-        const missing =
-          provider === 'cloudflare'
-            ? 'Cloudflare needs your Worker URL in Advanced settings first.'
-            : 'Custom provider requires a base URL in Advanced settings.'
-        return { ok: false, error: missing }
+        return { ok: false, error: 'Custom provider requires a base URL in Advanced settings.' }
       }
       // No prompt leaves this machine. The probe picks the call that actually reads the key.
       const probed = await probeApiKey({ provider, key: trimmed, baseUrl: baseURL })
@@ -1144,7 +1143,7 @@ export async function listDustAgents(): Promise<DustAgentsResponse> {
   return fetchDustAgentList(getApiKey('dust'), getSettings())
 }
 
-export function getApiKey(provider: ProviderId): string {
+export function getApiKey(provider: KeyId): string {
   // Env-var keys bypass the cache — they're already an O(1) lookup and must stay live.
   const env = process.env[providerEnvironmentVariable(provider)]
   if (env) return env
@@ -1193,7 +1192,7 @@ export function getApiKey(provider: ProviderId): string {
   return key
 }
 
-export function hasApiKey(provider: ProviderId): boolean {
+export function hasApiKey(provider: KeyId): boolean {
   return getApiKey(provider).length > 0
 }
 
@@ -1257,7 +1256,7 @@ export function clearDustRefreshToken(): boolean {
 
 export function hasKeysMap(): Record<string, boolean> {
   const m: Record<string, boolean> = {}
-  for (const p of PROVIDER_IDS) m[p] = hasApiKey(p)
+  for (const p of [...PROVIDER_IDS, SPEECH_TOKEN_ID] as const) m[p] = hasApiKey(p)
   return m
 }
 

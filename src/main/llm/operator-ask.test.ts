@@ -32,7 +32,7 @@ describe('streamOperatorAsk', () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare',
+      providerId: 'deepseek',
       kind: 'openai',
       apiKey: '',
       viaOperator: true,
@@ -58,7 +58,7 @@ describe('streamOperatorAsk', () => {
     )
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare',
+      providerId: 'deepseek',
       kind: 'openai',
       apiKey: '',
       viaOperator: true,
@@ -377,7 +377,7 @@ describe('enterprise-live F10 usage propagation', () => {
     )
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare',
+      providerId: 'deepseek',
       kind: 'openai',
       apiKey: '',
       viaOperator: true,

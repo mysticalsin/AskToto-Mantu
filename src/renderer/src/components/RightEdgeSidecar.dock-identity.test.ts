@@ -45,6 +45,7 @@ async function bundleHarness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
+    worker: { format: 'es' }, // as in electron.vite.config.ts; the code highlighter runs in a worker
     resolve: {
       alias: {
         '@': rendererSrc,

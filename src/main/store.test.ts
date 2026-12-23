@@ -1234,52 +1234,20 @@ describe('store', () => {
     })
   })
 
-  // Cloudflare is the one provider whose endpoint Métis cannot know: each operator deploys their own
-  // Worker (holding the Cloudflare ACCOUNT token as a Wrangler secret) and hands out a METIS_PROXY_KEY.
-  describe('Cloudflare — operator-supplied endpoint', () => {
-    it('refuses to Test a key before the Worker URL is set, without making a network call', async () => {
-      // Without this guard the OpenAI SDK falls back to its own default base URL (api.openai.com) and the
-      // "Test" button would send the METIS_PROXY_KEY to OpenAI. A sandboxed test has no network, so the
-      // specific message (not a connection error) is what proves the guard fired first.
-      setSettings({ cloudflareBaseUrl: '' })
-
-      const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
-
-      expect(result.ok).toBe(false)
-      expect(result.error).toBe('Cloudflare needs your Worker URL in Advanced settings first.')
-    })
-
-    it('stores the METIS_PROXY_KEY through the same encrypted path as every other provider key', async () => {
-      // The per-user proxy key is a credential, so it must never land in settings.json next to the URL.
-      setApiKey('cloudflare', 'operator-issued-proxy-secret')
-      setSettings({ cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' })
-
-      expect(getApiKey('cloudflare')).toBe('operator-issued-proxy-secret')
-      const persisted = readPersisted(join(userData, 'settings.json'))
-      expect(JSON.stringify(persisted)).not.toContain('operator-issued-proxy-secret')
-      // The endpoint itself is not a secret and does belong in settings.
-      expect(persisted.cloudflareBaseUrl).toBe('https://metis-ai.example.workers.dev/v1')
-    })
-
-    it('MQA-213: Test shows the operator sentence, and never the routing marker that carries it', async () => {
-      setSettings({ cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' })
-      // What the Worker actually puts on the wire when Cloudflare rejects the OPERATOR's account token.
-      // The '[metis-proxy-config]' prefix exists so the ask path can tell an operator fault from an
-      // ordinary 502 blip; it is routing plumbing, and a user cannot act on it.
+  describe('testApiKey gateway errors', () => {
+    it('MQA-213: Test shows the gateway sentence, and never the routing marker that carries it', async () => {
+      setSettings({ customBaseUrl: 'https://gateway.example.test/v1' })
+      // The '[metis-proxy-config]' prefix is routing plumbing for the ask path; a user cannot act on it.
       vi.stubGlobal(
         'fetch',
         async () =>
-          new Response(
-            '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. ' +
-              'The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.',
-            { status: 502 }
-          )
+          new Response('[metis-proxy-config] The operator needs to check the gateway credential.', { status: 502 })
       )
 
-      const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
+      const result = await testApiKey('custom', 'operator-issued-proxy-secret')
 
       expect(result.ok).toBe(false)
-      expect(result.error).toContain('The operator needs to check CLOUDFLARE_API_TOKEN')
+      expect(result.error).toContain('The operator needs to check the gateway credential.')
       expect(result.error).not.toContain('[metis-proxy-config]')
     })
   })

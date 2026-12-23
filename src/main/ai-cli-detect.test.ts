@@ -60,7 +60,7 @@ describe('connectAiClis', () => {
     state: Partial<ConnectState> = {},
     allowed: string[] | null = null
   ) => {
-    const s: ConnectState = { cliConnected: {}, lastClickedCli: null, provider: 'cloudflare', ...state }
+    const s: ConnectState = { cliConnected: {}, lastClickedCli: null, provider: 'anthropic', ...state }
     const write = vi.fn()
     const result = await connectAiClis({
       detect: () => detectWith(verdicts),
@@ -83,7 +83,7 @@ describe('connectAiClis', () => {
   it('writes only the tools it turns on, not a snapshot of the ones left alone', async () => {
     const { write } = await run(
       { 'codex-cli': 'live', 'claude-cli': 'signed-out' },
-      { cliConnected: { 'claude-cli': false, 'gemini-cli': true }, lastClickedCli: null, provider: 'cloudflare' }
+      { cliConnected: { 'claude-cli': false, 'gemini-cli': true }, lastClickedCli: null, provider: 'anthropic' }
     )
     expect(write.mock.calls[0][0].cliConnected).toEqual({ 'codex-cli': true })
   })
@@ -117,7 +117,7 @@ describe('connectAiClis', () => {
     const write = vi.fn()
     const result = await connectAiClis({
       detect: async () => found,
-      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'anthropic' }),
       write,
       allowed: () => null
     })
@@ -139,7 +139,7 @@ describe('connectAiClis', () => {
     const write = vi.fn()
     const result = await connectAiClis({
       detect: async () => found,
-      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'anthropic' }),
       write,
       allowed: () => null
     })
@@ -158,7 +158,7 @@ describe('connectAiClis', () => {
     const write = vi.fn()
     const result = await connectAiClis({
       detect: async () => found,
-      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'anthropic' }),
       write,
       allowed: () => null
     })
@@ -182,7 +182,7 @@ describe('connectAiClis', () => {
     const secretState = {
       cliConnected: {},
       lastClickedCli: null,
-      provider: 'cloudflare' as const,
+      provider: 'anthropic' as const,
       apiKey: 'sk-test-should-not-leak',
       token: 'tok-should-not-leak',
       credential: 'cred-should-not-leak'

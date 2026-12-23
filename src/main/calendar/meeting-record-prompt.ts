@@ -2,6 +2,7 @@ import type { BrowserWindow } from 'electron'
 import { IPC, type CalendarEvent } from '@shared/ipc'
 import type { MeetingRecordPromptPayload } from '@shared/meeting-record-prompt'
 import { showQuietNotification } from '../quiet-output'
+import { MEETING_NOTICE_HOLD_MS, noticeSubject } from './notice-subject'
 
 export interface MeetingRecordPromptHost {
   isRecording: () => boolean
@@ -37,7 +38,8 @@ export function sendMeetingRecordPrompt(ev: CalendarEvent, host: MeetingRecordPr
   try {
     showQuietNotification({
       title: 'Meeting starting now',
-      body: `${subject}. Start recording?`,
+      body: `${noticeSubject({ ...ev, subject })}. Start recording?`,
+      heldForMs: MEETING_NOTICE_HOLD_MS,
       onClick: () => host.reveal(),
       actions: [{ text: 'Record' }, { text: 'Not now' }],
       onAction: (index) => {

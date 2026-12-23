@@ -140,6 +140,9 @@ describe('resolveCloudSttCredentials', () => {
   it('CREDENTIALS copy points to in-app Keys and names the gateway as optional', () => {
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/Settings/)
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/optional/i)
+    // The token field is in the Audio tab, and there is no base URL field any more.
+    expect(CLOUD_STT_CREDENTIALS_MISSING).toContain('Settings → Audio')
+    expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/base URL/i)
     expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/—/)
   })
 
