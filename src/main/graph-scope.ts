@@ -9,7 +9,7 @@ import { resolveMeetingsFolder } from './transcripts'
 /** One graph per account: what one builds is never opened or searched by another. */
 export const graphDirName = (): string => `graph${localMark()}`
 
-/** Task MI-5 — the directory graphify should scan: the plaintext `wiki/` mirror when transcripts are
+/** Task MI-5: the directory graphify should scan: the plaintext `wiki/` mirror when transcripts are
  *  encrypted AND the user has explicitly consented to publish it (`publishBrainPages`), otherwise the
  *  meetings folder directly (unchanged pre-MI-5 behavior). Pure, same testability rationale as
  *  graphifyRefusalReason. */
