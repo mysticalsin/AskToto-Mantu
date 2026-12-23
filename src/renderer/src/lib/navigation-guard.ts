@@ -26,6 +26,7 @@ export type ConfirmActionInput = {
   message: string
   confirmLabel: string
   destructive?: boolean
+  startsMeeting?: boolean
 }
 
 type PendingRequest = {
@@ -106,7 +107,8 @@ export async function confirmAction(service: NavigationGuardService, input: Conf
     message: input.message,
     saveLabel: input.confirmLabel,
     cancelLabel: 'Cancel',
-    destructive: input.destructive
+    destructive: input.destructive,
+    startsMeeting: input.startsMeeting
   })
   return choice === 'save'
 }

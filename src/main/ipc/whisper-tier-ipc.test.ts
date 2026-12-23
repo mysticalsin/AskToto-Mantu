@@ -92,6 +92,14 @@ describe('whisper-tier-ipc', () => {
     expect(h.whisperSherpaTranscribe).not.toHaveBeenCalled()
   })
 
+  it('fails a window it has no model for, so the speech is counted as lost and not as silence', async () => {
+    const h = setupIpc({ bestInstalledTier: vi.fn(async () => null) })
+    const feed = h.handlers.get(IPC.whisperSherpaFeed)!
+    await expect(feed({}, { samples: new Float32Array(1600).fill(0.1), speaker: 'you' })).rejects.toThrow(
+      'speech model'
+    )
+  })
+
   it('transcribes THEM audio with speaker labeling and suppresses operator echo bleed', async () => {
     const h = setupIpc()
     const feed = h.handlers.get(IPC.whisperSherpaFeed)!

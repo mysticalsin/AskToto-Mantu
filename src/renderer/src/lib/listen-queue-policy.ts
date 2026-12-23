@@ -3,30 +3,32 @@ export function feedEmptyIsEcho(res: string | { text: string; name?: string; ech
   return typeof res !== 'string' && res.echo === true && res.text === ''
 }
 
+/** A preview is a copy of audio that a later window from the same speaker already carries. */
+export function dropSupersededPartials<T extends { speaker: string; partial?: boolean }>(queue: readonly T[]): T[] {
+  const latest = new Map<string, number>()
+  queue.forEach((job, index) => latest.set(job.speaker, index))
+  return queue.filter((job, index) => job.partial !== true || latest.get(job.speaker) === index)
+}
+
 /**
- * Exported for unit testing — the pure trim behind pushAudio's backpressure guard (1B.2a). Bounds the
- * queue to maxLen by dropping the OLDEST windows first, same as before — but a naive drop-the-front trim
- * can silently erase every queued window of one speaker's channel when the other channel produced a
- * longer burst just ahead of it (e.g. five consecutive THEM windows queued right before a stale YOU one)
- * even though there was still room to keep one of each. So the newest already-queued window of EACH
- * speaker present is protected from the trim; oldest-first dropping still applies to everything else, so
- * a single-speaker backlog (the common case) trims exactly as it always did.
+ * Bounds the queue to maxLen: previews go before finished windows, oldest first within each, and the newest
+ * finished window of each speaker stays so a burst on one channel cannot erase the other.
  */
-export function trimQueue<T extends { speaker: string }>(queue: readonly T[], maxLen: number): T[] {
+export function trimQueue<T extends { speaker: string; partial?: boolean }>(queue: readonly T[], maxLen: number): T[] {
   if (queue.length <= maxLen) return queue.slice()
-  const lastIndexOfSpeaker = new Map<string, number>()
-  queue.forEach((job, i) => lastIndexOfSpeaker.set(job.speaker, i))
-  const protectedIdx = new Set(lastIndexOfSpeaker.values())
-  let excess = queue.length - maxLen
-  const kept: T[] = []
-  for (let i = 0; i < queue.length; i++) {
-    if (excess > 0 && !protectedIdx.has(i)) {
-      excess--
-      continue
-    }
-    kept.push(queue[i])
-  }
-  return kept
+  const protect = new Map<string, number>()
+  queue.forEach((job, index) => {
+    const kept = protect.get(job.speaker)
+    if (kept === undefined || queue[kept].partial === true || job.partial !== true) protect.set(job.speaker, index)
+  })
+  const protectedIdx = new Set(protect.values())
+  const candidates = queue.map((_, index) => index).filter((index) => !protectedIdx.has(index))
+  const ordered = [
+    ...candidates.filter((index) => queue[index].partial === true),
+    ...candidates.filter((index) => queue[index].partial !== true)
+  ]
+  const drop = new Set(ordered.slice(0, queue.length - maxLen))
+  return queue.filter((_, index) => !drop.has(index))
 }
 
 /** One captured window. A missing `partial` flag is a final. */
