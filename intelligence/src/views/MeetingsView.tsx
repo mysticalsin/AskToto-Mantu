@@ -7,6 +7,7 @@ import { bandColor, bandLabel } from '../lib/format'
 import { meetingsPerWeek } from '../lib/momentum'
 import { slug } from '../lib/slug'
 import { shortDate } from '../lib/dates'
+import { buildMeetingConnections, type ConnectionsInput } from '../lib/connections'
 import { CallTypeMenu } from '../components/CallTypeMenu'
 import { EmptyState } from '../components/EmptyState'
 import { NeedsCallType } from '../components/NeedsCallType'
@@ -18,6 +19,9 @@ import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 interface Props {
   data: DashboardData
 }
+
+const PAGE = 50
+const RELATED = 8
 
 /**
  * The meeting feed the dashboard never had: every ingested meeting, newest first, with a thin
@@ -38,9 +42,30 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
     () => data.meetings_feed.filter((m) => meetingHasContent(m)),
     [data.meetings_feed]
   )
+  const [account, setAccount] = useState('')
+  const [limit, setLimit] = useState(PAGE)
+  const accountNames = useMemo(
+    () => [...new Set(withContent.map((m) => m.account).filter((a): a is string => !!a))].sort((a, b) => a.localeCompare(b)),
+    [withContent]
+  )
   const meetings = useMemo(
-    () => (onlyNeeding ? withContent.filter((m) => m.file && callTypes[m.file]?.needsClassification) : withContent),
-    [onlyNeeding, withContent, callTypes],
+    () =>
+      withContent
+        .filter((m) => !onlyNeeding || (m.file && callTypes[m.file]?.needsClassification))
+        .filter((m) => !account || m.account === account),
+    [onlyNeeding, account, withContent, callTypes]
+  )
+  // A highlighted meeting further down is drawn too, so the link that named it can reach it.
+  const highlightAt = highlightSlug ? meetings.findIndex((m) => m.slug === highlightSlug) : -1
+  const shown = meetings.slice(0, Math.max(limit, highlightAt + 1))
+  const links = useMemo(
+    () => ({
+      people: data.people,
+      accounts: data.accounts,
+      deals: data.deals.map((d) => ({ bid_id: d.bid_id, display_name: d.display_name, meetings: d.meetings ?? [] })),
+      meetings_feed: data.meetings_feed
+    }),
+    [data]
   )
 
   const handleToggleNeeding = useCallback(() => setOnlyNeeding((v) => !v), [])
@@ -156,15 +181,35 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
       </div>
       )}
 
+      {accountNames.length > 1 && (
+        <label className="mt-4 flex items-center gap-2 text-xs text-white/60">
+          Account
+          <select
+            value={account}
+            onChange={(e) => {
+              setAccount(e.target.value)
+              setLimit(PAGE)
+            }}
+            className="rounded-md border border-white/15 bg-[var(--color-mantu-surface)] px-2 py-1 text-xs text-white/95"
+          >
+            <option value="">All accounts</option>
+            {accountNames.map((a) => (
+              <option key={a} value={a}>{a}</option>
+            ))}
+          </select>
+        </label>
+      )}
+
       {withContent.length > 0 && (
-      <div className="mt-6 space-y-2">
+      <div className="mt-3 space-y-2">
         {meetings.length === 0 ? (
           <p className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-center text-sm text-white/30">
             No meetings ingested yet.
           </p>
         ) : (
-          meetings.map((m) => (
+          shown.map((m) => (
             <MeetingRow
+              links={links}
               key={m.slug}
               meeting={m}
               accountNodeIds={accountNodeIds}
@@ -175,13 +220,40 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
             />
           ))
         )}
+        {meetings.length > shown.length && (
+          <button type="button" onClick={() => setLimit(shown.length + PAGE)} className="text-sm font-semibold text-mantu-light hover:underline">
+            Show {Math.min(PAGE, meetings.length - shown.length)} more
+          </button>
+        )}
       </div>
       )}
     </div>
   )
 })
 
+/** The meetings that share a person, account, deal or topic with this one. Built only when asked for. */
+function Related({ links, slug: meeting }: { links: ConnectionsInput; slug: string }) {
+  const rows = useMemo(() => buildMeetingConnections(links, RELATED, meeting), [links, meeting])
+  if (rows.length === 0) return <p className="w-full text-xs text-white/60">No related meeting.</p>
+  return (
+    <ul className="w-full space-y-1 border-t border-white/10 pt-2">
+      {rows.map((r) => {
+        const other = r.a.slug === meeting ? r.b : r.a
+        return (
+          <li key={r.id} className="text-xs text-white/60">
+            <Link to={`/meetings?highlight=${encodeURIComponent(other.slug)}`} className="text-sm text-mantu-light hover:underline">
+              {other.title}
+            </Link>
+            {` ${shortDate(other.date)} · shares ${r.shared.map((x) => x.via).join(', ')}`}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 const MeetingRow = memo(function MeetingRow({
+  links,
   meeting,
   accountNodeIds,
   accountNodeByKey,
@@ -189,6 +261,7 @@ const MeetingRow = memo(function MeetingRow({
   highlighted,
   onChanged
 }: {
+  links: ConnectionsInput
   meeting: MeetingFeedRow
   accountNodeIds: Set<string>
   accountNodeByKey: Map<string, string>
@@ -197,6 +270,7 @@ const MeetingRow = memo(function MeetingRow({
   onChanged: () => void
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
+  const [related, setRelated] = useState(false)
   useEffect(() => {
     if (!highlighted || !rowRef.current) return
     const reduced =
@@ -261,6 +335,10 @@ const MeetingRow = memo(function MeetingRow({
           {extraTopics > 0 && <span className="text-[10px] text-white/30">+{extraTopics}</span>}
         </div>
       )}
+      <button type="button" aria-pressed={related} onClick={() => setRelated((v) => !v)} className="text-xs font-semibold text-mantu-light hover:underline">
+        Related
+      </button>
+      {related && <Related links={links} slug={meeting.slug} />}
     </div>
   )
 })

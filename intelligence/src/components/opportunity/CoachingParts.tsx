@@ -78,8 +78,8 @@ export function MetricChips({ call }: { call: CallInsight }) {
   )
 }
 
-export function CallCard({ call, moments, defaultOpen }: { call: CallInsight; moments: MomentRow[]; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(!!defaultOpen)
+export function CallCard({ call, moments }: { call: CallInsight; moments: MomentRow[] }) {
+  const [open, setOpen] = useState(false)
   return (
     <div className={card}>
       <div className="flex flex-wrap items-start justify-between gap-3">

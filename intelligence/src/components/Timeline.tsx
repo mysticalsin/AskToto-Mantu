@@ -1,5 +1,4 @@
 import { useMemo } from 'react'
-import { motion } from 'framer-motion'
 import type { MeetingRef } from '../types/data'
 import { shortDate } from '../lib/dates'
 
@@ -27,20 +26,14 @@ export function Timeline({ meetings, emptyText = 'No meetings recorded yet.' }: 
   return (
     <div className="space-y-2">
       {sorted.map((m, i) => (
-        <motion.div
-          key={`${m.file}-${i}`}
-          initial={{ opacity: 0, x: -8 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ delay: i * 0.04 }}
-          className="flex items-center gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2"
-        >
+        <div key={`${m.file}-${i}`} className="flex items-center gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2">
           <span className="flex-shrink-0 whitespace-nowrap text-[11px] text-white/40">
             {shortDate(m.date) || 'Undated'}
           </span>
           <span className="min-w-0 flex-1 truncate text-xs text-white/80">
             {m.title || 'Meeting'}
           </span>
-        </motion.div>
+        </div>
       ))}
     </div>
   )

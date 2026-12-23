@@ -5,6 +5,7 @@ import {
   intelligenceUpdateViewState,
   type IntelligenceUpdateViewState
 } from '../lib/intelligence-update'
+import { shortDate } from '../lib/dates'
 import type { BrainStatusSnapshot } from '../lib/status-refresh'
 
 // MQA-290: return ReactElement. Totos-Mac tsc -b has no global JSX namespace.
@@ -46,8 +47,8 @@ export function IntelligenceUpdateButton({
         const s = st.lastSummary
         setOkfNotice(
           s
-            ? `OKF ${st.lastRunDate} · ${s.meetings} mtgs · ${s.connections} links`
-            : `OKF cleaned ${st.lastRunDate}`
+            ? `Tidied ${shortDate(st.lastRunDate)} · ${s.meetings} meetings · ${s.connections} links`
+            : `Tidied ${shortDate(st.lastRunDate)}`
         )
       })
       .catch(() => undefined)
@@ -88,10 +89,10 @@ export function IntelligenceUpdateButton({
         const r = res.receipt
         if (r) {
           setOkfNotice(
-            `OKF ${r.date} · ${r.meetings} mtgs · ${r.connections} links · ${r.filesPruned} pruned (${r.durationMs}ms)`
+            `Tidied ${shortDate(r.date)} · ${r.meetings} meetings · ${r.connections} links · ${r.filesPruned} files removed`
           )
         } else {
-          setOkfNotice('OKF Second Brain up to date')
+          setOkfNotice('Nothing to tidy')
         }
         await refreshStatus().catch(() => null)
       })
@@ -109,7 +110,7 @@ export function IntelligenceUpdateButton({
             onClick={onForceOrganize}
             disabled={okfBusy || view.busy}
             aria-busy={okfBusy || undefined}
-            title="Force-run the daily Rust OKF self-cleaning Second Brain organizer now"
+            title="Tidy the meeting notes now"
             className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 hover:bg-white/15 disabled:opacity-50"
           >
             {okfBusy ? 'Organizing…' : 'Clean & Organize Now'}

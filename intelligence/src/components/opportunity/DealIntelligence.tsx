@@ -84,7 +84,7 @@ function RiskFactors({ assessment }: { assessment: DealAssessment }) {
               <span className="text-sm text-white/85">{f.label}</span>
               <Pill tone="neutral">+{f.points}</Pill>
             </div>
-            <p className="mt-1 text-[11px] text-white/45">Rule: {f.rule}</p>
+            <p className="mt-1 text-[11px] text-white/45">Why: {f.rule}</p>
             <div className="mt-2 space-y-2">
               {f.evidence.slice(0, 2).map((e) => (
                 <EvidenceLine key={`${e.meeting}-${e.quote}`} evidence={e} />

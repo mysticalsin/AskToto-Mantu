@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingRef } from '../types/data'
 import { freshnessColor, freshnessLabel } from '../lib/format'
@@ -8,6 +7,7 @@ import { slug } from '../lib/slug'
 import { shortDate } from '../lib/dates'
 import { Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
+import { AccountsOrPeople, EntityList } from '../components/EntityList'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
 
@@ -146,42 +146,28 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">People</h1>
-      <p className="mt-1 text-sm text-white/50">Every mapped contact: role, commitments, and the stances they've taken.</p>
-
-      <div className="mt-6 flex flex-wrap gap-2">
-        {data.people.map((p) => {
-          const n = nodeById.get(`person:${p.slug}`)
-          return (
-            <button
-              key={p.slug}
-              onClick={() => selectPerson(p.slug)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                p.slug === person.slug
-                  ? 'border-mantu bg-mantu text-white'
-                  : 'border-white/10 bg-white/5 text-white/60 hover:border-mantu/40'
-              }`}
-            >
-              <span
-                className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
-                style={{ background: freshnessColor(n?.freshness) }}
-                title={n?.last_touch ? `Last met ${shortDate(n.last_touch)}` : undefined}
-              />
-              {p.name}
-            </button>
-          )
-        })}
-      </div>
-
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={person.slug}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.25 }}
-          className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3"
-        >
-          <div className="lg:col-span-1 space-y-4">
+      <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <EntityList
+          label="people"
+          selected={person.slug}
+          onSelect={selectPerson}
+          header={<AccountsOrPeople
+            active="people"
+            link={(to, label, current) => (
+              <Link
+                key={to}
+                to={to}
+                aria-current={current ? 'page' : undefined}
+                className={`rounded-md px-3 py-1 text-xs font-semibold ${current ? 'bg-mantu text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'}`}
+              >
+                {label}
+              </Link>
+            )}
+          />}
+          items={data.people.map((p) => ({ id: p.slug, name: p.name, meta: [p.role, p.account].filter(Boolean).join(' · ') }))}
+        />
+        <div key={person.slug} className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">
+          <div className="space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h2 className="text-lg font-semibold text-white/90">{person.name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
@@ -260,25 +246,19 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
             </div>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="xl:col-span-2">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
               Stance trail ({sortedStanceTrail.length})
             </h3>
             <div className="space-y-3">
               {sortedStanceTrail.map((entry, i) => (
-                <motion.div
-                  key={i}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: i * 0.05 }}
-                  className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4"
-                >
+                <div key={i} className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
                   <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stanceStyle[entry.kind] ?? 'bg-white/10 text-white/60'}`}>
                     {stanceLabel(entry.kind)}
                   </span>
                   <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{entry.statement}</p>
                   <Source file={entry.meeting} className="mt-2" />
-                </motion.div>
+                </div>
               ))}
               {sortedStanceTrail.length === 0 && (
                 <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
@@ -287,8 +267,8 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
               )}
             </div>
           </div>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+      </div>
     </div>
   )
 })

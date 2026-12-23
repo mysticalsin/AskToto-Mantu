@@ -171,6 +171,3 @@ export function buildMeetingConnections(data: ConnectionsInput, limit = 100, onl
     .slice(0, limit)
 }
 
-export function connectionKindLabel(kind: ConnectionKind): string {
-  return kind
-}

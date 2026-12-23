@@ -6,6 +6,7 @@
 
 import { motion } from 'framer-motion'
 import { CountUp } from './CountUp'
+import { shortDate } from '../lib/dates'
 
 const MANTU_GRADIENT = 'linear-gradient(to right, var(--color-mantu), var(--color-mantu-light))'
 
@@ -200,55 +201,9 @@ export function Sparkline({
       />
       {series.map((p, i) => (
         <circle key={`${p.date}-${i}`} cx={x(i)} cy={y(p.score)} r={2.5} fill={dotColor(p.score)}>
-          <title>{`${p.date}: ${p.score > 0 ? 'positive' : p.score < 0 ? 'negative' : 'neutral'}`}</title>
+          <title>{`${shortDate(p.date)}: ${p.score > 0 ? 'positive' : p.score < 0 ? 'negative' : 'neutral'}`}</title>
         </circle>
       ))}
     </svg>
-  )
-}
-
-/** A single-row stacked bar (e.g. stance mix within a category) — 2px gaps between segments, direct
- *  labels underneath rather than a separate legend (segment count here is always ≤4). */
-export function StackedBar({
-  title,
-  segments,
-}: {
-  title: string
-  segments: { key: string; label: string; value: number; color: string }[]
-}) {
-  const total = segments.reduce((sum, s) => sum + s.value, 0)
-  const visible = segments.filter((s) => s.value > 0)
-
-  return (
-    <div>
-      <div className="mb-1 flex items-center justify-between text-xs text-white/60">
-        <span>{title}</span>
-        <span className="text-white/50">{total}</span>
-      </div>
-      {total === 0 ? (
-        <div className="h-3 rounded-full bg-white/5" />
-      ) : (
-        <div className="flex h-3 gap-[2px]">
-          {visible.map((seg) => (
-            <div
-              key={seg.key}
-              className="h-full first:rounded-l-full last:rounded-r-full"
-              style={{ width: `${(seg.value / total) * 100}%`, background: seg.color }}
-              title={`${seg.label}: ${seg.value}`}
-            />
-          ))}
-        </div>
-      )}
-      {visible.length > 0 && (
-        <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-white/55">
-          {visible.map((seg) => (
-            <span key={seg.key} className="inline-flex items-center gap-1">
-              <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: seg.color }} />
-              {seg.label} {seg.value}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
   )
 }

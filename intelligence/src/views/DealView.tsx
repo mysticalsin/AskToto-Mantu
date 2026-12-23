@@ -1,8 +1,9 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { Commitment, DashboardData, GraphNode, Grounding, MeetingRef } from '../types/data'
-import type { CallInsight } from '../lib/opportunity/types'
+import { isAnalysed, type CallInsight } from '../lib/opportunity/types'
+import { EntityList } from '../components/EntityList'
+import { lastMet } from '../lib/today'
 import {
   bandColor,
   bandLabel,
@@ -88,20 +89,17 @@ function dealRisk(commitments: Commitment[], node: GraphNode | undefined): DealR
   const broken = ledgerTotals(commitments).broken
   let score = 0
   const reasons: string[] = []
-  if (node?.freshness === 'cold') {
-    score += 3
-    reasons.push('going cold')
-  } else if (node?.freshness === 'cooling') {
-    score += 1
-    reasons.push('cooling')
+  if (node?.freshness === 'cold' || node?.freshness === 'cooling') {
+    score += node.freshness === 'cold' ? 3 : 1
+    reasons.push(`No meeting for ${node.days_quiet} days`)
   }
   if (node?.single_threaded) {
     score += 2
-    reasons.push('single-threaded')
+    reasons.push('One contact only')
   }
   if (broken > 0) {
     score += broken * 2
-    reasons.push(`${broken} broken commitment${broken > 1 ? 's' : ''}`)
+    reasons.push(`${broken} promise${broken > 1 ? 's' : ''} not kept`)
   }
   return { score, reasons }
 }
@@ -204,7 +202,7 @@ export const DealView = memo(function DealView({ data }: Props) {
     if (bidParam && data.deals.length > 0) {
       return (
         <div className="mx-auto max-w-7xl px-6 py-8">
-          <h1 className="text-2xl font-semibold text-white/95">Deal breakdown</h1>
+          <h1 className="text-2xl font-semibold text-white/95">Deals</h1>
           <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-sm text-white/60">
             No deal named &ldquo;{bidParam}&rdquo;. It may have been renamed or merged. {' '}
             <button
@@ -232,6 +230,7 @@ export const DealView = memo(function DealView({ data }: Props) {
   // can omit them — read them unguarded and one absent field would crash the whole view (now also caught
   // by the route ErrorBoundary, but degrade in place rather than blanking the view).
   const commitments = deal.commitments ?? []
+  const analysed = calls.some((c) => c.dealBid === deal.bid_id && c.category === 'sales' && isAnalysed(c))
   const commitmentTotals = ledgerTotals(commitments)
   // Open commitments surface first (they need attention); within each group, newest first.
   const sortedCommitments = [...commitments].sort((a, b) => {
@@ -245,52 +244,21 @@ export const DealView = memo(function DealView({ data }: Props) {
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      <h1 className="text-2xl font-semibold text-white/95">Deal breakdown</h1>
-      <p className="mt-1 text-sm text-white/50">
-        Per-deal psychology claims and call-grade timeline.
-      </p>
-
-      <PortfolioPatterns deals={data.deals} calls={calls} accounts={data.accounts} />
-
-      <div className="mt-6 flex flex-wrap gap-2">
-        {rankedDeals.map(({ deal: d, risk }) => (
-          <button
-            key={d.bid_id}
-            onClick={() => selectDeal(d.bid_id)}
-            className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-              d.bid_id === deal.bid_id
-                ? 'border-mantu bg-mantu text-white'
-                : 'border-white/10 bg-white/5 text-white/60 hover:border-mantu/40'
-            }`}
-          >
-            <span
-              className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
-              style={{ background: d.win_likelihood_band ? bandColor[d.win_likelihood_band] : 'rgba(255,255,255,0.28)' }}
-            />
-            {risk.score > 0 && (
-              <span
-                className="mr-1.5 inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-full align-middle text-[8px] font-bold text-black/80"
-                style={{ background: gradeColor.concerning }}
-                title={`At risk: ${risk.reasons.join(', ')}`}
-              >
-                !
-              </span>
-            )}
-            {d.display_name}
-          </button>
-        ))}
-      </div>
-
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={deal.bid_id}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.25 }}
-          className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3"
-        >
-          <div className="lg:col-span-1 space-y-4">
+      <h1 className="text-2xl font-semibold text-white/95">Deals</h1>
+      <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <EntityList
+          label="deals"
+          selected={deal.bid_id}
+          onSelect={selectDeal}
+          items={rankedDeals.map(({ deal: d, risk }) => ({
+            id: d.bid_id,
+            name: d.display_name,
+            meta: [d.account, d.stage, shortDate(lastMet(d)) && `last met ${shortDate(lastMet(d))}`].filter(Boolean).join(' · '),
+            reason: risk.reasons[0]
+          }))}
+        />
+        <div key={deal.bid_id} className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">
+          <div className="space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h2 className="text-lg font-semibold text-white/90">{deal.display_name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
@@ -480,13 +448,7 @@ export const DealView = memo(function DealView({ data }: Props) {
               </h3>
               <div className="space-y-3">
                 {deal.call_grades.map((cg, i) => (
-                  <motion.div
-                    key={i}
-                    initial={{ opacity: 0, x: -8 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.08 }}
-                    className="flex items-start gap-3"
-                  >
+                  <div key={i} className="flex items-start gap-3">
                     <div
                       className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold text-black/80"
                       style={{ background: gradeColor[cg.grade] }}
@@ -508,7 +470,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                       <div className="text-xs text-white/60">{shortDate(cg.date)}</div>
                       <div className="mt-0.5 text-xs text-white/50">{cg.note}</div>
                     </div>
-                  </motion.div>
+                  </div>
                 ))}
                 {deal.call_grades.length === 0 && (
                   <div className="text-xs text-white/30">No call grades recorded.</div>
@@ -517,10 +479,13 @@ export const DealView = memo(function DealView({ data }: Props) {
             </div>
           </div>
 
-          <div className="lg:col-span-2">
+          <div className="xl:col-span-2">
             <div className="mb-6">
               <DealIntelligence deal={deal} calls={calls} now={now} />
             </div>
+            {/* With analysed calls the objections and signals above say the same thing, with their words. */}
+            {!analysed && (
+            <>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
               Psychology claims ({deal.claims.length})
             </h3>
@@ -529,11 +494,8 @@ export const DealView = memo(function DealView({ data }: Props) {
                 const raisedById = resolvePersonNodeId(claim.raised_by)
                 const raisedByIsLinkable = raisedById !== null && graphNodeIds.has(raisedById)
                 return (
-                  <motion.div
+                  <div
                     key={claim.claim_id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: i * 0.05 }}
                     className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -574,7 +536,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                         </div>
                       )}
                     </div>
-                  </motion.div>
+                  </div>
                 )
               })}
               {deal.claims.length === 0 && (
@@ -583,9 +545,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                 </div>
               )}
             </div>
+            </>
+            )}
           </div>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+      </div>
+
+      <PortfolioPatterns deals={data.deals} calls={calls} accounts={data.accounts} />
     </div>
   )
 })

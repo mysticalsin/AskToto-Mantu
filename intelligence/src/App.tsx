@@ -13,8 +13,6 @@ import { AccountsView } from './views/AccountsView'
 import { PeopleView } from './views/PeopleView'
 import { StatsView } from './views/StatsView'
 import { MeetingsView } from './views/MeetingsView'
-import { ConnectionsView } from './views/ConnectionsView'
-import { EmbedView } from './views/EmbedView'
 
 // Lazy: GraphView drags in vis-network + vis-data — most of the whole bundle — which every other
 // route otherwise pays for at cold start. Renderer code is not bytecode-compiled (that constraint
@@ -138,7 +136,6 @@ function DashboardRoutes() {
                 </Suspense>
               }
             />
-            <Route path="/connections" element={<ConnectionsView data={data} />} />
             <Route path="/meetings" element={<MeetingsView data={data} />} />
             <Route path="*" element={<BriefingView data={data} />} />
           </Routes>
@@ -149,37 +146,6 @@ function DashboardRoutes() {
   )
 }
 
-function EmbedRoute() {
-  const { data, loading, error, stale } = useDashboardData()
-  if (!data) {
-    return (
-      <div className="min-h-screen bg-[var(--color-mantu-bg)]">
-        <LoadingOrError loading={loading} error={error} />
-      </div>
-    )
-  }
-  return (
-    <div className="min-h-screen bg-[var(--color-mantu-bg)]">
-      {/* Same rule as the full dashboard (MQA-221): the embed shows the same numbers, so it owes the
-          same disclosure when they stop updating. Compact, because that is this surface's whole point. */}
-      {stale && (
-        <div
-          className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[10px] text-amber-200"
-          role="status"
-        >
-          Last successful read. The latest refresh failed.
-        </div>
-      )}
-      <EmbedView data={data} />
-    </div>
-  )
-}
-
 export default function App() {
-  return (
-    <Routes>
-      <Route path="/embed" element={<EmbedRoute />} />
-      <Route path="/*" element={<DashboardRoutes />} />
-    </Routes>
-  )
+  return <DashboardRoutes />
 }

@@ -1,8 +1,6 @@
 import { memo, useMemo } from 'react'
-import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import type { Category, Commitment, DashboardData, Stance } from '../types/data'
-import { categoryLabel } from '../lib/format'
+import type { Commitment, DashboardData } from '../types/data'
 import { accountCadence, meetingsPerWeek, rollingAverage, sentimentSeries } from '../lib/momentum'
 import { slug } from '../lib/slug'
 import { shortDate } from '../lib/dates'
@@ -14,28 +12,12 @@ import {
   ledgerTotals,
   outcomeDistribution,
   reliabilityByOwner,
-  stanceMix,
 } from '../lib/ledgerstats'
-import { BarRow, Sparkline, StackedBar, StatTile, WeeklyBars } from '../components/charts'
+import { BarRow, Sparkline, StatTile, WeeklyBars } from '../components/charts'
 import { unreadCounts } from '../components/UnreadMeetings'
-import { formatSavedMinutes, minutesSavedForFeed } from '../lib/meetingContent'
 
 interface Props {
   data: DashboardData
-}
-
-const STANCE_ORDER: (Stance | 'unknown')[] = ['positive-signal', 'neutral-observation', 'objection', 'unknown']
-const stanceLabel: Record<string, string> = {
-  'positive-signal': 'Positive signal',
-  'neutral-observation': 'Neutral',
-  objection: 'Objection',
-  unknown: 'Unknown',
-}
-const stanceColor: Record<string, string> = {
-  'positive-signal': 'var(--color-band-positive)',
-  'neutral-observation': 'var(--color-mantu-light)',
-  objection: 'var(--color-band-negative)',
-  unknown: 'rgba(255,255,255,0.28)',
 }
 
 /** Age buckets carry severity: a fresh promise is routine (brand gradient), a quarter-old one is a
@@ -64,34 +46,10 @@ function dedupeCommitments(commitments: Commitment[]): Commitment[] {
 export const StatsView = memo(function StatsView({ data }: Props) {
   const now = Math.floor(Date.now() / 60_000) * 60_000
 
-  const totalClaims = useMemo(() => data.deals.reduce((sum, d) => sum + d.claims.length, 0), [data.deals])
-  const recurringInsights = useMemo(
-    () => data.coaching_insights.filter((i) => i.n_observations >= 2).length,
-    [data.coaching_insights],
-  )
-
-  const allClaims = useMemo(() => data.deals.flatMap((d) => d.claims), [data.deals])
-
-  const byCategory = useMemo(() => {
-    const counts = new Map<Category, number>()
-    for (const claim of allClaims) counts.set(claim.category, (counts.get(claim.category) ?? 0) + 1)
-    const max = Math.max(1, ...counts.values())
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([category, count]) => ({ category, count, max }))
-  }, [allClaims])
-
-  const stanceByCategory = useMemo(() => stanceMix(allClaims), [allClaims])
-
   const outcomeDist = useMemo(() => outcomeDistribution(data.deals), [data.deals])
   const closedRate = useMemo(() => closingRate(data.deals), [data.deals])
   const bandDist = useMemo(() => bandDistribution(data.deals), [data.deals])
   const pipelineMax = Math.max(1, data.deals.length)
-  const timeSavedLabel = useMemo(
-    () => formatSavedMinutes(minutesSavedForFeed(data.meetings_feed)),
-    [data.meetings_feed],
-  )
-
   // momentum.ts's MeetingLike wants `account?: string`; the feed's account is `string | null` — normalize
   // null to undefined rather than widening the shared lib's type for one caller.
   const momentumMeetings = useMemo(
@@ -172,21 +130,19 @@ export const StatsView = memo(function StatsView({ data }: Props) {
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      <h1 className="text-2xl font-semibold text-white/95">Tracked statistics</h1>
+      <h1 className="text-2xl font-semibold text-white/95">Numbers</h1>
 
       {/* Small-sample caveat — CONDITIONAL, and keyed on CLOSED deals (won+lost), which is what the
           copy actually claims. It used to render unconditionally with n = ALL deals: a lie both ways —
           shown forever regardless of volume, and counting open deals as if they were closed outcomes. */}
       {outcomeDist.won + outcomeDist.lost < 5 && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
+        <div
           className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300"
         >
           {outcomeDist.won + outcomeDist.lost === 0
             ? 'No closed deal yet, so there is no closing rate.'
             : `${outcomeDist.won + outcomeDist.lost} closed deal${outcomeDist.won + outcomeDist.lost === 1 ? '' : 's'}. Too few to show a trend before 5.`}
-        </motion.div>
+        </div>
       )}
 
       <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
@@ -200,17 +156,9 @@ export const StatsView = memo(function StatsView({ data }: Props) {
               : '-'
           }
         />
-        <StatTile label="Time saved (est.)" value={timeSavedLabel} />
-        <StatTile label="Claims extracted" value={totalClaims} />
         <StatTile label="Coaching insights" value={data.coaching_insights.length} />
-        <StatTile label="Recurring patterns (n≥2)" value={recurringInsights} />
         <StatTile label="People mapped" value={data.status.people} />
         <StatTile label="Accounts mapped" value={data.status.accounts} />
-        {/* Counts the same account_graph the Relationships tab renders. */}
-        <StatTile
-          label="Graph nodes · edges"
-          value={`${data.account_graph.nodes.length} · ${data.account_graph.edges.length}`}
-        />
       </div>
 
       {/* Pipeline */}
@@ -419,36 +367,8 @@ export const StatsView = memo(function StatsView({ data }: Props) {
         </div>
       </Section>
 
-      {/* Claims by category */}
-      <Section title="Claims by category">
-        <Card>
-          {byCategory.length === 0 ? (
-            <Empty text="No claims recorded yet." />
-          ) : (
-            <div className="space-y-4">
-              {byCategory.map((row, i) => (
-                <div key={row.category}>
-                  <BarRow label={categoryLabel[row.category]} value={row.count} max={row.max} delay={i * 0.05} />
-                  <div className="mt-1.5 pl-[9.5rem]">
-                    <StackedBar
-                      title="Stance mix"
-                      segments={STANCE_ORDER.map((s) => ({
-                        key: s,
-                        label: stanceLabel[s],
-                        value: stanceByCategory[row.category]?.[s] ?? 0,
-                        color: stanceColor[s],
-                      }))}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </Section>
-
-      {/* Brain health */}
-      <Section title="Brain health">
+      {/* Data health */}
+      <Section title="Data health">
         <div className="grid gap-4 md:grid-cols-2">
           <Card>
             <CardLabel>Warnings</CardLabel>

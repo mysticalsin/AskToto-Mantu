@@ -17,6 +17,7 @@ interface Props {
 }
 
 const ALL = 'all'
+const CALLS_PAGE = 20
 
 /** "Last 5 calls 58% · before 66%" — null windows say so instead of showing a made-up comparison. */
 function windowText(w: Windowed, fmt: (v: number) => string): string {
@@ -35,6 +36,7 @@ export function CoachingView({ data }: Props) {
   const model = useMemo(() => buildCoaching(calls), [calls])
   const [theme, setTheme] = useState<string>(ALL)
   const [showLegacy, setShowLegacy] = useState(false)
+  const [shown, setShown] = useState(CALLS_PAGE)
 
   const callsNewestFirst = useMemo(
     () =>
@@ -85,11 +87,11 @@ export function CoachingView({ data }: Props) {
         <>
           <section className="mb-8">
             <SectionTitle hint={`Chosen by fixed rules from your last calls: a theme flagged in at least ${COACHING_THRESHOLDS.minThemeCalls} calls, or a metric rule that needs at least ${COACHING_THRESHOLDS.minCalls} measured calls.`}>
-              Your top focus areas
+              Your two focus areas
             </SectionTitle>
             {model.focus.length > 0 ? (
-              <div className="grid gap-4 md:grid-cols-3">
-                {model.focus.map((f, i) => (
+              <div className="grid gap-4 md:grid-cols-2">
+                {model.focus.slice(0, 2).map((f, i) => (
                   <FocusCard key={f.id} area={f} rank={i} />
                 ))}
               </div>
@@ -154,11 +156,16 @@ export function CoachingView({ data }: Props) {
               {callsNewestFirst.length === 0 ? (
                 <EmptyNote>No analysed call matches this theme.</EmptyNote>
               ) : (
-                callsNewestFirst.map((r, i) => (
-                  <CallCard key={r.call.file} call={r.call} moments={theme === ALL ? r.moments : r.moments.filter((m) => m.theme === theme)} defaultOpen={i === 0} />
+                callsNewestFirst.slice(0, shown).map((r) => (
+                  <CallCard key={r.call.file} call={r.call} moments={theme === ALL ? r.moments : r.moments.filter((m) => m.theme === theme)} />
                 ))
               )}
             </div>
+            {callsNewestFirst.length > shown && (
+              <button type="button" onClick={() => setShown((n) => n + CALLS_PAGE)} className="mt-3 text-sm font-semibold text-mantu-light hover:underline">
+                Show {Math.min(CALLS_PAGE, callsNewestFirst.length - shown)} more
+              </button>
+            )}
             {theme !== ALL && <p className="mt-2 text-[11px] text-white/40">Filtered to: {THEME_LABEL[theme] ?? theme}.</p>}
           </section>
         </>

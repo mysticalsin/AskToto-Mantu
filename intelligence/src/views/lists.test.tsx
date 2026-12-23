@@ -20,8 +20,6 @@ vi.mock('react-router-dom', () => ({
   useSearchParams: () => [new URLSearchParams(), () => {}]
 }))
 
-vi.stubGlobal('window', {})
-
 const day = (n: number): string => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString().slice(0, 10)
 const many = <T,>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i))
 
@@ -40,7 +38,7 @@ const data = {
   account_graph: { nodes: [], edges: [] },
   account_summaries: [],
   sector_summaries: [],
-  meetings_feed: many(120, (i) => ({ slug: `m${i}-md`, title24: `Meeting ${i}`, date: day(i), account: 'Contoso', topics: ['budget'], sentiment: 'good' })),
+  meetings_feed: many(120, (i) => ({ slug: `m${i}-md`, title24: `Meeting ${i}`, date: day(i), account: 'Contoso', topics: ['budget'], sentiment: 'good', hasTranscript: true })),
   warnings: [],
   ingest_errors: [],
   status: { meetings: 120, people: 0, accounts: 1, deals: 1, nodes: 0, edges: 0 }
@@ -48,10 +46,12 @@ const data = {
 
 describe('searchable lists and five tabs', () => {
   it('has five tabs, and Relationships and Numbers under More', () => {
+    vi.stubGlobal('window', {})
     const html = renderToStaticMarkup(<NavBar status={null} refreshStatus={async () => null} />)
     const order = ['Today', 'Deals', 'Accounts', 'Meetings', 'Coaching', 'More', 'Relationships', 'Numbers'].map((label) => html.indexOf(`>${label}<`))
     expect(order.every((at, i) => at > -1 && (i === 0 || at > order[i - 1]))).toBe(true)
     expect(html).not.toMatch(/Connections|>People<|>Stats<|embed/i)
+    vi.unstubAllGlobals()
   })
 
   it('lists deals with a search box and a reason in words, not a mark', () => {
