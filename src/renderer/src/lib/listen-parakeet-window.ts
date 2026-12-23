@@ -10,11 +10,30 @@ export const PARAKEET_STALLED_MSG = 'Speech recognition is struggling. Some audi
 
 export type ParakeetWindowOutcome<T> = { ok: true; value: T } | { ok: false; error: unknown }
 
+let warming: Promise<void> | null = null
+
+/** Windows wait for this load instead of spending their decode budget on a cold model. */
+export function holdFeedsUntil(load: Promise<unknown>): void {
+  const settled: Promise<void> = load.then(
+    () => {},
+    () => {}
+  )
+  warming = settled
+  void settled.then(() => {
+    if (warming === settled) warming = null
+  })
+}
+
+export function parakeetWarming(): boolean {
+  return warming !== null
+}
+
 export async function feedParakeetWindow<T>(
   feed: () => Promise<T>,
   timeoutMs: number,
   retries: number = PARAKEET_WINDOW_RETRIES
 ): Promise<ParakeetWindowOutcome<T>> {
+  while (warming) await warming
   let error: unknown
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     let timer: ReturnType<typeof setTimeout> | undefined

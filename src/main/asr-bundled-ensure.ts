@@ -6,6 +6,7 @@
  * not yet been provisioned.
  */
 import { app, net } from 'electron'
+import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -74,6 +75,9 @@ export const WHISPER_FLOOR_REQUIRED_FILES = [
 ] as const
 
 const MAX_REDIRECTS = 8
+
+/** Not `net.fetch`: the pinned downloader follows redirects itself, and `net.fetch` throws when asked not to. */
+const systemProxyFetch = createSystemProxyFetch({ request: (options) => net.request(options) })
 
 /** Follow https hops. Access 302 HTML is never a bundle. */
 export async function fetchBundleResponse(
@@ -433,7 +437,7 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
       component: PARAKEET_TDT_V3_INT8,
       destRoot: stagingRoot,
       only: [...PARAKEET_REQUIRED_FILES],
-      fetchImpl: net.fetch as typeof fetch,
+      fetchImpl: systemProxyFetch,
       onProgress: (fraction) =>
         publish({ status: 'downloading', progress: fraction * 0.95, label: 'Getting transcription files…' }, onProgress)
     })
@@ -462,7 +466,7 @@ async function fetchWhisperFloorToUserData(onProgress?: AsrProgressReporter): Pr
     component: WHISPER_BASE_Q8,
     destRoot,
     only: WHISPER_FLOOR_REQUIRED_FILES.map((rel) => `${WHISPER_FLOOR_ID}/${rel}`),
-    fetchImpl: net.fetch as typeof fetch,
+    fetchImpl: systemProxyFetch,
     onProgress: (fraction) =>
       publish({ status: 'downloading', progress: fraction, label: 'Getting transcription files…' }, onProgress)
   })

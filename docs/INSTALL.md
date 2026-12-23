@@ -75,6 +75,9 @@ After signing secrets are configured, bump `package.json`'s `version` first, the
 `package.json` exactly. See `docs/ENTERPRISE_RELEASE.md`'s Operator Setup (step 9) for the full
 release checklist and current CI blockers.
 
+In the same bump, set `$required` in `deploy/intune/Detect.ps1` to the new version: a repository test fails when the two
+differ, and the Intune packaging step stamps the published script from `package.json`.
+
 The Release workflow publishes signed installers to `mysticalsin/Metis-Releases`, not to this source
 repo. `release.yml` derives the publish target by reading `owner:`/`repo:` out of
 `electron-builder.yml`'s `publish` block, which names `mysticalsin/Metis-Releases` — the same public
