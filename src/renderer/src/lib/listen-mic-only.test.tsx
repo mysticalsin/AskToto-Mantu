@@ -2,7 +2,14 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { OperatorGateToast } from '../components/OperatorGateToast'
-import { createMicOnlyOnce, LISTEN_RIGHTS_MSG, micOnlyRefusal, RIGHTS_START_TTL_MS } from './listen-preflight'
+import {
+  createMicOnlyOnce,
+  LISTEN_RIGHTS_MSG,
+  micOnlyBarred,
+  RIGHTS_START_TTL_MS,
+  stillAsksFor
+} from './listen-preflight'
+import { CLOUD_SPEECH_DISCLOSURE_VERSION, cloudSpeechConsentMatches } from './cloud-speech-listen'
 
 describe('Meeting audio off: one press starts with the microphone alone', () => {
   it('the rights message offers it', () => {
@@ -22,31 +29,55 @@ describe('Meeting audio off: one press starts with the microphone alone', () => 
     expect(once.sourceFor('both')).toBe('mic')
     expect(once.spend('mic')).toBe('mic')
     expect(once.sourceFor('both')).toBe('both')
-    // The session keeps the saved source: cloud speech admits it (main checks the requested tracks against the
-    // saved choice), and the failed system side shows that only the microphone is heard.
+    // The session keeps a saved "both": main checks the requested tracks against the saved choice, and the
+    // failed system side shows that only the microphone is heard.
     once.arm()
-    expect(once.startSource('both')).toBe('both')
-    expect(once.startSource('system')).toBe('mic')
-    expect(once.startSource(undefined)).toBe('both')
+    expect(once.forMeeting({ audioSource: 'both' })).toEqual({ audioSource: 'both' })
+    expect(once.forMeeting({ audioSource: 'system' })).toEqual({ audioSource: 'mic' })
+    expect(once.forMeeting(null)).toBeNull()
     once.spend('both')
-    expect(once.startSource('system')).toBe('system')
+    expect(once.forMeeting({ audioSource: 'system' })).toEqual({ audioSource: 'system' })
     once.arm()
     now += RIGHTS_START_TTL_MS + 1
     expect(once.sourceFor(undefined)).toBe('both')
   })
 })
 
-describe('"them only" with cloud speech: nothing is asked for a start that could not run', () => {
-  const cloud = { transport: 'broker-v1' }
+describe('"them only" saved: "Use microphone only" still starts a meeting', () => {
+  const saved = { audioSource: 'system', brokerSpeech: { transport: 'broker-v1', engine: 'deepgram-nova3' } }
 
-  it('refuses the press and says what to change', () => {
-    expect(micOnlyRefusal({ audioSource: 'system', brokerSpeech: cloud })).toContain('"Listen to"')
+  it('asks consent for the microphone alone, captures the same, and leaves the saved choice', () => {
+    const once = createMicOnlyOnce()
+    once.arm()
+    const meeting = once.forMeeting(saved)
+    const consent = {
+      engine: 'deepgram-nova3' as const,
+      requestedTracks: ['microphone' as const],
+      disclosureVersion: CLOUD_SPEECH_DISCLOSURE_VERSION
+    }
+    expect(meeting.audioSource).toBe('mic')
+    expect(cloudSpeechConsentMatches('deepgram-nova3', meeting.audioSource, consent)).toBe(true)
+    expect(saved.audioSource).toBe('system')
+    // The readiness check re-reads the saved settings: this pair is the same choice, not a change.
+    expect(stillAsksFor('system', 'mic')).toBe(true)
+    expect(stillAsksFor('system', 'system')).toBe(true)
+    expect(stillAsksFor(undefined, 'both')).toBe(true)
+    expect(stillAsksFor('both', 'mic')).toBe(false)
+    expect(stillAsksFor('mic', 'system')).toBe(false)
   })
 
-  it('lets every other choice start', () => {
-    expect(micOnlyRefusal({ audioSource: 'both', brokerSpeech: cloud })).toBeNull()
-    expect(micOnlyRefusal({ audioSource: 'mic', brokerSpeech: cloud })).toBeNull()
-    expect(micOnlyRefusal({ audioSource: 'system' })).toBeNull()
-    expect(micOnlyRefusal(null)).toBeNull()
+  it('offers no button when the company fixed "them only"', () => {
+    expect(micOnlyBarred({ audioSource: 'system', managedKeys: ['audioSource'] })).toBe(true)
+    expect(micOnlyBarred({ audioSource: 'system', managedKeys: [] })).toBe(false)
+    expect(micOnlyBarred({ audioSource: 'both', managedKeys: ['audioSource'] })).toBe(false)
+    expect(micOnlyBarred(null)).toBe(false)
+    const html = renderToStaticMarkup(
+      createElement(OperatorGateToast, {
+        message: LISTEN_RIGHTS_MSG,
+        onDismiss: () => undefined,
+        micOnlyBarred: true
+      })
+    )
+    expect(html).not.toContain('Use microphone only')
   })
 })
