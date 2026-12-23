@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountEntitySchema, MeetingExtractionSchema } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
+import { installSpeechReadPolicy } from '../brain/__fixtures__/speech-read-policy'
 import { AGENDA_MEMORY_FILE, readAgendaMemory, resetAgendaMemoryCacheForTests } from '../brain/agenda-memory'
 import { brainDir } from '../brain/brain-root'
 import { ingestExtraction, resumeBackfillIfPending } from '../brain/ingest'
@@ -32,6 +33,7 @@ const FILE = '2026-06-01_100000-zephyr-review.md'
 
 let folder: string
 let s: Settings
+let restoreReadPolicy: () => void
 
 const put = (path: string, body: string): string => {
   mkdirSync(dirname(path), { recursive: true })
@@ -65,6 +67,7 @@ const on = (): Settings => ({ meetingsFolder: folder, encryptTranscripts: false,
 const off = (): Settings => ({ ...on(), publishBrainPages: false })
 
 beforeEach(() => {
+  restoreReadPolicy = installSpeechReadPolicy()
   useStorageForTests()
   resetAgendaMemoryCacheForTests()
   folder = mkdtempSync(join(tmpdir(), 'removal-complete-'))
@@ -78,6 +81,7 @@ afterEach(() => {
   resetAgendaMemoryCacheForTests()
   useStorageForTests()
   rmSync(folder, { recursive: true, force: true })
+  restoreReadPolicy()
 })
 
 describe('pages a person owns under wiki/', () => {
