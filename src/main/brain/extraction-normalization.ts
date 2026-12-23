@@ -222,7 +222,12 @@ const nameParts = (name: string): string[] => name.trim().toLowerCase().split(/\
 /** Two participants share a first name and a transcript label often carries only that. A full name the model
  *  chose for a promise is then a guess unless the quoted line says it: keep the first name alone otherwise. */
 function withoutGuessedOwners(x: MeetingExtraction, transcript: string): MeetingExtraction['commitments'] {
-  const fullNames = new Set(x.people.map((p) => nameParts(p.name)).filter((p) => p.length > 1).map((p) => p.join(' ')))
+  const fullNames = new Set(
+    x.people
+      .map((p) => nameParts(p.name))
+      .filter((p) => p.length > 1)
+      .map((p) => p.join(' '))
+  )
   const firsts = [...fullNames].map((n) => n.split(' ')[0])
   const shared = new Set(firsts.filter((f, i) => firsts.indexOf(f) !== i && !HONORIFIC.test(f)))
   if (shared.size === 0) return x.commitments

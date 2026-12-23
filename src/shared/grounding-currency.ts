@@ -14,10 +14,7 @@ const OTHER_DOLLAR =
 const WRITTEN: [string, string][] = [
   ['CAD', 'canadian dollars?|dollars? (?:canadiens?|cad)|cad'],
   ['CHF', 'swiss francs?|francs? suisses?|chf'],
-  [
-    'USD',
-    `(?:us|u\\.s\\.|american) dollars?|dollars? (?:américains?|us)|dollars?(?! ${OTHER_DOLLAR}(?!\\p{L}))|usd`
-  ],
+  ['USD', `(?:us|u\\.s\\.|american) dollars?|dollars? (?:américains?|us)|dollars?(?! ${OTHER_DOLLAR}(?!\\p{L}))|usd`],
   ['EUR', 'euros?|eur'],
   ['GBP', '(?:british )?pounds?(?: sterling)?|livres? sterling|gbp']
 ]

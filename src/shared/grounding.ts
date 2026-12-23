@@ -239,7 +239,10 @@ function suffixSpots(s: string, pos: number): number[] {
 
 /** Consume an optional magnitude + currency + percent suffix starting at `pos` in folded string `s`.
  *  Returns the new end position and any multiplier/unit found (defaults: magnitude 1, unit null). */
-function consumeSuffix(s: string, pos: number): { end: number; magnitude: number; unit: string | null; inWords?: true } {
+function consumeSuffix(
+  s: string,
+  pos: number
+): { end: number; magnitude: number; unit: string | null; inWords?: true } {
   let end = pos
   let magnitude = 1
   let unit: string | null = null
@@ -616,7 +619,10 @@ export function extractNumerals(span: string): NumeralHit[] {
     const end = post.end
     if (!isFree(start, end)) continue
     mark(start, end)
-    located.push({ start, hit: { value: base * post.magnitude, ...currencyOf(pre, post), raw: span.slice(start, end) } })
+    located.push({
+      start,
+      hit: { value: base * post.magnitude, ...currencyOf(pre, post), raw: span.slice(start, end) }
+    })
   }
 
   // Pass 2: word-based numerals (English then French), skipping ranges already consumed by pass 1.
