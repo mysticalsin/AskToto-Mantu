@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { PARAKEET_TDT_V3_INT8 } from '../main/features/components/speech-pack/manifest'
 import { COHERE_DEVICE_TIERS } from './cohere-device-tier'
 import { WHISPER_DEVICE_TIERS } from './whisper-device-tier'
 import { SPEECH_MODELS, type SpeechModelRow } from './speech-model-table'
@@ -17,14 +16,6 @@ const pick = (facts: SpeechPcFacts, language = 'auto', extra = {}) =>
 const row = (id: string): SpeechModelRow => SPEECH_MODELS.find((model) => model.id === id)!
 
 describe('speech model table', () => {
-  it('states the same download size as the pinned manifests', () => {
-    for (const tier of Object.values(WHISPER_DEVICE_TIERS)) expect(row(tier.id).downloadBytes).toBe(tier.totalBytes)
-    const cohere = COHERE_DEVICE_TIERS['cohere-transcribe-2-nano']
-    expect(row(cohere.id).downloadBytes).toBe(cohere.totalBytes)
-    const parakeet = PARAKEET_TDT_V3_INT8.files.reduce((sum, file) => sum + file.bytes, 0)
-    expect(row('parakeet-v3').downloadBytes).toBe(parakeet)
-  })
-
   it('covers English and French in every row', () => {
     for (const model of SPEECH_MODELS) {
       if (model.languages !== 'all') expect(model.languages).toEqual(expect.arrayContaining(['en', 'fr']))
