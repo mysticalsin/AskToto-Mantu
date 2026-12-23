@@ -404,6 +404,7 @@ export function useListen(
   const { disarmNetworkRetry, installPrewarm, setLanguage } = parts.worker
   const { onFlushAck, failAdmittedCapture, pause, pauseCtl, resume, stop, unmountTeardown } = parts.stop
   const { stopWaiting, endStopWait } = parts.stop
+  const starting = useCallback((): boolean => sessionRef.current.startToken !== null, [])
   pauseCtlRef.current = pauseCtl
   const { clear, text, getLines } = parts.pipeline
   const { runListenStart } = parts.broker
@@ -734,6 +735,7 @@ export function useListen(
       ...state,
       lines,
       start,
+      starting,
       stop,
       stopWaiting,
       endStopWait,
@@ -749,6 +751,7 @@ export function useListen(
       state,
       lines,
       start,
+      starting,
       stop,
       stopWaiting,
       endStopWait,

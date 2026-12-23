@@ -193,13 +193,20 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     await page.evaluate(FREEZE_PROBE)
     const startedAt = Date.now()
     if (!(await click(page, BAR))) throw new Error('the Start listening button could not be clicked')
-    await sleep(1200)
-    await click(page, byLabel('Show the live transcript'))
+    // A slow start shows the button late, and a notice can still move it: pressed until the transcript is open.
+    details.transcriptPresses = 0
+    let pressAt = startedAt + 1200
+    const openTranscript = async () => {
+      if (Date.now() < pressAt || (await page.evaluate(`!!${byLabel('Hide the live transcript')}`))) return
+      pressAt = Date.now() + 3000
+      if (await click(page, byLabel('Show the live transcript'))) details.transcriptPresses++
+    }
 
     const opening = normaliseWords(speech.reference).slice(0, 6)
     let memory = 0
     let sampledAt = 0
     while (Date.now() - startedAt < (speech.fileSeconds + 8) * 1000 && !app.exited()) {
+      await openTranscript().catch(() => {})
       const heard = normaliseWords(await page.evaluate(TRANSCRIPT).catch(() => ''))
       if (!metrics.W2 && opening.filter((word) => heard.includes(word)).length >= 5) {
         metrics.W2 = { value: (Date.now() - startedAt) / 1000 }

@@ -107,6 +107,7 @@ import {
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
 import { mergeCliConnectedWrite } from '@shared/ai-clis'
 import { isProfileRecoveryFileName } from './profile-recovery-files'
+import { noteOpenedSettings, noteSealedSettings, sealedBeforeKeySaved } from './settings-key-pending'
 
 const dir = () => app.getPath('userData')
 const freshLeanSpeechAuthority = new FreshLeanSpeechAuthority()
@@ -453,9 +454,9 @@ function readUserRawDecoded(secondLook = false): Record<string, unknown> | null 
           /* migration is best-effort; old format still works */
         }
       }
-      return parsed
+      return noteOpenedSettings(settingsPath(), parsed)
     }
-    if (keyOpensOwnFiles(dir(), false)) return replaceDamaged(buf, secondLook)
+    if (keyOpensOwnFiles(dir(), false) || sealedBeforeKeySaved(settingsPath())) return replaceDamaged(buf, secondLook)
     // Undecryptable (keychain/OS user changed) — fall back to defaults, but try `.recovered` first.
     const recoveredV1 = fallbackSettings(settingsPath(), recoveryIo)
     if (recoveredV1) return recoveredV1
@@ -487,7 +488,7 @@ function serializeUserRaw(obj: Record<string, unknown>): Buffer {
   }
   try {
     if (safeStorage.isEncryptionAvailable()) {
-      return Buffer.concat([ENC_MARKER_V1, safeStorage.encryptString(json)])
+      return Buffer.concat([ENC_MARKER_V1, noteSealedSettings(settingsPath(), safeStorage.encryptString(json))])
     }
   } catch (e) {
     throw new Error(
@@ -856,8 +857,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     const derived = freshAsrEngineForThisDevice()
     if (derived !== 'parakeet') next.asrEngine = derived
   }
-  // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
-  // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
+  // Atomic and encrypted at rest: a crash mid-write must not wipe settings and context docs.
   let onDisk: boolean
   try {
     onDisk = saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)

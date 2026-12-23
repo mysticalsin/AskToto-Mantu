@@ -2035,6 +2035,7 @@ describe('meeting exit while the stop drain is in flight', () => {
       clear: vi.fn(() => {
         h.events.push('clear')
       }),
+      starting: vi.fn(() => false),
       stopWaiting: vi.fn(() => false),
       endStopWait: vi.fn()
     }
@@ -2252,6 +2253,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
       if (onDrained) stops.push(onDrained)
     }),
     clear: vi.fn(),
+    starting: vi.fn(() => false),
     stopWaiting: vi.fn(() => false),
     endStopWait: vi.fn()
   }

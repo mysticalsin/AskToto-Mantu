@@ -717,8 +717,13 @@ async function tell(
   }
   if (telling.has(hash)) return 'already-told'
   const start = found.start
-  const told = memoryFresh(hash, now) ? toldAt.get(hash) : undefined
-  if (told !== undefined && toldThisOccurrence(told, now, start)) return watchTold(told)
+  // Asked before and after the waits below: another Listen can tell the chat in the meantime.
+  const toldSince = (at = deps.now()): number | undefined => {
+    const told = memoryFresh(hash, at) ? toldAt.get(hash) : undefined
+    return told !== undefined && toldThisOccurrence(told, at, start) ? told : undefined
+  }
+  const told = toldSince(now)
+  if (told !== undefined) return watchTold(told)
   let owned = ''
   let dir = ''
   let loaded: Awaited<ReturnType<typeof loadTold>> | null = null
@@ -744,6 +749,8 @@ async function tell(
   const store = loaded
   try {
     if (telling.has(hash)) return 'already-told'
+    const meanwhile = toldSince()
+    if (meanwhile !== undefined) return watchTold(meanwhile)
     owned = hash
     telling.add(hash)
     const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
