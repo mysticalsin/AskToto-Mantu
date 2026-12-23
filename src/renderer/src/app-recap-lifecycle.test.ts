@@ -28,6 +28,7 @@ import {
   retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
 import { resolveReviewRecap } from './lib/review-recap'
+import { keepGainedOwners } from '@shared/recap-saved-owners'
 import { savedLengthMs } from './lib/meeting-clock'
 import { coldCallSummarySelected } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
@@ -1190,6 +1191,7 @@ function reviewRecapHost() {
   const onRecapSaved = vi.fn()
   // A written summary makes the screen read the file again, so an earlier read cannot put old owners back.
   const savedLinesChanged = { notify: vi.fn() }
+  const recapBaseRef = { current: '' }
 
   const render = (options: { savedPath?: string; recapText?: string } = {}) => {
     const savedPath = options.savedPath ?? 'a.md'
@@ -1207,6 +1209,8 @@ function reviewRecapHost() {
       onUpdateRecap: updateRecap,
       onRecapSaved,
       savedLinesChanged,
+      keepGainedOwners,
+      recapBaseRef,
       setEditingRecap,
       setRecapDraft,
       setRecapSaving,
@@ -1384,6 +1388,25 @@ describe('actual Review recap edit callbacks', () => {
     } finally {
       await host.cleanup()
       await Promise.allSettled([firstSave, retry].filter((save): save is Promise<boolean> => save !== undefined))
+    }
+  })
+
+  it('keeps the owners gained while the editor was open, and asks nothing when nothing was typed', async () => {
+    const host = reviewRecapHost()
+    const opened = '## Next steps\n- Send the contract'
+    const owned = `${opened} | Owner: Marie`
+    let save: Promise<boolean> | undefined
+    try {
+      host.render({ recapText: opened }).startEditRecap()
+      expect(host.render({ recapText: owned }).recapDirty).toBe(false)
+      host.render({ recapText: owned }).draftOnChange({ target: { value: `${opened}\n- Book the room` } })
+      save = host.render({ recapText: owned }).saveRecap()
+      expect(host.updateRecap).toHaveBeenCalledExactlyOnceWith('a.md', `${owned}\n- Book the room`)
+      host.writes[0]!.result.resolve({ ok: true })
+      await expect(save).resolves.toBe(true)
+    } finally {
+      await host.cleanup()
+      await Promise.allSettled([save].filter((pending): pending is Promise<boolean> => pending !== undefined))
     }
   })
 
@@ -1677,6 +1700,9 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       setEditingRecap: vi.fn(),
       onRecapSaved: vi.fn(),
       savedLinesChanged: { notify: vi.fn() },
+      keepGainedOwners,
+      recapBaseRef: { current: '' },
+      recapText: '',
       window: {
         toto: {
           recallUpdateRecap: vi.fn(() => {
