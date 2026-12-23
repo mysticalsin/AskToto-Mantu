@@ -41,11 +41,12 @@ export function renameWhenFreeSync(from: string, to: string): void {
  * give up) each attempt is that check and the rename in one turn, so a removal cannot slip between them.
  */
 export async function renameWhenFree(from: string, to: string, stillWanted?: () => void): Promise<void> {
+  const renameNow = fs.renameSync
   for (let attempt = 0; ; attempt++) {
     try {
       if (stillWanted) {
         stillWanted()
-        fs.renameSync(from, to)
+        renameNow(from, to)
       } else await rename(from, to)
       return
     } catch (error) {

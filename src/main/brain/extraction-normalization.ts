@@ -6,7 +6,7 @@ import { redactSecrets } from '@shared/redact'
 import { stripContactPii } from '@shared/brain-contact-pii'
 import { localSlotTokens } from '../llm/local'
 import { correctedLater, settleLater } from './later-statements'
-import { allAtOnce, type Steps } from './in-steps'
+import { allAtOnce, inSteps, type Steps } from './in-steps'
 import { EXTRACTION_REMINDER, fitWindowChars } from './local-extraction-fit'
 import { commitmentKey, pushUnique, slugify } from './store'
 
@@ -270,6 +270,10 @@ export function* verifySteps(x: MeetingExtraction, preparedText: string): Steps<
   }
   return { ...settled, numeric_facts, commitments }
 }
+
+/** `verifyExtraction` with turns for the main process, which the windows need. */
+export const verifyInTurns = (x: MeetingExtraction, preparedText: string): Promise<MeetingExtraction> =>
+  inSteps(verifySteps(x, preparedText))
 
 export function verifyDealAmount(amount: Deal['amount'], transcript: string): boolean {
   if (!amount || correctedLater(amount.value, amount.quote, stripLanguageMarkers(transcript))) return false
