@@ -799,7 +799,7 @@ describe('the notice line reaches open windows synchronously', () => {
 
   it('imports BrowserWindow statically and does not dynamically import electron', () => {
     const { text } = readModuleSource(__dirname, './teams-meeting-notice')
-    expect(text).toContain("import { BrowserWindow } from 'electron'")
+    expect(text).toMatch(/^import \{[^}]*\bBrowserWindow\b[^}]*\} from 'electron'$/m)
     expect(text).toContain('BrowserWindow.getAllWindows()')
     expect(text).toContain('isDestroyed()')
     expect(text).not.toContain("import('electron').then")
