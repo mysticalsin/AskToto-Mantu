@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
+import { keptRecaps } from './kept-recap'
 import {
   OwnedOperationGate,
   RecapWriteCoordinator,
   beginOwnedMeetingExit,
   nextMeetingStart,
   persistRecapOnExit,
+  recapOwed,
+  takeLandedRecap,
   retireRecapWriteKeys
 } from './recap-write-coordinator'
 
@@ -130,7 +133,11 @@ describe('recap write coordination', () => {
   it('reports the current write failure without throwing or wedging that file', async () => {
     const coordinator = new RecapWriteCoordinator()
     const error = new Error('current disk failure')
-    await expect(coordinator.write('meeting.md', 'run-1', async () => { throw error })).resolves.toEqual({
+    await expect(
+      coordinator.write('meeting.md', 'run-1', async () => {
+        throw error
+      })
+    ).resolves.toEqual({
       status: 'current',
       error
     })
@@ -198,9 +205,17 @@ describe('meeting save ownership', () => {
     const first = deferred<string>()
     const second = deferred<string>()
     let currentOwner = 'meeting-a'
-    const a = gate.run('meeting-a', () => currentOwner, () => first.promise)
+    const a = gate.run(
+      'meeting-a',
+      () => currentOwner,
+      () => first.promise
+    )
     currentOwner = 'meeting-b'
-    const b = gate.run('meeting-b', () => currentOwner, () => second.promise)
+    const b = gate.run(
+      'meeting-b',
+      () => currentOwner,
+      () => second.promise
+    )
 
     second.resolve('b.md')
     await expect(b).resolves.toEqual({ status: 'current', value: 'b.md' })
@@ -266,5 +281,31 @@ describe('exit recap persistence', () => {
       })
     ).resolves.toEqual({ kind: 'created', value: 'meeting.md' })
     expect(create).toHaveBeenCalledWith('', undefined)
+  })
+})
+
+describe('a summary still being written when its meeting was left', () => {
+  it('is owed to that file until the finished text is written, then asks for one reread', async () => {
+    const kept = keptRecaps(vi.fn())
+    kept.keep('left-run', 'recap', { id: 'left-run', text: 'First line\nhalf' })
+    const update = vi.fn(async () => ({ ok: true }))
+    await persistRecapOnExit({
+      action: { runId: 'left-run', text: 'First line\nhalf', recapStatus: 'incomplete' },
+      path: Promise.resolve('/meetings/left.md'),
+      isPersisted: () => false,
+      markPersisted: vi.fn(),
+      create: vi.fn(),
+      update,
+      coordinator: new RecapWriteCoordinator()
+    })
+    expect(recapOwed('left.md')).toBe(true)
+    expect(takeLandedRecap('left.md')).toBe(false)
+
+    kept.add('left-run', ' and the rest')
+    kept.end('left-run', true)
+    await vi.waitFor(() => expect(recapOwed('left.md')).toBe(false))
+    expect(update).toHaveBeenLastCalledWith('/meetings/left.md', 'First line\nhalf and the rest', 'complete')
+    expect(takeLandedRecap('left.md')).toBe(true)
+    expect(takeLandedRecap('left.md')).toBe(false)
   })
 })

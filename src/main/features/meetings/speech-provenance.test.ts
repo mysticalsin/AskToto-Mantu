@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import {
@@ -57,6 +58,23 @@ describe('bounded meeting speech codec', () => {
       expect(projected.publicMarkdown).not.toContain('captureId')
       expect(projected.publicMarkdown).not.toContain('11111111')
     }
+  })
+
+  it('still reads a meeting saved while line breaks were kept in the written transcript', () => {
+    const text = 'Bonjour\nteam.'
+    const input = { ...line, text, speech: { ...line.speech!, segment: { ...line.speech!.segment, text } } }
+    const encoded = encodeSpeechTranscript([input], limits)
+    expect(encoded).toContain(':** Bonjour team.')
+    // The same frame as the earlier version wrote it: the raw break in the transcript and its hash.
+    const [before, after] = [':** Bonjour team.', ':** Bonjour\nteam.']
+    const transcript = (frame: string): string =>
+      frame.slice(frame.indexOf('\n') + 1, frame.indexOf('\n<!-- /metis-speech-transcript -->'))
+    const sha = (value: string): string => createHash('sha256').update(value).digest('hex')
+    const written = encoded.replace(before, after)
+    const earlier = written.replace(sha(transcript(encoded)), sha(transcript(written)))
+    const decoded = decodeMeetingSpeech(earlier, limits)
+    expect(decoded.ok && decoded.status).toBe('valid')
+    if (decoded.ok && decoded.status === 'valid') expect(decoded.lines[0].text).toBe(text)
   })
 
   it('rejects text edits even when the metadata JSON stays intact', () => {
