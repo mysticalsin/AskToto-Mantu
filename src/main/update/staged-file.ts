@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { hashFileInto } from '../infra/storage/file-digest'
 
 export async function stagedFileSize(path: string): Promise<number | null> {
   try {
@@ -11,13 +11,9 @@ export async function stagedFileSize(path: string): Promise<number | null> {
   }
 }
 
-/** Streamed (the installer is large); the feed's sha512 is base64. */
-export function stagedFileSha512Base64(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha512')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', reject)
-    stream.on('end', () => resolve(hash.digest('base64')))
-  })
+/** Read in blocks (the installer is large); the feed's sha512 is base64. */
+export async function stagedFileSha512Base64(path: string): Promise<string> {
+  const hash = createHash('sha512')
+  await hashFileInto(hash, path)
+  return hash.digest('base64')
 }
