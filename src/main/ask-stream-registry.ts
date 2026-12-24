@@ -5,8 +5,8 @@ export { askTiming } from './infra/observability/responsiveness-recorder'
 /** Abort handle of one in-flight ask, keyed by the renderer's ask id. */
 export type AskStreamRegistry = Map<string, { abort: () => void }>
 
-/** Said in place of an answer that a sign-out ended. */
-export const SIGNED_OUT_ANSWER = 'This stopped because you signed out.'
+/** Said in place of an answer that ended with the sign-in: signed out, expired or withdrawn by the company. */
+export const SIGNED_OUT_ANSWER = 'This stopped because your sign-in ended.'
 
 /**
  * Abort every in-flight ask and empty the registry. Used wherever the owner of those answers goes away:
@@ -14,10 +14,11 @@ export const SIGNED_OUT_ANSWER = 'This stopped because you signed out.'
  * only way a running answer stops, because askCancel is itself auth-gated (AUDIT-10): without it a provider
  * request keeps streaming, and billing, after sign-out. One handle that throws must not keep the rest alive.
  *
- * An aborted provider says nothing more. A window that lives on is told through `ended`; without it an answer, or
- * the summary a meeting is still waiting for, would look as if it were being written until the next start.
+ * An aborted provider says nothing more. A window that lives on must be told through `ended`, or an answer, and the
+ * summary a meeting is still waiting for, would look as if it were being written until the next start. Null: the
+ * window goes away as well.
  */
-export function abortAllAskStreams(streams: AskStreamRegistry, ended?: (id: string) => void): void {
+export function abortAllAskStreams(streams: AskStreamRegistry, ended: ((id: string) => void) | null): void {
   for (const [id, stream] of streams) {
     try {
       stream.abort()
