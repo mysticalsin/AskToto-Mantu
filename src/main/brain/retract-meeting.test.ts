@@ -668,6 +668,35 @@ describe('confidential flag (plan D3) and crash safety', () => {
 
     useStorageForTests()
     expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    expectFiledAgain()
+  })
+
+  it('finishes a removal that was called off when another computer has flagged the meeting again', async () => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    useStorageForTests()
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(pendingRetractions(s)).toEqual([])
+    expect(readMeetingExtraction(s, slugify(A))).toBeNull()
+    expect(readPerson(s, 'dina-dorn')).toBeNull()
+  })
+
+  it('leaves a removal that was called off as it is while the meeting gives no answer', async () => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    noAnswer((path) => basename(path) === A, 'EIO')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    useStorageForTests()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
     await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
     expectFiledAgain()
   })

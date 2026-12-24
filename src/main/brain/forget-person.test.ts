@@ -572,6 +572,22 @@ describe('forgetPerson while the disk does not answer', () => {
     expect(filesContaining('quentin', 'vale')).toEqual([])
   })
 
+  it('is not complete while a stored reading gives no answer, and no card names him from then on', async () => {
+    const reading = join(brainDir(s), 'meetings', `${slugify(A)}.json`)
+    utimesSync(reading, new Date(0), new Date(0)) // so that it is read, not remembered
+    silentReads.add(reading)
+    noAnswer((path) => path === reading, 'EIO')
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: false })
+
+    silentReads.clear()
+    useStorageForTests()
+    await publishAll(s)
+    expect(stillNamed()).toEqual([reading.replace(folder, '')])
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
   it('leaves someone whose name is one of his aliases on the pages', async () => {
     const his = readPerson(s, 'quentin-vale')
     if (!his) throw new Error('not seeded')

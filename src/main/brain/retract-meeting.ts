@@ -26,7 +26,7 @@ import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
 import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
 import { aliasMapForRemoval } from './alias-map-load'
-import { readFlaggedFiles } from './confidential-flags'
+import { readMeetingFlag } from './confidential-flags'
 import { meetingKeyOf } from './confidential-sources'
 import { resolveEntitySlug } from './corrections'
 import {
@@ -205,15 +205,30 @@ export async function resumePendingRetractions(
   updateIndex: UpdateIndex
 ): Promise<number> {
   const pending = Object.entries(readPending(s).items)
-  for (const [file, { reason, at }] of pending) {
-    if (reason === 'reclassify') await resumeReclassified(s, file, Date.parse(at), updateIndex)
-    else if (reason === 'confidential' && (await isUnflagged(s, file))) {
-      await withEntityLock(() => fileAgainInstead(s, file))
-      await resumeReclassified(s, file, CALLED_OFF, updateIndex)
-    } else if (reason === 'confidential' || reason === 'policy') await retractMeeting(s, file, { reason })
+  for (const [file, item] of pending) {
+    if (item.reason === 'confidential' || isCalledOff(item)) await resumeFlagged(s, file, updateIndex)
+    else if (item.reason === 'reclassify') await resumeReclassified(s, file, Date.parse(item.at), updateIndex)
+    else if (item.reason === 'policy') await retractMeeting(s, file, { reason: 'policy' })
     else await excise(s, file)
   }
   return pending.length
+}
+
+/** The flag in the meeting's file decides about a removal it began, at every start again. While the file gives no answer,
+ *  a removal that was called off here waits, and any other is finished. */
+async function resumeFlagged(s: Settings, file: string, updateIndex: UpdateIndex): Promise<void> {
+  const next = await withEntityLock(async (): Promise<'remove' | 'file again' | null> => {
+    const flagged = await readMeetingFlag(resolveMeetingsFolder(s), file)
+    const item = readPending(s).items[file]
+    const calledOff = !!item && isCalledOff(item)
+    if (!calledOff && item?.reason !== 'confidential') return null // finished meanwhile, or the meeting was deleted
+    if (flagged ?? !calledOff) return 'remove'
+    if (flagged === null) return null
+    if (!calledOff) await fileAgainInstead(s, file)
+    return 'file again'
+  })
+  if (next === 'remove') await retractMeeting(s, file, { reason: 'confidential' })
+  else if (next === 'file again') await resumeReclassified(s, file, Number.NEGATIVE_INFINITY, updateIndex)
 }
 
 /**
@@ -225,7 +240,7 @@ export async function resumePendingRetractions(
 async function resumeReclassified(s: Settings, file: string, began: number, updateIndex: UpdateIndex): Promise<void> {
   const look = await usableIndexAsync(s)
   if ('unavailable' in look) return
-  if (began !== CALLED_OFF && (look.index.ingested[file]?.at ?? 0) <= began) {
+  if ((look.index.ingested[file]?.at ?? 0) <= began) {
     await retractMeeting(s, file, { reason: 'reclassify' })
     return
   }
@@ -246,12 +261,9 @@ async function fileAgain(s: Settings, file: string, updateIndex: UpdateIndex): P
   if (!taken) throw new Error('the index gave no answer')
 }
 
-/** `at` of a reclassify that stands for a removal called off: the meeting is filed again whatever its row says. */
+/** A reclassify begun at this time stands for a removal called off: the meeting is filed again whatever its row says. */
 const CALLED_OFF = 0
-
-/** The file says that it is not confidential. One that gives no answer does not. */
-const isUnflagged = async (s: Settings, file: string): Promise<boolean> =>
-  (await readFlaggedFiles(resolveMeetingsFolder(s), [file])).length === 0
+const isCalledOff = ({ reason, at }: PendingItem): boolean => reason === 'reclassify' && Date.parse(at) === CALLED_OFF
 
 /** From here on no start finishes the removal: some of the facts may be gone already, so the meeting is filed again. */
 async function fileAgainInstead(s: Settings, file: string): Promise<void> {

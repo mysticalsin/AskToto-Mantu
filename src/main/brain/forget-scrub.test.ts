@@ -40,12 +40,30 @@ describe('a name as it is spelled elsewhere', () => {
     ['Jean-Pierre Dupont', 'JEAN\u2011PIERRE  DUPONT'],
     ["Sean O'Brien", 'Sean O\u2019Brien'],
     ['Maria Eduarda dos Santos Silva', 'Maria Eduarda dos Santos Silva'],
-    ['Juan Carlos de la Cruz Rodr\u00edguez', 'Juan Carlos de la Cruz Rodriguez']
+    ['Juan Carlos de la Cruz Rodr\u00edguez', 'Juan Carlos de la Cruz Rodriguez'],
+    ['J.P. Dupont', 'J. P. Dupont'],
+    ['Jean Dupont', 'jean.dupont'],
+    ['Jean Dupont (Acme)', 'Jean Dupont (Acme)'],
+    ['jean-pierre.de.la.fontaine@mail.acme-group.com', 'Jean-Pierre.de.la.Fontaine@mail.acme-group.com']
   ])('%s is found in a text that says %s', (name, spelled) => {
     for (const m of matchers(name)) {
       expect(m(`Call ${name}, please`)).toBe(true)
       expect(m(`Call ${spelled}, please`)).toBe(true)
     }
+  })
+  it.each([
+    ['Jean-Pierre', 'Invite Jean, Pierre and Luc'],
+    ['Grace Hope', 'We agreed with grace. Hope that works'],
+    ['Bill May', 'Send the bill; may slip'],
+    ['Mark Price', 'Left a mark\nPrice stays'],
+    ['A.J.', 'Plan A, J and K']
+  ])('%s is not found where its words only follow each other: %s', (name, text) => {
+    for (const m of matchers(name)) expect(m(text)).toBe(false)
+  })
+  it('is found with the sign that makes a short name long enough', () => {
+    const m = makeMatcher(['Bo \u{1F680}'])
+    expect(m('Call Bo \u{1F680} back')).toBe(true)
+    expect(m('Call Bo back')).toBe(false)
   })
   it('is not found in part of a name, or in its words in another order', () => {
     for (const m of matchers('Jean-Pierre Dupont')) {

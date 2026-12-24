@@ -1,15 +1,16 @@
 /**
  * Pure helpers for erasing one person from the brain (enterprise plan S4, "forget a person"). No IO.
  *
- * A person is identified by their surface FORMS (name, id, aliases). A text mentions them when the words of a form stand
- * in it in a row, whatever is between them ("Jean-Pierre", "O'Brien"), ignoring accents and case. `makeMatcher` tests
- * that; `scrubDeep` removes every array element that mentions the person and blanks any other string that does,
- * anywhere in a JSON value, so a new field added to an entity or an extraction cannot hide a mention. Erasure beats
- * fidelity: a scalar that mentions the person is emptied, and the callers re-validate the result with the real schema
- * and fall back to a smaller value if it no longer parses. `scrubExtractionOf` is the one rule for a stored meeting
- * extraction, shared by Forget person, ingest and the second pass.
+ * A person is identified by their surface FORMS (name, id, aliases). A text mentions them when a form stands in it as it
+ * is spelled, or its words in a row with only what joins a name between them ("Jean Pierre" for "Jean-Pierre", but not
+ * "Jean, Pierre"), ignoring accents and case. `makeMatcher` tests that, and `makeHashMatcher` the same where only
+ * hashes of the forms are left; `scrubDeep` removes every array element that mentions the person and blanks any other
+ * string that does, anywhere in a JSON value, so a new field added to an entity or an extraction cannot hide a mention.
+ * Erasure beats fidelity: a scalar that mentions the person is emptied, and the callers re-validate the result with the
+ * real schema and fall back to a smaller value if it no longer parses. `scrubExtractionOf` is the one rule for a stored
+ * meeting extraction, shared by Forget person, ingest and the second pass.
  */
-import { createHash } from 'node:crypto'
+import { hash } from 'node:crypto'
 import {
   AccountEntitySchema,
   DealEntitySchema,
@@ -28,46 +29,65 @@ const MIN_FORM = 3
 
 export const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 const WORD = /[\p{L}\p{N}]+/gu
 const wordsOf = (text: string): string => (fold(text).match(WORD) ?? []).join(' ')
 
+/** What stands between two words of one name, on one line: a dot only in "J. P." or "jean.dupont", after a longer word it
+ *  ends a sentence. A comma, a colon or a bracket stands between two people. */
+const JOINER =
+  "(?:[\\p{Zs}\\t\\p{Pd}\\p{Cf}'\u2019\u2018\u00b4`\u00b7_]|\\.(?:(?=[\\p{L}\\p{N}])|(?<=(?<![\\p{L}\\p{N}])[\\p{L}\\p{N}]{1,2}\\.)))+"
+const JOINER_HERE = new RegExp(JOINER, 'uy')
+
 /** Whole-word test over the given forms. Forms shorter than three characters are ignored (they match too much). */
 export function makeMatcher(forms: readonly string[]): Matcher {
-  const usable = [...new Set(forms.map(wordsOf).filter((f) => f.length >= MIN_FORM))]
-  if (usable.length === 0) return () => false
-  const runs = usable.map((f) => f.replaceAll(' ', '[^\\p{L}\\p{N}]+')).join('|')
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${runs})(?![\\p{L}\\p{N}])`, 'u')
+  const usable = (list: string[]): string[] => list.filter((f) => f.length >= MIN_FORM)
+  const spelled = usable(forms.map((f) => fold(f).trim())).map(escapeRe)
+  const joined = usable(forms.map(wordsOf)).map((f) => f.replaceAll(' ', JOINER))
+  const looks = [...new Set([...spelled, ...joined])]
+  if (looks.length === 0) return () => false
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${looks.join('|')})(?![\\p{L}\\p{N}])`, 'u')
   return (text) => re.test(fold(text))
 }
 
+const hashOf = (salt: string, folded: string): string => hash('sha256', `${salt}\0${folded}`).slice(0, 32)
+
 /** Salted hash of a normalised form: what the suppression list stores instead of the name. */
-export const formHash = (salt: string, form: string): string =>
-  createHash('sha256')
-    .update(`${salt}\0${fold(form).replace(/\s+/g, ' ').trim()}`)
-    .digest('hex')
-    .slice(0, 32)
+export const formHash = (salt: string, form: string): string => hashOf(salt, fold(form).replace(/\s+/g, ' ').trim())
 
-/** What a form is found under: its words, and how it is spelled, which is all that lists of older versions hold. */
-export const formHashes = (salt: string, form: string): string[] =>
-  [wordsOf(form), form].filter((f) => f.trim().length >= MIN_FORM).map((f) => formHash(salt, f))
+/** What a form is found under: its words, how it is spelled from its first to its last word, and all of it, which is
+ *  what lists of older versions hold. */
+export const formHashes = (salt: string, form: string): string[] => {
+  const spelled = fold(form).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+  const long = [wordsOf(form), spelled, form].filter((f) => f.trim().length >= MIN_FORM)
+  return [...new Set(long.map((f) => formHash(salt, f)))]
+}
 
-/** "Juan Carlos de la Cruz Rodriguez" */
-const MAX_WORDS = 6
+/** "jean-pierre.de.la.fontaine@mail.acme-group.com" */
+const MAX_WORDS = 10
 
-/** A matcher over salted hashes: any run of up to six words of the text whose hash is in the set counts as a mention. */
+/** The same test as `makeMatcher` over salted hashes, for forms of up to ten words. */
 export function makeHashMatcher(salt: string, hashes: ReadonlySet<string>): Matcher {
   if (hashes.size === 0) return () => false
-  const listed = (form: string): boolean => hashes.has(formHash(salt, form))
+  const listed = (form: string): boolean => form.length >= MIN_FORM && hashes.has(hashOf(salt, form))
   return (text) => {
-    const folded = fold(text)
-    const words = [...folded.matchAll(WORD)]
-    return words.some(({ index }, i) => {
-      let run = ''
-      return words.slice(i, i + MAX_WORDS).some((last) => {
-        run = run ? `${run} ${last[0]}` : last[0]
-        const spelled = folded.slice(index, last.index + last[0].length)
-        return listed(run) || (spelled !== run && listed(spelled))
-      })
+    const folded = fold(text).replace(/[\p{Zs}\t]+/gu, ' ')
+    const words = [...folded.matchAll(WORD)].map((w) => ({ word: w[0], from: w.index, to: w.index + w[0].length }))
+    const goesOn = words.map(({ from }, i) => {
+      if (i === 0) return false
+      JOINER_HERE.lastIndex = words[i - 1].to
+      return JOINER_HERE.test(folded) && JOINER_HERE.lastIndex === from
+    })
+    return words.some((first, i) => {
+      let run: string | null = first.word
+      if (listed(run)) return true
+      for (let last = i + 1; last < Math.min(i + MAX_WORDS, words.length); last += 1) {
+        run = run !== null && goesOn[last] ? `${run} ${words[last].word}` : null
+        const spelled = folded.slice(first.from, words[last].to)
+        if ((run !== null && listed(run)) || (spelled !== run && listed(spelled))) return true
+      }
+      return false
     })
   }
 }

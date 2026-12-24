@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,19 +10,24 @@ vi.mock('node:crypto', async (importOriginal) => {
   const real = await importOriginal<typeof import('node:crypto')>()
   return {
     ...real,
-    createHash: (...args: Parameters<typeof real.createHash>) => {
+    hash: (...args: Parameters<typeof real.hash>) => {
       hashed.times += 1
-      return real.createHash(...args)
+      return real.hash(...args)
     }
   }
+})
+vi.mock('./in-steps', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./in-steps')>()
+  return { ...real, inSteps: vi.fn(real.inSteps) }
 })
 vi.mock('electron')
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { brainDir, FORGOTTEN_FILE } from './brain-root'
 import { formHash } from './forget-scrub'
-import { addSuppressedForms, isSuppressed, suppressForgotten, unfinishedErasures } from './forget-suppress'
-import { publishIndexes } from './publish'
+import { addSuppressedForms, isSuppressed, suppressForgotten } from './forget-suppress'
+import { inSteps } from './in-steps'
+import { publishEntity, publishIndexes, wikiDir } from './publish'
 import { writePerson } from './store'
 
 const NAME = 'Jean-Pierre Dupont'
@@ -67,42 +72,76 @@ describe('a forgotten person', () => {
 })
 
 describe('pages while an erasure is unfinished', () => {
-  const person = (id: string, name: string, text = ''): Promise<void> =>
+  const ALIAS = 'Jay Dee'
+  const guest = (id: string, ...texts: string[]): Promise<void> =>
     writePerson(
       s,
       id,
       PersonEntitySchema.parse({
         id,
-        name,
-        commitments: Array.from({ length: 10 }, (_, i) => ({ text: `${text} ${i}`, by: name, meeting: 'a.md' }))
+        name: `Guest ${id}`,
+        meetings: [{ file: `${id}.md`, date: '2026-06-01', title: `Call with ${NAME}` }],
+        commitments: texts.map((text) => ({ text, by: `Guest ${id}`, meeting: `${id}.md` }))
       })
     )
-  /** How many hashes it takes to write the index pages. */
-  const cost = async (): Promise<number> => {
-    hashed.times = 0
+  const page = (id: string): string => join(wikiDir(s), 'people', `${id}.md`)
+  const publish = async (...ids: string[]): Promise<void> => {
+    for (const id of ids) await publishEntity(s, 'person', id, new Set())
     await publishIndexes(s, new Set())
-    return hashed.times
   }
 
-  it('are looked through for the names in the record that is still there, not word by word', async () => {
-    const people = 20
-    await person(ID, NAME)
-    for (let i = 0; i < people; i++)
-      await person(`guest-${i}`, `Guest ${i}`, 'sends the revised plan with the new estimate')
-    const before = await cost()
+  it.each([
+    'is still there',
+    'is gone another way',
+    'cannot be read',
+    'arrives after the first pages'
+  ])('say nothing of the person while their own record %s', async (state) => {
+    const record = join(brainDir(s), 'entities', 'person', `${ID}.json`)
+    await writePerson(s, ID, PersonEntitySchema.parse({ id: ID, name: NAME, aliases: [ALIAS] }))
+    await guest('one', `Call ${NAME} back`, `Ask ${ALIAS} for the plan`, 'Send the minutes')
+    const bytes = readFileSync(record)
+    if (state === 'cannot be read') writeFileSync(record, '{"id"')
+    else if (state !== 'is still there') rmSync(record)
+    await addSuppressedForms(s, [NAME, ALIAS, ID], [ID])
+    await publish(ID, 'one')
+    if (state === 'arrives after the first pages') {
+      writeFileSync(record, bytes)
+      await publish(ID, 'one')
+    }
 
-    await addSuppressedForms(s, [NAME, ID], [ID])
-
-    expect(await cost()).toBeLessThanOrEqual(before + 2 * people)
-    const erasures = unfinishedErasures(s)
-    expect(erasures?.isErased(ID)).toBe(true)
-    expect(erasures?.isErased('guest-1')).toBe(false)
-    expect(erasures?.mentions('Call Jean Pierre Dupont back')).toBe(true)
+    const index = readFileSync(join(wikiDir(s), 'index.md'), 'utf8')
+    expect(existsSync(page(ID))).toBe(false)
+    expect(readFileSync(page('one'), 'utf8')).toContain('Send the minutes')
+    expect(index).toContain('Guest one')
+    expect(index).toContain('[one.md]')
+    for (const text of [readFileSync(page('one'), 'utf8'), index]) expect(text).not.toMatch(/dupont|jay/i)
   })
 
-  it('leave nothing out once the record is gone another way', async () => {
-    await person('guest-1', 'Guest 1')
+  it('give the app a turn after each text of a long record, then show it as it is by then', async () => {
+    await guest('one', ...Array.from({ length: 40 }, (_, i) => `Send plan ${i}`))
     await addSuppressedForms(s, [NAME, ID], [ID])
-    expect(unfinishedErasures(s)).toBeNull()
+    vi.mocked(inSteps).mockImplementationOnce(async (look) => {
+      let turns = 0
+      while (!look.next().done) turns += 1
+      expect(turns).toBeGreaterThan(40)
+      await guest('one', 'Send the minutes', `Call ${NAME} back`)
+    })
+
+    await publish('one')
+
+    const text = readFileSync(page('one'), 'utf8')
+    expect(text).toContain('Send the minutes')
+    expect(text).not.toMatch(/Send plan|dupont/i)
+  })
+
+  it('cost the index no look through what it does not show', async () => {
+    for (let i = 0; i < 20; i++)
+      await guest(`g${i}`, ...Array.from({ length: 10 }, () => 'Send the revised plan with the new estimate'))
+    await addSuppressedForms(s, [NAME, ID], [ID])
+    hashed.times = 0
+
+    await publishIndexes(s, new Set())
+
+    expect(hashed.times).toBeLessThan(500) // the 200 promises alone would take thousands
   })
 })

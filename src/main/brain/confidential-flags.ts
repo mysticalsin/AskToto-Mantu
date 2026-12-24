@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { hasMeetingFlag } from '../features/meetings/meeting-document'
 import { getMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { mapWithConcurrency } from '../infra/concurrency'
+import { isClosedFile } from '../infra/storage/gateway'
 import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedMeetingAsync } from '../transcripts'
 
@@ -17,26 +18,29 @@ export interface FileFlags {
 
 const READ_CONCURRENCY = 16
 
+/** Whether a meeting is flagged confidential, by its own file. One that is gone, damaged or may not be read here counts
+ *  as flagged. Null while the file gives no answer. */
+export async function readMeetingFlag(folder: string, file: string, known?: FileFlags): Promise<boolean | null> {
+  try {
+    const maxBytes = getMeetingSpeechReadLimitBytes()
+    const raw = await storageAt(folder).read(file, maxBytes ? { maxBytes } : {})
+    if (raw.status !== 'ok') return raw.status === 'missing' || isClosedFile(raw) ? true : null
+    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, file))
+    if (!decoded.ok || !decoded.text) return true
+    const flagged = hasMeetingFlag(decoded.text, 'confidential')
+    known?.record(file, flagged)
+    return flagged
+  } catch {
+    return true
+  }
+}
+
 /** The names among `files` in `folder` that are flagged confidential or cannot be read. */
 export async function readFlaggedFiles(folder: string, files: string[], known?: FileFlags): Promise<string[]> {
-  const maxBytes = getMeetingSpeechReadLimitBytes()
-  const readOpts = maxBytes ? { maxBytes } : {}
-  const storage = storageAt(folder)
-  const flags = await mapWithConcurrency(files, READ_CONCURRENCY, async (f) => {
-    const before = known?.lookup(f)
-    if (before !== undefined) return before
-    try {
-      const raw = await storage.read(f, readOpts)
-      if (raw.status !== 'ok') return true
-      const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, f))
-      const md = decoded.ok ? decoded.text : ''
-      if (!md) return true
-      const flagged = hasMeetingFlag(md, 'confidential')
-      known?.record(f, flagged)
-      return flagged
-    } catch {
-      return true
-    }
-  })
+  const flags = await mapWithConcurrency(
+    files,
+    READ_CONCURRENCY,
+    async (f) => known?.lookup(f) ?? (await readMeetingFlag(folder, f, known)) ?? true
+  )
   return files.filter((_, i) => flags[i])
 }

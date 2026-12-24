@@ -29,8 +29,9 @@ import { listEntities, readAccount, readDeal, readMeetingExtraction, listMeeting
 import { AliasMapUnavailableError, loadAliasMap } from './alias-map-load'
 import { resolveEntitySlug, type AliasMap } from './corrections'
 import { isUser, readContact } from './who-said'
-import { scrubEntity, type AnyEntity } from './forget-scrub'
-import { unfinishedErasures } from './forget-suppress'
+import { scrubEntity, type AnyEntity, type Matcher } from './forget-scrub'
+import { isSuppressed, unfinishedErasures } from './forget-suppress'
+import { inSteps, type Steps } from './in-steps'
 import {
   AGENTS_MD,
   AI_NOTICE,
@@ -347,20 +348,30 @@ function renderDealPage(d: DealEntity, confidential: Set<string>): string {
 
 // ── Public entity publish/remove ──────────────────────────────────────────────────────────────────────
 
-/** Reads records for pages. Until an erasure has come to its end its person is not there, though their record is, and
- *  no other record says anything of them. */
-function recordsForPages(s: Settings) {
+function* lookThrough(value: unknown, mentions: Matcher): Steps<void> {
+  if (typeof value === 'string') {
+    mentions(value)
+    yield
+  } else if (value && typeof value === 'object')
+    for (const part of Object.values(value)) yield* lookThrough(part, mentions)
+}
+
+/** A record for its page. Until an erasure has come to its end its person is not there, though their record is, and no
+ *  other record says anything of them. */
+async function forPage<E extends AnyEntity>(
+  s: Settings,
+  kind: EntityKind,
+  id: string,
+  read: (s: Settings, id: string) => E | null
+): Promise<E | null> {
   const erasures = unfinishedErasures(s)
-  const shown = <E extends AnyEntity>(kind: EntityKind, record: E | null): E | null => {
-    if (!record || !erasures) return record
-    const { e, kept } = scrubEntity(kind, record, erasures.mentions)
-    return kept ? null : (e as E)
-  }
-  return {
-    person: (id: string) => (erasures?.isErased(id) ? null : shown('person', readContact(s, id))),
-    account: (id: string) => shown('account', readAccount(s, id)),
-    deal: (id: string) => shown('deal', readDeal(s, id))
-  }
+  if (!erasures) return read(s, id)
+  if (kind === 'person' && erasures.isErased(id)) return null
+  await inSteps(lookThrough(read(s, id), erasures.mentions)) // a long record takes long, and the app goes on meanwhile
+  const record = read(s, id)
+  if (!record) return null
+  const { e, kept } = scrubEntity(kind, record, erasures.mentions)
+  return kept ? null : (e as E)
 }
 
 /** Regenerate one entity's wiki page (full-file, idempotent). No-ops when publishing is off, or when the
@@ -380,21 +391,20 @@ export async function publishEntity(
   if (!confidential) return false
   let md: string | null = null
   let meetings: MeetingRef[] = []
-  const records = recordsForPages(s)
   if (kind === 'person') {
-    const p = records.person(id)
+    const p = await forPage(s, kind, id, readContact)
     if (p) {
       meetings = p.meetings
       md = renderPersonPage(p, confidential)
     }
   } else if (kind === 'account') {
-    const a = records.account(id)
+    const a = await forPage(s, kind, id, readAccount)
     if (a) {
       meetings = a.meetings
       md = renderAccountPage(a, confidential)
     }
   } else {
-    const d = records.deal(id)
+    const d = await forPage(s, kind, id, readDeal)
     if (d) {
       meetings = d.meetings
       md = renderDealPage(d, confidential)
@@ -504,7 +514,7 @@ export async function publishMeetingCard(
   const attendeeLinks: string[] = []
   if (extraction) {
     for (const p of extraction.people) {
-      if (!p.name.trim() || isUser(p.name, s.profile?.name ?? '')) continue
+      if (!p.name.trim() || isUser(p.name, s.profile?.name ?? '') || isSuppressed(s, p.name)) continue
       const pid = resolveEntitySlug(aliasMap, 'person', p.name)
       attendeeLinks.push(mdLink(p.name, `../people/${pid}.md`))
     }
@@ -610,21 +620,24 @@ export async function publishIndexes(s: Settings, knownConfidential?: Set<string
   ensureWikiDirs(s)
   const confidential = knownConfidential ?? (await readConfidentialMeetings(s))
 
-  const records = recordsForPages(s)
+  const erasures = unfinishedErasures(s)
   const accounts = listEntities(s, 'account')
-    .map(records.account)
+    .map((id) => readAccount(s, id))
     .filter((a): a is AccountEntity => !!a)
   const people = listEntities(s, 'person')
-    .map(records.person)
+    .filter((id) => !erasures?.isErased(id))
+    .map((id) => readContact(s, id))
     .filter((p): p is PersonEntity => !!p)
   const deals = listEntities(s, 'deal')
-    .map(records.deal)
+    .map((id) => readDeal(s, id))
     .filter((d): d is DealEntity => !!d)
 
   const recentMeetings = timelineRows(meetingRefsOf([...people, ...accounts, ...deals]), confidential).slice(0, 20)
   const topAccounts = topByActivity(accounts, confidential, 10)
   const topPeople = topByActivity(people, confidential, 10)
   const topDeals = topByActivity(deals, confidential, 10)
+
+  const titleOf = ({ title, file }: MeetingRef): string => (title && !erasures?.mentions(title) ? title : file)
 
   const updated = recentMeetings[0]?.date ?? ''
   const fm = buildFrontmatter([
@@ -650,9 +663,7 @@ export async function publishIndexes(s: Settings, knownConfidential?: Set<string
     '',
     section(
       'Recent meetings',
-      recentMeetings.map(
-        (m) => `- [${m.title || m.file}](meetings/${meetingSlug(m.file)}.md)${m.date ? ` — ${m.date}` : ''}`
-      )
+      recentMeetings.map((m) => `- [${titleOf(m)}](meetings/${meetingSlug(m.file)}.md)${m.date ? ` — ${m.date}` : ''}`)
     ),
     section(
       'Accounts',

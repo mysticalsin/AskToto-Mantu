@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
-import type { AccountEntity, DealEntity, EntityKind, MeetingExtraction, PersonEntity } from '@shared/brain'
+import {
+  MeetingExtractionSchema,
+  type AccountEntity,
+  type DealEntity,
+  type EntityKind,
+  type MeetingExtraction,
+  type PersonEntity
+} from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
@@ -42,6 +49,7 @@ import {
   countBrainRemoval,
   listEntities,
   listMeetingExtractions,
+  loadJsonBatch,
   readAccount,
   readDeal,
   readGraph,
@@ -139,6 +147,14 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   }
 }
 
+/** Whether one of these extractions gives no answer, or does only now: it may still name the person. */
+async function mayStillName(s: Settings, rels: string[]): Promise<boolean> {
+  let silent = false
+  const parse = (v: unknown): MeetingExtraction => MeetingExtractionSchema.parse(v)
+  const readNow = await loadJsonBatch(s, rels, parse, { unanswered: () => (silent = true) })
+  return silent || readNow.some((x) => x !== null)
+}
+
 export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
   const requested = String(rawId ?? '').trim()
   if (!requested) return { ok: false, error: 'No person given.' }
@@ -190,9 +206,13 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   }
 
   // 2. Stored meeting extractions.
+  const notRead: string[] = []
   for (const fileSlug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, fileSlug)
-    if (!x) continue
+    if (!x) {
+      notRead.push(join('meetings', `${fileSlug}.json`))
+      continue
+    }
     const r = scrubExtractionOf(x, m, transcriptOf(s, x))
     if (r.items === 0) continue
     await writeMeetingExtraction(s, fileSlug, r.x)
@@ -203,7 +223,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
 
   // 3. Every other entity.
   const removedKeys = new Set<string>()
-  let unscrubbed = false // an entity that could not be rewritten still names the person
+  let unscrubbed = await mayStillName(s, notRead) // so does an entity that could not be rewritten
   const unread: string[] = [] // merged away, or a record that gives no answer: its page may name the person
   for (const c of person.commitments) removedKeys.add(keyFp(c.text))
   for (const kind of KINDS) {
