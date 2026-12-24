@@ -239,12 +239,7 @@ export function runtimeRoleVerdict(sidecars, expectRuntime) {
   if (duplicated.length > 0) return { ok: false, failure: 'duplicate_runtime_after_relaunch', counts }
   if (expectRuntime) {
     const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
-    if (total !== 1)
-      return {
-        ok: false,
-        failure: total === 0 ? 'runtime_missing_after_relaunch' : 'multiple_runtime_roles_after_relaunch',
-        counts
-      }
+    if (total !== 1) return { ok: false, failure: total === 0 ? 'runtime_missing_after_relaunch' : 'multiple_runtime_roles_after_relaunch', counts }
   }
   return { ok: true, counts }
 }
@@ -267,10 +262,7 @@ export function unreapedDeadRegistryCount({ registry, records, table }) {
   )
   return registry.filter(
     (record) =>
-      record.kind === 'spawned' &&
-      typeof record.pid === 'number' &&
-      !livePids.has(record.pid) &&
-      !accountedDeadPids.has(record.pid)
+      record.kind === 'spawned' && typeof record.pid === 'number' && !livePids.has(record.pid) && !accountedDeadPids.has(record.pid)
   ).length
 }
 
@@ -340,11 +332,7 @@ function terminalRow(scenario, cycle, status, detail = {}) {
   return { scenario, cycle, status, ...detail }
 }
 
-export function createProfilePlan({
-  profileMode,
-  makeProfile = () => mkdtempSync(join(tmpdir(), 'metis-hk-m-')),
-  remove = removeTempDir
-}) {
+export function createProfilePlan({ profileMode, makeProfile = () => mkdtempSync(join(tmpdir(), 'metis-hk-m-')), remove = removeTempDir }) {
   if (!PROFILE_MODES.includes(profileMode)) throw new Error(`unsupported HK-M profile mode: ${profileMode}`)
   let sharedProfile = null
   return {
@@ -479,8 +467,7 @@ export function scenarioStillStarting(proof) {
 export function setupFailure(records) {
   const record = records.find((entry) => entry.event === 'hk-m.setup-failed')
   if (!record) return null
-  const errorClass =
-    typeof record.error === 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(record.error) ? record.error : 'Error'
+  const errorClass = typeof record.error === 'string' && /^[A-Za-z_$][\w$]{0,63}$/.test(record.error) ? record.error : 'Error'
   return `setup_failed:${errorClass}`
 }
 
@@ -574,14 +561,7 @@ export function runMemorySummary(host, rows) {
  * Starts the app again on the profile the killed instance used, then requires at most one process per runtime
  * role (exactly one when the row had started a model) and nothing owned left over after this instance is killed.
  */
-async function relaunchAndCountRuntimes({
-  executable,
-  installRoot,
-  profile,
-  env,
-  expectRuntime,
-  sharedProfileState = null
-}) {
+async function relaunchAndCountRuntimes({ executable, installRoot, profile, env, expectRuntime, sharedProfileState = null }) {
   const readyBaseline = countEvent(readAudit(profile), 'app.renderer.ready')
   const child = spawn(executable, [], {
     env: { ...env, METIS_HK_M_SCENARIO: expectRuntime ? 'model-starting' : 'idle' },
@@ -599,11 +579,7 @@ async function relaunchAndCountRuntimes({
   let ownedAtKill = []
   try {
     const readyDeadline = boundedDeadline(READY_TIMEOUT_MS)
-    while (
-      !exited &&
-      Date.now() < readyDeadline &&
-      countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline
-    ) {
+    while (!exited && Date.now() < readyDeadline && countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
       await sleep(POLL_MS)
     }
     if (exited || countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
@@ -648,16 +624,7 @@ async function relaunchAndCountRuntimes({
   }
 }
 
-async function runCycle({
-  executable,
-  installRoot,
-  scenario,
-  cycle,
-  timings,
-  supervisionMode,
-  profileLease = null,
-  sharedProfileState = null
-}) {
+async function runCycle({ executable, installRoot, scenario, cycle, timings, supervisionMode, profileLease = null, sharedProfileState = null }) {
   const rootResidents = ownedProcesses(listProcesses('darwin'), { mainPid: null, installRoot, platform: 'darwin' })
   if (rootResidents.length > 0) {
     return terminalRow(scenario, cycle, 'FAIL', { failure: 'install_root_busy', before: roleCounts(rootResidents) })
@@ -716,14 +683,7 @@ async function runCycle({
       const table = listProcesses('darwin')
       const owned = ownedProcesses(table, { mainPid: child.pid, installRoot, platform: 'darwin' })
       const sidecars = owned.filter((entry) => entry.pid !== child.pid)
-      return {
-        records,
-        registry,
-        table,
-        owned,
-        sidecars,
-        proof: scenarioEvidence(scenario, { records, registry, sidecars })
-      }
+      return { records, registry, table, owned, sidecars, proof: scenarioEvidence(scenario, { records, registry, sidecars }) }
     }
     // The app stamps each row's marker once its work is genuinely in flight (a model can take a while to load),
     // so wait for it rather than killing main on a fixed timer.
@@ -813,8 +773,7 @@ async function runCycle({
           sharedProfileState
         })
         if (!relaunch.ok) {
-          if (relaunch.failure === 'budget_exhausted')
-            return terminalRow(scenario, cycle, 'NOT_RUN', { failure: 'budget_exhausted' })
+          if (relaunch.failure === 'budget_exhausted') return terminalRow(scenario, cycle, 'NOT_RUN', { failure: 'budget_exhausted' })
           return terminalRow(scenario, cycle, 'FAIL', {
             failure: relaunch.failure,
             relaunch: { runtimes: relaunch.counts ?? {} },
@@ -860,11 +819,7 @@ async function finalSigtermCheck({ executable, installRoot, profile, supervision
   const owned = () => ownedProcesses(listProcesses('darwin'), { mainPid: child.pid, installRoot, platform: 'darwin' })
   try {
     const readyDeadline = boundedDeadline(READY_TIMEOUT_MS)
-    while (
-      !exited &&
-      Date.now() < readyDeadline &&
-      countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline
-    ) {
+    while (!exited && Date.now() < readyDeadline && countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
       await sleep(POLL_MS)
     }
     if (exited || countEvent(readAudit(profile), 'app.renderer.ready') <= readyBaseline) {
@@ -888,10 +843,7 @@ async function finalSigtermCheck({ executable, installRoot, profile, supervision
     }
     for (const entry of left) hardKill(entry.pid)
     const verdict = finalSigtermVerdict(left)
-    return terminalRow('final-sigterm', 0, 'FAIL', {
-      failure: verdict.failure,
-      processes: { survivors: verdict.survivors }
-    })
+    return terminalRow('final-sigterm', 0, 'FAIL', { failure: verdict.failure, processes: { survivors: verdict.survivors } })
   } finally {
     if (child.pid && !exited) hardKill(child.pid)
   }

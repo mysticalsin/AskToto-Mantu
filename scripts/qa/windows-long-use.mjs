@@ -727,6 +727,8 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         async (result) => {
           await atBar()
           await press('History')
+          // The button stands under the list, so it moves until the meetings are there.
+          await waitFor(() => sees(`Show all ${MEETINGS}`), 60_000, 'History did not list the meetings')
           const full = 'Open the full Mantu Intelligence dashboard'
           // The first real content is the row of counts, shown early or with the rest.
           const counts = `[...document.querySelectorAll('div')].some((d) => !d.childElementCount && d.textContent === 'Connections')`
@@ -736,8 +738,9 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           await evaluate(
             `${MEASURE}; window.__first = window.__measure('pointerdown', () => ${counts}, 60000); window.__whole = window.__measure('pointerdown', () => ${whole}, 60000); 1`
           )
-          await click(await point('Intelligence'))
           const tab = session.page()
+          const button = `[...document.querySelectorAll('button')].find((b) => b.title === 'Open Intelligence')`
+          await click(await tab.evaluate(still(button), 20_000))
           for (const [what, promise, shown] of [
             ['Intelligence, first content', 'window.__first', 'its counts'],
             ['Intelligence, full dashboard button', 'window.__whole', `its counts and "${full}"`]

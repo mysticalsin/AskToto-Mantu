@@ -153,8 +153,8 @@ if (walk && process.type === 'browser' && require('node:worker_threads').isMainT
   // Every helper has the same command line; only the app knows which is which (windows-long-use.mjs, processesOf).
   const names = join(walk, 'processes.json')
   setInterval(() => {
-    const helpers = app.getAppMetrics().filter((metric) => metric.type === 'Utility')
     try {
+      const helpers = app.getAppMetrics().filter((metric) => metric.type === 'Utility')
       fs.writeFileSync(
         `${names}.tmp`,
         JSON.stringify(Object.fromEntries(helpers.map((m) => [m.pid, m.name || m.serviceName])))
