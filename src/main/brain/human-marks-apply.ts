@@ -31,7 +31,7 @@ export async function settleCommitment(
   dealSlug: string,
   text: string,
   status: 'open' | 'kept' | 'broken'
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; people?: string[] }> {
   return withEntityLock(async () => {
     const key = commitmentKey(text)
     const readDealFile = readDeal(s, dealSlug)
@@ -53,6 +53,7 @@ export async function settleCommitment(
     }
     await writeDeal(s, dealSlug, deal)
     // Mirror onto the named person's own ledger when one holds the same promise.
+    const people: string[] = []
     for (const pslug of listEntities(s, 'person')) {
       const readPersonFile = readPerson(s, pslug)
       if (!readPersonFile?.commitments?.some((c) => commitmentKey(c.text) === key && c.status !== 'rejected')) continue
@@ -62,8 +63,9 @@ export async function settleCommitment(
         if (commitmentKey(c.text) === key) c.status = status
       }
       await writePerson(s, pslug, person)
+      people.push(pslug)
     }
-    return { ok: true }
+    return people.length ? { ok: true, people } : { ok: true }
   })
 }
 

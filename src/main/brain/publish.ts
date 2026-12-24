@@ -215,11 +215,21 @@ function timelineSection(rows: MeetingRef[]): string {
   return `## Timeline\n\n${lines.join('\n')}\n`
 }
 
-function commitmentsSection(rows: LedgerCommitment[]): string {
+/** The current name of the record a said name leads to. The said one stands where an erasure touches it. */
+function currentName(s: Settings, kind: EntityKind, id: string, said: string): string {
+  const read = kind === 'person' ? readContact : kind === 'account' ? readAccount : readDeal
+  const name = read(s, id)?.name
+  if (!name) return said
+  const erasures = unfinishedErasures(s)
+  const touched = erasures?.mentions(name) || (kind === 'person' && (erasures?.isErased(id) || isSuppressed(s, name)))
+  return touched ? said : name
+}
+
+function commitmentsSection(rows: LedgerCommitment[], owner: (said: string) => string): string {
   if (rows.length === 0) return '## Open commitments\n\nNone open.\n'
   const lines = rows.map((c) => {
     const due = c.due_hint ? ` (${c.due_hint})` : ''
-    return `- ${c.by} owes: ${c.text}${due} — [${c.meeting}](../meetings/${meetingSlug(c.meeting)}.md)`
+    return `- ${owner(c.by)} owes: ${c.text}${due} — [${c.meeting}](../meetings/${meetingSlug(c.meeting)}.md)`
   })
   return `## Open commitments\n\n${lines.join('\n')}\n`
 }
@@ -231,7 +241,7 @@ function changelogSection(rows: ChangeRow[]): string {
 
 // ── Person page ────────────────────────────────────────────────────────────────────────────────────────
 
-function renderPersonPage(p: PersonEntity, confidential: Set<string>): string {
+function renderPersonPage(p: PersonEntity, confidential: Set<string>, owner: (said: string) => string): string {
   const id = p.id || slugify(p.name)
   const role = renderNonNumeric(p.role_provenance, confidential)
   const org = renderNonNumeric(p.org_provenance, confidential)
@@ -260,7 +270,7 @@ function renderPersonPage(p: PersonEntity, confidential: Set<string>): string {
     '',
     timelineSection(rows),
     '',
-    commitmentsSection(openCommitmentRows(p.commitments ?? [], confidential)),
+    commitmentsSection(openCommitmentRows(p.commitments ?? [], confidential), owner),
     '',
     changelog
   ].join('\n')
@@ -301,7 +311,7 @@ function formatAmount(v: unknown): string {
   return `${formatNumber(vv.value)} ${vv.currency}`
 }
 
-function renderDealPage(d: DealEntity, confidential: Set<string>): string {
+function renderDealPage(d: DealEntity, confidential: Set<string>, owner: (said: string) => string): string {
   const id = d.id || slugify(d.name)
   const stage = renderNonNumeric(d.stage_provenance, confidential)
   const band = renderNonNumeric(d.win_likelihood_band_provenance, confidential)
@@ -340,7 +350,7 @@ function renderDealPage(d: DealEntity, confidential: Set<string>): string {
     '',
     timelineSection(rows),
     '',
-    commitmentsSection(openCommitmentRows(d.commitments, confidential)),
+    commitmentsSection(openCommitmentRows(d.commitments, confidential), owner),
     '',
     changelog
   ].join('\n')
@@ -384,19 +394,25 @@ export async function publishEntity(
   s: Settings,
   kind: EntityKind,
   id: string,
-  knownConfidential?: Set<string>
+  knownConfidential?: Set<string>,
+  knownAliases?: AliasMap | null
 ): Promise<boolean> {
   if (!s.publishBrainPages || !id) return true
   ensureWikiDirs(s)
   const confidential = knownConfidential ?? (await readConfidentialMeetings(s).catch(() => null))
   if (!confidential) return false
+  // Person and deal pages name promise owners. With no answer they keep the said names.
+  const aliases =
+    kind === 'account' ? null : knownAliases === undefined ? await loadAliasMap(s).catch(() => null) : knownAliases
+  const owner = (said: string): string =>
+    aliases ? currentName(s, 'person', resolveEntitySlug(aliases, 'person', said), said) : said
   let md: string | null = null
   let meetings: MeetingRef[] = []
   if (kind === 'person') {
     const p = await forPage(s, kind, id, readContact)
     if (p) {
       meetings = p.meetings
-      md = renderPersonPage(p, confidential)
+      md = renderPersonPage(p, confidential, owner)
     }
   } else if (kind === 'account') {
     const a = await forPage(s, kind, id, readAccount)
@@ -408,7 +424,7 @@ export async function publishEntity(
     const d = await forPage(s, kind, id, readDeal)
     if (d) {
       meetings = d.meetings
-      md = renderDealPage(d, confidential)
+      md = renderDealPage(d, confidential, owner)
     }
   }
   // QA #11: an entity whose EVERY meeting is confidential must get NO page. The rendered body is already
@@ -512,27 +528,20 @@ export async function publishMeetingCard(
   if (extraction && !aliases) return false // leave the card as it is rather than link to a wrong record
   const aliasMap: AliasMap = aliases ?? new Map()
 
-  const attendeeLinks: string[] = []
-  if (extraction) {
-    for (const p of extraction.people) {
-      if (!p.name.trim() || isUser(p.name, s.profile?.name ?? '') || isSuppressed(s, p.name)) continue
-      const pid = resolveEntitySlug(aliasMap, 'person', p.name)
-      attendeeLinks.push(mdLink(p.name, `../people/${pid}.md`))
-    }
+  const link = (kind: EntityKind, said: string): string => {
+    const id = resolveEntitySlug(aliasMap, kind, said)
+    return mdLink(currentName(s, kind, id, said), `../${KIND_DIR[kind]}/${id}.md`)
   }
-  const accountLink =
-    extraction?.account && extraction.account.name.trim()
-      ? mdLink(
-          extraction.account.name,
-          `../accounts/${resolveEntitySlug(aliasMap, 'account', extraction.account.name)}.md`
-        )
-      : ''
+  const people = new Set<string>() // two said names can lead to one record, which is listed once
+  for (const p of extraction?.people ?? []) {
+    if (!p.name.trim() || isUser(p.name, s.profile?.name ?? '') || isSuppressed(s, p.name)) continue
+    people.add(link('person', p.name))
+  }
+  const attendeeLinks = [...people]
+  const accountLink = extraction?.account?.name.trim() ? link('account', extraction.account.name) : ''
   let dealLink = ''
   if (extraction?.deal && (extraction.deal.name || accountLink)) {
-    const fallbackName = `${extraction.account?.name ?? 'Unknown'} deal`
-    const dealName = extraction.deal.name || fallbackName
-    const dealId = resolveEntitySlug(aliasMap, 'deal', dealName)
-    dealLink = mdLink(dealName, `../deals/${dealId}.md`)
+    dealLink = link('deal', extraction.deal.name || `${extraction.account?.name ?? 'Unknown'} deal`)
   }
 
   const fmFields: Array<[string, string]> = [
@@ -716,11 +725,11 @@ export async function publishForExtraction(
   if (accountSlug) await publishEntity(s, 'account', accountSlug, confidential)
   for (const p of x.people) {
     if (!p.name.trim()) continue
-    await publishEntity(s, 'person', resolveEntitySlug(aliasMap, 'person', p.name), confidential)
+    await publishEntity(s, 'person', resolveEntitySlug(aliasMap, 'person', p.name), confidential, aliasMap)
   }
   if (x.deal && (x.deal.name || accountSlug)) {
     const dslug = resolveEntitySlug(aliasMap, 'deal', x.deal.name || `${x.account?.name ?? 'unknown'} deal`)
-    await publishEntity(s, 'deal', dslug, confidential)
+    await publishEntity(s, 'deal', dslug, confidential, aliasMap)
   }
   // The map ingestExtraction already built for this merge (ingest.ts) — the card's links must resolve
   // through the SAME one mergeExtraction routed the entities with, and rebuilding it here would be a
@@ -743,7 +752,7 @@ export async function publishAll(s: Settings): Promise<void> {
   const aliases = await loadAliasMap(s).catch(() => null)
   let unwritten = false
   for (const kind of ['person', 'account', 'deal'] as const) {
-    for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential)
+    for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential, aliases)
   }
   for (const slug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, slug)

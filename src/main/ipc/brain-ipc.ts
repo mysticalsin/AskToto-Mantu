@@ -50,6 +50,8 @@ import {
   resolveEntitySlug
 } from '../brain/corrections'
 import { publishEntity, removeFromWiki } from '../brain/publish'
+import { publishRenamed } from '../brain/publish-correction'
+import type { EntityKind } from '@shared/brain'
 import { computeAttention } from '../brain/attention'
 import { VALUE_CHANGED_ERROR } from '../brain/field-provenance'
 import { openIntelligenceWindow } from '../intelligence'
@@ -127,6 +129,20 @@ export interface BrainIpcDependencies {
 /** Fixed text for an unexpected store failure: a raw filesystem message can carry an absolute path. */
 const OUTCOME_SAVE_ERROR = 'Could not save the outcome. Try again.'
 const DECISION_SAVE_ERROR = 'Could not save the decision. Try again.'
+
+// The change is saved by now, so a page that cannot be written is logged and the change still counts.
+function pageNotWritten(error: unknown): void {
+  mainLog.warn(`[brain] published page not updated: ${error instanceof Error ? error.name : typeof error}`)
+}
+
+async function republish(kind: EntityKind, id: string): Promise<void> {
+  await publishEntity(getSettings(), kind, id).catch(pageNotWritten)
+}
+
+// Not awaited: a record can have hundreds of meetings.
+function republishAround(kind: EntityKind, ids: string[]): void {
+  void publishRenamed(getSettings(), kind, ids).catch(pageNotWritten)
+}
 
 export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
@@ -469,6 +485,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       if (!updated) return { ok: false, error: 'Deal not found.' }
       await markBrainChanged(getSettings())
       auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
+      await republish('deal', resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug))
       return { ok: true }
     } catch (error) {
       // The error class only: a filesystem message can carry an absolute path.
@@ -509,6 +526,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
         'brain.deal.decision',
         decision ? { result: decision.result, category: decision.reason_category } : { cleared: true }
       )
+      await republish('deal', slug)
       return { ok: true }
     } catch (error) {
       // The error class only: a filesystem message can carry an absolute path.
@@ -538,7 +556,8 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     const r = await renameEntity(getSettings(), { kind, id, newName })
     if (!r.ok) return r
     await markBrainChanged(getSettings())
-    await publishEntity(getSettings(), kind, id) // Task MI-5: keep the wiki page in sync with the live rename
+    await republish(kind, id) // Task MI-5: keep the wiki page in sync with the live rename
+    republishAround(kind, [id])
     // alsoFixAsr composition lives here, not in corrections.ts (that module owns brain-entity
     // mutations only) — appends the {from, to} pair to settings.asrCorrections in the exact shape
     // commitLine's correctionsRef consumer expects (see lib/listen.ts), so the live transcript stops
@@ -575,9 +594,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       await markBrainChanged(getSettings())
       auditLog('brain.entity.merged', { kind: parsed.data.kind })
       // Task MI-5: the survivor's page picks up the merged-in data; the source's stale page is removed.
-      const s = getSettings()
-      await publishEntity(s, parsed.data.kind, parsed.data.intoId)
-      await removeFromWiki(s, parsed.data.kind, parsed.data.fromId)
+      const { kind, fromId, intoId } = parsed.data
+      await republish(kind, intoId)
+      await removeFromWiki(getSettings(), kind, fromId).catch(pageNotWritten)
+      republishAround(kind, [intoId, fromId])
     }
     return r
   })
@@ -599,8 +619,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       await markBrainChanged(s)
       auditLog('brain.entity.unmerged', {})
       if (journalEntry && journalEntry.kind === 'entity_merge') {
-        await publishEntity(s, journalEntry.payload.kind, journalEntry.payload.fromId)
-        await publishEntity(s, journalEntry.payload.kind, journalEntry.payload.intoId)
+        const { kind, fromId, intoId } = journalEntry.payload
+        await republish(kind, fromId)
+        await republish(kind, intoId)
+        republishAround(kind, [fromId, intoId])
       }
     }
     return r
@@ -627,6 +649,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (r.ok) {
       await markBrainChanged(getSettings())
       auditLog('brain.commitment.rejected', {})
+      // The same slugs rejectCommitment wrote to.
+      await republish('person', brainSlugify(parsed.data.personSlug))
+      if (parsed.data.dealSlug) await republish('deal', brainSlugify(parsed.data.dealSlug))
     }
     return r
   })
@@ -720,15 +745,14 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     const s = getSettings()
     const aliasMap = await loadAliasMap(s).catch(() => null)
     if (!aliasMap) return { ok: false, error: NAMES_UNANSWERED }
-    const r = await settleCommitment(
-      s,
-      resolveEntitySlug(aliasMap, 'deal', deal),
-      text,
-      status as 'open' | 'kept' | 'broken'
-    )
+    const dealId = resolveEntitySlug(aliasMap, 'deal', deal)
+    const settled = await settleCommitment(s, dealId, text, status as 'open' | 'kept' | 'broken')
+    const { people = [], ...r } = settled
     if (r.ok) {
       await markBrainChanged(getSettings())
       auditLog('brain.commitment.settled', { status })
+      await republish('deal', dealId)
+      for (const person of people) await republish('person', person)
     }
     return r
   })
