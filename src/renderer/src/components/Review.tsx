@@ -47,6 +47,7 @@ import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
+import { LastQuestion, SECTION_LABEL, type AskedQuestion } from './review/LastQuestion'
 import { SaveFailedNotice } from './review/save-failed'
 import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
 import {
@@ -102,10 +103,6 @@ const NOTES_FIELD_CLASS = [
   'scroll-thin no-drag focus-ring w-full resize-y rounded-xl border border-[var(--color-hair-soft)]',
   'bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)]'
 ].join(' ')
-const SECTION_LABEL = [
-  'mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide',
-  'text-[color:var(--color-ink-3)]'
-].join(' ')
 const EMPTY_NOTE = 'm-0 text-[13px] text-[color:var(--color-ink-2)]'
 
 /**
@@ -119,6 +116,7 @@ export const Review = memo(function Review({
   mode = 'general',
   recap,
   recapStatus,
+  lastQuestion,
   lines: liveLines,
   savedPath,
   saveError,
@@ -163,6 +161,7 @@ export const Review = memo(function Review({
   recap: AnswerState | null
   /** Durable generation outcome read from the meeting file. Absent means legacy/unspecified. */
   recapStatus?: RecapStatus
+  lastQuestion?: AskedQuestion | null
   lines: TranscriptLine[]
   savedPath: string | null
   saveError: string | null
@@ -1028,6 +1027,7 @@ export const Review = memo(function Review({
 
       {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
+      {lastQuestion && <LastQuestion asked={lastQuestion} />}
       <section ref={summaryRef} tabIndex={-1} data-review-summary="">
         <div className={SECTION_LABEL}>
           <ListTree size={12} /> Summary
@@ -1231,7 +1231,7 @@ export const Review = memo(function Review({
           </>
         ) : (
           <>
-            {isPastMeeting && !hasSummary && !recap?.error && onGenerateRecap && (
+            {isPastMeeting && !hasSummary && !recap?.error && !owed && onGenerateRecap && (
               <Chip onClick={() => onGenerateRecap(better)} variant="accent" disabled={recap?.streaming}>
                 {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
                 {recap?.streaming ? null : 'Generate recap'}
@@ -1248,7 +1248,7 @@ export const Review = memo(function Review({
                 {notesCopied ? 'Copied' : 'Copy Summary'}
               </Chip>
             )}
-            {hasSummary && !recap?.error && onRetryRecap && (
+            {hasSummary && !recap?.error && !owed && onRetryRecap && (
               <TextButton
                 onClick={async () => {
                   // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.

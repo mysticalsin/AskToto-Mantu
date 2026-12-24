@@ -1015,7 +1015,7 @@ import { devEnv, devToolsEnabled } from './dev-env'
 import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
-import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { abortAllAskStreams, askTiming, boundedAnswerAskId, SIGNED_OUT_ANSWER } from './ask-stream-registry'
 import { answerInstantly } from './instant-answer-ask'
 import { createSsoOverlayHandoff } from './auth-browser-focus'
 import { createAskMemory, createGeneralAnswerCache } from './features/answer-cache'
@@ -4621,8 +4621,8 @@ const screenObservation = createScreenObservation({
     process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
   backgroundAllowed: () => getSettings().backgroundScreenContext === true,
   prewarmAllowed: () => getSettings().screenHoverPrewarm === true,
-  onSourceChange: (sourceId, at) => {
-    currentMeetingContexts()?.observeScreen(sourceId, at)
+  onSourceChange: (sourceId, at, revoked) => {
+    currentMeetingContexts()?.observeScreen(sourceId, at, revoked)
     if (sourceId === null) void contextGrants?.revokeAll('screen_revoked') // stop, sign-out, lock, Private View
   },
   audit: (event, data) => auditLog(event, data)
@@ -4741,7 +4741,7 @@ function revokePrivilegedSurface(): void {
   invalidateCloudSttOwner() // closes authenticated live-speech sockets and invalidates their callbacks
   closeIntelligenceWindow() // account-scoped state belongs to the session being cleared or replaced
   revokeCoachSurface() // coach window and its session; no coach IPC until the next sign-in
-  abortAllAskStreams(streams) // askCancel is auth-gated, so a running answer would outlive the sign-out
+  abortAllAskStreams(streams, (id) => win?.webContents.send(IPC.streamError, { id, message: SIGNED_OUT_ANSWER })) // askCancel is auth-gated
   activeGeneralAnswerCache?.dropMemory() // drop hot in-memory general answer cache on sign-out
   reconcileMemoryAccess() // G19: the owner's memory partition ends with the session
   credentialLifecycle.onSessionCleared() // G20: the inventory's sign-out cleanup, on every way a session ends

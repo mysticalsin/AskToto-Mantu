@@ -38,6 +38,8 @@ type OnQuestion = NonNullable<Parameters<typeof import('../../lib/listen').useLi
 
 export interface AskControllerDeps {
   ask: AskHandle
+  /** The summary of the meeting that just ended. */
+  recap: Pick<AskHandle, 'answer' | 'cancel'>
   suggest: AskHandle
   speculative: AskHandle
   listen: ListenHandle
@@ -72,6 +74,7 @@ export interface AskControllerDeps {
 export function useAskController(deps: AskControllerDeps) {
   const {
     ask,
+    recap,
     suggest,
     speculative,
     listen,
@@ -184,13 +187,18 @@ export function useAskController(deps: AskControllerDeps) {
   // No-Decision Honk (innovation #5): once per meeting, when the conversation sounds like it's wrapping
   const honkedRef = useRef(false)
   const manualSuggestIdRef = useRef<string | null>(null)
+  const manualSuggestTextRef = useRef('') // as typed: the run's own prompt carries the transcript slot
+  const typedSuggestion = useCallback(
+    () => ({ id: manualSuggestIdRef.current, text: manualSuggestTextRef.current }),
+    []
+  )
   const hasManualSuggest = (): boolean =>
     manualSuggestIdRef.current !== null &&
     (suggest.answer?.id === manualSuggestIdRef.current || suggest.currentId?.() === manualSuggestIdRef.current)
   useEffect(() => {
-    if (listen.listening)
-      honkedRef.current = false // new session re-arms the honk
-    else manualSuggestIdRef.current = null
+    if (!listen.listening) return
+    honkedRef.current = false // new session re-arms the honk
+    manualSuggestIdRef.current = null // not at the end of one: after a crash the review page still asks for it
   }, [listen.listening])
   useEffect(() => {
     if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
@@ -433,6 +441,7 @@ export function useAskController(deps: AskControllerDeps) {
       setView('copilot')
       setCollapsed(false)
       setPinned(true)
+      manualSuggestTextRef.current = q
       manualSuggestIdRef.current = suggest.run({
         mode: 'answer',
         inputOrigin: 'user-typed',
@@ -568,6 +577,7 @@ export function useAskController(deps: AskControllerDeps) {
     if (!input.trim() || listen.listening) return
     if (!settings?.localFallbackReady) return
     if (ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming) return
+    if (recap.answer?.streaming) return // the same model may be writing the summary
     if (Date.now() - typedPrewarmAtRef.current < 30_000) return
     typedPrewarmAtRef.current = Date.now()
     void window.toto.localPrewarm(input.trim().slice(0, 2000))
@@ -576,6 +586,7 @@ export function useAskController(deps: AskControllerDeps) {
     listen.listening,
     settings?.localFallbackReady,
     ask.answer?.streaming,
+    recap.answer?.streaming,
     suggest.answer?.streaming,
     speculative.answer?.streaming
   ])
@@ -591,15 +602,12 @@ export function useAskController(deps: AskControllerDeps) {
     const qScreen = input.trim() || 'Help me with what is on my screen.' // carries memory + records the turn
     if (await askScreen(qScreen, { history: historyRef.current, record: qScreen })) setInput('')
   }, [askScreen, input, auth.status])
+  // A running question first, then the summary: the bar offers that Stop only on the page that shows the summary.
   const onStop = useCallback(() => {
-    if (view === 'copilot') {
-      if (suggest.answer?.streaming) suggest.cancel('user')
-      else if (ask.answer?.streaming) ask.cancel('user')
-    } else {
-      if (ask.answer?.streaming) ask.cancel('user')
-      else if (suggest.answer?.streaming) suggest.cancel('user')
-    }
-  }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel])
+    const [first, second] = view === 'copilot' ? [suggest, ask] : [ask, suggest]
+    const running = [first, second, recap].find((run) => run.answer?.streaming)
+    running?.cancel('user')
+  }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel, recap.answer, recap.cancel])
 
   const retryAnswer = useCallback(() => {
     const p = ask.answer?.prompt
@@ -639,6 +647,7 @@ export function useAskController(deps: AskControllerDeps) {
     onStop,
     retryAnswer,
     goDeeper,
-    clearAnswer
+    clearAnswer,
+    typedSuggestion
   }
 }

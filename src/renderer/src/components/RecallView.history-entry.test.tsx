@@ -591,6 +591,23 @@ describe('History first page', () => {
     expect(mounted.host.textContent).toContain('synced.md')
   })
 
+  it('lists the meeting that just ended when it is saved after History was opened', async () => {
+    const { first, full, recallList, doc } = gates()
+    const history = (activeFile?: string): ReactElement => (
+      <RecallView onOpenFolder={() => undefined} activeFile={activeFile} />
+    )
+    const mounted = mount(doc, history())
+    root = mounted.root
+    await answer(first, [])
+    await answer(full, [])
+    expect(mounted.host.textContent).toContain(EMPTY_LINE)
+    recallList.mockResolvedValue([meetingNamed('ended.md')])
+    await act(async () => mounted.root.render(history('ended.md')))
+    expect(mounted.host.textContent).toContain('ended.md')
+    await act(async () => mounted.root.render(history('ended.md')))
+    expect(recallList).toHaveBeenCalledTimes(3) // the two of the first load, and one for the save
+  })
+
   it('keeps a delete and a rename made while the full list was out', async () => {
     const { first, full, doc } = gates()
     const { seen, files } = mountList(doc)

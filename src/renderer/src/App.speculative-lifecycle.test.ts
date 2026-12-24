@@ -303,6 +303,8 @@ function makeHarness() {
       fail: vi.fn()
     },
     suggest: { answer: null, run: vi.fn(), clear: vi.fn(), cancel: vi.fn() },
+    recap: { answer: null, cancel: vi.fn(() => null), clear: vi.fn() },
+    cancelForExit: vi.fn(() => null),
     speculative: { answer: initialAnswer, run: speculativeRun, clear: speculativeClear },
     followup: { clear: vi.fn() },
     coaching: { clear: vi.fn() },

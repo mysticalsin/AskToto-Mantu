@@ -87,6 +87,7 @@ function deps(over: Record<string, unknown> = {}): HotkeyInput {
     spotlightRef: vi.fn(),
     openSettingsDefault: vi.fn(),
     ask: { answer: null, cancel: vi.fn(() => null), clear: vi.fn() },
+    recap: { cancel: vi.fn(() => null), clear: vi.fn() },
     suggest: { answer: null, clear: vi.fn() },
     onStop: vi.fn(),
     rightEdgeReaderShown: false,

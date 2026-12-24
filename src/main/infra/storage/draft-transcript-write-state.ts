@@ -20,11 +20,12 @@ const finalizedDraftPaths = new Set<string>()
 const draftPathsByMeeting = new Map<number, Set<string>>()
 const finalizedDraftMeetings = new Set<number>()
 const draftMeetingFinalizations = new Map<number, Promise<readonly string[]>>()
-const finalizingListeners = new Set<(startedAt: number) => void>()
+const finalizingListeners = new Set<(startedAt: number, saved: boolean) => void>()
 
 /** Called synchronously the first time a meeting identity is finalized (its draft cleanup, keep or discard), before
- *  the seal, so a listener may admit one last tracked write that the finalization then joins. */
-export function onDraftMeetingFinalizing(listener: (startedAt: number) => void): () => void {
+ *  the seal, so a listener may admit one last tracked write that the finalization then joins. `saved` is true only
+ *  for the cleanup after a successful save. */
+export function onDraftMeetingFinalizing(listener: (startedAt: number, saved: boolean) => void): () => void {
   finalizingListeners.add(listener)
   return () => {
     finalizingListeners.delete(listener)
@@ -87,14 +88,18 @@ export async function finalizeDraftWrites(file: string): Promise<void> {
  * cleanup paths, and join every write admitted before that synchronous boundary. Future production
  * admissions are rejected by meeting identity, avoiding one retained path tombstone per folder.
  */
-export function finalizeDraftMeeting(startedAt: number, files: readonly string[] = []): Promise<readonly string[]> {
+export function finalizeDraftMeeting(
+  startedAt: number,
+  files: readonly string[] = [],
+  saved = false
+): Promise<readonly string[]> {
   const existing = draftMeetingFinalizations.get(startedAt)
   if (existing) return existing
 
   if (!finalizedDraftMeetings.has(startedAt)) {
     for (const listener of [...finalizingListeners]) {
       try {
-        listener(startedAt)
+        listener(startedAt, saved)
       } catch {
         // a listener never blocks the seal
       }

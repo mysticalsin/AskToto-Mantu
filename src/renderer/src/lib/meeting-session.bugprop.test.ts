@@ -19,13 +19,13 @@ function fold(events: readonly MeetingSessionEvent[]): MeetingSession {
 }
 
 describe('leaving Review during the drain still saves the tail (8ab60ed0)', () => {
-  it('stop then leave keeps a save, and the drain then retires without a recap', () => {
+  it('stop then leave keeps the save and the recap, and the drain then retires', () => {
     const stopped = meetingSessionNext(meetingSessionNext(IDLE_SESSION, 'start'), 'stop')
     expect(stopped).toEqual({ phase: 'stopping', recap: 'armed', epoch: 2 })
     expect(drainAction(stopped)).toBe('recap')
     const left = meetingSessionNext(stopped, 'leave')
-    expect(left).toEqual({ phase: 'stopping', recap: 'cancelled', epoch: 2 })
-    expect(drainAction(left)).toBe('save')
+    expect(left).toEqual({ phase: 'stopping', recap: 'unseen', epoch: 2 })
+    expect(drainAction(left)).toBe('recap-unseen')
     expect(meetingSessionNext(left, 'drained')).toEqual({ phase: 'retired', epoch: 2 })
   })
 
@@ -38,7 +38,7 @@ describe('leaving Review during the drain still saves the tail (8ab60ed0)', () =
     expect(drainAction(handed)).toBe('none')
   })
 
-  it('every armed stop that the user leaves still saves, and the epoch never rewinds', () => {
+  it('every armed stop that the user leaves still recaps, and the epoch never rewinds', () => {
     fc.assert(
       fc.property(fc.array(fc.constantFrom(...EVENTS), { minLength: 0, maxLength: 8 }), (events) => {
         let epoch = 0
@@ -51,11 +51,11 @@ describe('leaving Review during the drain still saves the tail (8ab60ed0)', () =
           expect(stopInProgress(session)).toBe(session.phase === 'stopping')
           if (session.phase === 'stopping' && session.recap === 'armed') {
             const left = meetingSessionNext(session, 'leave')
-            expect(left).toEqual({ phase: 'stopping', recap: 'cancelled', epoch: session.epoch })
-            expect(drainAction(left)).toBe('save')
+            expect(left).toEqual({ phase: 'stopping', recap: 'unseen', epoch: session.epoch })
+            expect(drainAction(left)).toBe('recap-unseen')
           }
-          if (session.phase === 'stopping' && session.recap === 'cancelled') {
-            expect(drainAction(session)).toBe('save')
+          if (session.phase === 'stopping' && session.recap === 'unseen') {
+            expect(drainAction(session)).toBe('recap-unseen')
             expect(meetingSessionNext(session, 'drained').phase).toBe('retired')
           }
           if (session.phase !== 'stopping') expect(drainAction(session)).toBe('none')

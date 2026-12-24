@@ -308,4 +308,25 @@ describe('a summary still being written when its meeting was left', () => {
     expect(takeLandedRecap('left.md')).toBe(true)
     expect(takeLandedRecap('left.md')).toBe(false)
   })
+
+  it('is no longer owed once it ended without its text, as at a sign-out: the meeting can ask for a new one', async () => {
+    const kept = keptRecaps(vi.fn())
+    kept.keep('ended-run', 'recap', null)
+    const update = vi.fn(async () => ({ ok: true }))
+    await persistRecapOnExit({
+      action: { runId: 'ended-run', text: '', recapStatus: 'incomplete' },
+      path: Promise.resolve('/meetings/ended.md'),
+      isPersisted: () => true,
+      markPersisted: vi.fn(),
+      create: vi.fn(),
+      update,
+      coordinator: new RecapWriteCoordinator()
+    })
+    expect(recapOwed('ended.md')).toBe(true)
+
+    kept.end('ended-run', false)
+    await vi.waitFor(() => expect(recapOwed('ended.md')).toBe(false))
+    expect(update).not.toHaveBeenCalled()
+    expect(takeLandedRecap('ended.md')).toBe(true)
+  })
 })

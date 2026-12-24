@@ -521,7 +521,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
             <ControlPill
               orbMood={resolveOrbMood({
                 factcheck: ask?.answer?.kind === 'factcheck' && !!ask?.answer?.streaming,
-                thinking: !!(ask?.answer?.streaming || suggest?.answer?.streaming)
+                thinking: !!(props.summaryWriting || ask?.answer?.streaming || suggest?.answer?.streaming)
               })}
               listening={showListeningChrome}
               degradedNote={listen.captureDegraded?.note ?? null}
@@ -584,7 +584,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onComposerActivity={rightEdge.noteComposerActivity}
                 onComposingChange={rightEdge.setComposing}
                 busy={capturing || ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
-                stoppable={ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
+                stoppable={!!(ask?.answer?.streaming || suggest?.answer?.streaming || props.summaryStoppable)}
                 body={barBody}
                 listening={listen.listening && !stopInProgress(meetingSessionRef.current)}
                 paused={listen.paused}
@@ -614,7 +614,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onChange={setInput}
                 onSubmit={handleBarSubmit}
                 onStop={onStop}
-                busy={(ask?.answer?.streaming || suggest?.answer?.streaming) ?? false}
+                busy={!!(ask?.answer?.streaming || suggest?.answer?.streaming || props.summaryStoppable)}
                 listening={showListeningChrome}
                 onToggleListen={onBarToggleListen}
                 paused={listen.paused}
@@ -652,7 +652,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 orbStyle={overlayOrbStyle}
                 orbMood={resolveOrbMood({
                   factcheck: ask?.answer?.kind === 'factcheck' && !!ask?.answer?.streaming,
-                  thinking: !!(ask?.answer?.streaming || suggest?.answer?.streaming)
+                  thinking: !!(props.summaryWriting || ask?.answer?.streaming || suggest?.answer?.streaming)
                 })}
                 stealth={hiddenFromScreenShare(settings?.contentProtection)}
                 onToggleStealth={onToggleStealth}
