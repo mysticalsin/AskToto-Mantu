@@ -309,6 +309,7 @@ function meetingHost(options: {
     return '/synthetic/crash.md'
   })
   const persist = vi.fn(async () => undefined)
+  const pinQuestion = vi.fn()
   const meetingStart = { current: 100 }
   const savedRef = { current: options.saved ?? '' }
   const view = { current: options.view ?? 'copilot' }
@@ -344,7 +345,10 @@ function meetingHost(options: {
     setRecapSkipped: vi.fn(),
     setRecapSaveError: vi.fn(),
     settings: undefined,
-    ask: { clear: vi.fn(), cancel: vi.fn(() => null), run: vi.fn(() => 'run') },
+    ask: { clear: vi.fn() },
+    recap: { answer: null, clear: vi.fn(), run: vi.fn(() => 'run') },
+    cancelForExit: vi.fn(() => null),
+    lastQuestion: { pin: pinQuestion },
     saveLiveMeetingNowRef: { current: save },
     writeupSpansRef: { current: { mark: vi.fn(), reset: vi.fn(), stop: vi.fn() } },
     liveRecapTargetRef: { current: null },
@@ -376,6 +380,7 @@ function meetingHost(options: {
     save,
     savedLines,
     persist,
+    pinQuestion,
     meetingStart,
     savedRef,
     session,
@@ -489,6 +494,7 @@ describe('worker crash is a Stop', () => {
     meeting.maybeFireRecap()
     meeting.maybeFireRecap()
     expect(meeting.setView).toHaveBeenCalledWith('review')
+    expect(meeting.pinQuestion).toHaveBeenCalledTimes(1) // a question still being answered goes along, as at Stop
     expect(meeting.save).toHaveBeenCalledTimes(1)
     expect(meeting.savedLines[0]).toEqual([expect.objectContaining({ text: SPOKEN.text })])
     expect(meeting.session.current.phase).toBe('review')

@@ -24,6 +24,8 @@ import {
   recapMarkdownToHtml,
   saveDraftTranscript,
   clearDraftTranscript,
+  discardDraftTranscript,
+  preserveDraftTranscript,
   appendDebrief,
   DEBRIEF_HEADING,
   recoverOrphanDrafts,
@@ -33,6 +35,7 @@ import {
   decryptToTemp
 } from './transcripts'
 import { formatTranscript } from './features/meetings/transcript-format'
+import { onDraftMeetingFinalizing } from './infra/storage/draft-transcript-write-state'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 import type { SaveMeeting, Settings } from '@shared/ipc'
 
@@ -621,6 +624,16 @@ describe('saveDraftTranscript / clearDraftTranscript (crash-recovery autosave)',
     await clearDraftTranscript(settings, meeting.startedAt)
     const drafts = readdirSync(folder).filter((f) => f.startsWith('.autosave-draft-'))
     expect(drafts.length).toBe(1) // only `other`'s draft remains
+  })
+
+  it('marks only the cleanup after a save as saved, not a kept or discarded draft', async () => {
+    const seen: boolean[] = []
+    const off = onDraftMeetingFinalizing((_startedAt, saved) => void seen.push(saved))
+    await clearDraftTranscript(settings, meeting.startedAt)
+    await preserveDraftTranscript(meeting.startedAt + 1)
+    await discardDraftTranscript(settings, meeting.startedAt + 2)
+    off()
+    expect(seen).toEqual([true, false, false])
   })
 
   it('removes drafts from every folder used before the final save folder changed', async () => {

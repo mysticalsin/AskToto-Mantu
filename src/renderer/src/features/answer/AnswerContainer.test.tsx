@@ -91,12 +91,6 @@ describe('AnswerContainer', () => {
 
   it('hides the answer body when nothing is on screen and withholds retry without a prompt', () => {
     expect(views({ ask: { answer: null }, capturing: false, captureError: null }).answerBody).toBeNull()
-    expect(
-      views({
-        ask: { answer: answer({ id: 'recap-1', prompt: 'Summarize this meeting.' }) },
-        liveRecapRunId: 'recap-1'
-      }).answerBody
-    ).toBeNull()
     const failed = views({ ask: { answer: answer({ prompt: '', error: 'Nothing to answer from.' }) } })
       .answerBody as ReactElement
     expect(failed.props.onRetry).toBeUndefined()

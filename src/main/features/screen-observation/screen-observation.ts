@@ -98,7 +98,7 @@ export interface ScreenObservationDeps {
    * The observed screen source changed: a new source id after a capture, `null` after a revocation. The meeting context
    * listens (G14) so an answer built from the previous screen stops. A prewarm is opportunistic and never reports.
    */
-  onSourceChange?: (sourceId: string | null, at: number) => void
+  onSourceChange?: (sourceId: string | null, at: number, revoked?: ScreenRevocationReason) => void
   /** A new frame was issued. Never called for a reused frame; failures are swallowed. */
   onIssued?: (shot: ScreenShot, request: { reason: ScreenCaptureReason; region?: ScreenRegion }) => void
   /** Access to the screen was withdrawn. Failures are swallowed. */
@@ -159,9 +159,9 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     return deps.captureOnce(region ? { displayId, region } : { displayId })
   })
 
-  function notifySource(sourceId: string | null): void {
+  function notifySource(sourceId: string | null, revoked?: ScreenRevocationReason): void {
     try {
-      deps.onSourceChange?.(sourceId, now())
+      deps.onSourceChange?.(sourceId, now(), revoked)
     } catch {
       // observation consumers never change what a capture does
     }
@@ -171,7 +171,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     generation += 1
     reusable = null
     audit('capture.revoked', { reason, generation })
-    notifySource(null)
+    notifySource(null, reason)
     try {
       deps.onRevoked?.(reason, generation)
     } catch {

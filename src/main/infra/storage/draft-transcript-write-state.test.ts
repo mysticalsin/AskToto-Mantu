@@ -5,6 +5,7 @@ import {
   finalizeDraftMeeting,
   finalizeDraftWrites,
   isDraftMeetingFinalized,
+  onDraftMeetingFinalizing,
   snapshotDraftWrites,
   trackDraftWrite
 } from './draft-transcript-write-state'
@@ -19,6 +20,18 @@ describe('draft transcript write state', () => {
   it('retains the caller timestamp and millisecond filename identity', () => {
     expect(draftFilename(1_700_000_000_007, '2026-10-18_134501')).toBe('.autosave-draft-2026-10-18_134501-007.md')
     expect(draftFilename(1_700_000_000_507, '2026-10-18_134501')).toBe('.autosave-draft-2026-10-18_134501-507.md')
+  })
+
+  it('tells its listeners whether the meeting was finalized after a successful save', async () => {
+    const seen: Array<[number, boolean]> = []
+    const off = onDraftMeetingFinalizing((startedAt, saved) => void seen.push([startedAt, saved]))
+    await finalizeDraftMeeting(1_700_000_100_000)
+    await finalizeDraftMeeting(1_700_000_200_000, [], true)
+    off()
+    expect(seen).toEqual([
+      [1_700_000_100_000, false],
+      [1_700_000_200_000, true]
+    ])
   })
 
   it('returns undefined synchronously when no write was admitted for the exact path', () => {

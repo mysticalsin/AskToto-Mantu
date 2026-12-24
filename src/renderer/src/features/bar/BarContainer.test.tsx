@@ -6,16 +6,23 @@ import { IDLE_SESSION } from '../../lib/meeting-session'
 import { BarContainer, type BarContainerProps } from './BarContainer'
 
 vi.mock('../../components/ControlPill', () => ({
-  ControlPill: () => React.createElement('div', { 'data-marker': 'control-pill' })
+  ControlPill: (props: { orbMood?: string }) =>
+    React.createElement('div', { 'data-marker': 'control-pill', 'data-orb': props.orbMood })
 }))
 vi.mock('../../components/Bar', () => ({
-  Bar: () => React.createElement('div', { 'data-marker': 'bar' })
+  Bar: (props: { busy?: boolean; orbMood?: string }) =>
+    React.createElement('div', { 'data-marker': 'bar', 'data-busy': String(props.busy), 'data-orb': props.orbMood })
 }))
 vi.mock('../../components/OverlayPeek', () => ({
   OverlayPeek: () => React.createElement('div', { 'data-marker': 'peek' })
 }))
 vi.mock('../../components/RightEdgeSidecar', () => ({
-  RightEdgeSidecar: () => React.createElement('div', { 'data-marker': 'sidecar' })
+  RightEdgeSidecar: (props: { busy?: boolean; stoppable?: boolean }) =>
+    React.createElement('div', {
+      'data-marker': 'sidecar',
+      'data-busy': String(props.busy),
+      'data-stoppable': String(props.stoppable)
+    })
 }))
 vi.mock('../../components/right-edge/RightEdgeReader', () => ({
   RightEdgeReader: ({ children }: { children?: React.ReactNode }) =>
@@ -182,6 +189,20 @@ describe('BarContainer', () => {
     expect(markup).not.toContain('data-marker="control-pill"')
     expect(markup).toContain('data-marker="toasts"')
     expect(markup).toContain('data-marker="voice-actions"')
+  })
+
+  it('offers Stop for a summary on the page that shows it, and only thinks while one runs on elsewhere', () => {
+    const dock = { rightEdgeDockVisible: true, rightEdgePresentation: true }
+    const circle = { showBarOrb: true, minimized: true, controlPill: undefined }
+    const shown = { summaryWriting: true, summaryStoppable: true }
+    expect(html(shown)).toContain('data-busy="true" data-orb="thinking"')
+    // The dock keeps its field open, so a question can still be typed.
+    expect(html({ ...dock, ...shown })).toContain('data-busy="false" data-stoppable="true"')
+    const elsewhere = { summaryWriting: true, summaryStoppable: false }
+    expect(html(elsewhere)).toContain('data-busy="false" data-orb="thinking"')
+    expect(html({ ...dock, ...elsewhere })).toContain('data-busy="false" data-stoppable="false"')
+    expect(html({ ...circle, ...elsewhere })).toContain('data-orb="thinking"')
+    expect(html()).toContain('data-busy="false" data-orb="idle"')
   })
 
   it('gives the one-line notice a row of its own under the full bar only, so it covers no button there', () => {

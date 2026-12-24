@@ -30,9 +30,7 @@ function input(over: Partial<ReviewRecapInput> = {}): ReviewRecapInput {
 describe('resolveReviewRecap live summary', () => {
   it('gives an empty live recap when the answer is not this meeting recap', () => {
     const ask = answer({ id: 'ask-2-plus-2', text: '4', streaming: false, completion: 'complete' })
-    const result = resolveReviewRecap(
-      input({ liveAnswer: ask, liveRecapRunId: 'run-recap', transcriptEmpty: false })
-    )
+    const result = resolveReviewRecap(input({ liveAnswer: ask, liveRecapRunId: 'run-recap', transcriptEmpty: false }))
     expect(result.liveRecap).toBeNull()
   })
 
@@ -145,5 +143,57 @@ describe('resolveReviewRecap live summary', () => {
     expect(result.generatingThisPm).toBe(true)
     expect(result.recapGenDisplay?.error).toBe('Recap came back empty. Try again.')
     expect(result.liveRecap).toBeNull()
+  })
+})
+
+describe('resolveReviewRecap, the just-ended meeting opened from History while its summary is written', () => {
+  const streaming = answer({ id: 'run-recap', text: 'Partial synthetic summary' })
+  const opened = (over: Partial<ReviewRecapInput> = {}): ReviewRecapInput =>
+    input({
+      pastMeeting: { file: 'a.md', recap: '' },
+      savedPath: '/synthetic/meetings/a.md',
+      liveAnswer: streaming,
+      liveRecapRunId: 'run-recap',
+      ...over
+    })
+
+  it('shows the summary being written for that file', () => {
+    const result = resolveReviewRecap(opened())
+    expect(result.ownRecap).toBe(true)
+    expect(result.liveRecap).toBe(streaming)
+  })
+
+  it('is the page of that summary from the request on, before the first word and without the older text', () => {
+    const asked = answer({ id: 'run-recap', text: 'An older summary.', awaitingFirst: true })
+    const result = resolveReviewRecap(opened({ liveAnswer: asked }))
+    expect(result.ownRecap).toBe(true)
+    expect(result.liveRecap).toEqual({ ...asked, text: '' })
+  })
+
+  it('takes the page back when the summary is written a second time over a saved one', () => {
+    const pastMeeting = { file: 'a.md', recap: 'Saved.', recapStatus: 'incomplete' as const }
+    const result = resolveReviewRecap(opened({ pastMeeting }))
+    expect(result.ownRecap).toBe(true)
+    expect(result.displayedRecapStatus).toBeUndefined()
+  })
+
+  it('gives the page to the file once the run ended and the file holds the summary', () => {
+    const done = answer({ id: 'run-recap', text: 'Written.', streaming: false, completion: 'complete' })
+    const pastMeeting = { file: 'a.md', recap: 'Written.', recapStatus: 'complete' as const }
+    const result = resolveReviewRecap(opened({ liveAnswer: done, pastMeeting }))
+    expect(result.ownRecap).toBe(false)
+    expect(result.displayedRecapStatus).toBe('complete')
+  })
+
+  it('says so when that summary broke off and the file holds none', () => {
+    const cut = answer({ id: 'run-recap', text: 'Half', streaming: false, completion: 'incomplete' })
+    const result = resolveReviewRecap(opened({ liveAnswer: cut }))
+    expect(result.ownRecap).toBe(true)
+    expect(result.displayedRecapStatus).toBe('incomplete')
+  })
+
+  it('never shows it on another meeting, or before the meeting has a file', () => {
+    expect(resolveReviewRecap(opened({ pastMeeting: { file: 'b.md', recap: '' } })).ownRecap).toBe(false)
+    expect(resolveReviewRecap(opened({ savedPath: null })).ownRecap).toBe(false)
   })
 })

@@ -27,12 +27,15 @@ const render = (text: string, streaming = false, status: 'incomplete' | 'complet
       recap={{ id: 'past', prompt: '', text, streaming, error: null }}
       recapStatus={status}
       isPastMeeting
+      onGenerateRecap={() => undefined}
+      onRetryRecap={() => undefined}
       onOpenFolder={() => undefined}
       navigationGuard={new NavigationGuardService()}
     />
   )
 
 const EDIT = 'title="Edit these notes"'
+const AGAIN = 'title="Regenerate this summary from the transcript"'
 
 describe('Review on a summary that is still being written', () => {
   it('offers no editor while a summary is being generated for the meeting on screen', () => {
@@ -40,7 +43,7 @@ describe('Review on a summary that is still being written', () => {
     expect(render('A whole summary.')).toContain(EDIT)
   })
 
-  it('says so and offers no editor until the summary of a left meeting is written', async () => {
+  it('says so and offers no editor and no second summary until that of a left meeting is written', async () => {
     const kept = keptRecaps(vi.fn())
     kept.keep('owed-run', 'recap', { id: 'owed-run', text: 'First line' })
     await persistRecapOnExit({
@@ -56,8 +59,13 @@ describe('Review on a summary that is still being written', () => {
     expect(render('First line')).not.toContain(EDIT)
     // Also over an earlier, whole summary: without the line the button would vanish for no visible reason.
     expect(render('An earlier summary.', false, 'complete')).toContain('This summary is still being written.')
+    // A second summary of the same meeting would run beside the first, and the last to end would win.
+    expect(render('')).not.toContain('Generate recap')
+    expect(render('First line')).not.toContain(AGAIN)
 
     kept.end('owed-run', true)
     await vi.waitFor(() => expect(render('First line')).toContain(EDIT))
+    expect(render('')).toContain('Generate recap')
+    expect(render('First line')).toContain(AGAIN)
   })
 })

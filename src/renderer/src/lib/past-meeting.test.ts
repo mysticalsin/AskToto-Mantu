@@ -6,6 +6,7 @@ import {
   reviewMarkerProps,
   withEditedRecap,
   withGeneratedRecap,
+  withWrittenRecap,
   type PastMeeting
 } from './past-meeting'
 
@@ -52,6 +53,15 @@ describe('past meeting snapshot markers (Q07)', () => {
       recapEdited: false
     })
     expect(withGeneratedRecap(meeting, { text: 'Notes', recapStatus: 'incomplete' }).recapEdited).toBe(true)
+  })
+
+  it('a summary written into a file reaches the open meeting of that file only', () => {
+    const written = { text: 'New summary', recapStatus: 'complete' as const }
+    for (const file of ['a.md', '/synthetic/meetings/a.md', 'C:\\synthetic\\meetings\\a.md']) {
+      expect(withWrittenRecap(meeting, file, written)).toMatchObject({ file: 'a.md', recap: 'New summary' })
+    }
+    expect(withWrittenRecap(meeting, '/synthetic/meetings/b.md', written)).toBe(meeting)
+    expect(withWrittenRecap(null, 'a.md', written)).toBeNull()
   })
 })
 
