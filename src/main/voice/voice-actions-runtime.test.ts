@@ -12,6 +12,15 @@ import {
 } from './voice-actions-runtime'
 
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
+// No test here spawns powershell.exe for the Windows insertion helper.
+const winAx = vi.hoisted(() => ({ warm: vi.fn(), release: vi.fn() }))
+vi.mock('../win-ax-helper', () => ({
+  winAxHelperPresent: () => false,
+  winAxHelperClient: { snapshot: async () => null, insert: async () => null },
+  warmWinAxHelper: () => winAx.warm(),
+  releaseWinAxHelper: () => winAx.release(),
+  stopWinAxHelper: () => undefined
+}))
 
 // The real wiring spawns a helper and registers power events; the runtime test only needs what the runtime hands it.
 const wiringCalls: VoiceChordWiringDeps[] = []
@@ -306,6 +315,20 @@ describe('a meeting that is recording refuses the hold and touches nothing', () 
     expect(h.authority.hardStop).not.toHaveBeenCalled()
     expect(h.runtime.snapshot()).toMatchObject({ state: 'failed', reason: 'meeting_recording' })
     expect(h.runtime.snapshot().message).toMatch(/Métis records a meeting/)
+  })
+
+  it('passes a meeting and its end on to dictation, which rests the Windows insertion helper', () => {
+    vi.useFakeTimers()
+    try {
+      const h = setup({ platform: 'win32' })
+      h.runtime.onMeetingReserved()
+      expect(winAx.release).toHaveBeenCalledOnce()
+      h.runtime.onMeetingReleased()
+      vi.advanceTimersByTime(8_000)
+      expect(winAx.warm).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a meeting reserved mid-turn stops the turn and the renderer is told to discard it', () => {

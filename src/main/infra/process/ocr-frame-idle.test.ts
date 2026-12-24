@@ -56,6 +56,22 @@ describe('OCR frame helper stays warm while reads come, and goes away when they 
     parent.stop()
   })
 
+  it('rest() releases it at once, and the next read starts a fresh one with no backoff', async () => {
+    vi.useFakeTimers()
+    const { fork, state } = answeringFork()
+    const parent = createOcrFrameParent({ fork, idleMs: 120_000 })
+    parent.rest()
+    expect(state).toEqual({ forks: 0, killed: 0 })
+    await parent.readText('QUJD')
+    parent.rest()
+    expect(state.killed).toBe(1)
+    await vi.advanceTimersByTimeAsync(130_000)
+    expect(state.killed).toBe(1)
+    await expect(parent.readText('QUJD')).resolves.toBe('ok')
+    expect(state.forks).toBe(2)
+    parent.stop()
+  })
+
   it('a read still in flight is never cut by the idle release', async () => {
     vi.useFakeTimers()
     const helper: { onMessage: ((message: unknown) => void) | null; lastId: string; killed: number } = {
@@ -80,6 +96,7 @@ describe('OCR frame helper stays warm while reads come, and goes away when they 
     })
     const pending = parent.readText('QUJD')
     await vi.advanceTimersByTimeAsync(5_000)
+    parent.rest()
     expect(helper.killed).toBe(0)
     helper.onMessage?.({ id: helper.lastId, type: 'result', flat: 'late but fine' })
     await expect(pending).resolves.toBe('late but fine')

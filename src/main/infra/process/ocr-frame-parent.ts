@@ -99,6 +99,8 @@ export interface OcrFrameParent {
   engineReport(): { active: 'rust' | 'system' | 'unset'; reason: string | null }
   /** False once the utility child reports it lacks Electron `nativeImage` so main skips wasted bitmap IPC. */
   canEncode?(): boolean
+  /** Releases the helper now if no read is running; the next read starts a fresh one. */
+  rest(): void
   stop(): void
 }
 
@@ -270,21 +272,23 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   }
 
   /** Release an idle helper. Not a crash: no backoff, and the next read forks a fresh one at once. */
+  const rest = (): void => {
+    const idle = child
+    if (!idle || pending.size > 0) return
+    clearIdle()
+    stopping = true
+    child = null
+    try {
+      idle.kill()
+    } catch {
+      // Already gone.
+    }
+  }
+
   const armIdle = (): void => {
     clearIdle()
     if (!child || pending.size > 0 || !(idleMs > 0)) return
-    idleTimer = setTimeout(() => {
-      idleTimer = null
-      const idle = child
-      if (!idle || pending.size > 0) return
-      stopping = true
-      child = null
-      try {
-        idle.kill()
-      } catch {
-        // Already gone.
-      }
-    }, idleMs)
+    idleTimer = setTimeout(rest, idleMs)
     idleTimer.unref?.()
   }
 
@@ -374,6 +378,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     canEncode() {
       return childCanEncode
     },
+    rest,
     stop() {
       clearIdle()
       stopping = true

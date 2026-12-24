@@ -15,6 +15,13 @@
 export const FIRST_PARTIAL_MS = 640
 export const FIRST_PARTIAL_SAMPLES = Math.round(16_000 * (FIRST_PARTIAL_MS / 1000))
 
+/**
+ * The only partial on a machine too weak to decode every turn twice: one per capture, in the opening turn. Without it a
+ * long first sentence shows nothing until the 6 s cap. It waits for enough speech to give several right words.
+ */
+export const OPENING_PARTIAL_MS = 2500
+export const OPENING_PARTIAL_SAMPLES = Math.round(16_000 * (OPENING_PARTIAL_MS / 1000))
+
 /** Hard monologue cap the worklet still force-emits at (listen.ts WINDOW_SEC). */
 export const LIVE_WINDOW_CAP_MS = 6000
 

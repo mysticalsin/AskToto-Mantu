@@ -6,6 +6,7 @@
 import { powerMonitor } from 'electron'
 import { cpus, totalmem } from 'node:os'
 import { computeLowResourceProfile, marketedRamGB } from '../../../shared/device-budget'
+import { voiceNamesAfterStop } from '../../speaker-after-stop'
 import { defaultListenSamples, listenPartialIsSlow } from './listen-headroom'
 import type { ReaderGateSnapshot } from './read-cadence'
 
@@ -43,7 +44,12 @@ export function createReaderGates(
   listen: () => readonly number[] = defaultListenSamples,
   pauseOnBattery: () => boolean = thisMachinePausesOnBattery,
   /** A meeting decoded on this machine. Only cloud speech records listen partials, so lateness cannot be seen. */
-  localSpeechMeeting: () => boolean = () => false
+  localSpeechMeeting: () => boolean = () => false,
+  /**
+   * The lowest tier rests for all of such a meeting. Every other machine reads on under the CPU gate: who is speaking
+   * in the call window is known only from these reads.
+   */
+  lowestTier: () => boolean = voiceNamesAfterStop
 ): () => ReaderGateSnapshot {
   let locked = false
   let asleep = false
@@ -87,7 +93,7 @@ export function createReaderGates(
     }
     let listenHeadroomLow = false
     try {
-      listenHeadroomLow = localSpeechMeeting() || listenPartialIsSlow(listen())
+      listenHeadroomLow = (localSpeechMeeting() && lowestTier()) || listenPartialIsSlow(listen())
     } catch {
       listenHeadroomLow = false
     }

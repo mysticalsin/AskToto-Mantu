@@ -42,6 +42,7 @@ import {
   trimQueue
 } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
+import { createTurnPreview } from './listen-turn-preview'
 import { dispatchCohereSherpaWindow, hasCohereSherpaFeed } from './listen-cohere-sherpa'
 import {
   bootWhisperSherpaSession,
@@ -140,7 +141,6 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const setReadyNow = (...args: any[]): any => getHost().setReadyNow(...args)
   const readyNow = (...args: any[]): any => getHost().readyNow(...args)
   const liveNow = (...args: any[]): any => getHost().liveNow(...args)
-  const pausedNow = (...args: any[]): any => getHost().pausedNow(...args)
   const captureStateRef = getHost().captureStateRef
   const captureStateFailureRef = getHost().captureStateFailureRef as { current: ((epoch: number) => void) | null }
   const queue = getHost().queue
@@ -215,8 +215,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         const found = detectLanguages(text)
         const detected = found.primary
         if (!detected) return
-        // One confident reading is enough to unblock the held opening window; the confirmed pin below still decides the
-        // session.
+        // One confident reading unblocks the held opening window; the confirmed pin below still decides the session.
         if (!probePinnedRef.current) {
           workerRef.current?.postMessage(tentativeLanguageMessage(detected, found))
         }
@@ -264,6 +263,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     return true
   }
 
+  const preview = createTurnPreview<Speaker>(busy, dropProvisionalSpeaker)
   const pump = (): void => {
     if (engineRef.current === 'cloud') {
       // Live cloud WS: drain capture queue into the main-side Nova PCM stream (no local decode).
@@ -300,6 +300,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       return
     }
 
+    preview.settle()
     if (themDegradedRef) dropHeldCloudAudio(queue.current, themDegradedRef)
     syncAdmittedEpoch(queue, sessionEpochRef.current)
     refillAdmittedLive(queue.current, admittedOverflow(queue), MAX_QUEUE)
@@ -308,6 +309,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     const job = takeWindow(queue, queue.current) as LiveAudioWindow
     if (!job) return
     busy.current = true
+    preview.decode(job)
     // Epoch at dequeue stops a late decode from writing into the next meeting (MQA-157).
     const jobEpoch = sessionEpochRef.current
     // Start the decode placeholder, then retarget it when a newer admitted window is waiting.
@@ -516,15 +518,12 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     }
     pendingWhisperEpochRef.current = jobEpoch
     pendingWhisperStartedAtRef.current = job.startedAt
-    // Un-pinned auto decode is English, so the worker holds this window for the probe's language (see its audio
-    // handler).
+    // Un-pinned auto decode is English, so the worker holds this window for the probe's language.
     const holdForPin = probeExpected ? PROBE_HOLD_MS : 0
     workerRef.current.postMessage(
       { type: 'audio', audio: job.audio, speaker: job.speaker, partial: !!job.partial, holdForPin },
       [job.audio.buffer]
     )
-    // fallBackToWhisper (Apple path) and parakeetStalled are forward-declared below and omitted from deps:
-    // pump → fallBackToWhisper → ensureWorker → pump is a cycle (TDZ at render). All are stable (created once).
   }
 
   // Repeated local-engine failures switch the rest of this session to Whisper.
@@ -586,7 +585,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   }
 
   const pushAudio = (sp: Speaker, audio: Float32Array, partial = false, startedAt?: number): void => {
-    if (!liveNow() || pausedNow()) return
+    // Audio that arrives after Pause was said before it: at Pause the worklets take in nothing more.
+    if (!liveNow()) return
     // Local windows already passed the worklet gate. Cloud frames also include silence, so only an
     // audible mic frame clears the no-speech cue. Neither path runs per render quantum.
     if (sp === 'you' && frameIsAudible(audio)) markMicSpeechAdmitted()

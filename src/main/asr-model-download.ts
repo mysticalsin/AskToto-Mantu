@@ -25,8 +25,7 @@
  * automatically: the user asks for it. That also means the failure mode of this module is "the import is
  * transcribed by the floor model, as before", never "the app is worse than it was".
  */
-import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join } from 'node:path'
 import { app, net } from 'electron'
@@ -39,6 +38,7 @@ import {
   type AsrModelSpec
 } from './asr-model-manifest'
 import { renameWhenFree } from './infra/storage/durable-write'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 /** Same headroom rule and rationale as the LLM downloader — see assertRoomFor there. */
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
@@ -100,23 +100,13 @@ export function asrModelDir(spec: AsrModelSpec = HIGH_TIER_ASR_MODEL): string {
   return join(asrModelRoot(), ...spec.id.split('/'))
 }
 
-function sha256Of(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 async function fileIsValid(path: string, spec: AsrModelFile): Promise<boolean> {
   try {
     if (statSync(path).size !== spec.bytes) return false
   } catch {
     return false
   }
-  return (await sha256Of(path)) === spec.sha256
+  return (await sha256OfFile(path)) === spec.sha256
 }
 
 /**
@@ -279,7 +269,7 @@ async function downloadOne(
 
     const size = statSync(partial).size
     if (size !== file.bytes) throw new Error(`${file.path}: got ${size} bytes, expected ${file.bytes}`)
-    const digest = await sha256Of(partial)
+    const digest = await sha256OfFile(partial)
     if (digest !== file.sha256) {
       throw new Error(
         `${file.path}: sha256 ${digest.slice(0, 12)}… does not match the pinned ${file.sha256.slice(0, 12)}…`

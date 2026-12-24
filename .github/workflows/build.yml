@@ -89,6 +89,19 @@ jobs:
       # silently shipping again. Runs before the suite — it is fast and its failure is unambiguous.
       - run: npm run check:bugs
       - run: npm run build
+      # The small Windows program (native/win-helper). Built before the tests, which run the real program
+      # (win-helper.contract.test.ts). The last step prints it beside PowerShell and fails only when it gives no answer.
+      - name: Build the Windows helper
+        if: runner.os == 'Windows'
+        run: node scripts/build-win-helper.mjs
+      - name: Test the Windows helper
+        if: runner.os == 'Windows'
+        working-directory: native/win-helper
+        run: cargo test --locked
+      - name: Compare the Windows helper with PowerShell
+        if: runner.os == 'Windows'
+        timeout-minutes: 8
+        run: node scripts/qa/win-helper-measure.mjs
       # 004-US5-AS1: build the Rust ontology engine (cargo ships on every hosted runner image) so
       # ontology-engine.test.ts and hindsight-memory.test.ts exercise the native engine and its Rust/TS
       # parity on Linux, macOS and Windows instead of silently testing only the JS fallback. The binary

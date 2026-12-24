@@ -38,6 +38,8 @@ export interface RecordingConsentReminderProps {
   onOpenSettings?: () => void
   /** Hide a reminder that is already showing during capture. Does not start capture. */
   onReminderSeen?: () => void
+  /** Turns the reminder off for the next recordings too. Absent when the company keeps it on. */
+  onTurnOff?: () => void
   /** The start was refused. The banner must not say that Métis is listening. */
   startFailed?: boolean
   /** Reports whether the banner is currently on-screen, so the parent can size the window to fit it
@@ -67,6 +69,7 @@ export function RecordingConsentReminder({
   onCancel,
   onOpenSettings,
   onReminderSeen,
+  onTurnOff,
   onOpenChange,
   startFailed = false,
   language,
@@ -95,10 +98,13 @@ export function RecordingConsentReminder({
   const [collapsed, setCollapsed] = useState(false)
   const acknowledgeRef = useRef<HTMLButtonElement>(null)
   const compactRef = useRef<HTMLDivElement>(null)
+  const bannerRef = useRef<HTMLDivElement>(null)
   const declineRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const sessionRef = useRef(freshConsentReminderSession())
   const sawListeningRef = useRef(false)
+  const pointerOnRef = useRef(false)
+  const hideLaterRef = useRef<(() => void) | null>(null)
   const seenRef = useRef(onReminderSeen)
   seenRef.current = onReminderSeen
   const openChangeRef = useRef(onOpenChange)
@@ -130,6 +136,7 @@ export function RecordingConsentReminder({
     sawListeningRef.current = activelyRecording
     if (listeningStart) {
       sessionRef.current = beginCaptureSession(sessionRef.current)
+      pointerOnRef.current = false
       setCollapsed(false)
     }
     const run = async (): Promise<void> => {
@@ -159,11 +166,22 @@ export function RecordingConsentReminder({
       // Both modes auto-hide after AUTO_DISMISS_MS. No settings-write loop: the dismiss marks the session
       // dismissed first, so the re-run caused by the lastReminderAt patch finds consentReminderOpen false
       // and arms no timer. A new listen start clears the dismissal (beginCaptureSession).
-      timer = setTimeout(dismissListeningReminder, AUTO_DISMISS_MS)
+      // While the pointer or the keyboard is on the full reminder it waits, so that its buttons can be reached.
+      const hideLater = (): void => {
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => {
+          const banner = bannerRef.current
+          if (banner && (pointerOnRef.current || banner.querySelector(':focus-visible'))) hideLater()
+          else dismissListeningReminder()
+        }, AUTO_DISMISS_MS)
+      }
+      hideLaterRef.current = hideLater
+      hideLater()
     }
     void run()
     return () => {
       cancel = true
+      hideLaterRef.current = null
       if (timer) clearTimeout(timer)
     }
   }, [activelyRecording, requested, preCapture, failed, lastReminderAt, requireIndicator])
@@ -283,7 +301,15 @@ export function RecordingConsentReminder({
   }
   return (
     <div
+      ref={bannerRef}
       onKeyDown={onBannerKey}
+      onPointerEnter={() => {
+        pointerOnRef.current = true
+      }}
+      onPointerLeave={() => {
+        pointerOnRef.current = false
+        hideLaterRef.current?.()
+      }}
       role={preCapture ? 'alertdialog' : 'status'}
       aria-modal={preCapture ? true : undefined}
       aria-labelledby={preCapture ? 'consent-acknowledge-title' : undefined}
@@ -378,6 +404,19 @@ export function RecordingConsentReminder({
                 className="no-drag focus-ring rounded-full border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-danger)] hover:brightness-110"
               >
                 Objection? Stop
+              </button>
+            ) : null}
+            {onTurnOff ? (
+              <button
+                type="button"
+                onClick={() => {
+                  dismissListeningReminder()
+                  onTurnOff()
+                }}
+                title="Métis keeps listening. Settings, Privacy brings this reminder back."
+                className="no-drag focus-ring rounded-full border border-[var(--color-hair-soft)] px-2.5 py-1 text-[11px] text-[color:var(--color-ink)] hover:bg-white/10"
+              >
+                Don’t show again
               </button>
             ) : null}
             <button

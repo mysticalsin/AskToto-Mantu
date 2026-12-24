@@ -9,7 +9,8 @@ import { auditSubjectId, redactedSignInDenial } from './auth-audit-id'
 import { auditLog, mainLog, setAuditActor } from './logger'
 import { usesMasterKeyBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
-import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
+import { adminManagedConfigPath } from './win-security'
+import { adminPolicyText, forgetSignInFiles, signInFile, userPolicyText } from './sign-in-files'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
   embeddedAzure,
@@ -78,14 +79,6 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
 
 type Session = AuthSession
 
-function readUserManagedRaw(): string | null {
-  try {
-    return readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8')
-  } catch {
-    return null
-  }
-}
-
 /** Env, then a usable admin triple, then the build-time default, then Keychain, then Settings, then sticky LKG. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
@@ -95,7 +88,7 @@ function rankCurrentAzure(): RankedAzure | null {
       tenantId: process.env.AZURE_TENANT_ID,
       allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
     },
-    ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
+    ...managedRankFields(adminPolicyText(), userPolicyText()),
     embedded: embeddedAzure(),
     keychain: readKeychainAzure,
     settings: readSettingsAzure(),
@@ -129,6 +122,7 @@ function writeStickyConfigured(): void {
       /* best-effort */
     }
   }
+  forgetSignInFiles()
 }
 
 function clearStickyConfigured(): void {
@@ -138,11 +132,13 @@ function clearStickyConfigured(): void {
   } catch {
     /* best-effort */
   }
+  forgetSignInFiles()
 }
 
 function isStickyConfigured(): boolean {
   try {
-    return existsSync(stickyConfiguredPath())
+    const path = stickyConfiguredPath()
+    return signInFile(path, () => existsSync(path))
   } catch {
     return false
   }
@@ -168,6 +164,7 @@ function writeLkgConfig(config: AzureConfig): boolean {
   } catch {
     return false
   }
+  forgetSignInFiles()
   const readBack = readLkgConfig()
   return (
     readBack.clientId === config.clientId &&
@@ -178,7 +175,8 @@ function writeLkgConfig(config: AzureConfig): boolean {
 
 function readLkgConfig(): Partial<AzureConfig> {
   try {
-    const value = JSON.parse(readFileSync(lkgConfigPath(), 'utf8'))
+    const path = lkgConfigPath()
+    const value = JSON.parse(signInFile(path, () => readFileSync(path, 'utf8')))
     const clientId = String(value?.clientId || '').trim()
     const tenantId = String(value?.tenantId || '').trim()
     const allowedDomain = String(value?.allowedDomain || '')
@@ -198,6 +196,7 @@ function clearLkgConfig(): void {
   } catch {
     /* best-effort */
   }
+  forgetSignInFiles()
 }
 
 function msalCachePath(): string {
@@ -369,6 +368,7 @@ export function resetSpeechAuthProfile(): void {
 /** Call after the profile archive/path switch has completed. This releases the pre-archive reload
  * suspension so the next boundary can read only the new profile's session file. */
 export function completeSpeechAuthProfileReset(): void {
+  forgetSignInFiles()
   profileBoundaryEpoch += 1
   suspendedSpeechAuthProfilePath = null
   session = null

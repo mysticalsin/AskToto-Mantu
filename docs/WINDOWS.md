@@ -46,6 +46,7 @@ Native addons are still per-OS. **Build the Windows target on an actual Windows 
   unrelated `EBADENGINE` warning from `@dust-tt/client`'s own Node 20.19.2 pin, per
   `docs/DEVELOPMENT.md`; this is the same class of warning, not a build blocker).
 - npm (bundled with Node).
+- Rust (`cargo`) with the MSVC build tools, for the Windows helper program.
 
 ```bash
 git clone https://github.com/mysticalsin/AskToto-Mantu.git
@@ -94,6 +95,15 @@ node scripts/fetch-models.mjs
 Whisper-base (WASM ASR fallback), the Parakeet TDT 0.6b v3 int8 model, and ONNX-runtime's WASM blobs;
 finishes by running `check-runtime-assets.mjs` itself. **See "Known Windows Pitfalls" below if this
 step fails while extracting the Parakeet `.tar.bz2` archive.**
+
+**5. Windows helper program:**
+
+```bash
+node scripts/build-win-helper.mjs
+```
+
+Compiles `native/win-helper` and stages `resources/win-helper/metis-win-helper.exe`. A package without it fails
+`check-packaged-runtime.mjs`.
 
 ## Build
 

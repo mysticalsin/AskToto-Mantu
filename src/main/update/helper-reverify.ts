@@ -1,10 +1,10 @@
-import { createHash } from 'node:crypto'
-import { createReadStream, existsSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HelperVerdict } from '@shared/update-lifecycle'
 import type { PackageRuntimeContract } from '../features/components/speech-pack/package-contract'
 import { execFileNoShell } from '../infra/process/exec-file'
 import { setHelperTrust } from './helper-quarantine'
+import { sha256OfFile } from '../infra/storage/file-digest'
 
 export interface CodeIdentityLike {
   teamId: string
@@ -39,16 +39,6 @@ export function codesignVerifyFixedTool(path: string): Promise<boolean | 'timeou
       // `killed` is Node ending it at the limit: a slow disk or antivirus, not a bad signature.
       (error) => resolve(error === null ? true : (error as { killed?: boolean }).killed ? 'timeout' : false)
     )
-  })
-}
-
-export function sha256FileStreaming(path: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk) => hash.update(chunk))
-    stream.on('error', () => resolve(null))
-    stream.on('end', () => resolve(hash.digest('hex')))
   })
 }
 
@@ -159,6 +149,6 @@ export function defaultHelperReverifyDeps(base: {
     ...base,
     fileExists: existsSync,
     codesignVerify: codesignVerifyFixedTool,
-    sha256File: sha256FileStreaming
+    sha256File: (path) => sha256OfFile(path).catch(() => null)
   }
 }

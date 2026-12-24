@@ -719,7 +719,7 @@ describe('worker crash is a Stop', () => {
 
   it('a crash drops a streaming provisional caption', async () => {
     await begin()
-    worklets.at(-1)?.emit({ audio: Float32Array.from([0.2]), partial: false })
+    worklets.at(-1)?.emit({ audio: Float32Array.from([0.2]), partial: true })
     await settle()
     workers.at(-1)?.emit({ type: 'text', text: 'Synthetic draft caption.', speaker: 'you', partial: true })
     await settle()

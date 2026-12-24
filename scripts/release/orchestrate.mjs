@@ -66,7 +66,8 @@ function releasePrerequisites(platform) {
       : [
           nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
           nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
-          nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' })
+          nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),
+          nodeScript('scripts/build-win-helper.mjs', [], { name: 'Build Windows helper' })
         ]),
     nodeScript('scripts/fetch-managed-node.mjs', [platform], { name: 'Fetch managed Node' }),
     nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
@@ -177,6 +178,7 @@ const releasePlans = {
     nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
     nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
     nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),
+    nodeScript('scripts/build-win-helper.mjs', [], { name: 'Build Windows helper' }),
     nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
     nodeScript('scripts/check-local-model.mjs', [], { name: 'Check local model' }),
     nodeScript('scripts/check-release-secrets.mjs', ['win-store'], { name: 'Check Windows Store release secrets' }),

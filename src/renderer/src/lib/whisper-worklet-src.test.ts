@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { FIRST_PARTIAL_SAMPLES } from '@shared/asr-latency'
+import { FIRST_PARTIAL_SAMPLES, OPENING_PARTIAL_SAMPLES } from '@shared/asr-latency'
 import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 
 const SR = 16_000
@@ -61,7 +61,7 @@ describe('live capture worklet hard-cap cut', () => {
   it('keeps the carried remainder for the next window instead of dropping it', () => {
     const proc = instantiate()
     feed(proc, signal(7, [[4.6, 4.9]]))
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     const total = emitted(proc).reduce((sum, chunk) => sum + chunk.length, 0)
     expect(total).toBe(Math.round(7 * SR))
   })
@@ -105,7 +105,7 @@ describe('live capture worklet automatic gain', () => {
   it('reaches the decoder with speech recorded at -55 dBFS, which the fixed floors used to drop', () => {
     const proc = instantiate()
     feed(proc, speechAt(8, 0.0018, [[3.5, 4.5]]))
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     const chunks = emitted(proc)
     expect(chunks.length).toBeGreaterThan(0)
     expect(chunks.reduce((n, c) => n + c.length, 0)).toBeGreaterThan(5 * SR)
@@ -116,7 +116,7 @@ describe('live capture worklet automatic gain', () => {
     for (const level of [0, 0.0003, 0.001, 0.003]) {
       const proc = instantiate()
       feed(proc, level === 0 ? new Float32Array(20 * SR) : lcg(20, level))
-      proc.port.onmessage?.({ data: 'flush' })
+      proc.port.onmessage?.({ data: 'pause' })
       expect(emitted(proc), `noise rms ${level}`).toHaveLength(0)
     }
   })
@@ -129,7 +129,7 @@ describe('live capture worklet automatic gain', () => {
       proc,
       quiet.map((v, i) => v + room[i])
     )
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     const total = emitted(proc).reduce((n, c) => n + c.length, 0)
     expect(total).toBeLessThan(11 * SR) // the 6 s pause is not carried into windows (14 s in, 8 s of speech)
   })
@@ -138,7 +138,7 @@ describe('live capture worklet automatic gain', () => {
     const proc = instantiate()
     const pcm = signal(5, [])
     feed(proc, pcm)
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     const chunks = emitted(proc)
     expect(chunks[0][1000]).toBeCloseTo(pcm[1000], 5)
   })
@@ -154,7 +154,7 @@ describe('live capture worklet audio spool feed', () => {
   it('posts nothing unless the spool is asked for', () => {
     const proc = instantiate()
     feed(proc, signal(5, []))
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     expect(spools(proc)).toHaveLength(0)
   })
 
@@ -196,7 +196,7 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
         [8.5, 9.5]
       ])
     )
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     const chunks = emitted(proc)
     expect(chunks).toHaveLength(1)
     expect(chunks[0].length).toBeGreaterThanOrEqual(Math.round(4.5 * SR))
@@ -228,7 +228,7 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
         [2.2, 3.7]
       ])
     )
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     const chunks = emitted(proc)
     const peak = chunks.reduce((max, chunk) => {
       for (const sample of chunk) max = Math.max(max, Math.abs(sample))
@@ -265,7 +265,7 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
     mixed.set(burst, quiet.length)
     mixed.set(tail, quiet.length + burst.length)
     feed(noise, mixed)
-    noise.port.onmessage?.({ data: 'flush' })
+    noise.port.onmessage?.({ data: 'pause' })
     const noiseAudio = noise.port.postMessage.mock.calls.filter(
       ([message]) => (message as { audio?: Float32Array }).audio
     )
@@ -279,7 +279,7 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
         [2.2, 3.4]
       ])
     )
-    word.port.onmessage?.({ data: 'flush' })
+    word.port.onmessage?.({ data: 'pause' })
     const chunks = emitted(word)
     expect(chunks.length).toBeGreaterThan(0)
     let peak = 0
@@ -293,16 +293,46 @@ describe('004-US4 skipPartials option', () => {
     proc.port.postMessage.mock.calls.map(([message]) => message as { audio?: Float32Array; partial?: boolean })
   const partials = (proc: Proc) => posts(proc).filter((message) => message.partial === true)
 
-  it('004-US4-AS1: posts no partial with skipPartials: true and still delivers the full final audio', () => {
+  it('004-US4-AS1: posts no partial for a short turn with skipPartials: true and still delivers the full final audio', () => {
     const proc = instantiate({ skipPartials: true })
     const speech = signal(3, [[1.8, 3]])
     feed(proc, speech)
-    proc.port.onmessage?.({ data: 'flush' })
+    proc.port.onmessage?.({ data: 'pause' })
     expect(partials(proc)).toHaveLength(0)
     const finals = emitted(proc)
     expect(finals).toHaveLength(1)
     expect(finals[0].length).toBeGreaterThanOrEqual(Math.round(1.7 * SR))
     expect(finals[0][100]).toBeCloseTo(speech[100], 5)
+  })
+
+  it('posts one partial in the opening turn, as soon as it holds several words, and none after it', () => {
+    const proc = instantiate({ skipPartials: true })
+    feed(proc, signal(5, []))
+    expect(partials(proc)).toHaveLength(1)
+    const opening = partials(proc)[0].audio?.length ?? 0
+    expect(opening).toBeGreaterThanOrEqual(OPENING_PARTIAL_SAMPLES)
+    expect(opening).toBeLessThan(OPENING_PARTIAL_SAMPLES + 128)
+    proc.port.onmessage?.({ data: 'pause' })
+    proc.port.onmessage?.({ data: 'resume' })
+    feed(proc, signal(13, []))
+    expect(partials(proc)).toHaveLength(1)
+    expect(emitted(proc).length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('posts no partial while a turn is dying away, because its final follows at once', () => {
+    const proc = instantiate({ skipPartials: true })
+    // The voice stops at 2.0 s: at 2.5 s the turn is long enough for a preview, and its final is due at 2.6 s.
+    feed(proc, signal(4, [[2, 4]]))
+    expect(partials(proc)).toHaveLength(0)
+    expect(emitted(proc)).toHaveLength(1)
+  })
+
+  it('posts no partial once a short first turn has been sent', () => {
+    const proc = instantiate({ skipPartials: true })
+    feed(proc, signal(3, [[1.8, 3]]))
+    expect(emitted(proc)).toHaveLength(1)
+    feed(proc, signal(5, []))
+    expect(partials(proc)).toHaveLength(0)
   })
 
   it('004-US4-AS2: still posts the partial when the option is absent, false or not a boolean', () => {
@@ -313,6 +343,60 @@ describe('004-US4 skipPartials option', () => {
       expect(found, JSON.stringify(options)).toHaveLength(1)
       expect(found[0].audio?.length).toBe(FIRST_PARTIAL_SAMPLES)
     }
+  })
+})
+
+describe('Pause and Resume', () => {
+  const spooled = (proc: Proc): number =>
+    proc.port.postMessage.mock.calls
+      .map(([message]) => message as { type?: string; pcm?: Int16Array })
+      .reduce((n, message) => n + (message.type === 'spool' ? (message.pcm?.length ?? 0) : 0), 0)
+  const total = (proc: Proc): number => emitted(proc).reduce((n, chunk) => n + chunk.length, 0)
+
+  it('hands over the words said before Pause and takes in nothing until Resume', () => {
+    const proc = instantiate({ spool: true })
+    feed(proc, signal(3, []))
+    expect(emitted(proc)).toHaveLength(0)
+    proc.port.onmessage?.({ data: 'pause' })
+    expect(emitted(proc).map((chunk) => chunk.length)).toEqual([3 * SR])
+    expect(spooled(proc)).toBe(3 * SR)
+
+    // The audio context can run on for seconds after Pause: none of this may reach a line or the stored audio.
+    feed(proc, signal(8, []))
+    expect(total(proc)).toBe(3 * SR)
+    expect(spooled(proc)).toBe(3 * SR)
+
+    proc.port.onmessage?.({ data: 'resume' })
+    feed(proc, signal(2, []))
+    proc.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'r-pause' } })
+    expect(emitted(proc).map((chunk) => chunk.length)).toEqual([3 * SR, 2 * SR])
+    expect(spooled(proc)).toBe(5 * SR)
+  })
+
+  it('answers Stop during a pause, and that adds nothing', () => {
+    const proc = instantiate({ spool: true })
+    feed(proc, signal(3, []))
+    proc.port.onmessage?.({ data: 'pause' })
+    feed(proc, signal(2, []))
+    const before = proc.port.postMessage.mock.calls.length
+    proc.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'r-stop' } })
+    const after = proc.port.postMessage.mock.calls.slice(before).map(([message]) => (message as { type?: string }).type)
+    expect(after).toEqual(['flush-ack'])
+  })
+
+  it('always ends a turn whose preview was shown with a final, even when the whole turn would be refused', () => {
+    // The preview is judged on its own samples, the final on all of them: refusing the final would lose shown words.
+    const picky = WHISPER_WORKLET_SRC.replace(
+      'if (!isSpeechLikeWindow(this.buf, n)) return false',
+      'if (n > PARTIAL_SAMPLES + 128) return false'
+    )
+    expect(picky).not.toBe(WHISPER_WORKLET_SRC)
+    const proc = instantiate({}, picky)
+    feed(proc, signal(3, []))
+    const shown = proc.port.postMessage.mock.calls.filter(([message]) => (message as { partial?: boolean }).partial)
+    expect(shown).toHaveLength(1)
+    proc.port.onmessage?.({ data: 'pause' })
+    expect(emitted(proc)).toHaveLength(1)
   })
 })
 

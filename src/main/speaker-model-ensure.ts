@@ -6,8 +6,7 @@
  * file, verifies exact byte length and SHA-256 against the pinned manifest entry, and atomically
  * renames into place.
  */
-import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
@@ -15,6 +14,7 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { mainLog } from './logger'
 import * as storeMod from './store'
 import { renameWhenFree } from './infra/storage/durable-write'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 export const SPEAKER_MODEL_URL =
   'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
@@ -76,16 +76,6 @@ export function resolveSpeakerModelPath(
   if (existsSync(bundled)) return bundled
   if (existsSync(userDataPath)) return userDataPath
   return bundled
-}
-
-function sha256OfFile(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
 }
 
 async function fileMatchesPinned(filePath: string, expectedBytes: number, expectedSha256: string): Promise<boolean> {

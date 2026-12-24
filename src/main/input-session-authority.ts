@@ -52,6 +52,7 @@ export class InputSessionAuthority {
   #onRevoked?: (owner: TrustedInputOwner, lease: InputSessionLease, reason: InputSessionStopReason) => void
   #onHardStop?: (reason: InputSessionStopReason) => void
   #onMeetingReserved?: () => void
+  #onMeetingReleased?: () => void
   #onMeetingPhaseChanged?: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void
 
   constructor(
@@ -64,6 +65,8 @@ export class InputSessionAuthority {
       onHardStop?: (reason: InputSessionStopReason) => void
       /** After an accepted meeting reservation; an interactive lease was already revoked synchronously. */
       onMeetingReserved?: () => void
+      /** The reservation ended: a stop, a hard stop or shutdown. One meeting replacing another is not an end. */
+      onMeetingReleased?: () => void
       /** Synchronous. A throw never rolls the phase back. */
       onMeetingPhaseChanged?: (next: MeetingPhaseSnapshot, prev: MeetingPhaseSnapshot) => void
     } = {}
@@ -73,6 +76,7 @@ export class InputSessionAuthority {
     this.#onRevoked = options.onRevoked
     this.#onHardStop = options.onHardStop
     this.#onMeetingReserved = options.onMeetingReserved
+    this.#onMeetingReleased = options.onMeetingReleased
     this.#onMeetingPhaseChanged = options.onMeetingPhaseChanged
   }
 
@@ -215,10 +219,7 @@ export class InputSessionAuthority {
     return true
   }
 
-  releaseMeeting(
-    startedAt: number | null,
-    options?: { reason?: InputSessionStopReason; hardStop?: boolean }
-  ): boolean {
+  releaseMeeting(startedAt: number | null, options?: { reason?: InputSessionStopReason; hardStop?: boolean }): boolean {
     if (!this.hasMeetingReservation || this.#meetingStartedAt !== startedAt) return false
     if (options?.hardStop) {
       this.#commit({
@@ -405,6 +406,12 @@ export class InputSessionAuthority {
       this.#onMeetingPhaseChanged?.(after, prev)
     } catch {
       /* the phase stands even if an observer fails */
+    }
+    if (!isMeetingActivePhase(prev.phase) || isMeetingActivePhase(after.phase)) return
+    try {
+      this.#onMeetingReleased?.()
+    } catch {
+      /* the release stands even if an observer fails */
     }
   }
 }
