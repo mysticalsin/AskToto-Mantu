@@ -4,8 +4,8 @@ The current desktop target is Electron for Windows and macOS, with the required 
 This map answers "where do I fix X, and how does the fix reach users?"
 
 There is **no per-OS fork of the Electron source**. Windows and macOS share `src/**` and differ only by
-runtime checks and per-platform packaging overlays. The legacy SwiftUI app is removed. `native/` is the
-macOS helper that ships inside the Electron app.
+runtime checks and per-platform packaging overlays. The legacy SwiftUI app is removed. `native/` holds the
+compiled helpers that ship inside the Electron app, among them `mac-helper` (macOS) and `win-helper` (Windows).
 
 ---
 
@@ -16,8 +16,12 @@ macOS helper that ships inside the Electron app.
   APPX (Store, built into `release-appx/`). `pipelines/windows-installer.yml` publishes the MSI (artifact `windows`)
   and the Intune `.intunewin` wrapping the setup `.exe` (artifact `intune`).
 - **Windows-only code / resources:** `src/main/win-security.ts` (managed-config ACL trust), DPAPI-backed
-  keystore, the PowerShell foreground watcher, `resources/llama/win`, and the win `sharp`/sherpa native
-  packages. Runtime branch points use `isWindows` / `process.platform === 'win32'`.
+  keystore, `resources/llama/win`, and the win `sharp`/sherpa native packages. Runtime branch points use
+  `isWindows` / `process.platform === 'win32'`.
+- **Windows helper program:** `native/win-helper/` → `resources/win-helper/metis-win-helper.exe`
+  (`scripts/build-win-helper.mjs`, needs Rust). It watches the window in front and the modifier keys and answers
+  the cloud-file check, the process list and the battery level. PowerShell (`resources/win-ax/metis-keywatch.ps1`
+  and scripts inside `src/main`) does the same job when it cannot.
 - **Build scripts (`package.json`):** `dist:win`, `release:build:win`, `predist:win`, `installers:win`.
 - **Dispatch / auto-update:** `release/latest.yml` → `electron-updater` (NSIS). Portable + APPX/Store do
   not auto-update via this feed.
@@ -69,7 +73,8 @@ flowchart LR
 
 - After-update boot check, rollback link and failed-install notice → `src/main/update/boot-reconcile.ts`.
 - Per-machine (MSI) install detection, which keeps the per-user updater off → `src/main/update/machine-install.ts`.
-- Windows-only bug → `electron-builder.win.yml`, `src/main/win-security.ts`, win branches in `src/main/**`.
+- Windows-only bug → `electron-builder.win.yml`, `src/main/win-security.ts`, win branches in `src/main/**`,
+  `native/win-helper/**`.
 - macOS(Electron)-only bug → `electron-builder.yml` mac section, `native/mac-helper/**`, darwin branches.
 - Cross-platform Electron bug → `src/main/**`, `src/renderer/**`, `src/shared/**`.
 - Draft autosave integration coverage → `scripts/qa/draft-autosave-receipt.test.ts`, relocated from

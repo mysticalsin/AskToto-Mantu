@@ -1,14 +1,12 @@
 import { app } from 'electron'
-import { readFileSync } from 'node:fs'
 import { url as inspectorUrl } from 'node:inspector'
-import { join } from 'node:path'
 import { policyText } from './policy-text'
-import { readTrustedAdminManaged } from './win-security'
+import { adminPolicyText, userPolicyText } from './sign-in-files'
 
 /** True when the admin-trusted machine-wide managed-config (the held-fd win32 read) sets `key: true`. */
 export function adminFlag(key: 'requireAuth' | 'allowNoSso' | 'allowDebugSwitches'): boolean {
   try {
-    const admin = readTrustedAdminManaged()
+    const admin = adminPolicyText()
     return !!admin && JSON.parse(admin)?.[key] === true
   } catch {
     return false // malformed admin content
@@ -18,12 +16,10 @@ export function adminFlag(key: 'requireAuth' | 'allowNoSso' | 'allowDebugSwitche
 /** Org override: when set, privileged IPC is blocked until the user signs in, even if SSO is unconfigured. */
 export function authEnforced(): boolean {
   if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_REQUIRE_AUTH || '')) return true
-  // Machine-wide managed-config can also force it: { "requireAuth": true }. The per-user file is read by
-  // path since it carries no win32 trust boundary.
+  // Machine-wide managed-config can also force it: { "requireAuth": true }.
   if (adminFlag('requireAuth')) return true
   try {
-    const user = readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8')
-    return JSON.parse(policyText(user))?.requireAuth === true
+    return JSON.parse(policyText(userPolicyText() ?? ''))?.requireAuth === true
   } catch {
     return false // not present
   }

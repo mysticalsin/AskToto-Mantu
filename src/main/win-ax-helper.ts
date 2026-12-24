@@ -2,12 +2,14 @@
  * win-ax-helper.ts (G24): the typed gateway to resources/win-ax/metis-win-ax.ps1, the Windows twin of the macOS
  * `ax-focus-snapshot` / `ax-insert` helper (mac-ax-helper.ts). Same JSON shapes, same parsers, same client interface.
  *
- * Why a PowerShell script and not a binary: the app ships no native modules, UI Automation is available to Windows
- * PowerShell 5.1 (System.Windows.Automation), and SendInput is one P/Invoke. foreground-watcher.ts already runs
- * PowerShell the same way. A compiled helper would add a signing and packaging surface for a call that is not hot.
+ * Why a PowerShell script and not a binary: UI Automation is available to Windows PowerShell 5.1
+ * (System.Windows.Automation) and SendInput is one P/Invoke. The app's small compiled Windows program
+ * (native/win-helper) answers read-only questions; insertion stays here on purpose, with its rules about password
+ * fields and the clipboard.
  *
  * The helper is persistent (win-ax-server.ts): `serve` compiles once and answers request lines, so release-to-text no
  * longer pays a PowerShell start and a compile per step. The one-shot words stay in the script as the reference path.
+ * It is ended while a meeting runs, to give its memory back.
  *
  * Launch contract: the pinned absolute System32 powershell.exe (never a bare name, see win-security.ts), `-File` with
  * the shipped script and exactly one argv word. The dictated text and every other parameter are written to STDIN
@@ -74,3 +76,5 @@ export const winAxHelperClient: AxHelperClient = { snapshot: winAxServer.snapsho
 export const warmWinAxHelper = (): void => void winAxServer.warm().catch(() => undefined)
 /** Ends the persistent helper with its owner (also ends on its own when Metis exits: stdin closes). */
 export const stopWinAxHelper = (): void => winAxServer.stop()
+/** Ends it after the requests already queued, for a meeting. */
+export const releaseWinAxHelper = (): void => winAxServer.release()

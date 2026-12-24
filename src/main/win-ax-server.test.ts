@@ -185,6 +185,51 @@ describe('the persistent Windows insertion helper', () => {
     expect(children[0]!.signals).toContain('SIGKILL')
   })
 
+  it('release ends an idle child, and the next request starts a new one', async () => {
+    const { server, children } = harness()
+    const warm = server.warm()
+    await tick()
+    children[0]!.reply('{"pong":true}\n')
+    await warm
+    server.release()
+    await tick()
+    expect(children[0]!.signals).toEqual(['SIGKILL'])
+    const next = server.snapshot()
+    await tick()
+    expect(children).toHaveLength(2)
+    children[1]!.reply(JSON.stringify(SNAPSHOT) + '\n')
+    expect(await next).toMatchObject({ status: 'ok' })
+  })
+
+  it('release waits for an insert in flight, and a request made after it gets a new child', async () => {
+    const { server, children } = harness()
+    const insert = server.insert(REQUEST)
+    await tick()
+    server.release()
+    const next = server.snapshot()
+    await tick()
+    // The person's clipboard is only in this child until it answers.
+    expect(children[0]!.signals).toEqual([])
+    children[0]!.reply(
+      '{"outcome":"unverified","reason":null,"method":"paste","terminal":false,"sanitized":false,"textHash":null,' +
+        '"textLength":0,"clipboard":"restored","attempted":true}\n'
+    )
+    expect(await insert).toMatchObject({ outcome: 'unverified', clipboard: 'restored' })
+    await tick()
+    expect(children[0]!.signals).toEqual(['SIGKILL'])
+    expect(children).toHaveLength(2)
+    expect(children[1]!.written).toEqual(['ax-focus-snapshot\n'])
+    children[1]!.reply(JSON.stringify(SNAPSHOT) + '\n')
+    expect(await next).toMatchObject({ status: 'ok' })
+  })
+
+  it('release with no child starts none', async () => {
+    const { server, children } = harness()
+    server.release()
+    await tick()
+    expect(children).toHaveLength(0)
+  })
+
   it('stop ends the child', async () => {
     const { server, children } = harness()
     const warm = server.warm()

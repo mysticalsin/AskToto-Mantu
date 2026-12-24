@@ -64,7 +64,7 @@ import {
   type WhisperTierFile
 } from '@shared/whisper-device-tier'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
-import { continuesPart, openResumablePart, sha256Of } from './resumable-part'
+import { continuesPart, openResumablePart } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
 import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
@@ -72,6 +72,7 @@ import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-do
 import * as storeMod from './store'
 import * as loggerMod from './logger'
 import { parakeetRelease, type WhisperSherpaFiles } from './parakeet'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 60_000
@@ -260,7 +261,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     if (pending) return pending
     const task = (async (): Promise<boolean> => {
       try {
-        const digest = await sha256Of(path)
+        const digest = await sha256OfFile(path)
         if (digest !== spec.sha256) {
           verifiedCache.delete(path)
           return false

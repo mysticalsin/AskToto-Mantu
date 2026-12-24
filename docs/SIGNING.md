@@ -148,6 +148,11 @@ The Windows tag job now runs:
 node scripts/verify-signing.mjs
 ```
 
+The package also holds Métis's own helper program, `resources\win-helper\metis-win-helper.exe`. electron-builder
+signs it with the same certificate, as it does every `.exe` in the resources, and leaves it unsigned in a build with
+no certificate. `pipelines/windows-installer.yml` checks its signature, and so does `verify-signing.mjs` when the folder
+it is given holds `win-unpacked`: a `win-unpacked` without the program fails.
+
 ## Microsoft Store
 
 Verified: Microsoft Store MSIX/AppX submissions are re-signed by Microsoft after upload. For Store submission, build:

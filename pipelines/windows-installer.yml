@@ -166,7 +166,7 @@ jobs:
         workingDirectory: $(APP)
         displayName: Clean checkout for the lean stage
 
-      # Lean plan: embed (skipped, keyless), managed Node, build, electron-builder into release/lean-win-x64, fuse and
+      # Lean plan: embed (skipped, keyless), the Windows helper (Cargo), managed Node, build, electron-builder into release/lean-win-x64, fuse and
       # embed checks, size measurement, then the installers move to release/.
       - task: DownloadSecureFile@1
         name: codesign
@@ -203,7 +203,7 @@ jobs:
       # HashMismatch or a missing timestamp fail.
       - pwsh: |
           $ErrorActionPreference = 'Stop'
-          $files = @(Get-Item release/Metis-*.msi, release/Metis-Setup-*.exe, release/lean-win-x64/win-unpacked/Metis.exe)
+          $files = @(Get-Item release/Metis-*.msi, release/Metis-Setup-*.exe, release/lean-win-x64/win-unpacked/Metis.exe, release/lean-win-x64/win-unpacked/resources/win-helper/metis-win-helper.exe)
           foreach ($f in $files) {
             $sig = Get-AuthenticodeSignature $f.FullName
             if ($sig.Status -notin 'Valid', 'UnknownError' -or -not $sig.SignerCertificate) { throw "$($f.Name): $($sig.Status) ($($sig.StatusMessage))" }

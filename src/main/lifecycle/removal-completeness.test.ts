@@ -18,6 +18,9 @@ import { removePublishedCopies } from './settings-set-effects'
 
 const live = vi.hoisted(() => ({ settings: {} as unknown, graphPurged: 0 }))
 
+// On GitHub's Windows machine the program is really there: the default cloud check here stays on PowerShell.
+vi.mock('../infra/process/win-helper', () => ({ winHelperSpec: () => null, refuseWinHelper: vi.fn() }))
+
 vi.mock('electron', async () => ({
   ...(await import('../../../__mocks__/electron')),
   dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) }

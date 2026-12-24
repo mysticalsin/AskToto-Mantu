@@ -1,13 +1,9 @@
 import { EventEmitter } from 'node:events'
-import { createHash } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
 import type { CustomMcpTransport } from '@shared/custom-mcp'
 import { readCustomMcpPolicy } from './policy'
-import { createStdioLauncher, sha256File, StdioRefusedError, type StdioLaunchDeps } from './stdio-launch'
+import { createStdioLauncher, StdioRefusedError, type StdioLaunchDeps } from './stdio-launch'
 import type { StdioChild } from './stdio-transport'
 import type { WireTarget } from './custom-mcp-service'
 import { createWire } from './wire'
@@ -109,13 +105,6 @@ describe('stdio launcher: pin, ACL and hash verification', () => {
     expect(await l.verify(stdio('node', ['/opt/srv/other.mjs']), policy)).toMatchObject({ ok: false })
     expect(await l.verify(stdio('node', []), policy)).toMatchObject({ ok: false })
     expect(await l.verify(stdio('/usr/bin/npx'), policyFor(pinned('/usr/bin/npx')))).toMatchObject({ ok: false })
-  })
-
-  it('streams the file through sha256', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cmcp-hash-'))
-    const file = join(dir, 'bin')
-    writeFileSync(file, Buffer.alloc(300_000, 7))
-    expect(await sha256File(file)).toBe(createHash('sha256').update(Buffer.alloc(300_000, 7)).digest('hex'))
   })
 })
 

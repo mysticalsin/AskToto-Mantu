@@ -477,6 +477,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         queue.current = [] // drop anything still undispatched once the bounded drain ends
         releaseAdmittedQueue(queue)
         clearProvisional()
+        for (const speaker of speakers) getHost().dropProvisionalSpeaker?.(speaker) // nothing decodes these turns now
         const missed = missingSpeechMessage(operation.missingSamples)
         if (missed) getHost().appendNote?.(missed) // the saved meeting says what it does not have
         pendingWhisperEmbedRef.current = null

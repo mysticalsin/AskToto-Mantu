@@ -328,15 +328,7 @@ function windowToto(): { cloudSttPush: ReturnType<typeof vi.fn> } {
 }
 
 describe('INV-23 decode outcomes stay inside the session, checked to bound 5', () => {
-  const outcomeArb = fc.constantFrom<Outcome>(
-    'ok',
-    'empty',
-    'echo',
-    'throw',
-    'silent-throw',
-    'timeout',
-    'epoch-bump'
-  )
+  const outcomeArb = fc.constantFrom<Outcome>('ok', 'empty', 'echo', 'throw', 'silent-throw', 'timeout', 'epoch-bump')
 
   function feedFor(outcome: Outcome, id: number): Promise<unknown> {
     if (outcome === 'throw' || outcome === 'silent-throw') return Promise.reject(new Error('feed down'))
@@ -457,7 +449,8 @@ describe('INV-23 decode outcomes stay inside the session, checked to bound 5', (
     expect(host.parakeetFailures.current).toBe(0)
     expect(host.state.error).toBeNull()
     expect(commits).toEqual([])
-    expect(drops).toEqual(['them'])
+    // Each of the five finals ends its speaker's preview, whatever it gave, and the echo drops it once more itself.
+    expect(drops).toEqual(['them', 'them', 'them', 'them', 'them', 'them'])
   })
 
   it('INV-23 a rejected first attempt still commits when the retry succeeds', async () => {
@@ -584,9 +577,10 @@ describe('MQA-157 and MQA-012 through the decode pump', () => {
             resolveFeed({ text: PROBE })
             await flush()
             const shouldPin = !bump && live && engine === 'whisper' && language === 'auto'
-            expect(posted.some((message) => message.tentative === true), `${bump}:${live}:${engine}:${language}`).toBe(
-              shouldPin
-            )
+            expect(
+              posted.some((message) => message.tentative === true),
+              `${bump}:${live}:${engine}:${language}`
+            ).toBe(shouldPin)
           }
         }
       }
@@ -705,11 +699,13 @@ describe('INV-24 admitted windows stay in capture order, checked to bound 40', (
     expect(commits).toEqual(['2'])
   })
 
-  it('a paused or ended session does not admit the window', () => {
+  it('admits the last words the worklet hands over at Pause, and nothing once the session has ended', async () => {
     const paused = liveHost('parakeet')
     paused.host.pausedNow = () => true
+    ;(globalThis as { window?: unknown }).window = { toto: { parakeetFeed: () => Promise.resolve('1') } }
     paused.pump.pushAudio('them', speech(1), false, 1)
-    expect(paused.host.queue.current).toEqual([])
+    await flush()
+    expect(paused.commits).toEqual(['1'])
     const ended = liveHost('parakeet')
     ended.host.liveNow = () => false
     ended.pump.pushAudio('you', speech(2), false, 2)

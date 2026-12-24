@@ -6,9 +6,8 @@
  * process only; parents inject a loader. Every failure is a closed result, never a throw, so a
  * missing model or a native fault cannot break a save.
  */
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 export const DIARIZATION_V2_KILL_SWITCH = 'METIS_DIARIZATION_V2_OFF'
 
@@ -67,16 +66,6 @@ async function defaultFileExists(path: string): Promise<boolean> {
   }
 }
 
-function defaultSha256File(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    createReadStream(path)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')))
-  })
-}
-
 function validSegment(segment: RawDiarizationSegment | null | undefined): segment is RawDiarizationSegment {
   return (
     !!segment &&
@@ -122,7 +111,7 @@ export function createOfflineSpeakerDiarizer(deps: OfflineDiarizerDeps): {
 } {
   const env = deps.env ?? process.env
   const fileExists = deps.fileExists ?? defaultFileExists
-  const sha256File = deps.sha256File ?? defaultSha256File
+  const sha256File = deps.sha256File ?? sha256OfFile
   const loadSherpa = deps.loadSherpa ?? defaultLoadSherpa
   const logWarn = deps.logWarn ?? ((message: string) => console.warn(message))
   let engine: DiarizationEngine | null = null

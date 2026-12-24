@@ -291,6 +291,29 @@ describe.each(['parakeet', 'apple', 'whisper'] as const)('%s live caption behavi
   })
 })
 
+describe.each(['parakeet', 'apple', 'whisper'] as const)('%s final without words ends its preview', (engine) => {
+  it('takes the preview off the screen and keeps its words out of the next line', async () => {
+    const onQuestion = vi.fn()
+    engineResponsePromises = [
+      Promise.resolve({ text: 'thank you for', name: 'Alice' }),
+      Promise.resolve({ text: '' }),
+      Promise.resolve({ text: laterText, name: 'Alice' })
+    ]
+    await startSession(engine, onQuestion)
+    await emitCaption(engine, 'thank you for', true)
+    expect(render(onQuestion, engine).lines.map((line) => line.text)).toEqual(['thank you for'])
+
+    vi.setSystemTime(fixedNow + 1000)
+    await emitCaption(engine, '', false)
+    expect(render(onQuestion, engine).lines).toEqual([])
+
+    await emitCaption(engine, laterText, false)
+    const api = render(onQuestion, engine)
+    expect(api.lines.map((line) => line.text)).toEqual([laterText])
+    expect(api.text()).toBe(`THEM (Alice): ${laterText}`)
+  })
+})
+
 describe.each(['parakeet', 'apple'] as const)('%s echo final clears the partial caption', (engine) => {
   it('drops the provisional caption and keeps no empty echo text', async () => {
     const onQuestion = vi.fn()
