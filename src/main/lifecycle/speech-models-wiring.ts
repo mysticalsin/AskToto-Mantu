@@ -9,7 +9,13 @@ import { steppedDownEngine, type SpeechPcFacts, type SpeechSpeed } from '@shared
 import type { SpeechModelRow } from '@shared/speech-model-table'
 import { WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { userDataSpeechPackRoot } from '../asr-lean-pack'
-import { getCohereDeviceState, removeCohereModel } from '../cohere-device-provisioner'
+import {
+  canResumeCohereDownload,
+  getCohereDeviceState,
+  installCohereModel,
+  removeCohereModel,
+  stopCohereDownload
+} from '../cohere-device-provisioner'
 import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, resolveInstalledSpeechPack } from '../features/components'
 import type { AutoBackup } from '../features/components/speech-pack/auto-backup'
 import { createSystemProxyFetch } from '../features/components/speech-pack/system-proxy-fetch'
@@ -30,8 +36,10 @@ import {
 } from '../speech-downloads-blocked'
 import {
   getWhisperDeviceTierState,
+  installRecommendedWhisperTier,
   readFreeDiskBytes,
   removeWhisperDeviceModels,
+  stopWhisperDownload,
   whisperSherpaRoot
 } from '../whisper-device-provisioner'
 import { writeChosenTier } from '../speech-chosen-tier'
@@ -103,6 +111,25 @@ async function automaticDownload(row: SpeechModelRow): Promise<{ progress?: numb
   return state.status === 'error' ? { error: state.error ?? 'Try again' } : undefined
 }
 
+/** The two models Métis fetches by itself are fetched the same way from their card: one writer, and it resumes. */
+async function ownInstaller(row: SpeechModelRow) {
+  if (row.engine === 'whisper') {
+    const state = await getWhisperDeviceTierState().catch(() => null)
+    if (!state?.available) return null
+    // A size being downloaded is joined, whichever asked for it. Busy with another size, the installer would answer
+    // with that one and never fetch this; idle, it fetches Base.
+    const busy = state.status === 'downloading'
+    if (busy ? state.label !== row.label : row.id !== 'whisper-base') return null
+    return { install: () => installRecommendedWhisperTier({ explicit: false }), stop: stopWhisperDownload }
+  }
+  if (row.id !== 'cohere-transcribe-2-nano') return null
+  const state = await getCohereDeviceState().catch(() => null)
+  // Refused only for now (memory, room): its installer says why, and the kept bytes wait for it.
+  const usable = state?.available || state?.status === 'downloading'
+  if (!usable && !(await canResumeCohereDownload().catch(() => false))) return null
+  return { install: () => installCohereModel({ explicit: true }), stop: stopCohereDownload }
+}
+
 async function parakeetState() {
   const installed = await resolveInstalledSpeechPack(
     userDataSpeechPackRoot(),
@@ -134,6 +161,7 @@ function speechModels(): SpeechModelLibrary {
     speed: readSpeechSpeed,
     tier: tierOf,
     automatic: automaticDownload,
+    own: ownInstaller,
     // Not net.fetch: it throws on the redirect with which the model host answers every file.
     fetchImpl: createSystemProxyFetch({ request: (options) => net.request(options) }),
     releaseHost: parakeetRelease,

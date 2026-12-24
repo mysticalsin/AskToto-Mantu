@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CohereDeviceTierSpec } from '@shared/cohere-device-tier'
+import { COHERE_MIN_DISK_BYTES, type CohereDeviceTierSpec } from '@shared/cohere-device-tier'
 import type { DeviceHardwareSpecs } from '@shared/whisper-device-tier'
 import { createCohereDeviceProvisioner, type CohereProvisionerDeps } from './cohere-device-provisioner'
 
@@ -225,5 +225,96 @@ describe('cohere-device-provisioner', () => {
     expect(state.status).toBe('idle')
     expect(state.error).toBeUndefined()
     expect(state.userRemoved).toBe(true)
+  })
+
+  it('counts what already arrived against the free space, so a cut download can finish on a full disk', async () => {
+    const { bodies } = makeFixtureSpec()
+    const whole = bodies['encoder.int8.onnx.data']
+    const h = makeHarness()
+    const dir = join(h.root, h.spec.id)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'encoder.int8.onnx.data'), whole)
+    // Too little for the whole model with its headroom, enough for what is still missing.
+    const tight = createCohereDeviceProvisioner({
+      rootDir: () => h.root,
+      tiers: { 'cohere-transcribe-2-nano': h.spec },
+      readSpecs: async () => ({
+        totalMemoryBytes: 16 * GIB,
+        availableMemoryBytes: 8 * GIB,
+        cpuCores: 8,
+        arch: 'arm64',
+        platform: 'darwin',
+        freeDiskBytes: COHERE_MIN_DISK_BYTES - whole.byteLength
+      }),
+      runtimeAvailable: async () => true,
+      isCloudOnly: () => false,
+      egressAllowed: () => true,
+      downloadsBlocked: () => false,
+      fetchImpl: h.fetchImpl,
+      releaseHost: h.releaseHost,
+      log: { info: () => undefined, warn: () => undefined }
+    })
+    expect((await tight.getState()).eligible).toBe(true)
+    await expect(tight.install()).resolves.not.toBeNull()
+  })
+
+  it('finishes a cut download whose rest fits, below the floor for starting one', async () => {
+    const h = makeHarness({
+      specs: {
+        totalMemoryBytes: 16 * GIB,
+        availableMemoryBytes: 8 * GIB,
+        cpuCores: 8,
+        arch: 'arm64',
+        platform: 'darwin',
+        freeDiskBytes: 700 * 1024 * 1024
+      }
+    })
+    expect((await h.provisioner.getState()).eligible).toBe(false)
+    mkdirSync(join(h.root, h.spec.id), { recursive: true })
+    writeFileSync(join(h.root, h.spec.id, `${h.spec.files[0].filename}.part`), 'abc')
+    expect((await h.provisioner.getState()).eligible).toBe(true)
+  })
+
+  it('can finish kept bytes later when only free memory is short now, and never on a too small PC', async () => {
+    const specs = {
+      totalMemoryBytes: 16 * GIB,
+      availableMemoryBytes: 0.5 * GIB,
+      cpuCores: 8,
+      arch: 'arm64' as const,
+      platform: 'darwin' as const,
+      freeDiskBytes: 20 * GIB
+    }
+    const h = makeHarness({ specs })
+    expect(await h.provisioner.canResume()).toBe(false)
+    mkdirSync(join(h.root, h.spec.id), { recursive: true })
+    writeFileSync(join(h.root, h.spec.id, `${h.spec.files[0].filename}.part`), 'abc')
+    expect((await h.provisioner.getState()).available).toBe(false)
+    expect(await h.provisioner.canResume()).toBe(true)
+    specs.totalMemoryBytes = 4 * GIB
+    expect(await h.provisioner.canResume()).toBe(false)
+  })
+
+  it('keeps what arrived when stopped from a card, and does not restart by itself', async () => {
+    const { bodies } = makeFixtureSpec()
+    const fetchImpl = vi.fn(async (url: string, init?: { signal?: AbortSignal }): Promise<Response> => {
+      const body = bodies[url.split('/').pop() ?? '']
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(body.subarray(0, 5)))
+            init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+          }
+        })
+      )
+    })
+    const h = makeHarness({ fetchImpl })
+    const running = h.provisioner.install()
+    const part = join(h.root, h.spec.id, `${h.spec.files[0].filename}.part`)
+    await vi.waitFor(() => expect(statSync(part).size).toBe(5))
+    await h.provisioner.stop()
+    await expect(running).resolves.toBeNull()
+    expect(statSync(part).size).toBe(5)
+    await expect(h.provisioner.install()).resolves.toBeNull()
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
 })

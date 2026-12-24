@@ -64,7 +64,7 @@ import {
   type WhisperTierFile
 } from '@shared/whisper-device-tier'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
-import { continuesPart, openResumablePart } from './resumable-part'
+import { bytesOnDisk, continuesPart, openResumablePart, proxyFetch } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
 import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
@@ -452,6 +452,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
 
     const controller = new AbortController()
     stopDownload = controller
+    activeDownloadTierId = options.explicit ? null : 'whisper-base' // kept after a failure: the error is this size's
 
     const run = (async (): Promise<InstalledWhisperTier | null> => {
       try {
@@ -480,6 +481,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         if (controller.signal.aborted) return null
         // By itself Métis fetches the one model Settings marks as picked: Base. A larger size is the person's own pick.
         const spec = tiers[options.explicit ? recommendWhisperDeviceTier(specs).tierId : 'whisper-base']
+        activeDownloadTierId = spec.id
 
         if (await isTierVerified(spec.id)) {
           if (controller.signal.aborted) return null
@@ -492,6 +494,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         }
         if (controller.signal.aborted) return null
         const blocked = await deps.downloadsBlocked?.()
+        const kept = await bytesOnDisk(tierDir(spec.id), spec.files)
         if (controller.signal.aborted) return null
         if (blocked) {
           status = 'error'
@@ -500,14 +503,13 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         }
 
         try {
-          assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+          assertDiskHeadroom(spec.totalBytes - kept, specs.freeDiskBytes ?? null)
         } catch (error) {
           status = 'error'
           lastError = whisperDeviceUserError(error)
           throw error
         }
 
-        activeDownloadTierId = spec.id
         status = 'downloading'
         lastError = undefined
         bytesTotal = spec.totalBytes
@@ -566,7 +568,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         }
       } finally {
         if (stopDownload === controller) stopDownload = null
-        activeDownloadTierId = null
       }
     })()
 
@@ -606,6 +607,12 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       deps.log.warn('[whisper-tier] auto-install skipped:', whisperDeviceUserError(error))
       return null
     }
+  }
+
+  /** Stop on a model card: what arrived stays for the next try, and nothing restarts it by itself. */
+  function stopWhisperDownload(): void {
+    setUserRemoved(true)
+    stopDownload?.abort(new Error('stopped'))
   }
 
   async function removeWhisperDeviceModels(): Promise<void> {
@@ -717,8 +724,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       recommendedTierId: rec.tierId,
       installedTierId: null,
       activeTierId: null,
-      label: rec.spec.label,
-      bytesTotal: rec.spec.totalBytes,
+      label: tiers[(status === 'error' && activeDownloadTierId) || rec.tierId].label,
+      bytesTotal: tiers[(status === 'error' && activeDownloadTierId) || rec.tierId].totalBytes,
       bytesDone: 0,
       progress: 0,
       ramGB: rec.ramGB,
@@ -735,6 +742,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     ensureBestWhisperForDevice,
     installRecommendedWhisperTier: installTier,
     maybeAutoInstallBestWhisperForDevice,
+    stopWhisperDownload,
     removeWhisperDeviceModels,
     getWhisperDeviceTierState
   }
@@ -767,7 +775,7 @@ const defaultProvisioner = createWhisperDeviceProvisioner({
   downloadsBlocked: speechDownloadsBlockedNow,
   egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
   selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
-  fetchImpl: (url, init) => net.fetch(url, init),
+  fetchImpl: proxyFetch((url, init) => net.fetch(url, init)),
   releaseHost: parakeetRelease,
   audit: (event, data) => loggerMod.auditLog?.(event, data),
   log: loggerMod.mainLog
@@ -786,6 +794,7 @@ export const installRecommendedWhisperTier = (options?: {
 export const maybeAutoInstallBestWhisperForDevice = (options?: {
   resetUserRemoved?: boolean
 }): Promise<InstalledWhisperTier | null> => defaultProvisioner.maybeAutoInstallBestWhisperForDevice(options)
+export const stopWhisperDownload = (): void => defaultProvisioner.stopWhisperDownload()
 export const removeWhisperDeviceModels = (): Promise<void> => defaultProvisioner.removeWhisperDeviceModels()
 export const getWhisperDeviceTierState = (): Promise<WhisperDeviceTierState> =>
   defaultProvisioner.getWhisperDeviceTierState()
