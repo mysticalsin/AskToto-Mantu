@@ -12,6 +12,13 @@ vi.mock('electron', () => ({
   session: { defaultSession: { resolveProxy: (url: string) => resolveProxy(url) } }
 }))
 vi.mock('../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, auditLog: vi.fn() }))
+// The proxy watch starts once the OS trust is in place; the real one waits for a thread the fake clock cannot hurry.
+vi.mock('./system-ca', () => ({
+  installSystemCaTrust: () => ({ status: 'installed' }),
+  installSystemCaTrustOffThread: async () => ({ status: 'installed' }),
+  isSystemCaTrustSettled: () => true,
+  systemCaTrustGeneration: () => 1
+}))
 
 const PROXY_KEYS = [
   'HTTPS_PROXY',
