@@ -29,6 +29,7 @@ import { connect } from './lib/cdp.mjs'
 import { manyKnowledgeItems, manyMeetings } from './lib/many-meetings.mjs'
 import { TRANSCRIPT, WINDOWS, check, everyRowOf, sleep, waitFor, walkSession } from './lib/walk-session.mjs'
 import { namedKind, sampleWindows } from './lib/windows-host.mjs'
+import { keyIsSaved } from './measure-windows.mjs'
 import { normaliseWords } from './weak-pc/speech.mjs'
 import { SUMMARY_MARK, aiReply } from './windows-walk.mjs'
 
@@ -394,6 +395,12 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
       `setSettings({ onboardingDone: true, overlayLayout: 'bar', autoHideOverlay: false, recordingConsent: true, profile: { name: '${USER}', role: '', company: '', resume: '', jobDescription: '', notes: '' }, provider: 'custom', customBaseUrl: '${gate.url}', providerModels: { custom: 'mock' } }).then(() => window.toto.setApiKey('custom', 'walk-stand-in-key')).then(() => 1)`
     )
 
+  /** What the app itself wrote, next to a row that failed: it names what held the main process. */
+  function keepLog(id) {
+    const log = join(profile, 'logs', 'main.log')
+    if (existsSync(log)) writeFileSync(join(out, `${id}-main.log`), readFileSync(log).subarray(-200_000))
+  }
+
   async function row(id, run, limitMs) {
     if (only && id !== 'fill' && !only.includes(id)) return
     gate.set('up')
@@ -421,6 +428,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
       },
       limitMs
     )
+    if (!session.rows.at(-1).pass) keepLog(id)
   }
 
   function figure(result, what, value, unit, target, limit) {
@@ -568,6 +576,14 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
     }
   }
 
+  /** What the page still holds once everything unused is thrown away: this growing with each meeting is a leak. */
+  async function held() {
+    await send('HeapProfiler.collectGarbage')
+    const { usedSize } = await send('Runtime.getHeapUsage')
+    const { nodes, jsEventListeners } = await send('Memory.getDOMCounters')
+    return { mb: usedSize / 1024 ** 2, nodes, listeners: jsEventListeners }
+  }
+
   return session.walkThrough(reply, async (aiUrl) => {
     gate = await startSwitch(Number(new URL(aiUrl).port))
     try {
@@ -577,8 +593,11 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         async (result) => {
           await open()
           await setUp()
+          // Ended before Windows has stored the key of the settings, a first start is forgotten (settings-key-pending.ts).
+          if (WINDOWS) check(await keyIsSaved(profile), 'the key of the settings was not stored 20 s after the start')
           await close()
           await open()
+          check((await api('getSettings()')).onboardingDone, 'started again, the app had forgotten its settings')
           const where = await folder()
           const inside = relative(base, where)
           check(
@@ -1217,8 +1236,8 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
             await sleep(Math.max(0, 15_000 - (Date.now() - startedAt)))
             // Both samples are taken while listening: between meetings the app may or may not have let its speech
             // helper go (parakeet.ts, idle unload), which is more than a gigabyte and says nothing about a leak.
-            if (i === 3) third = await memory()
-            if (i === IN_A_ROW) last = await memory()
+            if (i === 3) third = { ...(await memory()), page: await held() }
+            if (i === IN_A_ROW) last = { ...(await memory()), page: await held() }
             missed += await stop()
             await waitFor(() => sees('Start listening'), 30_000, `no "Start listening" after meeting ${i}`)
             // The next one is started once this one is in its file: until then the app may still be stopping.
@@ -1238,6 +1257,12 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           check(!short.length, `saved without the words that were on screen, meeting ${short.join(', ')}`)
           figure(result, 'memory in the third meeting', third.mb, 'MB')
           figure(result, 'in the last', last.mb, 'MB')
+          figure(result, 'held by the page in the third', third.page.mb, 'MB')
+          figure(result, 'in the last', last.page.mb, 'MB')
+          figure(result, 'page elements in the third', third.page.nodes, '')
+          figure(result, 'in the last', last.page.nodes, '')
+          figure(result, 'page listeners in the third', third.page.listeners, '')
+          figure(result, 'in the last', last.page.listeners, '')
           // A speech helper is started for a meeting and ended after it, so its size is no sign of a leak. What stays
           // for all twelve must not grow.
           const stayed = lasting(third.list, last.list)
