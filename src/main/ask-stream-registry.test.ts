@@ -37,6 +37,26 @@ describe('abortAllAskStreams', () => {
     expect(streams.size).toBe(0)
   })
 
+  it('tells the window that each answer has ended, whatever throws on the way', () => {
+    const fails = (): void => {
+      throw new Error('synthetic failure')
+    }
+    const streams = new Map([
+      ['summary', { abort: fails }],
+      ['question', { abort: vi.fn() }],
+      ['mail', { abort: vi.fn() }]
+    ])
+    const told: string[] = []
+
+    abortAllAskStreams(streams, (id) => {
+      told.push(id)
+      if (id === 'question') fails()
+    })
+
+    expect(told).toEqual(['summary', 'question', 'mail'])
+    expect(streams.size).toBe(0)
+  })
+
   it('is a no-op on an empty registry', () => {
     const streams = new Map<string, { abort: () => void }>()
     expect(() => abortAllAskStreams(streams)).not.toThrow()

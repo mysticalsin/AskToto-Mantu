@@ -23,6 +23,8 @@
 - Opening the just-ended meeting from History while its summary is being written shows that it is being written, from
   the request on, before the first word. Nothing on that page can be edited or generated again until it ends. The same
   holds for a meeting that was left while its summary ran on.
+- Signing out ends a summary that runs on. The meeting then says that its summary may be incomplete and offers a new
+  one.
 - History opened right after Stop lists the meeting as soon as it is saved, without leaving the page.
 - Escape stops questions, never the summary.
 - Locking the computer, sleep, sign-out and Private View stop every question. The end of listening and a new screen
