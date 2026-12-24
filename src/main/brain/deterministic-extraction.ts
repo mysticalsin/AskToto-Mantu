@@ -10,7 +10,7 @@ import { parseRecapMarkdown } from '../transcripts-recap'
 import { mainLog } from '../logger'
 import { readSourceText, scanMeetingSources } from './inputs'
 import { retentionGate } from './retention-stage'
-import { indexUnavailable, readIndex } from './store'
+import { indexUnavailableAsync, readIndex, readIndexAsync } from './store'
 import { hasUsableProvider, updateIndex } from './ingest'
 import { waitingRecord } from './ledger-state'
 
@@ -728,7 +728,7 @@ export async function ensureDeterministicMeetingGraph(
 ): Promise<{ ok: boolean; applied: boolean; reason?: string }> {
   const key = basename(file)
   refuseIfDemoTagged('ensureDeterministicMeetingGraph', key)
-  if (indexUnavailable(s)) return { ok: false, applied: false, reason: 'index-unavailable' }
+  if (await indexUnavailableAsync(s)) return { ok: false, applied: false, reason: 'index-unavailable' }
 
   const source = await readSourceText(file)
   if (source.status !== 'ok') {
@@ -761,11 +761,11 @@ export async function syncDeterministicMeetingsIfNoProvider(
   s: Settings,
   options: { ownDomains?: readonly string[] } = {}
 ): Promise<{ indexed: number }> {
-  if (hasUsableProvider(s) || indexUnavailable(s)) return { indexed: 0 }
+  if (hasUsableProvider(s) || (await indexUnavailableAsync(s))) return { indexed: 0 }
   let indexed = 0
   try {
     const scan = await scanMeetingSources(s)
-    const idx = readIndex(s)
+    const idx = await readIndexAsync(s) // only skips; each meeting is checked again before it is recorded
     for (const folder of scan) {
       if (folder.status !== 'ok' || folder.source !== 'meetings') continue
       for (const item of folder.sources) {

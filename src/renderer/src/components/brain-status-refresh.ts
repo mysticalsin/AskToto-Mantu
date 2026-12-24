@@ -41,6 +41,33 @@ export function shouldRefreshAfterBrainStatus({
   return revisionChanged || shouldRefreshAfterBrainStatusTransition(wasWorking, isWorking)
 }
 
+/**
+ * When the page reads everything again. Its first read brings the revision it shows, so only a status that says something
+ * else needs another one; a status that comes while that first read is under way decides nothing yet.
+ */
+export function createReadAgainRule(): {
+  shown(revision: number | undefined): void
+  wanted(now: { firstRead: boolean; revision: number | undefined; isWorking: boolean }): boolean
+} {
+  let previousRevision: number | undefined
+  let wasWorking = false
+  return {
+    shown: (revision) => {
+      previousRevision ??= revision
+    },
+    wanted: ({ firstRead, revision, isWorking }) => {
+      if (firstRead) {
+        wasWorking ||= isWorking
+        return false
+      }
+      const again = shouldRefreshAfterBrainStatus({ previousRevision, revision, wasWorking, isWorking })
+      if (typeof revision === 'number') previousRevision = revision
+      wasWorking = isWorking
+      return again
+    }
+  }
+}
+
 /** Status reads resolve out of order; a read that began before an applied newer one must be dropped. */
 export type StatusSequencer = { begin(): number; accept(token: number): boolean; isLatest(token: number): boolean }
 

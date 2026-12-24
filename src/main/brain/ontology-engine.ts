@@ -3,7 +3,6 @@
  */
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import type { BrainGraph, BrainRead, Confidence } from '@shared/brain'
@@ -18,6 +17,7 @@ import {
   type OntologyKnowledgeEdge
 } from './ontology-payload'
 import { findJoinPathsJs, formatFallbackOntologyYaml, runHindsightRecallJsFallback } from './ontology-fallback-helpers'
+import { knownToExist } from '../infra/storage/known-files'
 
 export interface OntologySemanticEdge {
   sourceId: string
@@ -169,7 +169,7 @@ export function resolveOntologyRustBinaryPath(extraRoots: readonly string[] = []
   candidates.push(join(__dirname, '..', '..', 'native', 'ontology-engine', 'target', 'release', exe))
   candidates.push(join(process.cwd(), 'native', 'ontology-engine', 'target', 'release', exe))
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate
+    if (knownToExist(candidate)) return candidate
   }
   return null
 }

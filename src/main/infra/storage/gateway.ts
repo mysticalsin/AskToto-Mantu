@@ -21,8 +21,8 @@
  *   - A deadline or an abort releases the caller; the fs call keeps its permit until it settles.
  *   - Content is read only after the dataless detector says the bytes are on this device. 'dataless' and
  *     'unknown' files are never opened, and at most one detector probe runs at a time. The one exception is
- *     a `hydrate` read: the user's explicit open of a single file, under a content permit. A `hydrate`
- *     read refuses a non-regular file (FIFO, socket, device).
+ *     a `hydrate` read, under a content permit: the user's explicit open of a single file, or the one download
+ *     background work may have at a time (background-download.ts). It refuses a non-regular file (FIFO, socket, device).
  *   - Paths are relative to the injected root and never leave it. A read resolves symlinks only after
  *     classification (on Windows, resolving a path opens the file) and reads the resolved path only if it
  *     lies inside the resolved root.
@@ -118,8 +118,8 @@ export type HydrationProgress =
   | { state: 'failed'; status: Exclude<ReadResult['status'], 'ok'>; settled: Promise<void> }
 
 export interface ReadOptions extends RequestOptions {
-  /** A user-initiated open of this one file: skips the dataless check and reads it under a content permit,
-   *  waiting for the download for up to a minute. Never for a listing or a search. */
+  /** A user-initiated open of this one file, or background-download.ts: skips the dataless check and reads it under a
+   *  content permit, waiting for the download for up to a minute. Never for a listing or a search. */
   hydrate?: boolean
   /** Called (never throwing into the gateway) as a `hydrate` read starts and ends, ok or not. */
   onProgress?: (progress: HydrationProgress) => void

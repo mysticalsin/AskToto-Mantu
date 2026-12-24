@@ -11,7 +11,7 @@ import { yamlSafeTitle } from '../features/meetings/transcript-document-format'
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../features/meetings/meeting-speech'
 import { app } from 'electron'
 import { isSalesReadable } from '@shared/call-type-visibility'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import {
@@ -23,18 +23,11 @@ import {
   type EntityKind,
   type LedgerCommitment
 } from '@shared/brain'
-import { hasMeetingFlag, parse, readMeetingFields } from '../features/meetings/meeting-document'
+import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, writeSaved, parseRecapMarkdown } from '../transcripts'
-import {
-  listEntities,
-  readAccount,
-  readDeal,
-  readIndex,
-  readMeetingExtraction,
-  listMeetingExtractions,
-  slugify
-} from './store'
-import { readAliasMap, resolveEntitySlug, type AliasMap } from './corrections'
+import { listEntities, readAccount, readDeal, readMeetingExtraction, listMeetingExtractions, slugify } from './store'
+import { loadAliasMap } from './alias-map-load'
+import { resolveEntitySlug, type AliasMap } from './corrections'
 import { isUser, readContact } from './who-said'
 import {
   AGENTS_MD,
@@ -54,6 +47,7 @@ import {
 export { removeWiki, wikiDir } from './wiki-files'
 import { storageAt } from '../infra/storage/meetings-storage'
 import { readFlaggedFiles, type FileFlags } from './confidential-flags'
+import { addConfidentialTeamMeetings, listSavedMeetingFiles, TEAM_KEY_PREFIX } from './confidential-sources'
 
 /**
  * Task MI-5 — the Dust-readable markdown mirror. Renders the CRM-corrected brain (entities +
@@ -132,103 +126,6 @@ function buildFrontmatter(fields: Array<[string, string]>): string {
 
 // ── Confidential meetings ─────────────────────────────────────────────────────────────────────────────
 
-/** The same predicate ingest.ts's isMeetingTranscriptFile applies, so the exclusion set below is keyed
- *  over exactly the files the ingester turns into meetings. */
-function isMeetingFileName(f: string): boolean {
-  return f.endsWith('.md') && !f.startsWith('.') && f !== 'index.md' && f !== 'README.md'
-}
-
-function listSavedMeetingFiles(s: Settings): string[] {
-  const folder = resolveMeetingsFolder(s)
-  if (!existsSync(folder)) return []
-  return readdirSync(folder).filter(isMeetingFileName)
-}
-
-/** The namespace ingest.ts files a shared-folder transcript under: `team/<owner>/<file>`, owner being
- *  the shared folder's own name (ingest.ts's backfill scan). That key — never a basename — is what a
- *  team meeting's MeetingRefs and commitments carry, so it is what the exclusion set must contain. */
-const TEAM_KEY_PREFIX = 'team/'
-
-function teamMeetingKey(teamFolder: string, file: string): string {
-  return `${TEAM_KEY_PREFIX}${basename(teamFolder) || 'team'}/${file}`
-}
-
-/** Checks `key: true` WITHIN the leading `---`-delimited frontmatter block only — never a coincidental
- *  "confidential: true"-looking line inside the transcript/recap/debrief body (e.g. a participant
- *  literally saying those words), matching recall.ts's own frontmatter-block-scoped parsing. */
-function readFrontmatterFlag(md: string, key: string): boolean {
-  return hasMeetingFlag(md, key)
-}
-
-/** True only when `md` carries a COMPLETE leading frontmatter block. The team scan below reads a bounded
- *  head rather than the whole file, so "no closing `---` in what I read" must be distinguished from "read
- *  the whole thing, no flag there" — the first is unknown and has to fail closed. */
-function hasFrontmatterBlock(md: string): boolean {
-  return parse(md) !== null
-}
-
-/** How much of a team transcript is read to decide its confidential flag. Frontmatter sits at byte 0 and
- *  is a handful of short lines; 8 KiB is orders of magnitude more than any Métis file writes. */
-const FRONTMATTER_HEAD_BYTES = 8192
-
-/** Frontmatter-only read of a TEAM folder's transcript. The own-folder loop can afford readSavedFile's
- *  whole-file read+decrypt — local disk, and MQA-031 already hoisted it to once per publish — but the
- *  team half runs over a teammate's network/OneDrive share on every merge, where pulling entire
- *  transcripts down would reintroduce exactly the main-process stall MQA-031 removed. Returns null for
- *  anything this device cannot read as plaintext frontmatter, including an ATKENC envelope wrapped under
- *  the teammate's own key (which readSavedFile could not decrypt here either), so the caller fails closed
- *  on it. */
-function readTeamFrontmatterHead(path: string): string | null {
-  let fd: number | null = null
-  try {
-    fd = openSync(path, 'r')
-    const buf = Buffer.alloc(FRONTMATTER_HEAD_BYTES)
-    const read = readSync(fd, buf, 0, FRONTMATTER_HEAD_BYTES, 0)
-    return buf.subarray(0, read).toString('utf8')
-  } catch {
-    return null
-  } finally {
-    try {
-      if (fd !== null) closeSync(fd)
-    } catch {
-      /* best-effort */
-    }
-  }
-}
-
-/** The team-folder half of the exclusion set.
- *
- *  A teammate's transcript is ingested under `team/<owner>/<file>` (see TEAM_KEY_PREFIX), so the
- *  basename scan of the user's OWN folder can never exclude one — its refs and commitments carry the
- *  namespaced key. Same fail-closed rule as MQA-074/MQA-077, widened to the folder itself: a share is far
- *  likelier to be gone (revoked, offline, not yet synced) than the user's own folder, while the refs
- *  ingested from it persist in `.brain` regardless. So a team meeting publishes ONLY when its file is
- *  read here and proves it carries no `confidential: true`; an unreadable file, an unreachable folder, or
- *  a key we only know from the ingest index all stay excluded. The ingest index is what makes an
- *  unreachable share fail closed — it remembers every team key ever ingested when the folder is no longer
- *  there to enumerate. */
-function addConfidentialTeamMeetings(s: Settings, out: Set<string>): void {
-  const known = new Set<string>()
-  const cleared = new Set<string>()
-  for (const teamFolder of s.teamTranscriptFolders ?? []) {
-    if (!teamFolder) continue
-    let files: string[] = []
-    try {
-      if (existsSync(teamFolder)) files = readdirSync(teamFolder).filter(isMeetingFileName)
-    } catch {
-      continue // unreachable share — its keys stay excluded via the ingest-index seed below
-    }
-    for (const f of files) {
-      const key = teamMeetingKey(teamFolder, f)
-      known.add(key)
-      const head = readTeamFrontmatterHead(join(teamFolder, f))
-      if (head && hasFrontmatterBlock(head) && !readFrontmatterFlag(head, 'confidential')) cleared.add(key)
-    }
-  }
-  for (const key of Object.keys(readIndex(s).ingested)) if (key.startsWith(TEAM_KEY_PREFIX)) known.add(key)
-  for (const key of known) if (!cleared.has(key)) out.add(key)
-}
-
 /** The ingest keys of every meeting that must be kept OUT of the published wiki — a basename for the
  *  user's own meetings, `team/<owner>/<file>` for a shared-folder one (see addConfidentialTeamMeetings):
  *  those flagged `confidential: true` in their frontmatter, PLUS every meeting this device cannot read
@@ -253,8 +150,9 @@ function addConfidentialTeamMeetings(s: Settings, out: Set<string>): void {
  *  and thread the result through `knownConfidential`. */
 /** `known` is the ask path's per-file memo (confidential-memo.ts). Publish paths pass none and read every file. */
 export async function readConfidentialMeetings(s: Settings, known?: FileFlags): Promise<Set<string>> {
-  const out = new Set(await readFlaggedFiles(resolveMeetingsFolder(s), listSavedMeetingFiles(s), known))
-  addConfidentialTeamMeetings(s, out)
+  const folder = resolveMeetingsFolder(s)
+  const out = new Set(await readFlaggedFiles(folder, await listSavedMeetingFiles(folder), known))
+  await addConfidentialTeamMeetings(s, out)
   return out
 }
 
@@ -450,7 +348,8 @@ function renderDealPage(d: DealEntity, confidential: Set<string>): string {
 /** Regenerate one entity's wiki page (full-file, idempotent). No-ops when publishing is off, or when the
  *  entity no longer exists (tombstoned/merged away) — in the latter case any stale page is removed.
  *  `knownConfidential` is the batch callers' already-read set (see readConfidentialMeetings); a lone
- *  single-entity caller (a rename/merge/correction) omits it and gets the fresh read as before. */
+ *  single-entity caller (a rename/merge/correction) omits it and gets the fresh read as before. The person's change
+ *  is saved by then: when that read fails, the page stays as it is and the change still counts. */
 export async function publishEntity(
   s: Settings,
   kind: EntityKind,
@@ -459,7 +358,8 @@ export async function publishEntity(
 ): Promise<boolean> {
   if (!s.publishBrainPages || !id) return true
   ensureWikiDirs(s)
-  const confidential = knownConfidential ?? (await readConfidentialMeetings(s))
+  const confidential = knownConfidential ?? (await readConfidentialMeetings(s).catch(() => null))
+  if (!confidential) return false
   let md: string | null = null
   let meetings: MeetingRef[] = []
   if (kind === 'person') {
@@ -533,7 +433,7 @@ export async function publishMeetingCard(
   s: Settings,
   meetingFile: string,
   knownConfidential?: Set<string>,
-  knownAliases?: AliasMap
+  knownAliases?: AliasMap | null
 ): Promise<boolean> {
   if (!s.publishBrainPages) return true
   // A shared-folder transcript lives in the teammate's folder, not this device's meetings folder, so it
@@ -542,23 +442,26 @@ export async function publishMeetingCard(
   if (meetingFile.startsWith(TEAM_KEY_PREFIX)) return true
   const base = basename(meetingFile)
   if (!base.endsWith('.md')) return true
-  ensureWikiDirs(s)
-  const confidential = knownConfidential ?? (await readConfidentialMeetings(s))
-  if (confidential.has(base)) {
-    return removeMeetingCard(s, base)
-  }
   const folder = resolveMeetingsFolder(s)
   const path = join(folder, base)
-  if (!existsSync(path)) {
-    return removeMeetingCard(s, base)
-  }
+  if (!existsSync(path)) return removeMeetingCard(s, base) // nothing else may fail or delay this
+  ensureWikiDirs(s)
+  // QA MQA-152: the alias map reads every entity file, so a batch caller hands its own down. Awaited before the
+  // meeting is looked at: one deleted or flagged during this wait gets no card. Null: the disk gave no answer.
+  const aliases = knownAliases === undefined ? await loadAliasMap(s).catch(() => null) : knownAliases
+  // Only this file decides about its card, so a lone call asks for no other.
+  const hidden = knownConfidential ? knownConfidential.has(base) : (await readFlaggedFiles(folder, [base])).length > 0
+  if (hidden) return removeMeetingCard(s, base)
   let raw: string
   try {
     const maxBytes = getMeetingSpeechReadLimitBytes()
     const read = await storageAt(folder).read(base, { ...(maxBytes ? { maxBytes } : {}) })
+    if (read.status === 'missing') return removeMeetingCard(s, base)
     if (read.status !== 'ok') return false
     const decoded = await decodeSavedMeetingAsync(read.bytes, false, path)
     if (!decoded.ok) return false
+    // The set handed down can be older than the flag.
+    if (hasMeetingFlag(decoded.text, 'confidential')) return removeMeetingCard(s, base)
     raw = await publicMeetingTextAsync(decoded.text)
   } catch {
     return false
@@ -575,9 +478,8 @@ export async function publishMeetingCard(
 
   const extraction = readMeetingExtraction(s, meetingSlug(base))
   if (!isSalesReadable(extraction)) return removeMeetingCard(s, base) // recruiting calls never reach the wiki (D4)
-  // QA MQA-152: readAliasMap decrypts EVERY entity file plus the journal, so a batch caller hands its built map down
-  // (the O(cards x corpus) stall MQA-031 removed). Only the extraction-gated links below consume it.
-  const aliasMap: AliasMap | undefined = extraction ? (knownAliases ?? readAliasMap(s)) : undefined
+  if (extraction && !aliases) return false // leave the card as it is rather than link to a wrong record
+  const aliasMap: AliasMap = aliases ?? new Map()
 
   const attendeeLinks: string[] = []
   if (extraction) {
@@ -809,7 +711,8 @@ export async function publishAll(s: Settings): Promise<void> {
   // read+decrypts on the main process, which is what froze the app for minutes on one Confidential toggle.
   const confidential = await readConfidentialMeetings(s)
   // The alias map is read once too (QA MQA-152): no page below mutates an entity, so one map serves every card.
-  const aliases = readAliasMap(s)
+  // No answer does not stop the run: confidential cards and pages must still go.
+  const aliases = await loadAliasMap(s).catch(() => null)
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential)
   }

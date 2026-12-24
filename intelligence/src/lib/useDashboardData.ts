@@ -46,9 +46,14 @@ export function useDashboardData(): State & {
     let cancelled = false
     let requestId = 0
     let lastLoadAt = 0
+    // The first read brings the revision it shows, so only a status that says something else needs another read.
+    let firstRead = true
+    let lastRevision: number | undefined
     const fromBrain = async (): Promise<DashboardData> => {
       const { brainToDashboard } = await import('./brainAdapter')
-      return brainToDashboard(await window.intelligence!.getData())
+      const brain = await window.intelligence!.getData()
+      lastRevision ??= brain.index.revision
+      return brainToDashboard(brain)
     }
     const fromFile = async (): Promise<DashboardData> => {
       // Inside Electron (file:// bundle) the preload MUST be present — a missing window.intelligence
@@ -91,6 +96,9 @@ export function useDashboardData(): State & {
               stale: prev.data ? err.message : null
             }))
         })
+        .finally(() => {
+          firstRead = false
+        })
     }
     reloadRef.current = () => {
       setState((prev) => (prev.data ? prev : { data: null, loading: true, error: null, stale: null }))
@@ -101,7 +109,6 @@ export function useDashboardData(): State & {
     // Live mode only: while a backfill is ingesting meetings in the host app, refresh so the dashboard
     // fills in as the brain grows instead of freezing at whatever existed when the window opened.
     // Cheap status poll gates the full re-read for the life of the mount (see STALE_REFRESH_MS below).
-    let lastRevision: number | undefined
     let wasWorking = false
     let wasUnavailable = false
     // Wall-clock floor so now()-derived fields (Going-Cold freshness, days-quiet) don't freeze at
@@ -149,6 +156,10 @@ export function useDashboardData(): State & {
           return null
         }
         if (statusChanged(st)) setStatus(st)
+        if (firstRead) {
+          wasWorking ||= brainStatusIsWorking(st)
+          return st
+        }
         const now = Date.now()
         if (
           shouldReloadForBrainStatus({

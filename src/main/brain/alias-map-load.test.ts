@@ -1,0 +1,99 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Settings } from '@shared/ipc'
+
+vi.mock('electron', () => ({ app: { getPath: vi.fn(() => tmpdir()), getVersion: vi.fn(() => '1.0.0') } }))
+
+import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { AliasMapUnavailableError, loadAliasMap } from './alias-map-load'
+import { readAliasMap } from './corrections'
+import { writeJson } from './store'
+
+const reads: string[] = []
+let silent: string | null = null
+const storage = {
+  readdir: (path: string) => readdir(path),
+  readFile: async (path: string): Promise<Buffer> => {
+    reads.push(path)
+    if (silent && path.endsWith(silent)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+    return readFile(path)
+  },
+  realpath: (path: string) => realpath(path),
+  stat: (path: string) => stat(path),
+  lstat: async (path: string) => {
+    const stats = await lstat(path)
+    return { isSymbolicLink: stats.isSymbolicLink(), stats }
+  }
+}
+
+let folder: string
+let s: Settings
+
+const file = (rel: string, value: unknown): void =>
+  writeFileSync(join(folder, '.brain', rel), typeof value === 'string' ? value : JSON.stringify(value))
+const entity = (kind: string, id: string, name: string, aliases: string[] = []): void =>
+  file(join('entities', kind, `${id}.json`), { id, name, aliases })
+const tombstone = (kind: string, id: string, into: string): void =>
+  file(join('entities', kind, `${id}.json`), { schema_version: 1, id, merged_into: into })
+
+beforeEach(() => {
+  folder = mkdtempSync(join(tmpdir(), 'metis-alias-'))
+  s = { meetingsFolder: folder, encryptTranscripts: false } as Settings
+  for (const kind of ['person', 'account', 'deal'])
+    mkdirSync(join(folder, '.brain', 'entities', kind), { recursive: true })
+  reads.length = 0
+  silent = null
+  useStorageForTests({ fs: storage })
+
+  entity('person', 'zoe-martin', 'Zo\u00eb Martin', ['Z. Martin'])
+  entity('person', 'alex-doe', 'Alex Doe', ['Zoe Martin'])
+  entity('account', 'northwind', 'Northwind', ['Acme'])
+  entity('account', 'acme', 'Acme')
+  tombstone('account', 'first', 'second')
+  tombstone('account', 'second', 'northwind')
+  tombstone('account', 'loop-a', 'loop-b')
+  tombstone('account', 'loop-b', 'loop-a')
+  entity('deal', 'renewal', 'Renewal')
+  file(join('entities', 'deal', 'broken.json'), '{ not json')
+  const rename = (seq: number, newName: string) => ({
+    seq,
+    at: `2026-01-0${seq + 1}T00:00:00.000Z`,
+    kind: 'entity_rename',
+    payload: { kind: 'account', id: 'northwind', newName },
+    snapshot: { oldName: 'Northwind' }
+  })
+  file('corrections.json', [rename(0, 'Northwind Group')])
+  file('corrections-laptop.json', [rename(1, 'Northwind SA')])
+})
+afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+describe('loadAliasMap', () => {
+  it('gives exactly the map readAliasMap gives, keys in the same order', async () => {
+    const loaded = [...(await loadAliasMap(s))]
+    expect(loaded.length).toBeGreaterThan(5)
+    expect(loaded).toEqual([...readAliasMap(s)])
+  })
+
+  it('reads once for two callers, hands each a copy, and then only reads what changed', async () => {
+    const [a, b] = await Promise.all([loadAliasMap(s), loadAliasMap(s)])
+    expect(reads.filter((p) => p.endsWith('acme.json'))).toHaveLength(1)
+    a.clear()
+    expect(b.size).toBeGreaterThan(0)
+
+    reads.length = 0
+    // A store write moves the write counter, so the next caller builds again.
+    await writeJson(s, join('entities', 'account', 'acme.json'), { id: 'acme', name: 'Acme Holding', aliases: [] })
+    expect((await loadAliasMap(s)).has('acme-holding')).toBe(true)
+    expect(reads.filter((p) => p.includes('entities') && !p.endsWith('broken.json'))).toEqual([
+      expect.stringContaining('acme.json')
+    ])
+  })
+
+  it('fails when a file does not answer, rather than leaving its record out', async () => {
+    silent = 'northwind.json'
+    await expect(loadAliasMap(s)).rejects.toBeInstanceOf(AliasMapUnavailableError)
+  })
+})

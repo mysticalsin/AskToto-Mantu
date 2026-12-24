@@ -54,15 +54,20 @@ export function registerBrainGovernanceIpc(deps: BrainGovernanceIpcDeps): void {
         : { ok: true, found: false }
     }
   )
-  ipcMain.handle(BRAIN_GOVERNANCE_IPC.secondPassStatus, (e: IpcMainInvokeEvent): SecondPassStatusView | null => {
+  // A count the disk did not answer for rejects: the page keeps what it had.
+  ipcMain.handle(BRAIN_GOVERNANCE_IPC.secondPassStatus, (e: IpcMainInvokeEvent) => {
     deps.assertBrainReader(e)
-    return deps.requireAuth() ? secondPassStatus(deps.settings()) : null
+    const status: Promise<SecondPassStatusView> | null = deps.requireAuth() ? secondPassStatus(deps.settings()) : null
+    return status
   })
-  ipcMain.handle(BRAIN_GOVERNANCE_IPC.secondPassStart, (e: IpcMainInvokeEvent): SecondPassStartView => {
-    deps.assertBrainReader(e)
-    if (!deps.requireAuth()) return { started: false, reason: 'signed-out' }
-    return startSecondPassBackfill(deps.settings(), deps.secondPass)
-  })
+  ipcMain.handle(
+    BRAIN_GOVERNANCE_IPC.secondPassStart,
+    (e: IpcMainInvokeEvent): SecondPassStartView | Promise<SecondPassStartView> => {
+      deps.assertBrainReader(e)
+      if (!deps.requireAuth()) return { started: false, reason: 'signed-out' }
+      return startSecondPassBackfill(deps.settings(), deps.secondPass)
+    }
+  )
   ipcMain.handle(BRAIN_GOVERNANCE_IPC.status, (e: IpcMainInvokeEvent): GovernanceStatusView => {
     deps.assertBrainReader(e)
     const s = deps.settings()

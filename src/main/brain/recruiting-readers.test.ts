@@ -20,6 +20,7 @@ vi.mock('./store', () => ({
   loadMeetingExtractionSlugs: async () => m.slugs
 }))
 vi.mock('./deal-decisions', () => ({ readDealDecisionsReadOnly: async () => ({ v: 1, decisions: {} }) }))
+vi.mock('./alias-map-load', () => ({ loadAliasMap: async () => new Map() }))
 vi.mock('./corrections', () => ({
   readAliasMap: () => new Map(),
   resolveEntitySlug: (_map: unknown, _kind: string, name: string) => name

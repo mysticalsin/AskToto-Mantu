@@ -14,7 +14,8 @@ import {
 } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
-import { readAliasMap, resolveEntitySlug } from './corrections'
+import { loadAliasMap } from './alias-map-load'
+import { resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
 import { addSuppressedForms, SuppressionListUnreadableError } from './forget-suppress'
 import { makeMatcher, scrubDeep, scrubExtractionOf, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
@@ -171,7 +172,7 @@ export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetRe
 }
 
 async function forgetLocked(s: Settings, requested: string): Promise<ForgetResult> {
-  const aliasMap = readAliasMap(s)
+  const aliasMap = await loadAliasMap(s)
   const slug = resolveEntitySlug(aliasMap, 'person', requested)
   const person = readPerson(s, slug) ?? readPerson(s, slugify(requested))
   if (!person) {

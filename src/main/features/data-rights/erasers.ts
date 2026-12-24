@@ -11,6 +11,7 @@
  * `.brain-p-*` folders and partition files are never listed, let alone removed. An eraser that is still running when
  * the partition goes away stops before it reaches another store or the Operator.
  */
+import { runWaitingRecords } from '../../infra/storage/disk-answers'
 import { forgetHeldWrite } from '../../infra/storage/held-writes'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -119,6 +120,8 @@ function pathEraser(
     async erase() {
       const paths = pathsOf(entry, host)
       if (!paths) return { outcome: 'failed' }
+      // An event held back while the disk was slow would bring the log back after its removal.
+      if (entry.id === 'time-saved-log') runWaitingRecords()
       const result = await removeAll(paths)
       // The waiting attachment names are also held in memory, and the next note would write them back.
       if (entry.id === 'conversations') forgetAskAttachments()

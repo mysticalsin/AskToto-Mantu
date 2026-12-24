@@ -19,6 +19,7 @@ vi.mock('./store', () => ({
   loadMeetingExtraction: async () => null,
   loadMeetingExtractionSlugs: async () => []
 }))
+vi.mock('./alias-map-load', () => ({ loadAliasMap: async () => m.aliases }))
 vi.mock('./corrections', () => ({
   readAliasMap: () => m.aliases,
   resolveEntitySlug: (map: typeof m.aliases, _kind: string, name: string) => map.get(name)?.id ?? name

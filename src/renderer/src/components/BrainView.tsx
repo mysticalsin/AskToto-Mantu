@@ -39,7 +39,7 @@ import {
   brainStatusPollInterval,
   createStatusSequencer,
   failStatusRead,
-  shouldRefreshAfterBrainStatus
+  createReadAgainRule
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
 import {
@@ -117,8 +117,7 @@ export function BrainView({
   })
   const [timeSavedAssumptions, setTimeSavedAssumptions] = useState<TimeSavedAssumptions>(DEFAULT_TIME_SAVED_ASSUMPTIONS)
   // Poll the compact status while indexing; hydrate the full dashboard when the batch settles.
-  const statusWasWorkingRef = useRef(false)
-  const statusRevisionRef = useRef<number | undefined>(undefined)
+  const readAgain = useMemo(createReadAgainRule, [])
   const statusSeq = useMemo(createStatusSequencer, [])
   // Which parts of the first read are in: until then a part is unknown, not empty.
   const [arrived, setArrived] = useState({ attention: false, meetings: false, settings: false })
@@ -164,6 +163,7 @@ export function BrainView({
       { setStatus, setStatusError, setError },
       ({ read, list, att, settings }) => {
         readOnceRef.current = true
+        readAgain.shown(read.index.revision)
         setData(read)
         if (list) meetingList.write(list)
         writeAttention(att)
@@ -174,7 +174,7 @@ export function BrainView({
       setLoading(false)
       meetingList.firstReadEnded()
     })
-  }, [statusSeq, meetingList])
+  }, [statusSeq, meetingList, readAgain])
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     const token = statusSeq.begin()
@@ -286,17 +286,8 @@ export function BrainView({
   }, [statusWorking, refreshStatus, meetingList])
 
   useEffect(() => {
-    const revision = status?.revision
-    const shouldRefresh = shouldRefreshAfterBrainStatus({
-      previousRevision: statusRevisionRef.current,
-      revision,
-      wasWorking: statusWasWorkingRef.current,
-      isWorking: statusWorking
-    })
-    if (typeof revision === 'number') statusRevisionRef.current = revision
-    statusWasWorkingRef.current = statusWorking
-    if (shouldRefresh) void refresh()
-  }, [status?.revision, statusWorking, refresh])
+    if (readAgain.wanted({ firstRead: loading, revision: status?.revision, isWorking: statusWorking })) void refresh()
+  }, [loading, status?.revision, statusWorking, readAgain, refresh])
 
   const startBackfill = useCallback(async (): Promise<void> => {
     setBackfilling(true)
@@ -542,7 +533,7 @@ export function BrainView({
               ? `${meetings.length} saved meeting${meetings.length === 1 ? '' : 's'}`
               : 'your meetings'}
           </div>
-          <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
+          <div role="status" className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
               ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
               : arrived.meetings
@@ -672,7 +663,7 @@ export function BrainView({
             {arrived.meetings ? (
               <WeeklyBars meetings={meetings} />
             ) : (
-              <div className="text-[12px] text-[color:var(--color-ink-3)]">
+              <div role="status" className="text-[12px] text-[color:var(--color-ink-3)]">
                 Your saved meetings could not be read. Métis tries again by itself.
               </div>
             )}

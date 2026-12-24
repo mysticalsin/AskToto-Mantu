@@ -37,6 +37,7 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { answersFromMemory } from '../infra/storage/known-files'
+import { readDownloading } from '../infra/storage/background-download'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { mainLog, auditLog } from '../logger'
@@ -208,6 +209,14 @@ export async function loadJson<T>(
   return { status: 'ok', value }
 }
 
+interface BatchOptions {
+  concurrency?: number
+  /** Cloud-only files are downloaded, one at a time in the whole app. */
+  download?: boolean
+  /** Told each file that may exist but gave no answer: only then does its null not mean "nothing usable there". */
+  unanswered?: (rel: string) => void
+}
+
 /**
  * Batched equivalent of `loadJson`: classifies all relative paths in ONE storage-gateway call, serves
  * unchanged files straight from the stat-validated `jsonCache`, and reads only changed/uncached files
@@ -217,7 +226,7 @@ export async function loadJsonBatch<T>(
   settings: Settings,
   rels: readonly string[],
   parse: (v: unknown, rel: string) => T,
-  concurrency = 16
+  { concurrency = 16, download = false, unanswered }: BatchOptions = {}
 ): Promise<Array<T | null>> {
   if (rels.length === 0) return []
   const root = brainRelDir()
@@ -234,20 +243,30 @@ export async function loadJsonBatch<T>(
       deleteJsonCacheKey(p)
       return null
     }
-    if (!('version' in fileClass)) return null
+    if (!('version' in fileClass)) {
+      unanswered?.(rel)
+      return null
+    }
     const { mtimeMs, ctimeMs, size } = fileClass.version
     const hit = jsonCache.get(p)
     if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
       touchJsonCache(p, hit)
       return hit.value as T | null
     }
-    if (fileClass.status !== 'ok') return null
-    const read = await gateway.read(path)
+    if (!fileClass.isRegular) return null
+    if (fileClass.status !== 'ok' && !download) {
+      unanswered?.(rel)
+      return null
+    }
+    const read = await (fileClass.status === 'ok' ? gateway.read(path) : readDownloading(gateway, path))
     if (read.status === 'missing') {
       deleteJsonCacheKey(p)
       return null
     }
-    if (read.status !== 'ok') return null
+    if (read.status !== 'ok') {
+      unanswered?.(rel)
+      return null
+    }
     let value: T
     try {
       const decoded = decodeSavedResult(read.bytes)
@@ -623,8 +642,17 @@ export const readIndex = (s: Settings): BrainIndex => {
 }
 
 export const readIndexAsync = async (s: Settings): Promise<BrainIndex> => {
+  const look = await usableIndexAsync(s)
+  return 'index' in look ? look.index : BrainIndexSchema.parse({})
+}
+
+/** The index, or why it cannot be used here: for a reader that must not take "no answer" for an empty brain. */
+export async function usableIndexAsync(
+  s: Settings
+): Promise<{ index: BrainIndex } | { unavailable: IndexUnavailableCause }> {
   const load = await loadIndexAsync(s)
-  return load.kind === 'ready' ? load.index : BrainIndexSchema.parse({})
+  if (load.kind === 'unavailable') return { unavailable: load.cause }
+  return { index: load.kind === 'ready' ? load.index : BrainIndexSchema.parse({}) }
 }
 
 export const loadIndexForStatus = readIndexAsync
@@ -698,8 +726,7 @@ export const loadPerson = async (s: Settings, slug: string): Promise<PersonEntit
   return loaded.status === 'ok' ? loaded.value : null
 }
 export const writePerson = async (s: Settings, slug: string, v: PersonEntity): Promise<void> => {
-  ensureV1Backup(s)
-  await writeJson(s, join('entities', 'person', `${slug}.json`), v)
+  await ensureV1Backup(s, () => writeJson(s, join('entities', 'person', `${slug}.json`), v))
   // Receipt Mode match-key cache — alias edits must not wait on directory mtime (ask-path latency).
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'person'))
 }
@@ -722,8 +749,7 @@ export const loadAccountsBatch = async (s: Settings, slugs: readonly string[]): 
   return loaded.filter((a): a is AccountEntity => a !== null)
 }
 export const writeAccount = async (s: Settings, slug: string, v: AccountEntity): Promise<void> => {
-  ensureV1Backup(s)
-  await writeJson(s, join('entities', 'account', `${slug}.json`), v)
+  await ensureV1Backup(s, () => writeJson(s, join('entities', 'account', `${slug}.json`), v))
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'account'))
 }
 
@@ -736,8 +762,7 @@ export const loadDeal = async (s: Settings, slug: string): Promise<DealEntity | 
   return loaded.status === 'ok' ? loaded.value : null
 }
 export const writeDeal = async (s: Settings, slug: string, v: DealEntity): Promise<void> => {
-  ensureV1Backup(s)
-  await writeJson(s, join('entities', 'deal', `${slug}.json`), v)
+  await ensureV1Backup(s, () => writeJson(s, join('entities', 'deal', `${slug}.json`), v))
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'deal'))
 }
 

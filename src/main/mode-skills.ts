@@ -18,6 +18,7 @@ import {
   type ModeSkillId,
   type ModeSkillLock
 } from '@shared/mode-skills'
+import { knownToExist } from './infra/storage/known-files'
 
 export function sha256Utf8(raw: string): string {
   return createHash('sha256').update(raw, 'utf8').digest('hex')
@@ -81,10 +82,7 @@ export function clearModeSkillsCacheForTests(): void {
 function findRepoRoot(startDir: string): string {
   let dir = startDir
   for (let i = 0; i < 8; i++) {
-    if (
-      existsSync(join(dir, 'package.json')) &&
-      existsSync(join(dir, 'skills', 'humanizer', 'SKILL.md'))
-    ) {
+    if (knownToExist(join(dir, 'package.json')) && knownToExist(join(dir, 'skills', 'humanizer', 'SKILL.md'))) {
       return dir
     }
     const parent = dirname(dir)
@@ -96,13 +94,10 @@ function findRepoRoot(startDir: string): string {
 
 export function resolveSkillsRoot(): string {
   if (skillsRootOverride) return skillsRootOverride
-  const packaged = typeof process.resourcesPath === 'string' && process.resourcesPath
-    ? join(process.resourcesPath, 'skills')
-    : ''
-  if (packaged && existsSync(join(packaged, 'humanizer', 'SKILL.md'))) return packaged
-  const here = typeof __dirname === 'string' && __dirname
-    ? __dirname
-    : dirname(fileURLToPath(import.meta.url))
+  const packaged =
+    typeof process.resourcesPath === 'string' && process.resourcesPath ? join(process.resourcesPath, 'skills') : ''
+  if (packaged && knownToExist(join(packaged, 'humanizer', 'SKILL.md'))) return packaged
+  const here = typeof __dirname === 'string' && __dirname ? __dirname : dirname(fileURLToPath(import.meta.url))
   return join(findRepoRoot(here), 'skills')
 }
 
@@ -199,10 +194,7 @@ export function skillLockHashForMode(mode: ConversationMode): string {
 }
 
 /** Locked appendix after the visible mode prompt. Custom modes: humanizer only. Typed Ask may add caveman. */
-export function lockedSkillsAppendix(
-  mode: ConversationMode,
-  opts?: { caveman?: AskCavemanLevel }
-): string {
+export function lockedSkillsAppendix(mode: ConversationMode, opts?: { caveman?: AskCavemanLevel }): string {
   const humanizer = loadVerifiedSkill(HUMANIZER_SKILL_ID)
   const cavemanLevel = opts?.caveman ?? 'off'
   const caveman = cavemanLevel === 'off' ? null : loadVerifiedSkill(CAVEMAN_SKILL_ID)

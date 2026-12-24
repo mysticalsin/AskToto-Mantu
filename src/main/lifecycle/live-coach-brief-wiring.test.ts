@@ -35,6 +35,7 @@ vi.mock('../brain/corrections', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../brain/corrections')>()),
   readAliasMap: mocks.aliasMap
 }))
+vi.mock('../brain/alias-map-load', () => ({ loadAliasMap: async () => mocks.aliasMap() }))
 vi.mock('../brain/people-batch', () => ({ loadPeopleBatch: mocks.peopleBatch }))
 vi.mock('../brain/store', () => ({
   loadAccount: vi.fn(),
@@ -204,15 +205,18 @@ describe('the production brief', () => {
     expect(io.confidential).toBe(mocks.confidential)
   })
 
-  it('loads a person or a deal through the brain store, by the file a stored name points at', () => {
+  it('loads a person or a deal through the brain store, by the file a stored name points at', async () => {
     mocks.aliasMap.mockReturnValueOnce(
       new Map([['jane-roe', { kind: 'person', id: 'jane-doe', displayName: 'Jane Roe' }]])
     )
     createProductionBrief(host())
-    const io = mocks.portSpy.mock.lastCall![0] as Record<'person' | 'deal', (s: unknown, name: string) => unknown>
+    const io = mocks.portSpy.mock.lastCall![0] as Record<
+      'person' | 'deal',
+      (s: unknown, name: string) => Promise<unknown>
+    >
     const settings = { encryptTranscripts: false }
-    io.person(settings, 'Jane Roe')
-    io.deal(settings, 'Acme Renewal')
+    await io.person(settings, 'Jane Roe')
+    await io.deal(settings, 'Acme Renewal')
     expect(mocks.loadPerson).toHaveBeenLastCalledWith(settings, 'jane-doe')
     expect(mocks.loadDeal).toHaveBeenLastCalledWith(settings, 'acme-renewal')
   })

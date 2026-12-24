@@ -30,7 +30,7 @@ export interface BrainBriefIo {
   /** Domains that belong to the signed-in organisation. Never treated as the customer. */
   ownDomains?(): readonly string[]
   /** Former account names from the brain alias map, keyed by slug. */
-  aliasToAccount?(): ReadonlyMap<string, string>
+  aliasToAccount?(settings: Settings): Promise<ReadonlyMap<string, string>>
   /** Past agenda meetings matching this upcoming call (names, emails, dates, covered topics). */
   agendaHistory?(
     settings: Settings,
@@ -120,13 +120,14 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const confidential = await io.confidential(settings)
         const own = io.ownOrg?.()
         const counterpartOrgs = own ? orgs.filter((o) => o.toLowerCase() !== own.toLowerCase()) : orgs
+        const formerNames = (await io.aliasToAccount?.(settings)) ?? null
         const matched = matchAccount(
           await io.accounts(settings),
           title,
           counterpartOrgs,
           domains,
           io.ownDomains?.() ?? [],
-          io.aliasToAccount?.() ?? null
+          formerNames
         )
         const account = matched ? excludeConfidentialFromEntity(matched, confidential) : null
         const ownDomains = (io.ownDomains?.() ?? []).map((d) => d.toLowerCase())

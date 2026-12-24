@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, utimesSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -7,7 +8,10 @@ import type { Settings } from '@shared/ipc'
 vi.mock('electron')
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import type { StorageFs } from '../infra/storage/gateway'
 import { readConfidentialMeetingsMemo, resetConfidentialMemoForTests } from './confidential-memo'
+import { readConfidentialMeetings } from './publish'
+import { brainDir } from './store'
 
 describe('readConfidentialMeetingsMemo', () => {
   let folder: string
@@ -119,5 +123,41 @@ describe('readConfidentialMeetingsMemo', () => {
     expect([...(await readConfidentialMeetingsMemo(s))]).toEqual([])
     writeFileSync(join(folder, 'a.md'), '---\ntitle: a\nconfidential: true\n---\nbody')
     expect([...(await readConfidentialMeetingsMemo(s))]).toEqual(['a.md'])
+  })
+
+  /** The real disk, except that the paths `refused` picks give no answer. */
+  const busyFor = (refused: (path: string) => boolean): StorageFs => {
+    const ask = (path: string): string => {
+      if (refused(path)) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      return path
+    }
+    return {
+      readdir: async (path) => readdir(ask(path)),
+      readFile: async (path) => readFile(ask(path)),
+      readFileBounded: async (path) => readFile(ask(path)),
+      realpath: async (path) => realpath(path),
+      stat: async (path) => stat(ask(path)),
+      lstat: async (path) => {
+        const stats = await lstat(ask(path))
+        return { isSymbolicLink: stats.isSymbolicLink(), stats }
+      }
+    }
+  }
+
+  it('fails rather than forget the remembered team meetings when the index gives no answer', async () => {
+    const root = brainDir(s)
+    mkdirSync(root, { recursive: true })
+    const receipts = { 'team/away/one.md': { at: 1, ok: true, attempts: 0 } }
+    writeFileSync(join(root, 'index.json'), JSON.stringify({ ingested: receipts }))
+    useStorageForTests({ fs: busyFor((path) => path.endsWith('index.json')) })
+    await expect(readConfidentialMeetings(s)).rejects.toThrow('brain index')
+    await expect(readConfidentialMeetingsMemo(s)).rejects.toThrow('brain index')
+    useStorageForTests()
+    expect([...(await readConfidentialMeetingsMemo(s))]).toEqual(['team/away/one.md'])
+  })
+
+  it('fails rather than read a meetings folder that cannot be listed as holding no meeting', async () => {
+    useStorageForTests({ fs: busyFor((path) => path === folder) })
+    await expect(readConfidentialMeetings(s)).rejects.toThrow('could not be listed')
   })
 })

@@ -39,12 +39,12 @@ export function useSecondPass(): {
   const refresh = useCallback(async () => {
     const b = bridge()
     if (!b?.getSecondPassStatus) return
-    try {
-      setStatus(await b.getSecondPassStatus())
-      if (b.getGovernance) setGovernance(await b.getGovernance())
-    } catch {
-      /* keep the last values */
-    }
+    const keepLast = (): void => {}
+    // Apart: the count reads every stored call, and the policy neither waits for it nor fails with it.
+    await Promise.all([
+      b.getSecondPassStatus().then(setStatus, keepLast),
+      b.getGovernance?.().then(setGovernance, keepLast)
+    ])
   }, [])
 
   useEffect(() => {

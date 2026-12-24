@@ -25,7 +25,8 @@ import { extractionSlug } from './inputs'
 import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
 import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
-import { readAliasMap, resolveEntitySlug } from './corrections'
+import { loadAliasMap } from './alias-map-load'
+import { resolveEntitySlug } from './corrections'
 import {
   newTally,
   reduceAccountToHuman,
@@ -349,7 +350,7 @@ async function retractLocked(
 
   const { store } = batch
   const protect = item.cleanup ? protector(store, item.cleanup) : undefined
-  const aliasMap = readAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
+  const aliasMap = await loadAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
   const tally = newTally()
   const dead = new Set(item.dead)
   const touched = new Set<string>()
@@ -573,6 +574,12 @@ async function refreshWiki(
   return failed
 }
 
+/** Pages count as left over, so the record stays and the refresh is tried again. */
+function pagesNotRefreshed(error: unknown): number {
+  mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)
+  return 1
+}
+
 /** Drop lint warnings that name the retracted meeting or a deleted entity (they are recomputed by the next lint). */
 export function pruneWarnings(warnings: string[], needles: readonly string[]): string[] {
   const usable = needles.filter((n) => n.length >= 3)
@@ -599,8 +606,8 @@ async function retract(
     if (await exists(brainDir(s))) {
       const run = await withEntityLock(() => retractLocked(s, file, reason, counts))
       needles = run.needles
-      let pagesLeft = await refreshWiki(s, [file], run, counts)
-      // Last, so a renamed or conflict copy of a page cannot keep the meeting.
+      let pagesLeft = await refreshWiki(s, [file], run, counts).catch(pagesNotRefreshed)
+      // Last, so a renamed or conflict copy of a page cannot keep the meeting, nor one that was not written again.
       if (reason === 'delete' || reason === 'confidential') pagesLeft += await removePagesCiting(s, file)
       // The record goes only now, so a quit or a failure before this point is finished at the next start.
       complete = run.complete && pagesLeft === 0
@@ -661,10 +668,7 @@ async function retractBatch(
     }
     return batch.store
   })
-  const pagesLeft = await refreshWiki(s, files, { store, changed, deleted }, counts).catch((error) => {
-    mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)
-    return 1
-  })
+  const pagesLeft = await refreshWiki(s, files, { store, changed, deleted }, counts).catch(pagesNotRefreshed)
   // A deletion's record stays while a page of ours may still hold the meeting, so the next start retries it. A
   // reclassified meeting is read again, and a late retry would take the new reading back out: its record goes now.
   // removePagesCiting is not run here: this cleanup holds some records back, and their pages must stay.

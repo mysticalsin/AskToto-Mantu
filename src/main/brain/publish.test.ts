@@ -78,20 +78,18 @@ vi.mock('../transcripts', async (importOriginal) => {
 })
 
 /**
- * QA MQA-152 — readAliasMap is the OTHER full-corpus scan a publish run makes: corrections.ts's
- * readEntityAliasMap raw-reads and decrypts every entity file (deliberately bypassing store.ts's cache)
- * and then decodes the corrections journal. Counting its calls is how this file proves a batch publish
- * builds it ONCE instead of once per note card. Partial mock — real implementation plus a counter —
- * mirroring the ../transcripts wrapper above.
+ * QA MQA-152 — the alias map is the OTHER full-corpus scan a publish run makes: it reads every entity file and the
+ * corrections journal. Counting its loads is how this file proves a batch publish builds it ONCE instead of once per
+ * note card. Partial mock — real implementation plus a counter — mirroring the ../transcripts wrapper above.
  */
 const aliasScans = vi.hoisted(() => ({ n: 0 }))
-vi.mock('./corrections', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./corrections')>()
+vi.mock('./alias-map-load', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./alias-map-load')>()
   return {
     ...actual,
-    readAliasMap: (...args: Parameters<typeof actual.readAliasMap>) => {
+    loadAliasMap: (...args: Parameters<typeof actual.loadAliasMap>) => {
       aliasScans.n += 1
-      return actual.readAliasMap(...args)
+      return actual.loadAliasMap(...args)
     }
   }
 })

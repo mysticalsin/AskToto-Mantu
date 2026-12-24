@@ -77,14 +77,15 @@ import {
   BRAIN_INDEX_ERROR_CODE,
   BrainIndexRebuildError
 } from './store'
-import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
+import { loadAliasMap } from './alias-map-load'
+import { applyCorrections, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
 import { keepScripts } from './company-name'
 import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
 import { applyHumanMarks } from './human-marks-apply'
-import { lintBrain } from './lint'
+import { lintWarningsChange } from './lint'
 import {
   closeJob,
   currentPartitionId,
@@ -912,9 +913,12 @@ export async function ingestExtraction(
   // are the as-extracted historical record and are never retroactively rewritten by applyRename's sweep
   // (only entity files are) — see the MI-2 review report for the convergence check on those files.
   //
-  // Persisting the (possibly rewritten) extraction rather than the raw one keeps the stored meeting
-  // file and the merged entities in agreement.
-  const aliasMap = readAliasMap(s)
+  // The (possibly rewritten) extraction is persisted, so the meeting file and the merged entities agree.
+  const aliasMap = await loadAliasMap(s).catch(async (error: unknown) => {
+    // Stored as the model gave it: the next attempt starts from here and does not ask the model again.
+    await writeMeetingExtraction(s, extractionSlug(key), x)
+    throw error
+  })
   keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
   // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
@@ -1148,13 +1152,12 @@ async function finishJob(result: JobResult): Promise<IngestSettledEvent | null> 
       auditLog('brain.ingest', { ok: false, source: job.source })
     }
     if (job.origin === 'live') {
+      const relint = await lintWarningsChange(s)
       if (!isJobAdmissionOpen(job)) {
         aborted = true
         return null
       }
-      await updateIndex(s, (idx) => {
-        idx.warnings = lintBrain(s)
-      })
+      await updateIndex(s, relint)
       if (!isJobAdmissionOpen(job)) {
         aborted = true
         return null
@@ -1231,9 +1234,7 @@ function maybeFinishBackfill(): void {
   ) {
     const sx = getSettings()
     backfillFinalization = withEntityLock(async () => {
-      await updateIndex(sx, (i) => {
-        i.warnings = lintBrain(sx)
-      })
+      await updateIndex(sx, await lintWarningsChange(sx))
       await trackedPublication(() => publishIndexes(sx))
       if (backfillObserver) backfillObserver.published = true
       const incomplete = await hasIncompleteMeetingSource(sx, await readIndexAsync(sx))
@@ -2263,9 +2264,7 @@ function maybeCompleteBackfillRun(): void {
     if (providerBlocked()) completionError('no-provider')
     if (!observer.error && !observer.published) {
       await withEntityLock(async () => {
-        await updateIndex(observer.s, (idx) => {
-          idx.warnings = lintBrain(observer.s)
-        })
+        await updateIndex(observer.s, await lintWarningsChange(observer.s))
         await trackedPublication(() => publishIndexes(observer.s))
       })
       observer.published = true

@@ -102,6 +102,7 @@ vi.mock('../brain/intelligence-index', () => ({
 }))
 vi.mock('../brain/brain-root', () => ({ brainDir: vi.fn(() => '/tmp/mock-brain') }))
 // Covered by its own tests; here only the wiring into brain:read matters.
+vi.mock('../brain/alias-map-load', () => ({ loadAliasMap: async () => mocks.readAliasMap() }))
 vi.mock('../brain/dashboard-extras', () => ({ withDashboardExtras: mocks.withDashboardExtras }))
 vi.mock('../brain/okf-daily-organizer', () => ({
   readOkfState: vi.fn(() => ({ lastRunDate: null, lastRunAt: null, lastSummary: null }))

@@ -313,7 +313,7 @@ describe('brain', () => {
       const deal = readDeal(s, dslug)!
       deal.outcome = 'won'
       await writeDeal(s, dslug, deal)
-      const warnings = lintBrain(s)
+      const warnings = (await lintBrain(s)) ?? []
       expect(warnings.some((w) => w.includes('won') && w.includes('win-likelihood'))).toBe(true)
     })
   })
@@ -741,7 +741,7 @@ describe('brain', () => {
       x2.deal = null
       await mergeExtraction(s, x2, { file: 'a2.md', date: '2026-02-01', title: 't' })
 
-      const warnings = lintBrain(s)
+      const warnings = (await lintBrain(s)) ?? []
       expect(warnings.some((w) => w.includes('Jamie Fox') && w.includes('multiple accounts'))).toBe(true)
     })
 
@@ -756,7 +756,7 @@ describe('brain', () => {
       x2.deal = null
       await mergeExtraction(s, x2, { file: 'b2.md', date: '2026-02-01', title: 't' })
 
-      const warnings = lintBrain(s)
+      const warnings = (await lintBrain(s)) ?? []
       expect(warnings.some((w) => w.includes('Solo Person'))).toBe(false)
     })
   })

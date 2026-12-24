@@ -46,7 +46,7 @@ describe('one company, one account', () => {
   })
 
   interface Suggestions {
-    listSuggestions: (s: unknown) => Array<{ a: { id: string }; b: { id: string } }>
+    listSuggestions: (s: unknown) => Promise<Array<{ a: { id: string }; b: { id: string } }>>
     keepApart: (s: unknown, a: string, b: string) => Promise<{ ok: boolean }>
     mergeSuggested: (s: unknown, a: string, b: string) => Promise<{ ok: boolean; seq?: number }>
     undoMerge: (s: unknown, seq: number) => Promise<{ ok: boolean; error?: string }>
@@ -80,7 +80,7 @@ describe('one company, one account', () => {
     await save('Northwind Inc', 'b.md')
     expect(accounts().sort()).toEqual(['northwind', 'northwind-inc'])
     const mod = await suggestions()
-    const [pair] = mod.listSuggestions(getSettings())
+    const [pair] = await mod.listSuggestions(getSettings())
     const merged = await mod.mergeSuggested(getSettings(), pair!.a.id, pair!.b.id)
     expect(merged.ok).toBe(true)
     expect(accounts()).toHaveLength(1)
@@ -159,7 +159,7 @@ describe('one company, one account', () => {
     expect(purgeBrain(getSettings(), { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
     await save('Northwind', 'a.md')
     await save('Northwind Inc', 'b.md')
-    expect(mod.listSuggestions(getSettings())).toEqual([])
+    expect(await mod.listSuggestions(getSettings())).toEqual([])
   })
 
   it('remembers Keep apart', async () => {
@@ -167,7 +167,7 @@ describe('one company, one account', () => {
     await save('Northwind Inc', 'b.md')
     const mod = await suggestions()
     expect((await mod.keepApart(getSettings(), 'northwind', 'northwind-inc')).ok).toBe(true)
-    expect(mod.listSuggestions(getSettings())).toEqual([])
+    expect(await mod.listSuggestions(getSettings())).toEqual([])
     expect((await mod.mergeSuggested(getSettings(), 'northwind', 'northwind-inc')).ok).toBe(false)
   })
 })

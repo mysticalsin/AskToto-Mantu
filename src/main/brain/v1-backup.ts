@@ -1,9 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import { cpSync, existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, renameSync, rmSync } from 'node:fs'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
-import { readSavedFile } from '../transcripts'
+import { MemoryClosedError } from '../memory-partition/memory-access'
+import { decodeSavedResult } from '../transcripts'
 import { brainDir } from './brain-root'
+import { holdStore } from './hold-store'
 
 // ── One-time backup before the first v2 write into a brain that still has v1 files ──────────────────
 //
@@ -13,23 +16,33 @@ import { brainDir } from './brain-root'
 // envelope is copied verbatim, never decrypted/re-encrypted). Memoized per brainDir so a long backfill
 // (many sequential entity writes) only pays for the existence check once it knows the answer.
 const backupHandled = new Set<string>()
+const turns = new Map<string, Promise<void>>()
 
-function isV1EntityFile(path: string): boolean {
+const gone = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT'
+
+async function isV1EntityFile(path: string): Promise<boolean> {
   try {
-    const raw = JSON.parse(readSavedFile(path)) as { schema_version?: number }
-    return raw.schema_version !== 2
+    const decoded = decodeSavedResult(await readFile(path))
+    if (!decoded.ok) return true
+    return (JSON.parse(decoded.text) as { schema_version?: number }).schema_version !== 2
   } catch {
     return true // unreadable/corrupt — can't prove it's v2, so err toward including it in the safety copy
   }
 }
 
-function brainHasV1Entities(settings: Settings): boolean {
-  const root = brainDir(settings)
+/** One file after another, none holding the main process: a big store on a slow disk takes seconds. */
+async function brainHasV1Entities(root: string): Promise<boolean> {
   for (const kind of ['person', 'account', 'deal'] as const) {
     const dir = join(root, 'entities', kind)
-    if (!existsSync(dir)) continue
-    for (const f of readdirSync(dir)) {
-      if (f.endsWith('.json') && isV1EntityFile(join(dir, f))) return true
+    let names: string[]
+    try {
+      names = await readdir(dir)
+    } catch (error) {
+      if (gone(error)) continue
+      return true // a folder that cannot be listed may hold old files
+    }
+    for (const f of names) {
+      if (f.endsWith('.json') && (await isV1EntityFile(join(dir, f)))) return true
     }
   }
   return false
@@ -38,20 +51,45 @@ function brainHasV1Entities(settings: Settings): boolean {
 // Exported so corrections.ts's raw (schema-unchecked) tombstone writes get the same one-time v1 safety
 // copy as writePerson/writeAccount/writeDeal below — a merge can tombstone an entity file in a brain
 // that still has other not-yet-migrated v1 files sitting alongside it.
-export function ensureV1Backup(settings: Settings): void {
+export function ensureV1Backup<T>(settings: Settings, write: () => Promise<T>): Promise<T> {
   const root = brainDir(settings)
+  const stillOpen = holdStore()
+  // One entity write at a time, in the order they were started: nothing orders two writes to one file once both are
+  // under way, and none may land before the one scan and copy have finished.
+  const turn = (turns.get(root) ?? Promise.resolve())
+    .then(() => backupOnce(root))
+    .then(() => {
+      // The owner or the store changed while this waited: the entity in hand belongs to neither.
+      if (!stillOpen()) throw new MemoryClosedError('stale')
+      return write()
+    })
+  turns.set(
+    root,
+    turn.then(
+      () => undefined,
+      () => undefined
+    )
+  )
+  return turn
+}
+
+async function backupOnce(root: string): Promise<void> {
   if (backupHandled.has(root)) return
   const backup = `${root}.backup-v1`
-  if (existsSync(backup)) {
+  const there = await stat(backup).then(
+    () => true,
+    () => false
+  )
+  if (there) {
     backupHandled.add(root) // a complete backup already exists (see the atomic tmp+rename below)
     return
   }
-  if (!brainHasV1Entities(settings)) {
+  if (!(await brainHasV1Entities(root))) {
     backupHandled.add(root) // nothing to back up — also memoize, so this scan isn't repeated on every write
     return
   }
   // MI-2.5 Fix H: copy to a TEMP sibling dir first, then rename atomically into the final `.backup-v1`
-  // name — mirrors writeSaved's own tmp+rename convention. This is what makes `existsSync(backup)` above
+  // name — mirrors writeSaved's own tmp+rename convention. This is what makes finding `.backup-v1` above
   // a trustworthy "the backup is complete" signal: a cpSync that throws partway (a dataless OneDrive
   // Files-On-Demand placeholder, an AV lock) never leaves anything at the FINAL name, so the next write's
   // retry sees no backup and tries again from scratch — instead of the pre-fix bug, where a half-copied

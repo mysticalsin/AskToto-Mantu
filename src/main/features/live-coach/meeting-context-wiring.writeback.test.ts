@@ -24,7 +24,7 @@ vi.mock('../../auth', () => ({
   authStatus: () => ({ signedIn: true, email: 'owner@mantu.example', domain: 'mantu.example' }),
   authSessionGeneration: () => 1
 }))
-vi.mock('../../brain/corrections', () => ({ readAliasMap: () => new Map() }))
+vi.mock('../../brain/alias-map-load', () => ({ loadAliasMap: async () => new Map() }))
 vi.mock('../../brain/own-domains', () => ({ deriveOwnDomains: () => ['mantu.example'] }))
 vi.mock('../../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
 vi.mock('../../brain/store', () => ({

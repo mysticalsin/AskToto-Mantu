@@ -6,7 +6,8 @@ import type { Settings } from '@shared/ipc'
 import type { AccountEntity, DealEntity, EntityKind, PersonEntity, ProvenantField } from '@shared/brain'
 import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { mainLog } from '../logger'
-import { readAliasMap, readCorrectionsJournalSafe, resolveEntitySlug } from './corrections'
+import { loadAliasMap } from './alias-map-load'
+import { readCorrectionsJournalSafe, resolveEntitySlug } from './corrections'
 import { readDealDecisionsFile } from './deal-decisions'
 import { slugify } from './entity-values'
 import { readHumanMarks } from './human-marks'
@@ -25,7 +26,7 @@ export async function cleanupProtection(s: Settings): Promise<CleanupProtection 
     if (!journal.ok) return null
     const marks = await readHumanMarks(s)
     const { decisions } = await readDealDecisionsFile(s)
-    const aliases = readAliasMap(s)
+    const aliases = await loadAliasMap(s)
     const hold = new Set<string>()
     const keep = new Set<string>()
     const add = (set: Set<string>, kind: EntityKind, key: string | undefined): void => {

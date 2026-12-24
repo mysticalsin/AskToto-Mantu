@@ -16,7 +16,6 @@ import { mapWithConcurrency } from '../infra/concurrency'
 import { scheduleTimeout, type DelayScheduler } from '../infra/scheduler/timers'
 import { onMemoryPartitionChange } from '../memory-partition/memory-access'
 import {
-  entityDirMtime,
   entityDirMtimeAsync,
   entityDirStampAsync,
   getMatchKeyCache,
@@ -83,8 +82,11 @@ export async function matchEntries(s: Settings, kind: EntityKind): Promise<Match
   const dir = dirOf(s, kind)
   remembered.set(dir, kind)
   wire()
+  const mtimeMs = getMatchKeyCache().has(dir) ? await entityDirMtimeAsync(dir) : undefined
+  // Looked up after the await: a writer may have dropped the entry, and nothing may run between here and the
+  // one-build-per-directory check below.
   const cached = getMatchKeyCache().get(dir)
-  if (cached && cached.stamp.mtimeMs === entityDirMtime(dir)) return cached.entries
+  if (cached && cached.stamp.mtimeMs === mtimeMs) return cached.entries
   let running = inflight.get(dir)
   if (!running) {
     running = buildEntries(s, kind, dir).finally(() => {
