@@ -174,7 +174,8 @@ export function createAskMemory(host: AskMemoryHost) {
           sourceDigest
         }))
         if (!key) return null
-        const meetings = { corpus: await host.proofs.corpus(), sources, records }
+        const corpus = await settleWithin(host.proofs.corpus(), CHECK_MS, 'the check took too long')
+        const meetings = { corpus, sources, records }
         return { ...key, withdrawals, basis: { brain, meetings } }
       } catch {
         return null

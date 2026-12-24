@@ -549,9 +549,9 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(pendingRetractions(s)).toEqual([{ file: A, reason }])
   }
 
-  /** A reclassify that stopped half way, the meeting read again, and what a person entered on that reading. */
-  async function readAgainAndEdited(): Promise<void> {
-    await beginRetraction('reclassify')
+  /** A retraction that stopped half way, the meeting read again, and what a person entered on that reading. */
+  async function readAgainAndEdited(begun: 'confidential' | 'reclassify' = 'reclassify'): Promise<void> {
+    await beginRetraction(begun)
     const again = MeetingExtractionSchema.parse({
       account: { name: 'Nova', sector: 'retail', confidence: 'EXTRACTED' },
       people: [
@@ -652,13 +652,47 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(false)
   })
 
-  it('does not call off a removal when the index does not take the meeting to be filed again', async () => {
-    await beginRetraction('confidential')
+  /** The meeting is on its way to be filed again from its last reading, with what a person entered since. */
+  function expectFiledAgain(): void {
+    expect(readPerson(s, 'carol-chen')?.role).toBe('Sponsor')
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(pendingRetractions(s)).toEqual([])
+  }
 
-    await expect(callOffConfidentialRetraction(s, A, silentIndex)).rejects.toThrow()
+  it('files an unflagged meeting again at the next start when the index does not take that at once', async () => {
+    await readAgainAndEdited('confidential')
+
+    expect(await callOffConfidentialRetraction(s, A, silentIndex)).toBe(true)
 
     useStorageForTests()
-    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'confidential' }])
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    expectFiledAgain()
+  })
+
+  it('does not finish a removal whose flag was taken away right before a quit', async () => {
+    await readAgainAndEdited('confidential')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expectFiledAgain()
+  })
+
+  it.each([
+    'is still flagged',
+    'gives no answer'
+  ])('finishes at the next start the removal of a meeting whose file %s', async (state) => {
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', state === 'is still flagged'))
+    await beginRetraction('confidential')
+    if (state === 'gives no answer') noAnswer((path) => basename(path) === A, 'EIO')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(pendingRetractions(s)).toEqual([])
+    expect(readMeetingExtraction(s, slugify(A))).toBeNull()
+    expect(readIndex(s).ingested[A]).toBeDefined()
   })
 
   it('does not call off the removal of a deleted meeting', async () => {

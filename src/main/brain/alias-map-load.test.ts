@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Settings } from '@shared/ipc'
 
@@ -27,8 +27,16 @@ const refuse = (call: 'stat' | 'readFile', path: string): void => {
 }
 /** Refused the next time it is asked for this only, as Windows does with a file that is being replaced. */
 let refusedOnce: { call: 'stat' | 'readFile'; path: string } | null = null
-/** A file whose read never ends. */
-let hanging: string | null = null
+/** A question about a file that never ends. */
+let hanging: { call: 'lstat' | 'readFile'; name: string } | null = null
+let waiting = false
+const hang = async (call: 'lstat' | 'readFile', path: string): Promise<void> => {
+  if (hanging?.call !== call || !path.endsWith(hanging.name)) return
+  waiting = true
+  await new Promise(() => {})
+}
+const looked: string[] = []
+const finished: string[] = []
 /** A folder that gives no listing. */
 let silentFolder: string | null = null
 /** Holds every file read back until it resolves, as a slow disk does. */
@@ -42,10 +50,12 @@ const storage = {
   readFile: async (path: string): Promise<Buffer> => {
     reads.push(path)
     await slow
-    if (hanging && path.endsWith(hanging)) await new Promise(() => {})
+    await hang('readFile', path)
     refuse('readFile', path)
     if (silent && path.endsWith(silent)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
-    return readFile(path)
+    const bytes = await readFile(path)
+    finished.push(path)
+    return bytes
   },
   realpath: (path: string) => realpath(path),
   stat: async (path: string) => {
@@ -53,7 +63,9 @@ const storage = {
     return stat(path)
   },
   lstat: async (path: string) => {
+    await hang('lstat', path)
     const stats = await lstat(path)
+    looked.push(path)
     return { isSymbolicLink: stats.isSymbolicLink(), stats }
   }
 }
@@ -75,6 +87,9 @@ beforeEach(() => {
     mkdirSync(join(folder, '.brain', 'entities', kind), { recursive: true })
   reads.length = 0
   listed.length = 0
+  looked.length = 0
+  finished.length = 0
+  waiting = false
   silent = null
   closed = null
   refusedOnce = null
@@ -161,15 +176,37 @@ describe('loadAliasMap', () => {
   })
 
   it('gives a removal every rename of the journal although a record runs out of time', async () => {
-    hanging = 'alex-doe.json'
+    hanging = { call: 'readFile', name: 'alex-doe.json' }
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const names = aliasMapForRemoval(s)
-    await vi.waitFor(() => expect(reads.some((path) => path.endsWith('alex-doe.json'))).toBe(true))
+    await vi.waitFor(() => {
+      expect(waiting).toBe(true)
+      expect(finished.filter((path) => basename(path).startsWith('corrections'))).toHaveLength(2)
+    })
+    await new Promise((done) => setImmediate(done)) // what was read reaches the loader before its time is over
     await vi.advanceTimersByTimeAsync(5_000) // the time one read is given
     const { map, complete } = await names
     expect(complete).toBe(false)
     expect(map.get('northwind-group')?.id).toBe('northwind')
     expect(map.get('northwind-sa')?.id).toBe('northwind')
+  })
+
+  it('has every record although a copy of the journal gives no answer', async () => {
+    hanging = { call: 'lstat', name: 'corrections-laptop.json' }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const names = aliasMapForRemoval(s)
+    const records = ['person', 'account', 'deal'].flatMap((kind) =>
+      readdirSync(join(folder, '.brain', 'entities', kind))
+    )
+    await vi.waitFor(() => {
+      expect(waiting).toBe(true)
+      expect(looked).toHaveLength(records.length + 1) // and the journal itself
+    })
+    await new Promise((done) => setImmediate(done)) // what was seen reaches the loader before the time is over
+    await vi.advanceTimersByTimeAsync(2_000) // the time one look is given
+    const { map, complete } = await names
+    expect(complete).toBe(false)
+    expect([...map.keys()]).toEqual(expect.arrayContaining(['alex-doe', 'northwind', 'renewal']))
   })
 
   it('does not keep a map with a silent record: the next call has every name', async () => {

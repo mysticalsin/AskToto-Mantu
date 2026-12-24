@@ -135,6 +135,21 @@ describe('ask-memory', () => {
     expect(await w.ask(MEETING).serve()).toBe(true)
   })
 
+  it('does not hold a question back for the key of its answer: without one after two seconds', async () => {
+    const w = world()
+    const memory = w.ask(MEETING)
+    await memory.serve()
+    memory.saw(FOUND)
+    w.state.hung = 'corpus'
+    vi.useFakeTimers()
+    let key: Awaited<ReturnType<typeof memory.writeKey>> | undefined
+    void memory.writeKey({}).then((made) => (key = made))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(key).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(key).toBeNull()
+  })
+
   it('misses after a changed brain that now knows something', async () => {
     const w = world()
     await w.answered(GENERAL, NOTHING)

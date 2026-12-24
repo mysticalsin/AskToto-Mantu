@@ -15,9 +15,9 @@ import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
-import { formHash, makeHashMatcher, scrubExtractionOf, type Matcher } from './forget-scrub'
+import { formHash, formHashes, makeHashMatcher, makeMatcher, scrubExtractionOf, type Matcher } from './forget-scrub'
 import { brainDir, FORGOTTEN_FILE } from './brain-root'
-import { readJson, writeJson } from './store'
+import { brainWriteGeneration, listEntities, readJson, readPerson, writeJson } from './store'
 
 const REL = FORGOTTEN_FILE
 const MAX_HASHES = 5000
@@ -61,9 +61,7 @@ export async function addSuppressedForms(
   const file = read(s) ?? { v: 1 as const, salt: randomBytes(16).toString('hex'), hashes: [], unfinished: [] }
   const have = new Set(file.hashes)
   let added = 0
-  for (const form of forms) {
-    if (form.trim().length < 3) continue
-    const h = formHash(file.salt, form)
+  for (const h of forms.flatMap((form) => formHashes(file.salt, form))) {
     if (!have.has(h)) {
       have.add(h)
       added += 1
@@ -114,19 +112,41 @@ export async function ensureSuppressionSalt(s: Settings): Promise<string> {
 /** True when `form` belongs to an erased person. */
 export function isSuppressed(s: Settings, form: string): boolean {
   const file = read(s)
-  return !!file && file.hashes.includes(formHash(file.salt, form))
+  return !!file && formHashes(file.salt, form).some((h) => file.hashes.includes(h))
 }
 
+interface Erasures {
+  isErased(id: string): boolean
+  mentions: Matcher
+}
+
+const erasuresIn = new WeakMap<SuppressFile, { generation: number; erasures: Erasures | null }>()
+
 /** What pages leave out until every erasure has come to its end: the records of those people, by id, and what other
- *  records still say of them. Null when none is unfinished. */
-export function unfinishedErasures(s: Settings): { isErased(id: string): boolean; mentions: Matcher } | null {
+ *  records still say of them. Null when none is unfinished. Every page asks, so the answer is kept until a write. */
+export function unfinishedErasures(s: Settings): Erasures | null {
   const file = read(s)
   if (!file || file.unfinished.length === 0) return null
-  const ids = new Set(file.unfinished)
-  return {
-    isErased: (id) => ids.has(formHash(file.salt, id)),
-    mentions: makeHashMatcher(file.salt, new Set(file.hashes))
+  const generation = brainWriteGeneration()
+  let known = erasuresIn.get(file)
+  if (known?.generation !== generation) {
+    known = { generation, erasures: erasuresOf(s, file) }
+    erasuresIn.set(file, known)
   }
+  return known.erasures
+}
+
+/** Their records have the names: they stay until the erasure is complete. One that is gone all the same (its meetings
+ *  were deleted) leaves nothing to wait for. */
+function erasuresOf(s: Settings, file: SuppressFile): Erasures | null {
+  const unfinished = new Set(file.unfinished)
+  const ids = new Set(listEntities(s, 'person').filter((id) => unfinished.has(formHash(file.salt, id))))
+  if (ids.size === 0) return null
+  const forms = [...ids].flatMap((id) => {
+    const person = readPerson(s, id)
+    return person ? [id, person.name, ...person.aliases] : [id]
+  })
+  return { isErased: (id) => ids.has(id), mentions: makeMatcher(forms) }
 }
 
 export function suppressionCount(s: Settings): number {

@@ -29,7 +29,8 @@ import { brainWriteGeneration } from './store'
 
 const KINDS: readonly EntityKind[] = ['person', 'account', 'deal']
 const JOURNAL = 'corrections.json'
-const READS_AT_ONCE = 16
+const JOURNALS_AT_ONCE = 4
+const RECORDS_AT_ONCE = 12
 /** A sibling device can sync files in behind this process (as in alias-map-cache.ts). */
 const MAX_AGE_MS = 5_000
 
@@ -125,32 +126,36 @@ async function read(folder: string, root: string): Promise<Names> {
     ...entities.map((e) => e.rel)
   ])
 
-  /** The disk ran out of time: reading on would only wait again for every file. */
-  let stalled = false
-  /** No file, or one that may not be read here, leaves nothing to wait for. Anything else is no answer. */
-  const nothing = (answer: FileClass | ReadResult | undefined): null => {
-    if (!answer || (answer.status !== 'missing' && !isClosedFile(answer))) complete = false
-    if (answer?.status === 'timeout' || answer?.status === 'degraded') stalled = true
-    return null
-  }
-  const bytesOf = async (rel: string, fileClass: FileClass | undefined): Promise<Buffer | null> => {
-    if (!fileClass || !('version' in fileClass)) return nothing(fileClass)
-    if (!fileClass.isRegular || stalled) return null
-    // A cloud-only file is downloaded, as the synchronous read does.
-    const read = await readClassed(gateway, rel, fileClass.status)
-    return read.status === 'ok' ? read.bytes : nothing(read)
+  /** Once the disk ran out of time for one file, reading on would only wait again for every other. One reader for the
+   *  journals and one for the records, so that the silence of one never hides what the others say. */
+  const reader = (): ((rel: string) => Promise<Buffer | null>) => {
+    let stalled = false
+    /** No file, or one that may not be read here, leaves nothing to wait for. Anything else is no answer. */
+    const nothing = (answer: FileClass | ReadResult | undefined): null => {
+      if (!answer || (answer.status !== 'missing' && !isClosedFile(answer))) complete = false
+      if (answer?.status === 'timeout' || answer?.status === 'degraded') stalled = true
+      return null
+    }
+    return async (rel) => {
+      const fileClass = classes.get(rel)
+      if (!fileClass || !('version' in fileClass)) return nothing(fileClass)
+      if (!fileClass.isRegular || stalled) return null
+      // A cloud-only file is downloaded, as the synchronous read does.
+      const read = await readClassed(gateway, rel, fileClass.status)
+      return read.status === 'ok' ? read.bytes : nothing(read)
+    }
   }
 
-  // Started first: a record that runs out of time must not leave a removal without every rename and merge.
-  const readingJournals = Promise.all(
-    journals.map(async (name) => {
-      const rel = join(root, name)
-      const bytes = await bytesOf(rel, classes.get(rel))
-      return { name, file: bytes && parseJournalBytes(bytes, join(folder, rel)) }
-    })
-  )
+  const journalBytes = reader()
+  const parsed = new Map<string, ParsedJournalFile>()
+  const readJournal = async (name: string): Promise<void> => {
+    const rel = join(root, name)
+    const bytes = await journalBytes(rel)
+    if (bytes) parsed.set(name, parseJournalBytes(bytes, join(folder, rel)))
+  }
+  const recordBytes = reader()
   const raws = new Map<string, unknown>()
-  await mapWithConcurrency(entities, READS_AT_ONCE, async ({ id, rel }) => {
+  const readRecord = async ({ id, rel }: { id: string; rel: string }): Promise<void> => {
     const path = join(folder, rel)
     const fileClass = classes.get(rel)
     const version =
@@ -163,7 +168,7 @@ async function read(folder: string, root: string): Promise<Names> {
       return
     }
     remembered.delete(path)
-    const bytes = await bytesOf(rel, fileClass)
+    const bytes = await recordBytes(rel)
     if (!bytes) return
     let raw: unknown
     try {
@@ -176,15 +181,18 @@ async function read(folder: string, root: string): Promise<Names> {
     }
     raws.set(id, raw)
     if (version !== null) remembered.set(path, { version, raw })
-  })
-
-  let primary: ParsedJournalFile = { status: 'absent' }
-  const siblings: Array<[string, ParsedJournalFile]> = []
-  for (const { name, file } of await readingJournals) {
-    if (!file) continue
-    if (name === JOURNAL) primary = file
-    else siblings.push([name, file])
   }
+  // Side by side, so that a disk that answers nothing at all is waited for once.
+  await Promise.all([
+    mapWithConcurrency(journals, JOURNALS_AT_ONCE, readJournal),
+    mapWithConcurrency(entities, RECORDS_AT_ONCE, readRecord)
+  ])
+
+  const primary: ParsedJournalFile = parsed.get(JOURNAL) ?? { status: 'absent' }
+  const siblings = copies.flatMap((name): Array<[string, ParsedJournalFile]> => {
+    const copy = parsed.get(name)
+    return copy ? [[name, copy]] : []
+  })
 
   const map = entityAliasMap(
     (kind) => slugs.get(kind) ?? [],

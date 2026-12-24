@@ -168,7 +168,7 @@ describe('confidential unflag and recruiting policy', () => {
     m.extractions.other = {} as MeetingExtraction
     const p = port()
     expect(await reingestAfterUnflag(s, FILE, p)).toBe(true)
-    expect(m.callOff).toHaveBeenCalledWith(s, FILE)
+    expect(m.callOff).toHaveBeenCalledWith(s, FILE, p.updateIndex)
     expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
     expect(await reingestAfterUnflag(s, 'other.md', p)).toBe(false)
     expect(await reingestAfterUnflag(s, '../x.md', p)).toBe(false)

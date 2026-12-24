@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { fold, formHash, makeHashMatcher, makeMatcher, scrubDeep, tallyTotal, type ScrubTally } from './forget-scrub'
+import {
+  fold,
+  formHash,
+  formHashes,
+  makeHashMatcher,
+  makeMatcher,
+  scrubDeep,
+  tallyTotal,
+  type ScrubTally
+} from './forget-scrub'
 
 const fresh = (): ScrubTally => ({ removed: 0, blanked: 0 })
 
@@ -21,6 +30,34 @@ describe('makeMatcher', () => {
   it('does not treat regex characters in a name as syntax', () => {
     expect(makeMatcher(['A.B (Jr)'])('Meet A.B (Jr) today')).toBe(true)
     expect(makeMatcher(['A.B'])('AxB')).toBe(false)
+  })
+})
+
+describe('a name as it is spelled elsewhere', () => {
+  const matchers = (name: string) => [makeMatcher([name]), makeHashMatcher('salt', new Set(formHashes('salt', name)))]
+  it.each([
+    ['Jean-Pierre Dupont', 'Jean Pierre Dupont'],
+    ['Jean-Pierre Dupont', 'JEAN\u2011PIERRE  DUPONT'],
+    ["Sean O'Brien", 'Sean O\u2019Brien'],
+    ['Maria Eduarda dos Santos Silva', 'Maria Eduarda dos Santos Silva'],
+    ['Juan Carlos de la Cruz Rodr\u00edguez', 'Juan Carlos de la Cruz Rodriguez']
+  ])('%s is found in a text that says %s', (name, spelled) => {
+    for (const m of matchers(name)) {
+      expect(m(`Call ${name}, please`)).toBe(true)
+      expect(m(`Call ${spelled}, please`)).toBe(true)
+    }
+  })
+  it('is not found in part of a name, or in its words in another order', () => {
+    for (const m of matchers('Jean-Pierre Dupont')) {
+      expect(m('Jean Dupont')).toBe(false)
+      expect(m('Pierre Dupont')).toBe(false)
+      expect(m('Dupont, Jean-Pierre')).toBe(false)
+      expect(m('Jean-Pierre Dupontel')).toBe(false)
+    }
+  })
+  it('is found by a list of an older version, which holds the spelled name only', () => {
+    const m = makeHashMatcher('salt', new Set([formHash('salt', 'Jean-Pierre Dupont')]))
+    expect(m('Jean-Pierre Dupont called')).toBe(true)
   })
 })
 

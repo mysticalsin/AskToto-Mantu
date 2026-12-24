@@ -5,7 +5,7 @@ import type { AccountEntity, BrainIndex, DealEntity, EntityKind, PersonEntity } 
 import { auditLog, mainLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
 import { meetingWithdrawn } from '../infra/meeting-withdrawn'
-import { readSavedFile } from '../transcripts'
+import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { slugify } from './entity-values'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
@@ -26,6 +26,7 @@ import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
 import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
 import { aliasMapForRemoval } from './alias-map-load'
+import { readFlaggedFiles } from './confidential-flags'
 import { meetingKeyOf } from './confidential-sources'
 import { resolveEntitySlug } from './corrections'
 import {
@@ -206,7 +207,10 @@ export async function resumePendingRetractions(
   const pending = Object.entries(readPending(s).items)
   for (const [file, { reason, at }] of pending) {
     if (reason === 'reclassify') await resumeReclassified(s, file, Date.parse(at), updateIndex)
-    else if (reason === 'confidential' || reason === 'policy') await retractMeeting(s, file, { reason })
+    else if (reason === 'confidential' && (await isUnflagged(s, file))) {
+      await withEntityLock(() => fileAgainInstead(s, file))
+      await resumeReclassified(s, file, CALLED_OFF, updateIndex)
+    } else if (reason === 'confidential' || reason === 'policy') await retractMeeting(s, file, { reason })
     else await excise(s, file)
   }
   return pending.length
@@ -221,7 +225,7 @@ export async function resumePendingRetractions(
 async function resumeReclassified(s: Settings, file: string, began: number, updateIndex: UpdateIndex): Promise<void> {
   const look = await usableIndexAsync(s)
   if ('unavailable' in look) return
-  if ((look.index.ingested[file]?.at ?? 0) <= began) {
+  if (began !== CALLED_OFF && (look.index.ingested[file]?.at ?? 0) <= began) {
     await retractMeeting(s, file, { reason: 'reclassify' })
     return
   }
@@ -242,13 +246,31 @@ async function fileAgain(s: Settings, file: string, updateIndex: UpdateIndex): P
   if (!taken) throw new Error('the index gave no answer')
 }
 
-/** The flag was taken away before the retraction it began was finished: the next start must not finish it. Some of the
- *  facts may be gone already, so the meeting is to be filed again. Says whether one was begun. */
+/** `at` of a reclassify that stands for a removal called off: the meeting is filed again whatever its row says. */
+const CALLED_OFF = 0
+
+/** The file says that it is not confidential. One that gives no answer does not. */
+const isUnflagged = async (s: Settings, file: string): Promise<boolean> =>
+  (await readFlaggedFiles(resolveMeetingsFolder(s), [file])).length === 0
+
+/** From here on no start finishes the removal: some of the facts may be gone already, so the meeting is filed again. */
+async function fileAgainInstead(s: Settings, file: string): Promise<void> {
+  const { items } = readPending(s)
+  const item: PendingItem = { ...items[file], reason: 'reclassify', at: new Date(CALLED_OFF).toISOString() }
+  await writePending(s, { v: 1, items: { ...items, [file]: item } })
+}
+
+/** The confidential flag was taken away before the retraction it began was finished. Says whether one was begun. */
 export const callOffConfidentialRetraction = (s: Settings, file: string, updateIndex: UpdateIndex): Promise<boolean> =>
   withEntityLock(async () => {
     if (readPending(s).items[file]?.reason !== 'confidential') return false
-    await fileAgain(s, file, updateIndex)
-    await clearPending(s, file)
+    await fileAgainInstead(s, file)
+    try {
+      await fileAgain(s, file, updateIndex)
+      await clearPending(s, file)
+    } catch (error) {
+      mainLog.warn(`[brain] an unflagged meeting is filed again at the next start: ${String(error)}`)
+    }
     return true
   })
 

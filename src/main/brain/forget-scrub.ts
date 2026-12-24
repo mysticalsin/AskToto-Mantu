@@ -1,12 +1,13 @@
 /**
  * Pure helpers for erasing one person from the brain (enterprise plan S4, "forget a person"). No IO.
  *
- * A person is identified by their surface FORMS (name, id, aliases). `makeMatcher` turns forms into a whole-word,
- * accent- and case-insensitive test; `scrubDeep` removes every array element that mentions the person and blanks any
- * other string that does, anywhere in a JSON value, so a new field added to an entity or an extraction cannot hide a
- * mention. Erasure beats fidelity: a scalar that mentions the person is emptied, and the callers re-validate the result
- * with the real schema and fall back to a smaller value if it no longer parses. `scrubExtractionOf` is the one rule for
- * a stored meeting extraction, shared by Forget person, ingest and the second pass.
+ * A person is identified by their surface FORMS (name, id, aliases). A text mentions them when the words of a form stand
+ * in it in a row, whatever is between them ("Jean-Pierre", "O'Brien"), ignoring accents and case. `makeMatcher` tests
+ * that; `scrubDeep` removes every array element that mentions the person and blanks any other string that does,
+ * anywhere in a JSON value, so a new field added to an entity or an extraction cannot hide a mention. Erasure beats
+ * fidelity: a scalar that mentions the person is emptied, and the callers re-validate the result with the real schema
+ * and fall back to a smaller value if it no longer parses. `scrubExtractionOf` is the one rule for a stored meeting
+ * extraction, shared by Forget person, ingest and the second pass.
  */
 import { createHash } from 'node:crypto'
 import {
@@ -27,13 +28,15 @@ const MIN_FORM = 3
 
 export const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const WORD = /[\p{L}\p{N}]+/gu
+const wordsOf = (text: string): string => (fold(text).match(WORD) ?? []).join(' ')
 
 /** Whole-word test over the given forms. Forms shorter than three characters are ignored (they match too much). */
 export function makeMatcher(forms: readonly string[]): Matcher {
-  const usable = [...new Set(forms.map((f) => fold(f).trim()).filter((f) => f.length >= MIN_FORM))]
+  const usable = [...new Set(forms.map(wordsOf).filter((f) => f.length >= MIN_FORM))]
   if (usable.length === 0) return () => false
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${usable.map(escapeRe).join('|')})(?![\\p{L}\\p{N}])`, 'u')
+  const runs = usable.map((f) => f.replaceAll(' ', '[^\\p{L}\\p{N}]+')).join('|')
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${runs})(?![\\p{L}\\p{N}])`, 'u')
   return (text) => re.test(fold(text))
 }
 
@@ -44,17 +47,28 @@ export const formHash = (salt: string, form: string): string =>
     .digest('hex')
     .slice(0, 32)
 
-/** A matcher over salted hashes: any 1 to 4 word run of the text whose hash is in the set counts as a mention. */
+/** What a form is found under: its words, and how it is spelled, which is all that lists of older versions hold. */
+export const formHashes = (salt: string, form: string): string[] =>
+  [wordsOf(form), form].filter((f) => f.trim().length >= MIN_FORM).map((f) => formHash(salt, f))
+
+/** "Juan Carlos de la Cruz Rodriguez" */
+const MAX_WORDS = 6
+
+/** A matcher over salted hashes: any run of up to six words of the text whose hash is in the set counts as a mention. */
 export function makeHashMatcher(salt: string, hashes: ReadonlySet<string>): Matcher {
   if (hashes.size === 0) return () => false
+  const listed = (form: string): boolean => hashes.has(formHash(salt, form))
   return (text) => {
-    const words = fold(text)
-      .split(/[^\p{L}\p{N}]+/u)
-      .filter(Boolean)
-    for (let i = 0; i < words.length; i += 1)
-      for (let n = 1; n <= 4 && i + n <= words.length; n += 1)
-        if (hashes.has(formHash(salt, words.slice(i, i + n).join(' ')))) return true
-    return false
+    const folded = fold(text)
+    const words = [...folded.matchAll(WORD)]
+    return words.some(({ index }, i) => {
+      let run = ''
+      return words.slice(i, i + MAX_WORDS).some((last) => {
+        run = run ? `${run} ${last[0]}` : last[0]
+        const spelled = folded.slice(index, last.index + last[0].length)
+        return listed(run) || (spelled !== run && listed(spelled))
+      })
+    })
   }
 }
 

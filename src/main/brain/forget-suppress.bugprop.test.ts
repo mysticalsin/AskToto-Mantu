@@ -9,7 +9,7 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { resetMemoryAccessForTests } from '../memory-partition/memory-access'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { brainDir, FORGOTTEN_FILE } from './brain-root'
-import { formHash } from './forget-scrub'
+import { formHash, formHashes } from './forget-scrub'
 import {
   addSuppressedForms,
   ensureSuppressionSalt,
@@ -76,7 +76,7 @@ describe('unreadable suppression list is never replaced (b546ac346a)', () => {
           expect(parsed.hashes).toContain(formHash(parsed.salt, form))
         }
         const folded = batch.filter((form) => form.trim().length >= 3)
-        expect(parsed.hashes).toHaveLength(new Set(folded.map((form) => formHash(parsed.salt, form))).size)
+        expect(parsed.hashes).toHaveLength(new Set(folded.flatMap((form) => formHashes(parsed.salt, form))).size)
         expect(first).toBe(parsed.hashes.length)
       }),
       { seed: SEED, numRuns: 40 }
