@@ -268,7 +268,11 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
     }
   }, [])
   const hasUnsolicited = updateReady.open || props.recoveredDraftCount > 0 || !!shortcutToast.message
-  const quiet = !quietPolicy || quietPolicy.toast !== 'allow'
+  // No system tells Métis whether the screen is shared, so `toast` is held on every computer. These notices hold no
+  // meeting content and stay in Métis' own window: that doubt alone does not keep them back. A recording does, and so
+  // does everything that holds a coach cue: Always, a reported share, Focus.
+  const onlyShareUnknown = quietPolicy?.coachCue === 'allow' && !captureActive
+  const quiet = quietPolicy?.toast !== 'allow' && !onlyShareUnknown
   useEffect(() => {
     if (!hasUnsolicited) offeredWhileQuiet.current = false
     else if (quiet && !offeredWhileQuiet.current) {
@@ -389,12 +393,10 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
       !!deferredBatch ||
       !!restartNotice ||
       props.newMeetingToast ||
-      props.recoveredDraftCount > 0 ||
       props.consentReminderOpen ||
       !!props.visibilityToast ||
       !!props.openMeetingError ||
       !!props.operatorGateNotice ||
-      !!shortcutToast.message ||
       crashVisible)
   return (
     <div

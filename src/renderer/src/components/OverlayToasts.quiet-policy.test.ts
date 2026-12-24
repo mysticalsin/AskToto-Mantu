@@ -3,6 +3,7 @@ import type { QuietPolicy } from '@shared/quiet-mode-settings'
 import { deferred, mountComponent } from '../test-helpers/hook-runtime'
 import { NewMeetingToast } from './NewMeetingToast'
 import { OverlayToasts, type OverlayToastsProps } from './OverlayToasts'
+import { RecoveredDraftToast } from './RecoveredDraftToast'
 import { UpdateReadyToast } from './UpdateReadyToast'
 
 vi.mock('react', async (original) =>
@@ -142,6 +143,22 @@ describe('OverlayToasts follows a pushed quiet policy', () => {
     expect(toastOpen(mounted)).toBe(true)
     bridge.settings[0]?.()
     expect(bridge.getQuietPolicy).toHaveBeenCalled()
+  })
+
+  it('an unreadable share alone holds none of the three notices, a recording still does', async () => {
+    installBridge({ ...DEFER, coachCue: 'allow' })
+    mounted = mountComponent(OverlayToasts, { ...overlayProps(), recoveredDraftCount: 1 })
+    await mounted.settle()
+    const recovered = (): unknown => mounted?.byType(RecoveredDraftToast)[0]?.props.count
+    expect([toastOpen(mounted), recovered()]).toEqual([true, 0])
+    mounted.update({ updateReady: { open: false } })
+    expect(recovered()).toBe(1)
+    mounted.update({ listening: true, minimized: true })
+    expect(recovered()).toBe(0)
+    // A notice that is held back takes no room next to the small pill either.
+    expect(mounted.all()[0]?.props['data-hug-width']).toBeUndefined()
+    mounted.update({ listening: false })
+    expect(recovered()).toBe(1)
   })
 
   it('refreshes once when the window gains focus', async () => {
