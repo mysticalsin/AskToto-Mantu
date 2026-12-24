@@ -32,7 +32,8 @@ use can carry it.
 | "Speech on this computer" | the chosen model, on this computer, but not run now (cloud speech or pinned language) | Selected |
 
 "A meeting would run" is one rule in all three places: nothing under cloud speech, Whisper when Parakeet is chosen
-and the pinned language is one it lacks, otherwise the chosen engine.
+and the pinned language is one it lacks, otherwise the chosen engine. The cards ask main again as soon as one of those
+settings changes, so the places never disagree on screen.
 
 ## What a choice does
 

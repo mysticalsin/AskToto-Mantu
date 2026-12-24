@@ -74,6 +74,22 @@ describe('the speech model cards while something moves', () => {
     expect(onUse).toHaveBeenCalledWith('whisper')
   })
 
+  it('asks again at once when the engine, the language or the source changes, not at the next poll', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let now = card('in-use')
+    const speechModels = vi.fn(async () => ({ cards: [now], pace: { meeting: 0, behind: false } }))
+    vi.stubGlobal('window', { toto: { speechModels }, dispatchEvent: () => true })
+    const onUse = (): void => {}
+    mounted = mountComponent(SpeechModelCards, { onUse, choice: 'whisper,auto,local' })
+    await mounted.settle()
+    expect(list().cards[0]!.state).toBe('in-use')
+
+    now = card('selected')
+    mounted.update({ onUse, choice: 'whisper,auto,cloud' })
+    await mounted.settle()
+    expect(list().cards[0]!.state).toBe('selected')
+  })
+
   it('draws nothing without the bridge', async () => {
     vi.stubGlobal('window', {})
     mounted = mountComponent(SpeechModelCards, { onUse: () => {} })

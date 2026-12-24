@@ -104,10 +104,13 @@ type Bridge = (request?: { action: SpeechModelAction; id?: SpeechModelId }) => P
 
 export function SpeechModelCards({
   onUse,
-  onCards
+  onCards,
+  choice
 }: {
   /** Saves the engine through Settings too, so this window redraws. */
   onUse: (engine: 'whisper' | 'cohere' | 'parakeet') => void
+  /** The settings that decide which card is in use: a change asks main at once, not at the next poll. */
+  choice?: string
   /** Main's answer, for the rest of the page. */
   onCards?: (cards: readonly SpeechModelCard[]) => void
 }): JSX.Element | null {
@@ -138,7 +141,7 @@ export function SpeechModelCards({
     run()
     const poll = setInterval(run, moving ? 1000 : 5000)
     return () => clearInterval(poll)
-  }, [run, moving])
+  }, [run, moving, choice])
   // The catalog and the active-engine line read the tier store: tell it when a model moves, which for a
   // download is long after the click.
   const states = cards.map((card) => card.state).join()

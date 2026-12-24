@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import type { SpeechModelCard } from '@shared/speech-model-cards'
+import { resolveSpeechSlot } from '@shared/speech-slot'
 import { Info } from 'lucide-react'
 import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
@@ -57,7 +58,11 @@ export function OnDeviceSpeechSettings({
       <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
       <VoxtralAudioModelCard />
-      <SpeechModelCards onUse={(asrEngine) => patch({ asrEngine })} onCards={setModels} />
+      <SpeechModelCards
+        onUse={(asrEngine) => patch({ asrEngine })}
+        onCards={setModels}
+        choice={[settings.asrEngine, settings.asrLanguage, resolveSpeechSlot(settings)].join()}
+      />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine
