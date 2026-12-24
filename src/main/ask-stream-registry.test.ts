@@ -10,7 +10,7 @@ describe('abortAllAskStreams', () => {
       ['ask-b', { abort: b }]
     ])
 
-    abortAllAskStreams(streams)
+    abortAllAskStreams(streams, null)
 
     expect(a).toHaveBeenCalledTimes(1)
     expect(b).toHaveBeenCalledTimes(1)
@@ -31,7 +31,7 @@ describe('abortAllAskStreams', () => {
       ['ok', { abort: survivor }]
     ])
 
-    expect(() => abortAllAskStreams(streams)).not.toThrow()
+    expect(() => abortAllAskStreams(streams, null)).not.toThrow()
 
     expect(survivor).toHaveBeenCalledTimes(1)
     expect(streams.size).toBe(0)
@@ -59,7 +59,7 @@ describe('abortAllAskStreams', () => {
 
   it('is a no-op on an empty registry', () => {
     const streams = new Map<string, { abort: () => void }>()
-    expect(() => abortAllAskStreams(streams)).not.toThrow()
+    expect(() => abortAllAskStreams(streams, null)).not.toThrow()
     expect(streams.size).toBe(0)
   })
 })

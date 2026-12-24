@@ -433,8 +433,8 @@ describe('a classify keeps only a few files in the shared queue', () => {
       fs,
       admission: counted.admission
     })
-    const held = fs.hold('stat', 'f0.md')
-    const heldLink = fs.hold('lstat', 'f0.md')
+    // One held file for each of the two permits.
+    const held = [fs.hold('lstat', 'f0.md'), fs.hold('lstat', 'f1.md')]
 
     const controller = new AbortController()
     const classified = gateway.classify(files, { signal: controller.signal })
@@ -448,10 +448,9 @@ describe('a classify keeps only a few files in the shared queue', () => {
     expect(counted.waiting()).toBe(0)
     expect(result.size).toBe(500)
     expect(result.get('f499.md')).toEqual({ status: 'aborted' })
-    expect(fs.calls).not.toContain('stat f499.md')
+    expect(fs.calls.filter((call) => call.endsWith(' f499.md'))).toEqual([])
 
-    held.release()
-    heldLink.release()
+    for (const call of held) call.release()
     await flush()
   })
 
@@ -509,6 +508,22 @@ describe('classify-before-read (D1-D6)', () => {
     expect(result.get('a.md')).toMatchObject({ status: 'ok', isSymlink: false })
     expect(result.get('linked.md')).toMatchObject({ status: 'ok', isSymlink: true })
     expect(fs.calls).toContain('lstat linked.md')
+  })
+
+  it('classify asks once about a plain file, and about a link and the file behind it', async () => {
+    const fs = memoryFs({ 'a.md': 'A', 'linked.md': 'A' })
+    fs.markSymlink('linked.md')
+    const own = fs.lstat
+    // As the real file system answers: the entry's own record comes with it.
+    fs.lstat = async (path) => ({ ...(await own(path)), stats: { mtimeMs: 1_000, ctimeMs: 1_000, size: 1 } })
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+
+    const result = await gateway.classify(['a.md', 'linked.md'])
+
+    const version = { mtimeMs: 1_000, ctimeMs: 1_000, size: 1 }
+    expect(result.get('a.md')).toEqual({ status: 'ok', version, isSymlink: false, isRegular: true })
+    expect(result.get('linked.md')).toEqual({ status: 'ok', version, isSymlink: true, isRegular: true })
+    expect(fs.calls).toEqual(['lstat a.md', 'lstat linked.md', 'stat linked.md'])
   })
 
   it('read never opens a file the detector calls dataless or unknown', async () => {

@@ -144,6 +144,15 @@ export interface StorageGateway {
   ): Promise<StorageStreamResult>
 }
 
+interface FileStats {
+  mtimeMs: number
+  ctimeMs: number
+  size: number
+  dev?: number
+  ino?: number
+  isFile?: () => boolean
+}
+
 /** The fs calls the gateway makes; each is one libuv pool request. Injectable so tests can hold a call
  *  open the way a kernel-blocked hydration does. */
 export interface StorageFs {
@@ -152,19 +161,12 @@ export interface StorageFs {
   /** Reads at most maxBytes + 1 bytes; callers use the extra byte to detect concurrent file growth. */
   readFileBounded?(path: string, maxBytes: number): Promise<Buffer>
   realpath(path: string): Promise<string>
-  stat(path: string): Promise<{
-    mtimeMs: number
-    ctimeMs: number
-    size: number
-    dev?: number
-    ino?: number
-    isFile?: () => boolean
-  }>
+  stat(path: string): Promise<FileStats>
   /** Unlike `stat`, never follows the final path component: the only way to tell a plain file apart
    *  from a symlink wearing its name (e.g. a symlink planted with a draft-shaped name that points at
    *  another meeting already inside the root — `stat`/`realpath`'s in-root check alone would not catch
-   *  that, since the *target* is still inside the root). */
-  lstat(path: string): Promise<{ isSymbolicLink: boolean }>
+   *  that, since the *target* is still inside the root). `stats` is that component's own record. */
+  lstat(path: string): Promise<{ isSymbolicLink: boolean; stats?: FileStats }>
   /** Optional so existing test adapters remain compatible; production config supplies this capability. */
   openRead?(path: string): Promise<StorageOpenedRead>
 }
@@ -382,7 +384,7 @@ export function createStorageGateway({
     readFileBounded,
     realpath,
     stat,
-    lstat: (path) => lstat(path).then((s) => ({ isSymbolicLink: s.isSymbolicLink() })),
+    lstat: (path) => lstat(path).then((stats) => ({ isSymbolicLink: stats.isSymbolicLink(), stats })),
     openRead: openRegularRead
   },
   poolSize = threadpoolSize(process.env.UV_THREADPOOL_SIZE),
@@ -431,14 +433,31 @@ export function createStorageGateway({
     return result
   }
 
-  async function statFile(path: string, request: Request): Promise<Settled<StatedFile>> {
-    const stats = await call('metadata', request, () => fs.stat(path))
-    if (stats.status !== 'ok') return stats
-    const { mtimeMs, ctimeMs, size, isFile } = stats.value
+  function stated(path: string, stats: FileStats): Settled<StatedFile> {
+    const { mtimeMs, ctimeMs, size, isFile } = stats
     return {
       status: 'ok',
-      value: { file: { path, mtimeMs, ctimeMs, size }, regular: isFile ? isFile.call(stats.value) : true }
+      value: { file: { path, mtimeMs, ctimeMs, size }, regular: isFile ? isFile.call(stats) : true }
     }
+  }
+
+  async function statFile(path: string, request: Request): Promise<Settled<StatedFile>> {
+    const stats = await call('metadata', request, () => fs.stat(path))
+    return stats.status === 'ok' ? stated(path, stats.value) : stats
+  }
+
+  /** The file `path` leads to, and whether `path` names a symlink itself (what cannot be told counts as one). For
+   *  anything else both answers are in the entry's own record, so a library of thousands costs one question a file.
+   *  A link's second question keeps the place in the queue: behind the other files' first ones, no link of a slow
+   *  folder would be answered before the deadline. */
+  async function statEntry(path: string, request: Request): Promise<[file: Settled<StatedFile>, link: boolean]> {
+    let link = true
+    const stats = await call('metadata', request, async () => {
+      const entry = await fs.lstat(path).catch(() => null)
+      link = entry?.isSymbolicLink ?? true
+      return (!link && entry?.stats) || fs.stat(path)
+    })
+    return [stats.status === 'ok' ? stated(path, stats.value) : stats, link]
   }
 
   /** Whether `path` names a symlink itself. Unreadable (settled failure) counts as a symlink: a caller
@@ -621,8 +640,7 @@ export function createStorageGateway({
           async (rel): Promise<[string, Settled<StatedFile>, boolean]> => {
             const path = underRoot(base, rel)
             if (!path) return [rel, outsideRoot(), true]
-            const [file, link] = await Promise.all([statFile(path, request), isSymlink(path, request)])
-            return [rel, file, link]
+            return [rel, ...(await statEntry(path, request))]
           }
         )) as Array<[string, Settled<StatedFile>, boolean]> // no stop given, so every slot is filled
         // A non-regular entry never reaches the detector: it is not a file whose presence can be probed.

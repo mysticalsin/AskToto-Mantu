@@ -45,7 +45,11 @@ import { classifyMeetingMode } from '@shared/meeting-mode'
 import { HISTORY_FIRST_PAGE } from '@shared/history-trace'
 import { askSearchText, attachmentTopics, parseAskDocument } from './features/history-merge/ask-document'
 import { migrateAsksIfInstalled } from './features/history-merge/install'
-import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
+import {
+  hasMeetingFlag,
+  readMeetingFields as frontmatter,
+  stripMeetingFrontmatter
+} from './features/meetings/meeting-document'
 import { readRecapStatus } from '@shared/recap-status'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
@@ -146,6 +150,8 @@ interface Read {
   /** Absent when the answer came from the cache and the caller did not ask for the body. */
   text?: string
   words?: WordCounts
+  /** See CachedMeeting.flagged. */
+  flagged?: boolean
 }
 
 /** How much of a meeting a caller needs: what is not cached of it is read from disk again. 'page' is a row
@@ -312,7 +318,7 @@ async function readMeeting(
   const verdict = read === UNPROJECTABLE ? unprojectableRow(file) : read
   await breathe()
   const words = need === 'page' ? undefined : (): WordCounts => wordsOf(verdict as Read)
-  cacheMeeting(path, startedAt, fileClass.version, verdict?.sum ?? null, verdict?.text ?? '', words)
+  cacheMeeting(path, startedAt, fileClass.version, verdict?.sum ?? null, verdict?.text ?? '', words, verdict?.flagged)
   return verdict
 }
 
@@ -418,6 +424,7 @@ async function readMeetingUncached(
             .filter(Boolean)
     return {
       text: fm.type === 'ask' ? askSearchText(text) : text,
+      flagged: hasMeetingFlag(decoded.text, 'confidential'),
       sum: {
         file,
         title: fm.title || file.replace(/\.md$/, ''),

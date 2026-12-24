@@ -2607,7 +2607,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
   leaveExclusiveOsFullscreen(dying)
   commandControl.revokeForLifecycleEvent('window_replaced')
   clearCompletedOnboardingExitFallback(dying)
-  abortAllAskStreams(streams)
+  abortAllAskStreams(streams, null)
   const dyingWebContents = dying.webContents
   invalidateCloudSttOwner({ window: dying, webContents: dyingWebContents, webContentsId: dyingWebContents.id })
   try {
@@ -3151,7 +3151,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
       hardStopMeetingCapture('owner-replaced')
       hardStopInputSession('window-hidden')
       commandControl.revokeForLifecycleEvent('window_closed')
-      abortAllAskStreams(streams)
+      abortAllAskStreams(streams, null)
       invalidateCloudSttOwner(selfOwner)
       stopOverlayCursorWatch()
       stopExclusiveBoundsWatch()
