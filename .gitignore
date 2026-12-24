@@ -128,6 +128,9 @@ _relay/
 resources/mac-helper/
 # Native Rust Auto-Ontology engine staged by scripts/build-ontology-engine.mjs for Mac & Windows packages.
 resources/ontology-engine/
+# The small Windows program (native/win-helper): Cargo output, and the copy scripts/build-win-helper.mjs stages.
+native/win-helper/target/
+resources/win-helper/
 
 # Native app build artifacts
 native-app/MetisKit/.build/
