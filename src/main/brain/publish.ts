@@ -364,12 +364,13 @@ async function forPage<E extends AnyEntity>(
   id: string,
   read: (s: Settings, id: string) => E | null
 ): Promise<E | null> {
-  const erasures = unfinishedErasures(s)
-  if (!erasures) return read(s, id)
-  if (kind === 'person' && erasures.isErased(id)) return null
-  await inSteps(lookThrough(read(s, id), erasures.mentions)) // a long record takes long, and the app goes on meanwhile
+  const seen = unfinishedErasures(s)
+  if (!seen) return read(s, id)
+  await inSteps(lookThrough(read(s, id), seen.mentions)) // a long record takes long, and the app goes on meanwhile
+  const erasures = unfinishedErasures(s, seen) // another one may have begun by then
   const record = read(s, id)
-  if (!record) return null
+  if (!record || !erasures) return record
+  if (kind === 'person' && erasures.isErased(id)) return null
   const { e, kept } = scrubEntity(kind, record, erasures.mentions)
   return kept ? null : (e as E)
 }

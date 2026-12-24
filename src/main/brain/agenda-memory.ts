@@ -26,7 +26,8 @@ import type { CalendarEventWithAttendees } from '../calendar'
 import { orgOfAddress } from '../calendar'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
-import { readForAnswer } from '../infra/storage/background-download'
+import { fetchForAnswer } from '../infra/storage/background-download'
+import type { ReadResult } from '../infra/storage/gateway'
 import { answersFromMemory } from '../infra/storage/known-files'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { onStorePurge } from '../memory-partition/store-purge'
@@ -408,12 +409,18 @@ export async function seeAgendaMemory(s: Settings): Promise<void> {
     const found = (await classifyAll(gateway, [rel])).get(rel)
     const file = found && 'version' in found ? found : undefined
     const hit = indexCache.get(path)
-    let built = hit && hit.mtimeMs === file?.version.mtimeMs && hit.size === file.version.size ? hit : undefined
+    let built = hit && hit.mtimeMs === file?.version.mtimeMs && hit.size === file.version.size ? hit : null
     if (!built && file) {
-      const read = await readForAnswer(gateway, rel, file.status)
-      const decoded = read.status === 'ok' ? decodeSavedResult(read.bytes) : undefined
-      const store = decoded?.ok ? parseStore(JSON.parse(decoded.text)) : null
-      if (store) built = buildIndex(store.records, file.version.mtimeMs, file.version.size)
+      const { mtimeMs, size } = file.version
+      const use = (read: ReadResult): AgendaIndexCache | null => {
+        const decoded = read.status === 'ok' ? decodeSavedResult(read.bytes) : undefined
+        const store = decoded?.ok ? parseStore(JSON.parse(decoded.text)) : null
+        if (!store) return null
+        const index = buildIndex(store.records, mtimeMs, size)
+        return before === changes ? keep(path, index) : index // also when nobody waits for it any more
+      }
+      const fetched = file.status !== 'ok'
+      built = fetched ? await fetchForAnswer(gateway, rel, file.version, use) : use(await gateway.read(rel))
     }
     if (before !== changes) return seeAgendaMemory(s)
     if (built) keep(path, built)

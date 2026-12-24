@@ -43,6 +43,10 @@ describe('a name as it is spelled elsewhere', () => {
     ['Juan Carlos de la Cruz Rodr\u00edguez', 'Juan Carlos de la Cruz Rodriguez'],
     ['J.P. Dupont', 'J. P. Dupont'],
     ['Jean Dupont', 'jean.dupont'],
+    ['Jean Dupont', 'jean@dupont.example'],
+    ['Jean Dupont', 'jean+dupont@acme.example'],
+    ['Martin Sample Jr', 'Martin Sample, Jr.'],
+    ['Martin Sample, Jr.', 'Martin Sample Jr'],
     ['Jean Dupont (Acme)', 'Jean Dupont (Acme)'],
     ['jean-pierre.de.la.fontaine@mail.acme-group.com', 'Jean-Pierre.de.la.Fontaine@mail.acme-group.com']
   ])('%s is found in a text that says %s', (name, spelled) => {
@@ -56,6 +60,8 @@ describe('a name as it is spelled elsewhere', () => {
     ['Grace Hope', 'We agreed with grace. Hope that works'],
     ['Bill May', 'Send the bill; may slip'],
     ['Mark Price', 'Left a mark\nPrice stays'],
+    ['Mark Sr', 'Left a mark, Sriram stays'],
+    ['Jean Dupont', 'Jean + Dupont @ Acme'],
     ['A.J.', 'Plan A, J and K']
   ])('%s is not found where its words only follow each other: %s', (name, text) => {
     for (const m of matchers(name)) expect(m(text)).toBe(false)

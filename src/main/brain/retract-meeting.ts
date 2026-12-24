@@ -206,7 +206,7 @@ export async function resumePendingRetractions(
 ): Promise<number> {
   const pending = Object.entries(readPending(s).items)
   for (const [file, item] of pending) {
-    if (item.reason === 'confidential' || isCalledOff(item)) await resumeFlagged(s, file, updateIndex)
+    if (item.reason === 'confidential' || isCalledOff(item)) await resumeFlagged(s, file, item, updateIndex)
     else if (item.reason === 'reclassify') await resumeReclassified(s, file, Date.parse(item.at), updateIndex)
     else if (item.reason === 'policy') await retractMeeting(s, file, { reason: 'policy' })
     else await excise(s, file)
@@ -214,14 +214,14 @@ export async function resumePendingRetractions(
   return pending.length
 }
 
-/** The flag in the meeting's file decides about a removal it began, at every start again. While the file gives no answer,
- *  a removal that was called off here waits, and any other is finished. */
-async function resumeFlagged(s: Settings, file: string, updateIndex: UpdateIndex): Promise<void> {
+/** The flag in the meeting's file decides about a removal it began, at every start again. When the file does not say, a
+ *  removal that was called off here waits, and any other is finished. */
+async function resumeFlagged(s: Settings, file: string, begun: PendingItem, updateIndex: UpdateIndex): Promise<void> {
+  const flagged = await readMeetingFlag(resolveMeetingsFolder(s), file, { download: true })
+  const calledOff = isCalledOff(begun)
   const next = await withEntityLock(async (): Promise<'remove' | 'file again' | null> => {
-    const flagged = await readMeetingFlag(resolveMeetingsFolder(s), file)
     const item = readPending(s).items[file]
-    const calledOff = !!item && isCalledOff(item)
-    if (!calledOff && item?.reason !== 'confidential') return null // finished meanwhile, or the meeting was deleted
+    if (item?.reason !== begun.reason || item.at !== begun.at) return null // decided anew since that look
     if (flagged ?? !calledOff) return 'remove'
     if (flagged === null) return null
     if (!calledOff) await fileAgainInstead(s, file)

@@ -588,6 +588,18 @@ describe('forgetPerson while the disk does not answer', () => {
     expect(filesContaining('quentin', 'vale')).toEqual([])
   })
 
+  it('is complete when a stored reading is damaged and nothing can tell where the files are', async () => {
+    writeFileSync(join(brainDir(s), 'meetings', `${slugify(A)}.json`), '{"people"')
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'unknown'])) }
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
+
+    useStorageForTests()
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
   it('leaves someone whose name is one of his aliases on the pages', async () => {
     const his = readPerson(s, 'quentin-vale')
     if (!his) throw new Error('not seeded')

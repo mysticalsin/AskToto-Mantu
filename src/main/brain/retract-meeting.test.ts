@@ -229,8 +229,8 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true })
 })
 
-/** A disk that gives no answer about the paths `silent` picks. */
-function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY'): void {
+/** A disk that gives no answer about the paths `silent` picks, or refuses them (EPERM). */
+function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY' | 'EPERM'): void {
   const ask = (path: string): string => {
     if (silent(path)) throw Object.assign(new Error('no answer'), { code })
     return path
@@ -686,19 +686,65 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(readPerson(s, 'dina-dorn')).toBeNull()
   })
 
-  it('leaves a removal that was called off as it is while the meeting gives no answer', async () => {
+  it.each([
+    'gives no answer',
+    'may not be read here',
+    'is damaged',
+    'is not there'
+  ])('leaves a removal that was called off as it is while the meeting %s', async (state) => {
     await readAgainAndEdited('confidential')
     await callOffConfidentialRetraction(s, A, silentIndex)
-    noAnswer((path) => basename(path) === A, 'EIO')
+    useStorageForTests()
+    const meeting = readFileSync(join(folder, A))
+    if (state === 'is damaged') writeFileSync(join(folder, A), '')
+    else if (state === 'is not there') rmSync(join(folder, A))
+    else noAnswer((path) => basename(path) === A, state === 'gives no answer' ? 'EIO' : 'EPERM')
 
     await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
 
     useStorageForTests()
+    writeFileSync(join(folder, A), meeting)
     expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
     expect(readIndex(s).ingested[A]).toBeDefined()
     expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
     await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
     expectFiledAgain()
+  })
+
+  it.each([
+    'unknown',
+    'dataless'
+  ] as const)('files an unflagged meeting again whose place on this device is %s', async (presence) => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    const place = (path: string) => (basename(path) === A ? presence : 'local')
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, place(file.path)])) }
+    })
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    useStorageForTests()
+    expectFiledAgain()
+  })
+
+  it('takes nothing out when the flag is taken away while the meeting is looked at', async () => {
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+    await beginRetraction('confidential')
+    const flags = await import('./confidential-flags')
+    const look = vi.spyOn(flags, 'readMeetingFlag').mockImplementationOnce(async () => {
+      writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01'))
+      expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(true)
+      return true // as it was when the look began
+    })
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(look).toHaveBeenCalledTimes(1)
+    look.mockRestore()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(pendingRetractions(s)).toEqual([])
   })
 
   it('does not finish a removal whose flag was taken away right before a quit', async () => {
@@ -711,11 +757,13 @@ describe('confidential flag (plan D3) and crash safety', () => {
 
   it.each([
     'is still flagged',
-    'gives no answer'
+    'gives no answer',
+    'may not be read here'
   ])('finishes at the next start the removal of a meeting whose file %s', async (state) => {
     writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', state === 'is still flagged'))
     await beginRetraction('confidential')
-    if (state === 'gives no answer') noAnswer((path) => basename(path) === A, 'EIO')
+    if (state !== 'is still flagged')
+      noAnswer((path) => basename(path) === A, state === 'gives no answer' ? 'EIO' : 'EPERM')
 
     await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
 

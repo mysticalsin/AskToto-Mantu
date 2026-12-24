@@ -151,7 +151,7 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
 async function mayStillName(s: Settings, rels: string[]): Promise<boolean> {
   let silent = false
   const parse = (v: unknown): MeetingExtraction => MeetingExtractionSchema.parse(v)
-  const readNow = await loadJsonBatch(s, rels, parse, { unanswered: () => (silent = true) })
+  const readNow = await loadJsonBatch(s, rels, parse, { download: true, unanswered: () => (silent = true) })
   return silent || readNow.some((x) => x !== null)
 }
 

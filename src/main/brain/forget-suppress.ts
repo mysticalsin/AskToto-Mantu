@@ -109,13 +109,14 @@ export async function ensureSuppressionSalt(s: Settings): Promise<string> {
   return salt
 }
 
-/** True when `form` belongs to an erased person. */
-export function isSuppressed(s: Settings, form: string): boolean {
+/** True when `name` is an erased person's, or holds it ("Dr. Jean Dupont"). */
+export function isSuppressed(s: Settings, name: string): boolean {
   const file = read(s)
-  return !!file && formHashes(file.salt, form).some((h) => file.hashes.includes(h))
+  return !!file && makeHashMatcher(file.salt, new Set(file.hashes))(name)
 }
 
 interface Erasures {
+  list: SuppressFile
   isErased(id: string): boolean
   mentions: Matcher
 }
@@ -132,13 +133,15 @@ function onceForEach(m: Matcher): Matcher {
 
 /** What pages leave out until every erasure has come to its end: the records of those people, by id, and what other
  *  records still say of them. Null when none is unfinished. The list alone says it: their own records may give no
- *  answer, or be gone, while others still name them. */
-export function unfinishedErasures(s: Settings): Erasures | null {
-  const file = read(s)
-  if (!file || file.unfinished.length === 0) return null
+ *  answer, or be gone, while others still name them. `seen`, an earlier answer, is given back while it still holds. */
+export function unfinishedErasures(s: Settings, seen?: Erasures): Erasures | null {
+  const list = read(s)
+  if (!list || list.unfinished.length === 0) return null
+  if (seen?.list === list) return seen
   return {
-    isErased: (id) => file.unfinished.includes(formHash(file.salt, id)),
-    mentions: onceForEach(makeHashMatcher(file.salt, new Set(file.hashes)))
+    list,
+    isErased: (id) => list.unfinished.includes(formHash(list.salt, id)),
+    mentions: onceForEach(makeHashMatcher(list.salt, new Set(list.hashes)))
   }
 }
 

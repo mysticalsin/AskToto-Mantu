@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readClassed, readDownloading, readForAnswer } from './background-download'
+import { fetchForAnswer, readClassed, readDownloading } from './background-download'
 import type { ReadOptions, ReadResult, StorageGateway } from './gateway'
 
-const bytes: ReadResult = { status: 'ok', version: { mtimeMs: 1, ctimeMs: 1, size: 1 }, bytes: Buffer.from('x') }
+const version = { mtimeMs: 1, ctimeMs: 1, size: 1 }
+const bytes: ReadResult = { status: 'ok', version, bytes: Buffer.from('x') }
 
 /** A gateway of which only `read` is used here. */
 const gatewayReading = (read: (rel: string, options?: ReadOptions) => Promise<ReadResult>): StorageGateway => ({
@@ -60,28 +61,53 @@ describe('background downloads of cloud-only files', () => {
 })
 
 describe('a file that an answer is waiting for', () => {
-  it.each([
-    ['ok', undefined],
-    ['dataless', true],
-    ['unknown', true]
-  ] as const)('gives the bytes of a file of class %s', async (status, hydrate) => {
-    const read = vi.fn<StorageGateway['read']>(async () => bytes)
-    expect(await readForAnswer(gatewayReading(read), 'a', status)).toEqual(bytes)
-    expect(read.mock.calls.map(([, options]) => options?.hydrate)).toEqual([hydrate])
-  })
-
-  it('does not wait for the end of a slow download, which goes on', async () => {
-    const running = gate()
-    const read = vi.fn<StorageGateway['read']>(async () => {
-      await running.done
+  /** The first file takes until the gate opens. */
+  const slowFirst = (running: { done: Promise<void> }) =>
+    vi.fn<StorageGateway['read']>(async (rel) => {
+      if (rel === 'a') await running.done
       return bytes
     })
+
+  it('is fetched once for all who wait, and anew when it has changed', async () => {
+    const running = gate()
+    const read = slowFirst(running)
     const gateway = gatewayReading(read)
-    expect(await readForAnswer(gateway, 'a', 'dataless')).toEqual({ status: 'timeout' })
+    const use = vi.fn((got: ReadResult) => got.status)
+    const waiting = Promise.all([1, 2, 3].map(() => fetchForAnswer(gateway, 'a', version, use)))
+    const changed = fetchForAnswer(gateway, 'a', { ...version, mtimeMs: 2 }, () => 'the new one')
     running.open()
-    expect(await readDownloading(gateway, 'b')).toEqual(bytes)
-    expect(read.mock.calls.map(([rel]) => rel)).toEqual(['a', 'b'])
+    expect(await waiting).toEqual(['ok', 'ok', 'ok'])
+    expect(await changed).toBe('the new one')
+    expect(use).toHaveBeenCalledTimes(1)
+    expect(read.mock.calls.map(([rel, options]) => [rel, options?.hydrate])).toEqual([
+      ['a', true],
+      ['a', true]
+    ])
+  })
+
+  it('is used also when it arrives after they went on', async () => {
+    const running = gate()
+    const gateway = gatewayReading(slowFirst(running))
+    const use = vi.fn(() => 'used')
+    expect(await fetchForAnswer(gateway, 'a', version, use)).toBeNull()
+    expect(await fetchForAnswer(gateway, 'a', version, use)).toBeNull() // the same fetch, so the moment is over
+    expect(use).not.toHaveBeenCalled()
+    running.open()
+    await vi.waitFor(() => expect(use).toHaveBeenCalledTimes(1))
+    expect(await fetchForAnswer(gateway, 'a', version, use)).toBe('used')
   }, 20_000)
+
+  it('goes ahead of every download that has not begun', async () => {
+    const running = gate()
+    const read = slowFirst(running)
+    const gateway = gatewayReading(read)
+    const behind = Promise.all([readDownloading(gateway, 'a'), readDownloading(gateway, 'b')])
+    const answer = fetchForAnswer(gateway, 'c', version, () => 'used')
+    running.open()
+    expect(await answer).toBe('used')
+    await behind
+    expect(read.mock.calls.map(([rel]) => rel)).toEqual(['a', 'c', 'b'])
+  })
 })
 
 // Windows also refuses a file that is just being replaced, so one refusal is not believed.
@@ -104,6 +130,12 @@ describe('a background read that is refused', () => {
     const read = answering(refused, refused)
     expect(await readClassed(gatewayReading(read), 'a', 'ok')).toEqual(refused)
     expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['ok', 'dataless'] as const)('is given no more bytes than asked for, class %s', async (status) => {
+    const read = answering()
+    await readClassed(gatewayReading(read), 'a', status, { maxBytes: 10 })
+    expect(read.mock.calls[0]?.[1]).toMatchObject({ maxBytes: 10 })
   })
 
   it('does not ask a silent disk again', async () => {

@@ -27,8 +27,8 @@ import { brainDir, FORGOTTEN_FILE } from './brain-root'
 import { formHash } from './forget-scrub'
 import { addSuppressedForms, isSuppressed, suppressForgotten } from './forget-suppress'
 import { inSteps } from './in-steps'
-import { publishEntity, publishIndexes, wikiDir } from './publish'
-import { writePerson } from './store'
+import { publishEntity, publishIndexes, publishMeetingCard, wikiDir } from './publish'
+import { slugify, writeMeetingExtraction, writePerson } from './store'
 
 const NAME = 'Jean-Pierre Dupont'
 const ID = 'jean-pierre-dupont'
@@ -60,6 +60,21 @@ describe('a forgotten person', () => {
     await addSuppressedForms(s, [name])
     expect(peopleOf(reading('Dana Roe', spelled))).toEqual(['Dana Roe'])
     expect(isSuppressed(s, spelled)).toBe(true)
+  })
+
+  it('is on no meeting card, with a title or a company beside the name either', async () => {
+    const call = '2026-06-01_100000-call.md'
+    const head = ['---', 'type: meeting-transcript', 'mode: "meeting"', 'date: 2026-06-01', '---', '']
+    writeFileSync(join(folder, call), [...head, '# Call', '', '## Full transcript', '', 'Them: hello', ''].join('\n'))
+    const people = ['Dana Roe', NAME, `Dr. ${NAME}`, `${NAME} (Northwind)`]
+    await writeMeetingExtraction(s, slugify(call), reading(...people))
+    await addSuppressedForms(s, [NAME])
+
+    expect(await publishMeetingCard(s, call)).toBe(true)
+
+    const card = readFileSync(join(wikiDir(s), 'meetings', `${slugify(call)}.md`), 'utf8')
+    expect(card).toContain('Dana Roe')
+    expect(card).not.toMatch(/dupont/i)
   })
 
   it('does not come back when an older version made the list', () => {
@@ -134,9 +149,29 @@ describe('pages while an erasure is unfinished', () => {
     expect(text).not.toMatch(/Send plan|dupont/i)
   })
 
+  it.each([
+    'one',
+    'jay-dee'
+  ])('say nothing of somebody whose erasure begins while the record of %s is looked through', async (id) => {
+    await guest('one', `Call ${NAME} back`, `Ask ${ALIAS} for the plan`, 'Send the minutes')
+    await writePerson(s, 'jay-dee', PersonEntitySchema.parse({ id: 'jay-dee', name: ALIAS }))
+    await addSuppressedForms(s, [NAME, ID], [ID])
+    vi.mocked(inSteps).mockImplementationOnce(async (look) => {
+      while (!look.next().done);
+      await addSuppressedForms(s, [ALIAS, 'jay-dee'], ['jay-dee'])
+    })
+
+    await publish(id)
+
+    expect(existsSync(page(id))).toBe(id === 'one')
+    if (id === 'one') expect(readFileSync(page(id), 'utf8')).toContain('Send the minutes')
+    if (id === 'one') expect(readFileSync(page(id), 'utf8')).not.toMatch(/dupont|jay/i)
+  })
+
   it('cost the index no look through what it does not show', async () => {
-    for (let i = 0; i < 20; i++)
-      await guest(`g${i}`, ...Array.from({ length: 10 }, () => 'Send the revised plan with the new estimate'))
+    // Each text once: what was looked through before costs nothing again.
+    const promises = (i: number) => Array.from({ length: 10 }, (_, j) => `Send plan ${i}-${j} with the new estimate`)
+    for (let i = 0; i < 20; i++) await guest(`g${i}`, ...promises(i))
     await addSuppressedForms(s, [NAME, ID], [ID])
     hashed.times = 0
 

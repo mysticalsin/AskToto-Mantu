@@ -37,8 +37,8 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { answersFromMemory } from '../infra/storage/known-files'
-import { readClassed, readForAnswer } from '../infra/storage/background-download'
-import { isClosedFile } from '../infra/storage/gateway'
+import { fetchForAnswer, readClassed } from '../infra/storage/background-download'
+import { type ContentVersion, isClosedFile, type ReadResult, type StorageGateway } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { mainLog, auditLog } from '../logger'
@@ -457,11 +457,11 @@ function ioRetryDue(entry: IndexCacheEntry): boolean {
 /** Logs and audits a NEW unavailable classification once (not once per poll), then caches it. */
 function recordUnavailable(
   p: string,
-  hit: IndexCacheEntry | undefined,
   mtimeMs: number,
   size: number,
   load: Extract<ResolvedIndex, { kind: 'unavailable' }>
 ): ResolvedIndex {
+  const hit = indexCache.get(p)
   const alreadyLogged = hit?.load.kind === 'unavailable' && hit.load.cause === load.cause
   if (!alreadyLogged) {
     enqueueBrainLogWrite(() =>
@@ -560,7 +560,7 @@ function lookAtIndex(s: Settings): ResolvedIndex {
       indexCache.delete(p)
       return { kind: 'absent' }
     }
-    return recordUnavailable(p, hit, -1, -1, { kind: 'unavailable', cause: 'io', detail: errnoCode(e) })
+    return recordUnavailable(p, -1, -1, { kind: 'unavailable', cause: 'io', detail: errnoCode(e) })
   }
 
   if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !ioRetryDue(hit)) return hit.load
@@ -574,7 +574,7 @@ function lookAtIndex(s: Settings): ResolvedIndex {
       indexCache.delete(p)
       return { kind: 'absent' }
     }
-    return recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: code })
+    return recordUnavailable(p, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: code })
   }
 
   const classified = classifyIndexBytes(buf)
@@ -584,7 +584,7 @@ function lookAtIndex(s: Settings): ResolvedIndex {
     indexCache.delete(p)
     return load
   }
-  if (load.kind === 'unavailable') return recordUnavailable(p, hit, mtimeMs, size, load)
+  if (load.kind === 'unavailable') return recordUnavailable(p, mtimeMs, size, load)
 
   indexCache.set(p, { mtimeMs, size, at: Date.now(), load })
   return load
@@ -594,7 +594,6 @@ async function lookAtIndexAsync(s: Settings): Promise<ResolvedIndex> {
   const root = brainRelDir() // one partition for the whole read: the cache key and the file read can never disagree
   const indexRel = join(root, INDEX_REL)
   const p = join(brainDir(s, root), INDEX_REL)
-  const hit = indexCache.get(p)
   const gateway = storageAt(resolveMeetingsFolder(s))
   const fileClass = (await classifyAll(gateway, [indexRel])).get(indexRel)
   if (!fileClass || fileClass.status === 'missing') {
@@ -602,17 +601,31 @@ async function lookAtIndexAsync(s: Settings): Promise<ResolvedIndex> {
     return { kind: 'absent' }
   }
   if (!('version' in fileClass)) {
-    return recordUnavailable(p, hit, -1, -1, { kind: 'unavailable', cause: 'io', detail: fileClass.status })
+    return recordUnavailable(p, -1, -1, { kind: 'unavailable', cause: 'io', detail: fileClass.status })
   }
   const { mtimeMs, size } = fileClass.version
+  const hit = indexCache.get(p)
   if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !ioRetryDue(hit)) return hit.load
-  const read = await readForAnswer(gateway, indexRel, fileClass.status)
+  const use = (read: ReadResult): Promise<ResolvedIndex> => keepIndex(gateway, root, p, fileClass.version, read)
+  if (fileClass.status === 'ok') return use(await gateway.read(indexRel))
+  const fetched = await fetchForAnswer(gateway, indexRel, fileClass.version, use)
+  return fetched ?? recordUnavailable(p, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: 'timeout' })
+}
+
+/** The index in these bytes, kept for every look at this version of the file. */
+async function keepIndex(
+  gateway: StorageGateway,
+  root: string,
+  p: string,
+  { mtimeMs, size }: ContentVersion,
+  read: ReadResult
+): Promise<ResolvedIndex> {
   if (read.status === 'missing') {
     indexCache.delete(p)
     return { kind: 'absent' }
   }
   if (read.status !== 'ok') {
-    return recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: read.status })
+    return recordUnavailable(p, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: read.status })
   }
   const classified = classifyIndexBytes(read.bytes)
   // D8-9: quarantine only the bytes that were classified. If the file changed since (another device synced a
@@ -626,7 +639,7 @@ async function lookAtIndexAsync(s: Settings): Promise<ResolvedIndex> {
     indexCache.delete(p)
     return load
   }
-  if (load.kind === 'unavailable') return recordUnavailable(p, hit, mtimeMs, size, load)
+  if (load.kind === 'unavailable') return recordUnavailable(p, mtimeMs, size, load)
   indexCache.set(p, { mtimeMs, size, at: Date.now(), load })
   return load
 }
