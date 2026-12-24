@@ -577,7 +577,7 @@ jobs:
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
     runs-on: windows-latest
     # 110, not 90: a run started by hand also walks the packaged app and then uses it for a long time.
-    timeout-minutes: 110
+    timeout-minutes: 122
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Restore the reviewed LGPL ffmpeg decoder binary (the manifest/license stay tracked in git) from
@@ -747,7 +747,7 @@ jobs:
       - name: Use the packaged app for a long time
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.weak_pack.outcome == 'success' }}
         continue-on-error: true
-        timeout-minutes: 18
+        timeout-minutes: 30
         shell: pwsh
         run: node scripts/qa/windows-long-use.mjs release-weakpc/win-unpacked/Metis.exe --out long-use-report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

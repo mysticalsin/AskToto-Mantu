@@ -227,18 +227,22 @@ async function findTotoPage(browser) {
  *  the instant the port opens either. Returns the still-open browser and page for the caller to use and
  *  then close; a connection that yields no page is closed before the next attempt. */
 async function connectAndFindTotoPage(port, timeoutMs, intervalMs = 500) {
-  return waitFor(async () => {
-    let browser
-    try {
-      browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
-      const page = await findTotoPage(browser)
-      if (page) return { browser, page }
-      await browser.close()
-    } catch {
-      if (browser) await browser.close().catch(() => {})
-    }
-    return undefined
-  }, timeoutMs, intervalMs)
+  return waitFor(
+    async () => {
+      let browser
+      try {
+        browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`)
+        const page = await findTotoPage(browser)
+        if (page) return { browser, page }
+        await browser.close()
+      } catch {
+        if (browser) await browser.close().catch(() => {})
+      }
+      return undefined
+    },
+    timeoutMs,
+    intervalMs
+  )
 }
 
 async function prewarmAndWaitForLlamaServer(port, mainPid, bundle) {
@@ -290,9 +294,13 @@ async function main() {
     if (!appName) throw new Precondition('The zip contains no .app bundle.')
     const bundle = join(extractDir, appName)
 
-    const bundleId = execFileSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', join(bundle, 'Contents', 'Info.plist')], {
-      encoding: 'utf8'
-    }).trim()
+    const bundleId = execFileSync(
+      'plutil',
+      ['-extract', 'CFBundleIdentifier', 'raw', join(bundle, 'Contents', 'Info.plist')],
+      {
+        encoding: 'utf8'
+      }
+    ).trim()
     if (bundleId !== QA_BUNDLE_ID) {
       throw new Precondition(`Refusing to fault a non-QA identity (${bundleId}). SIGUSR2 has no hook to catch it.`)
     }
@@ -309,7 +317,9 @@ async function main() {
     try {
       execFileSync('osascript', ['-e', 'tell application "System Events" to count processes'], { stdio: 'ignore' })
     } catch {
-      throw new Precondition('System Events GUI scripting is unavailable — grant Accessibility to the runner (M2-0007).')
+      throw new Precondition(
+        'System Events GUI scripting is unavailable — grant Accessibility to the runner (M2-0007).'
+      )
     }
 
     const phases = []
@@ -342,8 +352,14 @@ async function main() {
       path: 'onFatal-relaunch',
       owned: countByClass(before, bundle),
       oldMainExitMs,
-      survivors: survivors(before, censusAfterRelaunch).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) })),
-      strays: strays(censusAfterRelaunch, bundle).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) })),
+      survivors: survivors(before, censusAfterRelaunch).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      })),
+      strays: strays(censusAfterRelaunch, bundle).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      })),
       relaunched: true
     })
 
@@ -364,8 +380,14 @@ async function main() {
       path: 'sigterm-will-quit',
       owned: countByClass(beforeSigterm, bundle),
       llamaServer,
-      survivors: survivors(beforeSigterm, censusAfterSigterm).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) })),
-      strays: strays(censusAfterSigterm, bundle).map((proc) => ({ pid: proc.pid, class: classify(proc.command, bundle) }))
+      survivors: survivors(beforeSigterm, censusAfterSigterm).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      })),
+      strays: strays(censusAfterSigterm, bundle).map((proc) => ({
+        pid: proc.pid,
+        class: classify(proc.command, bundle)
+      }))
     })
 
     const failed = phases.some((phase) => phase.survivors.length || phase.strays.length)

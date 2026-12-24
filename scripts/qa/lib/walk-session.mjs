@@ -44,10 +44,15 @@ async function freePort() {
 function startHere(exe, { profile, args, env }) {
   const child = spawn(exe, args, { stdio: 'ignore', env: { ...throwawayEnv(profile), ...env } })
   let exited = false
-  child.once('exit', () => (exited = true))
+  let code = null
+  child.once('exit', (status) => {
+    exited = true
+    code = status
+  })
   return {
     pid: child.pid,
     exited: () => exited,
+    code: () => code,
     async stop() {
       child.kill('SIGTERM')
       for (let i = 0; i < 24 && !exited; i++) await sleep(250)
@@ -346,7 +351,13 @@ export function walkSession({
         timer = setTimeout(() => {
           // The abandoned row must not go on pressing things under the next one.
           close().catch(() => {})
-          reject(new Error(`still not done after ${Math.round(allowed / 1000)} s`))
+          // Cut short by the walk's own budget is not the app's fault.
+          const after = `after ${Math.round(allowed / 1000)} s`
+          reject(
+            new Error(
+              allowed < limitMs ? `not run to the end: the ${what} ran out of time ${after}` : `still not done ${after}`
+            )
+          )
         }, allowed)
       })
       result.detail = await Promise.race([run(result), limit])

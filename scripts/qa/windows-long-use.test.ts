@@ -12,6 +12,7 @@ let testSettings: Settings
 vi.mock('electron')
 vi.mock('../../src/main/store', () => ({ getSettings: () => testSettings }))
 
+import { canonicalSourceRootId } from '../../src/main/brain/inputs'
 import { composeSavedMeeting } from '../../src/main/features/meetings/compose-saved-meeting'
 import { readLegacyTranscript } from '../../src/main/features/meetings/legacy-transcript'
 import { readMeetingFields } from '../../src/main/features/meetings/meeting-document'
@@ -122,7 +123,7 @@ describe("the shim's encryption", () => {
 describe('the verdict rules', () => {
   const driver = () => load('windows-long-use.mjs')
 
-  it('count a row that was not reached as failed', async () => {
+  it('do not count a row that was not reached as passed', async () => {
     const { ROWS, everyRow } = await driver()
     const rows = everyRow([{ id: 'fill', name: ROWS.fill, pass: true, seconds: 1, detail: '', pictures: [] }])
     expect(rows.map((row: any) => row.id)).toEqual(Object.keys(ROWS))
@@ -148,5 +149,119 @@ describe('the verdict rules', () => {
     const report = summaryMarkdown([row, { ...row, pass: false }])
     expect(report).toContain('1 of 2 rows FAIL')
     expect(report).toContain('one/two three')
+  })
+})
+
+describe('the rules that keep a row honest', () => {
+  const driver = () => load('windows-long-use.mjs')
+
+  // On a hosted Windows runner the temp folder has a short 8.3 name, which only the native realpath opens.
+  it('give the meetings folder the id the app gives it', async () => {
+    const { sourceRootIdOf } = await driver()
+    expect(sourceRootIdOf(folder)).toBe(await canonicalSourceRootId(folder))
+  })
+
+  it('count a call that has not answered as a freeze as long as its wait', async () => {
+    const { FROZEN, MAIN_FROZEN, freezeProbe } = await driver()
+    let now = 1000
+    const page: Record<string, unknown> = {}
+    const run = (code: string): any =>
+      new Function('window', 'performance', 'requestAnimationFrame', `return ${code}`)(
+        page,
+        { now: () => now },
+        () => 0
+      )
+    run(freezeProbe('new Promise(() => {})'))
+    now += 30_000
+    expect(run(FROZEN)).toBe(30_000)
+    // Behind another window the page draws no frames: only the main process counts.
+    ;(page.__freeze as { frame: number }).frame = 90_000
+    expect(run(FROZEN)).toBe(90_000)
+    expect(run(MAIN_FROZEN)).toBe(30_000)
+  })
+
+  it('accept a dashboard page only for what it read from the store, never for an empty state', async () => {
+    const { pageProofs } = await driver()
+    const titles = meetings.map((meeting) => meeting.title)
+    const proofs = pageProofs(titles) as Record<string, string>
+    const filled = {
+      today: 'Met last:\nClient Larkspur 19',
+      deals: 'Deals\nLarkspur 10 phase 0',
+      accounts: 'Accounts\nClient Larkspur 3',
+      meetings: `Meetings\n${titles[7]}`,
+      coaching: '1900 indexed calls not analysed yet.',
+      graph: 'GOING COLD\nClient Larkspur 20',
+      stats: '1900\nMeetings read'
+    }
+    const topicAlone = titles[7].replace(/ \d+$/, '')
+    for (const [page, text] of Object.entries(filled)) {
+      const proof = new RegExp(proofs[page]!, 'i')
+      expect(proof.test(text), page).toBe(true)
+      const empty = `Deals appear here after Métis extracts them. 0 Meetings read. 0 of 0 calls. ${topicAlone}`
+      expect(proof.test(empty), page).toBe(false)
+    }
+  })
+
+  it('compare only the processes that live through both samples', async () => {
+    const { lasting } = await driver()
+    const main = { pid: 1, startedMs: 10 }
+    const helper = { pid: 2, startedMs: 20 }
+    // A probe of a second or two, and another process that got its id.
+    expect(lasting([main, helper], [main, { pid: 2, startedMs: 30 }, { pid: 3, startedMs: 40 }])).toEqual([main])
+  })
+
+  it('say which processes the memory moved in', async () => {
+    const { changedMemory } = await driver()
+    const third = [
+      ['main', 500],
+      ['renderer', 300],
+      ['utility a', 40]
+    ]
+    const last = [
+      ['main', 900],
+      ['renderer', 320],
+      ['utility b', 60]
+    ]
+    expect(changedMemory(third, last)).toBe('main 500 to 900, utility b 0 to 60')
+  })
+
+  it('name every utility process and every PowerShell helper', async () => {
+    const { namedKind } = await load('lib/windows-host.mjs')
+    expect(namedKind('utility', 'Metis.exe --type=utility --utility-sub-type=audio.mojom.AudioService')).toBe(
+      'utility audio.mojom.AudioService'
+    )
+    expect(namedKind('utility', 'Metis.exe --type=utility')).toBe('utility unnamed')
+    const shell = 'C:\\Windows\\powershell.exe -NoProfile -NonInteractive'
+    expect(namedKind('other', `${shell} -Command "Get-CimInstance Win32_Process | ConvertTo-Json"`)).toBe(
+      'other powershell Get-CimInstance Win32_Process'
+    )
+    expect(namedKind('other', `${shell} -File C:\\app\\metis-keywatch.ps1`)).toBe('other metis-keywatch.ps1')
+    expect(namedKind('other', `${shell} -Command "1"`)).toBe('other powershell inline command')
+    expect(namedKind('gpu', '')).toBe('gpu')
+  })
+
+  it('keep the exit code of a process, so a second copy that crashed is not a hand-over', async () => {
+    const { startApp } = await load('lib/windows-host.mjs')
+    const app = startApp(process.execPath, { profile: folder, args: ['-e', 'process.exit(3)'] })
+    await vi.waitFor(() => expect(app.exited()).toBe(true), { timeout: 10_000 })
+    expect(app.code()).toBe(3)
+  })
+
+  it('call a row the time did not reach not run, never a pass or a failure', async () => {
+    const { ROWS, everyRow, summaryMarkdown } = await driver()
+    const report = summaryMarkdown(
+      everyRow([{ id: 'fill', name: ROWS.fill, pass: true, seconds: 1, detail: '', pictures: [] }])
+    )
+    expect(report).toContain(`${Object.keys(ROWS).length - 1} of ${Object.keys(ROWS).length} rows NOT RUN`)
+    expect(report).not.toContain('FAIL')
+  })
+
+  it('run the rows that lose data before the long one', async () => {
+    const { ROWS } = await driver()
+    const ids = Object.keys(ROWS)
+    expect(ids.at(-1)).toBe('twelve')
+    for (const id of ['power', 'window', 'helper', 'aiaway', 'moved']) {
+      expect(ids.indexOf(id)).toBeGreaterThan(ids.indexOf('memory'))
+    }
   })
 })

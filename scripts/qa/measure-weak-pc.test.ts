@@ -51,6 +51,71 @@ describe('scoring the saved text', () => {
   })
 })
 
+// The fake sound card feeds one recording to both sides, so the saved meeting holds every sentence twice.
+const [FIRST, SECOND] = [SENTENCE.split(' ').slice(0, 18).join(' '), SENTENCE.split(' ').slice(18).join(' ')]
+const BOTH_SIDES = [
+  { speaker: 'you', text: FIRST },
+  { speaker: 'them', text: FIRST },
+  { speaker: 'them', text: SECOND },
+  { speaker: 'you', text: SECOND }
+]
+
+describe('a recording both sides hear', () => {
+  it('scores your own lines and reports the other side as information', async () => {
+    const { scoreTranscript } = await load('weak-pc/speech.mjs')
+    const { scoreSaved } = await load('measure-weak-pc.mjs')
+    // Every line together reads the second copy as errors although no word is lost.
+    expect(scoreTranscript(SENTENCE, BOTH_SIDES.map((line) => line.text).join(' ')).wer).toBeGreaterThan(0.5)
+    const { savedText, score, other } = scoreSaved(SENTENCE, BOTH_SIDES)
+    expect(savedText).toBe(SENTENCE)
+    expect(score).toMatchObject({ wer: 0, wordsLost: 0 })
+    expect(other).toMatchObject({ text: SENTENCE, score: { wer: 0 } })
+  })
+
+  it('does not let the other side stand in for words your own lines lost', async () => {
+    const { scoreSaved } = await load('measure-weak-pc.mjs')
+    const { score } = scoreSaved(SENTENCE, BOTH_SIDES.slice(0, 3))
+    expect(score.wordsLost).toBe(SENTENCE.split(' ').length - 18)
+  })
+
+  it('times the first words from your own bubbles, preview included, and nothing else', async () => {
+    const { OWN_TRANSCRIPT, openingShown } = await load('measure-weak-pc.mjs')
+    // The panel's line of explanation has "on" and "the": three real words must not pass as five.
+    expect(openingShown(SENTENCE, 'team will meet')).toBe(false)
+    expect(openingShown(SENTENCE, 'the team will meet on')).toBe(true)
+    // The probe reads what follows the name label in each of your own bubbles.
+    const bubble = (name: string, said: string) => ({
+      textContent: name,
+      parentElement: { textContent: name + said }
+    })
+    const asked: string[] = []
+    const document = { querySelectorAll: (query: string) => (asked.push(query), [bubble('You', 'the team will')]) }
+    expect(new Function('document', `return ${OWN_TRANSCRIPT}`)(document)).toBe('the team will')
+    expect(asked).toEqual(['div.justify-end > div > span.uppercase:first-child'])
+  })
+
+  it('reports the engine cost per second of sound, and the busy share while both sides talk', async () => {
+    const { decodeMetric, summaryMarkdown } = await load('measure-weak-pc.mjs')
+    const row = { kind: 'decode', audioMs: 10_000, busyMs: 3_000 }
+    const metric = decodeMetric([{ kind: 'hardware' }, row, row], 10)
+    expect(metric.value).toBe(0.3)
+    expect(metric.says).toContain('busy 0.6 of the clock while both sides talk')
+    expect(summaryMarkdown({ faults: [], metrics: { W1: metric } })).toContain(
+      '| W1 | Live speech: decode time / speech time | 0.3 (engine seconds per second of speech'
+    )
+    // Previews decode the same ten seconds again and again: 40 s of sound at 0.4, for 20 s of speech on two sides.
+    const previews = [2, 4, 6, 8, 10, 10].map((s) => ({ kind: 'decode', audioMs: s * 1000, busyMs: s * 400 }))
+    expect(decodeMetric(previews, 10).value).toBe(0.8)
+    expect(decodeMetric([], 10)).toEqual({ notMeasured: 'no speech window reached a speech helper' })
+  })
+
+  it('sums the memory of each kind of process', async () => {
+    const { memoryByKind } = await load('measure-weak-pc.mjs')
+    const row = (kind: string, mb: number) => ({ kind, rssBytes: mb * 1024 ** 2 })
+    expect(memoryByKind([row('main', 100), row('utility', 500), row('main', 30)])).toBe('utility 500, main 130')
+  })
+})
+
 describe('the microphone file', () => {
   it('is 16-bit mono PCM with the silence asked for', async () => {
     const { wavFromClips } = await load('weak-pc/speech.mjs')

@@ -34,7 +34,11 @@ const isPlainObject = (value) => typeof value === 'object' && value !== null && 
 
 /** The five acceptance counts; a PROCEED needs every one of them to be zero. */
 export const COUNT_KEYS = Object.freeze([
-  'stalls_over_5s', 'unclean_shutdowns', 'orphan_reaps', 'reveal_no_ops', 'brain_index_quarantined'
+  'stalls_over_5s',
+  'unclean_shutdowns',
+  'orphan_reaps',
+  'reveal_no_ops',
+  'brain_index_quarantined'
 ])
 
 export function verdictFor(counts) {
@@ -45,7 +49,9 @@ const activeDay = (day) => isPlainObject(day) && isCount(day.records) && day.rec
 
 /** Longest run of consecutive UTC days that carry at least one record; null when there is none. */
 export function longestActiveRun(days) {
-  const keys = Object.keys(days).filter((key) => DAY_RE.test(key) && !Number.isNaN(Date.parse(key)) && activeDay(days[key])).sort()
+  const keys = Object.keys(days)
+    .filter((key) => DAY_RE.test(key) && !Number.isNaN(Date.parse(key)) && activeDay(days[key]))
+    .sort()
   let best = null
   let start = null
   for (let i = 0; i < keys.length; i++) {
@@ -100,7 +106,9 @@ export function evaluateSoak(summary) {
   if (!isPlainObject(scope.days)) problems.push('scope.days: expected an object')
   const run = longestActiveRun(days)
   if (!run || run.length < MIN_CONSECUTIVE_DAYS) {
-    problems.push(`scope.days: needs at least ${MIN_CONSECUTIVE_DAYS} consecutive active days, found ${run?.length ?? 0}`)
+    problems.push(
+      `scope.days: needs at least ${MIN_CONSECUTIVE_DAYS} consecutive active days, found ${run?.length ?? 0}`
+    )
   }
   if (problems.length > 0) return { problems }
   return { problems, counts, run, verdict: verdictFor(counts) }
@@ -131,14 +139,22 @@ export function soakRecordContent({ counts, run, verdict }) {
 }
 
 const RECORD_KEYS = Object.freeze([
-  'evidence_level', 'rule', 'app_version', 'consecutive_active_days', 'first_day', 'last_day',
-  ...COUNT_KEYS, 'orphan_reaps_after_unclean_exit', 'verdict'
+  'evidence_level',
+  'rule',
+  'app_version',
+  'consecutive_active_days',
+  'first_day',
+  'last_day',
+  ...COUNT_KEYS,
+  'orphan_reaps_after_unclean_exit',
+  'verdict'
 ])
 
 /** Problems with a soak record's text: shape, privacy, and a verdict that the counts do not support. */
 export function soakRecordProblems(text) {
   const problems = []
-  if (USER_PATH_RE.test(text) || EMAIL_RE.test(text)) problems.push('record: must not contain a user path or an email address')
+  if (USER_PATH_RE.test(text) || EMAIL_RE.test(text))
+    problems.push('record: must not contain a user path or an email address')
   const fields = new Map()
   for (const line of text.split(/\r?\n/)) {
     const match = /^([a-z][a-z0-9_]*): (.*)$/.exec(line)

@@ -4,7 +4,8 @@ const { basename } = require('node:path')
 
 const PERIOD_MS = Number(process.env.METIS_QA_PROFILE_MS) || 30_000
 const SAMPLE_US = 5000
-const STALL_MS = 400
+// Under the target for a freeze (W6, 200 ms), or the report shows a long one without a name.
+const STALL_MS = 150
 
 /** Busy share, busiest functions and longest blocks of one V8 CPU profile. */
 function analyse({ nodes, samples = [], timeDeltas = [] }, { stallMs = STALL_MS, top = 8 } = {}) {

@@ -150,6 +150,20 @@ if (walk && process.type === 'browser' && require('node:worker_threads').isMainT
   const { join } = require('node:path')
   const { app, dialog, safeStorage, shell } = require('electron')
   app.whenReady().then(() => watchForEncryption(walk, safeStorage))
+  // Every helper has the same command line; only the app knows which is which (windows-long-use.mjs, processesOf).
+  const names = join(walk, 'processes.json')
+  setInterval(() => {
+    const helpers = app.getAppMetrics().filter((metric) => metric.type === 'Utility')
+    try {
+      fs.writeFileSync(
+        `${names}.tmp`,
+        JSON.stringify(Object.fromEntries(helpers.map((m) => [m.pid, m.name || m.serviceName])))
+      )
+      fs.renameSync(`${names}.tmp`, names)
+    } catch {
+      // Being read right now: the next second writes it again.
+    }
+  }, 1000).unref()
   const answer = (args) => {
     // The options are the last argument: a parent window may come first.
     const { title, message, buttons = [], cancelId = 0 } = args[args.length - 1] ?? {}

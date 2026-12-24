@@ -28,12 +28,12 @@ import { classifyProcess } from './census/lib.mjs'
 import { connect } from './lib/cdp.mjs'
 import { manyKnowledgeItems, manyMeetings } from './lib/many-meetings.mjs'
 import { TRANSCRIPT, WINDOWS, check, everyRowOf, sleep, waitFor, walkSession } from './lib/walk-session.mjs'
-import { sampleWindows } from './lib/windows-host.mjs'
+import { namedKind, sampleWindows } from './lib/windows-host.mjs'
 import { normaliseWords } from './weak-pc/speech.mjs'
 import { SUMMARY_MARK, aiReply } from './windows-walk.mjs'
 
-/** The step has 18 minutes: rows not begun by then are reported as not run, and the report is still written. */
-const BUDGET_MS = 16.5 * 60_000
+/** The step has 30 minutes: rows not begun by then are reported as not run, and the report is still written. */
+const BUDGET_MS = 28.5 * 60_000
 const ROW_MS = 150_000
 const MEETINGS = 2000
 const IN_A_ROW = 12
@@ -57,15 +57,15 @@ export const ROWS = {
   typing: 'A: typing during a meeting',
   answer: 'A: a question about a past meeting',
   memory: 'A: memory of the whole app',
-  twelve: 'B: twelve meetings in a row',
-  helper: 'C: speech helper ended by force',
-  window: 'C: window ended by force',
   power: 'C: everything ended by force (power cut)',
+  window: 'C: window ended by force',
+  helper: 'C: speech helper ended by force',
   aiaway: 'C: AI away at Stop',
+  moved: 'C: meetings folder moved away',
+  network: 'C: network gone for 30 s',
   settings: 'C: settings file cut in half',
   second: 'C: second copy started',
-  moved: 'C: meetings folder moved away',
-  network: 'C: network gone for 30 s'
+  twelve: 'B: twelve meetings in a row'
 }
 
 export const everyRow = (rows) => everyRowOf(ROWS, rows)
@@ -91,15 +91,21 @@ export function summaryMarkdown(rows) {
     String(value)
       .replace(/[\r\n]+/g, ' ')
       .replaceAll('|', '/')
-  const failed = rows.filter((row) => !row.pass).length
+  // A row the time did not reach says so: it is neither a pass nor the app's fault.
+  const verdict = (row) => (row.pass ? 'PASS' : /^not (run|reached)/.test(row.detail) ? 'NOT RUN' : 'FAIL')
+  const count = (wanted) => rows.filter((row) => verdict(row) === wanted).length
+  const bad = [
+    count('FAIL') ? `${count('FAIL')} of ${rows.length} rows FAIL` : null,
+    count('NOT RUN') ? `${count('NOT RUN')} of ${rows.length} rows NOT RUN` : null
+  ].filter(Boolean)
   return [
-    `### Long use of the packaged app: ${failed ? `${failed} of ${rows.length} rows FAIL` : `all ${rows.length} rows PASS`}`,
+    `### Long use of the packaged app: ${bad.join(', ') || `all ${rows.length} rows PASS`}`,
     '',
     '| Row | Verdict | Figures | Seconds | What was seen |',
     '|---|---|---|---|---|',
     ...rows.map(
       (row) =>
-        `| ${cell(row.name)} | ${row.pass ? 'PASS' : 'FAIL'} | ${cell((row.figures ?? []).map(figureText).join('; '))} | ${row.seconds} | ${cell(row.detail)} |`
+        `| ${cell(row.name)} | ${verdict(row)} | ${cell((row.figures ?? []).map(figureText).join('; '))} | ${row.seconds} | ${cell(row.detail)} |`
     ),
     ''
   ].join('\n')
@@ -126,23 +132,30 @@ const MEASURE = `window.__measure = (type, seen, timeoutMs) => new Promise((done
 
 // FREEZE_PROBE of measure-weak-pc.mjs, started again before each row: the longest gap between frames, and the longest
 // wait for a cheap call into the main process (`call`).
-const freezeProbe = (call) => `(() => {
+export const freezeProbe = (call) => `(() => {
   if (window.__freeze) window.__freeze.on = false
-  const w = (window.__freeze = { frame: 0, call: 0, on: true })
+  const w = (window.__freeze = { frame: 0, call: 0, since: null, on: true })
   let last = performance.now()
   const tick = (t) => { if (!w.on) return; w.frame = Math.max(w.frame, t - last); last = t; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
   ;(async () => {
     while (w.on) {
-      const t = performance.now()
+      w.since = performance.now()
       await ${call}
-      w.call = Math.max(w.call, performance.now() - t)
+      w.call = Math.max(w.call, performance.now() - w.since)
+      w.since = null
       await new Promise((r) => setTimeout(r, 100))
     }
   })()
 })()`
 const PROBE = freezeProbe('window.toto.getSettings()')
-const FROZEN = 'window.__freeze ? Math.round(Math.max(window.__freeze.frame, window.__freeze.call)) : null'
+// A call still waiting counts for as long as it has waited: a main process that never answers is the worst freeze.
+export const FROZEN =
+  'window.__freeze ? Math.round(Math.max(window.__freeze.frame, window.__freeze.call, window.__freeze.since === null ? 0 : performance.now() - window.__freeze.since)) : null'
+
+// The main process alone, for a page behind another window: it draws no frames there, and that is no freeze.
+export const MAIN_FROZEN =
+  'window.__freeze ? Math.round(Math.max(window.__freeze.call, window.__freeze.since === null ? 0 : performance.now() - window.__freeze.since)) : null'
 
 // When the bar became usable, on the computer's clock. `late` says it was there before anyone could look.
 const USABLE = `window.__usable ??= new Promise((done) => {
@@ -157,6 +170,58 @@ const USABLE = `window.__usable ??= new Promise((done) => {
   observer.observe(document, { subtree: true, childList: true, attributes: true })
   look()
 })`
+
+// The element's place once it has stood still for ten frames, on the page's own clock, so the wait costs what it
+// costs a person and no DevTools round trips.
+const still = (element) => `new Promise((done) => {
+  let before = '', same = 0
+  const look = () => {
+    const el = ${element}
+    const r = el && el.getBoundingClientRect()
+    const at = r ? [r.x + r.width / 2, r.y + r.height / 2] : null
+    same = at && String(at) === before ? same + 1 : 0
+    before = String(at)
+    if (same >= 10) done(at)
+    else requestAnimationFrame(look)
+  }
+  if (${element}) (${element}).scrollIntoView({ block: 'center' })
+  look()
+})`
+
+/** The id the app gives the meetings folder (brain/inputs.ts): the native realpath also opens Windows short names. */
+export const sourceRootIdOf = (folder) => createHash('sha256').update(realpathSync.native(folder)).digest('hex')
+
+/**
+ * What each dashboard page can only show once it has read the generated store, as a pattern for its text. An empty
+ * state, a heading or a page that read nothing matches none of them.
+ */
+export function pageProofs(titles) {
+  const topics = [...new Set(titles.map((title) => title.replace(/ \d+$/, '')))]
+  const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return {
+    today: 'Client Larkspur \\d+',
+    deals: 'Larkspur \\d+ phase [01]',
+    accounts: 'Client Larkspur \\d+',
+    // A title with its number: the topic alone is also a topic of the knowledge store.
+    meetings: `(${topics.map(literal).join('|')}) \\d+`,
+    coaching: '\\d{4} indexed calls',
+    graph: 'Client Larkspur \\d+',
+    stats: '\\d{4}\\s+Meetings read'
+  }
+}
+
+/** The processes of both samples: a helper that lives a second or two is no sign of a leak. */
+export const lasting = (first, second) =>
+  second.filter((entry) => first.some((one) => one.pid === entry.pid && one.startedMs === entry.startedMs))
+
+/** The kinds whose memory changed by 50 MB or more between two lists of [kind, MB]. */
+export function changedMemory(before, after) {
+  const total = (list, kind) => list.reduce((sum, [name, mb]) => sum + (name === kind ? mb : 0), 0)
+  return [...new Set([...before, ...after].map(([kind]) => kind))]
+    .filter((kind) => Math.abs(total(after, kind) - total(before, kind)) >= 50)
+    .map((kind) => `${kind} ${total(before, kind)} to ${total(after, kind)}`)
+    .join(', ')
+}
 
 /**
  * The stand-in is the only network this app uses here, so "no network" is a stand-in that does not answer. This
@@ -196,7 +261,7 @@ function startSwitch(port) {
 }
 
 /** The app's processes with their kind, memory and processor time: main and everything below it. */
-function processesOf(exe, mainPid) {
+function sampleOf(exe, mainPid) {
   if (WINDOWS) return sampleWindows({ mainPid, installRoot: dirname(exe) }).processes
   const table = execFileSync('/bin/ps', ['-axo', 'pid=,ppid=,rss=,time=,command='], {
     encoding: 'utf8',
@@ -216,7 +281,10 @@ function processesOf(exe, mainPid) {
     pid,
     rssBytes,
     cpuSeconds,
-    kind: pid === mainPid ? 'main' : classifyProcess({ exe: command.split(' --')[0], commandLine: command })
+    kind:
+      pid === mainPid
+        ? 'main'
+        : namedKind(classifyProcess({ exe: command.split(' --')[0], commandLine: command }), command)
   }))
 }
 
@@ -288,7 +356,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
    */
   function writeKnowledge(where) {
     const sha256 = (data) => createHash('sha256').update(data).digest('hex')
-    const sourceRootId = sha256(realpathSync(where))
+    const sourceRootId = sourceRootIdOf(where)
     for (const item of knowledge) {
       for (const [name, receipt] of Object.entries(item.value.ingested ?? {})) {
         const file = join(where, name)
@@ -306,6 +374,20 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
     }
   }
 
+  // Node utility processes all have one command line; only the app knows their service names. The walk shim can
+  // write them here (app.getAppMetrics) as { pid: name }.
+  function processesOf(exe, mainPid) {
+    let names = {}
+    try {
+      names = JSON.parse(readFileSync(join(answers, 'processes.json'), 'utf8'))
+    } catch {
+      // Not written: the kind from the command line stays.
+    }
+    return sampleOf(exe, mainPid).map((entry) =>
+      names[entry.pid] && /utility/.test(entry.kind) ? { ...entry, kind: `utility ${names[entry.pid]}` } : entry
+    )
+  }
+
   let gate = null
   const setUp = () =>
     api(
@@ -315,10 +397,19 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
   async function row(id, run, limitMs) {
     if (only && id !== 'fill' && !only.includes(id)) return
     gate.set('up')
+    const last = session.rows.at(-1)
+    // A row that broke may leave the app on any screen; the next one must not fail for that. A slow figure does not.
+    const broken = !!last && !last.pass && !/^(over the limit|not run)/.test(last.detail)
     await session.row(
       id,
       async (result) => {
         result.figures = []
+        if (broken) {
+          await close()
+            .then(() => open())
+            .then(setUp)
+            .catch(() => {})
+        }
         await session
           .page()
           ?.evaluate(PROBE)
@@ -463,11 +554,16 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
       .sort((a, b) => b.used - a.used)[0]
   }
 
-  const memory = () => {
-    const list = processesOf(exe, session.pid())
+  const megabytes = (list) => Math.round(list.reduce((sum, entry) => sum + (entry.rssBytes ?? 0), 0) / 1024 ** 2)
+  const memory = async () => {
+    const first = processesOf(exe, session.pid())
+    await sleep(3000)
+    const list = lasting(first, processesOf(exe, session.pid()))
     return {
-      mb: Math.round(list.reduce((sum, entry) => sum + (entry.rssBytes ?? 0), 0) / 1024 ** 2),
+      list,
+      mb: megabytes(list),
       count: list.length,
+      sizes: list.map((entry) => [entry.kind, Math.round((entry.rssBytes ?? 0) / 1024 ** 2)]),
       kinds: list.map((entry) => `${entry.kind} ${Math.round((entry.rssBytes ?? 0) / 1024 ** 2)}`).sort()
     }
   }
@@ -553,7 +649,17 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         figure(result, 'again', again, 's', 0.3)
         await freeze(result, 200)
         check(await sees(`Show all ${MEETINGS}`), `History does not offer "Show all ${MEETINGS} meetings"`)
-        return 'the newest meetings are on screen, and all of them are offered'
+        // A locked, unavailable or cloud-only meeting is a row too; only its icon is named (RowIcon).
+        const drawn = await evaluate(
+          `(() => { const all = [...document.querySelectorAll('[data-meeting-row]')]; const bad = all.filter((r) => r.querySelector('svg[role="img"]')); return { all: all.length, bad: bad.length, first: bad[0]?.querySelector('svg[role="img"]').getAttribute('aria-label') ?? '', newest: all.find((r) => r.dataset.meetingRow === '${fileOf[MEETINGS - 1]}')?.innerText ?? '' } })()`
+        )
+        check(!drawn.bad, `${drawn.bad} of the ${drawn.all} rows cannot be read: "${drawn.first}"`)
+        const newest = made[MEETINGS - 1].title
+        check(
+          drawn.newest.includes(newest),
+          `the newest meeting, "${newest}", is not among the ${drawn.all} rows drawn`
+        )
+        return `the newest meeting is on screen by its title, ${drawn.all} rows are drawn and all can be read`
       })
 
       // RecallView waits 250 ms after the last letter, then recallSearch ranks the meetings that hold the word.
@@ -592,34 +698,59 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         await centre(rowOf(fileOf[index]))
         const line = /\*\*\[[^\]]+\] [^:]+:\*\* (.+)/.exec(made[index].markdown)[1]
         const text = `document.body.innerText.includes(${JSON.stringify(line)})`
-        let took = await timed(
-          'the meeting',
-          `${text} || ${shownButton('Show Transcript')}`,
-          async () => click(await centre(rowOf(fileOf[index]))),
+        // One clock from the first press to the transcript, the wait for a second button included.
+        const took = await timed(
+          'the transcript',
+          text,
+          async () => {
+            await click(await centre(rowOf(fileOf[index])))
+            await waitFor(
+              () => evaluate(`${text} || ${shownButton('Show Transcript')}`),
+              60_000,
+              'the meeting did not open'
+            )
+            if (await evaluate(text)) return
+            const button = `[...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('Show Transcript'))`
+            await click(await session.page().evaluate(still(button), 20_000))
+          },
           { timeoutMs: 60_000 }
         )
-        if (!(await evaluate(text))) {
-          const button = `[...document.querySelectorAll('button')].find((b) => b.innerText.trim().startsWith('Show Transcript'))`
-          const at = await centre(button)
-          took += await timed('its transcript', text, () => click(at))
-        }
         figure(result, 'press to transcript', took, 's', 1)
         await freeze(result, 200)
         return `the first line of a meeting of one hour is on screen`
       })
 
-      // BrainView's "Open the full Mantu Intelligence dashboard" opens a window of its own that reads .brain.
+      // The Intelligence tab reads the whole brain (BrainView.tsx); its "Open the full Mantu Intelligence dashboard"
+      // button then opens a window of its own that reads .brain again.
       await row(
         'dashboard',
         async (result) => {
           await atBar()
           await press('History')
-          await press('Intelligence')
           const full = 'Open the full Mantu Intelligence dashboard'
-          await waitFor(() => sees(full), 30_000, `no "${full}" button`)
+          // The first real content is the row of counts, shown early or with the rest.
+          const counts = `[...document.querySelectorAll('div')].some((d) => !d.childElementCount && d.textContent === 'Connections')`
+          const whole = `${counts} && ${shownButton(full)}`
+          check(!(await evaluate(counts)), 'the Intelligence tab was on screen before it was pressed')
+          await evaluate(`${PROBE}; 1`)
+          await evaluate(
+            `${MEASURE}; window.__first = window.__measure('pointerdown', () => ${counts}, 60000); window.__whole = window.__measure('pointerdown', () => ${whole}, 60000); 1`
+          )
+          await click(await point('Intelligence'))
+          const tab = session.page()
+          for (const [what, promise, shown] of [
+            ['Intelligence, first content', 'window.__first', 'its counts'],
+            ['Intelligence, full dashboard button', 'window.__whole', `its counts and "${full}"`]
+          ]) {
+            const ms = await tab.evaluate(promise, 70_000)
+            check(ms !== null, `the Intelligence tab did not show ${shown} in 60 s`)
+            figure(result, what, ms / 1000, 's', 1)
+          }
+          figure(result, 'longest freeze on the Intelligence tab', (await tab.evaluate(FROZEN)) ?? NaN, 'ms', 200)
           await evaluate(
             `addEventListener('pointerdown', (e) => (window.__pressedAt = performance.timeOrigin + e.timeStamp), { capture: true, once: true }), 1`
           )
+          await evaluate('(window.__freeze.call = 0), 1')
           await click(await point(full))
           const url = await waitFor(
             async () => {
@@ -631,12 +762,14 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           )
           const dash = await connect(url.webSocketDebuggerUrl)
           try {
-            const content = `(() => { const main = document.querySelector('main#main'); return !!main && main.innerText.trim().length > 0 && !/Reading your meetings|Still reading|Loading the/.test(main.innerText) })()`
-            const late = await dash.evaluate(content).catch(() => false)
-            await dash.until(content, 60_000).catch(async () => {
+            const proofs = pageProofs(made.map((meeting) => meeting.title))
+            const content = (path) =>
+              `(() => { const main = document.querySelector('main#main'); return !!main && new RegExp(${JSON.stringify(proofs[path])}, 'i').test(main.innerText) })()`
+            const late = await dash.evaluate(content('today')).catch(() => false)
+            await dash.until(content('today'), 60_000).catch(async () => {
               result.pictures.push(await picture('dashboard not loaded', dash))
               const shown = await dash.evaluate(`document.body.innerText.replace(/\\s+/g, ' ').slice(0, 200)`)
-              throw new Error(`no page showed in 60 s, only: "${shown}"`)
+              throw new Error(`Today did not show what the store holds in 60 s, only: "${shown}"`)
             })
             const shownAt = await dash.evaluate('performance.timeOrigin + performance.now()')
             const firstTook = (shownAt - (await evaluate('window.__pressedAt'))) / 1000
@@ -651,22 +784,19 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
               )
               await click(at, dash)
             }
-            const empty = []
             const pages = { Deals: 'deals', Accounts: 'accounts', Meetings: 'meetings', Coaching: 'coaching' }
             for (const [label, path] of Object.entries({ ...pages, Relationships: 'graph', Numbers: 'stats' })) {
               if (path === 'graph' || path === 'stats') await pressIn('More')
-              const seen = `location.hash.startsWith('#/${path}') && ${content}`
+              const seen = `location.hash.startsWith('#/${path}') && ${content(path)}`
               figure(result, label, await timed(label, seen, () => pressIn(label), { page: dash }), 's', 1)
               await sleep(500)
               const text = await dash.evaluate(`document.body.innerText`)
               check(!/Something went wrong/i.test(text), `the page ${label} shows "Something went wrong"`)
-              if (path === 'meetings' && !made.some((meeting) => text.includes(meeting.title.slice(0, 24))))
-                empty.push(label)
               result.pictures.push(await picture(`dashboard ${label}`, dash))
             }
-            await freeze(result, 200, undefined, dash)
-            check(!empty.length, `the dashboard's Meetings page names none of the ${MEETINGS} saved meetings`)
-            return 'every page showed its content'
+            figure(result, 'longest freeze on the dashboard', (await dash.evaluate(FROZEN)) ?? NaN, 'ms', 200)
+            figure(result, 'longest stop of the main process with it', (await evaluate(MAIN_FROZEN)) ?? NaN, 'ms', 200)
+            return 'the tab showed its counts and its button, and every page showed what the store holds'
           } finally {
             await dash.evaluate('setTimeout(() => window.close(), 50), 1').catch(() => {})
             dash.close()
@@ -678,8 +808,8 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
 
       // The ask box is a controlled input in the same page that draws the live lines, so speech competes with typing.
       await row('typing', async (result) => {
-        await meet()
-        const letters = 'please remind me about the budget sheet today'.slice(0, 40)
+        const { had } = await meet()
+        const sentence = 'please remind me about the budget sheet today '
         await click(await centre(ASK))
         const before = (await onScreen()).length
         // Per letter: from its keydown to the frame painted after the box holds it.
@@ -692,7 +822,13 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
             requestAnimationFrame(() => setTimeout(() => window.__typed.push(performance.now() - from), 0))
           })
         })()`)
-        for (const letter of letters) {
+        // At least 40 letters, and on until words arrive between the first and the last: only then did speech compete.
+        let letters = ''
+        let arrived = false
+        const typingSince = Date.now()
+        while (letters.length < 40 || (!arrived && Date.now() - typingSince < 30_000)) {
+          const letter = sentence[letters.length % sentence.length]
+          letters += letter
           const code = letter === ' ' ? 32 : letter.toUpperCase().charCodeAt(0)
           for (const type of ['keyDown', 'keyUp']) {
             await send('Input.dispatchKeyEvent', {
@@ -703,7 +839,9 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
             })
           }
           await sleep(120)
+          if (letters.length >= 40 && letters.length % 5 === 0) arrived = (await onScreen()).length > before
         }
+        const grew = (await onScreen()).length - before
         await waitFor(() => evaluate(`window.__typed.length >= ${letters.length}`), 20_000, 'letters were not painted')
         const times = (await evaluate('window.__typed')).sort((a, b) => a - b)
         const value = await evaluate(`${ASK}.value`)
@@ -711,11 +849,17 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         figure(result, 'letter to painted, middle', times[Math.floor(times.length / 2)], 'ms', 50)
         figure(result, 'worst', times.at(-1), 'ms', 200)
         await freeze(result, 200)
-        await waitFor(async () => (await onScreen()).length > before, 30_000, 'no speech arrived while typing')
+        check(grew > 0, `no speech arrived while ${letters.length} letters were typed`)
         await focusBox(ASK)
         await session.key('Backspace', 8)
         await stop()
-        return `${letters.length} letters typed while speech arrived, all of them in the box`
+        // The app stops an ask's answer when the conversation changes under it, and this meeting is still being
+        // finished: the next row starts once it is saved and summed up.
+        const file = await savedSince(had, 60_000)
+        if (file) {
+          await waitFor(async () => (await read(file)).recapStatus === 'complete', 60_000, 'late').catch(() => {})
+        }
+        return `${letters.length} letters typed while ${grew} words arrived, all of them in the box`
       })
 
       // brain/context.ts: an ask draws the past from the .brain records its words name, with the saved notes of their
@@ -743,69 +887,79 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
       await row('memory', async (result) => {
         await atBar()
         await sleep(5000)
-        const now = memory()
+        const now = await memory()
         figure(result, 'memory', now.mb, 'MB')
         figure(result, 'processes', now.count, '')
         return now.kinds.join(', ')
       })
 
-      // Each Stop saves the meeting, then the summary is written into it; speech helpers are released or reused.
-      await row(
-        'twelve',
-        async (result) => {
-          await atBar()
-          const had = await files()
-          const fresh = async () => (await files()).filter((name) => !had.includes(name))
-          const whole = async () => {
-            let state = []
-            await waitFor(
-              async () => {
-                state = await Promise.all((await fresh()).map(read))
-                return state.length === IN_A_ROW && state.every((m) => m.lines.length && m.recapStatus === 'complete')
-              },
-              120_000,
-              'late'
-            ).catch(() => {
-              const seen = state.map((m) => `${m.lines.length} lines, ${m.recapStatus ?? 'no summary'}`).join('; ')
-              throw new Error(`${state.length} of ${IN_A_ROW} meetings saved: ${seen}`)
-            })
-          }
-          let third = null
-          let last = null
-          let missed = 0
-          for (let i = 1; i <= IN_A_ROW; i++) {
-            const startedAt = Date.now()
-            if (await sees('New meeting')) await press('New meeting')
-            missed += await pressUntil(
-              'Start listening',
-              () => sees('Stop meeting'),
-              `meeting ${i}: three presses on "Start listening" started nothing`
-            )
-            await showLive()
-            await sleep(Math.max(0, 15_000 - (Date.now() - startedAt)))
-            check((await onScreen()).length >= 3, `meeting ${i} showed no speech in 15 s`)
-            // Both samples are taken while listening: between meetings the app may or may not have let its speech
-            // helper go (parakeet.ts, idle unload), which is more than a gigabyte and says nothing about a leak.
-            if (i === 3) third = memory()
-            if (i === IN_A_ROW) last = memory()
-            missed += await stop()
-            await waitFor(() => sees('Start listening'), 30_000, `no "Start listening" after meeting ${i}`)
-            // The next one is started once this one is in its file: until then the app may still be stopping.
-            await waitFor(async () => (await fresh()).length >= i, 60_000, `meeting ${i} was not saved after 60 s`)
-          }
-          await whole()
-          figure(result, 'memory in the third meeting', third.mb, 'MB')
-          figure(result, 'in the last', last.mb, 'MB', undefined, Math.round(third.mb * 1.1))
-          figure(result, 'presses that did nothing', missed, '')
-          await freeze(result, undefined, 1000)
-          check(
-            last.count === third.count,
-            `${third.count} processes in the third meeting (${third.kinds.join(', ')}), ${last.count} in the last (${last.kinds.join(', ')})`
-          )
-          return `${IN_A_ROW} meetings saved with lines and summary, ${last.count} processes in the third and the last`
-        },
-        8 * 60_000
-      )
+      // draft-autosave.ts writes a draft at 10, 20, 30, 45 s and then every minute, the live journal every line;
+      // recoverOrphanDrafts (transcripts.ts, draft-recovery.ts) makes a meeting of them at the next start.
+      await row('power', async (result) => {
+        const { had, startedAt } = await meet()
+        await sleep(Math.max(0, 22_000 - (Date.now() - startedAt)))
+        const before = (await onScreen()).slice(0, -SETTLING)
+        await sleep(10_000)
+        const all = processesOf(exe, session.pid())
+        session.letGo()
+        for (const entry of all) endByForce(entry.pid)
+        await waitFor(async () => session.exited(), 20_000, 'the app did not end')
+        await close()
+        await open()
+        await waitFor(() => sees('Start listening'), 60_000, 'no "Start listening" after the power cut')
+        const restartedAt = Date.now()
+        const file = await savedSince(had, 60_000)
+        check(file, 'the meeting is not in the meetings folder 60 s after the next start')
+        figure(result, 'recovered after', (Date.now() - restartedAt) / 1000, 's')
+        const share = keptShare(before, await wordsOf(file))
+        check(share >= 0.95, `only ${Math.round(share * 100)} % of the words shown 10 s before the cut are saved`)
+        await press('History')
+        await waitFor(() => evaluate(`!!${rowOf(file)}`), 30_000, 'the recovered meeting is not listed in History')
+        return `${all.length} processes ended at once; after the next start History lists the meeting with ${Math.round(share * 100)} % of the words shown 10 s before`
+      })
+
+      // index.ts render-process-gone: capture stops, the window is loaded again (lifecycle/reload-budget.ts, three a
+      // minute), and the meeting is made of its draft and live journal at once, not at the next start.
+      await row('window', async (result) => {
+        const { had, startedAt } = await meet()
+        await sleep(Math.max(0, 25_000 - (Date.now() - startedAt)))
+        const before = (await onScreen()).slice(0, -SETTLING)
+        await sleep(5000)
+        const page = await busiestOf(/renderer/, () =>
+          evaluate('(() => { const end = Date.now() + 1500; while (Date.now() < end) {} })(), 1')
+        )
+        check(page, 'no window process was found')
+        // Gone with the page: a window that still carries this mark was never ended.
+        await evaluate('(window.__beforeKill = true)')
+        const killedAt = Date.now()
+        endByForce(page.pid)
+        session.letGo()
+        const back = await waitFor(
+          async () => {
+            await Promise.race([
+              session.attach(3000),
+              sleep(4000).then(() => Promise.reject(new Error('not back yet')))
+            ])
+            if (await evaluate('!!window.__beforeKill')) return false
+            return (await sees('Start listening')) || (await sees('Stop meeting'))
+          },
+          30_000,
+          'the bar did not come back after the window process ended'
+        ).catch((error) => error)
+        const backAfter = (Date.now() - killedAt) / 1000
+        check(
+          !processesOf(exe, session.pid()).some((entry) => entry.pid === page.pid),
+          'the window process could not be ended, so nothing was broken'
+        )
+        if (back instanceof Error) throw back
+        figure(result, 'bar back', backAfter, 's', undefined, 15)
+        const file = await savedSince(had, 45_000)
+        check(file, 'the meeting is not in the meetings folder 45 s after the window process ended')
+        figure(result, 'meeting saved by itself', (Date.now() - killedAt) / 1000, 's')
+        const share = keptShare(before, await wordsOf(file))
+        check(share >= 0.95, `only ${Math.round(share * 100)} % of the words from before are saved`)
+        return `the bar came back; ${Math.round(share * 100)} % of the words from before are saved, without a restart`
+      })
 
       // parakeet.ts handleExit: the waiting windows fail and the next one starts a new helper; after three failures
       // listen-decode-pump.ts moves the meeting to Whisper.
@@ -835,71 +989,6 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         return `the ${helper.kind} process was ended, words went on, ${share} % of the words from before are saved`
       })
 
-      // index.ts render-process-gone: capture stops and the window is loaded again (lifecycle/reload-budget.ts, three a
-      // minute). The words are in the draft and the live journal, which recoverOrphanDrafts saves at the next start.
-      await row('window', async (result) => {
-        const { had, startedAt } = await meet()
-        await sleep(Math.max(0, 25_000 - (Date.now() - startedAt)))
-        const before = (await onScreen()).slice(0, -SETTLING)
-        await sleep(5000)
-        const page = await busiestOf(/renderer/, () =>
-          evaluate('(() => { const end = Date.now() + 1500; while (Date.now() < end) {} })(), 1')
-        )
-        check(page, 'no window process was found')
-        const killedAt = Date.now()
-        endByForce(page.pid)
-        session.letGo()
-        await waitFor(
-          async () => {
-            await Promise.race([
-              session.attach(3000),
-              sleep(4000).then(() => Promise.reject(new Error('not back yet')))
-            ])
-            return (await sees('Start listening')) || (await sees('Stop meeting'))
-          },
-          30_000,
-          'the bar did not come back after the window process ended'
-        )
-        figure(result, 'bar back', (Date.now() - killedAt) / 1000, 's', undefined, 15)
-        let when = 'at once'
-        let file = await savedSince(had, 20_000)
-        if (!file) {
-          when = 'only after the next start of the app'
-          await close()
-          await open()
-          file = await savedSince(had, 45_000)
-        }
-        check(file, 'the meeting is not saved, also after starting again')
-        const share = keptShare(before, await wordsOf(file))
-        check(share >= 0.95, `only ${Math.round(share * 100)} % of the words from before are saved`)
-        return `the bar came back; ${Math.round(share * 100)} % of the words from before are saved, ${when}`
-      })
-
-      // draft-autosave.ts writes a draft at 10, 20, 30, 45 s and then every minute, the live journal every line;
-      // recoverOrphanDrafts (transcripts.ts, draft-recovery.ts) makes a meeting of them at the next start.
-      await row('power', async (result) => {
-        const { had, startedAt } = await meet()
-        await sleep(Math.max(0, 22_000 - (Date.now() - startedAt)))
-        const before = (await onScreen()).slice(0, -SETTLING)
-        await sleep(10_000)
-        const all = processesOf(exe, session.pid())
-        session.letGo()
-        for (const entry of all) endByForce(entry.pid)
-        await waitFor(async () => session.exited(), 20_000, 'the app did not end')
-        await close()
-        await open()
-        await waitFor(() => sees('Start listening'), 60_000, 'no "Start listening" after the power cut')
-        const restartedAt = Date.now()
-        const file = await savedSince(had, 60_000)
-        check(file, 'the meeting is not in the meetings folder 60 s after the next start')
-        figure(result, 'recovered after', (Date.now() - restartedAt) / 1000, 's')
-        const share = keptShare(before, await wordsOf(file))
-        check(share >= 0.95, `only ${Math.round(share * 100)} % of the words shown 10 s before the cut are saved`)
-        await press('History')
-        await waitFor(() => evaluate(`!!${rowOf(file)}`), 30_000, 'the recovered meeting is not listed in History')
-        return `${all.length} processes ended at once; after the next start History lists the meeting with ${Math.round(share * 100)} % of the words shown 10 s before`
-      })
-
       // Review.tsx: a failed summary leaves the meeting saved and says so, with "Retry summary".
       await row('aiaway', async (result) => {
         const { had } = await meet()
@@ -922,6 +1011,83 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           '"Retry summary" did not give the summary with the AI back'
         )
         return `saved with ${share} % of the words, the screen said "${said.slice(0, 120)}", and "Retry summary" gave it`
+      })
+
+      // ensureMeetingsFolder (transcripts.ts) makes a missing folder again at save; a refused save is said by
+      // review/save-failed.tsx and kept for later (features/meetings/unsaved-meeting-keep.ts).
+      await row('moved', async (result) => {
+        const { had } = await meet()
+        const where = await folder()
+        const away = `${where} moved away`
+        const before = await settled()
+        try {
+          renameSync(where, away)
+        } catch (error) {
+          await stop()
+          throw new Error(`the folder cannot be moved while a meeting runs: ${error.code}`)
+        }
+        let outcome = null
+        try {
+          await stop()
+          outcome = await waitFor(
+            async () => {
+              if (transcripts(where).length) return 'saved in a new folder of the same name'
+              return /Couldn't save the transcript/.test(await screen()) ? 'said on screen' : null
+            },
+            60_000,
+            'nothing was saved and nothing was said 60 s after Stop'
+          )
+          result.pictures.push(await picture('folder away'))
+        } finally {
+          // The folder comes back; what was saved meanwhile goes into it.
+          for (const name of transcripts(where)) renameSync(join(where, name), join(away, name))
+          if (existsSync(where)) renameSync(where, `${where} made meanwhile`)
+          renameSync(away, where)
+        }
+        const file = await savedSince(had, 90_000)
+        check(file, `${outcome}, but the meeting is not saved 90 s after the folder came back`)
+        const share = keptShare(before, await wordsOf(file))
+        check(share >= 0.95, `only ${Math.round(share * 100)} % of the words are saved`)
+        return `${outcome}; with the folder back the meeting is in it with ${Math.round(share * 100)} % of the words`
+      })
+
+      // Speech is decoded on the computer and only the AI is over the network, so listening goes on without it.
+      await row('network', async (result) => {
+        const { had } = await meet()
+        const before = (await onScreen()).length
+        // The AI stops answering, and the window is told it is offline. The main process is not: only the AI is cut
+        // for it.
+        const offline = (on) =>
+          send('Network.emulateNetworkConditions', {
+            offline: on,
+            latency: 0,
+            downloadThroughput: -1,
+            uploadThroughput: -1
+          })
+        await send('Network.enable')
+        gate.set('silent')
+        await offline(true)
+        check(!(await evaluate('navigator.onLine')), 'the window could not be taken offline')
+        const goneAt = Date.now()
+        let count = before
+        let grewAt = goneAt
+        let longest = 0
+        while (Date.now() - goneAt < 30_000) {
+          await sleep(1000)
+          const now = (await onScreen()).length
+          if (now > count) grewAt = Date.now()
+          count = now
+          longest = Math.max(longest, Date.now() - grewAt)
+        }
+        gate.set('up')
+        await offline(false)
+        figure(result, 'words that arrived in the 30 s', count - before, '')
+        figure(result, 'longest wait for new words', longest / 1000, 's', undefined, 20)
+        await freeze(result, undefined, 1000)
+        check(count >= before + 5, 'listening did not go on while the network was gone')
+        const { share } = await stopAndKeep(had, await settled())
+        check(share === 100, `${100 - share} % of the words shown are missing from the saved meeting`)
+        return 'listening went on, and every word shown is in the saved meeting'
       })
 
       // damaged-settings.ts: the damaged file is kept as settings.json.damaged-<date>, a backup or the defaults
@@ -982,6 +1148,11 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         const ended = await waitFor(async () => second.exited(), 10_000, 'late').catch(() => false)
         if (!ended) endByForce(second.pid)
         check(ended, 'the second copy was still running after 10 s')
+        // startup-gate.ts quits the second copy, which ends with 0; a crash or a failed start does not.
+        check(
+          second.code() === 0,
+          `the second copy did not hand over: it ended with ${second.code() ?? 'no exit code'}`
+        )
         figure(result, 'second copy ended after', (Date.now() - startedAt) / 1000, 's', undefined, 10)
         const before = (await onScreen()).length
         await waitFor(async () => (await onScreen()).length >= before + 3, 20_000, 'the first copy stopped listening')
@@ -989,69 +1160,97 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         return `the second copy ended by itself, the first went on listening, ${share} % of its words are saved`
       })
 
-      // ensureMeetingsFolder (transcripts.ts) makes a missing folder again at save; a refused save is said by
-      // review/save-failed.tsx and kept for later (features/meetings/unsaved-meeting-keep.ts).
-      await row('moved', async (result) => {
-        const { had } = await meet()
-        const where = await folder()
-        const away = `${where} moved away`
-        const before = await settled()
-        try {
-          renameSync(where, away)
-        } catch (error) {
-          await stop()
-          throw new Error(`the folder cannot be moved while a meeting runs: ${error.code}`)
-        }
-        let outcome = null
-        try {
-          await stop()
-          outcome = await waitFor(
-            async () => {
-              if (transcripts(where).length) return 'saved in a new folder of the same name'
-              return /Couldn't save the transcript/.test(await screen()) ? 'said on screen' : null
-            },
-            60_000,
-            'nothing was saved and nothing was said 60 s after Stop'
+      // Each Stop saves the meeting, then the summary is written into it; speech helpers are released or reused.
+      await row(
+        'twelve',
+        async (result) => {
+          await atBar()
+          const had = await files()
+          const fresh = async () => (await files()).filter((name) => !had.includes(name))
+          const whole = async () => {
+            let state = []
+            await waitFor(
+              async () => {
+                state = await Promise.all((await fresh()).map(async (name) => ({ ...(await read(name)), name })))
+                return state.length === IN_A_ROW && state.every((m) => m.lines.length && m.recapStatus === 'complete')
+              },
+              120_000,
+              'late'
+            ).catch(() => {
+              const seen = state.map((m) => `${m.lines.length} lines, ${m.recapStatus ?? 'no summary'}`).join('; ')
+              throw new Error(`${state.length} of ${IN_A_ROW} meetings saved: ${seen}`)
+            })
+            return state
+          }
+          let third = null
+          let last = null
+          let missed = 0
+          let slowest = 0
+          // What each meeting showed, to hold against what it saved.
+          const kept = []
+          for (let i = 1; i <= IN_A_ROW; i++) {
+            if (await sees('New meeting')) await press('New meeting')
+            missed += await pressUntil(
+              'Start listening',
+              () => sees('Stop meeting'),
+              `meeting ${i}: three presses on "Start listening" started nothing`
+            )
+            // The clock starts once the meeting has: a press that did nothing is no time without speech.
+            const startedAt = Date.now()
+            await showLive()
+            const words = (least) =>
+              waitFor(
+                async () => (await onScreen()).length >= least,
+                startedAt + 60_000 - Date.now(),
+                `meeting ${i} showed fewer than ${least} words after 60 s`
+              )
+            await words(3)
+            slowest = Math.max(slowest, (Date.now() - startedAt) / 1000)
+            await words(20)
+            const shown = await settled()
+            await sleep(Math.max(0, 15_000 - (Date.now() - startedAt)))
+            // Both samples are taken while listening: between meetings the app may or may not have let its speech
+            // helper go (parakeet.ts, idle unload), which is more than a gigabyte and says nothing about a leak.
+            if (i === 3) third = await memory()
+            if (i === IN_A_ROW) last = await memory()
+            missed += await stop()
+            await waitFor(() => sees('Start listening'), 30_000, `no "Start listening" after meeting ${i}`)
+            // The next one is started once this one is in its file: until then the app may still be stopping.
+            await waitFor(async () => (await fresh()).length >= i, 60_000, `meeting ${i} was not saved after 60 s`)
+            // The first 17 characters of a name are its start time, which a later rename keeps.
+            const stamp = (await fresh()).map((name) => name.slice(0, 17)).find((s) => !kept.some((k) => k.stamp === s))
+            kept.push({ stamp, shown })
+          }
+          const state = await whole()
+          const shares = kept.map(({ stamp, shown }) => {
+            const file = state.find((meeting) => meeting.name.startsWith(stamp))
+            return keptShare(shown, spoken((file?.lines ?? []).map((line) => line.text).join(' ')))
+          })
+          figure(result, 'slowest first words', slowest, 's')
+          figure(result, 'fewest words kept in one meeting', Math.round(Math.min(...shares) * 100), '%')
+          const short = shares.flatMap((share, i) => (share >= 0.95 ? [] : [`${i + 1}: ${Math.round(share * 100)} %`]))
+          check(!short.length, `saved without the words that were on screen, meeting ${short.join(', ')}`)
+          figure(result, 'memory in the third meeting', third.mb, 'MB')
+          figure(result, 'in the last', last.mb, 'MB')
+          // A speech helper is started for a meeting and ended after it, so its size is no sign of a leak. What stays
+          // for all twelve must not grow.
+          const stayed = lasting(third.list, last.list)
+          check(stayed.length >= 2, `only ${stayed.length} processes lived from the third meeting to the last`)
+          const then = megabytes(lasting(last.list, third.list))
+          figure(result, 'processes that stay, in the third', then, 'MB')
+          figure(result, 'the same processes in the last', megabytes(stayed), 'MB', undefined, Math.round(then * 1.1))
+          figure(result, 'presses that did nothing', missed, '')
+          await freeze(result, undefined, 1000)
+          check(
+            last.count === third.count,
+            `${third.count} processes in the third meeting (${third.kinds.join(', ')}), ${last.count} in the last (${last.kinds.join(', ')})`
           )
-          result.pictures.push(await picture('folder away'))
-        } finally {
-          // The folder comes back; what was saved meanwhile goes into it.
-          for (const name of transcripts(where)) renameSync(join(where, name), join(away, name))
-          if (existsSync(where)) renameSync(where, `${where} made meanwhile`)
-          renameSync(away, where)
-        }
-        const file = await savedSince(had, 90_000)
-        check(file, `${outcome}, but the meeting is not saved 90 s after the folder came back`)
-        const share = keptShare(before, await wordsOf(file))
-        check(share >= 0.95, `only ${Math.round(share * 100)} % of the words are saved`)
-        return `${outcome}; with the folder back the meeting is in it with ${Math.round(share * 100)} % of the words`
-      })
-
-      // Speech is decoded on the computer and only the AI is over the network, so listening goes on without it.
-      await row('network', async (result) => {
-        const { had } = await meet()
-        const before = (await onScreen()).length
-        gate.set('silent')
-        const goneAt = Date.now()
-        let count = before
-        let grewAt = goneAt
-        let longest = 0
-        while (Date.now() - goneAt < 30_000) {
-          await sleep(1000)
-          const now = (await onScreen()).length
-          if (now > count) grewAt = Date.now()
-          count = now
-          longest = Math.max(longest, Date.now() - grewAt)
-        }
-        gate.set('up')
-        figure(result, 'words that arrived in the 30 s', count - before, '')
-        figure(result, 'longest wait for new words', longest / 1000, 's', undefined, 20)
-        await freeze(result, undefined, 1000)
-        check(count >= before + 5, 'listening did not go on while the network was gone')
-        const { share } = await stopAndKeep(had, await settled())
-        check(share === 100, `${100 - share} % of the words shown are missing from the saved meeting`)
-        return 'listening went on, and every word shown is in the saved meeting'
-      })
+          // Which processes the memory is in, so that a failure says where to look.
+          const moved = changedMemory(third.sizes, last.sizes)
+          return `${IN_A_ROW} meetings saved with lines and summary, ${last.count} processes in the third and the last${moved && `; MB in the third to the last: ${moved}`}`
+        },
+        10 * 60_000
+      )
     } finally {
       gate.close()
     }
