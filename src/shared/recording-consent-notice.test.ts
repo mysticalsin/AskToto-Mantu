@@ -112,6 +112,31 @@ describe('recording-consent-notice', () => {
     expect(detectSpokenConsentObjection(lines).objected).toBe(true)
   })
 
+  // The second person to object says "neither" rather than repeating the first one's words.
+  it.each([
+    'Yo tampoco doy mi consentimiento.',
+    'Tampoco consiento.',
+    'Yo no doy tampoco mi consentimiento.',
+    'Ni yo doy mi consentimiento.',
+    'Eu tampouco dou meu consentimento.',
+    'Tampouco consinto.',
+    'Nem eu dou o meu consentimento.',
+    'Eu também não dou meu consentimento.',
+    'No, yo tampoco consiento.',
+    'Não, eu tampouco consinto.'
+  ])('counts "neither do I" as an objection: %s', (line) => {
+    expect(detectConsentObjection(line).objected).toBe(true)
+    expect(detectSpokenConsentObjection([line]).objected).toBe(true)
+  })
+
+  it.each([
+    'Tampoco tengo el presupuesto.',
+    'Nem eu sei a data.',
+    'No, tampoco doy por cerrado el precio.'
+  ])('does not take another "neither" sentence for an objection: %s', (line) => {
+    expect(detectConsentObjection(line).objected).toBe(false)
+  })
+
   it('does not count the posted notice when it is read aloud', () => {
     expect(detectSpokenConsentObjection([formatRecordingConsentNotice('fr').text]).objected).toBe(false)
   })

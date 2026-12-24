@@ -561,14 +561,15 @@ async function runJsFallback(
       }))
   )
   const decCount = await writeCategory(
+    // Every entry is a promise. The folder keeps its name so pages written earlier stay where they were.
     'decisions',
-    'Decisions & Commitments',
+    'Commitments',
     payload.decisions
       .filter((d) => d.title)
       .map((d, i) => ({
         label: d.title,
         slugBase: jsSlugify(d.date ? `${d.date}-${d.title}` : `${i + 1}-${d.title}`),
-        body: `---\ntype: decision\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
+        body: `---\ntype: commitment\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
       }))
   )
   const connected = (titles: string[]): string =>
@@ -618,7 +619,7 @@ async function runJsFallback(
     `- [People](./people/index.md) (${peopleCount})`,
     `- [Organizations](./organizations/index.md) (${orgsCount})`,
     `- [Projects & Deals](./projects/index.md) (${projCount})`,
-    `- [Decisions & Commitments](./decisions/index.md) (${decCount})`,
+    `- [Commitments](./decisions/index.md) (${decCount})`,
     `- [Meetings](./meetings/index.md) (${mtgCount})`,
     `- [Topics](./topics/index.md) (${topicCount})`,
     '- [Sources](./sources/index.md) (1)',

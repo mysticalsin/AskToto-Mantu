@@ -36,6 +36,7 @@ const KOREAN_NAME = `([\\uAC00-\\uD7AF]{2,4})`
 /** Cross-script name token for code-switching handoffs ("thanks 张伟", "谢谢 Sarah"). */
 const CROSS_SCRIPT_NAME = `(${CJK_ZH_NAME.slice(1, -1)}|${KOREAN_NAME.slice(1, -1)}|${NAME_WORD}(?:\\s+${NAME_WORD})?)`
 
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const MULTILINGUAL_STOP_NAMES = new Set([
   // English
   'a', 'about', 'all', 'also', 'an', 'and', 'anybody', 'anyone', 'are', 'asking', 'at', 'back', 'bad',
@@ -54,9 +55,19 @@ const MULTILINGUAL_STOP_NAMES = new Set([
   // Spanish
   'hola', 'buenos', 'buenas', 'gracias', 'todos', 'todas', 'bienvenido', 'aqui', 'listo', 'lista',
   'bien', 'equipo', 'si', 'claro', 'bueno', 'perdona', 'disculpa', 'el', 'un', 'una', 'en', 'de',
+  // Words that open a sentence after a greeting (English, French, Spanish, Portuguese); none is a first name
+  'after', 'aujourd\'hui', 'alors', 'agora', 'ahora', 'antes', 'apres', 'avant', 'before', 'cette', 'ces',
+  'comment', 'como', 'cuando', 'depois', 'despues', 'donc', 'elles', 'ellos', 'entao', 'entonces', 'eu',
+  'esta', 'este', 'estos', 'estas', 'first', 'hoje', 'hoy', 'how', 'item', 'its', 'je', 'last', 'let', 'leur',
+  'leurs', 'meu', 'minha', 'my', 'next', 'nos', 'nosso', 'nossa', 'nossos', 'nossas', 'notre', 'nous',
+  'nuestro', 'nuestra', 'nuestros', 'nuestras', 'our', 'ours', 'primeiro', 'primero', 'quand', 'quando',
+  'question', 'quick', 'soy', 'sou', 'suis', 'their', 'these', 'they', 'those', 'vamos', 'voces', 'voici',
+  'voila', 'votre', 'vous', 'what', 'when', 'where', 'which', 'who', 'why', 'c\'est',
   // German (essential because German capitalizes all nouns)
   'hallo', 'guten', 'danke', 'zusammen', 'alle', 'hier', 'bereit', 'fertig', 'gut', 'ja', 'nein',
-  'bitte', 'gerne', 'team', 'leute', 'kurz', 'mal', 'noch', 'schon', 'wieder', 'dran', 'der', 'die',
+  'bitte', 'gerne', 'team', 'leute', 'kollegen', 'kolleginnen', 'freunde', 'herrschaften', 'damen', 'herren', 'neu',
+  'lehrer', 'lehrerin', 'entwickler', 'entwicklerin', 'berater', 'beraterin', 'projektleiter', 'projektleiterin',
+  'teamleiter', 'teamleiterin', 'praktikant', 'praktikantin', 'studentin', 'kurz', 'mal', 'noch', 'schon', 'wieder', 'dran', 'der', 'die',
   'das', 'den', 'dem', 'ein', 'eine', 'einem', 'einen', 'im', 'am', 'vom', 'zum', 'zur', 'in', 'mit',
   'von', 'aus', 'bei', 'auf', 'meinung', 'buro', 'buero', 'projekt', 'kunde', 'chef', 'kollege',
   // Italian
@@ -106,6 +117,7 @@ const MULTILINGUAL_STOP_NAMES = new Set([
 ])
 
 /** English / multi-language common verbs/nouns that double as first names (only accept in vocative punctuation or capitalized, never mid-sentence lowercase). */
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const AMBIGUOUS_COMMON_WORD_NAMES = new Set([
   'mark', 'bill', 'will', 'may', 'june', 'april', 'grace', 'hope', 'grant', 'chase', 'art', 'pat', 'rob', 'sue', 'drew', 'max', 'ray', 'joy', 'faith', 'jean', 'guy', 'lane'
 ])
@@ -271,8 +283,9 @@ function cleanExtractedName(raw: string): string | null {
   const maxTokens = isArabicOrCjk ? 3 : 2
   if (parts.length === 0 || parts.length > maxTokens) return null
 
-  const firstNorm = normalizeMultilingualToken(parts[0])
-  if (firstNorm.length < 2 || MULTILINGUAL_STOP_NAMES.has(firstNorm)) return null
+  const firstNorm = normalizeMultilingualToken(parts[0]).replace(/’/g, "'")
+  // "Elle" is a first name; the French pronoun is told apart by its small letter.
+  if (firstNorm.length < 2 || parts[0] === 'elle' || MULTILINGUAL_STOP_NAMES.has(firstNorm)) return null
 
   const firstStartsUpper = /^\p{Lu}/u.test(parts[0])
   const kept: string[] = [parts[0]]
@@ -294,6 +307,7 @@ const PAST_THANKS_PRAISE_RE =
   /(?:^|[\s,])(?:that was|it was|for the|for sharing|for sending|for covering|for walking|earlier|so much for)\b/iu
 
 /** High-precision multilingual self-introduction patterns across 24+ languages (Unicode-native, handles Title Case, lowercase ASR & ALL CAPS). */
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const SELF_INTRO_REGEXES: readonly RegExp[] = [
   // English (with greeting or bare self-intro)
   new RegExp(`(?:^|[\\s,!.?])(?:hi|hello|hey)[\\s,]+(?:everyone[\\s,]+|all[\\s,]+|folks[\\s,]+)?(?:i['’]m|i am|this is|my name is)\\s+${ANY_CASE_NAME}`, 'iu'),
@@ -366,6 +380,7 @@ const SELF_INTRO_REGEXES: readonly RegExp[] = [
 ]
 
 /** High-precision multilingual direct-address handoff patterns (names the NEXT speaker to reply). */
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const ADDRESS_HANDOFF_REGEXES: readonly RegExp[] = [
   // Thanks-style cues (checked against PAST_THANKS_PRAISE_RE so "Thank you, Sarah, that was helpful" is not a handoff)
   new RegExp(
@@ -435,11 +450,21 @@ const ADDRESS_HANDOFF_REGEXES: readonly RegExp[] = [
   new RegExp(`(?:^|[,.\\s])${KOREAN_NAME}(?:님|씨)[,.\\s]*(?:어떻게 생각|부탁|말씀해|차례)`, 'gu')
 ]
 
+/** Written text gives a name its capital, so "Hello, our team" and "Hola, soy nuevo" name nobody. A sentence without
+ *  any capital cannot tell, and scripts without capitals are not affected. */
+function writtenAsName(match: RegExpExecArray, text: string): boolean {
+  if (!/^\p{Ll}/u.test(match[1])) return true
+  const at = match.index + match[0].indexOf(match[1])
+  const before = text.slice(0, at).replace(/^[\s\S]*[.!?…\n]/, '')
+  const after = text.slice(at).replace(/[.!?…\n][\s\S]*$/, '')
+  return !/\p{Lu}/u.test(before + after)
+}
+
 /** Extract a self-introduced speaker name from an utterance in any supported language. */
 export function extractMultilingualSelfIntro(text: string): string | null {
   for (const re of SELF_INTRO_REGEXES) {
     const m = re.exec(text)
-    if (m?.[1]) {
+    if (m?.[1] && writtenAsName(m, text)) {
       const cleaned = cleanExtractedName(m[1])
       if (cleaned) return cleaned
     }
@@ -461,7 +486,7 @@ export function extractMultilingualAddressHandoffs(text: string): string[] {
         const afterMatch = text.slice(m.index + m[0].length)
         if (PAST_THANKS_PRAISE_RE.test(afterMatch)) continue
       }
-      const cleaned = m[1] ? cleanExtractedName(m[1]) : null
+      const cleaned = m[1] && writtenAsName(m, text) ? cleanExtractedName(m[1]) : null
       if (!cleaned) continue
       const key = normalizeMultilingualToken(cleaned)
       if (!seen.has(key)) {

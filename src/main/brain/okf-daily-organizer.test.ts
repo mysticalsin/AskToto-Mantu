@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
@@ -189,6 +189,19 @@ describe('OKF Daily Self-Cleaning Rust Organizer', () => {
       expect(r1.receipt?.filesPruned).toBeGreaterThanOrEqual(1)
       expect(existsSync(staleManaged)).toBe(false)
       expect(existsSync(humanNote)).toBe(true)
+      // A promise keeps its own type and heading; the folder keeps its name so earlier pages stay where they were.
+      const promises = join(brainDir, 'Second-Brain', 'decisions')
+      const promisePages = readdirSync(promises).filter((f) => f !== 'index.md')
+      expect(promisePages.length).toBeGreaterThan(0)
+      for (const page of promisePages) {
+        const text = readFileSync(join(promises, page), 'utf8')
+        expect(text).toContain('type: commitment\n')
+        expect(text).not.toContain('type: decision')
+      }
+      expect(readFileSync(join(promises, 'index.md'), 'utf8')).toContain('# Commitments\n')
+      expect(readFileSync(join(brainDir, 'Second-Brain', 'index.md'), 'utf8')).toContain(
+        '- [Commitments](./decisions/index.md)'
+      )
       expect(existsSync(join(brainDir, 'Second-Brain', 'index.md'))).toBe(true)
       expect(existsSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'))).toBe(true)
       expect(readFileSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'), 'utf8')).toContain(

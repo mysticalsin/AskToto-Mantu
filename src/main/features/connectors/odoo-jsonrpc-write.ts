@@ -97,8 +97,8 @@ export interface OdooWriteDeps {
 
 /**
  * Push a meeting recap or note to Odoo CRM over JSON-RPC:
- * - `odoo_log_meeting_note`: looks up a matching `crm.lead` by title and posts an internal note via
- *   `message_post`; falls back to creating a `crm.lead` entry when no lead matches.
+ * - `odoo_log_meeting_note`: posts an internal note via `message_post` on the one `crm.lead` named
+ *   exactly like the meeting; creates a `crm.lead` entry when none or several are.
  * - `odoo_create_crm_lead`: creates a new `crm.lead` record with title and recap summary.
  */
 export async function writeOdooMeeting(
@@ -133,23 +133,22 @@ export async function writeOdooMeeting(
     if (!auth.ok) return { ok: false, error: safe(auth.error.message, key) }
 
     if (toolName === 'odoo_log_meeting_note') {
-      const searchTerm = title
-        .replace(/[%_\\]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 80)
-      if (searchTerm) {
+      // A stand-in title names no meeting, so it never picks an existing lead.
+      if (!/^(meeting recap|untitled meeting)$/i.test(title)) {
         const found = await rpcCall(rpcUrl.toString(), pinned.fetch, {
           database,
           uid: auth.uid,
           key,
           model: 'crm.lead',
-          method: 'search',
-          params: [[['name', 'ilike', searchTerm]]],
-          kwargs: { limit: 1 }
+          method: 'search_read',
+          // =ilike is the whole name, case ignored; its wildcards are escaped. Two rows mean the name is not unique.
+          params: [[['name', '=ilike', title.replace(/[%_\\]/g, '\\$&')]]],
+          kwargs: { fields: ['name'], limit: 2 }
         })
-        if (found.ok && Array.isArray(found.result) && typeof found.result[0] === 'number') {
-          const leadId = found.result[0]
+        const leads =
+          found.ok && Array.isArray(found.result) ? (found.result as { id?: unknown; name?: unknown }[]) : []
+        const leadId = leads.length === 1 ? leads[0]?.id : null
+        if (typeof leadId === 'number') {
           const posted = await rpcCall(rpcUrl.toString(), pinned.fetch, {
             database,
             uid: auth.uid,
@@ -160,7 +159,8 @@ export async function writeOdooMeeting(
             kwargs: { body: bodyText, message_type: 'comment' }
           })
           if (!posted.ok) return posted
-          return { ok: true, result: { model: 'crm.lead', id: leadId, action: 'message_post' } }
+          const name = String(leads[0]?.name ?? title)
+          return { ok: true, result: { model: 'crm.lead', id: leadId, name, action: 'message_post' } }
         }
       }
     }
@@ -174,7 +174,7 @@ export async function writeOdooMeeting(
       params: [{ name: title, description: bodyText }]
     })
     if (!created.ok) return created
-    return { ok: true, result: { model: 'crm.lead', id: created.result, action: 'create' } }
+    return { ok: true, result: { model: 'crm.lead', id: created.result, name: title, action: 'create' } }
   } finally {
     await pinned.close()
   }

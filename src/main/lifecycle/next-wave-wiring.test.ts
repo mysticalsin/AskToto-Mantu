@@ -9,6 +9,11 @@ vi.mock('electron', () => ({
   app: { getPath: () => '/tmp', isPackaged: false },
   powerMonitor: { on: vi.fn(), removeListener: vi.fn() }
 }))
+vi.mock('../brain/store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../brain/store')>()),
+  loadEntitySlugs: vi.fn(async () => []),
+  loadPerson: vi.fn(async () => null)
+}))
 vi.mock('../speech-cache-exclusion', () => ({ excludeSpeechCachesFromBackup: vi.fn(async () => undefined) }))
 vi.mock('../infra/scheduler/meeting-detect-poll', () => ({
   startMeetingDetectPoll: vi.fn(() => ({ sync: vi.fn(), wake: vi.fn(), stop: vi.fn(), isArmed: vi.fn(() => false) }))
@@ -26,7 +31,14 @@ vi.mock('../infra/scheduler/main-stall-monitor', () => ({
 import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
 import { importRecapSystemPrefixFor } from '../import-recap'
 import { buildSystem } from '../personas'
-import { bootNextWaveRuntime, createJsonStore, type JsonStoreFs } from './next-wave-wiring'
+import { loadEntitySlugs, loadPerson } from '../brain/store'
+import { LocalMcpServer } from '../features/local-mcp/mcp-server'
+import {
+  bootNextWaveRuntime,
+  createJsonStore,
+  createProductionNextWaveWiring,
+  type JsonStoreFs
+} from './next-wave-wiring'
 
 const tempDirs: string[] = []
 
@@ -431,5 +443,35 @@ describe('the chosen recap template reaches the recap prompt', () => {
     expect(recapSystem()).toBe(untouched)
     expect(importRecapSystemPrefixFor('sales')).toBe(untouchedImport)
     await runtime.dispose()
+  })
+})
+
+describe('person lookup by name', () => {
+  it('takes an exact name first, lists several matches and picks none', async () => {
+    const people = ['Joanne Park', 'Anne', 'Sam Lee', 'Sam Ortiz']
+    vi.mocked(loadEntitySlugs).mockResolvedValue(people)
+    vi.mocked(loadPerson).mockImplementation(async (_s, slug) => ({ name: slug, stance_trail: [] }) as never)
+    const running = vi.spyOn(LocalMcpServer.prototype, 'isRunning')
+    const runtime = createProductionNextWaveWiring({
+      ipcMain: { handle: () => {} },
+      assertMainWindow: () => {},
+      requireAuth: () => true,
+      userDataDir: makeTempDir(),
+      getMainWindow: () => null,
+      isListening: () => false,
+      getSettings: () => ({ profile: { name: 'Owner' } }) as never
+    })
+    try {
+      await runtime.dispose()
+      const server = running.mock.contexts[0] as unknown as {
+        providers: { get_person_brief(a: { name: string }): Promise<unknown> }
+      }
+      const ask = (name: string) => server.providers.get_person_brief({ name })
+      await expect(ask('Anne')).resolves.toMatchObject({ name: 'Anne' })
+      await expect(ask('Sam')).resolves.toEqual({ matches: [{ name: 'Sam Lee' }, { name: 'Sam Ortiz' }] })
+      await expect(ask('')).resolves.toBeNull()
+    } finally {
+      running.mockRestore()
+    }
   })
 })

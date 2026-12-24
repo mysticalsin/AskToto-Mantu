@@ -72,7 +72,7 @@ an overview, or jump straight to an entity/meeting page if you already have its 
 
 A "Current facts" row shows a value only once it is human-verified/-pinned/-edited, or the extraction was
 tagged EXTRACTED; anything weaker reads "not established" \u2014 never a guessed figure. A row's Source column
-either cites the meeting it came from, or reads "edited by you" for a human-entered value. Treat every
+either cites the meeting it came from, reads "edited by you" for a human-entered value, or reads "source not recorded". Treat every
 page here as a derived summary to verify, not a source of record \u2014 the linked \`resource\` JSON and the
 original meeting are the ground truth.
 `

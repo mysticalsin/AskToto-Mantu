@@ -133,11 +133,12 @@ const DEADLINE_WORDS: ReadonlySet<string> = new Set([
 
 const DEADLINE_PATTERN = /^(?:\d{1,2}(?::\d{2})?(?:am|pm|h\d{0,2})|\d{1,2}(?:st|nd|rd|th))$/i
 
+// A retraction cue is a command only when it stands alone, between pauses. Inside a sentence it is ordinary words.
 const STRONG_CUE_RE =
-  /(?<![\p{L}\p{N}_-])(?:(?:actually|sorry|wait|no)[, ]+)?(scratch\s+that|strike\s+that|scrap\s+that|never\s+mind|cancel\s+that|forget\s+that)(?![\p{L}\p{N}_-])/iu
+  /(?<=(?:^|[,.;:!?…—\n])[ \t]*)(?:(?:actually|sorry|wait|no)[, ]+)?(scratch\s+that|strike\s+that|scrap\s+that|never\s+mind|cancel\s+that|forget\s+that)(?=[ \t]*(?:[,.;:!?…—\n]|$))/iu
 
 const WEAK_CUE_RE =
-  /(?<![\p{L}\p{N}_-])(no\s+wait|wait\s+no|no\s+actually|actually\s+no|sorry\s+no|wait\s+actually)(?![\p{L}\p{N}_-])/iu
+  /(?<=(?:^|[,.;:!?…—\n])[ \t]*)(no\s+wait|wait\s+no|no\s+actually|actually\s+no|sorry\s+no|wait\s+actually)(?=[ \t]*(?:[,.;:!?…—\n]|$))/iu
 
 const OR_SORRY_RE = new RegExp(
   `(?<![\\p{L}\\p{N}'’\\-])(${WORD_SRC}),?\\s+or\\s+(${WORD_SRC}),\\s*sorry(?![\\p{L}\\p{N}'’\\-])`,
@@ -206,23 +207,12 @@ function findRetractionStart(text: string, cueStart: number): number {
   return 0
 }
 
-function applyOneRetraction(
-  text: string,
-  cueRe: RegExp,
-  minReplacementWords: number,
-  requirePauseAfterSentenceBreak: boolean
-): string | null {
+function applyOneRetraction(text: string, cueRe: RegExp, minReplacementWords: number): string | null {
   const match = cueRe.exec(text)
   if (!match || match.index === undefined) return null
 
   const cueStart = match.index
   const cueEnd = cueStart + match[0].length
-  const beforeCueTrimmed = text.slice(0, cueStart).replace(/[ \t]+$/, '')
-  const afterSentenceBreak = /[.!?]$/.test(beforeCueTrimmed)
-  if (requirePauseAfterSentenceBreak && afterSentenceBreak && !/^[,.;:!?]/.test(text.slice(cueEnd))) {
-    return null
-  }
-
   const retractStart = findRetractionStart(text, cueStart)
   const retractedSlice = text.slice(retractStart, cueStart)
   if (countSubstantiveWords(retractedSlice) === 0) return null
@@ -250,12 +240,12 @@ function applyOneRetraction(
 function applyPhraseRetractions(text: string): string {
   let out = text
   for (let i = 0; i < 6; i += 1) {
-    const strongNext = applyOneRetraction(out, STRONG_CUE_RE, 0, false)
+    const strongNext = applyOneRetraction(out, STRONG_CUE_RE, 0)
     if (strongNext !== null && strongNext !== out) {
       out = strongNext
       continue
     }
-    const weakNext = applyOneRetraction(out, WEAK_CUE_RE, 2, true)
+    const weakNext = applyOneRetraction(out, WEAK_CUE_RE, 2)
     if (weakNext !== null && weakNext !== out) {
       out = weakNext
       continue

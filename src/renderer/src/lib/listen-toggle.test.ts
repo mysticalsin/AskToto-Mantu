@@ -196,7 +196,7 @@ describe('runListenToggle', () => {
     expect(STOP_STILL_FINISHING_MSG.length).toBeLessThanOrEqual(80)
   })
 
-  it('says the meeting is being saved instead of refusing', () => {
-    expect(STOP_STILL_FINISHING_MSG).toBe('Saving your meeting...')
+  it('says the meeting is being saved and that Start has to be pressed again', () => {
+    expect(STOP_STILL_FINISHING_MSG).toBe('Saving your meeting. Press Listen again in a moment.')
   })
 })

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IntelBriefSchema, type IntelBrief } from '@shared/live-coach/company-intel'
-import { enrichBriefWithPrepDossier } from './prep-dossier'
+import { buildDeterministicDossier, enrichBriefWithPrepDossier } from './prep-dossier'
 
 const BANNED_WORDS_RE =
   /\b(delve|landscape|pivotal|crucial|leverage|streamline|empower|foster|robust|cutting-edge|holistic|synergy|paradigm)\b/i
@@ -353,5 +353,19 @@ describe('enrichBriefWithPrepDossier', () => {
     expect(summaries.some((s) => s.includes('Tier-1 engineering partners'))).toBe(true)
     expect(summaries.some((s) => s.includes('Fifth highlight'))).toBe(false)
     expect(summaries.some((s) => s.includes('Claire Laurent'))).toBe(true)
+  })
+})
+
+describe('research is not history', () => {
+  it('never continues a thread or picks up a conversation from research', () => {
+    const dossier = buildDeterministicDossier({
+      company: 'Contoso',
+      bullets: [],
+      memoryContext: [{ title: 'Agent research', summary: 'Contoso is opening a plant.', source: 'research' }]
+    })
+    const said = [...dossier.howToWorkWithThem, ...dossier.callGamePlan].join('\n')
+    expect(said).not.toMatch(/Continue the thread|Pick up directly|Agent research/)
+    expect(said).toContain('No prior Mantu Intelligence history on Contoso')
+    expect(dossier.memoryContext).toHaveLength(1)
   })
 })

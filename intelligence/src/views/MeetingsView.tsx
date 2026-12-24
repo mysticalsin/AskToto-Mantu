@@ -307,9 +307,9 @@ const MeetingRow = memo(function MeetingRow({
       <span
         className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
         style={{ background: hasSentiment ? bandColor[meeting.sentiment] : 'rgba(255,255,255,0.28)' }}
-        title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
+        title={hasSentiment ? `Mood: ${bandLabel[meeting.sentiment]}` : 'No mood recorded'}
       />
-      {hasSentiment && <span className="sr-only">{bandLabel[meeting.sentiment]}</span>}
+      {hasSentiment && <span className="sr-only">Mood: {bandLabel[meeting.sentiment]}</span>}
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/60">{shortDate(meeting.date) || 'Undated'}</span>
       <span className="min-w-[180px] flex-1 text-sm text-white/85 [overflow-wrap:anywhere]">
         <OpensMeeting file={meeting.file}>{meeting.title24}</OpensMeeting>

@@ -110,6 +110,40 @@ describe('MeetingStartActivationAuthority', () => {
     expect(authority.hasPending(frame)).toBe(false)
   })
 
+  it('a click made while the last meeting is being saved starts the next one, once', () => {
+    const { authority, current, frame, setNow } = make()
+    const set = (change: Partial<MeetingStartActivationState>) => Object.assign(current, change)
+    const release = () => {
+      authority.meetingReleased()
+      set({
+        isMeetingStopping: false,
+        context: { ...current.context, contextRevision: current.context.contextRevision + 1 }
+      })
+    }
+    authority.mint(frame, MEETING_START_ACTION) // left over from before the Stop
+    set({ isMeetingStopping: true })
+    release()
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+
+    set({ isMeetingStopping: true })
+    authority.mint(frame, MEETING_START_ACTION)
+    release()
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(true)
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+
+    set({ isMeetingStopping: true })
+    authority.mint(frame, MEETING_START_ACTION)
+    release()
+    release() // it moves on once, not from meeting to meeting
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+
+    set({ isMeetingStopping: true })
+    authority.mint(frame, MEETING_START_ACTION)
+    release()
+    setNow(600) // its time runs from the click
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+  })
+
   it('names why a mint is refused, in the order the checks run, without changing what mint does', () => {
     const { authority, current, frame } = make()
     const denial = (override: Partial<MeetingStartActivationState>, f = frame) => {

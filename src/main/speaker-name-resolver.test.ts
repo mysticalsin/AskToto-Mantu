@@ -18,6 +18,36 @@ describe('Multi-signal real speaker name resolver', () => {
     expect(extractAddressHandoffNames('David, can you walk us through Q4?')).toContain('David')
   })
 
+  it.each([
+    'Bonjour, notre équipe se réunit lundi.',
+    'Bonjour Notre équipe se réunit lundi.',
+    'Bonjour, alors on commence.',
+    'Bonjour, voici le plan.',
+    'Bonjour, c’est notre plan.',
+    'Hello, our team meets on Monday.',
+    'Hi, my question is about the plan.',
+    'Hi, quick update.',
+    'Hey, what about the budget?',
+    'Hola, nuestro equipo se reúne.',
+    'Hola, entonces empezamos.',
+    'Gracias, ahora el plan.',
+    'Olá, nosso time se reúne.',
+    'Olá, então vamos começar.',
+    'Obrigado, agora o plano.'
+  ])('takes no name from the ordinary word after a greeting: %s', (text) => {
+    expect(extractAddressHandoffNames(text)).toEqual([])
+    expect(extractSelfIntroName(text)).toBeNull()
+  })
+
+  it('keeps Elle as a name and leaves the pronoun alone', () => {
+    expect(extractAddressHandoffNames('Thanks, Elle, over to you.')).toEqual(['Elle'])
+    expect(extractAddressHandoffNames('Bonjour, elle arrive bientôt.')).toEqual([])
+  })
+
+  it('keeps the name before a lowercase question', () => {
+    expect(extractAddressHandoffNames('hey sarah what do you think')).toEqual(['Sarah'])
+  })
+
   it('fuses screen OCR, self-intro, address handoff, calendar expansion, and N-1 elimination cleanly', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({

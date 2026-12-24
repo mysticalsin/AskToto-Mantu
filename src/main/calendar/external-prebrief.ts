@@ -330,7 +330,14 @@ export async function buildExternalPreBrief(
 
   const monid =
     enricher && externalInfo.externalAttendees.length > 0
-      ? await runEnricherWithTimeout(enricher, ev, externalInfo, baseCompany, MONID_PREBRIEF_TIMEOUT_MS)
+      ? await runEnricherWithTimeout(
+          enricher,
+          ev,
+          externalInfo,
+          // A guessed company can carry words of the meeting subject: only an account name or the domain goes out.
+          ctx.kind === 'ready' ? ctxCompany : inferCompanyName(externalInfo),
+          MONID_PREBRIEF_TIMEOUT_MS
+        )
       : null
 
   const company = monid?.company?.name?.trim() ? clip(monid.company.name, 120) : baseCompany

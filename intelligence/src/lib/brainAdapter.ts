@@ -23,6 +23,7 @@ import type {
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
 import { localDay } from '../../../src/shared/brain-decision-labels'
+import { classifyExternalMeeting } from '../../../src/shared/mantu-domains'
 import { adaptCalls } from './opportunity/adapt.ts'
 import { categorize, groundingOf, toInsights } from './coachingInsights.ts'
 import { evidenceForMeetings, meetingSignal } from './meetingContent.ts'
@@ -228,6 +229,8 @@ export interface BrainRead {
   accounts: BrainAccount[]
   deals: BrainDeal[]
   meetings?: BrainMeeting[]
+  /** Past calendar meetings: who was invited, and the meeting file each one was recorded as. */
+  agendaHistory?: Array<{ linkedMeetingFile?: string; attendees: Array<{ name?: string; email?: string }> }>
   /** Deal decisions keyed by deal slug. Absent on an older host. */
   decisions?: Record<string, BrainDecision>
   /** The decisions sidecar could not be read on this device (decisions is then empty). */
@@ -379,7 +382,8 @@ function toDeal(
   d: BrainDeal,
   accountBySlug: Map<string, BrainAccount>,
   meetingsByFile: Map<string, BrainMeeting>,
-  decisions: Record<string, BrainDecision>
+  decisions: Record<string, BrainDecision>,
+  withOutsiders: ReadonlySet<string>
 ): Deal {
   // raised_by and was_deciding_factor are deliberately absent: the signal extraction schema has no
   // "who raised this" or "was this the deciding factor" field to ground either in, and the previous
@@ -398,9 +402,9 @@ function toDeal(
     },
     confidence: confidenceOf(sig.confidence)
   }))
-  // Per-call quality timeline: join the deal's meeting refs to their extractions' sentiment. The
-  // sentiment IS the qualitative grade (same good/mixed/concerning vocabulary); meetings whose
-  // extraction hasn't landed yet (backfill still running) simply don't appear rather than guessing.
+  // Per-call mood timeline: join the deal's meeting refs to their extractions' sentiment. `grade` holds
+  // that mood and nothing else, and is labelled as a mood; meetings whose extraction hasn't landed yet
+  // (backfill still running) simply don't appear rather than guessing.
   const dealMeetings = d.meetings ?? []
   const call_grades = dealMeetings
     .map((ref) => {
@@ -412,7 +416,7 @@ function toDeal(
         label: m.title24 || ref.title,
         grade: m.sentiment,
         note: (m.topics ?? []).slice(0, 3).join(' · '),
-        is_client_facing: m.account ? true : undefined
+        is_client_facing: m.account && withOutsiders.has(ref.file) ? true : undefined
       }
     })
     .filter((g): g is NonNullable<typeof g> => g !== null)
@@ -578,7 +582,13 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   // checkpoint, not visible Intelligence until index.json says the source completed successfully.
   const indexedMeetings = (b.meetings ?? []).filter((m) => rawIngested[m.source_file]?.ok)
   const meetingsByFile = new Map(indexedMeetings.map((m) => [m.source_file, m]))
-  const deals = rawDeals.map((d) => toDeal(d, accountByKey, meetingsByFile, b.decisions ?? {}))
+  // A meeting about a client is not a meeting with one: somebody from outside has to have been invited.
+  const withOutsiders = new Set(
+    (b.agendaHistory ?? []).flatMap((r) =>
+      r.linkedMeetingFile && classifyExternalMeeting(r.attendees).isExternal ? [r.linkedMeetingFile] : []
+    )
+  )
+  const deals = rawDeals.map((d) => toDeal(d, accountByKey, meetingsByFile, b.decisions ?? {}, withOutsiders))
   const dealById = new Map(deals.map((d) => [d.bid_id, d]))
   const insights = toInsights(rawDeals)
   const dealByFile = new Map(
@@ -631,7 +641,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
         community_label: '',
         ref: ref?.file,
         date: ref?.date,
-        is_client_facing: ref && meetingsByFile.get(ref.file)?.account ? true : undefined,
+        is_client_facing:
+          ref && meetingsByFile.get(ref.file)?.account && withOutsiders.has(ref.file) ? true : undefined,
         last_touch: t?.lastTouch,
         days_quiet: t?.daysQuiet,
         freshness: t?.freshness,
