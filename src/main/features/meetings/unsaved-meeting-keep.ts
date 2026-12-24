@@ -2,7 +2,6 @@ import { copyFile, mkdir, readdir, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SaveMeeting, Settings } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
-import { resolveMeetingsFolder } from '../../infra/storage/paths'
 import { isOpenAccountName, settledMark } from '../../memory-partition/item-owner'
 import { ensureMeetingsFolder, writeSaved } from '../../transcripts'
 import { buildDraftTranscriptDocument } from './draft-transcript-document'
@@ -37,8 +36,7 @@ export async function restoreKeptMeetings(settings: Settings): Promise<void> {
   // Another account's copy waits for that account: the folder open now may be someone else's.
   const names = (await readdir(dir).catch((): string[] => [])).filter(isOpenAccountName)
   if (!names.length) return
-  ensureMeetingsFolder(settings)
-  const folder = resolveMeetingsFolder(settings)
+  const folder = await ensureMeetingsFolder(settings)
   for (const name of names) {
     if (!name.startsWith('.autosave-draft-') || !name.endsWith('.md')) continue
     const target = join(folder, name)

@@ -7,7 +7,8 @@
  * `scripts/tar-bz2-extract.mjs`, verifies the extracted ONNX byte length + SHA-256, and atomically
  * renames it into `<userData>/models/speaker/segmentation.onnx`.
  */
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, statfsSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statfsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -87,7 +88,7 @@ export function resolveSegmentationModelPath(
 
 async function fileMatchesPinned(filePath: string, expectedBytes: number, expectedSha256: string): Promise<boolean> {
   try {
-    if (statSync(filePath).size !== expectedBytes) return false
+    if ((await stat(filePath)).size !== expectedBytes) return false
     const actual = await sha256OfFile(filePath)
     return actual.toLowerCase() === expectedSha256.toLowerCase()
   } catch {

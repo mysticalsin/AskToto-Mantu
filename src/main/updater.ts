@@ -31,7 +31,7 @@ import { IPC, type UpdateCheckResult } from '@shared/ipc'
 import { mainLog as log } from './logger'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { showQuietNotification } from './quiet-output'
-import { readTrustedAdminManaged } from './win-security'
+import { adminPolicyText } from './sign-in-files'
 import { meetingListening, whenMeetingOver } from './infra/scheduler/meeting-quiet'
 
 /** Enterprise governance: IT can freeze the version fleet-wide by deploying an admin managed-config with
@@ -48,10 +48,10 @@ export function configDisablesAutoUpdate(configText: string): boolean {
 }
 
 function autoUpdateDisabledByPolicy(): boolean {
-  // readTrustedAdminManaged() reads through the same held fd that verified win32 admin-trust, closing
+  // adminPolicyText() comes from a read through the same held fd that verified win32 admin-trust, closing
   // the check-path/read-path TOCTOU a `trustedAdminManagedPath() ? readFileSync(path) : ...` pattern
   // would reopen.
-  const content = readTrustedAdminManaged()
+  const content = adminPolicyText()
   return content ? configDisablesAutoUpdate(content) : false
 }
 
@@ -76,7 +76,7 @@ export function configUpdateFeedUrl(configText: string): string | null {
  * an HTTPS directory serving latest.yml + the installer, which IT can host on any internal static host.
  */
 function applyAdminUpdateFeed(autoUpdater: { setFeedURL: (opts: { provider: string; url: string }) => void }): void {
-  const content = readTrustedAdminManaged()
+  const content = adminPolicyText()
   const url = content ? configUpdateFeedUrl(content) : null
   if (url) {
     autoUpdater.setFeedURL({ provider: 'generic', url })
@@ -86,7 +86,7 @@ function applyAdminUpdateFeed(autoUpdater: { setFeedURL: (opts: { provider: stri
 
 /** The org's admin-policy update feed, or null. The manual check and Update now both follow it (D7-6). */
 function adminUpdateFeedUrl(): string | null {
-  const content = readTrustedAdminManaged()
+  const content = adminPolicyText()
   return content ? configUpdateFeedUrl(content) : null
 }
 

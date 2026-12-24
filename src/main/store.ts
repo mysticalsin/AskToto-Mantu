@@ -13,7 +13,8 @@ import {
   openSync,
   writeSync,
   fsyncSync,
-  closeSync
+  closeSync,
+  type Stats
 } from 'node:fs'
 import { join } from 'node:path'
 import { cpus, totalmem as physicalTotalMemory } from 'node:os'
@@ -57,10 +58,13 @@ import { openSealedCredential } from './sealed-credential'
 import {
   adminManagedConfigPath,
   readManagedPolicyAuthorityFile,
+  type MachinePolicy,
   type ManagedPolicyAuthorityRead,
   readTrustedAdminManaged
 } from './win-security'
 import { AdminManagedCache, type AdminPolicyIdentity } from './admin-managed-cache'
+import { answersFromMemory, forgetKnownFiles, knownFile, knownToExist, statLater } from './infra/storage/known-files'
+import { knownMachinePolicy } from './sign-in-files'
 import {
   getPublishedSettingsObservation,
   getSettingsObservationEpoch,
@@ -129,32 +133,39 @@ let freshAdminRead: ManagedPolicyAuthorityRead | null = null
 let freshUserManagedRead: ManagedPolicyAuthorityRead | null = null
 const adminCache = new AdminManagedCache({
   readIdentity: adminPolicyIdentity,
-  readTrusted: () => {
-    if (freshAdminRead)
-      return freshAdminRead.status === 'present' ? policyText(Buffer.from(freshAdminRead.bytes).toString('utf8')) : null
-    return readTrustedAdminManaged()
-  }
+  readTrusted: () => readTrustedAdminManaged()
 })
+/** The machine policy that counts now: what an authority boundary has just read, else what the running app knows. */
+function machinePolicy(): MachinePolicy {
+  if (freshAdminRead?.status === 'present')
+    return { text: policyText(Buffer.from(freshAdminRead.bytes).toString('utf8')), state: 'present' }
+  if (freshAdminRead) return { text: null, state: freshAdminRead.status === 'absent' ? 'absent' : 'unknown' }
+  if (answersFromMemory()) return knownMachinePolicy()
+  const text = adminCache.read()
+  return { text, state: adminPolicyPathState }
+}
 export const adminManagedContent = (): string | null => {
-  if (freshAdminRead?.status === 'invalid') {
-    managedPolicyAuthority.setUnreadable('admin')
-    return null
-  }
+  const { text, state } = machinePolicy()
   return managedPolicyAuthority.readAdminContent(
-    () => adminCache.read(),
-    () => adminPolicyPathState
+    () => text,
+    () => state
   )
 }
 export function resetAdminManagedCache(): void {
   adminCache.reset()
+  forgetKnownFiles(adminManagedConfigPath())
   clearPolicyParseCaches()
   managedPolicyAuthority.setAdminReadable(true)
   adminPolicyPathState = 'unknown'
 }
 export const resetAdminManagedCacheForTests = resetAdminManagedCache
 const settingsPath = () => join(dir(), 'settings.json')
+/** After the app itself wrote or moved settings.json: the next reading asks the disk again. */
+function forgetSettings(): void {
+  _settingsCache = null
+  forgetKnownFiles(settingsPath())
+}
 const keyPath = (provider: KeyId) => join(dir(), `key-${provider}.bin`)
-const fileExists = (path: string): boolean => existsSync(path)
 
 /** Package facts and pre-initialization absence are bound once before the first settings read. */
 export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
@@ -435,6 +446,8 @@ function readUserRawDecoded(secondLook = false): Record<string, unknown> | null 
       return null
     }
     if (!safeStorage.isEncryptionAvailable()) {
+      // Windows opens its key only once the app is ready: a reading before that says nothing about the file.
+      if (process.platform === 'win32' && app.isReady?.() === false) return null
       const recovered = fallbackSettings(settingsPath(), recoveryIo)
       if (recovered) return recovered
       preserveUnreadableSettings(
@@ -509,19 +522,28 @@ export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof mig
     path: settingsPath(),
     ...settingsCodec(tryParseSettingsBuffer, [ENC_MARKER_V1, ENC_MARKER_V2], serializeUserRaw),
     log: mainLog,
-    onWritten: () => (_settingsCache = null),
+    onWritten: forgetSettings,
     ...tuning
   })
 }
 // Settings memoisation keyed on mtimes of settings.json, user managed-config, and admin managed-config.
-function safeStat(p: string): { mtime: number; size: number; ino: number; absent?: false } | { absent: true } | null {
-  try {
-    const s = statSync(p)
-    return { mtime: s.mtimeMs, size: s.size, ino: s.ino }
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { absent: true } : null
-  }
-}
+type FileState = { mtime: number; size: number; ino: number; absent?: false } | { absent: true }
+const fileState = (s: Stats | null): FileState =>
+  s ? { mtime: s.mtimeMs, size: s.size, ino: s.ino } : { absent: true }
+/** In the running app from memory: settings are read far too often to ask the disk each time. */
+const safeStat = (p: string): FileState | null =>
+  knownFile<FileState | null>(
+    'stat',
+    p,
+    () => {
+      try {
+        return fileState(statSync(p))
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { absent: true } : null
+      }
+    },
+    async () => fileState(await statLater(p))
+  )
 const safeMtime = (p: string): number => {
   const st = safeStat(p)
   return st && !st.absent ? st.mtime : 0
@@ -533,7 +555,8 @@ interface SettingsCache {
   userPath: string
   userMtime: number
   managedMtime: number
-  adminMtime: number
+  /** The machine policy's modification time, or in the running app the policy itself. */
+  admin: number | string
   scope: string | null
 }
 let _settingsCache: SettingsCache | null = null
@@ -563,7 +586,6 @@ export function resetSettingsCacheForTests(): void {
   _settingsCache = null
   _userManagedCache = null
   clearPolicyParseCaches()
-  releaseSettingsMtimeLease()
   freshLeanSpeechAuthority.reset()
   managedPolicyAuthority.reset()
 }
@@ -584,6 +606,8 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
       return { user, admin }
     },
     setReads: (user, admin) => {
+      // A boundary without an answer refuses its own caller. Its settings, worked out without the policy, must not stay.
+      if (freshUserManagedRead?.status === 'invalid' || freshAdminRead?.status === 'invalid') _settingsCache = null
       freshUserManagedRead = user
       freshAdminRead = admin
     },
@@ -604,28 +628,13 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
   })
 }
 
-type SettingsMtimes = Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'adminMtime'>
+type SettingsMtimes = Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'admin'>
 
-/** Active only after leaseSettingsMtimes. A hot poll (the overlay cursor watch) reuses one stat snapshot. */
-let mtimeLeaseUntil = 0
-let mtimeLeaseReuseMs = 0
-let mtimeLeaseValue: (SettingsMtimes & { takenAt: number }) | null = null
-
-/**
- * Reuse settings mtimes for `ttlMs` so a frame-rate poll does not statSync on every call.
- * setSettings still drops the parsed cache, so an in-process write is visible on the next read.
- * An external write waits out the lease. releaseSettingsMtimeLease() ends it immediately.
- */
-export function leaseSettingsMtimes(ttlMs: number): void {
-  const until = Date.now() + ttlMs
-  if (until > mtimeLeaseUntil) mtimeLeaseUntil = until
-  if (ttlMs > mtimeLeaseReuseMs) mtimeLeaseReuseMs = ttlMs
-}
-
-export function releaseSettingsMtimeLease(): void {
-  mtimeLeaseUntil = 0
-  mtimeLeaseReuseMs = 0
-  mtimeLeaseValue = null
+/** `state` stands in for a text that is not there: an untrusted file that appears must be noticed too. */
+function machinePolicyIdentity(): number | string {
+  if (!answersFromMemory()) return safeMtime(adminManagedConfigPath())
+  const { text, state } = knownMachinePolicy()
+  return text ?? state
 }
 
 function readSettingsMtimes(): SettingsMtimes {
@@ -637,28 +646,12 @@ function readSettingsMtimes(): SettingsMtimes {
     userPath: settingsPath(),
     userMtime: safeMtime(settingsPath()),
     managedMtime: safeMtime(join(dir(), 'managed-config.json')),
-    adminMtime: safeMtime(adminManagedConfigPath())
+    admin: machinePolicyIdentity()
   }
-}
-
-function currentSettingsMtimes(): SettingsMtimes {
-  const now = Date.now()
-  if (
-    mtimeLeaseValue &&
-    now < mtimeLeaseUntil &&
-    now - mtimeLeaseValue.takenAt < mtimeLeaseReuseMs &&
-    mtimeLeaseValue.userPath === settingsPath()
-  ) {
-    return mtimeLeaseValue
-  }
-  const fresh = readSettingsMtimes()
-  if (now < mtimeLeaseUntil) mtimeLeaseValue = { ...fresh, takenAt: now }
-  else mtimeLeaseValue = null
-  return fresh
 }
 
 export function getSettings(): Settings {
-  const m = currentSettingsMtimes()
+  const m = readSettingsMtimes()
   const scope = profileScope()
   if (
     _settingsCache?.scope === scope &&
@@ -666,7 +659,7 @@ export function getSettings(): Settings {
     _settingsCache.userPath === m.userPath &&
     _settingsCache.userMtime === m.userMtime &&
     _settingsCache.managedMtime === m.managedMtime &&
-    _settingsCache.adminMtime === m.adminMtime
+    _settingsCache.admin === m.admin
   ) {
     publishSettingsSnapshot(_settingsCache.value, _settingsCache.readable)
     return _settingsCache.value
@@ -758,7 +751,9 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
-  value = withFirstReadyProvider(value, stored && [raw, managed], getAllowedProviders, (id) => fileExists(keyPath(id)))
+  value = withFirstReadyProvider(value, stored && [raw, managed], getAllowedProviders, (id) =>
+    knownToExist(keyPath(id))
+  )
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -863,7 +858,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     onDisk = saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
   } catch (e) {
     // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
-    _settingsCache = null
+    forgetSettings()
     throw new Error(
       `Couldn't save settings — Métis can't write to its data folder${
         e instanceof Error && e.message ? ` (${e.message})` : ''
@@ -871,7 +866,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     )
   }
   if (onDisk) retireRecoveredCopy(settingsPath()) // the backup stays while the new file is still waiting
-  _settingsCache = null // invalidate so getSettings re-reads the just-written file
+  forgetSettings() // so getSettings re-reads the just-written file
   return getSettings()
 }
 
@@ -939,7 +934,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
   }
 
   archiveMasterKeyForRecovery(backupDir, moved)
-  _settingsCache = null
+  forgetSettings()
   _apiKeyCache.clear()
   return { backupDir, files: moved }
 }
@@ -975,6 +970,7 @@ export function setApiKey(provider: KeyId, key: string): void {
   }
   // Atomic write: a crash mid-write must not leave a truncated/corrupt key file.
   writeSealedBlobAtomic(p, blob, "Couldn't save your API key — Métis can't write to its data folder")
+  forgetKnownFiles(p)
   _apiKeyCache.delete(provider)
   forgetRefusal('provider-api-key', provider)
   _settingsCache = null
@@ -986,7 +982,8 @@ export function clearApiKey(provider: KeyId): void {
   _apiKeyCache.delete(provider)
   _settingsCache = null
   forgetHeldWrite(p)
-  if (!fileExists(p)) return
+  forgetKnownFiles(p)
+  if (!existsSync(p)) return
   try {
     rmSync(p)
   } catch (e) {

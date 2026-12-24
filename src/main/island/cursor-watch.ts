@@ -59,8 +59,6 @@ export const CURSOR_WATCH_IDLE_MS = 250
  * frame poll again. This is the mid-session idle path, not the cold-start snapshot.
  */
 export const CURSOR_WATCH_FULL_TICK_MS = 500
-/** One settings stat snapshot is enough for a burst of geometry ticks. In-process writes still invalidate. */
-export const CURSOR_WATCH_SETTINGS_TTL_MS = 500
 
 function finitePoint(point: { x: number; y: number } | null): point is { x: number; y: number } {
   return point !== null && Number.isFinite(point.x) && Number.isFinite(point.y)

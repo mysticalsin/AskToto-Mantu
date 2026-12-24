@@ -15,9 +15,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { app } from 'electron'
+import { app, safeStorage } from 'electron'
 import { getApiKey, getSettings, hasApiKey, resetSettingsCacheForTests, setApiKey, setSettings } from './store'
 import { resetSecretKeyCache } from './secrets'
+import { mainLog } from './logger'
 
 vi.mock('electron')
 const shown = vi.hoisted(() => vi.fn(async (_options: { message: string; detail?: string }) => ({ response: 0 })))
@@ -278,6 +279,65 @@ describe('damaged copies', () => {
 
     expect(damagedCopies()).toHaveLength(3)
     expect(damagedCopies().map((n) => readFileSync(file(n), 'utf8'))).toContain('damage 5')
+  })
+
+  it('used copies that are set aside later do not push out a damaged file', () => {
+    writeFileSync(file(), 'the damaged one')
+    getSettings()
+
+    for (let i = 0; i < 4; i++) {
+      writeFileSync(file('settings.json.recovered'), JSON.stringify({ temperature: 0.1 }))
+      setSettings({ temperature: 0.2 })
+    }
+
+    const used = damagedCopies().filter((n) => n.endsWith('-recovered'))
+    const damaged = damagedCopies().filter((n) => !n.endsWith('-recovered'))
+    expect(used).toHaveLength(3)
+    expect(damaged.map((n) => readFileSync(file(n), 'utf8'))).toEqual(['the damaged one'])
+  })
+})
+
+describe('an old-format settings file read before Windows has opened its key', () => {
+  const platform = process.platform
+  const electronApp = app as { isPackaged?: boolean }
+  const decrypt = vi.mocked(safeStorage.decryptString).getMockImplementation()!
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+    delete electronApp.isPackaged
+    vi.mocked(app.isReady).mockReturnValue(true)
+    vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(true)
+    vi.mocked(safeStorage.decryptString).mockImplementation(decrypt)
+  })
+
+  it('is neither judged nor copied aside, and is read once the app is ready', () => {
+    const warned = vi.spyOn(mainLog, 'warn')
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    electronApp.isPackaged = true // a packaged build seals with safeStorage, not the file keystore
+    const sealed = Buffer.concat([
+      Buffer.from('ATKENC1\n'),
+      safeStorage.encryptString(JSON.stringify({ temperature: 0.55 }))
+    ])
+    writeFileSync(file(), sealed)
+    vi.mocked(app.isReady).mockReturnValue(false)
+    vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(false)
+    vi.mocked(safeStorage.decryptString).mockImplementation(() => {
+      throw new Error('encryption is not available')
+    })
+
+    expect(getSettings().temperature).not.toBe(0.55)
+    expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
+
+    expect(existsSync(file('settings.json.recovered'))).toBe(false)
+    expect(damagedCopies()).toEqual([])
+    expect(readFileSync(file())).toEqual(sealed)
+    // Nothing is said about the file: every verdict on it is logged under this prefix before anyone is told.
+    expect(warned.mock.calls.filter((call) => String(call[0]).startsWith('[store]'))).toEqual([])
+
+    vi.mocked(app.isReady).mockReturnValue(true)
+    vi.mocked(safeStorage.isEncryptionAvailable).mockReturnValue(true)
+    vi.mocked(safeStorage.decryptString).mockImplementation(decrypt)
+    expect(getSettings().temperature).toBe(0.55)
   })
 })
 
