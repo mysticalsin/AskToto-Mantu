@@ -26,6 +26,7 @@ function harness(over: Partial<SpeechModelLibraryDeps> = {}) {
       engine = next
     },
     lockedEngine: () => null,
+    changed: () => {},
     blocked: () => null,
     pc: () => ({ totalMemoryBytes: 8 * GIB, availableMemoryBytes: 4 * GIB, cpuCores: 4, freeDiskBytes: 40 * GIB }),
     osLocale: () => 'en-US',
@@ -67,6 +68,49 @@ describe('the models a person can download themselves', () => {
     await h.library.act('remove', 'whisper-small')
     expect((await h.card('whisper-small')).state).toBe('not-downloaded')
     expect(existsSync(join(h.root, 'whisper', '.user-removed'))).toBe(true)
+  })
+
+  it('calls the chosen model selected, not in use, while meetings run on cloud speech', async () => {
+    let cloud = false
+    const h = harness({
+      settings: () => ({
+        asrEngine: 'whisper',
+        asrLanguage: 'auto',
+        ...(cloud ? { brokerSpeech: { transport: 'broker-v1', engine: 'deepgram-nova3' } } : {})
+      })
+    })
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(async () => expect((await h.card('whisper-base')).state).toBe('in-use'))
+    cloud = true
+    expect((await h.card('whisper-base')).state).toBe('selected')
+  })
+
+  it('calls Whisper in use and Parakeet selected for a language Parakeet lacks', async () => {
+    const h = harness({
+      settings: () => ({ asrEngine: 'parakeet', asrLanguage: 'Japanese' }),
+      parakeet: { state: () => ({ ready: true, included: true, update: false }), download: vi.fn(), cancel: vi.fn() }
+    })
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(async () => expect((await h.card('whisper-base')).state).toBe('in-use'))
+    expect((await h.card('parakeet-v3')).state).toBe('selected')
+  })
+
+  it('tells the live feed after a download, a choice and a removal', async () => {
+    const changed = vi.fn()
+    const h = harness({ changed })
+    await h.library.act('download', 'whisper-small')
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+    await h.library.act('use', 'whisper-small')
+    expect(changed).toHaveBeenCalledTimes(2)
+    await h.library.act('remove', 'whisper-small')
+    expect(changed).toHaveBeenCalledTimes(3)
+  })
+
+  it('never names a model the organization blocked as the one picked for this computer', async () => {
+    const h = harness({ lockedEngine: () => 'whisper' })
+    const picked = (await h.library.list()).filter((card) => card.picked)
+    expect(picked.map((card) => card.state)).not.toContain('blocked')
+    expect(picked).toHaveLength(1)
   })
 
   it('downloads nothing the organization does not allow', async () => {

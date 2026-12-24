@@ -12,6 +12,8 @@ export type SpeechModelCardState =
   | 'failed'
   | 'ready'
   | 'in-use'
+  /** The chosen model, on this computer, that meetings do not run now: cloud speech, or a pinned language. */
+  | 'selected'
   /** Ships inside the installer: nothing to download or remove. */
   | 'included'
   /** The organization chose another engine. */
