@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setTimeout as pause } from 'node:timers/promises'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
 import { readDownloading } from '../infra/storage/background-download'
@@ -752,10 +753,53 @@ describe('confidential flag (plan D3) and crash safety', () => {
     })
     const other = readDownloading(storageAt(folder), B)
 
-    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    const resumed = resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    const ended = resumed.then(() => 'at once')
+    const when = await Promise.race([ended, pause(10_000, 'after the download', { ref: false })]).finally(arrive)
+    await Promise.all([resumed, other])
 
-    arrive()
-    expect((await other).status).toBe('ok')
+    expect(when).toBe('at once')
+    useStorageForTests()
+    expectFiledAgain()
+  })
+
+  it.each([
+    'the meeting',
+    'the check whether it is on this device'
+  ])('gives %s more time than an ordinary read has, before a removal is finished', async (slow) => {
+    await readAgainAndEdited('confidential')
+    let answer = (): void => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    let waiting = false
+    const wait = async (path: string, what: string): Promise<void> => {
+      if (basename(path) !== A || what !== slow) return
+      waiting = true
+      await answered
+    }
+    useStorageForTests({
+      detector: {
+        classify: async (files) => {
+          for (const { path } of files) await wait(path, 'the check whether it is on this device')
+          return placed(() => 'local').classify(files)
+        }
+      },
+      fs: disk(
+        (path) => path,
+        async (path) => {
+          await wait(path, 'the meeting')
+          return readFile(path)
+        }
+      )
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const resumed = resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 10_000 })
+    await vi.advanceTimersByTimeAsync(5_000) // the time an ordinary read has
+    vi.useRealTimers()
+    answer()
+
+    await resumed
+
     useStorageForTests()
     expectFiledAgain()
   })

@@ -7,6 +7,7 @@ import { hasMeetingFlag } from '../features/meetings/meeting-document'
 import { getMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readClassed } from '../infra/storage/background-download'
+import { isClosedFile, type ReadResult } from '../infra/storage/gateway'
 import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedMeetingAsync } from '../transcripts'
 
@@ -20,9 +21,13 @@ const READ_CONCURRENCY = 16
 
 interface FlagOptions {
   known?: FileFlags
-  /** Believes a refusal at the second look only, and fetches the file when it is not known to be on this device. */
+  /** Believes a refusal at the second look only, and gives a file that does not answer the time of a download. */
   download?: boolean
 }
+
+/** Anything else is silence: a slow disk, a check that takes long, a file that is only in the cloud. */
+const hasAnswered = (read: ReadResult): boolean =>
+  read.status === 'ok' || read.status === 'missing' || isClosedFile(read)
 
 /** Whether a meeting is flagged confidential, by its own file. Null when the file does not say: it is gone, damaged, may
  *  not be read here or gives no answer. */
@@ -36,8 +41,7 @@ export async function readMeetingFlag(
     const gateway = storageAt(folder)
     // Read here first: a file on this device waits for no download, and one that hangs would hide it.
     let raw = download ? await readClassed(gateway, file, 'ok', { maxBytes }) : await gateway.read(file, { maxBytes })
-    if (download && (raw.status === 'dataless' || raw.status === 'unknown'))
-      raw = await readClassed(gateway, file, raw.status, { first: true, maxBytes })
+    if (download && !hasAnswered(raw)) raw = await readClassed(gateway, file, 'unknown', { first: true, maxBytes })
     if (raw.status !== 'ok') return null
     const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, file))
     if (!decoded.ok || !decoded.text) return null
