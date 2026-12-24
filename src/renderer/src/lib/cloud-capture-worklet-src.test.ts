@@ -59,6 +59,25 @@ describe('cloud capture worklet', () => {
     expect(proc.port.postMessage).toHaveBeenCalledTimes(4)
   })
 
+  it('takes in nothing between Pause and Resume and keeps the frames contiguous', () => {
+    const { proc } = instantiate(16_000)
+    proc.process([[new Float32Array(1_000).fill(0.25)]])
+    proc.port.onmessage?.({ data: 'pause' })
+    proc.process([[new Float32Array(8_000).fill(0.9)]])
+    expect(proc.port.postMessage).not.toHaveBeenCalled()
+
+    proc.port.onmessage?.({ data: 'resume' })
+    proc.process([[new Float32Array(600).fill(0.5)]])
+    expect(proc.port.postMessage).toHaveBeenCalledTimes(1)
+    const frame = proc.port.postMessage.mock.calls[0][0] as { audio: Float32Array; sampleOffset: number }
+    expect(frame.sampleOffset).toBe(0)
+    expect(frame.audio).toHaveLength(1_600)
+    expect([frame.audio[999], frame.audio[1_000]]).toEqual([0.25, 0.5])
+
+    proc.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'flush-pause' } })
+    expect(proc.port.postMessage.mock.calls[1][0]).toMatchObject({ type: 'flush-ack', finalSampleOffset: 1_600 })
+  })
+
   it('resamples actual input rate while preserving cumulative output offsets', () => {
     const { proc } = instantiate(48_000)
     proc.process([[new Float32Array(4_800).fill(0.1)]])

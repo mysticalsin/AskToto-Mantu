@@ -3,12 +3,16 @@ import type { MeetingPhase } from '@shared/meeting-phase'
 import {
   beginListenPauseEffects,
   createListenPauseController,
+  resumeListenChannels,
   type ListenPauseEffectHost,
   type ListenPauseRuntime
 } from './listen-pause-effects'
 
 function flush(): Promise<void> {
-  return Promise.resolve().then(() => Promise.resolve()).then(() => Promise.resolve()).then(() => Promise.resolve())
+  return Promise.resolve()
+    .then(() => Promise.resolve())
+    .then(() => Promise.resolve())
+    .then(() => Promise.resolve())
 }
 
 function controller(askPause: (setPhase: (phase: MeetingPhase) => void) => Promise<boolean>) {
@@ -26,9 +30,10 @@ function controller(askPause: (setPhase: (phase: MeetingPhase) => void) => Promi
     paused: () => phase === 'paused',
     stopping: () => false,
     epoch: () => 4,
-    askPause: () => askPause((next) => {
-      phase = next
-    }),
+    askPause: () =>
+      askPause((next) => {
+        phase = next
+      }),
     commitPause,
     resumeOpenChannels: resume,
     beginEffects: effects
@@ -140,6 +145,62 @@ describe('beginListenPauseEffects', () => {
     expect(warn).toHaveBeenCalledWith('[listen] pause suspend failed:', 'InvalidStateError')
     const logged = warn.mock.calls.some((call) => call.some((part) => String(part).includes('device label')))
     expect(logged).toBe(false)
+  })
+})
+
+describe('what the worklets are told', () => {
+  const open = () => {
+    const told: Record<'you' | 'them', string[]> = { you: [], them: [] }
+    const order: string[] = []
+    const channel = (speaker: 'you' | 'them') => ({
+      ctx: {
+        state: 'running',
+        suspend: async () => void order.push(`${speaker} sleeps`),
+        resume: async () => void order.push(`${speaker} wakes`)
+      },
+      worklet: {
+        port: {
+          postMessage: (message: string) => {
+            told[speaker].push(message)
+            order.push(`${speaker} ${message}`)
+          }
+        }
+      }
+    })
+    return { told, order, channels: { you: channel('you'), them: channel('them') } }
+  }
+
+  it("says 'pause' once to each side, before the last words are decoded and before the audio sleeps", async () => {
+    vi.useFakeTimers()
+    const { told, order, channels } = open()
+    let busy = true
+    beginListenPauseEffects({
+      epoch: 1,
+      broker: false,
+      channels: () => channels,
+      queueEmpty: () => true,
+      busy: () => busy,
+      paused: () => true,
+      stillThisEpoch: () => true,
+      controller: () => null,
+      dropTracks: () => undefined,
+      setLoadingFalse: () => undefined,
+      clearWarning: () => undefined,
+      clearWatchdog: () => undefined
+    } as unknown as ListenPauseEffectHost)
+    expect(told).toEqual({ you: ['pause'], them: ['pause'] })
+    await vi.advanceTimersByTimeAsync(400)
+    expect(order).toEqual(['you pause', 'them pause'])
+    busy = false
+    await vi.advanceTimersByTimeAsync(400)
+    expect(order).toEqual(['you pause', 'them pause', 'you sleeps', 'them sleeps'])
+  })
+
+  it("says 'resume' to each side before its audio wakes up", async () => {
+    const { order, channels } = open()
+    resumeListenChannels(channels as never)
+    await flush()
+    expect(order).toEqual(['you resume', 'you wakes', 'them resume', 'them wakes'])
   })
 })
 

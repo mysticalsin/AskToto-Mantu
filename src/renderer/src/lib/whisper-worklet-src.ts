@@ -20,13 +20,15 @@
  */
 import { makeVad, isSpeechLikeWindow, hasVoice } from './vad'
 import { makeAgc } from './agc'
-import { FIRST_PARTIAL_SAMPLES } from '@shared/asr-latency'
+import { FIRST_PARTIAL_SAMPLES, OPENING_PARTIAL_SAMPLES } from '@shared/asr-latency'
 import { PCM_16K_RESAMPLER_SRC } from './pcm-format'
 
 export const WHISPER_WORKLET_SRC = `
 const SAMPLE_RATE = 16000
 const MAX_SAMPLES = SAMPLE_RATE * 6   // hard cap per window (long monologue → forced cut)
 const PARTIAL_SAMPLES = ${FIRST_PARTIAL_SAMPLES} // first caption before the 6s cap (docs/asr/QUALITY.md)
+const OPENING_PARTIAL_SAMPLES = ${OPENING_PARTIAL_SAMPLES} // the one partial of a skipPartials capture
+const OPENING_PARTIAL_QUIET = SAMPLE_RATE / 5 // that one waits while the voice has been silent this long
 const PARTIAL_RECHECK_SAMPLES = 800 // after a refused partial, wait one 50 ms speech-likeness frame
 const EMIT_RMS = 0.005                // whole-window energy below this → drop (silence; ASR hallucinates on it)
 const CUT_SEARCH = Math.round(SAMPLE_RATE * 1.5) // at the cap, look for the quietest spot in this much trailing audio
@@ -53,13 +55,16 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.partialHold = 0
     this.speechAt = -1
     this.sealed = false
+    this.paused = false
     this.vad = makeVad()
     this.agc = makeAgc() // lifts quiet speech before the floors and the VAD see it
     this.spool = options?.processorOptions?.spool === true ? new Float32Array(SPOOL_SAMPLES) : null
     this.spoolFill = 0
     // Ultra-low-end devices skip the mid-utterance preview chunk: the final emit re-sends the whole turn,
-    // so the partial would double Whisper work on a 2-core machine (spec 004 FR-009).
+    // so the partial would double Whisper work on a 2-core machine (spec 004 FR-009). The opening turn keeps
+    // one, or the first words would wait for the end of a long sentence.
     this.skipPartials = options?.processorOptions?.skipPartials === true
+    this.partialAt = this.skipPartials ? OPENING_PARTIAL_SAMPLES : PARTIAL_SAMPLES
     // The requested AudioContext rate is not guaranteed. Use the context's actual worklet rate and
     // reject a mismatched option rather than passing malformed PCM into the fixed 16 kHz pipeline.
     const requestedRate = options?.processorOptions?.sourceSampleRate
@@ -69,9 +74,16 @@ class WhisperWorklet extends AudioWorkletProcessor {
     // nonstandard offline/test blocks still convert without allocating on process().
     this.resampled = new Float32Array(MAX_SAMPLES)
     this.port.onmessage = (e) => {
-      if (e.data === 'flush') {
-        this.emit() // pause(): reset the partial buffer without ending the channel
+      // Pause: hand over the words said so far and take in nothing more. The audio context can run for seconds
+      // after this, and what is said then belongs neither in a line nor in the stored meeting audio.
+      if (e.data === 'pause') {
+        this.paused = true
+        this.emit()
         this.flushSpool()
+        return
+      }
+      if (e.data === 'resume') {
+        this.paused = false
         return
       }
       if (e.data?.type === 'seal-and-flush' && typeof e.data.requestId === 'string') {
@@ -116,24 +128,29 @@ class WhisperWorklet extends AudioWorkletProcessor {
     return hasVoice(this.buf, n)
   }
   emitPartial() {
-    if (this.skipPartials) return
-    if (this.partialSent || this.fill < PARTIAL_SAMPLES || this.fill < this.partialHold) return
+    if (this.partialSent || this.fill < this.partialAt || this.fill < this.partialHold) return
+    // A turn that is dying away sends its final in a moment; a preview now would only make a weak PC decode it late.
+    if (this.skipPartials && this.vad.quietFor() >= OPENING_PARTIAL_QUIET) return
     if (!this.keepable(this.fill)) {
       this.partialHold = this.fill + PARTIAL_RECHECK_SAMPLES
       return
     }
     this.partialSent = true
+    if (this.skipPartials) this.partialAt = Infinity
     const chunk = this.buf.slice(0, this.fill)
     this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: true }, [chunk.buffer])
   }
   emit() {
     const n = this.fill
+    const shown = this.partialSent
     this.fill = 0
     this.partialSent = false
     this.partialHold = 0
     this.speechAt = -1
     this.vad.reset()
-    if (!this.keepable(n)) return
+    // A turn whose preview is on screen passed as speech: its final always follows, or those words would be lost.
+    if (!shown && !this.keepable(n)) return
+    if (this.skipPartials) this.partialAt = Infinity
     const chunk = this.buf.slice(0, n)
     this.port.postMessage({ audio: chunk, sampleRate: SAMPLE_RATE, partial: false }, [chunk.buffer])
   }
@@ -180,7 +197,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     }
   }
   process(inputs) {
-    if (this.sealed) return true
+    if (this.sealed || this.paused) return true
     const input = inputs[0]
     if (!input || input.length !== 1 || !input[0] || input[0].length === 0 || !this.resampler.valid) return true
     const data = input[0]
@@ -234,7 +251,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
         this.partialHold = 0
       }
     }
-    if (this.vad.hasSpeech() && !this.partialSent && this.fill >= PARTIAL_SAMPLES) this.emitPartial()
+    if (this.vad.hasSpeech() && !this.partialSent && this.fill >= this.partialAt) this.emitPartial()
     return true
   }
 }
