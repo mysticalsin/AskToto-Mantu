@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, app } from 'electron'
 import { IPC } from '@shared/ipc'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
 import {
@@ -349,10 +349,7 @@ function threadHash(threadId: string): string {
 }
 
 function toldDirectory(deps: TeamsNoticeDeps): string {
-  if (deps.toldDir) return deps.toldDir
-  // require, not import(): bytecode-safe. Callers that pass toldDir never read userData.
-  const { app } = require('electron') as typeof import('electron')
-  return app.getPath('userData')
+  return deps.toldDir ?? app.getPath('userData')
 }
 
 function remember(id: string, at: number): void {
@@ -681,7 +678,6 @@ function consentLocale(deps: TeamsNoticeDeps): { userLanguage: string | null; sy
     userLanguage = null
   }
   try {
-    const { app } = require('electron') as typeof import('electron')
     systemLocale = app.getLocale()
   } catch {
     systemLocale = null
