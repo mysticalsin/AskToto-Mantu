@@ -1,12 +1,13 @@
-import { unlink } from 'node:fs/promises'
+import { access, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/transcript-line'
-import { draftFilename } from '../../infra/storage/draft-transcript-write-state'
+import { draftFilename, finalizeDraftMeeting } from '../../infra/storage/draft-transcript-write-state'
 import type { StorageGateway } from '../../infra/storage/gateway'
 import { storageAt } from '../../infra/storage/meetings-storage'
 import { sweepOrphanSavedTemps } from '../../infra/storage/orphan-temp-sweep'
 import { erasureFenceReady, isErasureFenced, isErasureFencedName } from '../../memory-partition/erasure-fence'
+import { isOpenAccountName, settledMark, withoutMark } from '../../memory-partition/item-owner'
 import {
   appendIndexRow,
   decodeSavedMeetingAsync,
@@ -20,6 +21,8 @@ import {
   promoteDraftTranscript,
   recoveredDraftIndexFields
 } from './draft-transcript-document'
+import { meetingsOfThisRun } from './dead-window-drafts'
+import { keptMeetingPath } from './kept-meeting-path'
 import { currentLiveJournalLifecycle, endLiveMeetingJournal, purgeLiveMeetingJournal } from './live-journal-lifecycle'
 import { crashedMeetingAudioRecovery } from './meeting-audio-launch'
 import { readMeetingFields } from './meeting-document'
@@ -71,7 +74,8 @@ function identityOf(document: MeetingDocument): { meetingStartedAt: number; revi
  */
 export async function removeSavedMeetingDrafts(
   settings: Settings,
-  savedDrafts = new Set<string>()
+  savedDrafts = new Set<string>(),
+  only: (name: string) => boolean = () => true
 ): Promise<{ removed: number }> {
   let removed = 0
   try {
@@ -81,7 +85,7 @@ export async function removeSavedMeetingDrafts(
     if (listing.status !== 'ok') return { removed }
     for (const name of listing.names) {
       const stampPart = DRAFT_NAME.exec(name)?.[1]
-      if (!stampPart) continue
+      if (!stampPart || !only(name)) continue
       try {
         const draft = await documentOf(gateway, folder, name)
         if (!draft) continue
@@ -198,6 +202,68 @@ async function promoteJournalOnlyMeeting(
   }
 }
 
+// One promotion at a time: the launch pass and a dead-window pass must never read the same draft together.
+let promotionTurn: Promise<unknown> = Promise.resolve()
+
+function inPromotionTurn<T>(work: () => Promise<T>): Promise<T> {
+  const turn = promotionTurn.then(work, work)
+  promotionTurn = turn.catch(() => undefined)
+  return turn
+}
+
+let meetingSaveCheck: ((startedAt: number) => Promise<boolean>) | null = null
+
+/** Binds the save receipts' answer for one meeting (see meetingSaveSettled); the disposer unbinds only its own. */
+export function bindMeetingSaveCheck(check: (startedAt: number) => Promise<boolean>): () => void {
+  meetingSaveCheck = check
+  return () => {
+    if (meetingSaveCheck === check) meetingSaveCheck = null
+  }
+}
+
+const ownDraftName = (startedAt: number): string => withoutMark(draftFilename(startedAt, stamp(startedAt)))
+
+async function recoverDeadMeeting(settings: Settings, startedAt: number): Promise<number> {
+  // The dead page can send nothing more: seal the meeting and wait for the autosaves it already sent.
+  await finalizeDraftMeeting(startedAt)
+  // A save that is running, or has written its file, owns this meeting. Anything it leaves is the next start's.
+  if (await meetingSaveCheck?.(startedAt)) return 0
+  await erasureFenceReady()
+  if (isErasureFenced(startedAt)) return 0
+  await settledMark()
+  // The copy kept when the folder refused a save is newer than the draft, so it goes back first, as at launch.
+  const kept = keptMeetingPath(startedAt)
+  const stillKept = (): Promise<boolean> =>
+    access(kept).then(
+      () => true,
+      () => false
+    )
+  if (await stillKept()) await restoreKeptMeetings(settings)
+  if (await stillKept()) return 0
+  const own = ownDraftName(startedAt)
+  const isOwn = (name: string): boolean => withoutMark(name) === own && isOpenAccountName(name)
+  return inPromotionTurn(async () => {
+    const saved = new Set<string>()
+    await removeSavedMeetingDrafts(settings, saved, isOwn)
+    const others = { has: (name: string): boolean => !isOwn(name) || saved.has(name) }
+    const hooks = currentLiveJournalLifecycle()?.draftHooks() ?? null
+    return (await promoteOrphanDrafts(settings, others, hooks)).recovered
+  })
+}
+
+/**
+ * A window died while the app keeps running: the meetings it was autosaving are orphans now. Same promotion and
+ * rules as at launch, limited to those meetings, so the next meeting's draft is never touched. A meeting that
+ * cannot be recovered keeps its draft for the next start.
+ */
+export async function recoverDeadWindowDrafts(
+  settings: Settings,
+  startedAts: readonly number[]
+): Promise<{ recovered: number }> {
+  const counts = await Promise.all(startedAts.map((at) => recoverDeadMeeting(settings, at).catch(() => 0)))
+  return { recovered: counts.reduce((sum, n) => sum + n, 0) }
+}
+
 /** Launch recovery: finish journaled saves, drop drafts whose meeting was already saved, then promote true orphans. */
 export async function recoverOrphanDrafts(settings: Settings): Promise<{ recovered: number }> {
   // The careful pass may still be writing this draft. Promotion waits so it cannot publish the pre-pass copy.
@@ -222,7 +288,12 @@ export async function recoverOrphanDrafts(settings: Settings): Promise<{ recover
     // a failed listing leaves the fence to the promotion pass's own listing failure
   }
   const journal = currentLiveJournalLifecycle()
-  const result = await promoteOrphanDrafts(settings, savedDrafts, journal?.draftHooks() ?? null)
+  // Asked per draft: a meeting can start, and autosave, while this pass is still at work.
+  const notOrphan = {
+    has: (name: string): boolean =>
+      savedDrafts.has(name) || [...meetingsOfThisRun()].some((at) => ownDraftName(at) === withoutMark(name))
+  }
+  const result = await inPromotionTurn(() => promoteOrphanDrafts(settings, notOrphan, journal?.draftHooks() ?? null))
   if (!journal) return result
   // The live meeting journal's remaining work: journals with no draft, then retention. Never blocks launch.
   try {

@@ -9,6 +9,7 @@ import {
   type SaveMeeting,
   type Settings
 } from '@shared/ipc'
+import { forgetWindowDraft, noteWindowDraft } from '../features/meetings/dead-window-drafts'
 import { checkpointAfterDraftSave } from '../features/meetings/transcript-checkpoint-binding'
 
 interface DraftTranscriptIpcDependencies {
@@ -42,6 +43,8 @@ export function registerDraftTranscriptIpc(deps: DraftTranscriptIpcDependencies)
     if (!LiveMeetingStartedAtSchema.safeParse(parsed.data.startedAt).success) return { status: 'failed' }
     const settings = deps.getSettings()
     const settingsCurrent = deps.captureDraftSettingsBoundary()
+    // Noted before the write starts, so a window that dies during its first autosave is still covered.
+    noteWindowDraft(event.sender, parsed.data.startedAt)
     const admissionRefused = Symbol('draft authority changed')
     try {
       const result = await deps.saveDraftTranscript(
@@ -81,6 +84,7 @@ export function registerDraftTranscriptIpc(deps: DraftTranscriptIpcDependencies)
       const authCurrent = deps.captureAuthSessionBoundary()
       const parsed = DraftMeetingLifecyclePayloadSchema.safeParse(raw)
       if (!parsed.success || !authCurrent()) return { ok: false }
+      forgetWindowDraft(event.sender, parsed.data.startedAt)
       const result = await deps.discardDraftTranscript!(deps.getSettings(), parsed.data.startedAt, authCurrent)
       if (!authCurrent()) return { ok: false }
       return result

@@ -254,6 +254,19 @@ export class TranscriptSaveReceiptStore {
     }
   }
 
+  /** Joins the saves of this meeting still running. True when one wrote its file or the person discarded it. */
+  async meetingSaveSettled(startedAt: number): Promise<boolean> {
+    const suffix = `:${startedAt}`
+    const own = (): ReceiptEntry[] => [...this.#entries.values()].filter((entry) => entry.ownerKey?.endsWith(suffix))
+    let pending: Promise<string>[]
+    while ((pending = own().flatMap((entry) => (entry.pending ? [entry.pending] : []))).length)
+      await Promise.allSettled(pending)
+    return (
+      own().some((entry) => entry.receipt.durablePath !== undefined) ||
+      [...this.#sealedMeetings, ...this.#discardedMeetings.keys()].some((key) => key.endsWith(suffix))
+    )
+  }
+
   releaseMeetingSeal(startedAt: number, authGeneration: number): void {
     const ownerKey = this.meetingKey(startedAt, authGeneration)
     this.#sealedMeetings.delete(ownerKey)
