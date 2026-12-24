@@ -1,0 +1,152 @@
+// Long use: the generated meetings and the shim's encryption held against the app's own writer, readers and decoder,
+// and the verdict rules of the driver. On any host.
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Settings } from '@shared/ipc'
+import { safeStorage } from 'electron'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+let testSettings: Settings
+vi.mock('electron')
+vi.mock('../../src/main/store', () => ({ getSettings: () => testSettings }))
+
+import { composeSavedMeeting } from '../../src/main/features/meetings/compose-saved-meeting'
+import { readLegacyTranscript } from '../../src/main/features/meetings/legacy-transcript'
+import { readMeetingFields } from '../../src/main/features/meetings/meeting-document'
+import { slug, stamp } from '../../src/main/features/meetings/transcript-document-format'
+import { clearHistoryReadCache, listMeetings, searchMeetings } from '../../src/main/history-read'
+import { useStorageForTests } from '../../src/main/infra/storage/meetings-storage'
+import { decodeSavedResult, isEncryptedFile } from '../../src/main/transcripts'
+
+// The specifier is built at run time, so this file type-checks without declarations for the scripts.
+const load = async (name: string): Promise<any> => import(/* @vite-ignore */ `./${name}`)
+const { encryptFiles } = createRequire(__filename)('./weak-pc/shim.cjs')
+
+const COUNT = 60
+let meetings: any[]
+let folder: string
+
+beforeAll(async () => {
+  meetings = (await load('lib/many-meetings.mjs')).manyMeetings({ count: COUNT, seed: 3 })
+  useStorageForTests()
+  folder = mkdtempSync(join(tmpdir(), 'metis-long-use-'))
+  testSettings = { meetingsFolder: folder, encryptTranscripts: false, profile: {} } as Settings
+  for (const meeting of meetings) writeFileSync(join(folder, meeting.name), meeting.markdown)
+})
+afterAll(() => rmSync(folder, { recursive: true, force: true }))
+
+const linesOf = (markdown: string) => readLegacyTranscript(markdown, Date.parse(readMeetingFields(markdown).date!))
+
+/** Every meeting is a row with its own title, and its rare word finds it alone. */
+async function expectHistory(): Promise<void> {
+  clearHistoryReadCache()
+  const rows = await listMeetings()
+  expect(rows.filter((row) => row.locked || row.unavailable || row.notDownloaded)).toEqual([])
+  expect(rows.map((row) => row.title).sort()).toEqual(meetings.map((meeting) => meeting.title).sort())
+  for (const meeting of [meetings[0], meetings[19], meetings[COUNT - 1]]) {
+    const row = rows.find((one) => one.title === meeting.title)!
+    expect(row.date).toBe(readMeetingFields(meeting.markdown).date)
+    expect(row.participants.length).toBeGreaterThan(1)
+    const found = await searchMeetings(meeting.rareWord)
+    expect(found.total).toBe(1)
+    expect(found.hits[0]!.title).toBe(meeting.title)
+    expect(found.hits[0]!.snippet).toContain(meeting.rareWord)
+  }
+}
+
+describe('the generated meetings', () => {
+  it('are the same on every run, and another seed gives others', async () => {
+    const { manyMeetings } = await load('lib/many-meetings.mjs')
+    expect(manyMeetings({ count: COUNT, seed: 3 })).toEqual(meetings)
+    expect(manyMeetings({ count: COUNT, seed: 4 })[0].markdown).not.toBe(meetings[0].markdown)
+  })
+
+  it('make every twentieth an hour of 400 lines, and say each rare word in one meeting only', () => {
+    expect(new Set(meetings.map((meeting) => meeting.name)).size).toBe(COUNT)
+    meetings.forEach((meeting, i) => {
+      const lines = linesOf(meeting.markdown)
+      expect(lines).toHaveLength(Number(readMeetingFields(meeting.markdown).lines))
+      if (i % 20 === 19) expect([meeting.minutes, lines.length]).toEqual([60, 400])
+      else expect(lines.length >= 40 && lines.length <= 380 && meeting.minutes <= 55).toBe(true)
+      expect(meetings.filter((other) => other.markdown.includes(meeting.rareWord))).toEqual([meeting])
+    })
+  })
+
+  it('are byte for byte what the app writes with encryption off, under the name it gives them', async () => {
+    for (const meeting of meetings) {
+      const fields = readMeetingFields(meeting.markdown)
+      const startedAt = Date.parse(fields.date!)
+      const written = await composeSavedMeeting(testSettings, {
+        title: 'words from the call',
+        mode: 'meeting',
+        startedAt,
+        lines: linesOf(meeting.markdown).map(({ lang: _lang, ...line }) => line),
+        recap: meeting.markdown.split('## Notes & follow-ups\n\n')[1].split('\n\n## Full transcript')[0],
+        recapStatus: 'complete',
+        durationMs: Number(fields.duration_ms)
+      })
+      expect(written.document).toBe(meeting.markdown)
+      expect(`${stamp(startedAt)}-${slug(written.title)}.md`).toBe(meeting.name)
+    }
+  })
+
+  it('are read by History: title, date, people and search', expectHistory)
+})
+
+describe("the shim's encryption", () => {
+  it("gives files the app's own decoder reads, under names without the title", async () => {
+    const paths = meetings.map((meeting) => join(folder, meeting.name))
+    expect(await encryptFiles(paths, safeStorage)).toEqual({ count: COUNT })
+    const names = readdirSync(folder).sort()
+    expect(names).toHaveLength(COUNT)
+    for (const name of names) expect(name).toMatch(/^\d{4}-\d{2}-\d{2}_\d{6}-[0-9a-f]{12}\.md$/)
+    for (const meeting of meetings) {
+      const path = join(folder, names.find((name) => name.startsWith(meeting.name.slice(0, 17)))!)
+      expect(isEncryptedFile(path)).toBe(true)
+      expect(decodeSavedResult(readFileSync(path))).toMatchObject({ ok: true, text: meeting.markdown })
+    }
+    await expectHistory()
+  })
+
+  it('keeps a name that already carries no title, which is how the driver knows its files', async () => {
+    const path = join(folder, '2026-01-05_100000-0123456789ab.md')
+    writeFileSync(path, meetings[0].markdown)
+    expect(await encryptFiles([path], safeStorage)).toEqual({ count: 1 })
+    expect(decodeSavedResult(readFileSync(path))).toMatchObject({ ok: true, text: meetings[0].markdown })
+    rmSync(path)
+  })
+})
+
+describe('the verdict rules', () => {
+  const driver = () => load('windows-long-use.mjs')
+
+  it('count a row that was not reached as failed', async () => {
+    const { ROWS, everyRow } = await driver()
+    const rows = everyRow([{ id: 'fill', name: ROWS.fill, pass: true, seconds: 1, detail: '', pictures: [] }])
+    expect(rows.map((row: any) => row.id)).toEqual(Object.keys(ROWS))
+    expect(rows.filter((row: any) => row.pass).map((row: any) => row.id)).toEqual(['fill'])
+  })
+
+  it('fail a figure over five times its target or over its own limit, and a figure that is missing', async () => {
+    const { overLimit } = await driver()
+    const figure = (value: number | null, target?: number, limit?: number) => ({ value, target, limit })
+    expect(overLimit([figure(5, 1), figure(6, 1, 6), figure(900)])).toEqual([])
+    const over = [figure(5.01, 1), figure(7, 1, 6), figure(Number.NaN, 1), figure(undefined as never, 1)]
+    expect(overLimit(over)).toEqual(over)
+  })
+
+  it('write every figure with its bounds, and say how many rows fail', async () => {
+    const { figureText, summaryMarkdown } = await driver()
+    expect(figureText({ what: 'first rows', value: 1.5, unit: 's', target: 1 })).toBe(
+      'first rows 1.5 s (target 1, limit 5)'
+    )
+    expect(figureText({ what: 'memory', value: 900, unit: 'MB' })).toBe('memory 900 MB')
+    const row = { name: 'A: x', pass: true, seconds: 2, detail: 'one|two\nthree', figures: [] }
+    expect(summaryMarkdown([row])).toContain('all 1 rows PASS')
+    const report = summaryMarkdown([row, { ...row, pass: false }])
+    expect(report).toContain('1 of 2 rows FAIL')
+    expect(report).toContain('one/two three')
+  })
+})
