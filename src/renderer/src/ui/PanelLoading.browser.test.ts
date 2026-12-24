@@ -198,13 +198,16 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
   }
 
   it('a fast chunk shows no indicator, only the frame, then the content fades in', async () => {
+    // The test moves the clock: on a busy machine the page itself could stall past the indicator's delay.
+    await openPage({ pauseClock: true })
     await page.evaluate(() => {
       window.__h.mount('sheet')
       window.__h.open()
       window.__h.resolveIn(40)
     })
-    await page.locator('[data-content]').waitFor()
-    await page.waitForTimeout(250)
+    await page.clock.runFor(40)
+    await expect.poll(() => page.locator('[data-content]').count(), { interval: 10, timeout: 5000 }).toBe(1)
+    await page.clock.runFor(250)
     const record = await page.evaluate(() => window.__h.record)
     expect(record.placeholderSeen).toBe(true)
     expect(record.loaderSeen).toBe(false)
