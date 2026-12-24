@@ -253,15 +253,24 @@ function checkWindows(rel: string, text: string, readFile: Read = read): { built
     if (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) {
       const key = keyName(node.name)
       const safe = key !== null && REFUSED_ANYWHERE.has(key) ? SAFE[key] : undefined
-      if (safe === undefined) return
-      if (safe === null || !ts.isPropertyAssignment(node) || !isLiteral(node.initializer, safe))
+      if (safe !== undefined && (safe === null || !ts.isPropertyAssignment(node) || !isLiteral(node.initializer, safe)))
         findings.push(`${at(node)} sets ${key}`)
+      // Also outside a constructor: a window that a page may open takes its webPreferences from a plain object.
+      const value = key === 'webPreferences' && ts.isPropertyAssignment(node) ? unwrap(node.initializer) : null
+      if (value && ts.isObjectLiteralExpression(value)) findings.push(...checkPreferences(value, readFile))
+    }
+    if (ts.isCallExpression(node) && finalName(node.expression) === 'assign') {
+      const [target] = node.arguments
+      if (target && finalName(target) === 'webPreferences')
+        findings.push(`${at(node)} changes webPreferences after the fact`)
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       const target = node.left
       const key =
         ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target) ? finalName(target) : null
-      if (key !== null && key in SAFE) findings.push(`${at(node)} assigns ${key} after the fact`)
+      const safe = key !== null && key in SAFE ? SAFE[key] : undefined
+      if (safe !== undefined && (safe === null || !isLiteral(unwrap(node.right), safe)))
+        findings.push(`${at(node)} assigns ${key} after the fact`)
     }
     if (ts.isNewExpression(node) && names.has(finalName(node.expression) ?? '')) {
       built.push(at(node))
@@ -314,7 +323,8 @@ function builtPages(rel: string, text: string, readFile: Read = read): { where: 
       (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
     if (stringLike) {
       const html = textOf(node as ts.Expression, readFile)
-      if (/<html[\s>]|<!doctype html/i.test(html)) {
+      // A second tag, or a part the guard cannot read: `'<!doctype html'` alone is something to compare with.
+      if (/(?:<html[\s>]|<!doctype html)[\s\S]*[<\0]/i.test(html)) {
         pages.push({ where: at(node), html })
         return
       }
@@ -325,8 +335,14 @@ function builtPages(rel: string, text: string, readFile: Read = read): { where: 
   return pages
 }
 
+/** The page without its comments, as a browser reads it: one that is never closed runs to the end. */
+const outsideComments = (html: string): string => {
+  const [before, ...rest] = html.split('<!--')
+  return before + rest.map((part) => part.split('-->').slice(1).join('-->')).join('')
+}
+
 function checkPage(where: string, html: string): string[] {
-  const live = html.replace(/<!--[\s\S]*?-->/g, '')
+  const live = outsideComments(html)
   const tag = [...live.matchAll(/<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi)].find((meta) =>
     /http-equiv\s*=\s*["']Content-Security-Policy["']/i.test(meta[0])
   )
@@ -347,7 +363,7 @@ function checkPage(where: string, html: string): string[] {
     if (sources.includes("'unsafe-eval'")) found.push(`${where} allows 'unsafe-eval' in ${name}`)
     if (name !== 'default-src' && !name.startsWith('script-src')) continue
     for (const source of sources) {
-      if (['*', 'http:', 'https:'].includes(source)) found.push(`${where} allows ${source} in ${name}`)
+      if (/^(?:https?:|(?:[a-z*]+:\/\/)?\*(?::\*)?)$/.test(source)) found.push(`${where} allows ${source} in ${name}`)
     }
   }
   return found
@@ -418,9 +434,15 @@ describe('window isolation', () => {
     'const prefs = { webviewTag: true }',
     'const prefs = { experimentalFeatures: true }',
     "const prefs = { enableBlinkFeatures: 'X' }",
-    'prefs.webSecurity = false'
+    'prefs.webSecurity = false',
+    "view.setWindowOpenHandler(() => ({ action: 'allow', overrideBrowserWindowOptions: { webPreferences: { sandbox: false } } }))",
+    'Object.assign(options.webPreferences, { sandbox: false })'
   ])('refuses %s', (source) => {
     expect(plant(source)).not.toEqual([])
+  })
+
+  it('leaves a safe value alone wherever it is set', () => {
+    expect(plant('report.sandbox = true; const other = { webPreferences: { nodeIntegration: false } }')).toEqual([])
   })
 
   it('names the file and line of options it cannot read', () => {
@@ -457,14 +479,22 @@ describe('page policy', () => {
   it.each([
     '<html><head></head></html>',
     `<!-- ${page("default-src 'self'")} --><html></html>`,
+    `<html><!-- never closed ${page("default-src 'self'")}`,
     page("script-src 'self'"),
     page("default-src 'self'; script-src 'self' 'unsafe-eval'"),
     page('default-src *'),
     page("default-src 'self'; script-src https:"),
+    page("default-src 'self'; script-src https://*"),
+    page("default-src 'self'; script-src *://*:*"),
     page("default-src http: 'self'"),
     `<script src="a.js"></script>${page("default-src 'self'")}`
   ])('refuses %s', (html) => {
     expect(checkPage('planted', html)).not.toEqual([])
+  })
+
+  it('does not take the start of a page, used to recognise one, for a page', () => {
+    expect(builtPages('src/main/planted', "body.toLowerCase().startsWith('<!doctype html')")).toEqual([])
+    expect(builtPages('src/main/planted', 'const html = `<!doctype html>${body}`')).toHaveLength(1)
   })
 
   it('reads a page built from strings and constants', () => {
