@@ -22,6 +22,7 @@ import {
 import { getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
+import { getSettings } from './store'
 import { tryTeamsPresenceJoin } from './teams-meeting-presence'
 import { openWindowTitles } from './open-window-titles'
 import {
@@ -105,6 +106,7 @@ const defaultDeps: TeamsNoticeDeps = {
   }
 }
 
+defaultDeps.reminderOff = () => getSettings().requireConsentIndicator === false
 defaultDeps.withdraw = () => defaultDeps.notify?.(TEAMS_NOTICE_LINES.stopped, { withdrawn: true })
 
 const TOLD_FILE = 'teams-notice-told.json'
@@ -633,8 +635,12 @@ function report(outcome: TeamsNoticeOutcome, deps: TeamsNoticeDeps, mine: number
   if (outcome === 'stopped' || (outcome !== 'posted' && mine !== run)) return outcome
   // A message posted as the user must not look the same whether the room was told or not: say which.
   const offers = offered?.meetings.map((m) => m.subject.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Teams meeting')
+  // With no Teams meeting the line says what the listening reminder says: whoever turned that off sees it in passing.
+  const passing = outcome === 'no-teams-meeting' && deps.reminderOff?.() === true
   const extra: TeamsNoticeExtra | undefined =
-    outcome === 'posted' || outcome === 'already-told' ? undefined : { sticky: true, ...(offers ? { offers } : {}) }
+    outcome === 'posted' || outcome === 'already-told' || passing
+      ? undefined
+      : { sticky: true, ...(offers ? { offers } : {}) }
   try {
     deps.notify?.(TEAMS_NOTICE_LINES[outcome], extra)
     if (extra) takeBack = deps.withdraw ?? null
@@ -665,7 +671,6 @@ function consentLocale(deps: TeamsNoticeDeps): { userLanguage: string | null; sy
   let systemLocale: string | null = deps.systemLocale ?? null
   if (deps !== defaultDeps) return { userLanguage, systemLocale }
   try {
-    const { getSettings } = require('./store') as typeof import('./store')
     const s = getSettings()
     userLanguage = consentNoticeLanguage(s.asrLanguage, s.outputLanguage)
   } catch {

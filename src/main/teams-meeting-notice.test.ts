@@ -683,6 +683,23 @@ function armLiveMeetingWithoutPostToken(): void {
   })
 }
 
+it('waits to be dismissed, and only passes by once the listening reminder is turned off', async () => {
+  const seen: unknown[] = []
+  for (const off of [false, true]) {
+    const { d } = deps([])
+    await tellTeamsMeetingChat(true, {
+      ...d,
+      reminderOff: () => off,
+      notify: (line, extra) => void seen.push([line, extra?.sticky])
+    })
+  }
+  const line = TEAMS_NOTICE_LINES['no-teams-meeting']
+  expect(seen).toEqual([
+    [line, true],
+    [line, undefined]
+  ])
+})
+
 describe('the notice line reaches open windows synchronously', () => {
   const payload = {
     code: 'teams_notice',

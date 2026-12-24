@@ -27,6 +27,8 @@ export interface TeamsNoticeDeps {
   log: (message: string) => void
   /** Shows the person the outcome as one line (the overlay's own notice line). */
   notify?: (line: string, extra?: TeamsNoticeExtra) => void
+  /** The person turned the listening reminder off. */
+  reminderOff?: () => boolean
   /** Takes the waiting line back: the recording it spoke about is over. */
   withdraw?: () => void
   /** Open window titles, the evidence of which call is running. Unset or null proves nothing. */

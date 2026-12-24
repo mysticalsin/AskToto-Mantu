@@ -7,6 +7,7 @@ The reminder comes up for three seconds at every start. People who record every 
 | Button | "Don't show again". Not "Turn off": beside "Métis is listening" that reads as if it stopped the recording. |
 | Pointer on the reminder | It waits, so that the button can be reached. Three seconds after the pointer leaves, it goes. |
 | Afterwards | No reminder at the next start. The red dot, the timer and Stop in the bar stay. |
+| "No recording notice was posted" | With no Teams meeting to post in it says the same thing, so it leaves after eight seconds instead of waiting to be dismissed. A Teams meeting that could not be told still waits. |
 | Way back | Settings, Privacy, "Show the listening reminder". |
 | After an objection | It comes up once more at the next start. |
 | Company | `requireConsentIndicator` locked in the policy: no button, the switch is fixed. |
