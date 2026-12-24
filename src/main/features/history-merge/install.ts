@@ -3,6 +3,7 @@
  * A failure here never blanks the meeting list. The sealed store is not opened for deletion.
  */
 import { join } from 'node:path'
+import { mapWithConcurrency } from '../../infra/concurrency'
 import { storageAt } from '../../infra/storage/meetings-storage'
 import { openAccountFiles, withCurrentMark } from '../../memory-partition/item-owner'
 import { getSettings } from '../../store'
@@ -17,6 +18,8 @@ import type { LoadedAsks } from './ask-source'
 import { settleAskMigration } from './migrate-asks'
 
 const ASK_FILE = /^ask-c_[0-9a-f]{32}\.md$/
+/** All readers of the folder share one bounded queue: thousands of asks at once would push the others out of it. */
+const ASK_READS_AT_ONCE = 16
 
 type LoadAsks = (hint: { fingerprint: string; pending: boolean }) => Promise<LoadedAsks | null>
 
@@ -58,9 +61,8 @@ async function migrateNow(): Promise<void> {
   const own = openAccountFiles(listing.names)
   const stored = (name: string): string => own.get(name) ?? withCurrentMark(name)
   const names = [...own.keys()].filter((name) => ASK_FILE.test(name))
-  const files = await Promise.all(
-    names.map(async (name) => ({ name, text: await readAsk(folder, name, stored(name)) }))
-  )
+  const texts = await mapWithConcurrency(names, ASK_READS_AT_ONCE, (name) => readAsk(folder, name, stored(name)))
+  const files = names.map((name, index) => ({ name, text: texts[index] ?? null }))
   const settled = await settleAskMigration(loaded.asks, pending, fingerprint, {
     files,
     async write(name, document) {
