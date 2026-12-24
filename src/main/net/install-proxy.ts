@@ -204,9 +204,11 @@ export interface DeferredBootWork {
  * Without `bootWork` only the on-demand path runs.
  */
 export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
-  bootWork?.run('installSystemCaTrust', async () => {
-    await installSystemCaTrustOffThread() // idempotent, never rejects
-    watchProxies() // after the first show, like the trust store: nothing here may hold boot
+  bootWork?.run('installSystemCaTrust', () => {
+    // After the first show, like the trust store: nothing here may hold boot. Before the wait for that store: the
+    // next boot job may start a program, which must find its proxy.
+    watchProxies()
+    return installSystemCaTrustOffThread() // idempotent, never rejects
   })
   installOsTrustRetryFetch()
   if (QA_IDENTITY_BUILD) installQaTlsProbe()
