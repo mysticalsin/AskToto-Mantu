@@ -446,13 +446,18 @@ export function createStorageGateway({
     return stats.status === 'ok' ? stated(path, stats.value) : stats
   }
 
-  /** The file `path` leads to, and whether `path` names a symlink itself. For anything but a symlink both answers
-   *  are in the entry's own record, so a library of thousands costs one question a file and not two. */
+  /** The file `path` leads to, and whether `path` names a symlink itself (what cannot be told counts as one). For
+   *  anything else both answers are in the entry's own record, so a library of thousands costs one question a file.
+   *  A link's second question keeps the place in the queue: behind the other files' first ones, no link of a slow
+   *  folder would be answered before the deadline. */
   async function statEntry(path: string, request: Request): Promise<[file: Settled<StatedFile>, link: boolean]> {
-    const entry = await call('metadata', request, () => fs.lstat(path))
-    const link = entry.status !== 'ok' || entry.value.isSymbolicLink
-    const own = link ? undefined : entry.value.stats
-    return [own ? stated(path, own) : await statFile(path, request), link]
+    let link = true
+    const stats = await call('metadata', request, async () => {
+      const entry = await fs.lstat(path).catch(() => null)
+      link = entry?.isSymbolicLink ?? true
+      return (!link && entry?.stats) || fs.stat(path)
+    })
+    return [stats.status === 'ok' ? stated(path, stats.value) : stats, link]
   }
 
   /** Whether `path` names a symlink itself. Unreadable (settled failure) counts as a symlink: a caller

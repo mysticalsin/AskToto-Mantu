@@ -433,8 +433,8 @@ describe('a classify keeps only a few files in the shared queue', () => {
       fs,
       admission: counted.admission
     })
-    const held = fs.hold('stat', 'f0.md')
-    const heldLink = fs.hold('lstat', 'f0.md')
+    // One held file for each of the two permits.
+    const held = [fs.hold('lstat', 'f0.md'), fs.hold('lstat', 'f1.md')]
 
     const controller = new AbortController()
     const classified = gateway.classify(files, { signal: controller.signal })
@@ -448,10 +448,9 @@ describe('a classify keeps only a few files in the shared queue', () => {
     expect(counted.waiting()).toBe(0)
     expect(result.size).toBe(500)
     expect(result.get('f499.md')).toEqual({ status: 'aborted' })
-    expect(fs.calls).not.toContain('stat f499.md')
+    expect(fs.calls.filter((call) => call.endsWith(' f499.md'))).toEqual([])
 
-    held.release()
-    heldLink.release()
+    for (const call of held) call.release()
     await flush()
   })
 
