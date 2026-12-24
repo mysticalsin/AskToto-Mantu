@@ -10,7 +10,7 @@ import { withoutVerbatimPrefix } from '../../lifecycle/profile-path'
 import { mainLog } from '../../logger'
 import { TranscriptSaveReceiptStore, type ReceiptLocator } from '../../transcript-save-receipts'
 import { clearDraftTranscript, decodeSavedMeetingAsync, resolveMeetingsFolder } from '../../transcripts'
-import { bindLaunchResume } from './draft-recovery'
+import { bindLaunchResume, bindMeetingSaveCheck } from './draft-recovery'
 import { isOpenAccountName } from '../../memory-partition/item-owner'
 import { resolveMemoryAccess } from '../../memory-partition/memory-access'
 import { getMeetingSpeechReadLimitBytes } from './meeting-speech'
@@ -99,10 +99,12 @@ export function createMainTranscriptSaveReceipts(): TranscriptSaveReceiptStore {
       mainLog.info('transcript receipts resumed', outcome)
     }
   })
-  return new TranscriptSaveReceiptStore(256, {
+  const store = new TranscriptSaveReceiptStore(256, {
     journal,
     locate,
     newId: randomUUID,
     onError: (error) => mainLog.warn('transcript receipt journal write failed', String(error))
   })
+  bindMeetingSaveCheck((startedAt) => store.meetingSaveSettled(startedAt))
+  return store
 }
