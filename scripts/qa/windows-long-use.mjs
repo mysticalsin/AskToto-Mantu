@@ -637,7 +637,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         return `started with 2,000 meetings on disk; freezes counted over ${since}`
       })
 
-      // RecallView: recallList reads every meeting, newest first, and draws the first 100.
+      // use-history-list.ts: the newest 100 are asked for first and drawn, then the whole list, which counts them all.
       await row('history', async (result) => {
         await atBar()
         const rows = `document.querySelector('[data-meeting-row]')`
@@ -645,10 +645,13 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         figure(result, 'first rows', first, 's', 1)
         await sleep(1000)
         await atBar()
+        const openedAt = Date.now()
         const again = await timed('History again', rows, async () => click(await point('History')))
         figure(result, 'again', again, 's', 0.3)
+        const whole = `Show all ${MEETINGS} meetings`
+        await waitFor(() => sees(whole), 20_000, `History does not offer "${whole}"`)
+        figure(result, 'whole list', (Date.now() - openedAt) / 1000, 's', 3)
         await freeze(result, 200)
-        check(await sees(`Show all ${MEETINGS}`), `History does not offer "Show all ${MEETINGS} meetings"`)
         // A locked, unavailable or cloud-only meeting is a row too; only its icon is named (RowIcon).
         const drawn = await evaluate(
           `(() => { const all = [...document.querySelectorAll('[data-meeting-row]')]; const bad = all.filter((r) => r.querySelector('svg[role="img"]')); return { all: all.length, bad: bad.length, first: bad[0]?.querySelector('svg[role="img"]').getAttribute('aria-label') ?? '', newest: all.find((r) => r.dataset.meetingRow === '${fileOf[MEETINGS - 1]}')?.innerText ?? '' } })()`
