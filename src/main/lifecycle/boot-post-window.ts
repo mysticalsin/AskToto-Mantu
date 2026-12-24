@@ -12,7 +12,7 @@ import { startOperatorRuntime, type OperatorRuntimeHooks } from '../operator-ing
 import { startOperatorOverlayPoll } from '../operator-overlay'
 import { probeScreenCapture } from '../platform-perms'
 import type { RecoveredDraftCount } from '../recovered-draft-count'
-import { sweepStaleTempFiles } from '../transcripts'
+import { sweepStaleTempFiles } from '../decrypted-temp-files'
 import type { BootWork } from './boot-work'
 
 export function scheduleBootTempSweepsAndDraftRecovery(deps: {

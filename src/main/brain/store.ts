@@ -37,7 +37,7 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { answersFromMemory } from '../infra/storage/known-files'
-import { readDownloading } from '../infra/storage/background-download'
+import { readClassed } from '../infra/storage/background-download'
 import { isClosedFile } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
@@ -259,7 +259,7 @@ export async function loadJsonBatch<T>(
       unanswered?.(rel)
       return null
     }
-    const read = await (fileClass.status === 'ok' ? gateway.read(path) : readDownloading(gateway, path))
+    const read = await readClassed(gateway, path, fileClass.status)
     if (read.status === 'missing') {
       deleteJsonCacheKey(p)
       return null

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
 
@@ -38,7 +39,7 @@ import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
 import { mergeExtraction } from './merge-extraction'
-import { publishAll } from './publish'
+import { publishAll, wikiDir } from './publish'
 import {
   brainDir,
   listEntities,
@@ -457,6 +458,73 @@ describe('forgetPerson', () => {
 
   it('refuses an empty request', async () => {
     expect((await forgetPerson(s, '  ')).ok).toBe(false)
+  })
+})
+
+describe('forgetPerson while the disk does not answer', () => {
+  function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY'): void {
+    const ask = (path: string): string => {
+      if (silent(path)) throw Object.assign(new Error('no answer'), { code })
+      return path
+    }
+    useStorageForTests({
+      fs: {
+        readdir: async (path) => readdir(ask(path)),
+        readFile: async (path) => readFile(ask(path)),
+        readFileBounded: async (path) => readFile(ask(path)),
+        realpath: async (path) => realpath(path),
+        stat: async (path) => stat(ask(path)),
+        lstat: async (path) => {
+          const stats = await lstat(ask(path))
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
+      }
+    })
+  }
+
+  /** An entity that has nothing to do with the person, and whose file stays silent. */
+  async function silentBystander(): Promise<void> {
+    await writePerson(s, 'bo-larsen', PersonEntitySchema.parse({ id: 'bo-larsen', name: 'Bo Larsen' }))
+    noAnswer((path) => basename(path) === 'bo-larsen.json', 'EIO')
+  }
+
+  /** What still names him, apart from the entity files a retry needs. The wiki's index is not judged here. */
+  const stillNamed = (): string[] => {
+    const entities = join(brainDir(s), 'entities', 'person').replace(folder, '')
+    const index = join(wikiDir(s), 'index.md').replace(folder, '')
+    return filesContaining('quentin', 'vale').filter((path) => !path.startsWith(entities) && path !== index)
+  }
+
+  it('erases him everywhere it can when an unrelated file is silent, and a later run completes', async () => {
+    await silentBystander()
+
+    const first = await forgetPerson(s, 'quentin-vale')
+
+    expect(first).toMatchObject({ ok: true, found: true, complete: false })
+    expect(stillNamed()).toEqual([])
+    expect(readPerson(s, 'quentin-vale')).not.toBeNull() // still names the forms, for the next run
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('does not call a name unknown while a silent file may be theirs', async () => {
+    await silentBystander()
+    expect((await forgetPerson(s, 'nobody-here')).ok).toBe(false)
+  })
+
+  it('removes his own page when the confidential check gets no answer', async () => {
+    const page = join(wikiDir(s), 'people', 'quentin-vale.md')
+    expect(existsSync(page)).toBe(true)
+    // The meetings folder cannot be listed, so no page can be written again.
+    noAnswer((path) => path === folder, 'EBUSY')
+
+    const result = await forgetPerson(s, 'quentin-vale')
+
+    expect(result).toMatchObject({ ok: true, found: true, complete: false })
+    expect(existsSync(page)).toBe(false)
+    expect(stillNamed()).toEqual([])
   })
 })
 

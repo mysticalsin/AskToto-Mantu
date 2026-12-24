@@ -26,7 +26,8 @@ describe('the Mantu Intelligence window reads everything once at opening', () =>
   const getData = vi.fn<Bridge['getData']>()
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    // Date too: a failed load is asked for again by the clock.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     revision = 7
     getData.mockReset().mockImplementation(() => Promise.resolve(brain(revision)))
     const bridge: Pick<Bridge, 'getData' | 'getStatus'> = {
@@ -99,5 +100,22 @@ describe('the Mantu Intelligence window reads everything once at opening', () =>
     expect(getData).toHaveBeenCalledTimes(2)
     expect(page.data).not.toBeNull()
     expect(page.error).toBeNull()
+  })
+
+  it('after a second failure waits 10 s before the next load, and loads nothing more after a success', async () => {
+    getData.mockImplementation(() => Promise.reject(new Error('The disk did not answer.')))
+    open()
+    await pass(0)
+    await pass(2_000)
+    expect(getData).toHaveBeenCalledTimes(2)
+    for (let poll = 0; poll < 4; poll += 1) await pass(2_000)
+    expect(getData).toHaveBeenCalledTimes(2)
+    getData.mockImplementation(() => Promise.resolve(brain(revision)))
+    await pass(2_000)
+    expect(getData).toHaveBeenCalledTimes(3)
+    expect(page.data).not.toBeNull()
+    expect(page.error).toBeNull()
+    for (let poll = 0; poll < 10; poll += 1) await pass(2_000)
+    expect(getData).toHaveBeenCalledTimes(3)
   })
 })

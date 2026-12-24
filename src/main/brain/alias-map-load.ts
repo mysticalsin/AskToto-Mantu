@@ -2,16 +2,16 @@
  * readAliasMap (corrections.ts) without stopping the app: the same map, read through the storage gateway.
  *
  * What each entity file says for the map is remembered per file version, so only changed files are read again.
- * A file the disk gave no answer for is not a missing file: the load fails then, because a caller that writes would
- * otherwise make a second record for a known one. A damaged or undecryptable file, or one that may not be read here, is
- * skipped, as in readAliasMap.
+ * A file the disk gave no answer for is not a missing file: the map is incomplete then. A caller that writes gets none,
+ * because it would otherwise make a second record for a known one; a removal goes by what there is. A damaged or
+ * undecryptable file, or one that may not be read here, is skipped, as in readAliasMap.
  */
 import { basename, join } from 'node:path'
 import type { EntityKind } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { mapWithConcurrency } from '../infra/concurrency'
-import { readDownloading } from '../infra/storage/background-download'
-import { isClosedFile, type FileClass } from '../infra/storage/gateway'
+import { readClassed } from '../infra/storage/background-download'
+import { isClosedFile, type FileClass, type ReadResult } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { assertMemoryOpen, currentPartitionId, runInPartition } from '../memory-partition/memory-access'
 import { decodeSavedResult, resolveMeetingsFolder } from '../transcripts'
@@ -22,7 +22,6 @@ import {
   isConflictCopyName,
   journalFrom,
   parseJournalBytes,
-  readAliasMap,
   type AliasMap,
   type ParsedJournalFile
 } from './corrections'
@@ -43,12 +42,25 @@ export class AliasMapUnavailableError extends Error {
   }
 }
 
+/** `complete` is false while a file gave no answer: it may hold a name that is not in the map. */
+interface Names {
+  map: AliasMap
+  complete: boolean
+}
+
 /** Absolute path -> the fields of that file version the map is built from. */
 const remembered = new Map<string, { version: string; raw: unknown }>()
 /** `until`: never while it is being built, so a slow build is not started a second time. */
-let shared: { key: string; until: number; build: Promise<AliasMap> } | null = null
+let shared: { key: string; until: number; build: Promise<Names> } | null = null
 
 export async function loadAliasMap(s: Settings): Promise<AliasMap> {
+  const { map, complete } = await aliasMapForRemoval(s)
+  if (!complete) throw new AliasMapUnavailableError()
+  return map
+}
+
+/** For a removal, which no other file's silence may hold back: the names of the records that can be read. */
+export async function aliasMapForRemoval(s: Settings): Promise<Names> {
   const folder = resolveMeetingsFolder(s)
   const root = brainRelDir()
   const key = `${join(folder, root)}|${brainWriteGeneration()}`
@@ -57,47 +69,36 @@ export async function loadAliasMap(s: Settings): Promise<AliasMap> {
     // Pinned: an owner switch or a purge while the files were being read fails the load instead of answering.
     const build = partitionId
       ? runInPartition(partitionId, () =>
-          read(folder, root).then((map) => {
+          read(folder, root).then((names) => {
             assertMemoryOpen()
-            return map
+            return names
           })
         )
       : read(folder, root)
     const mine = { key, until: Infinity, build }
     shared = mine
     build.then(
-      () => {
-        mine.until = Date.now() + MAX_AGE_MS
+      ({ complete }) => {
+        mine.until = complete ? Date.now() + MAX_AGE_MS : 0 // the next caller asks the silent file again
       },
       () => {
         if (shared === mine) shared = null
       }
     )
   }
+  const { map, complete } = await shared.build
   // A copy: the map is a plain Map and some callers add to it.
-  return new Map(await shared.build)
+  return { map: new Map(map), complete }
 }
 
-/**
- * For a removal, which no other file's silence may hold back: it then goes by the records that can be read, like every
- * other step of a removal. `complete` is false, since a silent record may still name what was removed.
- */
-export async function aliasMapForRemoval(s: Settings): Promise<{ map: AliasMap; complete: boolean }> {
-  try {
-    return { map: await loadAliasMap(s), complete: true }
-  } catch (error) {
-    if (!(error instanceof AliasMapUnavailableError)) throw error
-    return { map: readAliasMap(s), complete: false }
-  }
-}
-
-async function read(folder: string, root: string): Promise<AliasMap> {
+async function read(folder: string, root: string): Promise<Names> {
   const gateway = storageAt(folder)
+  let complete = true
   const names = async (rel: string): Promise<string[]> => {
     const listing = await gateway.list(rel)
     if (listing.status === 'ok') return listing.names
-    if (listing.status === 'missing') return []
-    throw new AliasMapUnavailableError()
+    if (listing.status !== 'missing') complete = false
+    return []
   }
   const rootNames = await names(root)
   const copies = rootNames.filter(isConflictCopyName).sort()
@@ -124,16 +125,20 @@ async function read(folder: string, root: string): Promise<AliasMap> {
     ...entities.map((e) => e.rel)
   ])
 
-  /** A file's bytes, or null when there is no file to read. */
+  /** The disk ran out of time: reading on would only wait again for every file. */
+  let stalled = false
+  /** No file, or one that may not be read here, leaves nothing to wait for. Anything else is no answer. */
+  const nothing = (answer: FileClass | ReadResult | undefined): null => {
+    if (!answer || (answer.status !== 'missing' && !isClosedFile(answer))) complete = false
+    if (answer?.status === 'timeout' || answer?.status === 'degraded') stalled = true
+    return null
+  }
   const bytesOf = async (rel: string, fileClass: FileClass | undefined): Promise<Buffer | null> => {
-    if (fileClass && (fileClass.status === 'missing' || isClosedFile(fileClass))) return null
-    if (!fileClass || !('version' in fileClass)) throw new AliasMapUnavailableError()
-    if (!fileClass.isRegular) return null
+    if (!fileClass || !('version' in fileClass)) return nothing(fileClass)
+    if (!fileClass.isRegular || stalled) return null
     // A cloud-only file is downloaded, as the synchronous read does.
-    const result = await (fileClass.status === 'ok' ? gateway.read(rel) : readDownloading(gateway, rel))
-    if (result.status === 'missing' || isClosedFile(result)) return null
-    if (result.status !== 'ok') throw new AliasMapUnavailableError()
-    return result.bytes
+    const read = await readClassed(gateway, rel, fileClass.status)
+    return read.status === 'ok' ? read.bytes : nothing(read)
   }
 
   const raws = new Map<string, unknown>()
@@ -181,5 +186,5 @@ async function read(folder: string, root: string): Promise<AliasMap> {
     (kind, slug) => raws.get(`${kind}/${slug}`) ?? null
   )
   for (const [k, v] of aliasMapFromJournal(journalFrom(primary, siblings))) map.set(k, v)
-  return map
+  return { map, complete }
 }

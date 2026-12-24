@@ -8,7 +8,7 @@ vi.mock('../../mac-helper', () => ({ macStatFlagsSpawnSpec: vi.fn(() => null) })
 
 import { createAdmission, type Admission } from './admission'
 import type { ContentPresence, DatalessDetector, FileVersion } from './dataless'
-import { createStorageGateway, HYDRATE_DEADLINE_MS, threadpoolSize, type StorageFs } from './gateway'
+import { createStorageGateway, HYDRATE_DEADLINE_MS, isClosedFile, threadpoolSize, type StorageFs } from './gateway'
 
 const ROOT = join(sep, 'meetings')
 const ROOT2 = join(sep, 'meetings2')
@@ -184,6 +184,24 @@ async function flush(times = 30): Promise<void> {
 // ---------------------------------------------------------------------------------------------------
 // T1 — threadpoolSize
 // ---------------------------------------------------------------------------------------------------
+
+// Readers pass over a closed file and wait for a silent one, so a wrong side here stalls them or loses a record.
+describe('isClosedFile', () => {
+  it.each(['EACCES', 'EPERM', 'OUTSIDE_ROOT', 'NOT_REGULAR', 'SIZE_LIMIT'])('passes over %s', (code) => {
+    expect(isClosedFile({ status: 'unavailable', code })).toBe(true)
+  })
+
+  it.each([
+    { status: 'unavailable', code: 'EIO' },
+    { status: 'unavailable', code: 'EBUSY' },
+    { status: 'missing' },
+    { status: 'timeout' },
+    { status: 'degraded' },
+    { status: 'dataless' }
+  ])('does not call $status $code closed', (answer) => {
+    expect(isClosedFile(answer)).toBe(false)
+  })
+})
 
 describe('threadpoolSize', () => {
   const table: Array<[string | undefined, number]> = [

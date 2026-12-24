@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { exciseDeletedMeeting } from './ingest'
+import { exciseDeletedMeeting, updateIndex } from './ingest'
 import { mergeExtraction } from './merge-extraction'
 import { deadFp, scrubDealDecisions, type JournalScope } from './retract-journal'
 import {
@@ -221,6 +221,27 @@ beforeEach(async () => {
 afterEach(() => {
   rmSync(folder, { recursive: true, force: true })
 })
+
+/** A disk that gives no answer about the paths `silent` picks. */
+function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY'): void {
+  const ask = (path: string): string => {
+    if (silent(path)) throw Object.assign(new Error('no answer'), { code })
+    return path
+  }
+  useStorageForTests({
+    fs: {
+      readdir: async (path) => readdir(ask(path)),
+      readFile: async (path) => readFile(ask(path)),
+      readFileBounded: async (path) => readFile(ask(path)),
+      realpath: async (path) => realpath(path),
+      stat: async (path) => stat(ask(path)),
+      lstat: async (path) => {
+        const stats = await lstat(ask(path))
+        return { isSymbolicLink: stats.isSymbolicLink(), stats }
+      }
+    }
+  })
+}
 
 describe('residue before retraction (the bug)', () => {
   it('every store carries the meeting A marker before the delete', () => {
@@ -487,8 +508,59 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(first.complete).toBe(false)
     expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
     const excise = vi.fn()
-    expect(await resumePendingRetractions(s, excise)).toBe(1)
+    expect(await resumePendingRetractions(s, excise, updateIndex)).toBe(1)
     expect(excise).not.toHaveBeenCalled() // reclassify keeps the meeting, so the extraction and ledger row stay
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('has a meeting that was read again since its reclassify began filed once more, from the stored reading', async () => {
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    await retractMeeting(s, A, { reason: 'reclassify' })
+    boom.mockRestore()
+    const idx = readIndex(s)
+    idx.ingested[A] = { at: Date.now() + 1000, ok: true }
+    await writeIndex(s, idx)
+
+    const excise = vi.fn(exciseDeletedMeeting)
+    await resumePendingRetractions(s, excise, updateIndex)
+
+    // Taking only the new facts back out would leave a meeting that counts as read and has none.
+    expect(excise).not.toHaveBeenCalled()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('leaves a half-done reclassify as it is while the index gives no answer', async () => {
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    await retractMeeting(s, A, { reason: 'reclassify' })
+    boom.mockRestore()
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+
+    await resumePendingRetractions(s, vi.fn(), updateIndex)
+
+    useStorageForTests()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+  })
+
+  it('takes a deleted meeting out of every record that answers when an unrelated file does not', async () => {
+    rmSync(join(folder, A))
+    noAnswer((path) => basename(path) === 'bob.json', 'EIO')
+
+    const first = await retractMeeting(s, A)
+
+    expect(first.complete).toBe(false)
+    expect(readPerson(s, 'zed')).toBeNull()
+    expect(readPerson(s, 'alice')!.meetings.map((m) => m.file)).toEqual([B])
+    expect(readAccount(s, 'acme')!.meetings.map((m) => m.file)).toEqual([B])
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
+
+    useStorageForTests()
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1)
     expect(pendingRetractions(s)).toEqual([])
   })
 
@@ -500,23 +572,7 @@ describe('confidential flag (plan D3) and crash safety', () => {
     ]
     expect(citing().length).toBeGreaterThan(0)
     // The meetings folder cannot be listed, so the pages cannot be written again.
-    const ask = (path: string): string => {
-      if (path === folder) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
-      return path
-    }
-    useStorageForTests({
-      fs: {
-        readdir: async (path) => readdir(ask(path)),
-        readFile: async (path) => readFile(ask(path)),
-        readFileBounded: async (path) => readFile(ask(path)),
-        realpath: async (path) => realpath(path),
-        stat: async (path) => stat(ask(path)),
-        lstat: async (path) => {
-          const stats = await lstat(ask(path))
-          return { isSymbolicLink: stats.isSymbolicLink(), stats }
-        }
-      }
-    })
+    noAnswer((path) => path === folder, 'EBUSY')
 
     const first = await retractMeeting(s, A)
 
@@ -525,7 +581,7 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
 
     useStorageForTests()
-    expect(await resumePendingRetractions(s, exciseDeletedMeeting)).toBe(1)
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1)
     expect(pendingRetractions(s)).toEqual([])
   })
 
@@ -538,7 +594,7 @@ describe('confidential flag (plan D3) and crash safety', () => {
     boom.mockRestore()
     expect(first.complete).toBe(false)
     expect(pendingRetractions(s).map((p) => p.file)).toEqual([A])
-    expect(await resumePendingRetractions(s, exciseDeletedMeeting)).toBe(1) // the boot path (resumeBackfillIfPending)
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1) // the boot path (resumeBackfillIfPending)
     expect(pendingRetractions(s)).toEqual([])
     expect(filesContaining(MARK).filter((f) => !f.endsWith('retract-pending.json'))).toEqual([])
   })

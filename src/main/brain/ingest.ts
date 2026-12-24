@@ -2020,7 +2020,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    await resumeRemovals(s, exciseDeletedMeeting) // BRAIN-S1: finish what an earlier removal left
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex) // BRAIN-S1: finish what an earlier removal left
     const idx = await readIndexAsync(s)
     if (idx.sourceRefreshRequested && !idx.replayPending) {
       maybeStartSourceRefresh()

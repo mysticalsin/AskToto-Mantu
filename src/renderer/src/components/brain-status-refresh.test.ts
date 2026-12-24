@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainStatus } from '@shared/brain'
 import { INTELLIGENCE_STATUS_UNAVAILABLE } from '@shared/intelligence-pass'
 import { createBrainRefresh } from './brain-refresh'
@@ -12,6 +12,7 @@ import {
   createReadAgainRule,
   createStatusSequencer,
   failStatusRead,
+  READ_AGAIN_AFTER_FAILURE_MS,
   shouldRefreshAfterBrainStatus,
   shouldRefreshAfterBrainStatusTransition
 } from './brain-status-refresh'
@@ -296,5 +297,40 @@ describe('when the page reads everything again', () => {
     expect(rule.wanted(during(7))).toBe(false)
     expect(rule.wanted(after(7))).toBe(true)
     expect(rule.wanted(after(7))).toBe(false)
+  })
+
+  describe('after a read that failed', () => {
+    // Only the clock is faked: the rule reads Date.now and sets no timer.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(0)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('asks again 10 s later, once for each failure', () => {
+      const rule = createReadAgainRule()
+      rule.shown(7)
+      for (const failedAt of [0, 60_000]) {
+        vi.setSystemTime(failedAt)
+        rule.failed()
+        vi.setSystemTime(failedAt + READ_AGAIN_AFTER_FAILURE_MS - 1)
+        expect(rule.wanted(after(7))).toBe(false)
+        vi.setSystemTime(failedAt + READ_AGAIN_AFTER_FAILURE_MS)
+        expect(rule.wanted(after(7))).toBe(true)
+        vi.setSystemTime(failedAt + 3 * READ_AGAIN_AFTER_FAILURE_MS)
+        expect(rule.wanted(after(7))).toBe(false)
+      }
+    })
+
+    it('asks no more once a read was shown', () => {
+      const rule = createReadAgainRule()
+      rule.shown(7)
+      rule.failed()
+      rule.shown(7)
+      vi.setSystemTime(READ_AGAIN_AFTER_FAILURE_MS)
+      expect(rule.wanted(after(7))).toBe(false)
+    })
   })
 })

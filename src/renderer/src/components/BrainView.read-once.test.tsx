@@ -25,7 +25,8 @@ describe('the Intelligence tab reads everything once at opening', () => {
   const recallList = vi.fn(() => Promise.resolve([]))
 
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    // Date too: a failed read is asked for again by the clock.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
     revision = 1
     brainRead.mockReset().mockImplementation(() => Promise.resolve(brain(revision)))
     recallList.mockClear()
@@ -78,7 +79,7 @@ describe('the Intelligence tab reads everything once at opening', () => {
     expect(brainRead).toHaveBeenCalledTimes(2)
   })
 
-  it('tries exactly once more by itself when the first read fails', async () => {
+  it('asks again by itself after a failed read, then every 10 s until one succeeds', async () => {
     const first = deferred<BrainRead>()
     brainRead.mockImplementation(() => Promise.reject(new Error('The disk did not answer.')))
     brainRead.mockImplementationOnce(() => first.promise)
@@ -86,9 +87,14 @@ describe('the Intelligence tab reads everything once at opening', () => {
     await pass(0)
     first.reject(new Error('The disk did not answer.'))
     await pass(0)
-    await pass(2_000)
-    await pass(2_000)
-    await pass(2_000)
+    // The first status asks once more at once; that read fails too.
     expect(brainRead).toHaveBeenCalledTimes(2)
+    for (let poll = 0; poll < 4; poll += 1) await pass(2_000)
+    expect(brainRead).toHaveBeenCalledTimes(2)
+    brainRead.mockImplementation(() => Promise.resolve(brain(revision)))
+    await pass(2_000)
+    expect(brainRead).toHaveBeenCalledTimes(3)
+    for (let poll = 0; poll < 10; poll += 1) await pass(2_000)
+    expect(brainRead).toHaveBeenCalledTimes(3)
   })
 })

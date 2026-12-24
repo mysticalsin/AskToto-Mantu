@@ -29,8 +29,10 @@ import {
   publishMeetingCard,
   readConfidentialMeetings,
   removeFromWiki,
-  removeMeetingCard
+  removeMeetingCard,
+  wikiDir
 } from './publish'
+import { removeGeneratedPage } from './wiki-files'
 import { scrubCopies } from './retract-copies'
 import { commitmentKey } from './entity-values'
 import {
@@ -223,13 +225,17 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   // 3. Every other entity.
   const removedKeys = new Set<string>()
   let unscrubbed = false // an entity that could not be rewritten still names the person
+  const unread: string[] = [] // merged away, or a record that gives no answer: its page may name the person
   for (const c of person.commitments) removedKeys.add(keyFp(c.text))
   for (const kind of KINDS) {
     for (const other of listEntities(s, kind)) {
       if (kind === 'person' && (other === slug || tombIds.includes(other))) continue
       const e =
         kind === 'person' ? readPerson(s, other) : kind === 'account' ? readAccount(s, other) : readDeal(s, other)
-      if (!e) continue
+      if (!e) {
+        unread.push(`${kind}:${other}`)
+        continue
+      }
       const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
       const r = scrubEntity(kind, e, m)
       if (r.kept) unscrubbed = true
@@ -313,12 +319,12 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
       if (done) counts.wiki_pages += 1
       complete = done && complete
     }
-    for (const key of changed) {
+    for (const key of [...changed, ...unread]) {
       const i = key.indexOf(':')
       const [kind, page] = [key.slice(0, i) as EntityKind, key.slice(i + 1)]
       const written = confidential && (await publishEntity(s, kind, page, confidential))
       const done = written || (await removeFromWiki(s, kind, page))
-      if (done) counts.wiki_pages += 1
+      if (done && changed.has(key)) counts.wiki_pages += 1
       complete = done && complete
     }
     for (const file of files) {
@@ -330,7 +336,15 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     complete = false
   }
   if (!complete) {
-    // Keep the entity: it still names the forms, so running the erasure again can finish the job.
+    // Keep the entity: it still names the forms, so running the erasure again can finish the job. The index lists
+    // people, so it is written again without them (publish.ts) now, or goes.
+    const listed =
+      !confidential ||
+      (await publishIndexes(s, confidential).then(
+        () => false,
+        () => true
+      ))
+    if (s.publishBrainPages && listed) await removeGeneratedPage(join(wikiDir(s), 'index.md'))
     auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
     return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
   }

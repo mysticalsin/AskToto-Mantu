@@ -6,7 +6,8 @@
  * Several at once would hold them all, and History and the person's questions would wait behind them. The person's own
  * open of a meeting does not come through here.
  */
-import type { ReadResult, StorageGateway } from './gateway'
+import { setTimeout as pause } from 'node:timers/promises'
+import { isClosedFile, type FileClass, type ReadResult, type StorageGateway } from './gateway'
 
 let last: Promise<unknown> = Promise.resolve()
 /** A download that was given up on is still running and still holds its permit. */
@@ -29,4 +30,23 @@ export function readDownloading(gateway: StorageGateway, relPath: string): Promi
   })
   last = read.catch(() => undefined)
   return read
+}
+
+/** How long a refusal gets to pass. */
+const REFUSAL_PASSES_MS = 100
+
+/**
+ * The bytes of a file of this class, downloaded when they are only in the cloud. For a reader that passes over a file it
+ * may not read: a refusal is believed at the second look, since Windows also refuses one that is just being replaced.
+ */
+export async function readClassed(
+  gateway: StorageGateway,
+  relPath: string,
+  status: FileClass['status']
+): Promise<ReadResult> {
+  const read = (): Promise<ReadResult> => (status === 'ok' ? gateway.read(relPath) : readDownloading(gateway, relPath))
+  const first = await read()
+  if (!isClosedFile(first)) return first
+  await pause(REFUSAL_PASSES_MS)
+  return read()
 }

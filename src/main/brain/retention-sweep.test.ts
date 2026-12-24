@@ -13,6 +13,7 @@ vi.mock('electron')
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { onMeetingWithdrawn } from '../infra/meeting-withdrawn'
 import { mergeExtraction } from './merge-extraction'
+import { extractionSlug } from './inputs'
 import { retractMeeting } from './retract-meeting'
 import { runRetentionSweep, SWEEP_BATCH, addMonthsIso, isExpired } from './retention-sweep'
 import { setAdminBrainPolicyProvider, setAdminBrainRetentionPolicy } from './retention-stage'
@@ -59,7 +60,7 @@ const md = (title: string, date: string): string =>
   ].join('\n')
 
 async function put(file: string, date: string, extra: Record<string, unknown> = {}): Promise<MeetingExtraction> {
-  writeFileSync(join(folder, file), md(file, date))
+  if (!file.startsWith('team/')) writeFileSync(join(folder, file), md(file, date))
   const x = MeetingExtractionSchema.parse({
     title24: file,
     account: { name: `Acct ${file.slice(0, 4)}`, sector: 'banking', confidence: 'EXTRACTED' },
@@ -70,7 +71,7 @@ async function put(file: string, date: string, extra: Record<string, unknown> = 
   x.source_file = file
   x.date = date
   if (!x.call_type) await mergeExtraction(s, x, { file, date, title: file })
-  await writeMeetingExtraction(s, slugify(file), x)
+  await writeMeetingExtraction(s, extractionSlug(file), x)
   const idx = readIndex(s)
   idx.ingested[file] = { at: 1, ok: true, sourceVersion: 'v1', ...(x.call_type ? { callType: x.call_type } : {}) }
   await writeIndex(s, idx)
@@ -172,6 +173,22 @@ describe('retention sweep', () => {
     expect(readIndex(s).ingested[OLD]?.skipped).toBe('retention_expired')
   })
 
+  it('expires a shared-folder meeting without touching the own meeting of the same file name', async () => {
+    const shared = `team/Robin/${NEW}`
+    await put(NEW, '2026-09-01')
+    await put(shared, '2024-01-10')
+    const own = readIndex(s).ingested[NEW]
+
+    expect(await run()).toMatchObject({ brainExpired: 1, incomplete: 0 })
+
+    expect(readMeetingExtraction(s, extractionSlug(shared))).toBeNull()
+    expect(readPerson(s, slugify('Person team'))).toBeNull()
+    expect(readIndex(s).ingested[shared]?.skipped).toBe('retention_expired')
+    expect(readMeetingExtraction(s, slugify(NEW))).not.toBeNull()
+    expect(readPerson(s, slugify('Person 2026'))).not.toBeNull()
+    expect(readIndex(s).ingested[NEW]).toEqual(own)
+  })
+
   it('a shorter brain retention from the admin expires newer data; a longer local value cannot extend it', async () => {
     await put(NEW, '2026-09-01')
     expect((await run()).brainExpired).toBe(0)
@@ -265,6 +282,18 @@ describe('re-evaluation of skipped meetings', () => {
     policy({ enabled: true })
     await run()
     expect(enqueued.map((f) => basename(f))).toEqual([NEW])
+  })
+
+  it('drops the row of a skipped shared-folder meeting the policy admits again, so the next index finds it', async () => {
+    const shared = `team/Robin/${NEW}`
+    const idx = readIndex(s)
+    idx.ingested[shared] = { at: 1, ok: true, skipped: 'brain_disabled', attempts: 0 }
+    await writeIndex(s, idx)
+
+    expect((await run()).reevaluated).toBe(1)
+
+    expect(readIndex(s).ingested[shared]).toBeUndefined()
+    expect(enqueued).toEqual([]) // it has no path in the own meetings folder
   })
 
   it('is throttled per run and resumable: the ledger rows are the cursor', async () => {

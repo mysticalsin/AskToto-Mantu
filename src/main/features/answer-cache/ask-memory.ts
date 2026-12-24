@@ -15,6 +15,7 @@ import {
 import type { AskStart, Settings } from '@shared/ipc'
 import { classifyQuestionType } from '@shared/question-type'
 import { meetingWithdrawals } from '../../infra/meeting-withdrawn'
+import { settleWithin } from '../../lifecycle/settle-within'
 import {
   type AnswerCacheAskDeps,
   type AnswerCacheContextFlags,
@@ -62,6 +63,8 @@ export interface AskMemoryHost extends Pick<AnswerCacheAskDeps, 'cache' | 'audit
 }
 
 const RANK: Record<string, number> = { base: 0, think: 1, deep: 2 }
+/** A saved answer that takes longer than this to check is not worth the wait: the question is answered afresh. */
+const LOOK_MS = 1_000
 
 export function createAskMemory(host: AskMemoryHost) {
   const { req, settings } = host
@@ -87,7 +90,7 @@ export function createAskMemory(host: AskMemoryHost) {
 
   async function holds(entry: CachedGeneralAnswer, general: boolean): Promise<boolean> {
     const { basis, answeredBy } = entry
-    await host.proofs.look()
+    await settleWithin(host.proofs.look(), LOOK_MS, 'the second brain did not answer in time')
     const stamp = host.proofs.stamp()
     if (!basis || !answeredBy || stamp === null) return false
     if ((RANK[answeredBy.tier] ?? -1) < needs) return false

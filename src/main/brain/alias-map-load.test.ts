@@ -8,13 +8,19 @@ import type { Settings } from '@shared/ipc'
 vi.mock('electron', () => ({ app: { getPath: vi.fn(() => tmpdir()), getVersion: vi.fn(() => '1.0.0') } }))
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { AliasMapUnavailableError, loadAliasMap } from './alias-map-load'
+import { AliasMapUnavailableError, aliasMapForRemoval, loadAliasMap } from './alias-map-load'
 import { readAliasMap } from './corrections'
 import { writeJson } from './store'
 
 const reads: string[] = []
 let silent: string | null = null
 const listed: string[] = []
+/** A file that may not be read here, and which question about it says so. */
+let closed: { call: 'stat' | 'readFile'; name: string } | null = null
+const refuse = (call: 'stat' | 'readFile', path: string): void => {
+  if (closed?.call === call && path.endsWith(closed.name))
+    throw Object.assign(new Error('not allowed'), { code: 'EACCES' })
+}
 /** Holds every file read back until it resolves, as a slow disk does. */
 let slow: Promise<void> | null = null
 const storage = {
@@ -25,11 +31,15 @@ const storage = {
   readFile: async (path: string): Promise<Buffer> => {
     reads.push(path)
     await slow
+    refuse('readFile', path)
     if (silent && path.endsWith(silent)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
     return readFile(path)
   },
   realpath: (path: string) => realpath(path),
-  stat: (path: string) => stat(path),
+  stat: async (path: string) => {
+    refuse('stat', path)
+    return stat(path)
+  },
   lstat: async (path: string) => {
     const stats = await lstat(path)
     return { isSymbolicLink: stats.isSymbolicLink(), stats }
@@ -54,6 +64,7 @@ beforeEach(() => {
   reads.length = 0
   listed.length = 0
   silent = null
+  closed = null
   slow = null
   useStorageForTests({ fs: storage })
 
@@ -107,6 +118,25 @@ describe('loadAliasMap', () => {
   it('fails when a file does not answer, rather than leaving its record out', async () => {
     silent = 'northwind.json'
     await expect(loadAliasMap(s)).rejects.toBeInstanceOf(AliasMapUnavailableError)
+  })
+
+  // Asking again gives the same refusal, so waiting for it would stop every write and removal for good.
+  it.each([
+    'stat',
+    'readFile'
+  ] as const)('gives the map of the other records when one may not be read (%s), and calls it complete', async (call) => {
+    closed = { call, name: 'renewal.json' }
+    const map = await loadAliasMap(s)
+    expect(map.has('alex-doe')).toBe(true)
+    expect(map.has('renewal')).toBe(false)
+    expect((await aliasMapForRemoval(s)).complete).toBe(true)
+  })
+
+  it('gives a removal the names it can read, marked incomplete, while a file does not answer', async () => {
+    silent = 'renewal.json'
+    const { map, complete } = await aliasMapForRemoval(s)
+    expect(complete).toBe(false)
+    expect([...map.keys()]).toEqual(expect.arrayContaining(['alex-doe', 'northwind']))
   })
 
   it('lets a later caller wait for a slow build instead of starting a second one', async () => {

@@ -18,6 +18,7 @@ import {
 import { brainDir, writeDeal, writeAccount, writePerson, writeMeetingExtraction, writeIndex, slugify } from './store'
 import { readAliasMap } from './corrections'
 import { ingestExtraction } from './ingest'
+import { AliasMapUnavailableError } from './alias-map-load'
 import { storageAt, useStorageForTests } from '../infra/storage/meetings-storage'
 import * as transcripts from '../transcripts'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -27,6 +28,7 @@ import {
   publishIndexes,
   publishAll,
   publishForExtraction,
+  removeMeetingCard,
   removeFromWiki,
   removeWiki,
   wikiDir,
@@ -922,6 +924,51 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
 
       expect(existsSync(card())).toBe(false)
       expect(aliasScans.n).toBe(0)
+    })
+
+    it('takes the card of a known confidential meeting away without first matching any name', async () => {
+      // The knowledge store is silent; the card's own folder still answers.
+      onEveryAsk((path) => {
+        if (path.startsWith(brainDir(s))) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      })
+      aliasScans.n = 0
+
+      expect(await publishMeetingCard(s, name, new Set([name]))).toBe(true)
+
+      expect(existsSync(card())).toBe(false)
+      expect(aliasScans.n).toBe(0)
+    })
+
+    it('removes the hidden cards, says the others are not written yet, and writes them on the next run', async () => {
+      const cardOf = (file: string): string => join(wikiDir(s), 'meetings', `${slugify(file)}.md`)
+      for (const file of [name, 'gone.md', 'secret.md']) {
+        writeMeetingFile(folder, file, { date: '2026-01-01' })
+        await writeMeetingExtraction(s, slugify(file), MeetingExtractionSchema.parse({ source_file: file }))
+      }
+      await publishAll(s)
+      rmSync(join(folder, 'gone.md'))
+      writeMeetingFile(folder, 'secret.md', { date: '2026-01-01', confidential: true })
+      rmSync(card())
+      // A new record, so the names are read from the disk again, and this one does not answer.
+      await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+      onEveryAsk((path) => {
+        if (path.endsWith('sam-sample.json')) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      })
+
+      await expect(publishAll(s)).rejects.toBeInstanceOf(AliasMapUnavailableError)
+      expect(existsSync(cardOf('gone.md'))).toBe(false)
+      expect(existsSync(cardOf('secret.md'))).toBe(false)
+      expect(existsSync(card())).toBe(false)
+
+      useStorageForTests()
+      await publishAll(s)
+      expect(existsSync(card())).toBe(true)
+    })
+
+    // Its file name can be one of the owner's own meetings, and the card there is that meeting's.
+    it('keeps the own card when a shared-folder meeting of the same name is removed', async () => {
+      expect(await removeMeetingCard(s, `team/sample/${name}`)).toBe(true)
+      expect(existsSync(card())).toBe(true)
     })
 
     it('takes the card away when the meeting is flagged while names are being matched', async () => {

@@ -169,6 +169,15 @@ function readOverlayLock(): ModeSkillLock {
 }
 
 export function loadVerifiedSkill(id: ModeSkillId): LoadedSkill {
+  try {
+    return readVerifiedSkill(id)
+  } catch (error) {
+    texts = new Map() // what was refused is read again at the next question: it may have been put right
+    throw error
+  }
+}
+
+function readVerifiedSkill(id: ModeSkillId): LoadedSkill {
   const overlay = overlayRoot
   const cacheKey = `${resolveSkillsRoot()}::${overlay ?? ''}::${id}`
   const hit = cache.get(cacheKey)

@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { readFileSync, existsSync, writeFileSync, unlinkSync, renameSync } from 'node:fs'
-import { readdir, unlink } from 'node:fs/promises'
+import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { join, basename } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
@@ -553,18 +553,6 @@ export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Pr
   await makeDisposableCopyReadOnly(tmp)
   trackDecryptedTemp(path, tmp)
   return tmp
-}
-
-/**
- * Startup sweep: removes orphaned `asktoto-<hex>-*.md` cleartext temp files left by a previous
- * session that was hard-killed (SIGKILL) before the will-quit cleanup hook could run. A PC's temp folder
- * can hold thousands of files, so the list is not waited for. Best effort: a file may be gone or still open.
- */
-export async function sweepStaleTempFiles(): Promise<void> {
-  const tmp = app.getPath('temp')
-  for (const name of await readdir(tmp).catch(() => [])) {
-    if (/^asktoto-[0-9a-f]+-.*\.md$/.test(name)) await unlink(join(tmp, name)).catch(() => undefined)
-  }
 }
 
 // The meetings root is resolved in infra/storage/paths.ts; re-exported for this module's importers.

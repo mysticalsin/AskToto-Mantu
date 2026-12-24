@@ -97,6 +97,14 @@ export function isSuppressed(s: Settings, form: string): boolean {
   return !!file && file.hashes.includes(formHash(file.salt, form))
 }
 
+/** Tells an erased person by their record, which stays until the erasure is complete. The list is read once. */
+export function erasedPeople(s: Settings): (person: { id: string; name: string }) => boolean {
+  const file = read(s)
+  if (!file || file.hashes.length === 0) return () => false
+  const hashes = new Set(file.hashes)
+  return ({ id, name }) => hashes.has(formHash(file.salt, name)) || hashes.has(formHash(file.salt, id))
+}
+
 export function suppressionCount(s: Settings): number {
   return read(s)?.hashes.length ?? 0
 }

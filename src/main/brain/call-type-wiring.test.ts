@@ -6,6 +6,7 @@ import type { Settings } from '@shared/ipc'
 const m = vi.hoisted(() => ({
   audit: vi.fn(),
   order: [] as string[],
+  callOff: vi.fn(async (_s: unknown, _f: string): Promise<boolean> => false),
   setLabel: vi.fn(
     async (_s: unknown, _f: string, _l: string): Promise<{ ok: boolean; error?: string }> => ({ ok: true })
   ),
@@ -14,9 +15,10 @@ const m = vi.hoisted(() => ({
   extractions: {} as Record<string, MeetingExtraction>,
   removed: [] as string[]
 }))
+vi.mock('electron')
 vi.mock('../logger', () => ({ auditLog: m.audit, mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 vi.mock('../features/meetings/call-type-label', () => ({ setMeetingCallType: m.setLabel }))
-vi.mock('./retract-meeting', () => ({ retractMeeting: m.retract }))
+vi.mock('./retract-meeting', () => ({ retractMeeting: m.retract, callOffConfidentialRetraction: m.callOff }))
 vi.mock('../transcripts', () => ({
   resolveMeetingsFolder: () => '/meetings',
   readSavedFile: (p: string) => (p.endsWith('needs.md') ? '---\ntitle: "Intro call"\ndate: 2026-10-02\n---\n' : '')
@@ -166,6 +168,7 @@ describe('confidential unflag and recruiting policy', () => {
     m.extractions.other = {} as MeetingExtraction
     const p = port()
     expect(await reingestAfterUnflag(s, FILE, p)).toBe(true)
+    expect(m.callOff).toHaveBeenCalledWith(s, FILE)
     expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
     expect(await reingestAfterUnflag(s, 'other.md', p)).toBe(false)
     expect(await reingestAfterUnflag(s, '../x.md', p)).toBe(false)
@@ -196,5 +199,22 @@ describe('confidential unflag and recruiting policy', () => {
     expect(m.index.ingested['iv.md']).toMatchObject({ ok: true, skipped: 'employment_excluded' })
     expect(m.index.ingested['deal.md']).toEqual({ at: 1, ok: true, attempts: 0 })
     expect(m.audit).toHaveBeenCalledWith('brain.recruiting_retracted', { count: 1, reason: 'policy' })
+  })
+
+  it('retracts a shared-folder interview under its own key, not as the own meeting of that file name', async () => {
+    const shared = 'team/Robin/iv.md'
+    m.extractions = {
+      iv: {
+        call_type: { category: 'recruiting', source: 'mode', confidence: 0.9 },
+        source_file: shared
+      } as MeetingExtraction
+    }
+    m.index.ingested['iv.md'] = { at: 1, ok: true, attempts: 0 }
+
+    expect(await retractAllRecruiting(s, port())).toBe(1)
+
+    expect(m.retract).toHaveBeenCalledWith(s, shared, { reason: 'policy' })
+    expect(m.index.ingested[shared]).toMatchObject({ skipped: 'employment_excluded' })
+    expect(m.index.ingested['iv.md']).toEqual({ at: 1, ok: true, attempts: 0 })
   })
 })

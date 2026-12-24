@@ -507,6 +507,25 @@ describe('a disk that is slow or only in the cloud', () => {
     useStorageForTests()
     expect(await secondPassStatus(s)).toMatchObject({ pending: 1 })
   })
+
+  // A refusal is an answer: waiting for that file would fail every later run.
+  it.each(['stat', 'readFile'] as const)('passes over a stored meeting it may not read (%s)', async (call) => {
+    const [f] = files(1)
+    await legacy(f)
+    const real = silentFor('no-such-file')
+    const refuse = (asked: typeof call, path: string): void => {
+      if (asked === call && path.endsWith(`${slugify(f)}.json`))
+        throw Object.assign(new Error('not allowed'), { code: 'EACCES' })
+    }
+    useStorageForTests({
+      fs: {
+        ...real,
+        readFile: async (path) => (refuse('readFile', path), real.readFile(path)),
+        stat: async (path) => (refuse('stat', path), real.stat(path))
+      }
+    })
+    expect(await pendingSecondPass(s)).toEqual([])
+  })
 })
 
 describe('the erased stay erased', () => {

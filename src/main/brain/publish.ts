@@ -29,6 +29,7 @@ import { listEntities, readAccount, readDeal, readMeetingExtraction, listMeeting
 import { AliasMapUnavailableError, loadAliasMap } from './alias-map-load'
 import { resolveEntitySlug, type AliasMap } from './corrections'
 import { isUser, readContact } from './who-said'
+import { erasedPeople } from './forget-suppress'
 import {
   AGENTS_MD,
   AI_NOTICE,
@@ -345,6 +346,15 @@ function renderDealPage(d: DealEntity, confidential: Set<string>): string {
 
 // ── Public entity publish/remove ──────────────────────────────────────────────────────────────────────
 
+/** Reads people for a page. An erased one is not there, though their record stays until the erasure is complete. */
+function contactReader(s: Settings): (id: string) => PersonEntity | null {
+  const erased = erasedPeople(s)
+  return (id) => {
+    const person = readContact(s, id)
+    return person && !erased(person) ? person : null
+  }
+}
+
 /** Regenerate one entity's wiki page (full-file, idempotent). No-ops when publishing is off, or when the
  *  entity no longer exists (tombstoned/merged away) — in the latter case any stale page is removed.
  *  `knownConfidential` is the batch callers' already-read set (see readConfidentialMeetings); a lone
@@ -363,7 +373,7 @@ export async function publishEntity(
   let md: string | null = null
   let meetings: MeetingRef[] = []
   if (kind === 'person') {
-    const p = readContact(s, id)
+    const p = contactReader(s)(id)
     if (p) {
       meetings = p.meetings
       md = renderPersonPage(p, confidential)
@@ -578,11 +588,11 @@ function topByActivity<T extends { id?: string; name: string; meetings: MeetingR
   )
 }
 
-function readAllMeetingRefs(s: Settings): MeetingRef[] {
+function readAllMeetingRefs(s: Settings, contact: (id: string) => PersonEntity | null): MeetingRef[] {
   const seen = new Map<string, MeetingRef>()
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) {
-      const e = kind === 'person' ? readContact(s, id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
+      const e = kind === 'person' ? contact(id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
       for (const m of e?.meetings ?? []) if (!seen.has(m.file)) seen.set(m.file, m)
     }
   }
@@ -599,14 +609,15 @@ export async function publishIndexes(s: Settings, knownConfidential?: Set<string
   const accounts = listEntities(s, 'account')
     .map((id) => readAccount(s, id))
     .filter((a): a is AccountEntity => !!a)
+  const contact = contactReader(s)
   const people = listEntities(s, 'person')
-    .map((id) => readContact(s, id))
+    .map(contact)
     .filter((p): p is PersonEntity => !!p)
   const deals = listEntities(s, 'deal')
     .map((id) => readDeal(s, id))
     .filter((d): d is DealEntity => !!d)
 
-  const recentMeetings = timelineRows(readAllMeetingRefs(s), confidential).slice(0, 20)
+  const recentMeetings = timelineRows(readAllMeetingRefs(s, contact), confidential).slice(0, 20)
   const topAccounts = topByActivity(accounts, confidential, 10)
   const topPeople = topByActivity(people, confidential, 10)
   const topDeals = topByActivity(deals, confidential, 10)
@@ -714,16 +725,15 @@ export async function publishAll(s: Settings): Promise<void> {
   // The alias map is read once too (QA MQA-152): no page below mutates an entity, so one map serves every card.
   // No answer does not stop the run: confidential cards and pages must still go.
   const aliases = await loadAliasMap(s).catch(() => null)
-  let cards = 0
+  let unwritten = false
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential)
   }
   for (const slug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, slug)
     if (!x?.source_file || !isSalesReadable(x)) continue
-    cards += 1
-    await publishMeetingCard(s, x.source_file, confidential, aliases)
+    if (!(await publishMeetingCard(s, x.source_file, confidential, aliases)) && !aliases) unwritten = true
   }
   await publishIndexes(s, confidential)
-  if (cards > 0 && !aliases) throw new AliasMapUnavailableError() // no card could be written again: not done yet
+  if (unwritten) throw new AliasMapUnavailableError() // a card still shows what it showed: not done yet
 }

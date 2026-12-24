@@ -11,7 +11,7 @@ import { getSettings, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 import { extractMeetingDeterministically } from './deterministic-extraction'
-import { exciseDeletedMeeting, ingestExtraction } from './ingest'
+import { exciseDeletedMeeting, updateIndex, ingestExtraction } from './ingest'
 import { runBrainRepairs } from './brain-repairs'
 import { renameEntity } from './corrections'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
@@ -101,7 +101,7 @@ describe('cleanup of old guesses', () => {
     probe.quit = true
     await runBrainRepairs(s, { pauseMs: 0 })
     probe.quit = false
-    await resumePendingRetractions(s, exciseDeletedMeeting)
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
     expect(readAccount(s, 'northwindtrading')?.name).toBe('Northwind Trading')
   })
 

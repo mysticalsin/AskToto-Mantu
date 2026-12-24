@@ -46,7 +46,7 @@
     "src/main/speaker-id.ts": 827,
     "src/main/speaker-vbx.ts": 936,
     "src/main/store.ts": 1316,
-    "src/main/transcripts.ts": 907,
+    "src/main/transcripts.ts": 895,
     "src/preload/index.ts": 834,
     "src/renderer/src/App.tsx": 2552,
     "src/renderer/src/coach/CoachEdge.tsx": 838,
@@ -145,7 +145,7 @@
     "src/main/brain/store.ts": 50,
     "src/main/graphify.ts": 27,
     "src/main/recall.ts": 1,
-    "src/main/transcripts.ts": 16
+    "src/main/transcripts.ts": 14
   },
   "FF-06": {},
   "FF-07": {
