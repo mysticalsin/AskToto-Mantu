@@ -29,6 +29,8 @@ export interface TeamsNoticeDeps {
   notify?: (line: string, extra?: TeamsNoticeExtra) => void
   /** The person turned the listening reminder off. */
   reminderOff?: () => boolean
+  /** A Microsoft account is connected: without a token its calendar could not be read, which is not "no meeting". */
+  signedIn?: () => boolean
   /** Takes the waiting line back: the recording it spoke about is over. */
   withdraw?: () => void
   /** Open window titles, the evidence of which call is running. Unset or null proves nothing. */

@@ -98,11 +98,13 @@ export function RecordingConsentReminder({
   const [collapsed, setCollapsed] = useState(false)
   const acknowledgeRef = useRef<HTMLButtonElement>(null)
   const compactRef = useRef<HTMLDivElement>(null)
+  const bannerRef = useRef<HTMLDivElement>(null)
   const declineRef = useRef<HTMLButtonElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   const sessionRef = useRef(freshConsentReminderSession())
   const sawListeningRef = useRef(false)
   const pointerOnRef = useRef(false)
+  const hideLaterRef = useRef<(() => void) | null>(null)
   const seenRef = useRef(onReminderSeen)
   seenRef.current = onReminderSeen
   const openChangeRef = useRef(onOpenChange)
@@ -164,15 +166,22 @@ export function RecordingConsentReminder({
       // Both modes auto-hide after AUTO_DISMISS_MS. No settings-write loop: the dismiss marks the session
       // dismissed first, so the re-run caused by the lastReminderAt patch finds consentReminderOpen false
       // and arms no timer. A new listen start clears the dismissal (beginCaptureSession).
-      // While the pointer is on it the reminder waits, so that its buttons can be reached.
+      // While the pointer or the keyboard is on the full reminder it waits, so that its buttons can be reached.
       const hideLater = (): void => {
-        timer = setTimeout(() => (pointerOnRef.current ? hideLater() : dismissListeningReminder()), AUTO_DISMISS_MS)
+        if (timer) clearTimeout(timer)
+        timer = setTimeout(() => {
+          const banner = bannerRef.current
+          if (banner && (pointerOnRef.current || banner.querySelector(':focus-visible'))) hideLater()
+          else dismissListeningReminder()
+        }, AUTO_DISMISS_MS)
       }
+      hideLaterRef.current = hideLater
       hideLater()
     }
     void run()
     return () => {
       cancel = true
+      hideLaterRef.current = null
       if (timer) clearTimeout(timer)
     }
   }, [activelyRecording, requested, preCapture, failed, lastReminderAt, requireIndicator])
@@ -292,12 +301,14 @@ export function RecordingConsentReminder({
   }
   return (
     <div
+      ref={bannerRef}
       onKeyDown={onBannerKey}
       onPointerEnter={() => {
         pointerOnRef.current = true
       }}
       onPointerLeave={() => {
         pointerOnRef.current = false
+        hideLaterRef.current?.()
       }}
       role={preCapture ? 'alertdialog' : 'status'}
       aria-modal={preCapture ? true : undefined}

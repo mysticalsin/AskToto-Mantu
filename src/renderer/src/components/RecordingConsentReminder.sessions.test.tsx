@@ -146,6 +146,12 @@ class MiniNode {
     return false
   }
 
+  /** Here every focus counts as keyboard focus. */
+  querySelector(selector: string): MiniNode | null {
+    const active = this.ownerDocument.activeElement
+    return selector === ':focus-visible' && active && this.contains(active) ? active : null
+  }
+
   query(label: string): MiniNode | null {
     if (this.getAttribute('aria-label') === label) return this
     for (const child of this.childNodes) {
@@ -521,6 +527,50 @@ describe('recording consent across two capture sessions', () => {
       })
       expect(host.textContent).not.toContain('Métis is listening')
       expect(seen).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('waits while the pointer or the keyboard is on it, and goes three seconds after the pointer left', async () => {
+    vi.useFakeTimers()
+    try {
+      const doc = installDocument()
+      const host = doc.createElement('div')
+      doc.body.appendChild(host)
+      await renderRequired(doc, host)
+      const after = (ms: number): Promise<void> => act(async () => void vi.advanceTimersByTime(ms))
+      const button = host.query('Collapse')
+      await act(async () => button?.dispatch('pointerover'))
+      await after(5_900)
+      expect(host.textContent).toContain('Métis is listening')
+      await act(async () => button?.dispatch('pointerout'))
+      await after(2_900)
+      expect(host.textContent).toContain('Métis is listening')
+      button?.focus()
+      await after(9_000)
+      expect(host.textContent).toContain('Métis is listening')
+      doc.activeElement = null
+      await after(3_000)
+      expect(host.textContent).not.toContain('Métis is listening')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaves after three seconds when it was collapsed with the pointer on it', async () => {
+    vi.useFakeTimers()
+    try {
+      const doc = installDocument()
+      const host = doc.createElement('div')
+      doc.body.appendChild(host)
+      await renderRequired(doc, host)
+      const collapse = host.query('Collapse')
+      await act(async () => collapse?.dispatch('pointerover'))
+      await act(async () => collapse?.click())
+      expect(host.textContent).toBe('Recording')
+      await act(async () => void vi.advanceTimersByTime(3_000))
+      expect(host.textContent).toBe('')
     } finally {
       vi.useRealTimers()
     }

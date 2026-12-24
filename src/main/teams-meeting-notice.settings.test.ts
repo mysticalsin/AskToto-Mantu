@@ -2,14 +2,14 @@ import { BrowserWindow } from 'electron'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const settings = vi.hoisted(() => ({ requireConsentIndicator: true, asrLanguage: 'auto', outputLanguage: 'en' }))
-const graph = vi.hoisted(() => ({ token: null as string | null }))
+const graph = vi.hoisted(() => ({ token: null as string | null, signedIn: false }))
 vi.mock('electron')
 vi.mock('./logger', () => ({
   auditLog: vi.fn(),
   mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
 vi.mock('./store', () => ({ getSettings: () => settings }))
-vi.mock('./auth', () => ({ getGraphToken: async () => graph.token }))
+vi.mock('./auth', () => ({ getGraphToken: async () => graph.token, authStatus: () => ({ signedIn: graph.signedIn }) }))
 vi.mock('./teams-meeting-presence', () => ({ tryTeamsPresenceJoin: async () => ({ status: 'skipped' }) }))
 vi.mock('./open-window-titles', () => ({ openWindowTitles: async () => ['Weekly review | Microsoft Teams'] }))
 
@@ -28,7 +28,10 @@ describe("the notice reads the person's settings", () => {
     await tellTeamsMeetingChat(true)
     settings.requireConsentIndicator = false
     await tellTeamsMeetingChat(true)
-    expect(send.mock.calls.map(([, line]) => line.sticky)).toEqual([true, undefined])
+    // Signed in, but no token for the calendar: a meeting may be running that nobody told.
+    graph.signedIn = true
+    await tellTeamsMeetingChat(true)
+    expect(send.mock.calls.map(([, line]) => line.sticky)).toEqual([true, undefined, true])
   })
 
   it('speaks the language chosen for speech after the English text', async () => {

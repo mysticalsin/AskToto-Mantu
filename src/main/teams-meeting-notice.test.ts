@@ -700,6 +700,25 @@ it('waits to be dismissed, and only passes by once the listening reminder is tur
   ])
 })
 
+it('waits to be dismissed even so when the calendar could not be read, for a meeting may be running', async () => {
+  const waits = async (over: Partial<TeamsNoticeDeps>, token: string | null = 'tok'): Promise<boolean> => {
+    let sticky = false
+    const { d } = deps([], { token })
+    const notify: TeamsNoticeDeps['notify'] = (_line, extra) => void (sticky = extra?.sticky === true)
+    await tellTeamsMeetingChat(true, { ...d, reminderOff: () => true, notify, ...over })
+    return sticky
+  }
+  const gone = (): never => {
+    throw new Error('offline')
+  }
+  expect(await waits({ fetch: async () => new Response('', { status: 503 }) })).toBe(true)
+  expect(await waits({ fetch: gone })).toBe(true)
+  expect(await waits({ knownEvents: gone })).toBe(true)
+  expect(await waits({ signedIn: () => true }, null)).toBe(true)
+  // No Microsoft account: there is no calendar that could be read at the next start either.
+  expect(await waits({ signedIn: () => false }, null)).toBe(false)
+})
+
 describe('the notice line reaches open windows synchronously', () => {
   const payload = {
     code: 'teams_notice',

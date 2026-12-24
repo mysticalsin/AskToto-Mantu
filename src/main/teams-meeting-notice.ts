@@ -19,7 +19,7 @@ import {
   teamsStoppedCardMessage,
   teamsStoppedTextMessage
 } from '@shared/teams-chat-notice'
-import { getGraphToken } from './auth'
+import { authStatus, getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
 import { getSettings } from './store'
@@ -107,6 +107,7 @@ const defaultDeps: TeamsNoticeDeps = {
 }
 
 defaultDeps.reminderOff = () => getSettings().requireConsentIndicator === false
+defaultDeps.signedIn = () => authStatus().signedIn
 defaultDeps.withdraw = () => defaultDeps.notify?.(TEAMS_NOTICE_LINES.stopped, { withdrawn: true })
 
 const TOLD_FILE = 'teams-notice-told.json'
@@ -477,7 +478,9 @@ async function threadFromJoin(
 }
 
 type Thread = { threadId: string; joinWebUrl: string; start?: number }
-type Found = 'no-teams-meeting' | 'no-chat' | Thread | { offers: TeamsMeeting[] }
+/** Shown as 'no-teams-meeting', but nobody could look: there may be a meeting that was not told. */
+type Unread = 'calendar-unread'
+type Found = 'no-teams-meeting' | Unread | 'no-chat' | Thread | { offers: TeamsMeeting[] }
 
 async function chatOf(deps: TeamsNoticeDeps, meeting: TeamsMeeting, signal: AbortSignal): Promise<'no-chat' | Thread> {
   try {
@@ -525,7 +528,7 @@ async function findFromCalendar(deps: TeamsNoticeDeps, token: string, signal: Ab
     })
     if (!res.ok) {
       deps.log(`[teams-notice] calendar:http_${res.status}`)
-      return 'no-teams-meeting'
+      return 'calendar-unread'
     }
     const data = (await res.json()) as { value?: CalendarEventLite[] }
     rows = data.value || []
@@ -534,7 +537,7 @@ async function findFromCalendar(deps: TeamsNoticeDeps, token: string, signal: Ab
     return await chooseFrom(deps, rows, signal)
   } catch (error) {
     deps.log(`[teams-notice] calendar:error ${error instanceof Error ? error.name : 'unknown'}`)
-    return 'no-teams-meeting'
+    return 'calendar-unread'
   }
 }
 
@@ -549,14 +552,14 @@ function knownRows(deps: TeamsNoticeDeps): readonly CalendarEventLite[] | null |
   return Array.isArray(rows) ? rows : null
 }
 
-/** The current meeting the call is shown to be, or why there is none. A null calendar token is no meeting. */
+/** The current meeting the call is shown to be, or why there is none. Without an account there is no calendar to read. */
 async function resolveMeeting(deps: TeamsNoticeDeps, signal: AbortSignal): Promise<Found> {
   const known = knownRows(deps)
-  if (known !== undefined) return known ? chooseFrom(deps, known, signal) : 'no-teams-meeting'
+  if (known !== undefined) return known ? chooseFrom(deps, known, signal) : 'calendar-unread'
   const token = await deps.getToken(CALENDAR_SCOPES)
   if (!token) {
     deps.log('[teams-notice] calendar:no_token')
-    return 'no-teams-meeting'
+    return deps.signedIn?.() ? 'calendar-unread' : 'no-teams-meeting'
   }
   return findFromCalendar(deps, token, signal)
 }
@@ -628,7 +631,8 @@ export async function tellTeamsMeetingChat(
 }
 
 /** One line for the person. A notice that did not go out stays on screen until they dismiss it. */
-function report(outcome: TeamsNoticeOutcome, deps: TeamsNoticeDeps, mine: number): TeamsNoticeOutcome {
+function report(told: TeamsNoticeOutcome | Unread, deps: TeamsNoticeDeps, mine: number): TeamsNoticeOutcome {
+  const outcome = told === 'calendar-unread' ? 'no-teams-meeting' : told
   if (outcome === 'off') return outcome
   deps.log(`[teams-notice] ${outcome}`)
   // Stop arrived first: there is no running call left to speak about.
@@ -636,7 +640,7 @@ function report(outcome: TeamsNoticeOutcome, deps: TeamsNoticeDeps, mine: number
   // A message posted as the user must not look the same whether the room was told or not: say which.
   const offers = offered?.meetings.map((m) => m.subject.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Teams meeting')
   // With no Teams meeting the line says what the listening reminder says: whoever turned that off sees it in passing.
-  const passing = outcome === 'no-teams-meeting' && deps.reminderOff?.() === true
+  const passing = told === 'no-teams-meeting' && deps.reminderOff?.() === true
   const extra: TeamsNoticeExtra | undefined =
     outcome === 'posted' || outcome === 'already-told' || passing
       ? undefined
@@ -690,14 +694,14 @@ async function tell(
   deps: TeamsNoticeDeps,
   mine: number,
   chosen?: TeamsMeeting
-): Promise<TeamsNoticeOutcome> {
+): Promise<TeamsNoticeOutcome | Unread> {
   if (enabled !== true) return 'off' // anything other than true posts nothing
   const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
   let found: Found
   try {
     found = chosen ? await chatOf(deps, chosen, signal) : await resolveMeeting(deps, signal)
   } catch {
-    return 'no-teams-meeting'
+    return 'calendar-unread'
   }
   if (mine !== run) return 'stopped'
   if (typeof found === 'string') return found
