@@ -327,6 +327,68 @@ describe('the end of a meeting', () => {
     expect(abort).toHaveBeenCalledTimes(1)
     expect(running.send(IPC.streamDelta, { id: 'one', text: 'late' })).toBe(false)
   })
+
+  it('a normal end answers the running and waiting asks and takes no new one', async () => {
+    const w = world()
+    const handle = w.handle()
+    const running = need(await w.turns.begin({ id: 'one', mode: 'answer', handle }))
+    const abort = w.stream('one')
+    const waiting = begin(w, 'two')
+    await flush()
+    w.registry.end(STARTED)
+    expect(w.registry.acquire(FRAME, 'conversation')).toBeNull()
+    expect(w.registry.bindingOf(STARTED)).toBeNull()
+    w.registry.ingestDelivered(FRAME, STARTED, final(2, 'synthetic late line.'))
+    expect(w.registry.acquire(FRAME, 'conversation')).toBeNull()
+    expect(running.send(IPC.streamDelta, { id: 'one', text: 'answer' })).toBe(true)
+    expect(running.send(IPC.streamDone, { id: 'one' })).toBe(true)
+    const second = need(await waiting)
+    expect(second.send(IPC.streamDone, { id: 'two' })).toBe(true)
+    expect(abort).not.toHaveBeenCalled()
+    expect(w.errors('one')).toEqual([])
+    expect(w.errors('two')).toEqual([])
+    // The context goes with its last answer.
+    await flush()
+    expect(handle.check()).toEqual({ state: 'stale', code: 'SESSION_STOPPED' })
+  })
+
+  it('a normal end with nothing accepted drops the context at once', () => {
+    const w = world()
+    const handle = w.handle()
+    w.registry.end(STARTED)
+    expect(handle.check()).toEqual({ state: 'stale', code: 'SESSION_STOPPED' })
+  })
+
+  it.each([
+    ['a revoked owner session', (w: ReturnType<typeof world>) => w.registry.closeFrame('7:2')],
+    ['a discard or deletion', (w: ReturnType<typeof world>) => w.registry.close(STARTED)],
+    ['a withdrawn meeting', (w: ReturnType<typeof world>) => w.registry.closeEnded()],
+    [
+      'a new meeting',
+      (w: ReturnType<typeof world>) => w.registry.ingestDelivered(FRAME, STARTED + 1, final(2, 'synthetic next.'))
+    ]
+  ])('%s still stops the asks of an ended meeting at once', async (_name, stopIt) => {
+    const w = world()
+    const running = need(await begin(w, 'one'))
+    const abort = w.stream('one')
+    const waiting = begin(w, 'two')
+    await flush()
+    w.registry.end(STARTED)
+    stopIt(w)
+    expect(await waiting).toBeNull()
+    expect(abort).toHaveBeenCalledTimes(1)
+    expect(running.send(IPC.streamDelta, { id: 'one', text: 'late' })).toBe(false)
+    expect(w.errors('one')).toEqual([STALE_ANSWER_MESSAGE])
+  })
+
+  it('a permission change still stops the ask of an ended meeting', async () => {
+    const w = world()
+    const running = need(await begin(w, 'one'))
+    w.registry.end(STARTED)
+    w.permissions.current = meetingPermissions(true)
+    expect(running.send(IPC.streamDelta, { id: 'one', text: 'late' })).toBe(false)
+    expect(w.errors('one')).toEqual([STALE_ANSWER_MESSAGE])
+  })
 })
 
 describe('deadlines', () => {

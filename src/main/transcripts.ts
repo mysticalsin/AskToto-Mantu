@@ -845,7 +845,7 @@ export async function clearDraftTranscript(
   try {
     // Current and durable-save folders (finalizeDraftMeeting adds every earlier one); it seals the startedAt identity first.
     const candidateFiles = draftCleanupCandidates(settings, startedAt, savedTranscriptPath)
-    const files = await finalizeDraftMeeting(startedAt, candidateFiles)
+    const files = await finalizeDraftMeeting(startedAt, candidateFiles, true)
     // The save is durable: seal the journal first, so a crash before the purge never promotes a second copy.
     await endLiveMeetingJournal(startedAt, 'finalized')
     const { failed } = await unlinkDraftFiles(files)

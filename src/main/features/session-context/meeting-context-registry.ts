@@ -168,6 +168,13 @@ export interface MeetingContextRegistry {
   /** Who owns the open meeting (frame and owner key), or null once it is closed or was never opened. */
   bindingOf(meetingStartedAt: number): { frameOwner: string; ownerKey: string } | null
   close(meetingStartedAt: number): void
+  /**
+   * The meeting ended normally: nothing new is accepted, but the asks already accepted are answered from the words
+   * they were asked with. The context is dropped with the last of them; every `close` still stops them at once.
+   */
+  end(meetingStartedAt: number): void
+  /** Closes every ended meeting that is still answering. */
+  closeEnded(): void
   closeFrame(frameOwner: string): void
   closeAll(): void
 }
@@ -207,6 +214,8 @@ interface MeetingContext {
   screenSource: string | null
   /** Jobs accepted and not yet finished (the active one plus the pending ones), for queue health. */
   inFlight: number
+  /** Ended normally and only finishing accepted asks. */
+  ended: boolean
   /** G15: which lines were corrected, retracted or relabelled, and when (a counter), so outputs can be outdated. */
   readonly corrections: CorrectionTracker
   /** Jobs accepted and not yet settled; a correction aborts the ones whose snapshot contained the line. */
@@ -396,6 +405,9 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
       .finally(() => {
         context.inFlight -= 1
         context.liveJobs.delete(live)
+        // The identity check: a closed context's late job must not close a later one with the same start time.
+        if (context.ended && context.inFlight === 0 && contexts.get(context.startedAt) === context)
+          close(context.startedAt)
       })
   }
 
@@ -421,6 +433,14 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     context.outputs.clear()
   }
 
+  const end = (meetingStartedAt: number): void => {
+    const context = contexts.get(meetingStartedAt)
+    if (!context) return
+    if (context.inFlight === 0) return close(meetingStartedAt)
+    context.ended = true
+    if (byFrame.get(context.frameOwner) === meetingStartedAt) byFrame.delete(context.frameOwner)
+  }
+
   const open = (frame: FrameKey, meetingStartedAt: number): MeetingContext | null => {
     if (!Number.isSafeInteger(meetingStartedAt) || meetingStartedAt <= 0) return null
     let scope: MeetingScope | null
@@ -432,6 +452,8 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     if (!scope) return null
     const existing = contexts.get(meetingStartedAt)
     if (existing) {
+      // A late line never reopens an ended meeting.
+      if (existing.ended) return null
       return existing.frameOwner === frameOwnerOf(frame) && sameScope(existing.scope, scope) ? existing : null
     }
     // One live meeting at a time, as the transcript revision store does: a new meeting ends the previous one.
@@ -460,6 +482,7 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
         }),
         screenSource: null,
         inFlight: 0,
+        ended: false,
         corrections: new CorrectionTracker(),
         liveJobs: new Set(),
         outputs: new Map(),
@@ -675,10 +698,15 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
 
     bindingOf(meetingStartedAt) {
       const context = contexts.get(meetingStartedAt)
-      return context ? { frameOwner: context.frameOwner, ownerKey: context.scope.ownerKey } : null
+      return context && !context.ended ? { frameOwner: context.frameOwner, ownerKey: context.scope.ownerKey } : null
     },
 
     close,
+    end,
+
+    closeEnded() {
+      for (const context of [...contexts.values()]) if (context.ended) close(context.startedAt)
+    },
 
     closeFrame(frameOwner) {
       for (const context of [...contexts.values()]) if (context.frameOwner === frameOwner) close(context.startedAt)
