@@ -73,8 +73,9 @@ function sampleBrainStatus(): BrainStatus {
   } as unknown as BrainStatus
 }
 
+/** More promise rounds than the page's first reads take, so no test depends on their exact number. */
 async function flushMicrotasks(): Promise<void> {
-  for (let i = 0; i < 12; i++) await Promise.resolve()
+  for (let i = 0; i < 50; i++) await Promise.resolve()
 }
 
 describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed-out dashboard error)', () => {
