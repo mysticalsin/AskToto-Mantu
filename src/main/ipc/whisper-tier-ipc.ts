@@ -112,6 +112,12 @@ function unavailableState(): WhisperDeviceTierState {
   }
 }
 
+/**
+ * The speech models on disk changed outside the handlers below. A running meeting loads the new model on its next
+ * window; speech captured meanwhile waits in the renderer's queue.
+ */
+export let speechModelsChanged: () => void = () => {}
+
 /** Register hardware-aware Whisper tier state/install/remove and live Sherpa Whisper feed IPC. */
 export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
   const {
@@ -151,6 +157,7 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     cachedWhisperInstalled = null
     cachedCohereInstalled = null
   }
+  speechModelsChanged = invalidateCaches
 
   const readCombinedState = async (options?: { bypassCache?: boolean }): Promise<WhisperDeviceTierState> => {
     const bypass = options?.bypassCache === true

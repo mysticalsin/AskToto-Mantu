@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { WHISPER_DEVICE_TIERS } from '@shared/whisper-device-tier'
-import { registerWhisperTierIpc, type WhisperTierIpcDependencies } from './whisper-tier-ipc'
+import { registerWhisperTierIpc, speechModelsChanged, type WhisperTierIpcDependencies } from './whisper-tier-ipc'
 
 function setupIpc(overrides: Partial<WhisperTierIpcDependencies> = {}) {
   const handlers = new Map<string, (e: unknown, payload?: unknown) => Promise<unknown>>()
@@ -97,6 +97,27 @@ describe('whisper-tier-ipc', () => {
     const feed = h.handlers.get(IPC.whisperSherpaFeed)!
     await expect(feed({}, { samples: new Float32Array(1600).fill(0.1), speaker: 'you' })).rejects.toThrow(
       'speech model'
+    )
+  })
+
+  it('loads the newly chosen model on the next window after the models changed', async () => {
+    let size = 'base'
+    const h = setupIpc({
+      bestInstalledTier: vi.fn(async () => ({
+        tier: WHISPER_DEVICE_TIERS['whisper-base'],
+        files: { encoder: `/${size}/enc`, decoder: `/${size}/dec`, tokens: `/${size}/tok` }
+      }))
+    })
+    const feed = h.handlers.get(IPC.whisperSherpaFeed)!
+    const samples = new Float32Array(1600).fill(0.1)
+    await feed({}, { samples, speaker: 'you' })
+    size = 'small'
+    speechModelsChanged()
+    await feed({}, { samples, speaker: 'you' })
+    expect(h.whisperSherpaTranscribe).toHaveBeenLastCalledWith(
+      samples,
+      { encoder: '/small/enc', decoder: '/small/dec', tokens: '/small/tok' },
+      { language: 'auto' }
     )
   })
 

@@ -12,6 +12,8 @@ import {
   type SpeechSpeed
 } from '@shared/speech-model-choice'
 import { SPEECH_MODELS, type SpeechModelId, type SpeechModelRow } from '@shared/speech-model-table'
+import { liveEngineForLanguage } from '@shared/parakeet-languages'
+import { resolveSpeechSlot } from '@shared/speech-slot'
 import { downloadPinnedComponent } from './asr-pinned-download'
 import { chosenTierFirst, readChosenTier, writeChosenTier } from './speech-chosen-tier'
 
@@ -33,10 +35,12 @@ interface ParakeetState {
 }
 
 export interface SpeechModelLibraryDeps {
-  settings: () => { asrEngine: string; asrLanguage: string }
+  settings: () => { asrEngine: string; asrLanguage: string } & Parameters<typeof resolveSpeechSlot>[0]
   setEngine: (engine: SpeechModelRow['engine']) => void
   /** The engine an organization chose, or null. */
-  lockedEngine: () => string | null
+  lockedEngine: () => SpeechModelRow['engine'] | 'apple' | null
+  /** The models on this computer changed: live speech must stop using the one it resolved before. */
+  changed: () => void
   /** Why nothing may be downloaded here, or null. */
   blocked: () => string | null
   pc: () => SpeechPcFacts
@@ -76,9 +80,8 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
 
   const rowOf = (id: SpeechModelId): SpeechModelRow | undefined => SPEECH_MODELS.find((row) => row.id === id)
 
-  /** The installed model the selected engine loads. */
-  async function loaded(): Promise<SpeechModelId | undefined> {
-    const engine = deps.settings().asrEngine
+  /** The installed model an engine loads. */
+  async function loaded(engine: string): Promise<SpeechModelId | undefined> {
     const rows = SPEECH_MODELS.filter((row) => row.engine === engine).sort((a, b) => b.quality - a.quality)
     if (engine === 'parakeet') return rows[0]?.id
     const found: SpeechModelId[] = []
@@ -93,15 +96,21 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
   }
 
   async function list(): Promise<SpeechModelCard[]> {
+    const locked = deps.lockedEngine()
     const input = {
       pc: deps.pc(),
       language: deps.settings().asrLanguage,
       osLocale: deps.osLocale(),
-      speed: await deps.speed().catch(() => null)
+      speed: await deps.speed().catch(() => null),
+      ...(locked ? { lockedEngine: locked } : {})
     }
     const picked = chooseSpeechModel(input).model?.id
-    const inUse = await loaded()
-    const locked = deps.lockedEngine()
+    const { asrEngine, asrLanguage } = deps.settings()
+    const chosen = await loaded(asrEngine)
+    // What a meeting would run: none under cloud speech, Whisper for a language Parakeet lacks.
+    const live = liveEngineForLanguage(asrEngine, asrLanguage)
+    const cloud = resolveSpeechSlot(deps.settings()) === 'cloud'
+    const inUse = cloud ? undefined : live === asrEngine ? chosen : await loaded(live)
     const pack = await deps.parakeet.state()
     const automatic = await Promise.all(
       SPEECH_MODELS.map((row) => (deps.tier(row) ? deps.automatic?.(row) : undefined))
@@ -122,6 +131,7 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
       if (locked && row.engine !== locked) state = 'blocked'
       else if (progress !== undefined) state = 'downloading'
       else if (ready && row.id === inUse) state = 'in-use'
+      else if (ready && row.id === chosen) state = 'selected'
       else if (ready) state = parakeet?.included ? 'included' : 'ready'
       else if (error) state = 'failed'
       return {
@@ -170,6 +180,7 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
           }
         })
       )
+      .then(() => deps.changed())
       .catch((error: unknown) => {
         if (!job.stop.signal.aborted) {
           failed.set(row.id, error instanceof Error ? error.message.slice(0, 200) : 'Try again')
@@ -188,6 +199,7 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     // Or the next start would download it again.
     await writeFile(join(tier.root, '.user-removed'), '1\n', 'utf8')
     if ((await readChosenTier(tier.root)) === row.id) await writeChosenTier(tier.root, null)
+    deps.changed()
   }
 
   async function act(action: SpeechModelAction, id: SpeechModelId): Promise<void> {
@@ -201,11 +213,15 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     if (action === 'cancel') {
       if (!tier) return deps.parakeet.cancel()
       const job = running.get(id)
-      return job ? job.stop.abort() : deps.stopAutomatic(row.engine)
+      // Stopping an automatic download removes the engine's models.
+      return job ? job.stop.abort() : deps.stopAutomatic(row.engine).then(() => deps.changed())
     }
     const ready = tier ? await installed(tier, id) : (await deps.parakeet.state()).ready
     if (!ready) return
-    if (tier && row.engine === 'whisper') await writeChosenTier(tier.root, id)
+    if (tier && row.engine === 'whisper') {
+      await writeChosenTier(tier.root, id)
+      deps.changed()
+    }
     if (deps.settings().asrEngine !== row.engine) deps.setEngine(row.engine)
   }
 

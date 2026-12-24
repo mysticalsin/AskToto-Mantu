@@ -45,8 +45,6 @@ export const AUDIO_ENGINE_KEYWORDS: string[] = [
   'transcribe 2',
   'apple speech',
   'voxtral',
-  'superwhisper',
-  's1-mini',
   'speech & audio models',
   'speaker identification',
   'transcript source',

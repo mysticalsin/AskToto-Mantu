@@ -29,6 +29,7 @@ describe('the speech model cards', () => {
     [{ state: 'downloading', progress: 0.42 }, ['Downloading, 42 %', 'Cancel']],
     [{ state: 'ready' }, ['Ready to use', 'Use', 'Remove']],
     [{ state: 'in-use' }, ['In use', 'Remove']],
+    [{ state: 'selected' }, ['Selected', 'Remove']],
     [{ state: 'failed', error: 'HTTP 404' }, ['Download failed: HTTP 404', 'Try again']],
     [{ problem: 'slow' }, ['Too slow here for live meetings']],
     [{ state: 'blocked' }, ['Your organization manages this']]

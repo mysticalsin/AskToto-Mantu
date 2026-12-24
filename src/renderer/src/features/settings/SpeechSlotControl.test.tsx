@@ -64,7 +64,9 @@ describe('SpeechSlotControl', () => {
       })
     )
     expect(engineLocked).not.toMatch(/<select[^>]*disabled/)
-    expect(engineLocked).toContain('A different on-device engine is selected below.')
+    expect(engineLocked).toContain('Local · Whisper')
+    // Local is the stored engine itself, so no note calls it a different one.
+    expect(engineLocked).not.toContain('A different on-device engine')
   })
 
   it('does not present another hosted route as the Nova-3 choice', () => {

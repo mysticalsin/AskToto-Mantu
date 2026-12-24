@@ -1,4 +1,7 @@
+import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import type { SpeechModelCard } from '@shared/speech-model-cards'
+import { resolveSpeechSlot } from '@shared/speech-slot'
 import { Info } from 'lucide-react'
 import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
@@ -16,7 +19,7 @@ import { SpeechModelCatalog } from './SpeechModelCatalog'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
-  Partial<Pick<PublicSettings, 'localLlm' | 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
+  Partial<Pick<PublicSettings, 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
 
 /** The full set of local-engine controls, hidden by an organization cloud-only profile. */
 export function OnDeviceSpeechSettings({
@@ -31,10 +34,15 @@ export function OnDeviceSpeechSettings({
   bundled: boolean
 }): JSX.Element {
   const speech = useSpeechBackup(bridge)
+  const [models, setModels] = useState<readonly SpeechModelCard[]>([])
+  // Main's answer: a package of any kind can be without Parakeet.
+  const parakeetReady = models.some(
+    (model) => model.id === 'parakeet-v3' && ['in-use', 'selected', 'ready', 'included'].includes(model.state)
+  )
   return (
     <>
       <ActiveSpeechEngine settings={settings} />
-      <SpeechModelCatalog settings={settings} patch={patch} />
+      <SpeechModelCatalog settings={settings} patch={patch} models={models} parakeetReady={parakeetReady} />
       <CoreAsrAssetsRow backup={speech.backup} />
       {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}
       {speech.lean === true ? (
@@ -50,20 +58,24 @@ export function OnDeviceSpeechSettings({
       <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
       <VoxtralAudioModelCard />
-      <SpeechModelCards onUse={(asrEngine) => patch({ asrEngine })} />
+      <SpeechModelCards
+        onUse={(asrEngine) => patch({ asrEngine })}
+        onCards={setModels}
+        choice={[settings.asrEngine, settings.asrLanguage, resolveSpeechSlot(settings)].join()}
+      />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine
           <FieldHint
             text={[
-              'Parakeet is the default for live transcription on every device. It follows language',
-              'changes mid-sentence and supports 25 European languages. Choose Whisper for a language',
-              'Parakeet does not cover; a pinned language it lacks switches to Whisper automatically.',
-              'Cohere Transcribe 2 supports 14 languages and auto-downloads for your device for live',
-              'meetings, Speak to Text, and imports. Existing choices and organization policy are',
-              'preserved. Apple Speech uses the macOS on-device recognizer for live meetings; imports',
-              'use Whisper. Managed cloud profiles hide these on-device engines and use Cloudflare',
-              'Nova-3 instead.'
+              'Métis picks the speech model for this computer: Parakeet from 6 cores and 16 GB, Cohere Transcribe 2',
+              'from 4 cores and 8 GB for English or French, otherwise Whisper. You can choose another. Parakeet',
+              'follows language changes mid-sentence and supports 25 European languages; a pinned language it lacks',
+              'switches to Whisper automatically. Cohere Transcribe 2 supports 14 languages and downloads when it is',
+              'chosen, for live meetings, Speak to Text, and imports. A choice already made, and organization policy,',
+              'are kept. Apple Speech uses',
+              'the macOS on-device recognizer for live meetings; imports use Whisper. Managed cloud profiles hide',
+              'these on-device engines and use Cloudflare Nova-3 instead.'
             ].join(' ')}
           >
             <Info
