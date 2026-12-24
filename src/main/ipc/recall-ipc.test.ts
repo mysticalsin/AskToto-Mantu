@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
   setMeetingCrmPushed: vi.fn(async () => ({ ok: true })),
   publishAll: vi.fn(async () => {}),
   publishMeetingCard: vi.fn(async () => {}),
-  exciseDeletedMeeting: vi.fn(async () => ({ gone: true })),
+  exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: true })),
   retractMeeting: vi.fn(async (..._a: unknown[]) => ({ complete: true })),
   pendingRetractions: vi.fn((): Array<{ file: string }> => []),
   listMeetings: vi.fn(async (): Promise<{ file?: string }[]> => [{}, {}]),
@@ -223,7 +223,17 @@ describe('recall IPC', () => {
     expect(mocks.deleteMeeting).toHaveBeenCalledWith('a.md')
     expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: 'other' })
     expect(mocks.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
-    expect(mocks.requestSourceRefresh).toHaveBeenCalledWith(settings)
+    expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
+  })
+
+  it('has the other meetings read again only when a removal could not finish', async () => {
+    const { handler } = setup()
+    mocks.exciseDeletedMeeting.mockResolvedValueOnce({ gone: true, complete: false })
+    expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(mocks.requestSourceRefresh).toHaveBeenCalledTimes(1)
+    mocks.exciseDeletedMeeting.mockRejectedValueOnce(new Error('locked'))
+    expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(mocks.requestSourceRefresh).toHaveBeenCalledTimes(2)
   })
 
   it('recallDelete prunes the deleted meeting from the graph and schedules a rebuild', async () => {

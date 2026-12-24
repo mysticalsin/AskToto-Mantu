@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isTransient, nextBackoff } from './retry'
+import { isTransient, nextBackoff, transientSentence } from './retry'
 
 describe('isTransient', () => {
   it('classifies connection/transport failures as transient', () => {
@@ -46,7 +46,12 @@ describe('isTransient', () => {
 
   it('never treats auth failures as transient (they self-heal via refresh, not retry)', () => {
     expect(isTransient({ status: 401 })).toBe(false)
-    expect(isTransient({ type: 'expired_oauth_token_error', message: 'The request does not have valid authentication credentials.' })).toBe(false)
+    expect(
+      isTransient({
+        type: 'expired_oauth_token_error',
+        message: 'The request does not have valid authentication credentials.'
+      })
+    ).toBe(false)
     expect(isTransient(new Error('unauthorized'))).toBe(false)
   })
 
@@ -59,6 +64,30 @@ describe('isTransient', () => {
     expect(isTransient(null)).toBe(false)
     expect(isTransient(undefined)).toBe(false)
     expect(isTransient(new Error('model not found'))).toBe(false)
+  })
+})
+
+describe('transientSentence', () => {
+  it.each([
+    '500 status code (no body)',
+    '503 Service Unavailable',
+    '529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+    '502 Bad Gateway'
+  ])('does not blame the network of the person for %s', (message) => {
+    expect(isTransient(message)).toBe(true)
+    expect(transientSentence(message, 'Claude')).toBe(
+      'Claude answered with a problem on its side. Wait a moment, then try again.'
+    )
+  })
+
+  it.each([
+    'Connection error.',
+    'fetch failed',
+    'getaddrinfo ENOTFOUND api.example.com',
+    'connect ECONNREFUSED 127.0.0.1:503'
+  ])('still sends the person to the network for %s', (message) => {
+    expect(isTransient(message)).toBe(true)
+    expect(transientSentence(message, 'Claude')).toContain('Check your network')
   })
 })
 

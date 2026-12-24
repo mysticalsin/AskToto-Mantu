@@ -1901,18 +1901,18 @@ async function performStartRebuild(
 
 /** Deleting ONE meeting without a provider (MQA-230, BRAIN-S1): close its jobs, retract it, drop extraction and row. */
 export const exciseDeletedMeeting = holdingOkfRuns(excise)
-async function excise(s: Settings, file: string): Promise<{ gone: boolean }> {
+async function excise(s: Settings, file: string): Promise<{ gone: boolean; complete: boolean }> {
   const key = basename(file)
   // Closed before the lock wait: a job past the lock lands its writes first, and the retraction below removes them.
   for (const job of [...queue, ...inFlightJobs]) if (jobKey(job) === key) closeJob(job)
   const retraction = await retractMeeting(s, key)
   const removed = removeMeetingExtraction(s, extractionSlug(key))
   await updateIndex(s, (idx) => {
-    if (idx.ingested[key]) delete idx.ingested[key]
+    if (removed.gone) delete idx.ingested[key] // a row without its meeting has the reconcile tick clean up
     idx.warnings = pruneWarnings(idx.warnings, retraction.warningNeedles)
     idx.revision += 1
   })
-  return removed
+  return { ...removed, complete: removed.gone && retraction.complete }
 }
 
 /** Persisted source edits/deletions are replayed as a clean rebuild when a provider is ready. */

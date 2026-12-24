@@ -198,20 +198,21 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (result.ok) {
       auditLog('transcript.deleted', { meetingRef: auditMeetingRef(safeName) })
       // The published note card is derived from a file that no longer exists — publishMeetingCard unlinks
-      // it in exactly that case (and no-ops when publishing is off). Done here rather than left to the
-      // next rebuild: requestSourceRefresh below bails on a busy queue, a pending replay, or a profile
-      // with no usable provider, which would leave the deleted meeting's plaintext card on disk for good.
+      // it in exactly that case (and no-ops when publishing is off). Done here rather than left to a
+      // rebuild, which bails on a busy queue, a pending replay, or a profile with no usable provider and
+      // would leave the deleted meeting's plaintext card on disk for good.
       await publishMeetingCard(getSettings(), safeName).catch((error) => {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)
       })
       // MQA-230: the deleted meeting's own extraction JSON + ledger row need no provider to remove —
-      // erase them NOW rather than leaving them to the refresh below, which no-ops while no provider is
-      // usable. Best-effort like the card removal above: a locked file must not fail the delete the user
-      // already confirmed, but it is logged so the residue is never silent.
+      // erase them NOW. Best-effort like the card removal above: a locked file must not fail the delete the
+      // user already confirmed, but it is logged so the residue is never silent.
+      let complete = false
       await exciseDeletedMeeting(getSettings(), safeName)
-        .then(({ gone }) => {
-          if (!gone) mainLog.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
+        .then((removed) => {
+          complete = removed.complete
+          if (!removed.gone) mainLog.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
         })
         .catch((error) => {
           const detail = error instanceof Error ? error.message : String(error)
@@ -227,7 +228,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[graphify] rebuild after a meeting delete failed: ${detail}`)
       })
-      await requestSourceRefresh(getSettings())
+      // An exact removal leaves nothing to read again. The refresh empties the dashboard and has the AI read every
+      // other meeting once more, so only a removal that could not finish asks for it.
+      if (!complete) await requestSourceRefresh(getSettings())
       if (retractionUnfinished(getSettings(), safeName)) {
         await showMessageBox({
           type: 'warning' as const,

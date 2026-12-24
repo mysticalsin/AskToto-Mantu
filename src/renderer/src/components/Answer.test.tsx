@@ -235,6 +235,16 @@ describe('Answer error card (P5)', () => {
     expect(card(html).inner).toContain('Looks like a network problem.')
   })
 
+  it('does not blame the network when the provider answered with a fault of its own', () => {
+    const error = 'Claude answered with a problem on its side. Wait a moment, then try again.' // transientSentence in main
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={error} onRetry={noop} onOpenSettings={noop} />
+    )
+    expect(card(html).inner).toContain('Claude answered with a problem on its side.')
+    expect(card(html).inner).not.toMatch(/network|connection/i)
+    expect(actions(card(html).inner)).toEqual(['Retry'])
+  })
+
   it('offers Open Settings, and only that, when the fix lives in Settings', () => {
     const html = renderToStaticMarkup(
       <Answer
