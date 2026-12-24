@@ -273,7 +273,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     seal: encryptSecret,
     open: decryptSecret,
     assistants,
-    meetings: async () => (await listMeetingFileNames()).map((file) => ({ file })),
+    meetings: async () => (await listMeetingFileNames())?.map((file) => ({ file })) ?? null,
     remote: dustConversationState,
     audit: (record) => auditLog('conversation.store', { ...record }),
     workspaceAudit: (record) => auditLog('conversation.workspace', { ...record })

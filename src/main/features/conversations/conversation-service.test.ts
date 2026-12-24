@@ -29,7 +29,9 @@ describe('conversation service with the save setting off (the default)', () => {
     expect(await service.open({ assistantId: 'sys-general', fresh: true })).toEqual(refused)
     const id = `c_${'a'.repeat(32)}`
     const turns = [turn('user', 'private')]
-    expect(await service.append({ conversationId: id, assistantId: 'sys-general', runId: 'r1', turns })).toEqual(refused)
+    expect(await service.append({ conversationId: id, assistantId: 'sys-general', runId: 'r1', turns })).toEqual(
+      refused
+    )
     expect(await service.draftSet({ conversationId: id, text: 'private draft' })).toEqual(refused)
     expect(ok(await service.list()).conversations).toEqual([])
     expect(h.indexIo.writes).toBe(0)
@@ -187,6 +189,28 @@ describe('conversation service (G49)', () => {
     expect(page).toMatchObject({ status: 'dead', deadReason: reason })
     expect(page.turns.map((t) => t.text)).toEqual(['kept'])
     expect(ok(await service.list()).conversations).toHaveLength(1)
+  })
+
+  it('keeps a chat with its meeting while the meetings folder does not answer', async () => {
+    const h = harness()
+    const service = h.newService()
+    const id = ok(await service.open({ assistantId: 'sys-general', meetingFile: 'm1.md' })).conversation.id
+    const said = (assistantId: string, runId: string) =>
+      service.append({ conversationId: id, assistantId, runId, turns: [turn('user', 'said meanwhile')] })
+    h.meetingsFolder.answers = false
+    expect(ok(await said('sys-general', 'r1')).conversationId).toBe(id)
+    // Whether that meeting exists cannot be told, so no new chat is tied to it.
+    expect(await service.open({ assistantId: 'sys-general', meetingFile: 'm2.md' })).toEqual({
+      ok: false,
+      reason: 'unavailable'
+    })
+    // A chat that goes on under another assistant stays with the meeting too.
+    h.assistants[0]!.archived = true
+    h.assistants.push({ id: 'sys-other', archived: false })
+    const next = ok(await said('sys-other', 'r2')).conversationId
+    expect(next).not.toBe(id)
+    h.meetingsFolder.answers = true
+    expect(ok(await service.open({ assistantId: 'sys-other', meetingFile: 'm1.md' })).conversation.id).toBe(next)
   })
 
   it('replays a duplicate runId without writing', async () => {

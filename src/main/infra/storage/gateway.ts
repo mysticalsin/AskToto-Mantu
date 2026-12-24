@@ -455,7 +455,10 @@ export function createStorageGateway({
     const stats = await call('metadata', request, async () => {
       const entry = await fs.lstat(path).catch(() => null)
       link = entry?.isSymbolicLink ?? true
-      return (!link && entry?.stats) || fs.stat(path)
+      if (!link && entry?.stats) return entry.stats
+      // The caller has its answer by now; a second question would only hold this place in the queue.
+      request.signal.throwIfAborted()
+      return fs.stat(path)
     })
     return [stats.status === 'ok' ? stated(path, stats.value) : stats, link]
   }

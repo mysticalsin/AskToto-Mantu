@@ -10,6 +10,8 @@ const m = vi.hoisted(() => ({
 vi.mock('./store', () => ({
   loadIndexForStatus: async () => ({ ingested: {}, revision: 1, warnings: [] }),
   loadGraph: async () => ({ nodes: [], edges: [] }),
+  // Answers nothing, so the dashboard asks the single loaders below.
+  loadJsonBatch: async (_s: unknown, rels: readonly string[]) => rels.map(() => null),
   loadPerson: async () => null,
   loadAccount: async () => null,
   loadDeal: async (_s: unknown, slug: string) => ({ id: slug, name: 'Acme Core', meetings: [] }),

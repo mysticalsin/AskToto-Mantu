@@ -15,6 +15,7 @@ import { app, net } from 'electron'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   COHERE_DEVICE_TIERS,
+  COHERE_MIN_DISK_BYTES,
   COHERE_TIER_PRIORITY,
   cohereTierFileUrl,
   evaluateCohereHardware,
@@ -25,7 +26,7 @@ import {
   type CohereDeviceTierSpec,
   type CohereTierFile
 } from '@shared/cohere-device-tier'
-import { continuesPart, openResumablePart } from './resumable-part'
+import { bytesOnDisk, continuesPart, openResumablePart, proxyFetch } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import * as loggerMod from './logger'
@@ -69,6 +70,12 @@ const GENERIC_ERROR = 'Cohere Transcribe 2 could not be downloaded. Try again.'
 const VERIFY_ERROR = 'The downloaded Cohere Transcribe 2 model did not pass SHA-256 verification.'
 
 /** Sanitized error message safe for UI display (never leaks local filesystem paths). */
+/** For a computer that can run the model, only not at this moment: what the person can do about it. */
+const shortNow = ({ freeDiskBytes }: CohereDeviceHardwareSpecs): string =>
+  typeof freeDiskBytes === 'number' && freeDiskBytes < COHERE_MIN_DISK_BYTES
+    ? 'Not enough free disk space for Cohere Transcribe 2. It needs at least 1.2 GB.'
+    : 'Not enough free memory for Cohere Transcribe 2 right now. Close other apps, then try again.'
+
 export function cohereDeviceUserError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
   if (text.startsWith('Not enough free disk space') || text.startsWith('This device does not meet')) return text
@@ -367,7 +374,7 @@ function defaultDeps(): CohereProvisionerDeps {
     downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
     selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
-    fetchImpl: (url, init) => net.fetch(url, init),
+    fetchImpl: proxyFetch((url, init) => net.fetch(url, init)),
     releaseHost: () => parakeetRelease(),
     log: {
       info: (...args) => loggerMod.mainLog.info(...args),
@@ -378,7 +385,9 @@ function defaultDeps(): CohereProvisionerDeps {
 
 export interface CohereDeviceProvisioner {
   getState(): Promise<CohereDeviceState>
+  canEverRun(): Promise<boolean>
   install(options?: { explicit?: boolean }): Promise<InstalledCohereTier | null>
+  stop(): Promise<void>
   remove(): Promise<void>
   bestInstalledTier(): Promise<InstalledCohereTier | null>
   triggerAutoProvisionIfSelected(): void
@@ -496,8 +505,28 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     return { tier: spec, files: filesForTier(spec) }
   }
 
+  /** What already arrived needs no more room, or a full disk would rule out the model that is nearly here. */
+  const readSpecs = async (refreshMemory: boolean): Promise<CohereDeviceHardwareSpecs> => {
+    const specs = await deps.readSpecs(refreshMemory)
+    const free = specs.freeDiskBytes
+    if (free === null || free === undefined) return specs
+    const id = COHERE_TIER_PRIORITY[0]
+    const kept = await bytesOnDisk(tierDir(id), tiers[id].files)
+    // Nor is a resume whose remainder fits held to the floor for starting a download.
+    const fits = kept > 0 && free + kept >= tiers[id].totalBytes + DISK_HEADROOM_BYTES
+    return { ...specs, freeDiskBytes: fits ? Math.max(free + kept, COHERE_MIN_DISK_BYTES) : free + kept }
+  }
+
+  /** Cores, total memory and runtime only: free memory, room and kept bytes change between two presses. */
+  const canEverRun = async (): Promise<boolean> => {
+    if (deps.isCloudOnly() || !(await deps.runtimeAvailable())) return false
+    const specs = await deps.readSpecs(false)
+    return evaluateCohereHardware({ ...specs, availableMemoryBytes: specs.totalMemoryBytes, freeDiskBytes: null })
+      .eligible
+  }
+
   const getState = async (): Promise<CohereDeviceState> => {
-    const specs = await deps.readSpecs(!memoryRefreshedOnce)
+    const specs = await readSpecs(!memoryRefreshedOnce)
     memoryRefreshedOnce = true
     const decision = evaluateCohereHardware(specs)
     const runtimeOk = !deps.isCloudOnly() && (await deps.runtimeAvailable())
@@ -514,15 +543,18 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     const done = installedTierId && !inflight ? tiers[installedTierId].totalBytes : bytesDone
     const progress = installedTierId && !inflight ? 1 : total > 0 ? Math.max(0, Math.min(1, done / total)) : 0
 
-    const effectiveStatus: CohereDeviceModelStatus = !available
-      ? 'unavailable'
-      : inflight
-        ? 'downloading'
-        : activeTierId !== null
-          ? 'ready'
-          : status === 'error'
-            ? 'error'
-            : 'idle'
+    // A transfer under way stays 'downloading' when free memory drops meanwhile: nothing may start a second one.
+    const effectiveStatus: CohereDeviceModelStatus = activeDownloadTierId
+      ? 'downloading'
+      : !available
+        ? 'unavailable'
+        : inflight
+          ? 'downloading'
+          : activeTierId !== null
+            ? 'ready'
+            : status === 'error'
+              ? 'error'
+              : 'idle'
 
     return {
       status: effectiveStatus,
@@ -565,11 +597,12 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         if (!explicit && (await isUserRemoved())) return null
         if (abort.signal.aborted || removeDepth > 0) return null
 
-        const specs = await deps.readSpecs(true)
+        const specs = await readSpecs(true)
         memoryRefreshedOnce = true
         if (abort.signal.aborted || removeDepth > 0) return null
         const decision = evaluateCohereHardware(specs)
         if (!decision.eligible) {
+          if (await canEverRun()) throw new Error(shortNow(specs))
           throw new Error(`This device does not meet Cohere Transcribe 2 requirements (${decision.reason}).`)
         }
 
@@ -668,6 +701,12 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     return run
   }
 
+  /** Stop on a model card: what arrived stays for the next try, and nothing restarts it by itself. */
+  const stop = async (): Promise<void> => {
+    await setUserRemoved(true)
+    stopDownload?.abort(new Error('cancelled'))
+  }
+
   const remove = async (): Promise<void> => {
     removeDepth += 1
     try {
@@ -703,7 +742,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     })
   }
 
-  return { getState, install, remove, bestInstalledTier, triggerAutoProvisionIfSelected }
+  return { getState, canEverRun, install, stop, remove, bestInstalledTier, triggerAutoProvisionIfSelected }
 }
 
 let singleton: CohereDeviceProvisioner | null = null
@@ -712,8 +751,10 @@ function getSingleton(): CohereDeviceProvisioner {
 }
 
 export const getCohereDeviceState = (): Promise<CohereDeviceState> => getSingleton().getState()
+export const canEverRunCohere = (): Promise<boolean> => getSingleton().canEverRun()
 export const installCohereModel = (options?: { explicit?: boolean }): Promise<InstalledCohereTier | null> =>
   getSingleton().install(options)
+export const stopCohereDownload = (): Promise<void> => getSingleton().stop()
 export const removeCohereModel = (): Promise<void> => getSingleton().remove()
 export const bestInstalledCohereTier = (): Promise<InstalledCohereTier | null> => getSingleton().bestInstalledTier()
 export const maybeAutoInstallCohereForDevice = (options?: {

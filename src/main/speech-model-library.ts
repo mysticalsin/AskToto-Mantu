@@ -50,6 +50,11 @@ export interface SpeechModelLibraryDeps {
   tier: (row: SpeechModelRow) => SpeechModelTier | null
   /** Progress or failure of a download the app started by itself. */
   automatic?: (row: SpeechModelRow) => Promise<{ progress?: number; error?: string } | undefined>
+  /**
+   * The installer the app fetches this model with by itself, so that one downloader writes it and a cut download goes
+   * on where it stopped. Null when that one cannot install it here.
+   */
+  own?: (row: SpeechModelRow) => Promise<{ install: () => Promise<unknown>; stop: () => unknown } | null>
   fetchImpl: typeof globalThis.fetch
   releaseHost: () => Promise<void>
   stopAutomatic: (engine: SpeechModelRow['engine']) => Promise<void>
@@ -124,7 +129,8 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     return SPEECH_MODELS.map((row, index) => {
       const tier = deps.tier(row)
       const parakeet = tier ? null : pack
-      const progress = running.get(row.id)?.progress ?? parakeet?.progress ?? automatic[index]?.progress
+      // The app's own installer reports its progress itself, also while a card is waiting for it.
+      const progress = automatic[index]?.progress ?? running.get(row.id)?.progress ?? parakeet?.progress
       const error = failed.get(row.id) ?? parakeet?.error ?? automatic[index]?.error
       const ready = onDisk[index]
       let state: SpeechModelCardState = 'not-downloaded'
@@ -156,30 +162,9 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     const tier = deps.tier(row)
     if (!tier) return deps.parakeet.download()
     if (running.has(row.id)) return
-    const free = deps.pc().freeDiskBytes
-    if (typeof free === 'number' && free < row.downloadBytes + DISK_HEADROOM_BYTES) {
-      return void failed.set(row.id, 'Not enough free disk space')
-    }
     const job: SpeechModelJob = { stop: new AbortController(), progress: 0 }
     running.set(row.id, job)
-    // Asking for a model ends an earlier "removed by me" for its engine.
-    job.done = rm(join(tier.root, '.user-removed'), { force: true })
-      .then(() =>
-        downloadPinnedComponent({
-          component: {
-            id: 'asr.whisper-base-q8',
-            version: row.id,
-            source: { kind: 'files', baseUrl: tier.baseUrl },
-            files: tier.files.map((file) => ({ path: file.filename, bytes: file.bytes, sha256: file.sha256 }))
-          },
-          destRoot: join(tier.root, row.id),
-          fetchImpl: deps.fetchImpl,
-          signal: job.stop.signal,
-          onProgress: (fraction) => {
-            job.progress = fraction
-          }
-        })
-      )
+    job.done = fetchModel(row, tier, job)
       .then(() => deps.changed())
       .catch((error: unknown) => {
         if (!job.stop.signal.aborted) {
@@ -189,10 +174,67 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
       .finally(() => running.delete(row.id))
   }
 
+  async function fetchModel(row: SpeechModelRow, tier: SpeechModelTier, job: SpeechModelJob): Promise<void> {
+    // Asking for a model ends an earlier "removed by me" for its engine.
+    await rm(join(tier.root, '.user-removed'), { force: true })
+    const own = await deps.own?.(row)
+    const dir = join(tier.root, row.id)
+    // One downloader writes this model from here on: what the other one left would only take up room.
+    const leftSuffixes = own ? ['.partial', '.partial.json'] : ['.part']
+    const left = tier.files.flatMap((file) => leftSuffixes.map((suffix) => join(dir, file.filename + suffix)))
+    if (!own) {
+      // What is about to be removed comes back as room, and what this downloader goes on from needs none. Too little
+      // even then, and everything stays.
+      const sizeOf = (path: string): Promise<number> =>
+        stat(path).then(
+          (item) => item.size,
+          () => 0
+        )
+      const removed = await Promise.all(left.map(sizeOf))
+      const kept = await Promise.all(
+        tier.files.map(async (file) => {
+          const path = join(dir, file.filename)
+          if ((await sizeOf(path)) === file.bytes) return file.bytes
+          return Math.min(await sizeOf(`${path}.partial`), file.bytes)
+        })
+      )
+      const free = deps.pc().freeDiskBytes
+      const room = typeof free === 'number' ? [...removed, ...kept].reduce((sum, size) => sum + size, free) : null
+      if (room !== null && room < row.downloadBytes + DISK_HEADROOM_BYTES) {
+        throw new Error('Not enough free disk space')
+      }
+    }
+    for (const path of left) await rm(path, { force: true })
+    const signal = job.stop.signal
+    if (own) {
+      if (signal.aborted) return void (await own.stop())
+      signal.addEventListener('abort', () => void own.stop(), { once: true })
+      await own.install()
+      return
+    }
+    await downloadPinnedComponent({
+      component: {
+        id: 'asr.whisper-base-q8',
+        version: row.id,
+        source: { kind: 'files', baseUrl: tier.baseUrl },
+        files: tier.files.map((file) => ({ path: file.filename, bytes: file.bytes, sha256: file.sha256 }))
+      },
+      destRoot: dir,
+      fetchImpl: deps.fetchImpl,
+      signal,
+      onProgress: (fraction) => {
+        job.progress = fraction
+      }
+    })
+  }
+
   async function remove(row: SpeechModelRow): Promise<void> {
     const tier = deps.tier(row)
     if (!tier) return
-    running.get(row.id)?.stop.abort()
+    const job = running.get(row.id)
+    job?.stop.abort()
+    // The folder goes only once nothing writes into it.
+    await job?.done
     await deps.releaseHost().catch(() => undefined)
     await rm(join(tier.root, row.id), { recursive: true, force: true })
     await mkdir(tier.root, { recursive: true })

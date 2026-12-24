@@ -54,8 +54,8 @@ export interface ConversationServiceDeps {
   saveEnabled(): boolean
   /** The owner's assistants with their archive flag (system assistants included). Throws when they cannot be read. */
   assistants(): Promise<ReadonlyArray<{ id: string; archived: boolean }>>
-  /** The saved meetings' own file names. Throws when they cannot be read. */
-  meetings(): Promise<readonly string[]>
+  /** The saved meetings' own file names, null while their folder does not answer. Throws when they cannot be read. */
+  meetings(): Promise<readonly string[] | null>
   /** The remote (Dust) conversation epoch, whether one is held, and its time to live. */
   remote(): { epoch: number; active: boolean; ttlMs: number }
   /** Outcome tokens and counts only: never a turn, a draft, an id, an assistant name or a meeting file. */
@@ -162,14 +162,11 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         if (scope === null) return refuse('signed-out')
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
-        const read = await deps.store.index.transact(
-          (doc, s) => {
-            const own = doc.conversations.filter(mine(s))
-            const shells = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
-            return { commit: false, value: own.filter((r) => !shells.has(r.id)).sort(byRecent) }
-          },
-          scope
-        )
+        const read = await deps.store.index.transact((doc, s) => {
+          const own = doc.conversations.filter(mine(s))
+          const shells = emptyMeetingShells(own, doc.drafts.filter(mine(s)))
+          return { commit: false, value: own.filter((r) => !shells.has(r.id)).sort(byRecent) }
+        }, scope)
         return read.ok ? { ok: true, conversations: read.value.map((r) => viewOf(r, ctx)) } : fromTx(read.reason)
       }),
 
@@ -187,7 +184,8 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
           const { assistantId } = parsed.data
           const meetingFile = parsed.data.meetingFile ?? null
           if (!ctx.assistantIds.has(assistantId) || ctx.assistantArchived.has(assistantId)) return refuse('not-found')
-          if (meetingFile !== null && !ctx.meetingFiles.has(meetingFile)) return refuse('not-found')
+          if (meetingFile !== null && ctx.meetingFiles === null) return refuse('unavailable')
+          if (meetingFile !== null && !ctx.meetingFiles?.has(meetingFile)) return refuse('not-found')
           let savingOff = false
           const tx = await deps.store.index.transact((doc, s) => {
             const own = doc.conversations.filter(mine(s))
@@ -304,13 +302,10 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
         const req = parsed.data
         const ctx = await context()
         if (ctx === null) return refuse('unavailable')
-        const snapshot = await deps.store.index.transact(
-          (doc, s) => {
-            const own = doc.conversations.filter(mine(s))
-            return { commit: false, value: { own, hidden: emptyMeetingShells(own, doc.drafts.filter(mine(s))).size } }
-          },
-          scope
-        )
+        const snapshot = await deps.store.index.transact((doc, s) => {
+          const own = doc.conversations.filter(mine(s))
+          return { commit: false, value: { own, hidden: emptyMeetingShells(own, doc.drafts.filter(mine(s))).size } }
+        }, scope)
         if (!snapshot.ok) return fromTx(snapshot.reason)
         const { own, hidden } = snapshot.value
         const requested = own.find((r) => r.id === req.conversationId)
@@ -353,7 +348,9 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
               id: newConversationId(),
               assistantId: req.assistantId,
               meetingFile:
-                tail.meetingFile !== null && ctx.meetingFiles.has(tail.meetingFile) ? tail.meetingFile : null,
+                tail.meetingFile !== null && ctx.meetingFiles?.has(tail.meetingFile) !== false
+                  ? tail.meetingFile
+                  : null,
               remote: null,
               createdAt: now,
               updatedAt: now,

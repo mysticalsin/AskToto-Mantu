@@ -11,7 +11,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react'
-import type { BrainRead, BrainStatus, DealEntity, EntityKind, LedgerCommitment } from '@shared/brain'
+import type { BrainRead, BrainStatus, DealEntity, EntityKind } from '@shared/brain'
 import type { AttentionItem, MeetingSummary, Settings } from '@shared/ipc'
 import { computeSilence } from '@shared/silence'
 import { DEFAULT_TIME_SAVED_ASSUMPTIONS, type TimeSavedAssumptions } from '@shared/time-saved'
@@ -27,6 +27,8 @@ export { computeWeeklyBars } from './BrainBars'
 import { BrainRecordPage, recordKey, type BrainRecordRef, type RecentMerge } from './BrainRecordPage'
 import { AttentionSection, BrainFirstParts, BrainTiles } from './brain/BrainFirstParts'
 import { createEarlyParts } from './brain/early-parts'
+import { createMeetingList } from './brain/meeting-list'
+import { nextStepsCountOf, openPromisesOf } from './brain/commitment-rollups'
 import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
 import { TimeSavedCard } from './brain/TimeSavedCard'
 import {
@@ -121,12 +123,19 @@ export function BrainView({
   // Which parts of the first read are in: until then a part is unknown, not empty.
   const [arrived, setArrived] = useState({ attention: false, meetings: false, settings: false })
   const readOnceRef = useRef(false)
+  const meetingList = useMemo(
+    () =>
+      createMeetingList(
+        () => window.toto.recallList(),
+        (list) => {
+          setMeetings(list)
+          setArrived((a) => ({ ...a, meetings: true }))
+        }
+      ),
+    []
+  )
   const refresh = useMemo(() => {
     const nextRead = createEarlyParts(() => !readOnceRef.current)
-    const writeMeetings = (list: MeetingSummary[]): void => {
-      setMeetings(list)
-      setArrived((a) => ({ ...a, meetings: true }))
-    }
     const writeAttention = (att: { items: AttentionItem[] }): void => {
       setAttention(att.items)
       setArrived((a) => ({ ...a, attention: true }))
@@ -146,7 +155,7 @@ export function BrainView({
         const [read, st, list, att, settings] = await Promise.all([
           window.toto.brainRead(),
           window.toto.brainStatus(),
-          early(window.toto.recallList(), writeMeetings),
+          early(window.toto.recallList(), meetingList.write).catch(() => null), // no answer: the last list stays
           early(window.toto.brainAttention(), writeAttention),
           early(window.toto.getSettings(), writeSettings)
         ])
@@ -156,13 +165,16 @@ export function BrainView({
       ({ read, list, att, settings }) => {
         readOnceRef.current = true
         setData(read)
-        writeMeetings(list)
+        if (list) meetingList.write(list)
         writeAttention(att)
         writeSettings(settings)
       }
     )
-    return createBrainRefresh(full.read, full.apply, full.fail, () => setLoading(false))
-  }, [statusSeq])
+    return createBrainRefresh(full.read, full.apply, full.fail, () => {
+      setLoading(false)
+      meetingList.firstReadEnded()
+    })
+  }, [statusSeq, meetingList])
 
   const refreshStatus = useCallback(async (): Promise<void> => {
     const token = statusSeq.begin()
@@ -256,19 +268,22 @@ export function BrainView({
   const statusWorking = brainStatusIsWorking(status)
   useEffect(() => {
     const onVisible = (): void => {
-      if (typeof document !== 'undefined' && !document.hidden) void refreshStatus()
+      if (typeof document === 'undefined' || document.hidden) return
+      void refreshStatus()
+      meetingList.askIfMissing()
     }
     void refreshStatus()
     const t = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return
       void refreshStatus()
+      meetingList.askIfMissing()
     }, brainStatusPollInterval(statusWorking))
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(t)
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [statusWorking, refreshStatus])
+  }, [statusWorking, refreshStatus, meetingList])
 
   useEffect(() => {
     const revision = status?.revision
@@ -360,43 +375,8 @@ export function BrainView({
     [data]
   )
 
-  // Open promises across all deals and deal-less person ledgers, oldest first, deduped by normalized text+by.
-  const openPromises = useMemo(() => {
-    const dedupeKey = (c: LedgerCommitment): string => `${c.text.trim().toLowerCase()}|${c.by.trim().toLowerCase()}`
-    const seen = new Set<string>()
-    const all: (LedgerCommitment & { deal?: string; person?: string })[] = []
-    for (const d of data?.deals ?? []) {
-      for (const c of d.commitments ?? []) {
-        if (c.status !== 'open') continue
-        const key = dedupeKey(c)
-        if (seen.has(key)) continue
-        seen.add(key)
-        all.push({ ...c, deal: d.name })
-      }
-    }
-    for (const p of data?.people ?? []) {
-      for (const c of p.commitments ?? []) {
-        if (c.status !== 'open') continue
-        const key = dedupeKey(c)
-        if (seen.has(key)) continue
-        seen.add(key)
-        all.push({ ...c, person: p.name })
-      }
-    }
-    return all.sort((a, b) => (a.date || '').localeCompare(b.date || '')).slice(0, 8)
-  }, [data])
-
-  // Distinct next-steps (commitments) extracted across the brain, for the time-saved card's context line.
-  // Deduped by text so a commitment landing on both a deal and its speaker's ledger counts once.
-  const nextStepsCount = useMemo(() => {
-    const seen = new Set<string>()
-    for (const d of data?.deals ?? [])
-      for (const c of d.commitments ?? []) seen.add((c.text || '').trim().toLowerCase())
-    for (const p of data?.people ?? [])
-      for (const c of p.commitments ?? []) seen.add((c.text || '').trim().toLowerCase())
-    seen.delete('')
-    return seen.size
-  }, [data])
+  const openPromises = useMemo(() => openPromisesOf(data), [data])
+  const nextStepsCount = useMemo(() => nextStepsCountOf(data), [data])
 
   // Silence Detector: what accounts STOPPED saying — dropped themes, vanished champions, cooling, or
   // gone fully quiet. Computed from the meeting extractions' topic/people timeline; empty until an
@@ -565,7 +545,9 @@ export function BrainView({
           <div className="max-w-[380px] text-[12px] leading-snug text-[color:var(--color-ink-3)]">
             {meetings.length > 0
               ? 'Métis extracts people, accounts, deals, and win/loss signals from every saved transcript. Update Intelligence to run that pass now.'
-              : 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'}
+              : arrived.meetings
+                ? 'Save a meeting, then use Update Intelligence to build your knowledge from the transcript.'
+                : 'Your saved meetings could not be read. Métis tries again by itself.'}
           </div>
           <IntelligenceUpdateButton
             variant="accent"
@@ -687,7 +669,13 @@ export function BrainView({
           {/* FACTUAL — volume + sectors */}
           <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
             <SectionTitle>Meetings per week</SectionTitle>
-            <WeeklyBars meetings={meetings} />
+            {arrived.meetings ? (
+              <WeeklyBars meetings={meetings} />
+            ) : (
+              <div className="text-[12px] text-[color:var(--color-ink-3)]">
+                Your saved meetings could not be read. Métis tries again by itself.
+              </div>
+            )}
           </div>
 
           {sectors.length > 0 && (

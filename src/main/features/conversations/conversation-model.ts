@@ -99,7 +99,8 @@ export const newTurnId = (): string => `t_${randomBytes(16).toString('hex')}`
 export interface ThreadContext {
   assistantIds: ReadonlySet<string>
   assistantArchived: ReadonlySet<string>
-  meetingFiles: ReadonlySet<string>
+  /** Null while the meetings folder does not answer: nothing is then decided about a thread's meeting. */
+  meetingFiles: ReadonlySet<string> | null
   /** The remote (Dust) conversation epoch now, and how long a remote conversation lives. */
   remoteEpoch: number
   remoteTtlMs: number
@@ -117,7 +118,7 @@ export function deriveThreadStatus(record: ConversationRecord, ctx: ThreadContex
   if (record.supersededBy !== null) return dead('superseded')
   if (!ctx.assistantIds.has(record.assistantId)) return dead('assistant-missing')
   if (ctx.assistantArchived.has(record.assistantId)) return dead('assistant-archived')
-  if (record.meetingFile !== null && !ctx.meetingFiles.has(record.meetingFile)) return dead('meeting-missing')
+  if (record.meetingFile !== null && ctx.meetingFiles?.has(record.meetingFile) === false) return dead('meeting-missing')
   if (
     record.remote !== null &&
     (record.remote.epoch !== ctx.remoteEpoch || ctx.now - record.remote.at > ctx.remoteTtlMs)
@@ -176,8 +177,8 @@ export const isMine =
 export interface ThreadContextSources {
   /** The owner's assistants with their archive flag. Throws when they cannot be read. */
   assistants(): Promise<ReadonlyArray<{ id: string; archived: boolean }>>
-  /** The saved meetings' own file names. Throws when they cannot be read. */
-  meetings(): Promise<readonly string[]>
+  /** The saved meetings' own file names, null while their folder does not answer. Throws when they cannot be read. */
+  meetings(): Promise<readonly string[] | null>
   remote(): { epoch: number; active: boolean; ttlMs: number }
   now(): number
 }
@@ -190,7 +191,7 @@ export async function buildThreadContext(sources: ThreadContextSources): Promise
     return {
       assistantIds: new Set(assistants.map((a) => a.id)),
       assistantArchived: new Set(assistants.filter((a) => a.archived).map((a) => a.id)),
-      meetingFiles: new Set(meetings),
+      meetingFiles: meetings && new Set(meetings),
       remoteEpoch: remote.epoch,
       remoteTtlMs: remote.ttlMs,
       now: sources.now()

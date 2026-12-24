@@ -246,7 +246,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const buildDigestForDate = async (date?: string) => {
     const iso = date || localDay(new Date())
     const [meetings, memos, dictations] = await Promise.all([
-      deps.listSavedMeetings().catch(() => []),
+      deps.listSavedMeetings(),
       voiceMemos.list().catch(() => []),
       deps.listDictations(100).catch(() => [])
     ])
@@ -427,7 +427,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     voiceMemos,
     getDigestSources: async () => {
       const [meetings, dictations] = await Promise.all([
-        deps.listSavedMeetings().catch(() => []),
+        deps.listSavedMeetings(),
         deps.listDictations(100).catch(() => [])
       ])
       return { meetings, dictations }
@@ -638,8 +638,9 @@ export function createProductionNextWaveWiring(host: {
     userDataDir: host.userDataDir,
     getMainWindow: host.getMainWindow,
     isListening: host.isListening,
+    // A list that cannot be read throws: the local tools then answer "failed", never "no meetings".
     listSavedMeetings: async () => {
-      const rows = await listMeetings().catch(() => [])
+      const rows = await listMeetings()
       return rows.slice(0, 60).map((row) => ({
         id: row.file,
         title: row.title || 'Meeting',
@@ -650,7 +651,7 @@ export function createProductionNextWaveWiring(host: {
     },
     searchMeetings: async (query, limit = 10) => {
       const q = query.trim().toLowerCase()
-      const rows = await listMeetings().catch(() => [])
+      const rows = await listMeetings()
       return rows
         .filter((r) =>
           `${r.title} ${(r.topics ?? []).join(' ')} ${(r.participants ?? []).join(' ')}`.toLowerCase().includes(q)
@@ -658,7 +659,7 @@ export function createProductionNextWaveWiring(host: {
         .slice(0, limit)
     },
     getMeeting: async (id) => {
-      const rows = await listMeetings().catch(() => [])
+      const rows = await listMeetings()
       return rows.find((r) => r.file === id) ?? null
     },
     searchBrain: async (query, limit = 10) => {

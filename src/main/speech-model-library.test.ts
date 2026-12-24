@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SPEECH_MODELS } from '@shared/speech-model-table'
 import { readChosenTier } from './speech-chosen-tier'
 import { createSpeechModelLibrary, type SpeechModelLibraryDeps } from './speech-model-library'
 
@@ -128,5 +129,129 @@ describe('the models a person can download themselves', () => {
     const h = harness({ fetchImpl: async () => new Response('', { status: 404 }) })
     await h.library.act('download', 'whisper-base')
     await vi.waitFor(async () => expect((await h.card('whisper-base')).state).toBe('failed'))
+  })
+})
+
+describe('"Try again" after a download the app started by itself was cut', () => {
+  /** What the cut left: the automatic installer's `.part`, and the card saying it failed. */
+  function cut(h: ReturnType<typeof harness>, suffix = '.part'): string {
+    const dir = join(h.root, 'whisper', 'whisper-base')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `model.onnx${suffix}`), BODY.slice(0, 3))
+    return join(dir, `model.onnx${suffix}`)
+  }
+  /** An installer that holds its download open until it is stopped or let through. */
+  function installer() {
+    let finish = (): void => {}
+    let fail = (_error: Error): void => {}
+    const install = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finish = resolve
+          fail = reject
+        })
+    )
+    const stop = vi.fn(() => finish())
+    return { install, stop, finish: () => finish(), fail: (error: Error) => fail(error) }
+  }
+
+  it('goes on with the installer that started it, showing its progress and never "failed" meanwhile', async () => {
+    const own = installer()
+    let automatic: { progress?: number; error?: string } = { error: 'Check the connection' }
+    const h = harness({ own: async () => own, automatic: async () => automatic })
+    const part = cut(h)
+    const other = cut(h, '.partial')
+    await h.library.act('download', 'whisper-base')
+    expect((await h.card('whisper-base')).state).toBe('downloading')
+    await vi.waitFor(() => expect(own.install).toHaveBeenCalledTimes(1))
+    automatic = { progress: 0.4 }
+    expect((await h.card('whisper-base')).progress).toBe(0.4)
+    // A second press adds no second writer.
+    await h.library.act('download', 'whisper-base')
+    expect(own.install).toHaveBeenCalledTimes(1)
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect(existsSync(part)).toBe(true)
+    expect(existsSync(other)).toBe(false)
+    automatic = {}
+    own.finish()
+    await h.library.finished('whisper-base')
+  })
+
+  it('says why when it is cut again', async () => {
+    const own = installer()
+    const h = harness({ own: async () => own })
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(() => expect(own.install).toHaveBeenCalled())
+    own.fail(new Error('Not enough free disk space'))
+    await h.library.finished('whisper-base')
+    expect(await h.card('whisper-base')).toMatchObject({ state: 'failed', error: 'Not enough free disk space' })
+  })
+
+  it('stops that installer for Stop and for Remove, and removes only once it has ended', async () => {
+    const own = installer()
+    const h = harness({ own: async () => own })
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(() => expect(own.install).toHaveBeenCalled())
+    await h.library.act('cancel', 'whisper-base')
+    await h.library.finished('whisper-base')
+    expect(own.stop).toHaveBeenCalledTimes(1)
+    expect((await h.card('whisper-base')).state).toBe('not-downloaded')
+
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(() => expect(own.install).toHaveBeenCalledTimes(2))
+    const part = cut(h)
+    await h.library.act('remove', 'whisper-base')
+    expect(own.stop).toHaveBeenCalledTimes(2)
+    expect(existsSync(part)).toBe(false)
+  })
+
+  it('counts the unusable part as free room, and drops it, when that installer cannot run', async () => {
+    const needed = SPEECH_MODELS.find((row) => row.id === 'whisper-base')!.downloadBytes + 512 * 1024 * 1024
+    let part = ''
+    const h = harness({
+      own: async () => null,
+      pc: () => ({
+        totalMemoryBytes: 8 * GIB,
+        availableMemoryBytes: 4 * GIB,
+        cpuCores: 4,
+        // Room for the model only once the three bytes of the part are given back.
+        freeDiskBytes: part && existsSync(part) ? needed - 3 : needed
+      })
+    })
+    part = cut(h)
+    await h.library.act('download', 'whisper-base')
+    await h.library.finished('whisper-base')
+    expect(existsSync(part)).toBe(false)
+    expect((await h.card('whisper-base')).state).toBe('in-use')
+  })
+
+  it('keeps the part when there is too little room even without it', async () => {
+    const h = harness({
+      own: async () => null,
+      pc: () => ({ totalMemoryBytes: 8 * GIB, availableMemoryBytes: 4 * GIB, cpuCores: 4, freeDiskBytes: 0 })
+    })
+    const part = cut(h)
+    await h.library.act('download', 'whisper-base')
+    await h.library.finished('whisper-base')
+    expect(existsSync(part)).toBe(true)
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect(await h.card('whisper-base')).toMatchObject({ state: 'failed', error: 'Not enough free disk space' })
+  })
+  it('counts what its own downloader goes on from as room, and keeps it', async () => {
+    const needed = SPEECH_MODELS.find((row) => row.id === 'whisper-turbo')!.downloadBytes + 512 * 1024 * 1024
+    const h = harness({
+      // Room for the model only with the three bytes that already arrived.
+      pc: () => ({ totalMemoryBytes: 8 * GIB, availableMemoryBytes: 4 * GIB, cpuCores: 4, freeDiskBytes: needed - 3 })
+    })
+    const dir = join(h.root, 'whisper', 'whisper-turbo')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'model.onnx.partial'), BODY.slice(0, 3))
+    // Without the validator beside it the downloader would start this file over.
+    writeFileSync(join(dir, 'model.onnx.partial.json'), JSON.stringify({ validator: '"v1"' }))
+    h.fetchImpl.mockImplementation(async () => new Response('', { status: 404 }))
+    await h.library.act('download', 'whisper-turbo')
+    await h.library.finished('whisper-turbo')
+    expect(h.fetchImpl).toHaveBeenCalled()
+    expect(existsSync(join(dir, 'model.onnx.partial'))).toBe(true)
   })
 })

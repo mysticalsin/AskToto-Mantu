@@ -227,6 +227,11 @@ const REASONS = [
     why: 'Runs the built metis-win-helper.exe beside the real Windows PowerShell. The program compiles and runs on Windows only; hosted windows-latest builds it first and runs all eight cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight. The start, refusal and PowerShell second way run on every platform in win-helper.test.ts and beside each caller.'
   },
   {
+    match: 'main/history-read.listing.test.ts :: takes a Mac volume that is away for unanswered, not for empty',
+    exact: true,
+    why: 'Asks about a folder under /Volumes, which only a Mac has. The same rule for a Windows drive or share that is away runs on every platform in the same file. win32 is raised by exactly one.'
+  },
+  {
     match: 'main/win-security.machine-policy.test.ts :: ',
     why: 'Three cases of the company policy file off Windows: only root may write it (owner and mode bits) and a symbolic link is not followed. Windows has neither; there the owner and the permissions decide, and those cases run on every platform in the same file. win32 is raised by exactly three.'
   }
@@ -257,8 +262,9 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // rules and real access denials): win32 is 37.
 // One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
 // The Windows helper program added eight win32-only cases (win-helper.contract.test.ts): +8 on darwin and linux.
+// History added one case about a Mac volume that is away (history-read.listing.test.ts): +1 on win32 only.
 // The policy file off Windows added three POSIX-only cases (win-security.machine-policy.test.ts): +3 on win32 only.
-const BASELINE = { win32: 40, darwin: hostedCi ? 56 : 46, linux: hostedCi ? 60 : 71 }
+const BASELINE = { win32: 41, darwin: hostedCi ? 56 : 46, linux: hostedCi ? 60 : 71 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

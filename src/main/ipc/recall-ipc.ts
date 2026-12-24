@@ -467,6 +467,8 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     deleteAllWindow = e.sender
     deleteAllOrphaned = false
     moveDeleteAll({ phase: 'running' })
+    // Until the meetings have been wiped, a folder that stops answering means nothing was deleted.
+    let wiped = false
     try {
       // Count what the wipe will actually remove: deleteAllMeetings leaves files that are not Métis meetings
       // in place, so the number the person confirms must not include them. A file that cannot be read yet is
@@ -499,6 +501,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       const wipeEverything = async (): Promise<RecallDeleteAllResult> => {
         forgetMeetingPeople()
         const result = await deleteAllMeetings()
+        wiped = true
         purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
         const settings = getSettings()
         // A running organizer is stopped and waited for first, so it cannot write anything back.
@@ -567,7 +570,11 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         ok: false,
         deleted: 0,
         failed: [],
-        error: 'Could not delete everything. Try again.'
+        error:
+          // history-read's sentence for a folder that did not answer.
+          !wiped && error instanceof Error && error.message === 'The meetings folder did not answer.'
+            ? 'The meetings folder does not answer, so nothing was deleted. Reconnect it or choose another folder in Settings, then try again.'
+            : 'Could not delete everything. Try again.'
       }
       settleDeleteAll({ phase: 'done', result: deleteAllOutcome(result) })
       return result

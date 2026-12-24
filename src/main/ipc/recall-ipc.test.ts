@@ -361,6 +361,19 @@ describe('recall IPC', () => {
     expect(showMessageBox).toHaveBeenCalledTimes(1)
   })
 
+  it('says that nothing was deleted when the meetings folder does not answer', async () => {
+    mocks.listMeetings.mockRejectedValueOnce(new Error('The meetings folder did not answer.'))
+    const { handler, showMessageBox } = setup()
+    await expect(handler(IPC.recallDeleteAll)(event)).resolves.toMatchObject({
+      ok: false,
+      deleted: 0,
+      error:
+        'The meetings folder does not answer, so nothing was deleted. Reconnect it or choose another folder in Settings, then try again.'
+    })
+    expect(showMessageBox).not.toHaveBeenCalled()
+    expect(mocks.deleteAllMeetings).not.toHaveBeenCalled()
+  })
+
   it('keeps and pushes counts and the sentence only, never the names of the files the wipe touched', async () => {
     mocks.deleteAllMeetings.mockResolvedValueOnce({
       ok: false,

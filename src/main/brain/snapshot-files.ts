@@ -26,7 +26,8 @@ async function ask(s: Settings): Promise<void> {
   }
   // The meetings themselves too: the dashboard reads each one to leave the confidential ones out.
   const lists = await Promise.all([namesIn('.', '.md'), ...BRAIN_DIRS.map((dir) => namesIn(join(root, dir), '.json'))])
-  await classifyAll(gateway, [join(root, 'index.json'), join(root, 'graph.json'), ...lists.flat()])
+  const singles = ['index.json', 'graph.json', 'agenda-memory.json'].map((n) => join(root, n))
+  await classifyAll(gateway, [...singles, ...lists.flat()])
 }
 
 /** Callers that arrive while the question is on the way share it. A failure is left to the readers. */

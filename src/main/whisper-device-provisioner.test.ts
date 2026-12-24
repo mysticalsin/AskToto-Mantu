@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -335,5 +335,56 @@ describe('a Whisper download that cannot start says why, so setup does not show 
     const state = await h.provisioner.getWhisperDeviceTierState()
     expect(state.status).toBe('error')
     expect(state.error).toMatch(/^Not enough free disk space/)
+  })
+
+  it('counts what already arrived against the free space, so a cut download can finish on a full disk', async () => {
+    const h = setupHarness()
+    const { spec, blobs } = h.tiers.base
+    const whole = blobs[spec.encoderFile]
+    mkdirSync(join(h.root, spec.id), { recursive: true })
+    writeFileSync(join(h.root, spec.id, `${spec.encoderFile}.part`), whole.subarray(0, 10))
+    // Exactly the room the rest needs, plus the headroom.
+    h.setSpecs({ freeDiskBytes: spec.totalBytes - 10 + 512 * 1024 * 1024 })
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice()
+    expect((await h.provisioner.getWhisperDeviceTierState()).error).toBeUndefined()
+    expect(readFileSync(join(h.root, spec.id, spec.encoderFile))).toEqual(whole)
+  })
+
+  it('reports a cut download under the size that was being fetched, not the one advised for this PC', async () => {
+    const h = setupHarness()
+    h.fetchImpl.mockImplementation(async () => {
+      throw new Error('net::ERR_INTERNET_DISCONNECTED')
+    })
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice()
+    const state = await h.provisioner.getWhisperDeviceTierState()
+    expect(state.recommendedTierId).toBe('whisper-turbo')
+    expect(state).toMatchObject({ status: 'error', label: h.tiers.base.spec.label })
+  })
+
+  it('keeps what arrived when stopped from a card, and does not restart by itself', async () => {
+    const h = setupHarness()
+    const { spec, blobs } = h.tiers.base
+    h.fetchImpl.mockImplementation(async (url: string, init?: { signal?: AbortSignal }) => {
+      const blob = blobs[url.split('/').pop() ?? '']
+      // Ten bytes arrive, then nothing until the download is stopped.
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(blob.subarray(0, 10)))
+            init?.signal?.addEventListener('abort', () => controller.error(new Error('aborted')))
+          }
+        })
+      )
+    })
+    const running = h.provisioner.installRecommendedWhisperTier({ explicit: false })
+    const part = join(h.root, spec.id, `${spec.files[0].filename}.part`)
+    await vi.waitFor(() => expect(statSync(part).size).toBe(10))
+    h.provisioner.stopWhisperDownload()
+    await expect(running).resolves.toBeNull()
+    expect(statSync(part).size).toBe(10)
+    expect((await h.provisioner.getWhisperDeviceTierState()).status).toBe('idle')
+    const calls = h.fetchImpl.mock.calls.length
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice()
+    expect(h.fetchImpl.mock.calls.length).toBe(calls)
   })
 })

@@ -22,6 +22,8 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
   // slow earlier response (or an import's refresh landing well after the user kept typing/searching) can
   // never clobber a fresher result already on screen.
   const fetchSeqRef = useRef(0)
+  /** The newest of those requests that was answered. A later one that fails, or is still out, is no answer. */
+  const answeredSeqRef = useRef(0)
   // The traced list request whose response is waiting to be painted.
   const unpaintedRequestRef = useRef<HistoryRequest | null>(null)
   // The value actually sent to the IPC search and used for grouping. It updates 250ms after `q` settles (same
@@ -59,6 +61,8 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
     setPartial(what === 'page')
   }, [])
 
+  const rowsRef = useRef(0)
+
   const request = useCallback((query: string, trace?: HistoryRequest['trace']) => {
     pendingRef.current += 1
     return fetchHistory(query, trace)
@@ -82,16 +86,28 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
   // search effect below, so an import that finishes well after the user changed/kept typing a search can
   // neither search on a stale click-time query nor clobber a fresher, already-displayed result.
   const refreshList = useCallback((): void => {
-    const query = qRef.current.trim()
+    const typed = qRef.current
+    const query = typed.trim()
     const seq = ++fetchSeqRef.current
     request(query)
       .then((l) => {
         if (seq !== fetchSeqRef.current) return
+        answeredSeqRef.current = seq
         show(l.items, l.total, query ? 'hits' : 'list')
+        // It stands in for a search it stopped, which no longer says what these rows answer.
+        setDebouncedQ(typed)
         // This answer superseded whatever request was still out, so it also ends that request's spinner.
         setPhase((current) => nextListPhase(current, 'answered'))
       })
-      .catch(() => {})
+      .catch(() => {
+        if (seq !== fetchSeqRef.current) return
+        // This request stopped the search before it, so nothing else will report that the search failed. A
+        // list that fails here keeps its rows. With none, an answered "no meetings" no longer holds, while a
+        // full list still out reports for itself.
+        if (query) setPhase((current) => nextListPhase(current, 'failed'))
+        else if (rowsRef.current === 0)
+          setPhase((current) => (current === 'ready' ? nextListPhase(current, 'failed') : current))
+      })
       .finally(settle)
   }, [qRef, request, settle, show])
 
@@ -141,25 +157,32 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
         if (stale) return
       }
       const traced = query ? null : beginHistoryRequest(undefined, since)
+      // Main stops a search when a newer one is sent: what the stopped one resolves with is no answer.
+      const stopped = (): boolean => query !== '' && seq !== fetchSeqRef.current
       request(query, traced?.trace)
         .then((l) => {
           traced?.resolved()
-          // Over a first page any complete answer of this query is better, even one a refresh superseded.
-          if (latest() || (!stale && onScreenRef.current === 'page')) {
+          const answer = !stale && !stopped()
+          // A list refresh that was sent later wins only once it has answered: it can fail. Over a first page
+          // any complete list is better.
+          if (answer && (seq > answeredSeqRef.current || onScreenRef.current === 'page')) {
+            answeredSeqRef.current = Math.max(answeredSeqRef.current, seq)
             show(l.items, l.total, query ? 'hits' : 'list')
             setDebouncedQ(q)
             painting(traced)
           } else traced?.discarded()
-          if (!stale) setPhase((current) => nextListPhase(current, 'answered'))
+          if (answer) setPhase((current) => nextListPhase(current, 'answered'))
         })
         .catch(() => {
           traced?.failed()
           // A failure superseded by refreshList's newer answer is not a failed list.
-          if (!stale) setPhase((current) => nextListPhase(current, seq === fetchSeqRef.current ? 'failed' : 'answered'))
+          if (!stale)
+            setPhase((current) => nextListPhase(current, seq > answeredSeqRef.current ? 'failed' : 'answered'))
         })
         .finally(() => {
           settle()
-          cancelSlow()
+          // A stopped search leaves its slow notice to cover the request that replaced it.
+          if (!stopped()) cancelSlow()
         })
     }
     if (!q.trim()) {
@@ -180,6 +203,7 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
   const retryList = useCallback((): void => setReloadKey((key) => key + 1), [])
 
   useEffect(() => {
+    rowsRef.current = items.length
     unpaintedRequestRef.current?.painted()
     unpaintedRequestRef.current = null
   }, [items])

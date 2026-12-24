@@ -14,7 +14,7 @@
  *   - Work is cut into short slices (breathe), so a large library never holds the main thread.
  */
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { isOpenAccountName } from './memory-partition/item-owner'
 import { resolveMemoryAccess } from './memory-partition/memory-access'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
@@ -76,9 +76,24 @@ export function projectSavedMeetingText(text: string): Promise<string> {
   return publicMeetingTextAsync(text)
 }
 
+const FOLDER_UNANSWERED = 'The meetings folder did not answer.'
+
+/** A missing folder is gone (a fresh install, or removed by hand) when the one above it answers. When that one is
+ *  out of reach too, the whole drive or share is away. A Mac volume that is itself the folder is away when missing:
+ *  /Volumes answers without it. */
+const isGone = async (folder: string): Promise<boolean> =>
+  !(process.platform === 'darwin' && dirname(folder) === '/Volumes') &&
+  (await storageAt(dirname(folder)).list('')).status === 'ok'
+
+/** The saved meetings' file names. Throws when the folder did not answer, so no caller takes that for an empty
+ *  library. A folder that is gone holds none, and a stopped (aborted) listing answers none. */
 export async function meetingFiles(folder: string, signal?: AbortSignal): Promise<string[]> {
   const listing = await storageAt(folder).list('', { signal })
-  if (listing.status !== 'ok') return []
+  if (listing.status !== 'ok') {
+    if (signal?.aborted || (listing.status === 'missing' && (await isGone(folder)))) return []
+    // No path or name in the message: it crosses to the renderer and into logs.
+    throw new Error(FOLDER_UNANSWERED)
+  }
   // The one place saved meetings are listed: History, search, recap backlog, export, retention and erase start here.
   await resolveMemoryAccess()
   return listing.names.filter(
@@ -89,9 +104,14 @@ export async function meetingFiles(folder: string, signal?: AbortSignal): Promis
 export const currentMeetingsFolder = (): string => resolveMeetingsFolder(getSettings())
 
 /** File names in the meetings folder. Does not migrate asks, read bodies, or run the speech projector.
- *  A failure to resolve the folder throws, so a chat open is refused instead of looking like an empty history. */
-export async function listMeetingFileNames(): Promise<string[]> {
-  return meetingFiles(currentMeetingsFolder())
+ *  A failure to resolve the folder throws, so a chat open is refused instead of looking like an empty history.
+ *  Null when the folder did not answer: saved chats ask, they live outside it, and refusing them all would lose the
+ *  turns just spoken. */
+export async function listMeetingFileNames(): Promise<string[] | null> {
+  return meetingFiles(currentMeetingsFolder()).catch((error: unknown) => {
+    if (error instanceof Error && error.message === FOLDER_UNANSWERED) return null
+    throw error
+  })
 }
 
 /** File names plus the classified mode. Does not migrate asks and does not run the speech projector.
@@ -208,6 +228,8 @@ function lockedStub(file: string, label = 'Locked'): LockedMeetingSummary | null
 // hydrates the file. Any other failed read (a share-lock, a transient error) is never cached (see UNREADABLE).
 const newestFirstDateCollator = new Intl.Collator()
 let listInFlight: Promise<HistoryRow[]> | null = null
+/** The one run that starts when listInFlight ends, shared by everyone who asked meanwhile. */
+let listQueued: Promise<HistoryRow[]> | null = null
 let activeSearch: AbortController | null = null
 
 export function compareMeetingRowsNewestFirst(a: Pick<HistoryRow, 'date'>, b: Pick<HistoryRow, 'date'>): number {
@@ -219,6 +241,7 @@ export function clearHistoryReadCache(): void {
   clearCachedMeetings()
   activeSearch?.abort()
   listInFlight = null
+  listQueued = null
 }
 
 /** What History scores: the body without the frontmatter, so keys such as `type` or `source` cannot
@@ -450,9 +473,22 @@ async function readMeetingUncached(
   }
 }
 
-/** Newest-first list of saved meetings. Coalesces concurrent calls single-flight while staying strictly fresh on disk. */
-export async function listMeetings(): Promise<HistoryRow[]> {
-  if (listInFlight) return listInFlight
+/** Newest-first list of saved meetings. One run at a time. A run reads the names once, at its start, so a call
+ *  that arrives while one is going gets the run after it, not its older answer. */
+export function listMeetings(): Promise<HistoryRow[]> {
+  if (listQueued) return listQueued
+  if (!listInFlight) return startListRun()
+  const { session } = cacheStamp()
+  const next = (): Promise<HistoryRow[]> => {
+    // A sign-out dropped this run: it must not read the next owner's meetings for the one who asked.
+    if (cacheStamp().session !== session) throw new Error('The session that asked for this list has ended.')
+    listQueued = null
+    return startListRun()
+  }
+  return (listQueued = listInFlight.then(next, next))
+}
+
+function startListRun(): Promise<HistoryRow[]> {
   const run = (async () => {
     await migrateAsksIfInstalled().catch(() => undefined)
     const folder = resolveMeetingsFolder(getSettings())
@@ -463,8 +499,7 @@ export async function listMeetings(): Promise<HistoryRow[]> {
   })().finally(() => {
     if (listInFlight === run) listInFlight = null
   })
-  listInFlight = run
-  return run
+  return (listInFlight = run)
 }
 
 /** Whether a row's own date is the one its file name tells, give or take the zones it may be written in. */

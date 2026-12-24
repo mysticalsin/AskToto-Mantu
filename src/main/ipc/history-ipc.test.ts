@@ -105,4 +105,17 @@ describe('history IPC recall list', () => {
     await expect(handlers.get(IPC.recallList)?.({}, undefined, 100)).resolves.toEqual([])
     expect(listNewestMeetings).not.toHaveBeenCalled()
   })
+  it('a failed list, first page or search crosses without the path or file name in its error', async () => {
+    const failure = new Error("EACCES: permission denied, open '/somewhere/2026-01-05_100000-weekly.md'")
+    listMeetings.mockRejectedValueOnce(failure)
+    listNewestMeetings.mockRejectedValueOnce(failure)
+    searchMeetingsLatest.mockRejectedValueOnce(failure)
+    const handlers = register(() => true) as Map<string, (event: unknown, first?: unknown, n?: unknown) => unknown>
+    const asked = [
+      handlers.get(IPC.recallList)?.({}),
+      handlers.get(IPC.recallList)?.({}, undefined, 100),
+      handlers.get(IPC.recallSearch)?.({}, 'acme')
+    ]
+    await Promise.all(asked.map((answer) => expect(answer).rejects.toThrow(/^History could not be read\.$/)))
+  })
 })

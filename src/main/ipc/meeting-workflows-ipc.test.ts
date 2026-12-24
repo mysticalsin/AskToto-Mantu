@@ -122,6 +122,7 @@ function buildHarness(options: { signedIn?: boolean; refuse?: boolean } = {}) {
     continueMeeting,
     saveScratchpadNotes,
     voiceMemos,
+    getDigestSources,
     call: (channel: string, raw?: unknown) => handlers.get(channel)!({}, raw)
   }
 }
@@ -155,6 +156,15 @@ describe('meeting-workflows-ipc', () => {
     for (const s of h.surfaces) {
       expect(s).toMatchObject({ requireOwner: false, allowedFrames: 'main-window-top' })
     }
+  })
+
+  it('fails the digest while the saved meetings cannot be read, so the screen offers to try again', async () => {
+    const h = buildHarness()
+    h.getDigestSources.mockRejectedValueOnce(new Error('The meetings folder did not answer.'))
+    await expect(h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, {})).rejects.toThrow('did not answer')
+    expect(await h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, { date: '2026-12-08' })).toMatchObject({
+      meetingCount: 1
+    })
   })
 
   it('refuses unauthorized senders on every channel before touching stores', async () => {
