@@ -224,6 +224,18 @@ describe('Whisper model download and removal errors (BTN-04)', () => {
     expect(view().html).not.toContain('Sign in required')
   })
 
+  it('does not offer the download on a computer with too little memory, and keeps Remove', async () => {
+    asr.state.mockResolvedValue({ ...idle, enoughMemory: false } as typeof idle)
+    const small = await openRow()
+    expect(small.html).toContain('too little memory')
+    expect(small.html).toContain('compact base model')
+    expect(small.all.some((el) => el.type === 'button' && /Download/.test(textOf(el)))).toBe(false)
+
+    hooks.slots.clear()
+    asr.state.mockResolvedValue({ ...installed, enoughMemory: false } as typeof idle)
+    expect(textOf(actionButton((await openRow()).all))).toBe('Remove')
+  })
+
   it('states that imports use Cohere Transcribe 2 when Cohere is selected', () => {
     const copy = asrImportModelDescription(
       { status: 'ready', ready: true, progress: 1, bytes: 1_610_000_000 },

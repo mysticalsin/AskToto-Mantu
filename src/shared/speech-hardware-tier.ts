@@ -2,11 +2,12 @@
  * Hardware-tiered speech & dictation model selector.
  *
  * Core law ("better the machine, better the speech model"):
- * - Very low-end devices (<= 4 cores OR <= 8 GB RAM OR < 2.5 GB available RAM) default to
- *   `superwhisper/s1-mini` (pinned Q4_K_M GGUF, 484 MB, Apache-2.0, <= 2 threads) paired with the
- *   lightest fitting ASR engine across Métis's 3 speech options (Apple Speech / Whisper Base int8 / Parakeet int8).
+ * - Very low-end devices (<= 4 cores OR <= 8 GB RAM OR < 2.5 GB available RAM) get the lightest fitting ASR
+ *   engine across Métis's speech options (Apple Speech / Whisper Base int8 / Parakeet int8).
  * - Balanced mid-range devices scale up automatically to Whisper Small (375 MB) / Parakeet TDT v3.
  * - High-end devices (>= 16 GB RAM, >= 6 cores, >= 4 GB avail) scale up to Whisper Large v3 Turbo (1.04 GB).
+ * The profile still names a `superwhisper/s1-mini` cleanup model and pins its file below. Local AI is removed
+ * from the product, so no screen offers or downloads it from this module.
  *
  * Pure module: zero OS/Electron side effects, deterministic, monotonic over hardware capability.
  */

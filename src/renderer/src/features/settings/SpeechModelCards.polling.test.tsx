@@ -60,6 +60,20 @@ describe('the speech model cards while something moves', () => {
     expect(events).toEqual(['metis:speech-tier-changed'])
   })
 
+  it('hands the answer to the page, and saves a Use that no card calls in use (cloud speech)', async () => {
+    const speechModels = vi.fn(async () => ({ cards: [card('ready')], pace: { meeting: 0, behind: false } }))
+    vi.stubGlobal('window', { toto: { speechModels }, dispatchEvent: () => true })
+    const onUse = vi.fn()
+    const onCards = vi.fn()
+    mounted = mountComponent(SpeechModelCards, { onUse, onCards })
+    await mounted.settle()
+    expect(onCards).toHaveBeenLastCalledWith([card('ready')])
+
+    list().onAction('use', card('ready'))
+    await mounted.settle()
+    expect(onUse).toHaveBeenCalledWith('whisper')
+  })
+
   it('draws nothing without the bridge', async () => {
     vi.stubGlobal('window', {})
     mounted = mountComponent(SpeechModelCards, { onUse: () => {} })

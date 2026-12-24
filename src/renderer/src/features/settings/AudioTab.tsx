@@ -477,8 +477,8 @@ export function AudioTab({
           {(settings as SettingsWithAsrWebgpuFallback).asrWebgpuFallbackAt != null && (
             <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
               <span className="min-w-0 flex-1 break-words">
-                A recent live session used Whisper base instead of the requested large model. Packaged builds use
-                Whisper base for live transcription. The optional larger download changes imported recordings only.
+                A recent live session used Whisper base instead of the requested large model. The optional import
+                download does not change live transcription: it applies to imported recordings only.
               </span>
               <TextButton
                 onClick={() => patch({ asrWebgpuFallbackAt: null } as Partial<SettingsWithAsrWebgpuFallback>)}

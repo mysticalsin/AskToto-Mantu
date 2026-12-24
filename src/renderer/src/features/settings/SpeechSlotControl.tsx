@@ -30,7 +30,7 @@ function speechSlotHint(windows: boolean): string {
   return (
     `Local keeps audio on ${device} with your selected on-device engine. Cloud sends it to Nova-3 after you agree in the consent dialog. ` +
     'The key stays in the existing credential store and is never written into settings. If the network or sign-in ' +
-    'fails, Listen continues on your on-device engine and keeps the audio already captured.'
+    `fails, Listen continues with speech recognition on ${device} and keeps the audio already captured.`
   )
 }
 
@@ -80,11 +80,6 @@ export function SpeechSlotControl({
       {otherHosted ? (
         <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
           A different hosted route is saved. Choosing Cloud switches it to Nova-3.
-        </p>
-      ) : null}
-      {slot === 'local' && settings.asrEngine !== 'parakeet' ? (
-        <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-          A different on-device engine is selected below.
         </p>
       ) : null}
     </div>
