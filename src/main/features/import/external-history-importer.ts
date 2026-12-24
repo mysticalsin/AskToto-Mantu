@@ -52,6 +52,8 @@ export interface ImportedDictationEntry {
 export interface ImportBatchResult<T> {
   items: T[]
   skipped: number
+  /** Files with no words in them: neither imported nor already imported. */
+  empty?: number
   scanned: number
   errors: string[]
 }
@@ -166,7 +168,7 @@ export async function scanZoomRecordings(
       const title = match
         ? (match[5] ?? '').trim() || `Zoom Recording ${match[1]}`
         : folderName.trim() || 'Zoom Recording'
-      const contentHash = sha256(['zoom-local', folderName, audioSize, transcriptText, chatText])
+      const contentHash = sha256(['zoom-meeting', folderName, audioSize, transcriptText, chatText])
       if (seen.has(contentHash)) skipped += 1
       else {
         seen.add(contentHash)
@@ -216,6 +218,7 @@ export async function importTranscriptFolder(
   const seen = new Set<string>(options.existingHashes ?? [])
   const recursive = options.recursive ?? true
   let skipped = 0
+  let empty = 0
   let scanned = 0
 
   async function walk(currentDir: string): Promise<void> {
@@ -240,10 +243,10 @@ export async function importTranscriptFolder(
         const text =
           format === 'vtt' ? parseWebVtt(raw) : format === 'srt' ? parseSrt(raw) : stripLeadingFrontmatter(raw)
         if (!text.trim()) {
-          skipped += 1
+          empty += 1
           continue
         }
-        const contentHash = sha256(['transcript-folder', format, text])
+        const contentHash = sha256(['transcript-meeting', format, text])
         if (seen.has(contentHash)) {
           skipped += 1
           continue
@@ -266,7 +269,7 @@ export async function importTranscriptFolder(
   }
 
   await walk(dirPath)
-  return { items, skipped, scanned, errors }
+  return { items, skipped, empty, scanned, errors }
 }
 
 function pickString(row: Record<string, unknown>, keys: readonly string[]): string | undefined {

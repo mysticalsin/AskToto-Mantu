@@ -237,4 +237,26 @@ describe('registerExternalImportIpc', () => {
     const res = await handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})
     expect(res).toEqual({ ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 })
   })
+
+  it('counts items that could not be saved and empty files apart from imported ones', async () => {
+    const docsDir = await makeTempDir()
+    await writeFile(join(docsDir, 'a.txt'), 'One.')
+    await writeFile(join(docsDir, 'b.txt'), 'Two.')
+    await writeFile(join(docsDir, 'blank.txt'), ' ')
+    let failed = 1
+    const { handlers } = setupIpc({
+      pickDirectory: async () => docsDir,
+      persistTranscripts: async () => ({ failed })
+    })
+    const run = handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!
+
+    await expect(run({})).resolves.toMatchObject({ ok: true, imported: 1, failed: 1, empty: 1, skipped: 0 })
+    failed = 2
+    await expect(run({})).resolves.toMatchObject({
+      ok: false,
+      imported: 0,
+      failed: 2,
+      error: 'Could not save 2 items. Try again.'
+    })
+  })
 })

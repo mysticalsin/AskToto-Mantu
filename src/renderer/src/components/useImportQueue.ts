@@ -9,6 +9,7 @@ import {
   unstartedImportMessage
 } from './import-queue'
 import { onImportCommandError } from './import-command-error'
+import { ipcErrorMessage } from '../lib/save-failure'
 
 const SUMMARY_ONLY_IMPORT_NOTICE =
   'Recording import currently requires retaining a full transcript. Your organization’s summary-only policy prevents import. Your original recording is unchanged.'
@@ -98,7 +99,7 @@ export function useImportQueue(refreshList: () => void) {
         const dropped = unstartedImportMessage(files.length, started.length)
         if (dropped) setError(dropped)
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Could not start the imports.')
+        setError(ipcErrorMessage(caught, 'Could not start the imports.'))
       }
     },
     [policyBlocked, upsertJob]
@@ -116,7 +117,7 @@ export function useImportQueue(refreshList: () => void) {
       picked = await window.toto.importAudioPick()
     } catch (caught) {
       setNotice(null)
-      setError(caught instanceof Error ? caught.message : 'Could not open the file picker.')
+      setError(ipcErrorMessage(caught, 'Could not open the file picker.'))
       return
     }
     if (picked.cancelled) {
@@ -156,7 +157,7 @@ export function useImportQueue(refreshList: () => void) {
       try {
         await startPickedImports(await window.toto.importAudioDrop(files))
       } catch (caught) {
-        setError(caught instanceof Error ? caught.message : 'Could not import the dropped recordings.')
+        setError(ipcErrorMessage(caught, 'Could not import the dropped recordings.'))
       }
     },
     [policyBlocked, startPickedImports]
@@ -164,7 +165,7 @@ export function useImportQueue(refreshList: () => void) {
 
   const cancel = useCallback((jobId: string): void => {
     void window.toto.importJobCancel(jobId).catch((caught) => {
-      setError(caught instanceof Error ? caught.message : 'Could not cancel the import.')
+      setError(ipcErrorMessage(caught, 'Could not cancel the import.'))
     })
   }, [])
 
@@ -174,7 +175,7 @@ export function useImportQueue(refreshList: () => void) {
         .importJobResume(jobId)
         .then(upsertJob)
         .catch((caught) => {
-          setError(caught instanceof Error ? caught.message : 'Could not resume the import.')
+          setError(ipcErrorMessage(caught, 'Could not resume the import.'))
         })
     },
     [upsertJob]
@@ -185,7 +186,7 @@ export function useImportQueue(refreshList: () => void) {
       .importJobRemove(jobId)
       .then(() => setJobs((current) => current.filter((job) => job.jobId !== jobId)))
       .catch((caught) => {
-        setError(caught instanceof Error ? caught.message : 'Could not dismiss the import.')
+        setError(ipcErrorMessage(caught, 'Could not dismiss the import.'))
       })
   }, [])
 
