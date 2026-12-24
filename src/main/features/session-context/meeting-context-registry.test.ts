@@ -744,7 +744,7 @@ describe('the per-meeting SessionQueue (G14)', () => {
 
   it('a new source and the end of listening leave a text question running', async () => {
     const h = harness()
-    const gate = deferred()
+    const gate = deferred<string>()
     const running = open(h).enqueue(() => gate.promise)
     await flush()
     h.registry.observeScreen('display:1', 1_000)

@@ -21,6 +21,7 @@
   and an automatic suggestion are not shown. The block lasts until the review page is left.
 - Opening the just-ended meeting from History while its summary is being written shows that it is being written, from
   the request on, before the first word. Nothing on that page can be edited or generated again until it ends.
+- History opened right after Stop lists the meeting as soon as it is saved, without leaving the page.
 - Escape stops questions, never the summary.
 - The coaching after a cold call is written only while the review page is open: no other page shows it.
 - One sound when the summary ends; "thinking" while it is written.

@@ -27,7 +27,7 @@ import { GraphBar } from './history/GraphBar'
 import { Related } from './history/Related'
 import { useHistoryList } from './history/use-history-list'
 import { tabStopFile } from './history/list-keyboard'
-import { useRelistOnFocus } from './history/relist'
+import { useRelistOnFocus, useRelistOnSave } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
 import { degradedBanner, emptyHistoryCopy, listBody } from './history/list-status'
 import { adaptAcceleratorForPlatform } from '@shared/accelerator'
@@ -373,9 +373,8 @@ export function RecallView({
   settings?: { shortcuts?: { reset?: string } }
 }): JSX.Element {
   const [q, setQ] = useState('')
-  // Always the LATEST typed query, readable from a stable (empty-deps) callback — refreshList (below)
-  // reads this instead of closing over `q` directly, so a call issued from an already-in-flight async
-  // import always searches by what's currently in the box, not whatever was typed when import started.
+  // The query as it is typed NOW, for a stable callback: refreshList (below) runs when an import in flight ends,
+  // and must search by what is in the box then, not by what was typed when the import started.
   const qRef = useRef(q)
   qRef.current = q
   const { items, matchTotal, phase, debouncedQ, partial, edit, refreshList, retryList } = useHistoryList(q, qRef)
@@ -635,6 +634,7 @@ export function RecallView({
   }, [clearRowError, edit, flagRowError])
 
   useRelistOnFocus(refreshList, () => qRef.current.trim() !== '') // a meeting synced while History stayed open
+  useRelistOnSave(refreshList, activeFile)
   const hydrations = useRecallHydration(refreshList) // a finished download re-lists, so its row shows the meeting
 
   const {
