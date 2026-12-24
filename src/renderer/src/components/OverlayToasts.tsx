@@ -62,6 +62,8 @@ export interface OverlayToastsProps {
   onCancelConsent: () => void
   onDismissConsent: () => void
   onAckConsentReminder: () => void
+  /** Turns the listening reminder off. Absent when the company keeps it on. */
+  onTurnOffConsentReminder?: () => void
   /** The shortcut-conflict toast's action: opens Settings on the tab that lists the keyboard shortcuts. */
   onOpenShortcuts: () => void
   /** Failed-start action. Opens Settings on Speech, not Identity. */
@@ -333,6 +335,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           props.onDismissConsent()
           props.onAckConsentReminder()
         }}
+        onTurnOff={props.onTurnOffConsentReminder}
         language={props.consentLanguage}
         objectionStopped={Boolean(props.consentObjectionStopped) && !props.minimized}
         onDismissObjectionStopped={props.onDismissConsentObjectionStopped}

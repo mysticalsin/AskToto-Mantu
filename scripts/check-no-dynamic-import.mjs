@@ -389,8 +389,16 @@ export function runtimeDynamicImportHits(source) {
   return hits
 }
 
+/** The built app is one bundle: a late require of an own file finds nothing there, and a catch around it hides that. */
+function ownFileRequireHits(source) {
+  const late = /\brequire\(\s*['"]\.{1,2}\//g
+  return [...source.matchAll(late)].map((hit) => lineAndText(source, hit.index))
+}
+
 function scanText(file, displayRoot, text) {
-  return runtimeDynamicImportHits(text).map((hit) => `${relative(displayRoot, file)}:${hit.line}: ${hit.text}`)
+  return [...runtimeDynamicImportHits(text), ...ownFileRequireHits(text)].map(
+    (hit) => `${relative(displayRoot, file)}:${hit.line}: ${hit.text}`
+  )
 }
 
 /** Violations under a file or directory. Paths are relative to displayRoot. */
@@ -429,7 +437,9 @@ function main() {
   const displayRoot = explicit && !info.isDirectory() ? dirname(target) : explicit ? target : ROOT
   const violations = scanMainTree(target, displayRoot)
   if (violations.length) {
-    console.error('✗ Dynamic import() found in src/main — breaks under the bytecode build. Use a static import.\n')
+    console.error(
+      '✗ Dynamic import() or late require of an own file in src/main: breaks in the built app. Use a static import.\n'
+    )
     for (const violation of violations) console.error('  ' + violation)
     console.error('\nSee scripts/check-no-dynamic-import.mjs for why.')
     process.exit(1)

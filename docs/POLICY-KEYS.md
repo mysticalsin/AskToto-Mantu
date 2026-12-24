@@ -96,7 +96,7 @@ Any setting below can be given a default in the file, and locked with `locked`. 
 | `liveMeetingJournal` | `true` | Keep a journal so a meeting survives a crash. Off writes none. |
 | `keepMeetingAudioForCarefulPass` | `true` | Keep audio until the careful second transcription is done. |
 | `recordingConsent` | `false` | The user accepted the recording notice. |
-| `requireConsentIndicator` | `true` | Show the reminder to tell people they are recorded. |
+| `requireConsentIndicator` | `true` | Show the reminder to tell people they are recorded, every time Listen starts. A person can turn it off; lock it to keep it on. |
 | `lastConsentReminderAt` | `0` | Internal state the app writes. Do not set. |
 | `meetingNotifications` | `false` | Notify one minute before a meeting. |
 | `meetingAutoRecord` | `false` | Start listening by itself for calendar meetings. |
