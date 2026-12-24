@@ -11,6 +11,7 @@ import { RECALL_SEARCH_MAX_CHARS } from '@shared/recall-search'
 import { resetCallTypes } from './history/call-type-store'
 import { GraphBar } from './history/GraphBar'
 import { RecallView } from './RecallView'
+import { useHistoryList } from './history/use-history-list'
 
 vi.mock('thinking-orbs', () => ({
   ThinkingOrb: (props: { state: string; size: number }) =>
@@ -461,6 +462,163 @@ describe('History search and Intelligence entry (MF-9)', () => {
     expect(mounted.host.textContent).toContain('Could not load your meetings')
     expect(markupOf(mounted.host)).toContain(STRIP)
     expect(intelligenceLabels(mounted.host)).toEqual(['Intelligence'])
+  })
+})
+
+const meetingNamed = (file: string): typeof MEETING => ({ ...MEETING, file, title: file })
+
+describe('History first page', () => {
+  let root: Root | null = null
+
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    vi.unstubAllGlobals()
+    resetCallTypes()
+  })
+
+  /** recallList answers the first page (asked with a count) and the full list from two separate gates. */
+  function gates() {
+    const first = gate<unknown[]>()
+    const full = gate<unknown[]>()
+    const recallList = vi.fn((_trace?: unknown, newest?: number) => (newest ? first.promise : full.promise))
+    const doc = installDom({ ...quietToto, recallList, brainStatus: () => new Promise(() => undefined) })
+    return { first, full, recallList, doc }
+  }
+
+  async function answer<T>(to: Gate<T>, value: T): Promise<void> {
+    await act(async () => {
+      to.resolve(value)
+      await to.promise
+    })
+  }
+
+  /** The list's own spinner: other sections have their own waits. */
+  const searching = (host: MiniNode): boolean => markupOf(host).includes('data-agent-status="searching"')
+
+  function mountList(doc: MiniDoc) {
+    const seen = {} as { list: ReturnType<typeof useHistoryList> }
+    function Probe(): null {
+      seen.list = useHistoryList('', { current: '' })
+      return null
+    }
+    root = mount(doc, <Probe />).root
+    return { seen, files: (): string[] => seen.list.items.map((row) => row.file) }
+  }
+
+  it('shows the newest rows while the full list is out, then every meeting', async () => {
+    const { first, full, doc } = gates()
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    expect(searching(mounted.host)).toBe(true)
+    await answer(first, [meetingNamed('newest.md')])
+    expect(mounted.host.textContent).toContain('newest.md')
+    expect(searching(mounted.host)).toBe(false)
+    expect(mounted.host.textContent).not.toContain('Show all')
+    const all = [meetingNamed('newest.md'), ...Array.from({ length: 149 }, (_, i) => meetingNamed(`old-${i}.md`))]
+    await answer(full, all)
+    expect(mounted.host.textContent).toContain('Show all 150 meetings')
+  })
+
+  it('never calls the list empty on the first page alone', async () => {
+    const { first, full, recallList, doc } = gates()
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    await answer(first, [])
+    expect(recallList).toHaveBeenCalledTimes(2)
+    expect(mounted.host.textContent).not.toContain(EMPTY_LINE)
+    expect(searching(mounted.host)).toBe(true)
+    await answer(full, [])
+    expect(mounted.host.textContent).toContain(EMPTY_LINE)
+  })
+
+  it('keeps the first rows and says so when the full list fails', async () => {
+    const { first, full, doc } = gates()
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    await answer(first, [meetingNamed('newest.md')])
+    await act(async () => {
+      full.reject(new Error('offline'))
+      await full.promise.catch(() => undefined)
+    })
+    expect(mounted.host.textContent).toContain('newest.md')
+    expect(mounted.host.textContent).toContain('Could not load your meetings')
+  })
+
+  it('never lets a late first page replace a full list', async () => {
+    const first = gate<unknown[]>()
+    const full = [meetingNamed('a.md'), meetingNamed('b.md')]
+    const doc = installDom({
+      ...quietToto,
+      recallList: (_trace?: unknown, newest?: number) => (newest ? first.promise : Promise.resolve(full))
+    })
+    const { seen, files } = mountList(doc)
+    await act(async () => seen.list.refreshList())
+    expect(files()).toEqual(['a.md', 'b.md'])
+    await answer(first, [meetingNamed('a.md')])
+    expect(files()).toEqual(['a.md', 'b.md'])
+    expect(seen.list.partial).toBe(false)
+  })
+
+  it('keeps the whole list on screen while it is read again, and asks for no first page then', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md')])
+    await answer(full, [meetingNamed('a.md'), meetingNamed('b.md')])
+    await act(async () => seen.list.retryList())
+    expect(files()).toEqual(['a.md', 'b.md'])
+    expect(recallList.mock.calls.map(([, newest]) => newest !== undefined)).toEqual([true, false, false])
+  })
+
+  it('lists again when the window comes back, so a meeting synced meanwhile shows up', async () => {
+    const { first, full, recallList, doc } = gates()
+    const onFocus: Array<() => void> = []
+    Object.assign(window, {
+      addEventListener: (type: string, run: () => void) => {
+        if (type === 'focus') onFocus.push(run)
+      }
+    })
+    const mounted = mount(doc, <RecallView onOpenFolder={() => undefined} />)
+    root = mounted.root
+    await answer(first, [])
+    await answer(full, [meetingNamed('here.md')])
+    recallList.mockResolvedValue([meetingNamed('here.md'), meetingNamed('synced.md')])
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    await act(async () => {
+      for (const run of onFocus) run()
+    })
+    later.mockRestore()
+    expect(mounted.host.textContent).toContain('synced.md')
+  })
+
+  it('keeps a delete and a rename made while the full list was out', async () => {
+    const { first, full, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md'), meetingNamed('b.md')])
+    expect(seen.list.partial).toBe(true)
+    act(() => {
+      seen.list.edit('a.md', null)
+      seen.list.edit('b.md', 'Renamed')
+    })
+    await answer(full, [meetingNamed('a.md'), meetingNamed('b.md'), meetingNamed('c.md')])
+    expect(files()).toEqual(['b.md', 'c.md'])
+    expect(seen.list.items[0].title).toBe('Renamed')
+  })
+
+  it('keeps a delete made while a first page was out over rows already shown', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md'), meetingNamed('b.md')])
+    await act(async () => {
+      full.reject(new Error('offline'))
+      await full.promise.catch(() => undefined)
+    })
+    const again = gate<unknown[]>()
+    recallList.mockImplementation((_trace, newest) => (newest ? again.promise : new Promise(() => undefined)))
+    await act(async () => seen.list.retryList())
+    act(() => seen.list.edit('a.md', null))
+    await answer(again, [meetingNamed('a.md'), meetingNamed('b.md')])
+    expect(files()).toEqual(['b.md'])
   })
 })
 

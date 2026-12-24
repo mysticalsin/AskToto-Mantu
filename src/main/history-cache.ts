@@ -28,6 +28,8 @@ export interface CachedMeeting extends FileVersionKey {
   /** Null: not a saved meeting. */
   sum: MeetingSummary | null
   words?: WordCounts
+  /** Kept by the first page, which does not count words: the full list counts them. */
+  uncounted?: boolean
   /** A locked row or a non-meeting: there is no body to read again. */
   empty: boolean
 }
@@ -69,12 +71,12 @@ export function cacheMeeting(
   version: FileVersionKey,
   sum: MeetingSummary | null,
   text: string,
-  words: () => WordCounts
+  words?: () => WordCounts
 ): void {
   if (startedAt.session !== session || startedAt.forgets !== forgets) return
   const keep = sum !== null && text !== '' && !sum.confidential
   // Counted once per version: a body read again for its snippet keeps the counts it already has.
-  const counts = keep ? (cachedMeeting(path, version)?.words ?? words()) : undefined
+  const counts = keep ? (cachedMeeting(path, version)?.words ?? words?.()) : undefined
   texts.delete(path)
   rows.delete(path)
   // Copied: a parsed title is a slice of the decrypted file and would keep the whole file alive.
@@ -83,7 +85,8 @@ export function cacheMeeting(
     ctimeMs: version.ctimeMs,
     size: version.size,
     sum: sum && (JSON.parse(JSON.stringify(sum)) as MeetingSummary),
-    empty: !text
+    empty: !text,
+    uncounted: keep && !counts
   }
   const bytes = counts?.reduce((n, [, joined]) => n + joined.length, 0) ?? 0
   if (!rows.offer(path, { ...row, words: counts }, bytes) && !rows.offer(path, row, 0)) return

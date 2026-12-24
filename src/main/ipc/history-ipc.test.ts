@@ -3,9 +3,12 @@ import { IPC } from '@shared/ipc'
 import { registerHistoryIpc } from './history-ipc'
 
 const searchMeetingsLatest = vi.hoisted(() => vi.fn())
+const listMeetings = vi.hoisted(() => vi.fn(async () => []))
+const listNewestMeetings = vi.hoisted(() => vi.fn(async () => []))
 
 vi.mock('../history-read', () => ({
-  listMeetings: vi.fn(async () => []),
+  listMeetings,
+  listNewestMeetings,
   searchMeetingsLatest
 }))
 vi.mock('../recall', () => ({ openExplicitly: vi.fn(async () => ({ ok: false, error: '' })) }))
@@ -79,5 +82,27 @@ describe('history IPC recall search [BUG-H-T1131-036]', () => {
     })
     expect(() => handlers.get(IPC.recallSearch)?.({}, 'acme')).toThrow('Untrusted sender')
     expect(searchMeetingsLatest).not.toHaveBeenCalled()
+  })
+})
+
+describe('history IPC recall list', () => {
+  beforeEach(() => {
+    listMeetings.mockClear()
+    listNewestMeetings.mockClear()
+  })
+
+  it('answers a first page from the newest meetings only, and everyone else with the full list', async () => {
+    const handlers = register(() => true) as Map<string, (event: unknown, trace?: unknown, n?: unknown) => unknown>
+    await handlers.get(IPC.recallList)?.({}, undefined, 100)
+    expect(listNewestMeetings).toHaveBeenCalledExactlyOnceWith(100)
+    expect(listMeetings).not.toHaveBeenCalled()
+    await handlers.get(IPC.recallList)?.({})
+    expect(listMeetings).toHaveBeenCalledOnce()
+  })
+
+  it('a signed-out first page is empty and reads nothing', async () => {
+    const handlers = register(() => false) as Map<string, (event: unknown, trace?: unknown, n?: unknown) => unknown>
+    await expect(handlers.get(IPC.recallList)?.({}, undefined, 100)).resolves.toEqual([])
+    expect(listNewestMeetings).not.toHaveBeenCalled()
   })
 })

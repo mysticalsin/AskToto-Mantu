@@ -43,8 +43,9 @@ export function emptyHistoryCopy(query: string): string {
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */
 export type ListBody = 'spinner' | 'rows' | 'empty' | 'blank'
 
-export function listBody(phase: ListPhase, rowCount: number): ListBody {
-  if (phase === 'loading') return 'spinner'
+export function listBody(phase: ListPhase, rowCount: number, firstPage = false): ListBody {
+  // A first page shows its rows while the full list is still loading.
+  if (phase === 'loading' && !(firstPage && rowCount > 0)) return 'spinner'
   if (rowCount > 0) return 'rows'
   return phase === 'ready' ? 'empty' : 'blank'
 }

@@ -77,4 +77,18 @@ describe('beginHistoryRequest', () => {
     expect(report).toHaveBeenCalledTimes(1)
     expect(report.mock.calls[0][0].outcome).toBe('discarded')
   })
+
+  it('counts from when the wait began, so the full list request includes the first page before it', () => {
+    const report = vi.fn()
+    const times = [90, 100]
+    const request = beginHistoryRequest(
+      { report, newId: () => requestId, wallClock: () => 1, clock: () => times.shift() ?? 100 },
+      10
+    )
+
+    request.resolved()
+    request.painted()
+
+    expect(report).toHaveBeenCalledExactlyOnceWith({ requestId, outcome: 'ok', ipcMs: 80, renderMs: 10 })
+  })
 })

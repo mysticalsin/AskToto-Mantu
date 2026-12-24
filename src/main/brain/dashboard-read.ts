@@ -26,6 +26,7 @@ import { mapWithConcurrency } from '../infra/concurrency'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { excludeConfidentialFromEntity } from './context-retention'
 import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
+import { askAboutSnapshotFiles, forgetSnapshotFileQuestions } from './snapshot-files'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
@@ -40,6 +41,7 @@ const dashboardInFlight = new Map<string, Promise<Awaited<ReturnType<typeof comp
 export function clearDashboardSnapshotCache(): void {
   dashboardSnapshotCache.clear()
   dashboardInFlight.clear()
+  forgetSnapshotFileQuestions()
 }
 
 function normalizeGraphSlug(raw: string): string {
@@ -50,6 +52,10 @@ function normalizeGraphSlug(raw: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
 }
+
+/** A turn for the windows between the parts of the answer that are built in one go. A write that lands meanwhile
+ *  moves the write generation, so the answer is then not kept. */
+const pause = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 function canCacheDashboardSnapshot(): boolean {
   try {
@@ -193,6 +199,7 @@ async function computeBrainDashboard(
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
+  await pause()
   const agendaHistory = readAgendaMemory(s, { confidential })
   const agendaPeople = readAgendaPeopleSummary(s, { confidential })
 
@@ -264,11 +271,13 @@ async function computeBrainDashboard(
     people: a.people.filter((name) => !users.has(name))
   }))
   const visibleDeals = filterVisible('deal', deals)
+  await pause()
   const liveDealSlugs =
     excludedGraphIds.size === 0
       ? dealSlugs
       : dealSlugs.filter((slug) => !excludedGraphIds.has(slug) && !excludedGraphIds.has(`deal:${slug}`))
   const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, liveDealSlugs, readAliasMap(s))
+  await pause()
 
   const isExcludedGraphNode = (rawId: string): boolean => {
     if (excludedGraphIds.size === 0) return false
@@ -314,6 +323,7 @@ async function computeBrainDashboard(
   // (G19 partition-pinned, D3 confidential-filtered, writeGen-keyed; < 0.1 ms warm, < 3 ms cold).
   // Never fall back to raw unfiltered `graph` when all entities/meetings are confidential.
   let auditedGraph = filteredGraph
+  await pause()
   try {
     const currentPartition = safeBrainPartitionKey(s)
     if (currentPartition === partitionKey) {
@@ -349,6 +359,7 @@ export async function readBrainDashboard(s: Settings) {
   // Settle any pending boot/sign-in partition activation before pinning partitionKey so an early
   // dashboard read can never straddle `.brain-closed` -> `.brain` mid-flight.
   await resolveMemoryAccess().catch(() => undefined)
+  await askAboutSnapshotFiles(s)
   // Pin partitionKey & writeGen BEFORE reading entity files so a mid-read G19 owner switch
   // can never store owner A's compiled ontology under owner B's cache key.
   const partitionKey = safeBrainPartitionKey(s)
