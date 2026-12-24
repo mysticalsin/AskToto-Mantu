@@ -3,6 +3,7 @@ import { sweepAppleSpeechTemp } from '../apple-speech'
 import { bindDeadWindowRecovery } from '../features/meetings/dead-window-drafts'
 import { recoverDeadWindowDrafts, recoverOrphanDrafts } from '../features/meetings/draft-recovery'
 import { registerDisplayMetricsInvalidation } from '../island/metrics'
+import { logInBackground } from '../logger'
 import { startOperatorEnrollment } from '../operator-enrollment-runtime'
 import { startOperatorRuntime, type OperatorRuntimeHooks } from '../operator-ingest'
 import { startOperatorOverlayPoll } from '../operator-overlay'
@@ -67,6 +68,7 @@ export function startPostWindowBootServices(deps: {
     initAutoUpdate
   } = deps
 
+  bootWork.run('logInBackground', logInBackground)
   // MF-100: nothing here is needed before the first paint, so it waits for the boot window to show.
   bootWork.run('startOperator', () => {
     startOperatorEnrollment({

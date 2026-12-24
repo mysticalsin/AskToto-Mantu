@@ -410,7 +410,7 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 **Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'think'` (`base` under `never`) and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'`, this is the manual refine path, requiring no second model call in the happy case.
 
-**Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` synchronously in the main process. `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
+**Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` in the main process, synchronously unless the disk hangs (docs/AUDIT-LOG.md). `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
 
 ### C.3 Native binary provisioning (sherpa-onnx)
 

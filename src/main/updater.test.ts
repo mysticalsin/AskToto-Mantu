@@ -665,15 +665,17 @@ describe('enterprise private update feed (admin managed-config `updateFeedUrl`)'
 
   it('is applied at BOTH updater entry points, and only from the ACL-trusted ADMIN policy path', async () => {
     // Whoever controls the feed controls what binary gets offered — a user-writable config must never
-    // redirect the channel. applyAdminUpdateFeed reads readTrustedAdminManaged(), the same fd-pinned
-    // path disableAutoUpdate trusts, and both require('electron-updater') sites call it.
+    // redirect the channel. applyAdminUpdateFeed reads adminPolicyText() (sign-in-files.ts), the
+    // administrator-only policy disableAutoUpdate trusts, and both require('electron-updater') sites call it.
+    // sign-in-files.test.ts proves that text never comes from the person's own file.
     // node:fs is MOCKED at the top of this file — reach for the real one to read the source.
     const { readFileSync } = await vi.importActual<typeof import('node:fs')>('node:fs')
     const { join } = await vi.importActual<typeof import('node:path')>('node:path')
     const src = readFileSync(join(__dirname, 'updater.ts'), 'utf8')
     const fn = src.slice(src.indexOf('function applyAdminUpdateFeed'), src.indexOf('export type BlockedUpdateChannel'))
-    expect(fn).toMatch(/readTrustedAdminManaged\(\)/)
-    expect(fn).not.toMatch(/userData/)
+    expect(fn).toMatch(/const content = adminPolicyText\(\)/)
+    expect(fn).not.toMatch(/userData|userPolicyText|signInText/)
+    expect(src).toContain("import { adminPolicyText } from './sign-in-files'")
     const callSites = src.split('applyAdminUpdateFeed(autoUpdater)').length - 1
     expect(callSites, 'the manual check AND initAutoUpdate must both apply the feed').toBe(2)
   })
