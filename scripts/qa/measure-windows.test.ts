@@ -96,10 +96,28 @@ describe('Windows verdict: a metric that should be measured may not be missing',
   const budgets = loadBudgets()
   const all = () => Object.fromEntries(platformMetrics(budgets, 'win32').map((key) => [key, { value: 1 }]))
 
-  it('passes when everything is measured, and over-budget values stay report-only', () => {
-    const result = evaluate(budgets, 'win32', { ...all(), idleCpuPercent: { value: 90 } })
-    expect(result.verdict).toBe('PASS')
-    expect(result.metrics.idleCpuPercent.status).toBe('OVER_BUDGET_REPORT_ONLY')
+  it('fails over a limit, and only reports a value between its target and a higher limit', () => {
+    const withValue = (key: string, value: number) => evaluate(budgets, 'win32', { ...all(), [key]: { value } })
+    expect(evaluate(budgets, 'win32', all()).verdict).toBe('PASS')
+    expect(withValue('idleCpuPercent', 90)).toMatchObject({
+      verdict: 'FAIL',
+      metrics: { idleCpuPercent: { status: 'FAIL' } }
+    })
+    expect(withValue('hiddenIdleCpuPercent', 7)).toMatchObject({
+      verdict: 'PASS',
+      metrics: { hiddenIdleCpuPercent: { status: 'OVER_BUDGET_REPORT_ONLY' } }
+    })
+    expect(withValue('hiddenIdleCpuPercent', 11).verdict).toBe('FAIL')
+  })
+
+  it('has a number that fails the job for every figure of both systems', () => {
+    for (const platform of ['darwin', 'win32']) {
+      for (const key of platformMetrics(budgets, platform)) {
+        const { max, enforced, failAbove } = budgets.platforms[platform][key]
+        if (enforced === false) expect(failAbove, `${platform} ${key}`).toBeGreaterThan(max)
+        else expect(max, `${platform} ${key}`).toBeGreaterThan(0)
+      }
+    }
   })
 
   it.each([
@@ -131,7 +149,7 @@ describe('Windows verdict: a metric that should be measured may not be missing',
       verdict: 'FAIL',
       metrics: { mainStallMs: { value: null, reason: 'a | b\r\nc', status: 'NOT_MEASURED', budget: { max: 100 } } }
     })
-    expect(markdown).toContain('| mainStallMs | a / b c | 100 | NOT_MEASURED |')
+    expect(markdown).toContain('| mainStallMs | a / b c | 100 | 100 | NOT_MEASURED |')
   })
 
   it('says what launch and memory figures are', () => {
@@ -152,9 +170,9 @@ describe('Windows verdict: a metric that should be measured may not be missing',
     const markdown = summaryMarkdown({
       platform: 'win32',
       verdict: 'PASS',
-      metrics: { idleCpuPercent: { value: 3.5, status: 'PASS', budget: { max: 5 } } }
+      metrics: { hiddenIdleCpuPercent: { value: 3.5, status: 'PASS', budget: { max: 5, failAbove: 10 } } }
     })
-    expect(markdown).toContain('| idleCpuPercent | 3.5 | 5 | PASS |')
+    expect(markdown).toContain('| hiddenIdleCpuPercent | 3.5 | 5 | 10 | PASS |')
   })
 })
 

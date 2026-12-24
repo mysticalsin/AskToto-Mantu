@@ -65,13 +65,13 @@ export function summaryMarkdown({ platform, verdict, metrics }) {
       .replaceAll('|', '/')
   const rows = Object.entries(metrics).map(
     ([key, m]) =>
-      `| ${key}${m.label ? ` (${cell(m.label)})` : ''} | ${cell(m.value ?? m.reason)} | ${m.budget.max} | ${m.status} |`
+      `| ${key}${m.label ? ` (${cell(m.label)})` : ''} | ${cell(m.value ?? m.reason)} | ${m.budget.max} | ${m.budget.failAbove ?? m.budget.max} | ${m.status} |`
   )
   return [
     `### Packaged measurements (${platform}): ${verdict}`,
     '',
-    '| Metric | Value | Budget | Status |',
-    '|---|---|---|---|',
+    '| Metric | Value | Budget | Build fails above | Status |',
+    '|---|---|---|---|---|',
     ...rows,
     ''
   ].join('\n')

@@ -22,7 +22,8 @@ if (spec) {
   require('node:module').syncBuiltinESMExports()
   log({ kind: 'hardware', cores: os.cpus().length, ramGB })
   try {
-    require('./qa-weak-pc-profile.cjs').watch(log, require('node:path').basename(module.parent?.filename ?? 'unknown'))
+    const entry = require('node:path').basename(module.parent?.filename ?? 'unknown')
+    require('./qa-weak-pc-profile.cjs').watch(log, entry, `${process.env.METIS_QA_WEAK_PC_LOG}.ask`)
   } catch {
     // Without it the report still has its figures, only no function names.
   }

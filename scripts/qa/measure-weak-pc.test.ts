@@ -216,6 +216,43 @@ describe('what keeps a process busy', () => {
     expect(figures.stalls).toEqual([{ atMs: 100, ms: 600, stack: ['onStart index.js:7', 'spawnSync'] }])
   })
 
+  it('reads the profiler only when asked: its own work must be in no figure', { timeout: 30_000 }, () => {
+    const ask = JSON.stringify(join(temp(), 'ask'))
+    const code = `const rows = []
+require(${JSON.stringify(resolve(__dirname, 'weak-pc/profile.cjs'))}).watch((row) => rows.push(row), 'entry.js', ${ask})
+for (const end = Date.now() + 400; Date.now() < end; );
+setTimeout(() => {
+  const before = rows.length
+  require('node:fs').writeFileSync(${ask}, '')
+  setInterval(() => {
+    if (!rows.length) return
+    process.stdout.write(JSON.stringify({ before, row: rows[0] }))
+    process.exit(0)
+  }, 50)
+}, 1500)`
+    const { before, row } = run(code, {})
+    expect(before).toBe(0)
+    expect(row.stalls[0].ms).toBeGreaterThan(300)
+    expect(Math.abs(Date.now() - row.from)).toBeLessThan(30_000)
+  })
+
+  it('names what ran during the longest freeze, and nothing that ran before or after it', async () => {
+    const { namesOfFreeze } = await load('measure-weak-pc.mjs')
+    const at = (entry: string, atMs: number, ms: number) => ({
+      entry,
+      from: 1_000,
+      stalls: [{ atMs, ms, stack: ['a', 'b', 'c', 'd'] }]
+    })
+    const profiles = [
+      at('index.js', 100, 700),
+      at('speech.js', 4_900, 1_100),
+      at('index.js', 5_100, 300),
+      at('late.js', 9_000, 400)
+    ]
+    expect(namesOfFreeze(profiles, 6_600, 594)).toBe('speech.js 1100 ms in b > c > d; index.js 300 ms in b > c > d')
+    expect(namesOfFreeze(profiles, 20_000, 594)).toBe('no profiled process was at work for so long')
+  })
+
   it('names a helper by the script it runs, never by its command line', async () => {
     const { helperName } = await load('lib/windows-host.mjs')
     const shell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile'
@@ -328,6 +365,21 @@ describe('what fails the job', () => {
     expect(hardFaults({ ...good, ...change }).join('; ')).toMatch(message)
   })
 
+  it('fails on a figure over its limit and on one that is missing, not on one between target and limit', async () => {
+    const { overLimit } = await load('measure-weak-pc.mjs')
+    const value = (v: number | string) => ({ value: v })
+    const met = { W1: value(0.35), W2: value(4), W4: value(1.3), W5: value('4.3 / 6.6'), W6: value(594), W7: value(3) }
+    expect(overLimit(met)).toEqual([])
+    expect(overLimit({ ...met, W5: value('4.3 / 11'), W6: value(1571) })).toEqual([
+      'W5 is 4.3 / 11, over its limit of 10',
+      'W6 is 1571, over its limit of 1000'
+    ])
+    expect(overLimit({ ...met, W2: { notMeasured: 'no words' }, W7: undefined })).toEqual([
+      'W2 was not measured: no words',
+      'W7 was not measured: not reached'
+    ])
+  })
+
   it('refuses limits that did not reach the app', async () => {
     const { limitsProblem } = await load('measure-weak-pc.mjs')
     const probe = { affinity: [3, 3], tiers: ['ultra-low-end'] }
@@ -337,11 +389,11 @@ describe('what fails the job', () => {
     expect(limitsProblem({ affinity: [], tiers: [] }, 3)).toMatch(/affinity/)
   })
 
-  it('reports W1 to W7 as a table, speeds with their targets', async () => {
+  it('reports W1 to W7 as a table, with targets and limits', async () => {
     const { summaryMarkdown } = await load('measure-weak-pc.mjs')
     const text = summaryMarkdown({ faults: [], metrics: { W1: { value: 0.9 }, W2: { notMeasured: 'no | text' } } })
     for (const key of ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']) expect(text).toContain(`| ${key} `)
-    expect(text).toContain('<= 0.5')
+    expect(text).toContain('| W1 | Live speech: decode time / speech time | 0.9 | <= 0.5 | 0.5 |')
     expect(text).toContain('no / text')
   })
 })

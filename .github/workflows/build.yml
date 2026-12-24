@@ -654,8 +654,8 @@ jobs:
       # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
       # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
       - run: npm run dist:win:appx
-      # G90: budgets and the exact-artifact binding. Budgets are report-only; a metric marked required in
-      # packaged-budgets.json that could not be measured fails the step. Numbers land in the job summary.
+      # G90: limits and the exact-artifact binding. A figure over its limit in packaged-budgets.json fails the step,
+      # and so does one marked required that could not be measured. Numbers land in the job summary.
       - name: Measure packaged budgets
         timeout-minutes: 15
         shell: bash

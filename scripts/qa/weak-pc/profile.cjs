@@ -1,8 +1,10 @@
 // Test only, loaded by shim.cjs in the throwaway CI package: names the function that keeps a process busy or blocks it.
-// A frozen or busy PC on a hosted runner leaves nothing to look at afterwards, so every period writes one line.
+// A frozen or busy PC on a hosted runner leaves nothing to look at afterwards, so each process writes one line when the
+// runner asks. Never before: reading the profiler starts it again, and that walks the whole heap. Done every 30 s in
+// five processes at once, it was itself the longest freeze a run showed.
+const { statSync } = require('node:fs')
 const { basename } = require('node:path')
 
-const PERIOD_MS = Number(process.env.METIS_QA_PROFILE_MS) || 30_000
 const SAMPLE_US = 5000
 // Under the target for a freeze (W6, 200 ms), or the report shows a long one without a name.
 const STALL_MS = 150
@@ -67,21 +69,24 @@ function analyse({ nodes, samples = [], timeDeltas = [] }, { stallMs = STALL_MS,
       .sort((a, b) => b[1] - a[1])
       .slice(0, top)
       .map(([name, us]) => `${percent(us)} % ${name}`),
-    stalls: stalls.sort((a, b) => b.ms - a.ms).slice(0, 6)
+    stalls: stalls.sort((a, b) => b.ms - a.ms).slice(0, 12)
   }
 }
 
-/** Profile this thread for as long as it lives, one line per period. */
-function watch(log, entry) {
+/** Profile this thread for as long as it lives. A line is written whenever the file `ask` is written, and at the end. */
+function watch(log, entry, ask) {
   const { Session } = require('node:inspector')
   const session = new Session()
   session.connect()
   session.post('Profiler.enable')
   session.post('Profiler.setSamplingInterval', { interval: SAMPLE_US })
   session.post('Profiler.start')
+  let from = Date.now()
   const report = () => {
     session.post('Profiler.stop', (error, result) => {
+      const startedAt = from
       session.post('Profiler.start')
+      from = Date.now()
       if (error) return
       const figures = analyse(result.profile)
       if (figures.busyPercent < 3 && !figures.stalls.length) return
@@ -90,12 +95,26 @@ function watch(log, entry) {
         phase: process.env.METIS_QA_PHASE,
         entry,
         upSeconds: Math.round(process.uptime()),
+        from: startedAt,
         ...figures
       })
     })
   }
-  setInterval(report, PERIOD_MS).unref()
-  // The last period would be lost otherwise. A block that never ends, or a process ended by force, leaves no line.
+  const asked = () => {
+    try {
+      return statSync(ask).mtimeMs
+    } catch {
+      return 0
+    }
+  }
+  let answered = asked()
+  setInterval(() => {
+    const at = asked()
+    if (at === answered) return
+    answered = at
+    report()
+  }, 1000).unref()
+  // A block that never ends, or a process ended by force before it was asked, leaves no line.
   process.on('exit', report)
 }
 

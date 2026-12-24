@@ -1,5 +1,5 @@
 // The packaged Windows app on a weak PC: 2 processors, 4 GB of committed memory, real speech into the microphone.
-// Reports W1 to W7. Speeds are reported only; the run fails on hard faults (see hardFaults).
+// Reports W1 to W7. The run fails on hard faults (see hardFaults) and on a figure over its limit (see overLimit).
 //
 //   node scripts/qa/measure-weak-pc.mjs <Metis.exe of the shim package> --out report.json
 //
@@ -35,15 +35,27 @@ export const LIMITS = { affinity: 0b11, memoryBytes: 4 * 1024 ** 3 }
 const WEAK_PC = '2,4,1.5'
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
+// The last number is the limit: a figure above it fails the build. Where it is higher than the target, runs of
+// December 2026 came near the target or over it; the limit is above all of them, so it stops an app that got slower.
 const ROWS = [
-  ['W1', 'Live speech: decode time / speech time', '<= 0.5'],
-  ['W2', 'First right words after Start (s)', '<= 6'],
-  ['W3', 'Words lost, in missing passages of 10 or more', '0'],
-  ['W4', 'Memory of the whole app while listening, peak (GB)', '<= 1.5'],
-  ['W5', 'CPU while idle, bar / hidden (% of one core)', '<= 6 / 1'],
-  ['W6', 'Longest freeze of the screen (ms)', '<= 200'],
-  ['W7', 'Start to usable bar (s)', '<= 6']
+  ['W1', 'Live speech: decode time / speech time', '<= 0.5', 0.5],
+  ['W2', 'First right words after Start (s)', '<= 6', 7],
+  ['W3', 'Words lost, in missing passages of 10 or more', '0', 0],
+  ['W4', 'Memory of the whole app while listening, peak (GB)', '<= 1.5', 1.5],
+  ['W5', 'CPU while idle, bar / hidden (% of one core)', '<= 6 / 1', 10],
+  ['W6', 'Longest freeze of the screen (ms)', '<= 200', 1000],
+  ['W7', 'Start to usable bar (s)', '<= 6', 6]
 ]
+
+/** The figures over their limit, and those that could not be measured. Lost words (W3) are a hard fault already. */
+export function overLimit(metrics) {
+  return ROWS.filter(([key]) => key !== 'W3').flatMap(([key, , , limit]) => {
+    const { value, notMeasured = 'not reached' } = metrics[key] ?? {}
+    if (value === undefined) return [`${key} was not measured: ${notMeasured}`]
+    const worst = Math.max(...String(value).split(' / ').map(Number))
+    return worst <= limit ? [] : [`${key} is ${value}, over its limit of ${limit}`]
+  })
+}
 
 export function hardFaults({ started, crashed, limits, savedText, wordsLost }) {
   if (!started) return ['the app did not start']
@@ -124,6 +136,20 @@ export function memoryByKind(processes) {
     .join(', ')
 }
 
+/** What the profiled processes were at during a freeze: their blocks that overlap it, the longest first. */
+export function namesOfFreeze(profiles, endedAt, ms) {
+  const CLOCKS_MS = 50 // the page and the processes read the clock in their own way
+  const names = profiles.flatMap(({ entry, from, stalls }) =>
+    stalls
+      .filter(
+        ({ atMs, ms: held }) => from + atMs < endedAt + CLOCKS_MS && from + atMs + held > endedAt - ms - CLOCKS_MS
+      )
+      .map(({ ms: held, stack }) => ({ held, says: `${entry} ${held} ms in ${stack.slice(-3).join(' > ')}` }))
+  )
+  const longest = names.sort((a, b) => b.held - a.held).slice(0, 3)
+  return longest.map(({ says }) => says).join('; ') || 'no profiled process was at work for so long'
+}
+
 export function summaryMarkdown({ faults, metrics, notes = [] }) {
   const cell = (value) =>
     String(value)
@@ -132,15 +158,15 @@ export function summaryMarkdown({ faults, metrics, notes = [] }) {
   return [
     `### Weak PC proof (2 processors, 4 GB): ${faults.length ? `FAIL: ${cell(faults.join('; '))}` : 'PASS'}`,
     '',
-    '| # | Measure | Value | Target (not enforced, except words lost) |',
-    '|---|---|---|---|',
-    ...ROWS.map(([key, name, target]) => {
+    '| # | Measure | Value | Target | Build fails above |',
+    '|---|---|---|---|---|',
+    ...ROWS.map(([key, name, target, limit]) => {
       const metric = metrics[key] ?? { notMeasured: 'not reached' }
       const figure =
         metric.value === undefined
           ? `not measured: ${metric.notMeasured}`
           : `${metric.value}${metric.says ? ` (${metric.says})` : ''}`
-      return `| ${key} | ${name} | ${cell(figure)} | ${target} |`
+      return `| ${key} | ${name} | ${cell(figure)} | ${target} | ${limit} |`
     }),
     '',
     ...notes.map((note) => `- ${cell(note)}`),
@@ -181,17 +207,18 @@ async function click(page, expression) {
   return true
 }
 
-// Longest gap between frames, and longest wait for a cheap call into the main process.
+// Longest gap between frames, and longest wait for a cheap call into the main process, each with the time it ended.
 const FREEZE_PROBE = `(() => {
   const w = (window.__freeze = { frame: 0, call: 0, on: true })
+  const seen = (kind, ms, at) => { if (ms > w[kind]) { w[kind] = ms; w[kind + 'At'] = performance.timeOrigin + at } }
   let last = performance.now()
-  const tick = (t) => { if (!w.on) return; w.frame = Math.max(w.frame, t - last); last = t; requestAnimationFrame(tick) }
+  const tick = (t) => { if (!w.on) return; seen('frame', t - last, t); last = t; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
   ;(async () => {
     while (w.on) {
       const t = performance.now()
       await window.toto.getSettings()
-      w.call = Math.max(w.call, performance.now() - t)
+      seen('call', performance.now() - t, performance.now())
       await new Promise((r) => setTimeout(r, 100))
     }
   })()
@@ -230,6 +257,11 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       await page.until('!!window.toto && document.querySelector("#root")?.childElementCount > 0', 90_000)
       return await use(page, app)
     } finally {
+      // The figures of this session are taken: now every process may stop for a moment and say what it was doing.
+      if (page && !app.exited()) {
+        writeFileSync(`${shimLog}.ask`, name)
+        await sleep(5000)
+      }
       if (app.exited()) facts.crashed = `the main process exited during ${name} (code ${app.seen().exitCode})`
       page?.close()
       await app.stop()
@@ -320,8 +352,14 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       details.savedLines = (meeting.lines ?? []).map(({ speaker, text }) => ({ speaker, text }))
     }
     const freeze = await page.evaluate('((window.__freeze.on = false), window.__freeze)')
-    metrics.W6 = { value: Math.round(Math.max(freeze.frame, freeze.call)) }
-    details.freezeMs = { frame: Math.round(freeze.frame), mainCall: Math.round(freeze.call) }
+    const longest = freeze.frame > freeze.call ? 'frame' : 'call'
+    metrics.W6 = { value: Math.round(freeze[longest]) }
+    details.freezeMs = {
+      frame: Math.round(freeze.frame),
+      mainCall: Math.round(freeze.call),
+      endedAt: Math.round(freeze[`${longest}At`]),
+      secondsAfterStart: Math.round((freeze[`${longest}At`] - startedAt) / 100) / 10
+    }
     details.speechBytesDownloadedAtStop = downloads()
   }
 
@@ -404,6 +442,11 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     const busy = details.decodeRows.reduce((sum, row) => sum + row.busyMs, 0)
     details.decode = { windows: details.decodeRows.length, busySeconds: Math.round(busy / 100) / 10 }
     metrics.W1 = decodeMetric(rows, speech.speechSeconds)
+    if (details.freezeMs) {
+      const { endedAt, secondsAfterStart } = details.freezeMs
+      const names = namesOfFreeze(details.profiles, endedAt, metrics.W6.value)
+      metrics.W6.says = `it ended ${secondsAfterStart} s after Start; ${names}`
+    }
 
     const { savedText, score, other } = scoreSaved(speech.reference, details.savedLines ?? [])
     facts.savedText = savedText
@@ -437,7 +480,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     `speech model downloaded by the app: ${details.speechBytesDownloadedAtStart ?? '?'} bytes at Start, ` +
       `${details.speechBytesDownloadedAtStop ?? '?'} at Stop`
   )
-  return { faults: hardFaults(facts), metrics, notes, details }
+  return { faults: [...hardFaults(facts), ...(facts.started ? overLimit(metrics) : [])], metrics, notes, details }
 }
 
 async function main(argv) {
