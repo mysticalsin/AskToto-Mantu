@@ -24,6 +24,15 @@ export interface ListenAudioChannel {
   micCapture?: ListenMicCapture
 }
 
+/** 'pause': the worklet hands over the words said so far and takes in nothing more until 'resume'. */
+export function tellWorklet(channel: ListenAudioChannel | undefined, order: 'pause' | 'resume'): void {
+  try {
+    channel?.worklet.port.postMessage(order)
+  } catch {
+    /* a closed worklet port has nothing left to hand over */
+  }
+}
+
 export interface ListenAudioChannelsHost {
   isAdmissionOpen(epoch: number): boolean
   isLive(): boolean
@@ -389,8 +398,10 @@ export function createListenAudioChannels(
         source.connect(processor)
       }
       processor.connect(context.destination)
-      if (host().isPaused()) void context.suspend().catch(() => {})
-      else if (!brokerCapture && context.state === 'suspended') void context.resume().catch(() => {})
+      if (host().isPaused()) {
+        if (!brokerCapture) tellWorklet(channel, 'pause')
+        void context.suspend().catch(() => {})
+      } else if (!brokerCapture && context.state === 'suspended') void context.resume().catch(() => {})
 
       stream.getAudioTracks().forEach((track) => {
         track.onended = (): void => {

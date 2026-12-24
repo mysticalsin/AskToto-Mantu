@@ -183,6 +183,8 @@ export function makeVad(): {
   hasSpeech: () => boolean
   /** Sub-MIN_SPEECH burst followed by a full endpoint of silence. Batch windows must not clear `speech`. */
   transientEnded: () => boolean
+  /** Samples since the voice last stopped, 0 while somebody speaks. */
+  quietFor: () => number
 } {
   const SR = 16000
   const ENDPOINT = Math.round(SR * 0.6) // continuous trailing silence that ends a turn (~0.6s). Tuned for
@@ -290,6 +292,9 @@ export function makeVad(): {
     transientEnded() {
       // Live-only signal. Zeroing `speech` here would move batch import windows, so the worklet emits instead.
       return speech > 0 && speech < MIN_SPEECH && silence >= ENDPOINT
+    },
+    quietFor() {
+      return silence
     },
     reset() {
       // `floor` deliberately survives: it describes the channel's background, not the turn. The worklet

@@ -122,17 +122,18 @@ check passband flatness, alias rejection and exact duration.
 ### User Story 4 - Live transcription keeps up on a weak CPU (Priority: P2)
 
 On a 2-core machine the engine decodes each turn once (final only) when partial captions would make it fall behind,
-so audio is not dropped from the queue.
+so audio is not dropped from the queue. The opening turn of a capture is the exception: it sends one partial, so the
+first words do not wait for the end of a long sentence.
 
 **Why this priority**: dropped windows are lost words; the queue drops the oldest audio when full (32 windows).
 
 **Independent Test**: on an ultra-low-end profile, or when first-partial latency is over budget, confirm the worklet
-stops emitting partials and the final for every turn is still decoded.
+emits at most one partial, in the opening turn of the capture, and the final for every turn is still decoded.
 
 **Acceptance Scenarios**:
 
-1. **Given** an ultra-low-end device, **When** a meeting runs, **Then** no partial windows are sent for decoding and
-   every final window is.
+1. **Given** an ultra-low-end device, **When** a meeting runs, **Then** at most one partial window is sent for decoding,
+   in the opening turn of the capture, and every final window is.
 2. **Given** a mid or high-end device, **When** a meeting runs, **Then** partial captions behave as today.
 
 ---
@@ -188,7 +189,9 @@ uploads the binaries as artifacts.
 - **FR-007**: The realtime resampler MUST band-limit with a windowed-sinc filter for every supported rate while keeping
   its exact-duration, allocation-free, self-contained (stringified into worklets) contract.
 - **FR-008**: PCM16 conversion in the capture worklet MUST round to nearest and clamp.
-- **FR-009**: The capture worklet MUST skip partial windows on ultra-low-end devices.
+- **FR-009**: The capture worklet MUST skip partial windows on ultra-low-end devices, except one in the opening turn of
+  each capture (after 2.5 s of audio, counted from just before the voice starts): without it the first words wait for
+  the end of the turn or the 6 s cap.
 - **FR-010**: CI MUST build the Rust ontology engine for win32-x64 and darwin-arm64 and run a parity check against the
   JS fallback; packaging the binary into releases is a separate, later change gated on that check.
 - **FR-011**: Nothing in this feature adds a new programming language, toolchain or outbound destination.

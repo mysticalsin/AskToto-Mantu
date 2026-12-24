@@ -322,7 +322,7 @@ function installAudioStubs(): void {
     }
   }
   class WorkletNode {
-    readonly port = { onmessage: null as ((event: MessageEvent) => void) | null, close: vi.fn() }
+    readonly port = { onmessage: null as ((event: MessageEvent) => void) | null, close: vi.fn(), postMessage: vi.fn() }
     readonly connect = vi.fn()
     readonly disconnect = vi.fn()
   }
@@ -360,6 +360,18 @@ function channelHost(
     cloudWorkletUrl: () => 'cloud-worklet.js'
   }
 }
+
+describe('a microphone opened during a pause', () => {
+  it.each([true, false])('is told to take in nothing until Resume only while paused (%s)', async (paused) => {
+    installAudioStubs()
+    const channels = createListenAudioChannels(() => channelHost(() => paused, vi.fn()))
+    const track = muteTrack()
+    const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream
+    await channels.open('you', stream, 1)
+    expect(vi.mocked(channels.current.you!.worklet.port.postMessage).mock.calls).toEqual(paused ? [['pause']] : [])
+    channels.close('you')
+  })
+})
 
 describe('paused microphone mute grace', () => {
   it('leaves the channel registered while paused and still reports an end after Resume', async () => {

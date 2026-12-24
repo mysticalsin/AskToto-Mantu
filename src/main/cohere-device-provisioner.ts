@@ -7,7 +7,7 @@
  * main thread never blocks on disk I/O.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
@@ -34,6 +34,7 @@ import { parakeetRelease, type CohereSherpaFiles } from './parakeet'
 import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import { readFreeDiskBytes } from './whisper-device-provisioner'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 const GIB = 1024 ** 3
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
@@ -91,16 +92,6 @@ async function pathExists(filePath: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-function sha256File(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
 }
 
 const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY'])
@@ -457,7 +448,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     if (pending) return pending
     const task = (async (): Promise<boolean> => {
       try {
-        const digest = await sha256File(filePath)
+        const digest = await sha256OfFile(filePath)
         if (digest !== spec.sha256) {
           verifiedCache.delete(filePath)
           return false

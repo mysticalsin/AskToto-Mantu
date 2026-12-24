@@ -12,16 +12,7 @@
  * - Live runtime memory floor (`5 GiB` available RAM) prevents paging if a 16 GB host is under pressure.
  */
 import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  promises as fsp,
-  renameSync,
-  rmSync,
-  statSync
-} from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, promises as fsp, renameSync, rmSync, statSync } from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, net } from 'electron'
@@ -43,6 +34,7 @@ import * as loggerMod from './logger'
 import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import { readFreeDiskBytes } from './whisper-device-provisioner'
+import { sha256OfFile } from './infra/storage/file-digest'
 
 const GIB = 1024 ** 3
 const DISK_HEADROOM_BYTES = GIB
@@ -349,16 +341,6 @@ async function downloadAndVerifyFile(
   }
 }
 
-async function sha256File(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(filePath)
-    stream.on('data', (chunk: string | Buffer) => hash.update(chunk))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 export interface VoxtralProvisioner {
   getState(): Promise<VoxtralDeviceState>
   install(): Promise<InstalledVoxtralFiles | null>
@@ -392,7 +374,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
       if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.sha256 === expected.sha256) {
         return true
       }
-      const actual = await sha256File(filePath)
+      const actual = await sha256OfFile(filePath)
       if (actual !== expected.sha256) {
         verifiedHashCache.delete(filePath)
         return false

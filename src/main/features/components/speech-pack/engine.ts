@@ -30,7 +30,6 @@ import {
   nearestExistingPath,
   pathExists as exists,
   reuseVerifiedFiles,
-  sha256File,
   sizeOf,
   type DownloadDeps,
   type DownloadTiming
@@ -63,6 +62,7 @@ import { createSpeechPackStateEvents, type SpeechPackState, type SpeechPackState
 import { SpeechPackOperationQueue } from './operation-queue'
 import { evictGuarded, type SpeechPackEvictResult } from '../offload/evict-pack'
 import { removeTreeSettling, sweepAside } from '../offload/fs-evict'
+import { sha256OfFile } from '../../../infra/storage/file-digest'
 
 export const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
 export const EMIT_INTERVAL_MS = 250
@@ -198,7 +198,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     for (const file of c.files) {
       const path = fileAt(dir, file.path)
       if (!(await filePathIsRegular(dir, file.path))) return false
-      if ((await sizeOf(path)) !== file.bytes || (await sha256File(path)) !== file.sha256) return false
+      if ((await sizeOf(path)) !== file.bytes || (await sha256OfFile(path)) !== file.sha256) return false
     }
     return true
   }
@@ -518,7 +518,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     for (const f of c.files) {
       const path = fileAt(staging, f.path)
       if (!(await filePathIsRegular(staging, f.path))) throw new SpeechPackError('tamper', 'staged path is unsafe')
-      if ((await sizeOf(path)) !== f.bytes || (await sha256File(path)) !== f.sha256) missing.push(f)
+      if ((await sizeOf(path)) !== f.bytes || (await sha256OfFile(path)) !== f.sha256) missing.push(f)
     }
 
     // Everything below the disk check writes to disk; nothing above it does.
@@ -538,7 +538,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
         let archiveVerified = false
         if (archiveSize === source.archive.bytes) {
           try {
-            archiveVerified = (await sha256File(archiveDest)) === source.archive.sha256
+            archiveVerified = (await sha256OfFile(archiveDest)) === source.archive.sha256
           } catch {
             // A failed read cannot count as trusted space already held for the pinned archive.
           }
@@ -579,7 +579,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
         const path = fileAt(staging, file.path)
         if (!(await filePathIsRegular(staging, file.path)))
           throw new SpeechPackError('tamper', 'reused staged path is unsafe')
-        if ((await sizeOf(path)) !== file.bytes || (await sha256File(path)) !== file.sha256) missing.push(file)
+        if ((await sizeOf(path)) !== file.bytes || (await sha256OfFile(path)) !== file.sha256) missing.push(file)
       }
     }
 
@@ -637,7 +637,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     for (const file of c.files) {
       const path = fileAt(staging, file.path)
       if (!(await filePathIsRegular(staging, file.path))) throw new SpeechPackError('tamper', 'staged path is unsafe')
-      if ((await sizeOf(path)) !== file.bytes || (await sha256File(path)) !== file.sha256) {
+      if ((await sizeOf(path)) !== file.bytes || (await sha256OfFile(path)) !== file.sha256) {
         await rm(path, { force: true })
         throw new SpeechPackError('tamper', 'staged file does not match its pin')
       }

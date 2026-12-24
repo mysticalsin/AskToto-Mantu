@@ -103,17 +103,31 @@ describe('createReaderGates', () => {
     expect(quiet().listenHeadroomLow).toBe(false)
   })
 
-  it('pauses for a whole meeting on a local speech engine, which records no listen partials', () => {
+  it('on the lowest tier pauses for a whole meeting on a local speech engine, which records no listen partials', () => {
     let meeting = true
     const gates = createReaderGates(
       fakePower(),
       () => [],
       () => false,
-      () => meeting
+      () => meeting,
+      () => true
     )
     expect(gates().listenHeadroomLow).toBe(true)
     meeting = false
     expect(gates().listenHeadroomLow).toBe(false)
+  })
+
+  it('on every other PC reads on in that meeting: the names in the call window come from these reads', () => {
+    const inMeeting = (partials: number[]) =>
+      createReaderGates(
+        fakePower(),
+        () => partials,
+        () => true,
+        () => true,
+        () => false
+      )().listenHeadroomLow
+    expect(inMeeting([])).toBe(false)
+    expect(inMeeting([400, 900, 1_400, 1_600])).toBe(true)
   })
 
   it('stays open when the power API is missing', () => {
