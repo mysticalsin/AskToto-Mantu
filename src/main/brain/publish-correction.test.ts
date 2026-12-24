@@ -7,8 +7,8 @@ import { AccountEntitySchema, DealEntitySchema, MeetingExtractionSchema, PersonE
 import { setDealOutcome, slugify, writeAccount, writeDeal, writeMeetingExtraction, writePerson } from './store'
 import { mergeEntities, rejectCommitment, renameEntity, unmergeEntities } from './corrections'
 import { settleCommitment } from './human-marks-apply'
-import { publishAll, publishEntity, wikiDir } from './publish'
-import { publishRenamed } from './publish-correction'
+import { publishAll, wikiDir } from './publish'
+import { publishRecords, publishRenamed } from './publish-correction'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
@@ -117,6 +117,29 @@ describe('published pages follow a correction', () => {
     expect(page('index.md')).toContain('[Marlow Penn](people/quentin-vale.md)')
   })
 
+  it('follows a renamed account to a person who belongs to it but never met it', async () => {
+    const org = { value: 'Acme', source_file: 'c.md', date: '2026-02-03', state: 'extracted' }
+    await writePerson(
+      s,
+      'ada-able',
+      PersonEntitySchema.parse({
+        id: 'ada-able',
+        name: 'Ada Able',
+        account: 'Acme',
+        org_provenance: org,
+        meetings: [{ file: 'c.md', date: '2026-02-03', title: 'Third call' }]
+      })
+    )
+    await publishAll(s)
+    expect(page('people/ada-able.md')).toContain('Acme')
+
+    expect((await renameEntity(s, { kind: 'account', id: 'acme', newName: 'Borealis' })).ok).toBe(true)
+    await publishRenamed(s, 'account', ['acme'])
+
+    expect(page('people/ada-able.md')).toContain('Borealis')
+    expect(page('people/ada-able.md')).not.toContain('Acme')
+  })
+
   it('leaves no broken link after a merge, nor after its unmerge', async () => {
     const merged = await mergeEntities(s, { kind: 'person', fromId: 'q-vale', intoId: 'quentin-vale' })
     expect(merged.ok).toBe(true)
@@ -155,8 +178,10 @@ describe('published pages follow a correction', () => {
     await settleCommitment(s, 'acme-rollout', 'book the room', 'broken')
     await rejectCommitment(s, { personSlug: 'quentin-vale', dealSlug: 'acme-rollout', text: 'share the deck' })
     await setDealOutcome(s, 'acme-rollout', 'won')
-    await publishEntity(s, 'deal', 'acme-rollout')
-    await publishEntity(s, 'person', 'quentin-vale')
+    await publishRecords(s, [
+      ['deal', 'acme-rollout'],
+      ['person', 'quentin-vale']
+    ])
 
     for (const rel of ['deals/acme-rollout.md', 'people/quentin-vale.md']) {
       for (const text of PROMISES) expect(page(rel)).not.toContain(text)

@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   updateEntityField: vi.fn(async () => ({ ok: true }) as { ok: boolean; error?: string }),
   publishEntity: vi.fn(async () => {}),
   publishRenamed: vi.fn(async () => {}),
+  publishRecords: vi.fn(async () => {}),
   dismissEntityField: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: boolean; error?: string })
 }))
 
@@ -72,7 +73,10 @@ vi.mock('../brain/corrections', () => ({
 }))
 vi.mock('../brain/field-dismiss', () => ({ dismissEntityField: mocks.dismissEntityField }))
 vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn(async () => true) }))
-vi.mock('../brain/publish-correction', () => ({ publishRenamed: mocks.publishRenamed }))
+vi.mock('../brain/publish-correction', () => ({
+  publishRenamed: mocks.publishRenamed,
+  publishRecords: mocks.publishRecords
+}))
 vi.mock('../brain/attention', () => ({ computeAttention: mocks.computeAttention }))
 vi.mock('../intelligence', () => ({ openIntelligenceWindow: mocks.openIntelligenceWindow }))
 vi.mock('../brain/store', () => ({
@@ -616,16 +620,13 @@ describe('brain IPC behaviour kept from the entry point', () => {
 })
 
 describe('brain IPC: published pages follow a correction', () => {
-  const published = (): unknown[][] => (mocks.publishEntity.mock.calls as unknown[][]).map((c) => c.slice(1))
+  const published = (): unknown[] => (mocks.publishRecords.mock.calls as unknown[][]).map((c) => c[1])
 
   it('publishes the deal page after an outcome and after a decision', async () => {
     const { handler } = setup()
     await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'acme', outcome: 'won' })
     await handler(IPC.brainSetDealDecision)(event, { dealSlug: 'globex', decision: null })
-    expect(published()).toEqual([
-      ['deal', 'resolved-acme'],
-      ['deal', 'resolved-globex']
-    ])
+    expect(published()).toEqual([[['deal', 'resolved-acme']], [['deal', 'resolved-globex']]])
   })
 
   it('publishes the person and deal pages after a rejected promise', async () => {
@@ -633,8 +634,10 @@ describe('brain IPC: published pages follow a correction', () => {
     const { handler } = setup()
     await handler(IPC.brainCommitmentReject)(event, { personSlug: 'quentin-vale', dealSlug: 'acme', text: 'send it' })
     expect(published()).toEqual([
-      ['person', 'quentin-vale'],
-      ['deal', 'acme']
+      [
+        ['person', 'quentin-vale'],
+        ['deal', 'acme']
+      ]
     ])
   })
 
@@ -644,8 +647,10 @@ describe('brain IPC: published pages follow a correction', () => {
     const answer = await handler(IPC.brainCommitmentSettle)(event, { deal: 'acme', text: 'send it', status: 'kept' })
     expect(answer).toEqual({ ok: true })
     expect(published()).toEqual([
-      ['deal', 'resolved-acme'],
-      ['person', 'quentin-vale']
+      [
+        ['deal', 'resolved-acme'],
+        ['person', 'quentin-vale']
+      ]
     ])
   })
 
@@ -668,7 +673,7 @@ describe('brain IPC: published pages follow a correction', () => {
   })
 
   it('still reports a saved change when its page cannot be written', async () => {
-    mocks.publishEntity.mockRejectedValueOnce(new Error('disk'))
+    mocks.publishRecords.mockRejectedValueOnce(new Error('disk'))
     const { handler } = setup()
     expect(await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'acme', outcome: 'won' })).toEqual({ ok: true })
   })

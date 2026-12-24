@@ -50,7 +50,7 @@ import {
   resolveEntitySlug
 } from '../brain/corrections'
 import { publishEntity, removeFromWiki } from '../brain/publish'
-import { publishRenamed } from '../brain/publish-correction'
+import { publishRecords, publishRenamed } from '../brain/publish-correction'
 import type { EntityKind } from '@shared/brain'
 import { computeAttention } from '../brain/attention'
 import { VALUE_CHANGED_ERROR } from '../brain/field-provenance'
@@ -142,6 +142,11 @@ async function republish(kind: EntityKind, id: string): Promise<void> {
 // Not awaited: a record can have hundreds of meetings.
 function republishAround(kind: EntityKind, ids: string[]): void {
   void publishRenamed(getSettings(), kind, ids).catch(pageNotWritten)
+}
+
+// Not awaited either: the click is answered at once.
+function republishRecords(...records: Array<[EntityKind, string]>): void {
+  void publishRecords(getSettings(), records).catch(pageNotWritten)
 }
 
 export function registerBrainIpc(deps: BrainIpcDependencies): void {
@@ -485,7 +490,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       if (!updated) return { ok: false, error: 'Deal not found.' }
       await markBrainChanged(getSettings())
       auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
-      await republish('deal', resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug))
+      republishRecords(['deal', resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug)])
       return { ok: true }
     } catch (error) {
       // The error class only: a filesystem message can carry an absolute path.
@@ -526,7 +531,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
         'brain.deal.decision',
         decision ? { result: decision.result, category: decision.reason_category } : { cleared: true }
       )
-      await republish('deal', slug)
+      republishRecords(['deal', slug])
       return { ok: true }
     } catch (error) {
       // The error class only: a filesystem message can carry an absolute path.
@@ -650,8 +655,11 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       await markBrainChanged(getSettings())
       auditLog('brain.commitment.rejected', {})
       // The same slugs rejectCommitment wrote to.
-      await republish('person', brainSlugify(parsed.data.personSlug))
-      if (parsed.data.dealSlug) await republish('deal', brainSlugify(parsed.data.dealSlug))
+      const { personSlug, dealSlug } = parsed.data
+      republishRecords(
+        ['person', brainSlugify(personSlug)],
+        ...(dealSlug ? [['deal', brainSlugify(dealSlug)] as [EntityKind, string]] : [])
+      )
     }
     return r
   })
@@ -751,8 +759,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (r.ok) {
       await markBrainChanged(getSettings())
       auditLog('brain.commitment.settled', { status })
-      await republish('deal', dealId)
-      for (const person of people) await republish('person', person)
+      republishRecords(['deal', dealId], ...people.map((id): [EntityKind, string] => ['person', id]))
     }
     return r
   })

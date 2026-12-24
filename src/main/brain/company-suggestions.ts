@@ -10,7 +10,7 @@ import { mainLog } from '../logger'
 import { COMPANY_KEEP_APART_FILE as KEPT } from './brain-root'
 import { companyBase } from './company-name'
 import { mergeEntities, unmergeEntities } from './corrections'
-import { publishEntity, publishIndexes } from './publish'
+import { publishRenamed } from './publish-correction'
 import { brainDir, loadEntitySlugs, loadJson, loadJsonBatch, readJson, writeJson } from './store'
 import { migrateAccount } from './entity-migrate'
 
@@ -71,8 +71,7 @@ export async function keepApart(s: Settings, a: string, b: string): Promise<{ ok
 /** The person's answer is saved by now, so pages that could not be written do not undo it: the next update writes them. */
 const republish = async (s: Settings, ids: readonly string[]): Promise<void> => {
   try {
-    for (const id of ids) await publishEntity(s, 'account', id)
-    await publishIndexes(s)
+    await publishRenamed(s, 'account', ids)
   } catch (error) {
     mainLog.warn(`[brain] pages after a company merge: ${error instanceof Error ? error.message : String(error)}`)
   }
