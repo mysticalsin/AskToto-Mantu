@@ -9,6 +9,7 @@ vi.mock('../../store', () => ({
   getSettings: () => ({ meetingsFolder: dirs.meetings, encryptTranscripts: false })
 }))
 
+import { createDatalessDetector } from '../../infra/storage/dataless'
 import { storageAt, useStorageForTests } from '../../infra/storage/meetings-storage'
 import { askHistoryVerified } from './ask-document'
 import { hasPendingAskAttachments, noteAskAttachments, resetAskAttachments } from './ask-attachments'
@@ -66,14 +67,12 @@ describe('ask history install', () => {
 
   it('starts one cloud check for all the saved asks, not one for every few', async () => {
     let checks = 0
-    useStorageForTests({
-      detector: {
-        classify: async (files) => {
-          checks += 1
-          return new Map(files.map((file) => [file.path, 'local' as const]))
-        }
-      }
+    // The real detector: it remembers each verdict, so a file read after the check starts no other one.
+    const detector = createDatalessDetector(async (paths) => {
+      checks += 1
+      return paths.map(() => 'local')
     })
+    useStorageForTests({ detector })
     saveSixtyAsks()
     installAskHistorySource(async () => ({ asks: [], fingerprint: 'same', skipped: false }))
     await migrateAsksIfInstalled()
