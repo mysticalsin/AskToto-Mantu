@@ -466,6 +466,29 @@ describe('forgetPerson', () => {
     expect(filesContaining('quentin', 'vale')).toEqual([])
   })
 
+  it('takes the notes that name the person out of the index, and leaves the others', async () => {
+    const idx = readIndex(s)
+    const others = 'Person "Dana Roe" is linked to multiple accounts: Acme, Bolt'
+    await writeIndex(s, {
+      ...idx,
+      warnings: ['Person "Quentin Vale" is linked to multiple accounts: Acme, Bolt', others]
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+
+    expect(readIndex(s).warnings).toEqual([others])
+  })
+
+  it('finishes, and says a copy could not be read, when this version cannot read the index at all', async () => {
+    const newer = '{"schema_version":999,"warnings":["Person \\"Quentin Vale\\" is linked to multiple accounts"]}'
+    writeFileSync(join(brainDir(s), 'index.json'), newer)
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true, counts: { unverifiable: 1 } })
+
+    expect(readPerson(s, 'quentin-vale')).toBeNull()
+    expect(readFileSync(join(brainDir(s), 'index.json'), 'utf8')).toBe(newer)
+  })
+
   it('keeps the receipt content-free: counts and a short id hash, never the name', async () => {
     const r = await forgetPerson(s, 'quentin-vale')
     expect(r.ok && r.found && r.idHash).toBe(personIdHash('quentin-vale'))
@@ -516,6 +539,14 @@ describe('forgetPerson while the disk does not answer', () => {
     await writePerson(s, 'bo-larsen', PersonEntitySchema.parse({ id: 'bo-larsen', name: 'Bo Larsen' }))
     noAnswer((path) => basename(path) === 'bo-larsen.json', 'EIO')
   }
+
+  it('is not finished while the index is silent: a note in it may name him', async () => {
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: false })
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+  })
 
   /** What still names him, apart from the person files a retry needs. */
   const stillNamed = (): string[] => {

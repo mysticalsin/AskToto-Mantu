@@ -6,6 +6,7 @@ import { forgetPerson } from '../brain/forget-person'
 import { brainDir } from '../brain/brain-root'
 import { holdingOkfRuns, okfLeftBehind, okfLeftNote, purgeOkfMirror } from '../brain/okf-mirror'
 import { appendPersonErasureReceipt, erasePerson, personErasureReceiptLogFile } from '../features/data-rights'
+import { purgeGraphArtifacts, syncGraphFromBrain } from '../graphify'
 
 /** The production eraser behind the forget-a-person channel: the brain erasure plus the data-rights receipt. */
 export function forgetPersonWithReceipt(s: Settings, id: string): ReturnType<typeof forgetPerson> {
@@ -16,6 +17,9 @@ export function forgetPersonWithReceipt(s: Settings, id: string): ReturnType<typ
       forget: holdingOkfRuns(async (personId: string) => {
         const r = await forgetPerson(s, personId)
         if (!r.ok) return r
+        // The map under userData/graph names them too. It is drawn again from a brain that no longer does.
+        if (r.found && purgeGraphArtifacts()) auditLog('graph.purged', { reason: 'person-forgotten' })
+        if (r.found && r.complete) void syncGraphFromBrain(s).catch(() => undefined)
         // Already gone, yet an earlier run may have left pages behind: remove them now.
         if (!r.found) await purgeOkfMirror(brainDir(s)).catch(() => undefined)
         if (okfLeftBehind(brainDir(s)) === 0) return r

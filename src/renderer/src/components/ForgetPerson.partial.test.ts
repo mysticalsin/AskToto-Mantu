@@ -75,7 +75,7 @@ const onError = vi.fn<(msg: string | null) => void>()
 
 const render = (): El => {
   host.beginRender()
-  return ForgetPerson({ id: 'quentin-vale', name: 'Quentin Vale', onDone, onError }) as unknown as El
+  return ForgetPerson({ id: 'quentin-vale', name: 'Quentin Vale', onTold: vi.fn(), onDone, onError }) as unknown as El
 }
 
 /** Opens the dialog and confirms it once. */
