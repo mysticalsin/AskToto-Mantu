@@ -12,8 +12,8 @@ exists. It may have been merged into another entity."
 ## Decision
 
 The card hands its result to the page before the refresh (`onTold`). While the person's record is gone, the page shows that
-result in the place of the record, as a status message that a screen reader announces. The sentence about a merge stays for
-a record that is gone for another reason. The result belongs to the page that is open and is not kept.
+result in the place of the record, as a status message. The sentence about a merge stays for a record that is gone for
+another reason. The result belongs to the page that is open and is not kept.
 
 Nothing else changes: the same card, the same two steps, the same words. An unfinished erasure keeps the record and the
 card, which offers "Try again" as before.

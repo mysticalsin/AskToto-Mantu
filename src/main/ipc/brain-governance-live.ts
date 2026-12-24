@@ -18,7 +18,7 @@ export function forgetPersonWithReceipt(s: Settings, id: string): ReturnType<typ
         const r = await forgetPerson(s, personId)
         if (!r.ok) return r
         // The map under userData/graph names them too. It is drawn again from a brain that no longer does.
-        if (r.found) purgeGraphArtifacts()
+        if (r.found && purgeGraphArtifacts()) auditLog('graph.purged', { reason: 'person-forgotten' })
         if (r.found && r.complete) void syncGraphFromBrain(s).catch(() => undefined)
         // Already gone, yet an earlier run may have left pages behind: remove them now.
         if (!r.found) await purgeOkfMirror(brainDir(s)).catch(() => undefined)

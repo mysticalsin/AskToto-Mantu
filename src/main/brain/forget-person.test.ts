@@ -326,19 +326,6 @@ beforeEach(async () => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
 describe('before the erasure (the residue is real)', () => {
-  it('takes the notes that name the person out of the index, and leaves the others', async () => {
-    const idx = readIndex(s)
-    const others = 'Person "Dana Roe" is linked to multiple accounts: Acme, Bolt'
-    await writeIndex(s, {
-      ...idx,
-      warnings: ['Person "Quentin Vale" is linked to multiple accounts: Acme, Bolt', others]
-    })
-
-    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
-
-    expect(readIndex(s).warnings).toEqual([others])
-  })
-
   it('the person is spread over many stores', () => {
     expect(filesContaining('quentin', 'vale').length).toBeGreaterThan(8)
   })
@@ -477,6 +464,29 @@ describe('forgetPerson', () => {
     expect(Object.keys((await readDealDecisions(s)).decisions)).toEqual(['other-deal'])
     expect(Object.keys(JSON.parse(readFileSync(copy, 'utf8')).decisions)).toEqual(['other-deal'])
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('takes the notes that name the person out of the index, and leaves the others', async () => {
+    const idx = readIndex(s)
+    const others = 'Person "Dana Roe" is linked to multiple accounts: Acme, Bolt'
+    await writeIndex(s, {
+      ...idx,
+      warnings: ['Person "Quentin Vale" is linked to multiple accounts: Acme, Bolt', others]
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+
+    expect(readIndex(s).warnings).toEqual([others])
+  })
+
+  it('finishes, and says a copy could not be read, when this version cannot read the index at all', async () => {
+    const newer = '{"schema_version":999,"warnings":["Person \\"Quentin Vale\\" is linked to multiple accounts"]}'
+    writeFileSync(join(brainDir(s), 'index.json'), newer)
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true, counts: { unverifiable: 1 } })
+
+    expect(readPerson(s, 'quentin-vale')).toBeNull()
+    expect(readFileSync(join(brainDir(s), 'index.json'), 'utf8')).toBe(newer)
   })
 
   it('keeps the receipt content-free: counts and a short id hash, never the name', async () => {

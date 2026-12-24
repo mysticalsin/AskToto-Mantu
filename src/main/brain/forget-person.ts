@@ -48,6 +48,7 @@ import { SELF_PERSON_SLUG } from './merge-extraction'
 import {
   brainDir,
   countBrainRemoval,
+  indexUnavailableAsync,
   listEntities,
   listMeetingExtractions,
   loadJsonBatch,
@@ -311,12 +312,17 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   if (counts.graph > 0) await writeGraph(s, graph.graph)
   // "… is linked to multiple accounts": such a note would stand in the index, and on the page, until the next reading.
   try {
-    let asked = false
-    await updateIndex(s, (idx) => {
-      asked = true
-      idx.warnings = idx.warnings.filter((note) => !m(note))
-    })
-    complete = asked && complete // an index that cannot be read drops the change
+    const cause = await indexUnavailableAsync(s)
+    // One this version can never read would block the erasure for ever: reported, like an unreadable copy.
+    if (cause && cause !== 'io') counts.unverifiable = (counts.unverifiable ?? 0) + 1
+    else {
+      let asked = false // an index that gives no answer drops the change without a word
+      await updateIndex(s, (idx) => {
+        asked = true
+        idx.warnings = idx.warnings.filter((note) => !m(note))
+      })
+      complete = asked && complete
+    }
   } catch (error) {
     mainLog.warn(`[brain] the notes in the index could not be scrubbed after an erasure: ${String(error)}`)
     complete = false

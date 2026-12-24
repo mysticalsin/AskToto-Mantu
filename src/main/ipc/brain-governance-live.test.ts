@@ -50,6 +50,7 @@ describe('QA-2121 forgetPersonWithReceipt', () => {
     })
     await forgetPersonWithReceipt({} as Settings, 'someone')
     expect(h.map).toEqual(steps)
+    expect(h.audit).toHaveBeenCalledWith('graph.purged', { reason: 'person-forgotten' })
   })
 
   it('leaves the map alone when nothing was erased', async () => {
