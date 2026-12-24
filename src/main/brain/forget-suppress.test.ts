@@ -55,7 +55,9 @@ describe('a forgotten person', () => {
     [NAME, NAME],
     [NAME, 'Jean Pierre Dupont'],
     ["Sean O'Brien", 'Sean O\u2019Brien'],
-    ['Maria Eduarda dos Santos Silva', 'Maria Eduarda dos Santos Silva']
+    ['Maria Eduarda dos Santos Silva', 'Maria Eduarda dos Santos Silva'],
+    [NAME, 'Jean-Pierre \u{1F680} Dupont'],
+    ['Vy', 'Vy']
   ])('%s does not come back as %s', async (name, spelled) => {
     await addSuppressedForms(s, [name])
     expect(peopleOf(reading('Dana Roe', spelled))).toEqual(['Dana Roe'])
@@ -166,6 +168,20 @@ describe('pages while an erasure is unfinished', () => {
     expect(existsSync(page(id))).toBe(id === 'one')
     if (id === 'one') expect(readFileSync(page(id), 'utf8')).toContain('Send the minutes')
     if (id === 'one') expect(readFileSync(page(id), 'utf8')).not.toMatch(/dupont|jay/i)
+  })
+
+  it('still leave the person out when the list gives no answer by the time they are written', async () => {
+    await guest('one', `Call ${NAME} back`, 'Send the minutes')
+    await addSuppressedForms(s, [NAME, ID], [ID])
+    vi.mocked(inSteps).mockImplementationOnce(async (look) => {
+      while (!look.next().done);
+      writeFileSync(join(brainDir(s), FORGOTTEN_FILE), '{"v"')
+    })
+
+    await publishEntity(s, 'person', 'one', new Set())
+
+    expect(readFileSync(page('one'), 'utf8')).toContain('Send the minutes')
+    expect(readFileSync(page('one'), 'utf8')).not.toMatch(/dupont/i)
   })
 
   it('cost the index no look through what it does not show', async () => {

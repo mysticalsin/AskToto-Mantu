@@ -20,7 +20,7 @@ const READ_CONCURRENCY = 16
 
 interface FlagOptions {
   known?: FileFlags
-  /** Fetches the file when it is not known to be on this device, and believes a refusal at the second look only. */
+  /** Believes a refusal at the second look only, and fetches the file when it is not known to be on this device. */
   download?: boolean
 }
 
@@ -33,9 +33,11 @@ export async function readMeetingFlag(
 ): Promise<boolean | null> {
   try {
     const maxBytes = getMeetingSpeechReadLimitBytes() || undefined
-    const raw = download
-      ? await readClassed(storageAt(folder), file, 'unknown', { first: true, maxBytes })
-      : await storageAt(folder).read(file, { maxBytes })
+    const gateway = storageAt(folder)
+    // Read here first: a file on this device waits for no download, and one that hangs would hide it.
+    let raw = download ? await readClassed(gateway, file, 'ok', { maxBytes }) : await gateway.read(file, { maxBytes })
+    if (download && (raw.status === 'dataless' || raw.status === 'unknown'))
+      raw = await readClassed(gateway, file, raw.status, { first: true, maxBytes })
     if (raw.status !== 'ok') return null
     const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, file))
     if (!decoded.ok || !decoded.text) return null

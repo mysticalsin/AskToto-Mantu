@@ -5,7 +5,9 @@ import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
-import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { readDownloading } from '../infra/storage/background-download'
+import type { StorageFs } from '../infra/storage/gateway'
+import { storageAt, useStorageForTests } from '../infra/storage/meetings-storage'
 import { exciseDeletedMeeting, updateIndex } from './ingest'
 import { mergeExtraction } from './merge-extraction'
 import { deadFp, scrubDealDecisions, type JournalScope } from './retract-journal'
@@ -229,26 +231,33 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true })
 })
 
+/** The disk, asked about a path before each call; `read` stands in for the content of a file. */
+const disk = (ask: (path: string) => string, read: (path: string) => Promise<Buffer> = readFile): StorageFs => ({
+  readdir: async (path) => readdir(ask(path)),
+  readFile: async (path) => read(ask(path)),
+  readFileBounded: async (path) => read(ask(path)),
+  realpath: async (path) => realpath(path),
+  stat: async (path) => stat(ask(path)),
+  lstat: async (path) => {
+    const stats = await lstat(ask(path))
+    return { isSymbolicLink: stats.isSymbolicLink(), stats }
+  }
+})
+
 /** A disk that gives no answer about the paths `silent` picks, or refuses them (EPERM). */
 function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY' | 'EPERM'): void {
   const ask = (path: string): string => {
     if (silent(path)) throw Object.assign(new Error('no answer'), { code })
     return path
   }
-  useStorageForTests({
-    fs: {
-      readdir: async (path) => readdir(ask(path)),
-      readFile: async (path) => readFile(ask(path)),
-      readFileBounded: async (path) => readFile(ask(path)),
-      realpath: async (path) => realpath(path),
-      stat: async (path) => stat(ask(path)),
-      lstat: async (path) => {
-        const stats = await lstat(ask(path))
-        return { isSymbolicLink: stats.isSymbolicLink(), stats }
-      }
-    }
-  })
+  useStorageForTests({ fs: disk(ask) })
 }
+
+/** Whether the bytes of a file are on this device. */
+const placed = (presence: (path: string) => 'local' | 'dataless' | 'unknown') => ({
+  classify: async (files: ReadonlyArray<{ path: string }>) =>
+    new Map(files.map((file) => [file.path, presence(file.path)]))
+})
 
 describe('residue before retraction (the bug)', () => {
   it('every store carries the meeting A marker before the delete', () => {
@@ -717,10 +726,7 @@ describe('confidential flag (plan D3) and crash safety', () => {
   ] as const)('files an unflagged meeting again whose place on this device is %s', async (presence) => {
     await readAgainAndEdited('confidential')
     await callOffConfidentialRetraction(s, A, silentIndex)
-    const place = (path: string) => (basename(path) === A ? presence : 'local')
-    useStorageForTests({
-      detector: { classify: async (files) => new Map(files.map((file) => [file.path, place(file.path)])) }
-    })
+    useStorageForTests({ detector: placed((path) => (basename(path) === A ? presence : 'local')) })
 
     await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
 
@@ -728,9 +734,49 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expectFiledAgain()
   })
 
+  it.each([
+    'was called off',
+    'was only begun'
+  ])('asks a meeting on this device while the download of another hangs, when its removal %s', async (state) => {
+    await readAgainAndEdited('confidential')
+    if (state === 'was called off') await callOffConfidentialRetraction(s, A, silentIndex)
+    let arrive = (): void => {}
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    const read = async (path: string): Promise<Buffer> => {
+      if (basename(path) === B) await arrived
+      return readFile(path)
+    }
+    useStorageForTests({
+      detector: placed((path) => (basename(path) === B ? 'dataless' : 'local')),
+      fs: disk((path) => path, read)
+    })
+    const other = readDownloading(storageAt(folder), B)
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    arrive()
+    expect((await other).status).toBe('ok')
+    useStorageForTests()
+    expectFiledAgain()
+  })
+
+  it('goes by the file as it is when the removal is about to be finished', async () => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    useStorageForTests()
+    const flags = await import('./confidential-flags')
+    // Another computer had flagged it when it was looked at, and took that back.
+    const look = vi.spyOn(flags, 'readMeetingFlag').mockResolvedValueOnce(true)
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    look.mockRestore()
+    expectFiledAgain()
+  })
+
   it('takes nothing out when the flag is taken away while the meeting is looked at', async () => {
     writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
-    await beginRetraction('confidential')
+    await readAgainAndEdited('confidential')
     const flags = await import('./confidential-flags')
     const look = vi.spyOn(flags, 'readMeetingFlag').mockImplementationOnce(async () => {
       writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01'))

@@ -3,11 +3,11 @@
  *
  * A person is identified by their surface FORMS (name, id, aliases). A text mentions them when a form stands in it as it
  * is spelled, or its words in a row with only what joins a name between them ("Jean Pierre" for "Jean-Pierre", but not
- * "Jean, Pierre"), ignoring accents and case. That rule is written once (`mentioned`): `makeMatcher` asks it with the
- * forms, and `makeHashMatcher` where only hashes of them are left. `scrubDeep` removes every array element that mentions
- * the person and blanks any other string that does, anywhere in a JSON value, so a new field added to an entity or an
- * extraction cannot hide a mention. Erasure beats fidelity: a scalar that mentions the person is emptied, and the callers
- * re-validate the result with the real schema and fall back to a smaller value if it no longer parses.
+ * "Jean, Pierre"), ignoring accents, case and emoji. That rule is written once (`mentioned`): `makeMatcher` asks it with
+ * the forms, and `makeHashMatcher` where only hashes of them are left. `scrubDeep` removes every array element that
+ * mentions the person and blanks any other string that does, anywhere in a JSON value, so a new field added to an entity
+ * or an extraction cannot hide a mention. Erasure beats fidelity: a scalar that mentions the person is emptied, and the
+ * callers re-validate the result with the real schema and fall back to a smaller value if it no longer parses.
  * `scrubExtractionOf` is the one rule for a stored meeting extraction, shared by Forget person, ingest and the second
  * pass.
  */
@@ -26,24 +26,26 @@ import {
 
 export type Matcher = (text: string) => boolean
 
-const MIN_FORM = 3
+/** A shorter name counts only where a text is nothing else: inside a longer one "An" would match too much. */
+const MIN_INSIDE = 3
 
 export const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 const spaced = (text: string): string => fold(text).replace(/[\p{Zs}\t]+/gu, ' ')
 const whole = (folded: string): string => folded.replace(/\s+/g, ' ').trim()
 
-/** An emoji counts as a word: it can be what makes a short name long enough. */
-const WORD = /[\p{L}\p{N}]+|\p{Extended_Pictographic}/gu
-const wordsOf = (folded: string): string[] => folded.match(WORD) ?? []
+const wordsOf = (folded: string): string[] => folded.match(/[\p{L}\p{N}]+/gu) ?? []
 
 /** What a form is found under: its words, how it is spelled from its first to its last word, and all of it, which is
- *  what lists of older versions hold. Shorter than three characters it is ignored, since it would match too much. */
+ *  what lists of older versions hold. */
 function formsOf(form: string): string[] {
   const all = whole(fold(form))
   const spelled = all.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
-  return [...new Set([wordsOf(all).join(' '), spelled, all])].filter((f) => f.length >= MIN_FORM)
+  return [...new Set([wordsOf(all).join(' '), spelled, all])].filter(Boolean)
 }
+
+/** A word, or an emoji: it can stand between the words of a name, or be what makes a short one long enough. */
+const TOKEN = /(?<word>[\p{L}\p{N}]+)|[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}]/gu
 
 /** What stands between two words of one name, on one line: a dot only in "J. P." or "jean.dupont", after a longer word it
  *  ends a sentence, the signs of an address only between two words, and a comma only in "Sample, Jr.". Any other comma, a
@@ -57,23 +59,31 @@ const JOINER = [
 /** Or nothing: a word ends only where another kind of sign begins. */
 const JOINER_HERE = new RegExp(`${JOINER}|`, 'uy')
 
-/** The one rule: whether the text, words of it that only a joiner stands between, or a stretch of up to `longest` words
- *  as it is spelled, is `listed`. */
+/** The one rule: whether the text, words of it that only joiners and emoji stand between, or a stretch of up to `longest`
+ *  words and emoji as it is spelled, is `listed`. */
 function mentioned(text: string, longest: number, listed: (form: string) => boolean): boolean {
-  if (listed(whole(text))) return true
-  const words = [...text.matchAll(WORD)].map((w) => ({ word: w[0], from: w.index, to: w.index + w[0].length }))
-  const goesOn = words.map(({ from }, i) => {
+  const found = (form: string, shortest = 1): boolean => form.length >= shortest && listed(form)
+  const tokens = [...text.matchAll(TOKEN)].map((t) => ({
+    word: t.groups?.word ?? '',
+    from: t.index,
+    to: t.index + t[0].length
+  }))
+  const words = tokens.filter((t) => t.word)
+  const all = whole(text)
+  const alone = text.slice(words[0]?.from, words.at(-1)?.to)
+  if (found(all) || (alone !== all && found(alone))) return true
+  const goesOn = tokens.map(({ from }, i) => {
     if (i === 0) return false
-    JOINER_HERE.lastIndex = words[i - 1].to
+    JOINER_HERE.lastIndex = tokens[i - 1].to
     return JOINER_HERE.test(text) && JOINER_HERE.lastIndex === from
   })
-  return words.some((first, i) => {
+  return tokens.some((first, i) => {
     let run: string | null = first.word
-    if (listed(run)) return true
-    for (let last = i + 1; last < Math.min(i + longest, words.length); last += 1) {
-      run = run !== null && goesOn[last] ? `${run} ${words[last].word}` : null
-      const spelled = text.slice(first.from, words[last].to)
-      if ((run !== null && listed(run)) || (spelled !== run && listed(spelled))) return true
+    for (let last = i; last < Math.min(i + longest, tokens.length); last += 1) {
+      const { word, to } = tokens[last]
+      if (last > i) run = run !== null && goesOn[last] ? `${run} ${word}`.trim() : null
+      const spelled = text.slice(first.from, to)
+      if ((run !== null && found(run, MIN_INSIDE)) || (spelled !== run && found(spelled, MIN_INSIDE))) return true
     }
     return false
   })
@@ -103,8 +113,7 @@ export const formHashes = (salt: string, form: string): string[] => formsOf(form
 /** The same where only salted hashes of the forms are left, for forms of up to ten words. */
 export function makeHashMatcher(salt: string, hashes: ReadonlySet<string>): Matcher {
   if (hashes.size === 0) return () => false
-  const listed = (form: string): boolean => form.length >= MIN_FORM && hashes.has(hashOf(salt, form))
-  return (text) => mentioned(spaced(text), MAX_WORDS, listed)
+  return (text) => mentioned(spaced(text), MAX_WORDS, (form) => hashes.has(hashOf(salt, form)))
 }
 
 export interface ScrubTally {

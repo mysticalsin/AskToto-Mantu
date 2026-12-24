@@ -23,7 +23,7 @@ describe('makeMatcher', () => {
     expect(m('Valentine')).toBe(false)
     expect(m('')).toBe(false)
   })
-  it('ignores forms too short to be safe, and an empty list matches nothing', () => {
+  it('ignores forms too short to be safe inside a longer text, and an empty list matches nothing', () => {
     expect(makeMatcher(['Al', 'Jo'])('Al and Jo')).toBe(false)
     expect(makeMatcher([])('anything')).toBe(false)
   })
@@ -47,6 +47,11 @@ describe('a name as it is spelled elsewhere', () => {
     ['Jean Dupont', 'jean+dupont@acme.example'],
     ['Martin Sample Jr', 'Martin Sample, Jr.'],
     ['Martin Sample, Jr.', 'Martin Sample Jr'],
+    ['Jean \u{1F680} Dupont', 'Jean Dupont'],
+    ['Jean Dupont', 'Jean \u{1F680} Dupont'],
+    ['Jean Dupont', 'Jean\u2122 Dupont'],
+    ['Jean Dupont', 'Jean \u{1F1EB}\u{1F1F7} Dupont'],
+    ['Jean Dupont', 'Jean \u{1F469}\u{1F3FD}\u200D\u{1F4BB} Dupont'],
     ['Jean Dupont (Acme)', 'Jean Dupont (Acme)'],
     ['jean-pierre.de.la.fontaine@mail.acme-group.com', 'Jean-Pierre.de.la.Fontaine@mail.acme-group.com']
   ])('%s is found in a text that says %s', (name, spelled) => {
@@ -62,14 +67,28 @@ describe('a name as it is spelled elsewhere', () => {
     ['Mark Price', 'Left a mark\nPrice stays'],
     ['Mark Sr', 'Left a mark, Sriram stays'],
     ['Jean Dupont', 'Jean + Dupont @ Acme'],
+    ['Jean Dupont', 'Jean \u{1F680}, Dupont'],
     ['A.J.', 'Plan A, J and K']
   ])('%s is not found where its words only follow each other: %s', (name, text) => {
     for (const m of matchers(name)) expect(m(text)).toBe(false)
   })
   it('is found with the sign that makes a short name long enough', () => {
-    const m = makeMatcher(['Bo \u{1F680}'])
-    expect(m('Call Bo \u{1F680} back')).toBe(true)
-    expect(m('Call Bo back')).toBe(false)
+    for (const m of matchers('Bo \u{1F680}')) {
+      expect(m('Call Bo \u{1F680} back')).toBe(true)
+      expect(m('Call Bo back')).toBe(false)
+    }
+  })
+  it.each([
+    'An',
+    'Li',
+    '\u674e\u4f1f'
+  ])('%s, too short to be safe in a sentence, is found where it stands alone', (name) => {
+    for (const m of matchers(name)) {
+      expect(m(name)).toBe(true)
+      expect(m(` ${name.toUpperCase()} \u{1F680}`)).toBe(true)
+      expect(m(`We need ${name} offer`)).toBe(false)
+      expect(m('')).toBe(false)
+    }
   })
   it('is not found in part of a name, or in its words in another order', () => {
     for (const m of matchers('Jean-Pierre Dupont')) {

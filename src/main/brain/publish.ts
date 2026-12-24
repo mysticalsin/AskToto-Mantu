@@ -367,9 +367,9 @@ async function forPage<E extends AnyEntity>(
   const seen = unfinishedErasures(s)
   if (!seen) return read(s, id)
   await inSteps(lookThrough(read(s, id), seen.mentions)) // a long record takes long, and the app goes on meanwhile
-  const erasures = unfinishedErasures(s, seen) // another one may have begun by then
+  const erasures = unfinishedErasures(s, seen) ?? seen // by then another may have begun, or the list be silent
   const record = read(s, id)
-  if (!record || !erasures) return record
+  if (!record) return null
   if (kind === 'person' && erasures.isErased(id)) return null
   const { e, kept } = scrubEntity(kind, record, erasures.mentions)
   return kept ? null : (e as E)

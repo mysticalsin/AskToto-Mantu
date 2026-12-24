@@ -217,11 +217,13 @@ export async function resumePendingRetractions(
 /** The flag in the meeting's file decides about a removal it began, at every start again. When the file does not say, a
  *  removal that was called off here waits, and any other is finished. */
 async function resumeFlagged(s: Settings, file: string, begun: PendingItem, updateIndex: UpdateIndex): Promise<void> {
-  const flagged = await readMeetingFlag(resolveMeetingsFolder(s), file, { download: true })
+  const folder = resolveMeetingsFolder(s)
+  const looked = await readMeetingFlag(folder, file, { download: true }) // outside the lock: a download takes long
   const calledOff = isCalledOff(begun)
   const next = await withEntityLock(async (): Promise<'remove' | 'file again' | null> => {
     const item = readPending(s).items[file]
     if (item?.reason !== begun.reason || item.at !== begun.at) return null // decided anew since that look
+    const flagged = (await readMeetingFlag(folder, file)) ?? looked // the file itself may have changed since
     if (flagged ?? !calledOff) return 'remove'
     if (flagged === null) return null
     if (!calledOff) await fileAgainInstead(s, file)
