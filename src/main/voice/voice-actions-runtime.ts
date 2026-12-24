@@ -1,9 +1,9 @@
 /**
  * Voice actions runtime (V02): the wiring between the voice session and the rest of main.
  *
- * index.ts builds one of these and calls five hooks (refresh, onHardStop, onMeetingReserved, onSpeechFinished,
- * onRendererReset) plus registerIpc and bindWebContents. Everything stays here so index.ts grows by a handful of
- * lines. This module never opens a microphone: it only mints main's own hardware activation and tells the
+ * index.ts builds one of these and calls six hooks (refresh, onHardStop, onMeetingReserved, onMeetingReleased,
+ * onSpeechFinished, onRendererReset) plus registerIpc and bindWebContents. Everything stays here so index.ts grows by
+ * a handful of lines. This module never opens a microphone: it only mints main's own hardware activation and tells the
  * renderer which turn to capture; the renderer then goes through the ordinary lease path with its own purpose.
  */
 import { randomUUID } from 'node:crypto'
@@ -154,6 +154,8 @@ export interface VoiceActionsRuntime {
   dictationActive(): boolean
   onHardStop(reason: InputSessionStopReason): void
   onMeetingReserved(): void
+  /** The meeting reservation ended. */
+  onMeetingReleased(): void
   onSpeechFinished(sessionId: string, result: CommandSpeechResult): void
   /**
    * Recognized text from the command capture. True means a voice turn owns it (it was handed to the action pipeline,
@@ -553,6 +555,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
       session.onMeetingReserved()
       dictation.onMeetingReserved()
     },
+    onMeetingReleased: () => dictation.onMeetingReleased(),
     onSpeechFinished(sessionId, result) {
       const lease = deps.authority.activeLease
       if (isVoiceLease(lease) && lease.sessionId === sessionId) {

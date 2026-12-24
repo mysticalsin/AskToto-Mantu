@@ -152,7 +152,10 @@ export function leanReleasePlan({
           node('Check the capture helper', 'scripts/check-mac-helper.mjs', ['mac']),
           node('Provision managed Node', 'scripts/fetch-managed-node.mjs', ['mac'])
         ]
-      : [node('Provision managed Node and the VC++ runtime', 'scripts/fetch-managed-node.mjs', ['win'])]),
+      : [
+          node('Build the Windows helper', 'scripts/build-win-helper.mjs'),
+          node('Provision managed Node and the VC++ runtime', 'scripts/fetch-managed-node.mjs', ['win'])
+        ]),
     { name: 'Build the Intelligence bundle', command: 'npm', args: ['run', 'build:intelligence'] },
     { name: 'Compile the lean application', command: 'npm', args: ['run', 'build'], env: buildEnv },
     {

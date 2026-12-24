@@ -97,6 +97,7 @@
     "src/main/infra/process/reaper.ts": 3,
     "src/main/infra/process/registry.ts": 3,
     "src/main/infra/process/supervisor.ts": 3,
+    "src/main/infra/process/win-helper.ts": 1,
     "src/main/infra/storage/held-writes.ts": 2,
     "src/main/infra/storage/log-dir.ts": 1,
     "src/main/infra/storage/paths.ts": 13,

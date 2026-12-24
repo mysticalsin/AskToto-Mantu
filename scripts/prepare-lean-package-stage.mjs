@@ -87,8 +87,8 @@ await copyTree('build/icon.png', 'icon.png')
 await copyTree('build/teams-notice-logo.png', 'teams-notice-logo.png')
 await copyTree('build/tray', 'tray')
 await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
-// G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert) and the hold-to-talk key helper
-// (metis-keywatch.ps1), both launched by powershell.exe -File.
+// G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert) and the hold-to-talk key script
+// (metis-keywatch.ps1, the second way on Windows), both launched by powershell.exe -File.
 await copyTree('resources/win-ax', 'win-ax')
 // The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
 await copyTree('resources/win-ocr', 'win-ocr')
@@ -137,6 +137,8 @@ if (platform === 'darwin') {
   await copyTree('resources/mac-helper', 'mac-helper')
 } else {
   await copyTree('resources/vcredist', 'vcredist')
+  // The small Windows program (scripts/build-win-helper.mjs). A missing file fails the stage.
+  await copyTree('resources/win-helper', 'win-helper')
 }
 await removeKnownLeanPackagePlaceholders(resourcesRoot)
 

@@ -147,6 +147,7 @@ if (platform === 'darwin') requiredResources.push(['mac-helper/metis-mac-helper'
 if (platform === 'win32') requiredResources.push(['vcredist/vc_redist.x64.exe', 'Windows VC++ runtime'])
 if (platform === 'win32') requiredResources.push(['win-ax/metis-win-ax.ps1', 'Windows dictation insertion helper'])
 if (platform === 'win32') requiredResources.push(['win-ax/metis-keywatch.ps1', 'Windows hold-to-talk key helper'])
+if (platform === 'win32') requiredResources.push(['win-helper/metis-win-helper.exe', 'Windows helper program'])
 if (platform === 'win32') requiredResources.push(['win-ocr/metis-win-ocr.ps1', 'Windows screen OCR helper'])
 for (const [relativePath, label] of requiredResources) {
   await requireFile(join(resourcesRoot, relativePath), label)
@@ -177,7 +178,9 @@ for (const relativePath of ['operator', 'operator-embed', 'license-lease', 'skil
 const inventoryPaths = new Set(inventory.coreFiles.map(({ path }) => path))
 const signedPayloads = new Set([
   `managed-node/${managedNodeFolder}/${managedNodeBinary}`,
-  ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
+  ...(platform === 'darwin'
+    ? ['mac-helper/metis-mac-helper']
+    : ['vcredist/vc_redist.x64.exe', 'win-helper/metis-win-helper.exe'])
 ])
 const ocrTarget = `${platform}-${arch}`
 const ocrAddon = `ocr-core/ocr-core.${ocrTarget}.node`

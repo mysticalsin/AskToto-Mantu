@@ -65,6 +65,18 @@ Most connections use the system proxy, including a PAC script, or `HTTPS_PROXY` 
 certificates in the operating system store, so a proxy that inspects HTTPS needs its root certificate installed there.
 This has not been tested behind a real inspecting proxy.
 
+## The Windows helper program
+
+`metis-win-helper.exe` is part of Métis, in `resources\win-helper\` inside the install folder (per user:
+`%LOCALAPPDATA%\Programs\Metis`). It runs as the signed-in user and tells the app the title and process of the window
+in front, which of Ctrl, Alt, Shift and Windows are held (hold to talk), whether a file is on the PC or only in the
+cloud, which processes started which, and the battery level. It never installs a keyboard hook, types or clicks,
+writes a file or uses the network, and it never reports which other key was pressed. If your antivirus or application
+control blocks unknown programs, allow this file, by publisher (signed releases sign it like `Metis.exe`) or by path.
+If it is blocked, removed or stops, Métis does the same jobs with PowerShell and uses more memory. When the file is
+there but fails, the log gets a `[win-helper]` line and that job stays with PowerShell until Métis is restarted. If
+PowerShell is blocked too, what depends on those answers stops working.
+
 ## When something is blocked
 
 | Cause | What the user sees | Audit log |

@@ -131,8 +131,8 @@ extraResources:
     to: tray
   - from: resources/graphify_runner.py
     to: graphify_runner.py
-  # G24: Windows dictation helper script (UI Automation + SendInput) and the hold-to-talk key helper (metis-keywatch.ps1),
-  # both run by powershell.exe -File. Harmless on macOS.
+  # G24: Windows dictation helper script (UI Automation + SendInput) and the hold-to-talk key script (metis-keywatch.ps1,
+  # the second way when win-helper cannot do the job), both run by powershell.exe -File. Harmless on macOS.
   - from: resources/win-ax
     to: win-ax
   # Windows screen OCR helper (the OCR engine built into Windows), run by powershell.exe -File. Harmless on macOS.
@@ -389,6 +389,10 @@ win:
     # Native Rust Auto-Ontology engine for Mantu Intelligence (built by scripts/build-ontology-engine.mjs).
     - from: resources/ontology-engine
       to: ontology-engine
+    # The small Windows program (native/win-helper, built by scripts/build-win-helper.mjs): window watcher, key watcher,
+    # cloud-file check, process list and battery level. PowerShell stays in the package as the second way.
+    - from: resources/win-helper
+      to: win-helper
   # ASCII artifact/store ids on purpose: é in an .exe filename or AppX identity invites codepage,
   # globbing, and store-validation trouble. The installed app still displays as Métis (shortcutName).
   artifactName: Metis-Setup-${version}.${ext}
