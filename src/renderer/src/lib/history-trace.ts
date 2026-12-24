@@ -20,9 +20,10 @@ export interface HistoryRequestDeps {
   clock: () => number
 }
 
-export function beginHistoryRequest(deps: HistoryRequestDeps = defaultDeps()): HistoryRequest {
+/** `since` is when the user's wait began: the full list's request counts the first page before it. */
+export function beginHistoryRequest(deps: HistoryRequestDeps = defaultDeps(), since = deps.clock()): HistoryRequest {
   const trace: HistoryTrace = { requestId: deps.newId(), sentAt: deps.wallClock() }
-  const startedAt = deps.clock()
+  const startedAt = since
   let resolvedAt: number | null = null
   let settled = false
 
@@ -35,11 +36,7 @@ export function beginHistoryRequest(deps: HistoryRequestDeps = defaultDeps()): H
       outcome,
       ipcMs: Math.max(0, (resolvedAt ?? finishedAt) - startedAt)
     }
-    deps.report(
-      outcome === 'ok'
-        ? { ...base, renderMs: Math.max(0, finishedAt - (resolvedAt ?? finishedAt)) }
-        : base
-    )
+    deps.report(outcome === 'ok' ? { ...base, renderMs: Math.max(0, finishedAt - (resolvedAt ?? finishedAt)) } : base)
   }
 
   return {

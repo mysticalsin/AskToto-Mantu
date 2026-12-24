@@ -6,6 +6,7 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path'
 vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
 vi.mock('../../mac-helper', () => ({ macStatFlagsSpawnSpec: vi.fn(() => null) }))
 
+import { createAdmission, type Admission } from './admission'
 import type { ContentPresence, DatalessDetector, FileVersion } from './dataless'
 import { createStorageGateway, HYDRATE_DEADLINE_MS, threadpoolSize, type StorageFs } from './gateway'
 
@@ -375,6 +376,102 @@ describe('listener fan-out (classify)', () => {
     }
 
     expect(warnings).not.toContain('MaxListenersExceededWarning')
+  })
+})
+
+describe('a classify keeps only a few files in the shared queue', () => {
+  const names = (count: number): string[] => Array.from({ length: count }, (_, i) => `f${i}.md`)
+  const folderOf = (files: string[]): TestFs => memoryFs(Object.fromEntries(files.map((name) => [name, 'x'])))
+
+  /** The admission of a 2-permit pool, counting the requests that have no answer yet. */
+  function countingAdmission(): { admission: Admission; waiting: () => number; peak: () => number } {
+    const inner = createAdmission(2)
+    let waiting = 0
+    let peak = 0
+    return {
+      admission: {
+        run: inner.run,
+        release: inner.release,
+        acquire(lane, signal) {
+          peak = Math.max(peak, ++waiting)
+          return inner.acquire(lane, signal).finally(() => waiting--)
+        }
+      },
+      waiting: () => waiting,
+      peak: () => peak
+    }
+  }
+
+  it('three listings of 2,000 files at once are all answered ok, with one probe per listing at most', async () => {
+    const files = names(2_000)
+    const counted = countingAdmission()
+    const detector = fakeDetector()
+    const gateway = createStorageGateway({
+      root: () => ROOT,
+      detector,
+      fs: folderOf(files),
+      admission: counted.admission
+    })
+
+    const passes = await Promise.all([gateway.classify(files), gateway.classify(files), gateway.classify(files)])
+
+    for (const pass of passes) {
+      expect([...pass.keys()]).toEqual(files)
+      expect([...pass.values()].filter((fileClass) => fileClass.status !== 'ok')).toEqual([])
+    }
+    expect(counted.peak()).toBeLessThanOrEqual(400)
+    expect(detector.classify.mock.calls.length).toBeLessThanOrEqual(3)
+  })
+
+  it('an aborted listing leaves no request waiting and never touches the files it had not started', async () => {
+    const files = names(500)
+    const counted = countingAdmission()
+    const fs = folderOf(files)
+    const gateway = createStorageGateway({
+      root: () => ROOT,
+      detector: fakeDetector(),
+      fs,
+      admission: counted.admission
+    })
+    const held = fs.hold('stat', 'f0.md')
+    const heldLink = fs.hold('lstat', 'f0.md')
+
+    const controller = new AbortController()
+    const classified = gateway.classify(files, { signal: controller.signal })
+    await flush()
+    expect(counted.peak()).toBeLessThanOrEqual(130)
+
+    controller.abort()
+    const result = await classified
+    await flush()
+
+    expect(counted.waiting()).toBe(0)
+    expect(result.size).toBe(500)
+    expect(result.get('f499.md')).toEqual({ status: 'aborted' })
+    expect(fs.calls).not.toContain('stat f499.md')
+
+    held.release()
+    heldLink.release()
+    await flush()
+  })
+
+  it('a folder that hangs still answers the whole listing at the 2 s deadline', async () => {
+    const files = names(500)
+    const fs = folderOf(files)
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+    const held = [fs.hold('stat', 'f0.md'), fs.hold('lstat', 'f0.md')]
+
+    let result: Awaited<ReturnType<typeof gateway.classify>> | undefined
+    void gateway.classify(files).then((classes) => (result = classes))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(result).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    await flush()
+
+    expect(result?.size).toBe(500)
+    expect([...(result?.values() ?? [])].filter((fileClass) => fileClass.status === 'ok')).toEqual([])
+    for (const call of held) call.release()
+    await flush()
   })
 })
 

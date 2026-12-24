@@ -9,6 +9,8 @@
  *     as a 'Not downloaded' row and never read, and a FIFO, socket or device is never opened. Nothing here
  *     hydrates a file: only an explicit open does (recallRead in recall.ts, meetingOpenTarget).
  *   - A newer search stops the one still running (searchMeetingsLatest).
+ *   - History's first page reads only the newest files by name (listNewestMeetings); the full list decides
+ *     about every file whose name does not tell its date.
  *   - Work is cut into short slices (breathe), so a large library never holds the main thread.
  */
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
@@ -40,6 +42,7 @@ import {
 import { breathe, countTerm, countWords, foldSearchText, snippetOf, type WordCounts } from './history-search-text'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { classifyMeetingMode } from '@shared/meeting-mode'
+import { HISTORY_FIRST_PAGE } from '@shared/history-trace'
 import { askSearchText, attachmentTopics, parseAskDocument } from './features/history-merge/ask-document'
 import { migrateAsksIfInstalled } from './features/history-merge/install'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
@@ -145,8 +148,9 @@ interface Read {
   words?: WordCounts
 }
 
-/** How much of a meeting a caller needs: what is not cached of it is read from disk again. */
-type Need = 'row' | 'words' | 'text'
+/** How much of a meeting a caller needs: what is not cached of it is read from disk again. 'page' is a row
+ *  whose words are left for the full list to count. */
+type Need = 'page' | 'row' | 'words' | 'text'
 
 /** A MeetingSummary stub for a REAL encrypted meeting that failed to decrypt on this device (foreign
  *  keychain — see transcripts.ts's UNDECRYPTABLE_MSG), kept in list/search results instead of dropped,
@@ -284,9 +288,14 @@ async function readMeeting(
   const hit = cachedMeeting(path, fileClass.version)
   if (hit) {
     if (!hit.sum) return null
+    const { sum } = hit
     const text = hit.empty ? '' : cachedText(path)
-    if (need === 'row' || text !== undefined || (need === 'words' && hit.words))
-      return { sum: hit.sum, text, words: hit.words }
+    if (need !== 'page' && hit.uncounted && text) {
+      const count = (): WordCounts => wordsOf({ sum, text })
+      cacheMeeting(path, { ...cacheStamp(), session }, fileClass.version, sum, text, count)
+    }
+    if (need === 'page' || need === 'row' || text !== undefined || (need === 'words' && hit.words))
+      return { sum, text, words: cachedMeeting(path, fileClass.version)?.words }
   }
   // The session of the whole listing: files it reads after a sign-out belong to the owner who asked for it.
   const startedAt = { ...cacheStamp(), session }
@@ -302,7 +311,7 @@ async function readMeeting(
   }
   const verdict = read === UNPROJECTABLE ? unprojectableRow(file) : read
   await breathe()
-  const words = (): WordCounts => wordsOf(verdict as Read)
+  const words = need === 'page' ? undefined : (): WordCounts => wordsOf(verdict as Read)
   cacheMeeting(path, startedAt, fileClass.version, verdict?.sum ?? null, verdict?.text ?? '', words)
   return verdict
 }
@@ -319,10 +328,13 @@ async function mapMeetings<T>(
 ): Promise<T[]> {
   const gateway = storageAt(folder)
   const { session } = cacheStamp()
-  const classes = await classifyAll({ ...gateway, classify: (paths) => gateway.classify(paths, { signal }) }, files)
+  const newestFirst = files.map((_, i) => i).sort((a, b) => ((files[a] as string) < (files[b] as string) ? 1 : -1))
+  const classes = await classifyAll(
+    { ...gateway, classify: (paths) => gateway.classify(paths, { signal }) },
+    newestFirst.map((i) => files[i] as string)
+  )
   if (signal?.aborted) return []
   const out = new Array<T>(files.length)
-  const newestFirst = files.map((_, i) => i).sort((a, b) => ((files[a] as string) < (files[b] as string) ? 1 : -1))
   await mapWithConcurrency(
     newestFirst,
     16,
@@ -446,6 +458,52 @@ export async function listMeetings(): Promise<HistoryRow[]> {
   })
   listInFlight = run
   return run
+}
+
+/** Whether a row's own date is the one its file name tells, give or take the zones it may be written in. */
+function datedAsNamed({ file, date }: HistoryRow): boolean {
+  const m = file.match(STUB_FILENAME_TIMESTAMP)
+  if (!m) return false
+  const named = new Date(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}`)
+  return Math.abs(Date.parse(date) - named.getTime()) <= NAME_DATE_SLACK_MS
+}
+const NAME_DATE_SLACK_MS = 36 * 60 * 60 * 1000
+
+/** The least a further batch of the first page reads: each batch can cost one cloud-file check. */
+const PAGE_BATCH_MIN = 16
+
+/**
+ * The rows History shows before the full list: the newest `count` meetings whose file names tell their date.
+ * It stops reading once they are found. An ask, a renamed file, a row dated otherwise than its name and a
+ * meeting named like a quick note are left to the full list, which places them. No word counts, no ask
+ * migration, no cache pruning.
+ */
+export async function listNewestMeetings(count: number): Promise<HistoryRow[]> {
+  const wanted = Math.min(Math.max(0, Math.trunc(count) || 0), HISTORY_FIRST_PAGE)
+  const { session } = cacheStamp()
+  const folder = resolveMeetingsFolder(getSettings())
+  const names = await meetingFiles(folder)
+  const newest = names
+    .filter((name) => STUB_FILENAME_TIMESTAMP.test(name) && !NOTE_FILENAME.test(name))
+    .sort()
+    .reverse()
+  const found = new Map<string, HistoryRow>()
+  // Growing batches, so a run of files that are no meetings costs a few cloud-file checks and not one each.
+  let least = 0
+  for (let at = 0; found.size < wanted && at < newest.length; least = Math.max(PAGE_BATCH_MIN, least * 2)) {
+    const batch = newest.slice(at, at + Math.max(least, wanted - found.size))
+    at += batch.length
+    await mapMeetings(folder, batch, 'page', (read) => {
+      if (read && datedAsNamed(read.sum)) found.set(read.sum.file, read.sum)
+    })
+    // A sign-out between two batches: the names were listed for the owner who asked.
+    if (cacheStamp().session !== session) return []
+  }
+  // Listing order before the sort, so equal dates land as they do in the full list.
+  return names
+    .flatMap((name) => found.get(name) ?? [])
+    .sort(compareMeetingRowsNewestFirst)
+    .slice(0, wanted)
 }
 
 /** The search terms: the query cut at the character cap, folded like the text it is matched against,

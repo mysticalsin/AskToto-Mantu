@@ -10,8 +10,8 @@ describe('RecallView (Q08 wiring)', () => {
   })
 
   it('re-lists on window focus while no search is active, through the shared ordering guard', () => {
-    expect(source).toMatch(/useRelistOnFocus\(refreshList/)
-    expect(source).toMatch(/qRef\.current\.trim\(\) === ''/)
+    // The second argument answers "is a search on screen?". History first page (history-entry.test) mounts it.
+    expect(source).toMatch(/useRelistOnFocus\(refreshList, \(\) => qRef\.current\.trim\(\) !== ''\)/)
   })
 
   it('rows are keyboard-navigable: Arrow keys, Enter opens, one roving Tab stop, focus moves on delete', () => {

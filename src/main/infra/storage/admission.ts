@@ -26,8 +26,8 @@ export type Lane = 'metadata' | 'content'
  *  be promised. 'ended': the caller's signal aborted first. */
 export type AcquireResult = 'admitted' | 'refused' | 'ended'
 
-/** Bounds memory, not latency (each caller's deadline bounds latency): far above the files in one listing
- *  of any measured library. */
+/** Bounds memory, not latency (each caller's deadline bounds latency). A classify keeps only a few files in
+ *  the queue at a time (gateway.ts), so listings of any size that run together stay far below this. */
 export const MAX_QUEUED = 4_096
 /** A call still running after this long waits on the network or the kernel, not on the disk. */
 const STUCK_AFTER_MS = 2_000
@@ -64,7 +64,9 @@ export function createAdmission(capacity: number): Admission {
     if (!everyPermitStuck()) return false
     if (refusingSince === null) {
       refusingSince = performance.now()
-      mainLog.warn('[storage] every permit is held by a stalled call; meetings-root requests are degraded', { capacity })
+      mainLog.warn('[storage] every permit is held by a stalled call; meetings-root requests are degraded', {
+        capacity
+      })
     }
     return true
   }
