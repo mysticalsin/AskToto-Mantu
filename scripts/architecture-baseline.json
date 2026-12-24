@@ -29,7 +29,7 @@
     "src/renderer/src/lib/right-edge/contrast.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 924,
+    "src/main/auth.ts": 923,
     "src/main/brain/agenda-memory.ts": 1039,
     "src/main/brain/corrections.ts": 1606,
     "src/main/brain/ingest.ts": 2676,
@@ -74,8 +74,7 @@
     "src/main/asr-model-download.ts": 9,
     "src/main/asr-model-path.ts": 1,
     "src/main/asr-model-protocol.ts": 3,
-    "src/main/auth-enforcement.ts": 1,
-    "src/main/auth.ts": 17,
+    "src/main/auth.ts": 16,
     "src/main/boot-sentinel.ts": 12,
     "src/main/brain/agenda-memory.ts": 4,
     "src/main/brain/corrections.ts": 10,
@@ -127,6 +126,7 @@
     "src/main/secrets.ts": 11,
     "src/main/selftest.ts": 16,
     "src/main/settings-key-pending.ts": 4,
+    "src/main/sign-in-files.ts": 1,
     "src/main/speaker-id.ts": 7,
     "src/main/speaker-model-ensure.ts": 12,
     "src/main/speaker-segmentation-ensure.ts": 12,
