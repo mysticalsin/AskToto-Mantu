@@ -29,7 +29,7 @@ import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
 import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib/listen-start-window'
-import { dropsMeetingStartGrant } from '../../lib/consent'
+import { consentReminderSettings, dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
 import { resolveOrbMood } from '../../lib/bar-pill-orb'
 import { isWindows } from '../../lib/keys'
@@ -476,8 +476,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
             )
           }
           {...consentListenProps(listen, showListeningChrome)}
-          lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
-          requireConsentIndicator={settings?.requireConsentIndicator ?? false}
+          {...consentReminderSettings(settings, patch)}
           consentReminderOpen={consentReminderOpen}
           onConsentReminderOpenChange={(open) => {
             setConsentReminderOpen(open)
@@ -492,7 +491,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           onDismissConsent={() => {
             if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false)
           }}
-          onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
           onOpenShortcuts={() => openSettings('shortcuts')}
           onOpenSpeechSettings={() => openSettings('audio')}
           onOpenReport={() => {

@@ -683,6 +683,42 @@ function armLiveMeetingWithoutPostToken(): void {
   })
 }
 
+it('waits to be dismissed, and only passes by once the listening reminder is turned off', async () => {
+  const seen: unknown[] = []
+  for (const off of [false, true]) {
+    const { d } = deps([])
+    await tellTeamsMeetingChat(true, {
+      ...d,
+      reminderOff: () => off,
+      notify: (line, extra) => void seen.push([line, extra?.sticky])
+    })
+  }
+  const line = TEAMS_NOTICE_LINES['no-teams-meeting']
+  expect(seen).toEqual([
+    [line, true],
+    [line, undefined]
+  ])
+})
+
+it('waits to be dismissed even so when the calendar could not be read, for a meeting may be running', async () => {
+  const waits = async (over: Partial<TeamsNoticeDeps>, token: string | null = 'tok'): Promise<boolean> => {
+    let sticky = false
+    const { d } = deps([], { token })
+    const notify: TeamsNoticeDeps['notify'] = (_line, extra) => void (sticky = extra?.sticky === true)
+    await tellTeamsMeetingChat(true, { ...d, reminderOff: () => true, notify, ...over })
+    return sticky
+  }
+  const gone = (): never => {
+    throw new Error('offline')
+  }
+  expect(await waits({ fetch: async () => new Response('', { status: 503 }) })).toBe(true)
+  expect(await waits({ fetch: gone })).toBe(true)
+  expect(await waits({ knownEvents: gone })).toBe(true)
+  expect(await waits({ signedIn: () => true }, null)).toBe(true)
+  // No Microsoft account: there is no calendar that could be read at the next start either.
+  expect(await waits({ signedIn: () => false }, null)).toBe(false)
+})
+
 describe('the notice line reaches open windows synchronously', () => {
   const payload = {
     code: 'teams_notice',
@@ -763,7 +799,7 @@ describe('the notice line reaches open windows synchronously', () => {
 
   it('imports BrowserWindow statically and does not dynamically import electron', () => {
     const { text } = readModuleSource(__dirname, './teams-meeting-notice')
-    expect(text).toContain("import { BrowserWindow } from 'electron'")
+    expect(text).toMatch(/^import \{[^}]*\bBrowserWindow\b[^}]*\} from 'electron'$/m)
     expect(text).toContain('BrowserWindow.getAllWindows()')
     expect(text).toContain('isDestroyed()')
     expect(text).not.toContain("import('electron').then")
