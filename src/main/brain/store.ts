@@ -38,6 +38,7 @@ import {
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { answersFromMemory } from '../infra/storage/known-files'
 import { readDownloading } from '../infra/storage/background-download'
+import { isClosedFile } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { mainLog, auditLog } from '../logger'
@@ -244,7 +245,7 @@ export async function loadJsonBatch<T>(
       return null
     }
     if (!('version' in fileClass)) {
-      unanswered?.(rel)
+      if (!isClosedFile(fileClass)) unanswered?.(rel)
       return null
     }
     const { mtimeMs, ctimeMs, size } = fileClass.version
@@ -264,7 +265,7 @@ export async function loadJsonBatch<T>(
       return null
     }
     if (read.status !== 'ok') {
-      unanswered?.(rel)
+      if (!isClosedFile(read)) unanswered?.(rel)
       return null
     }
     let value: T

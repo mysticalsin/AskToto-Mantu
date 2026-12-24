@@ -29,11 +29,14 @@ export function useSecondPass(): {
   governance: GovernanceStatusView | null
   unavailable: boolean
   message: string | null
+  /** The start was asked for and not answered yet: the count of open calls is read first. */
+  starting: boolean
   start: () => Promise<void>
 } {
   const [status, setStatus] = useState<SecondPassStatusView | null>(null)
   const [governance, setGovernance] = useState<GovernanceStatusView | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [starting, setStarting] = useState(false)
   const unavailable = !canAnalysePast()
 
   const refresh = useCallback(async () => {
@@ -61,6 +64,7 @@ export function useSecondPass(): {
     const b = bridge()
     if (!b?.startSecondPass) return
     setMessage(null)
+    setStarting(true)
     try {
       const r = await b.startSecondPass()
       if ('reason' in r) setMessage(START_REFUSED[r.reason])
@@ -68,9 +72,10 @@ export function useSecondPass(): {
       setMessage('Could not start the analysis.')
     }
     await refresh()
+    setStarting(false)
   }, [refresh])
 
-  return { status, governance, unavailable, message, start }
+  return { status, governance, unavailable, message, starting, start }
 }
 
 const START_REFUSED: Record<Extract<SecondPassStartView, { started: false }>['reason'], string> = {

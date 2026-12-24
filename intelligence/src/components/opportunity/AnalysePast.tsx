@@ -13,11 +13,13 @@ export function AnalysePastView({
   status,
   governance,
   message,
+  starting = false,
   onStart
 }: {
   status: SecondPassStatusView | null
   governance: GovernanceStatusView | null
   message: string | null
+  starting?: boolean
   onStart: () => void
 }) {
   if (governance && !governance.opportunityPass) {
@@ -40,7 +42,7 @@ export function AnalysePastView({
         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
           <div className="h-full bg-[var(--color-mantu-accent,#7aa2ff)]" style={{ width: `${pct}%` }} />
         </div>
-        <p className="mt-2 text-xs text-white/60">One call at a time, so your Mac stays responsive. You can leave this page.</p>
+        <p className="mt-2 text-xs text-white/60">One call at a time, so your computer stays responsive. You can leave this page.</p>
       </div>
     )
   }
@@ -65,7 +67,7 @@ export function AnalysePastView({
       <button
         type="button"
         onClick={onStart}
-        disabled={!status.allowed || status.pending === 0}
+        disabled={starting || !status.allowed || status.pending === 0}
         className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium text-white/90 hover:bg-white/15 disabled:opacity-40"
       >
         Analyse past calls
@@ -76,7 +78,15 @@ export function AnalysePastView({
 
 /** Offered at the top of Coaching; absent outside Métis (a static data file cannot run it). */
 export function AnalysePast() {
-  const { status, governance, unavailable, message, start } = useSecondPass()
+  const { status, governance, unavailable, message, starting, start } = useSecondPass()
   if (unavailable) return null
-  return <AnalysePastView status={status} governance={governance} message={message} onStart={() => void start()} />
+  return (
+    <AnalysePastView
+      status={status}
+      governance={governance}
+      message={message}
+      starting={starting}
+      onStart={() => void start()}
+    />
+  )
 }

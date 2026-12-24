@@ -84,6 +84,13 @@ export type StorageFailure =
   | { status: 'degraded' }
   | { status: 'aborted' }
 
+const CLOSED_FILE = new Set(['EACCES', 'EPERM', 'OUTSIDE_ROOT', 'NOT_REGULAR', 'SIZE_LIMIT'])
+
+/** The disk did answer: this file may not be read here (no permission, a link that leaves the folder, too large). Asking
+ *  again gives the same, so a reader passes over it as over a damaged file; only a silence is worth waiting for. */
+export const isClosedFile = (answer: { status: string; code?: string }): boolean =>
+  answer.status === 'unavailable' && CLOSED_FILE.has(answer.code ?? '')
+
 /** mtime, ctime and size: the version identity the detector keys on (FileVersion in dataless.ts). */
 export type ContentVersion = Omit<FileVersion, 'path'>
 

@@ -4,6 +4,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
+import { MeetingExtractionSchema } from '@shared/brain'
 
 vi.mock('electron')
 
@@ -11,7 +12,7 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import type { StorageFs } from '../infra/storage/gateway'
 import { readConfidentialMeetingsMemo, resetConfidentialMemoForTests } from './confidential-memo'
 import { readConfidentialMeetings } from './publish'
-import { brainDir } from './store'
+import { brainDir, writeMeetingExtraction } from './store'
 
 describe('readConfidentialMeetingsMemo', () => {
   let folder: string
@@ -144,16 +145,22 @@ describe('readConfidentialMeetingsMemo', () => {
     }
   }
 
-  it('fails rather than forget the remembered team meetings when the index gives no answer', async () => {
-    const root = brainDir(s)
-    mkdirSync(root, { recursive: true })
-    const receipts = { 'team/away/one.md': { at: 1, ok: true, attempts: 0 } }
-    writeFileSync(join(root, 'index.json'), JSON.stringify({ ingested: receipts }))
+  it('fails rather than forget the remembered team meetings when nothing answers for them', async () => {
+    const key = 'team/away/one.md'
+    await writeMeetingExtraction(s, 'one', MeetingExtractionSchema.parse({ source_file: key }))
+    writeFileSync(join(brainDir(s), 'index.json'), JSON.stringify({ ingested: { [key]: { at: 1, ok: true } } }))
+
+    // The stored meeting still names it while the index is silent.
     useStorageForTests({ fs: busyFor((path) => path.endsWith('index.json')) })
+    expect([...(await readConfidentialMeetings(s))]).toEqual([key])
+    expect([...(await readConfidentialMeetingsMemo(s))]).toEqual([key])
+
+    useStorageForTests({ fs: busyFor((path) => path.endsWith('index.json') || path.endsWith('one.json')) })
     await expect(readConfidentialMeetings(s)).rejects.toThrow('brain index')
     await expect(readConfidentialMeetingsMemo(s)).rejects.toThrow('brain index')
+
     useStorageForTests()
-    expect([...(await readConfidentialMeetingsMemo(s))]).toEqual(['team/away/one.md'])
+    expect([...(await readConfidentialMeetingsMemo(s))]).toEqual([key])
   })
 
   it('fails rather than read a meetings folder that cannot be listed as holding no meeting', async () => {

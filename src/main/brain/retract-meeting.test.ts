@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -488,6 +489,43 @@ describe('confidential flag (plan D3) and crash safety', () => {
     const excise = vi.fn()
     expect(await resumePendingRetractions(s, excise)).toBe(1)
     expect(excise).not.toHaveBeenCalled() // reclassify keeps the meeting, so the extraction and ledger row stay
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('removes the pages that cite a deleted meeting even when the confidential check gets no answer', async () => {
+    rmSync(join(folder, A))
+    const citing = (): string[] => [
+      ...filesContaining(`meetings/${slugify(A)}.md)`),
+      ...filesContaining(`(../../${A})`)
+    ]
+    expect(citing().length).toBeGreaterThan(0)
+    // The meetings folder cannot be listed, so the pages cannot be written again.
+    const ask = (path: string): string => {
+      if (path === folder) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      return path
+    }
+    useStorageForTests({
+      fs: {
+        readdir: async (path) => readdir(ask(path)),
+        readFile: async (path) => readFile(ask(path)),
+        readFileBounded: async (path) => readFile(ask(path)),
+        realpath: async (path) => realpath(path),
+        stat: async (path) => stat(ask(path)),
+        lstat: async (path) => {
+          const stats = await lstat(ask(path))
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
+      }
+    })
+
+    const first = await retractMeeting(s, A)
+
+    expect(first.complete).toBe(false)
+    expect(citing()).toEqual([])
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
+
+    useStorageForTests()
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting)).toBe(1)
     expect(pendingRetractions(s)).toEqual([])
   })
 

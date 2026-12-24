@@ -30,6 +30,8 @@ export interface BrainSaw {
 }
 
 export interface AnswerProofs {
+  /** Lets a change another device made count in the next `stamp`. */
+  look(): Promise<void>
   /** Signed-in owner and brain revision; null when the brain cannot be checked, which is always a miss. */
   stamp(): string | null
   /** Changes when any saved meeting is added, edited, deleted or marked confidential. */
@@ -85,6 +87,7 @@ export function createAskMemory(host: AskMemoryHost) {
 
   async function holds(entry: CachedGeneralAnswer, general: boolean): Promise<boolean> {
     const { basis, answeredBy } = entry
+    await host.proofs.look()
     const stamp = host.proofs.stamp()
     if (!basis || !answeredBy || stamp === null) return false
     if ((RANK[answeredBy.tier] ?? -1) < needs) return false

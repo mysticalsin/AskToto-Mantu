@@ -14,10 +14,17 @@ import { writeJson } from './store'
 
 const reads: string[] = []
 let silent: string | null = null
+const listed: string[] = []
+/** Holds every file read back until it resolves, as a slow disk does. */
+let slow: Promise<void> | null = null
 const storage = {
-  readdir: (path: string) => readdir(path),
+  readdir: (path: string) => {
+    listed.push(path)
+    return readdir(path)
+  },
   readFile: async (path: string): Promise<Buffer> => {
     reads.push(path)
+    await slow
     if (silent && path.endsWith(silent)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
     return readFile(path)
   },
@@ -45,7 +52,9 @@ beforeEach(() => {
   for (const kind of ['person', 'account', 'deal'])
     mkdirSync(join(folder, '.brain', 'entities', kind), { recursive: true })
   reads.length = 0
+  listed.length = 0
   silent = null
+  slow = null
   useStorageForTests({ fs: storage })
 
   entity('person', 'zoe-martin', 'Zo\u00eb Martin', ['Z. Martin'])
@@ -68,7 +77,10 @@ beforeEach(() => {
   file('corrections.json', [rename(0, 'Northwind Group')])
   file('corrections-laptop.json', [rename(1, 'Northwind SA')])
 })
-afterEach(() => rmSync(folder, { recursive: true, force: true }))
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(folder, { recursive: true, force: true })
+})
 
 describe('loadAliasMap', () => {
   it('gives exactly the map readAliasMap gives, keys in the same order', async () => {
@@ -95,5 +107,33 @@ describe('loadAliasMap', () => {
   it('fails when a file does not answer, rather than leaving its record out', async () => {
     silent = 'northwind.json'
     await expect(loadAliasMap(s)).rejects.toBeInstanceOf(AliasMapUnavailableError)
+  })
+
+  it('lets a later caller wait for a slow build instead of starting a second one', async () => {
+    let answer = (): void => {}
+    slow = new Promise<void>((resolve) => (answer = resolve))
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const first = loadAliasMap(s)
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0))
+    clock.mockReturnValue(start + 60_000)
+    const second = loadAliasMap(s)
+    answer()
+    expect([...(await second)]).toEqual([...(await first)])
+    expect(listed.filter((p) => p.endsWith('person'))).toHaveLength(1)
+  })
+
+  it('downloads an entity file that is only in the cloud and knows its names', async () => {
+    entity('account', 'cloudco', 'Cloudco', ['Skyline'])
+    useStorageForTests({
+      fs: storage,
+      detector: {
+        classify: async (files) =>
+          new Map(
+            files.map((f) => [f.path, f.path.endsWith('cloudco.json') ? ('dataless' as const) : ('local' as const)])
+          )
+      }
+    })
+    expect((await loadAliasMap(s)).has('skyline')).toBe(true)
   })
 })

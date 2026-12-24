@@ -19,6 +19,7 @@ import { decodeSavedMeetingAsync, readSavedFile, resolveMeetingsFolder } from '.
 import { mapWithConcurrency } from '../infra/concurrency'
 import { reclassifyMeeting, type ReclassifyDeps } from './call-type-reclassify'
 import { retractMeeting } from './retract-meeting'
+import { meetingKeyOf } from './confidential-sources'
 import { extractionSlug } from './inputs'
 import { listMeetingExtractions, readIndexAsync, readMeetingExtraction, removeMeetingExtraction } from './store'
 
@@ -201,7 +202,7 @@ export async function retractAllRecruiting(s: Settings, port: CallTypeIngestPort
     const x = readMeetingExtraction(s, slug)
     const callType = x?.call_type
     if (!x || callType?.category !== 'recruiting' || !x.source_file) continue
-    const key = basename(x.source_file)
+    const key = meetingKeyOf(x.source_file)
     await retractMeeting(s, key, { reason: 'policy' })
     removeMeetingExtraction(s, slug)
     await port.updateIndex(s, (idx) => {

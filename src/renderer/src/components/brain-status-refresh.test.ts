@@ -9,6 +9,7 @@ import {
   brainStatusIsWorking,
   brainStatusPollInterval,
   createBrainSnapshotRead,
+  createReadAgainRule,
   createStatusSequencer,
   failStatusRead,
   shouldRefreshAfterBrainStatus,
@@ -259,5 +260,41 @@ describe('in-app Intelligence status refresh', () => {
       await expect(done).resolves.toEqual({ ok: false })
       expect(w.calls).toEqual([`error:${INTELLIGENCE_STATUS_UNAVAILABLE}`])
     })
+  })
+})
+
+describe('when the page reads everything again', () => {
+  const after = (revision: number | undefined, isWorking = false) => ({ firstRead: false, revision, isWorking })
+  const during = (revision: number | undefined, isWorking = false) => ({ firstRead: true, revision, isWorking })
+
+  it('asks nothing for the revision already shown, and once for a newer one', () => {
+    const rule = createReadAgainRule()
+    rule.shown(7)
+    expect(rule.wanted(after(7))).toBe(false)
+    expect(rule.wanted(after(8))).toBe(true)
+    expect(rule.wanted(after(8))).toBe(false)
+  })
+
+  it('waits for the first read, then asks once if that read brought an older revision', () => {
+    const rule = createReadAgainRule()
+    expect(rule.wanted(during(7))).toBe(false)
+    rule.shown(6)
+    expect(rule.wanted(after(7))).toBe(true)
+    expect(rule.wanted(after(7))).toBe(false)
+  })
+
+  it('asks once when a run that was at work during the first read has ended', () => {
+    const rule = createReadAgainRule()
+    expect(rule.wanted(during(7, true))).toBe(false)
+    rule.shown(7)
+    expect(rule.wanted(after(7))).toBe(true)
+    expect(rule.wanted(after(7))).toBe(false)
+  })
+
+  it('asks once after a first read that showed nothing', () => {
+    const rule = createReadAgainRule()
+    expect(rule.wanted(during(7))).toBe(false)
+    expect(rule.wanted(after(7))).toBe(true)
+    expect(rule.wanted(after(7))).toBe(false)
   })
 })

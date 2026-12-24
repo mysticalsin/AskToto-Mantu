@@ -31,6 +31,10 @@ export async function listSavedMeetingFiles(folder: string): Promise<string[]> {
  *  team meeting's MeetingRefs and commitments carry, so it is what the exclusion set must contain. */
 export const TEAM_KEY_PREFIX = 'team/'
 
+/** The key everything learned from a meeting is filed under: its file name, or the whole key for one from a shared
+ *  folder. Its file name alone would name the owner's own meeting of that name. */
+export const meetingKeyOf = (source: string): string => (source.startsWith(TEAM_KEY_PREFIX) ? source : basename(source))
+
 function teamMeetingKey(teamFolder: string, file: string): string {
   return `${TEAM_KEY_PREFIX}${basename(teamFolder) || 'team'}/${file}`
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DashboardData } from '../types/data'
 import {
   brainStatusIsWorking,
+  READ_AGAIN_AFTER_FAILURE_MS,
   startSingleFlightStatusPolling,
   shouldReloadForBrainStatus,
   type BrainStatusSnapshot
@@ -49,6 +50,7 @@ export function useDashboardData(): State & {
     // The first read brings the revision it shows, so only a status that says something else needs another read.
     let firstRead = true
     let lastRevision: number | undefined
+    let failedAt = Infinity
     const fromBrain = async (): Promise<DashboardData> => {
       const { brainToDashboard } = await import('./brainAdapter')
       const brain = await window.intelligence!.getData()
@@ -81,20 +83,22 @@ export function useDashboardData(): State & {
     const load = (): void => {
       const myId = ++requestId
       lastLoadAt = Date.now()
+      failedAt = Infinity
       ;(window.intelligence ? fromBrain() : fromFile())
         .then((data) => {
           if (!cancelled && myId === requestId) setState({ data, loading: false, error: null, stale: null })
         })
         .catch((err: Error) => {
-          if (!cancelled && myId === requestId)
-            setState((prev) => ({
-              data: prev.data,
-              loading: false,
-              // With no snapshot to fall back on this is fatal and replaces the view. With one, keep
-              // showing it and mark it stale rather than discarding the failure.
-              error: prev.data ? null : err.message,
-              stale: prev.data ? err.message : null
-            }))
+          if (cancelled || myId !== requestId) return
+          failedAt = Date.now()
+          setState((prev) => ({
+            data: prev.data,
+            loading: false,
+            // With no snapshot to fall back on this is fatal and replaces the view. With one, keep
+            // showing it and mark it stale rather than discarding the failure.
+            error: prev.data ? null : err.message,
+            stale: prev.data ? err.message : null
+          }))
         })
         .finally(() => {
           firstRead = false
@@ -161,6 +165,8 @@ export function useDashboardData(): State & {
           return st
         }
         const now = Date.now()
+        // A load that failed is tried again while the status answers: nothing else would take the error away.
+        if (now - failedAt >= READ_AGAIN_AFTER_FAILURE_MS) wasUnavailable = true
         if (
           shouldReloadForBrainStatus({
             status: st,

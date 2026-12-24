@@ -41,28 +41,41 @@ export function shouldRefreshAfterBrainStatus({
   return revisionChanged || shouldRefreshAfterBrainStatusTransition(wasWorking, isWorking)
 }
 
+/** How long after a failed read the page asks again, while the status goes on answering. */
+export const READ_AGAIN_AFTER_FAILURE_MS = 10_000
+
 /**
  * When the page reads everything again. Its first read brings the revision it shows, so only a status that says something
- * else needs another one; a status that comes while that first read is under way decides nothing yet.
+ * else needs another one; a status that comes while that first read is under way decides nothing yet. A read that failed
+ * is asked for again until one succeeds: on a slow disk nothing else would take the error off the page.
  */
 export function createReadAgainRule(): {
   shown(revision: number | undefined): void
+  failed(): void
   wanted(now: { firstRead: boolean; revision: number | undefined; isWorking: boolean }): boolean
 } {
   let previousRevision: number | undefined
   let wasWorking = false
+  let failedAt: number | undefined
   return {
     shown: (revision) => {
       previousRevision ??= revision
+      failedAt = undefined
+    },
+    failed: () => {
+      failedAt = Date.now()
     },
     wanted: ({ firstRead, revision, isWorking }) => {
       if (firstRead) {
         wasWorking ||= isWorking
         return false
       }
-      const again = shouldRefreshAfterBrainStatus({ previousRevision, revision, wasWorking, isWorking })
+      const again =
+        shouldRefreshAfterBrainStatus({ previousRevision, revision, wasWorking, isWorking }) ||
+        (failedAt !== undefined && Date.now() - failedAt >= READ_AGAIN_AFTER_FAILURE_MS)
       if (typeof revision === 'number') previousRevision = revision
       wasWorking = isWorking
+      if (again) failedAt = undefined
       return again
     }
   }

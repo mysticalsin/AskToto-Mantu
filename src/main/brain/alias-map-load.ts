@@ -3,14 +3,15 @@
  *
  * What each entity file says for the map is remembered per file version, so only changed files are read again.
  * A file the disk gave no answer for is not a missing file: the load fails then, because a caller that writes would
- * otherwise make a second record for a known one. A damaged or undecryptable file is skipped, as in readAliasMap.
+ * otherwise make a second record for a known one. A damaged or undecryptable file, or one that may not be read here, is
+ * skipped, as in readAliasMap.
  */
 import { basename, join } from 'node:path'
 import type { EntityKind } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readDownloading } from '../infra/storage/background-download'
-import type { FileClass } from '../infra/storage/gateway'
+import { isClosedFile, type FileClass } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { assertMemoryOpen, currentPartitionId, runInPartition } from '../memory-partition/memory-access'
 import { decodeSavedResult, resolveMeetingsFolder } from '../transcripts'
@@ -21,6 +22,7 @@ import {
   isConflictCopyName,
   journalFrom,
   parseJournalBytes,
+  readAliasMap,
   type AliasMap,
   type ParsedJournalFile
 } from './corrections'
@@ -76,6 +78,19 @@ export async function loadAliasMap(s: Settings): Promise<AliasMap> {
   return new Map(await shared.build)
 }
 
+/**
+ * For a removal, which no other file's silence may hold back: it then goes by the records that can be read, like every
+ * other step of a removal. `complete` is false, since a silent record may still name what was removed.
+ */
+export async function aliasMapForRemoval(s: Settings): Promise<{ map: AliasMap; complete: boolean }> {
+  try {
+    return { map: await loadAliasMap(s), complete: true }
+  } catch (error) {
+    if (!(error instanceof AliasMapUnavailableError)) throw error
+    return { map: readAliasMap(s), complete: false }
+  }
+}
+
 async function read(folder: string, root: string): Promise<AliasMap> {
   const gateway = storageAt(folder)
   const names = async (rel: string): Promise<string[]> => {
@@ -111,12 +126,12 @@ async function read(folder: string, root: string): Promise<AliasMap> {
 
   /** A file's bytes, or null when there is no file to read. */
   const bytesOf = async (rel: string, fileClass: FileClass | undefined): Promise<Buffer | null> => {
-    if (fileClass?.status === 'missing') return null
+    if (fileClass && (fileClass.status === 'missing' || isClosedFile(fileClass))) return null
     if (!fileClass || !('version' in fileClass)) throw new AliasMapUnavailableError()
     if (!fileClass.isRegular) return null
     // A cloud-only file is downloaded, as the synchronous read does.
     const result = await (fileClass.status === 'ok' ? gateway.read(rel) : readDownloading(gateway, rel))
-    if (result.status === 'missing') return null
+    if (result.status === 'missing' || isClosedFile(result)) return null
     if (result.status !== 'ok') throw new AliasMapUnavailableError()
     return result.bytes
   }

@@ -170,7 +170,11 @@ export function BrainView({
         writeSettings(settings)
       }
     )
-    return createBrainRefresh(full.read, full.apply, full.fail, () => {
+    const failed = (message: string): void => {
+      readAgain.failed()
+      full.fail(message)
+    }
+    return createBrainRefresh(full.read, full.apply, failed, () => {
       setLoading(false)
       meetingList.firstReadEnded()
     })
@@ -287,7 +291,7 @@ export function BrainView({
 
   useEffect(() => {
     if (readAgain.wanted({ firstRead: loading, revision: status?.revision, isWorking: statusWorking })) void refresh()
-  }, [loading, status?.revision, statusWorking, readAgain, refresh])
+  }, [loading, status, statusWorking, readAgain, refresh])
 
   const startBackfill = useCallback(async (): Promise<void> => {
     setBackfilling(true)

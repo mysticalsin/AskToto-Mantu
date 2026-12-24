@@ -249,6 +249,33 @@ describe('the dashboard answer and the store on disk', () => {
     expect(await readBrainDashboard(s)).not.toBe(first)
   })
 
+  it('gives no page when the confidential check fails, and the page once it answers', async () => {
+    vi.mocked(readConfidentialMeetingsMemo).mockRejectedValueOnce(new Error('the disk did not answer'))
+
+    await expect(readBrainDashboard(s)).rejects.toThrow('did not answer')
+
+    expect((await readBrainDashboard(s)).deals.map((d) => d.id)).toEqual(['first'])
+  })
+
+  it('builds again after an answer made without the merged names', async () => {
+    writeFileSync(join(brainDir(s), 'corrections.json'), '')
+    useStorageForTests({
+      fs: watchedFs((call, path) => {
+        if (call !== 'read' && path.endsWith('corrections.json')) {
+          throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+        }
+      })
+    })
+    const without = await readBrainDashboard(s)
+    expect(without.deals.map((d) => d.id)).toEqual(['first'])
+
+    useStorageForTests()
+    const whole = await readBrainDashboard(s)
+
+    expect(whole).not.toBe(without)
+    expect(await readBrainDashboard(s)).toBe(whole)
+  })
+
   it('does not keep an answer built while a person was being forgotten', async () => {
     await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
     let during: string[] = []

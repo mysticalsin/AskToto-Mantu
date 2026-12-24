@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AsyncResource } from 'node:async_hooks'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -11,6 +12,7 @@ const audit = vi.hoisted(() => vi.fn())
 vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
 
+import type { StorageFs } from '../infra/storage/gateway'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { configureErasureFence } from '../memory-partition/erasure-fence'
 import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
@@ -457,6 +459,53 @@ describe('the backfill', () => {
     expect(calls).toBe(1)
     expect(readMeetingExtraction(s, slugify(g))!.opportunity).toBeUndefined()
     expect(await pendingSecondPass(s)).toEqual([])
+  })
+})
+
+describe('a disk that is slow or only in the cloud', () => {
+  /** The real disk, except that the content of one stored meeting does not answer. */
+  const silentFor = (name: string): StorageFs => ({
+    readdir: (path) => readdir(path),
+    readFile: async (path) => {
+      if (path.endsWith(name)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      return readFile(path)
+    },
+    realpath: (path) => realpath(path),
+    stat: (path) => stat(path),
+    lstat: async (path) => {
+      const stats = await lstat(path)
+      return { isSymbolicLink: stats.isSymbolicLink(), stats }
+    }
+  })
+
+  it('counts and lists a stored meeting that is only in the cloud', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    useStorageForTests({
+      detector: { classify: async (found) => new Map(found.map((x) => [x.path, 'dataless' as const])) }
+    })
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 1 })
+    expect(await pendingSecondPass(s)).toMatchObject([{ file: f }])
+  })
+
+  it('never says there is nothing to do while a stored meeting does not answer, and can be asked again', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    useStorageForTests({ fs: silentFor(`${slugify(f)}.json`) })
+    await expect(pendingSecondPass(s)).rejects.toThrow('did not answer')
+    await expect(startSecondPassBackfill(s, deps)).rejects.toThrow('did not answer')
+    // the failed start must not leave a run "in progress" behind
+    useStorageForTests()
+    expect(await run()).toEqual({ started: true, total: 1 })
+  })
+
+  it('does not keep a count that was made while a stored meeting did not answer', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    useStorageForTests({ fs: silentFor(`${slugify(f)}.json`) })
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 0 })
+    useStorageForTests()
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 1 })
   })
 })
 

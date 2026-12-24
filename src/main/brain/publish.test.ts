@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -14,7 +15,7 @@ import {
   type Confidence,
   type MeetingExtraction
 } from '@shared/brain'
-import { writeDeal, writeAccount, writePerson, writeMeetingExtraction, writeIndex, slugify } from './store'
+import { brainDir, writeDeal, writeAccount, writePerson, writeMeetingExtraction, writeIndex, slugify } from './store'
 import { readAliasMap } from './corrections'
 import { ingestExtraction } from './ingest'
 import { storageAt, useStorageForTests } from '../infra/storage/meetings-storage'
@@ -872,6 +873,79 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       await publishMeetingCard(s, teamKey)
 
       expect(existsSync(join(wikiDir(s), 'meetings', `${slugify('alice-pricing.md')}.md`))).toBe(false)
+    })
+  })
+
+  describe('a meeting that must stay hidden gets no card while its publication waits or the disk is silent', () => {
+    const name = 'pricing.md'
+    const card = (): string => join(wikiDir(s), 'meetings', `${slugify(name)}.md`)
+    const write = (confidential: boolean): void =>
+      writeMeetingFile(folder, name, { date: '2026-01-01', title: 'Pricing', confidential })
+
+    beforeEach(async () => {
+      write(false)
+      await publishMeetingCard(s, name)
+      expect(existsSync(card())).toBe(true)
+    })
+    afterEach(() => useStorageForTests())
+
+    /** The real disk, with a step before each question about a path. */
+    const onEveryAsk = (step: (path: string) => void): void => {
+      const ask = (path: string): string => {
+        step(path)
+        return path
+      }
+      useStorageForTests({
+        fs: {
+          readdir: async (path) => readdir(ask(path)),
+          readFile: async (path) => readFile(ask(path)),
+          readFileBounded: async (path) => readFile(ask(path)),
+          realpath: async (path) => realpath(path),
+          stat: async (path) => stat(ask(path)),
+          lstat: async (path) => {
+            const stats = await lstat(ask(path))
+            return { isSymbolicLink: stats.isSymbolicLink(), stats }
+          }
+        }
+      })
+    }
+
+    it('takes the card of a deleted meeting away without first matching any name', async () => {
+      rmSync(join(folder, name))
+      // The knowledge store is silent; the card's own folder still answers.
+      onEveryAsk((path) => {
+        if (path.startsWith(brainDir(s))) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      })
+      aliasScans.n = 0
+
+      expect(await publishMeetingCard(s, name)).toBe(true)
+
+      expect(existsSync(card())).toBe(false)
+      expect(aliasScans.n).toBe(0)
+    })
+
+    it('takes the card away when the meeting is flagged while names are being matched', async () => {
+      // A new record, so the names are read from the disk again.
+      await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+      let flagged = false
+      onEveryAsk((path) => {
+        if (!path.endsWith('sam-sample.json')) return
+        flagged = true
+        write(true)
+      })
+
+      await publishMeetingCard(s, name)
+
+      expect(flagged).toBe(true)
+      expect(existsSync(card())).toBe(false)
+    })
+
+    it('trusts the flag in the meeting over an older list handed to it', async () => {
+      write(true)
+
+      await publishMeetingCard(s, name, new Set())
+
+      expect(existsSync(card())).toBe(false)
     })
   })
 

@@ -44,8 +44,10 @@ import {
   pruneDeletedMeetingFromGraph,
   renderNativeGraphHtml,
   buildGraph,
-  graphifyStatus
+  graphifyStatus,
+  scheduleRebuild
 } from './graphify'
+import { useStorageForTests } from './infra/storage/meetings-storage'
 
 // Graph shaped like real graphify output: each concept node is owned by ONE note (its source_file),
 // and the other note links to the same concept node cross-file. This is how shared people/topics
@@ -434,5 +436,51 @@ describe('pruneGraphData and pruneDeletedMeetingFromGraph', () => {
     await pruneDeletedMeetingFromGraph('2026-06-02_owens.md')
     expect(existsSync(jsonPath)).toBe(false)
     expect(existsSync(htmlPath)).toBe(false)
+  })
+})
+
+// A check that gets no answer must never read as "nothing is confidential".
+describe('a graph asked for while the disk does not say which meetings are confidential', () => {
+  let folder: string
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-graphsilent-'))
+    store.settings = {
+      graphifyEnabled: true,
+      graphifyAutoRebuild: true,
+      publishBrainPages: false,
+      meetingsFolder: folder
+    } as Settings
+    const busy = async (): Promise<never> => {
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+    }
+    useStorageForTests({
+      fs: { readdir: busy, readFile: busy, readFileBounded: busy, realpath: busy, stat: busy, lstat: busy }
+    })
+    h.execFileImpl.mockReset()
+    h.execFileImpl.mockResolvedValue({ stdout: '', stderr: '' })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    useStorageForTests()
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  it('schedules nothing and still lets the save that asked go on', async () => {
+    vi.useFakeTimers()
+    const settled = vi.fn()
+
+    await scheduleRebuild(undefined, settled)
+    expect(settled).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.execFileImpl).not.toHaveBeenCalled()
+  })
+
+  it('says why a manual rebuild did not build', async () => {
+    const status = await buildGraph(false)
+
+    expect(status.error).toContain('could not read which meetings are confidential')
+    expect(status.building).toBe(false)
+    expect(h.execFileImpl.mock.calls.filter(([, args]) => String(args?.[0]).endsWith('graphify_runner.py'))).toEqual([])
   })
 })

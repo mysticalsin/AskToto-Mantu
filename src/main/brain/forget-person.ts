@@ -14,7 +14,7 @@ import {
 } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
-import { loadAliasMap } from './alias-map-load'
+import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
 import { resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
 import { addSuppressedForms, SuppressionListUnreadableError } from './forget-suppress'
@@ -172,10 +172,11 @@ export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetRe
 }
 
 async function forgetLocked(s: Settings, requested: string): Promise<ForgetResult> {
-  const aliasMap = await loadAliasMap(s)
-  const slug = resolveEntitySlug(aliasMap, 'person', requested)
+  const names = await aliasMapForRemoval(s)
+  const slug = resolveEntitySlug(names.map, 'person', requested)
   const person = readPerson(s, slug) ?? readPerson(s, slugify(requested))
   if (!person) {
+    if (!names.complete) throw new AliasMapUnavailableError() // a silent record may be this person's: not "unknown"
     // A previous run may have deleted the entity and then failed to refresh the wiki indexes; finish that here.
     if (s.publishBrainPages) await publishIndexes(s).catch(() => undefined)
     return { ok: true, found: false, idHash: personIdHash(slugify(requested)) }
@@ -259,10 +260,10 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     removedKeys,
     survivingKeys: new Set(),
     matches: (json) => m(json),
-    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
+    resolveDeal: (key) => resolveEntitySlug(names.map, 'deal', key)
   }
   const journal = await scrubLiveJournal(s, scope)
-  let complete = journal.ok && !unscrubbed
+  let complete = journal.ok && !unscrubbed && names.complete
   counts.journal = journal.tombstoned + journal.redacted
   try {
     const marks = scrubHumanMarks(await readHumanMarks(s), scope)
@@ -302,44 +303,34 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   counts.graph = graph.removedNodes + graph.removedEdges
   if (counts.graph > 0) await writeGraph(s, graph.graph)
 
+  // 6. Published wiki pages, whatever happened above. A page that cannot be written again now (nothing says which
+  // meetings are confidential, or the names cannot be matched) is removed: none may go on naming the person.
+  const confidential = s.publishBrainPages ? await readConfidentialMeetings(s).catch(() => null) : null
+  if (s.publishBrainPages && !confidential) complete = false
+  try {
+    for (const v of new Set([slug, id, ...tombIds])) {
+      const done = await removeFromWiki(s, 'person', v)
+      if (done) counts.wiki_pages += 1
+      complete = done && complete
+    }
+    for (const key of changed) {
+      const i = key.indexOf(':')
+      const [kind, page] = [key.slice(0, i) as EntityKind, key.slice(i + 1)]
+      const written = confidential && (await publishEntity(s, kind, page, confidential))
+      const done = written || (await removeFromWiki(s, kind, page))
+      if (done) counts.wiki_pages += 1
+      complete = done && complete
+    }
+    for (const file of files) {
+      const written = confidential && (await publishMeetingCard(s, file, confidential))
+      complete = (written || (await removeMeetingCard(s, file))) && complete
+    }
+  } catch (error) {
+    mainLog.warn(`[brain] wiki pages could not be refreshed after an erasure: ${String(error)}`)
+    complete = false
+  }
   if (!complete) {
     // Keep the entity: it still names the forms, so running the erasure again can finish the job.
-    auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
-    return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
-  }
-
-  // 6. Published wiki pages, BEFORE the entity goes: a wiki failure must leave the entity in place (it still names the
-  // forms), so the caller sees complete:false and running the erasure again finishes the job.
-  const confidential = await readConfidentialMeetings(s).catch(() => null)
-  let wikiOk = confidential !== null
-  if (confidential) {
-    try {
-      for (const v of new Set([slug, id, ...tombIds])) {
-        const done = await removeFromWiki(s, 'person', v)
-        if (done) counts.wiki_pages += 1
-        wikiOk = done && wikiOk
-      }
-      for (const key of changed) {
-        const i = key.indexOf(':')
-        const kind = key.slice(0, i) as EntityKind
-        const done = s.publishBrainPages
-          ? await publishEntity(s, kind, key.slice(i + 1), confidential)
-          : await removeFromWiki(s, kind, key.slice(i + 1))
-        wikiOk = done && wikiOk
-        if (done) counts.wiki_pages += 1
-      }
-      for (const file of files) {
-        const done = s.publishBrainPages
-          ? await publishMeetingCard(s, file, confidential)
-          : await removeMeetingCard(s, file)
-        wikiOk = done && wikiOk
-      }
-    } catch (error) {
-      mainLog.warn(`[brain] wiki pages could not be refreshed after an erasure: ${String(error)}`)
-      wikiOk = false
-    }
-  }
-  if (!wikiOk) {
     auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
     return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
   }

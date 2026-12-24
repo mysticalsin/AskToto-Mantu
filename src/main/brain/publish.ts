@@ -26,7 +26,7 @@ import {
 import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, writeSaved, parseRecapMarkdown } from '../transcripts'
 import { listEntities, readAccount, readDeal, readMeetingExtraction, listMeetingExtractions, slugify } from './store'
-import { loadAliasMap } from './alias-map-load'
+import { AliasMapUnavailableError, loadAliasMap } from './alias-map-load'
 import { resolveEntitySlug, type AliasMap } from './corrections'
 import { isUser, readContact } from './who-said'
 import {
@@ -397,6 +397,7 @@ export async function removeFromWiki(s: Settings, kind: EntityKind, id: string, 
 }
 
 export async function removeMeetingCard(s: Settings, file: string): Promise<boolean> {
+  if (file.startsWith(TEAM_KEY_PREFIX)) return true // it has no card; its file name can be one of the owner's own
   return removeGeneratedPage(meetingCardPath(s, file))
 }
 
@@ -444,14 +445,14 @@ export async function publishMeetingCard(
   if (!base.endsWith('.md')) return true
   const folder = resolveMeetingsFolder(s)
   const path = join(folder, base)
-  if (!existsSync(path)) return removeMeetingCard(s, base) // nothing else may fail or delay this
+  // Gone or known to be confidential: nothing else may fail or delay this.
+  if (!existsSync(path) || knownConfidential?.has(base)) return removeMeetingCard(s, base)
   ensureWikiDirs(s)
   // QA MQA-152: the alias map reads every entity file, so a batch caller hands its own down. Awaited before the
   // meeting is looked at: one deleted or flagged during this wait gets no card. Null: the disk gave no answer.
   const aliases = knownAliases === undefined ? await loadAliasMap(s).catch(() => null) : knownAliases
   // Only this file decides about its card, so a lone call asks for no other.
-  const hidden = knownConfidential ? knownConfidential.has(base) : (await readFlaggedFiles(folder, [base])).length > 0
-  if (hidden) return removeMeetingCard(s, base)
+  if (!knownConfidential && (await readFlaggedFiles(folder, [base])).length > 0) return removeMeetingCard(s, base)
   let raw: string
   try {
     const maxBytes = getMeetingSpeechReadLimitBytes()
@@ -713,12 +714,16 @@ export async function publishAll(s: Settings): Promise<void> {
   // The alias map is read once too (QA MQA-152): no page below mutates an entity, so one map serves every card.
   // No answer does not stop the run: confidential cards and pages must still go.
   const aliases = await loadAliasMap(s).catch(() => null)
+  let cards = 0
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential)
   }
   for (const slug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, slug)
-    if (x?.source_file && isSalesReadable(x)) await publishMeetingCard(s, x.source_file, confidential, aliases)
+    if (!x?.source_file || !isSalesReadable(x)) continue
+    cards += 1
+    await publishMeetingCard(s, x.source_file, confidential, aliases)
   }
   await publishIndexes(s, confidential)
+  if (cards > 0 && !aliases) throw new AliasMapUnavailableError() // no card could be written again: not done yet
 }
