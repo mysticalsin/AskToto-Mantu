@@ -727,8 +727,8 @@ export function Settings({
                             disabled={settings.managedKeys.includes('recordingConsent')}
                           />
                           <ToggleRow
-                            label="Require consent reminder"
-                            desc='Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
+                            label="Show the listening reminder"
+                            desc='"Métis is listening. Make sure everyone has consented." comes up every time Listen starts. Off, it comes up only once after somebody objected to a recording.'
                             on={settings.requireConsentIndicator}
                             onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
                             disabled={settings.managedKeys.includes('requireConsentIndicator')}
