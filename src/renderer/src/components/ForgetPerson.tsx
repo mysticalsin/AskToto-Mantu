@@ -4,6 +4,15 @@ import { TextButton } from './ui'
 
 type Stage = 'idle' | 'confirm' | 'working' | 'partial' | 'done'
 
+/** In place of a record that is gone: what its erasure reported, otherwise that it may have been merged. */
+export function RecordGone({ told }: { told: string }): JSX.Element {
+  return (
+    <div className="flex flex-col items-center gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-4 py-8 text-center text-[12px] text-[color:var(--color-ink-3)]">
+      <p role="status">{told || 'This record no longer exists. It may have been merged into another entity.'}</p>
+    </div>
+  )
+}
+
 /**
  * "Forget this person": a data-subject erasure. Two steps (ask, then confirm in words), because it cannot be undone.
  * The wording says exactly what goes and what stays: the person disappears from every record, quote, promise and
@@ -15,11 +24,14 @@ type Stage = 'idle' | 'confirm' | 'working' | 'partial' | 'done'
 export function ForgetPerson({
   id,
   name,
+  onTold,
   onDone,
   onError
 }: {
   id: string
   name: string
+  /** What the erasure reported, before the refresh: a finished one takes this record, and so this card, off the page. */
+  onTold: (summary: string) => void
   /** The caller reports its own refresh failures and must not reject: erase() swallows a rejection. */
   onDone: () => Promise<void>
   onError: (msg: string | null) => void
@@ -48,13 +60,13 @@ export function ForgetPerson({
     const left = unread
       ? ` ${unread} saved ${unread === 1 ? 'copy' : 'copies'} could not be read and may still mention them.`
       : ''
-    setSummary(
-      !r.found
-        ? 'Nothing to forget: this person is already gone.'
-        : r.complete
-          ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.${left}`
-          : 'Part of the erasure could not finish. Nothing else was lost; try again.'
-    )
+    const told = !r.found
+      ? 'Nothing to forget: this person is already gone.'
+      : r.complete
+        ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.${left}`
+        : 'Part of the erasure could not finish. Nothing else was lost; try again.'
+    setSummary(told)
+    onTold(told)
     const partial = r.found && !r.complete
     setStage(partial ? 'partial' : 'done')
     try {

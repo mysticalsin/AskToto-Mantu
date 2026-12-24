@@ -326,6 +326,19 @@ beforeEach(async () => {
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
 
 describe('before the erasure (the residue is real)', () => {
+  it('takes the notes that name the person out of the index, and leaves the others', async () => {
+    const idx = readIndex(s)
+    const others = 'Person "Dana Roe" is linked to multiple accounts: Acme, Bolt'
+    await writeIndex(s, {
+      ...idx,
+      warnings: ['Person "Quentin Vale" is linked to multiple accounts: Acme, Bolt', others]
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+
+    expect(readIndex(s).warnings).toEqual([others])
+  })
+
   it('the person is spread over many stores', () => {
     expect(filesContaining('quentin', 'vale').length).toBeGreaterThan(8)
   })
@@ -516,6 +529,14 @@ describe('forgetPerson while the disk does not answer', () => {
     await writePerson(s, 'bo-larsen', PersonEntitySchema.parse({ id: 'bo-larsen', name: 'Bo Larsen' }))
     noAnswer((path) => basename(path) === 'bo-larsen.json', 'EIO')
   }
+
+  it('is not finished while the index is silent: a note in it may name him', async () => {
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: false })
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+  })
 
   /** What still names him, apart from the person files a retry needs. */
   const stillNamed = (): string[] => {

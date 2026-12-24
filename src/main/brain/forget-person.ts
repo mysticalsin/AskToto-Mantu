@@ -19,6 +19,7 @@ import { addSuppressedForms, erasureFinished, SuppressionListUnreadableError } f
 import { makeMatcher, scrubEntity, scrubExtractionOf } from './forget-scrub'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
+import { updateIndex } from './ingest'
 import { forgetPersonFromAgendaMemory } from './agenda-memory'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
@@ -79,8 +80,9 @@ export { scrubExtractionOf } from './forget-scrub'
  *  3. every OTHER entity (accounts, deals, people) loses the items and list entries that mention them;
  *  4. the correction journal and the human marks, then every journal / index / marks copy (conflict copies, preserved
  *     copies, escrow, the v1 backup), through S1's scrubbers: an entry naming them becomes a content-free tombstone;
- *  5. the graph node and its edges; 6. the published wiki pages; 7. their entity file and merge tombstones, then the
- *     wiki indexes. A wiki failure keeps the entity and reports complete:false, so running the erasure again finishes it.
+ *  5. the graph node and its edges, and the notes in the index that name them; 6. the published wiki pages;
+ *  7. their entity file and merge tombstones, then the wiki indexes. A wiki failure keeps the entity and reports
+ *     complete:false, so running the erasure again finishes it.
  * The receipt is counts and a short hash of the entity id, never a name. The meeting TRANSCRIPTS are the user's own
  * records and are not touched here: delete a meeting to delete its transcript.
  */
@@ -307,6 +309,18 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   })
   counts.graph = graph.removedNodes + graph.removedEdges
   if (counts.graph > 0) await writeGraph(s, graph.graph)
+  // "… is linked to multiple accounts": such a note would stand in the index, and on the page, until the next reading.
+  try {
+    let asked = false
+    await updateIndex(s, (idx) => {
+      asked = true
+      idx.warnings = idx.warnings.filter((note) => !m(note))
+    })
+    complete = asked && complete // an index that cannot be read drops the change
+  } catch (error) {
+    mainLog.warn(`[brain] the notes in the index could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
 
   // 6. Published wiki pages, whatever happened above. A page that cannot be written again now (nothing says which
   // meetings are confidential, or the names cannot be matched) is removed: none may go on naming the person.
