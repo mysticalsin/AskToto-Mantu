@@ -1,5 +1,5 @@
 /** Settings, AI Models: every speech model, with its own download, use and remove. */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SpeechModelAction, SpeechModelCard, SpeechModelsReply } from '@shared/speech-model-cards'
 import type { SpeechModelProblem } from '@shared/speech-model-choice'
 import type { SpeechModelId } from '@shared/speech-model-table'
@@ -7,7 +7,7 @@ import { formatWhisperTierSize } from '@shared/whisper-device-tier'
 import { TextButton } from '../../components/ui'
 import { dispatchSpeechTierChanged } from './speech-tier-store'
 
-const WARNINGS: Readonly<Record<SpeechModelProblem, string>> = {
+export const WARNINGS: Readonly<Record<SpeechModelProblem, string>> = {
   slow: 'Too slow here for live meetings',
   memory: 'May slow this computer down',
   cores: 'May slow this computer down',
@@ -30,6 +30,8 @@ function status(card: SpeechModelCard): string {
       return 'Ready to use'
     case 'in-use':
       return 'In use'
+    case 'selected':
+      return 'Selected'
     case 'included':
       return 'Included with Métis'
     case 'blocked':
@@ -46,6 +48,7 @@ const ACTIONS: Readonly<Record<SpeechModelCard['state'], readonly (readonly [str
     ['Remove', 'remove']
   ],
   'in-use': [['Remove', 'remove']],
+  selected: [['Remove', 'remove']],
   included: [['Use', 'use']],
   blocked: []
 }
@@ -100,25 +103,37 @@ export function SpeechModelCardList({
 type Bridge = (request?: { action: SpeechModelAction; id?: SpeechModelId }) => Promise<SpeechModelsReply>
 
 export function SpeechModelCards({
-  onUse
+  onUse,
+  onCards,
+  choice
 }: {
   /** Saves the engine through Settings too, so this window redraws. */
   onUse: (engine: 'whisper' | 'cohere' | 'parakeet') => void
+  /** The settings that decide which card is in use: a change asks main at once, not at the next poll. */
+  choice?: string
+  /** Main's answer, for the rest of the page. */
+  onCards?: (cards: readonly SpeechModelCard[]) => void
 }): JSX.Element | null {
   const [cards, setCards] = useState<readonly SpeechModelCard[]>([])
   const bridge = (): Bridge | undefined => (window as { toto?: { speechModels?: Bridge } }).toto?.speechModels
-  const run = useCallback(
-    (request?: { action: SpeechModelAction; id?: SpeechModelId }): void => {
-      void bridge()?.(request)
-        .then((reply) => {
-          setCards(reply.cards)
-          const used = request?.action === 'use' && reply.cards.find((card) => card.id === request.id)
-          if (used && used.state === 'in-use') onUse(used.id.split('-')[0] as 'whisper' | 'cohere' | 'parakeet')
-        })
-        .catch(() => undefined)
-    },
-    [onUse]
-  )
+  // A ref: the page redraws on every answer, and a new callback must not ask main again each time.
+  const use = useRef(onUse)
+  use.current = onUse
+  const run = useCallback((request?: { action: SpeechModelAction; id?: SpeechModelId }): void => {
+    void bridge()?.(request)
+      .then((reply) => {
+        setCards(reply.cards)
+        const used = request?.action === 'use' && reply.cards.find((card) => card.id === request.id)
+        // Not only 'in-use': under cloud speech or a pinned language another state holds, and the choice is saved.
+        if (used && ['in-use', 'selected', 'ready', 'included'].includes(used.state)) {
+          use.current(used.id.split('-')[0] as 'whisper' | 'cohere' | 'parakeet')
+        }
+      })
+      .catch(() => undefined)
+  }, [])
+  useEffect(() => {
+    if (cards.length > 0) onCards?.(cards)
+  }, [cards, onCards])
   // Remove takes a second click on the same card, in place of a native dialog.
   const [removing, setRemoving] = useState<SpeechModelId | null>(null)
   const moving = cards.some((card) => card.state === 'downloading')
@@ -126,7 +141,7 @@ export function SpeechModelCards({
     run()
     const poll = setInterval(run, moving ? 1000 : 5000)
     return () => clearInterval(poll)
-  }, [run, moving])
+  }, [run, moving, choice])
   // The catalog and the active-engine line read the tier store: tell it when a model moves, which for a
   // download is long after the click.
   const states = cards.map((card) => card.state).join()

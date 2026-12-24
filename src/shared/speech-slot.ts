@@ -1,7 +1,7 @@
 import { DEFAULT_BROKER_SPEECH_SETTINGS, type BrokerSpeechSettings } from './broker-speech-settings'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from './enterprise-live-profile'
 
-/** One user-facing choice: on-device Parakeet, or Nova-3 through the existing broker. */
+/** One user-facing choice: the on-device engine, or Nova-3 through the existing broker. */
 export type SpeechSlot = 'local' | 'cloud'
 
 export function resolveSpeechSlot(input: {
@@ -20,25 +20,20 @@ export function showApprovedSpeechRoutes(enterpriseLive: unknown): boolean {
   return isCloudOnlyProfile(resolveEnterpriseLiveProfile(enterpriseLive ?? {}))
 }
 
-type SpeechSlotPatch =
-  | { brokerSpeech: BrokerSpeechSettings }
-  | { asrEngine: 'parakeet'; brokerSpeech: BrokerSpeechSettings }
+type SpeechSlotPatch = { brokerSpeech: BrokerSpeechSettings }
 
 /**
  * Settings written when the person moves the slot. Cloud uses the broker; the credential stays in the
- * existing store and is not part of this patch. Local returns to Parakeet.
+ * existing store and is not part of this patch. Neither way touches the on-device engine: the one this computer
+ * was given, or the person chose, is there when they come back.
  */
-export function speechSlotPatch(slot: SpeechSlot, options?: { keepOnDeviceEngine?: boolean }): SpeechSlotPatch {
+export function speechSlotPatch(slot: SpeechSlot): SpeechSlotPatch {
   if (slot === 'cloud') return { brokerSpeech: { transport: 'broker-v1', engine: 'deepgram-nova3' } }
-  if (slot === 'local') {
-    const brokerSpeech = { ...DEFAULT_BROKER_SPEECH_SETTINGS }
-    if (options?.keepOnDeviceEngine) return { brokerSpeech }
-    return { asrEngine: 'parakeet', brokerSpeech }
-  }
+  if (slot === 'local') return { brokerSpeech: { ...DEFAULT_BROKER_SPEECH_SETTINGS } }
   throw new Error('speech slot must be local or cloud')
 }
 
-/** The settings control. A managed broker cannot move. A managed on-device engine is left as the admin set it. */
+/** The settings control. A managed broker cannot move. */
 export function speechSlotPatchForManaged(
   value: string,
   managedKeys: readonly string[] | null | undefined
@@ -46,5 +41,5 @@ export function speechSlotPatchForManaged(
   const keys = Array.isArray(managedKeys) ? managedKeys : []
   if (keys.includes('brokerSpeech')) return null
   if (value !== 'local' && value !== 'cloud') return null
-  return speechSlotPatch(value, { keepOnDeviceEngine: keys.includes('asrEngine') })
+  return speechSlotPatch(value)
 }

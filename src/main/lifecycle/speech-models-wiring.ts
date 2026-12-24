@@ -17,6 +17,7 @@ import { availableMemoryGB } from '../llm/available-memory'
 import { mainLog } from '../logger'
 import { hostAllowed } from '../net/egress-policy'
 import { registerSpeechModelsIpc } from '../ipc/speech-models-ipc'
+import { speechModelsChanged } from '../ipc/whisper-tier-ipc'
 import { parakeetModelReady, parakeetRelease } from '../parakeet'
 import { speechBackupStatus } from '../speech-backup-status'
 import { meetingPace } from '../speech-behind'
@@ -69,7 +70,7 @@ export async function readSpeechSpeed(): Promise<SpeechSpeed | null> {
   }
 }
 
-const companyEngine = (): string | null =>
+const companyEngine = (): ReturnType<typeof getSettings>['asrEngine'] | null =>
   getLockedKeys().includes('asrEngine') || 'asrEngine' in validatedManaged() ? getSettings().asrEngine : null
 
 function blockedReason(): string | null {
@@ -126,6 +127,7 @@ function speechModels(): SpeechModelLibrary {
     settings: getSettings,
     setEngine: (engine) => void setSettings({ asrEngine: engine }),
     lockedEngine: companyEngine,
+    changed: () => speechModelsChanged(),
     blocked: blockedReason,
     pc: speechPc,
     osLocale: () => app.getLocale?.() ?? null,
@@ -223,6 +225,7 @@ export async function stepDownIfSlow(speed: SpeechSpeed, captureActive: () => bo
   if (!(await speechModels().present(id)) || captureActive()) return
   // Written before the switch, so the runtime loads Base and not a larger size already on disk.
   if (down === 'whisper') await writeChosenTier(whisperSherpaRoot(), id)
+  speechModelsChanged()
   await writeFile(marker, down, 'utf8')
   setSettings({ asrEngine: down })
   mainLog.info(`[speech-speed] ${speed.modelId} is too slow here, now using ${id}`)

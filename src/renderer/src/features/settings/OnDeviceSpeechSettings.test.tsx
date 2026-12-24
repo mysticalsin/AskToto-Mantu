@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import type { OptionalComponentsBridge } from './OptionalComponentsSection'
+import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 
 const bridge = {} as SpeechPackBridge & OptionalComponentsBridge
 
@@ -37,5 +38,44 @@ describe('Apple Speech on Windows (BTN-02)', () => {
 
     expect(option).toContain('Apple Speech · on-device')
     expect(option).not.toMatch(/\sdisabled(?:=|>|\s)/)
+  })
+})
+
+describe('the Parakeet card before the page knows Parakeet is here', () => {
+  it('says Selected, not In use', () => {
+    const html = renderToStaticMarkup(
+      createElement(OnDeviceSpeechSettings, {
+        settings: { asrEngine: 'parakeet', asrQuality: 'best', managedKeys: [] },
+        patch: () => undefined,
+        bridge,
+        bundled: true
+      })
+    )
+    const card = html.match(/<button[^>]*data-speech-engine-option="parakeet".*?<\/button>/)?.[0] ?? ''
+    expect(card).toContain('>Selected<')
+    expect(card).not.toContain('>In use<')
+  })
+})
+
+describe('the Parakeet card in a full package before main has answered', () => {
+  it('does not take the package type as proof that Parakeet is here', async () => {
+    vi.resetModules()
+    vi.doMock('./SpeechBackupStatus', () => ({
+      SpeechBackupStatus: () => null,
+      useSpeechBackup: () => ({ lean: false, backup: null, parakeet: null, refresh: () => undefined })
+    }))
+    const { OnDeviceSpeechSettings } = await import('./OnDeviceSpeechSettings')
+    const html = renderToStaticMarkup(
+      createElement(OnDeviceSpeechSettings, {
+        settings: { asrEngine: 'parakeet', asrQuality: 'best', managedKeys: [] },
+        patch: () => undefined,
+        bridge,
+        bundled: true
+      })
+    )
+    vi.doUnmock('./SpeechBackupStatus')
+    const card = html.match(/<button[^>]*data-speech-engine-option="parakeet".*?<\/button>/)?.[0] ?? ''
+    expect(card).toContain('>Selected<')
+    expect(card).not.toContain('>In use<')
   })
 })
