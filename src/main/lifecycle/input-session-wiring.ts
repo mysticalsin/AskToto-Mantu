@@ -13,7 +13,7 @@ interface OwnerWindowLike {
 }
 
 export interface MainInputSessionWiringDeps {
-  voiceActions(): Pick<VoiceActionsRuntime, 'onHardStop' | 'onMeetingReserved'> | null | undefined
+  voiceActions(): Pick<VoiceActionsRuntime, 'onHardStop' | 'onMeetingReserved' | 'onMeetingReleased'> | null | undefined
   conversation?():
     | {
         onHardStop(reason: InputSessionStopReason): void
@@ -47,6 +47,7 @@ export function createMainInputSessionWiring(deps: MainInputSessionWiringDeps) {
       deps.voiceActions()?.onMeetingReserved()
       deps.conversation?.()?.onMeetingReserved()
     },
+    onMeetingReleased: () => deps.voiceActions()?.onMeetingReleased(),
     onRevoked: (owner, lease, reason) => {
       try {
         deps.conversation?.()?.onInputLeaseRevoked(owner, lease, reason)

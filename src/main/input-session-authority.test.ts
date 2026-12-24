@@ -288,9 +288,9 @@ describe('explicit push-to-talk versus ambient interactive leases', () => {
     sessions.hardStop('cancelled')
 
     expect(sessions.start(owner, { ...probe, activation: 'explicit' }).ok).toBe(false)
-    expect(
-      sessions.start(owner, { source: 'application-probe', purpose: 'command', activation: 'ambient' }).ok
-    ).toBe(false)
+    expect(sessions.start(owner, { source: 'application-probe', purpose: 'command', activation: 'ambient' }).ok).toBe(
+      false
+    )
   })
 })
 
@@ -321,6 +321,36 @@ describe('InputSessionAuthority observers for the voice session', () => {
     expect(calls).toBe(1)
   })
 
+  it('onMeetingReleased fires once for a normal stop, and not when one meeting replaces another', () => {
+    let ends = 0
+    const sessions = new InputSessionAuthority({ onMeetingReleased: () => void ends++ })
+    sessions.reserveMeeting(500)
+    sessions.markMeetingCapturing(500)
+    sessions.reserveMeeting(600)
+    sessions.markMeetingCapturing(600)
+    sessions.beginMeetingStop(600)
+    expect(ends).toBe(0)
+    sessions.releaseMeeting(600)
+    sessions.resetDrainedMeeting()
+    sessions.shutdown()
+    expect(ends).toBe(1)
+  })
+
+  it.each([
+    [
+      'a hard stop',
+      (sessions: InputSessionAuthority) => sessions.releaseMeeting(500, { hardStop: true, reason: 'sign-out' })
+    ],
+    ['shutdown', (sessions: InputSessionAuthority) => sessions.shutdown()]
+  ] as const)('onMeetingReleased fires once for %s', (_name, end) => {
+    let ends = 0
+    const sessions = new InputSessionAuthority({ onMeetingReleased: () => void ends++ })
+    sessions.reserveMeeting(500)
+    end(sessions)
+    sessions.shutdown()
+    expect(ends).toBe(1)
+  })
+
   it('an observer that throws never leaves authority un-revoked', () => {
     const sessions = new InputSessionAuthority({
       onHardStop: () => {
@@ -328,12 +358,17 @@ describe('InputSessionAuthority observers for the voice session', () => {
       },
       onMeetingReserved: () => {
         throw new Error('observer failed')
+      },
+      onMeetingReleased: () => {
+        throw new Error('observer failed')
       }
     })
     sessions.start(owner, { source: 'push-to-talk', purpose: 'command', activation: 'explicit' })
     expect(() => sessions.reserveMeeting(500)).not.toThrow()
     expect(sessions.activeLease).toBeNull()
     expect(sessions.hasMeetingReservation).toBe(true)
+    expect(() => sessions.releaseMeeting(500)).not.toThrow()
+    expect(sessions.hasMeetingReservation).toBe(false)
   })
 })
 

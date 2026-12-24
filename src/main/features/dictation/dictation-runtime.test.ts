@@ -25,12 +25,14 @@ const winAx = vi.hoisted(() => ({
   present: false,
   snapshot: vi.fn(async (): Promise<unknown> => null),
   warm: vi.fn(),
+  release: vi.fn(),
   stop: vi.fn()
 }))
 vi.mock('../../win-ax-helper', () => ({
   winAxHelperPresent: () => winAx.present,
   winAxHelperClient: { snapshot: () => winAx.snapshot(), insert: async () => null },
   warmWinAxHelper: () => winAx.warm(),
+  releaseWinAxHelper: () => winAx.release(),
   stopWinAxHelper: () => winAx.stop()
 }))
 
@@ -361,6 +363,66 @@ describe('dictation runtime: a held chord opens a dictation capture, never a voi
     mac.runtime.dispose()
     expect(winAx.warm).not.toHaveBeenCalled()
     expect(winAx.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('on Windows the insertion helper is released for a meeting and warmed 8 s after its end', () => {
+    winAx.warm.mockClear()
+    winAx.release.mockClear()
+    const h = setup({ ports: undefined, platform: 'win32' })
+    h.runtime.start()
+    h.state.meeting = true
+    h.runtime.onMeetingReserved()
+    expect(winAx.release).toHaveBeenCalledTimes(1)
+    // A settings change during the meeting does not bring it back.
+    h.runtime.refresh()
+    expect(winAx.warm).toHaveBeenCalledTimes(1)
+    h.state.meeting = false
+    h.runtime.onMeetingReleased()
+    // Nor does one just after it: the last words and the save come first.
+    h.runtime.refresh()
+    vi.advanceTimersByTime(7_999)
+    expect(winAx.warm).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    expect(winAx.warm).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    'another meeting',
+    'the app quitting',
+    'dispose'
+  ] as const)('on Windows no warm-up follows a meeting when %s comes within the 8 s', (next) => {
+    const h = setup({ ports: undefined, platform: 'win32' })
+    h.runtime.onMeetingReserved()
+    h.runtime.onMeetingReleased()
+    winAx.warm.mockClear()
+    if (next === 'another meeting') {
+      h.state.meeting = true
+      h.runtime.onMeetingReserved()
+    } else if (next === 'the app quitting') h.runtime.onHardStop('shutdown')
+    else h.runtime.dispose()
+    vi.advanceTimersByTime(8_000)
+    expect(winAx.warm).not.toHaveBeenCalled()
+  })
+
+  it('no insertion helper is warmed after a meeting with dictation off, or touched off Windows', () => {
+    winAx.warm.mockClear()
+    winAx.release.mockClear()
+    const off = setup({
+      ports: undefined,
+      platform: 'win32',
+      stored: { dictation: { ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation, enabled: false } }
+    })
+    off.runtime.onMeetingReserved()
+    off.runtime.onMeetingReleased()
+    vi.advanceTimersByTime(8_000)
+    expect(winAx.warm).not.toHaveBeenCalled()
+    winAx.release.mockClear()
+    const mac = setup({ ports: undefined, platform: 'darwin' })
+    mac.runtime.onMeetingReserved()
+    mac.runtime.onMeetingReleased()
+    vi.advanceTimersByTime(8_000)
+    expect(winAx.release).not.toHaveBeenCalled()
+    expect(winAx.warm).not.toHaveBeenCalled()
   })
 
   it('is refused while a meeting records and nothing is captured', async () => {
