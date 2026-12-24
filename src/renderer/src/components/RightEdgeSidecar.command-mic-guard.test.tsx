@@ -13,8 +13,9 @@ describe('right-edge microphone and command safety contract', () => {
     expect(sidecar).toContain('RESUME_MEETING_LABEL')
     expect(sidecar).not.toContain('label="Stop meeting"')
     expect(sidecar).not.toContain('Stop meeting')
-    expect(sidecar).toContain('busy && stoppable ? onStop : undefined')
-    expect(sidecar).not.toMatch(/busy && stoppable \? onToggleListen/)
+    // The send button's Stop ends an answer or the summary, never the meeting.
+    expect(sidecar).toContain('stops ? onStop : undefined')
+    expect(sidecar).not.toMatch(/stops \? onToggleListen/)
     expect(sidecar).toContain('onTogglePause')
     expect(sidecar).not.toContain('useCommandMic')
     expect(sidecar).not.toContain('Test microphone access')
