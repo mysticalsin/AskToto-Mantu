@@ -12,6 +12,13 @@ vi.mock('electron', () => ({
   session: { defaultSession: { resolveProxy: (url: string) => resolveProxy(url) } }
 }))
 vi.mock('../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, auditLog: vi.fn() }))
+// A certificate store that never answers: started programs must find their proxy all the same.
+vi.mock('./system-ca', () => ({
+  installSystemCaTrust: () => ({ status: 'installed' }),
+  installSystemCaTrustOffThread: () => new Promise(() => {}),
+  isSystemCaTrustSettled: () => true,
+  systemCaTrustGeneration: () => 1
+}))
 
 const PROXY_KEYS = [
   'HTTPS_PROXY',

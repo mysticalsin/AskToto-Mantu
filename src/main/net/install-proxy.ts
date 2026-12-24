@@ -13,7 +13,7 @@ import { session } from 'electron'
 import { mainLog, auditLog } from '../logger'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { installQaTlsProbe } from '../qa-tls-probe'
-import { installSystemCaTrust } from './system-ca'
+import { installSystemCaTrustOffThread } from './system-ca'
 import { installOsTrustRetryFetch } from './trust-retry'
 import {
   classifyElectronProxy,
@@ -199,13 +199,16 @@ export interface DeferredBootWork {
 /**
  * CA-DEFER: the OS certificate store is NOT read here. Reading and parsing the whole keychain root set is synchronous and
  * lands on the boot critical path (window construction), and replacing the default CA list makes every later TLS context
- * parse every root. The install is queued behind the first show instead (`bootWork`), and a request that hits a TLS trust
- * error before then installs it on demand and retries once (trust-retry.ts). Without `bootWork` only the on-demand path runs.
+ * parse every root. The install is queued behind the first show instead (`bootWork`) and reads the store in a second
+ * thread, and a request that hits a TLS trust error before then installs it on demand and retries once (trust-retry.ts).
+ * Without `bootWork` only the on-demand path runs.
  */
 export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
   bootWork?.run('installSystemCaTrust', () => {
-    installSystemCaTrust() // idempotent, never throws
-    watchProxies() // after the first show, like the trust store: nothing here may hold boot
+    // After the first show, like the trust store: nothing here may hold boot. Before the wait for that store: the
+    // next boot job may start a program, which must find its proxy.
+    watchProxies()
+    return installSystemCaTrustOffThread() // idempotent, never rejects
   })
   installOsTrustRetryFetch()
   if (QA_IDENTITY_BUILD) installQaTlsProbe()
