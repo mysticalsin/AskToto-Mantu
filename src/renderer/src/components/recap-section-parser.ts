@@ -4,6 +4,7 @@
  * "- Deliverable | Owner: Name | Due: Date") and legacy/imported markdown ("(Owner)", "- Owner",
  * multi-line Q/A, French labels, and bare prose) without ever dropping text.
  */
+import { saysNothing } from '@shared/recap-nothing'
 import { stripCitations } from '@shared/recap-owner-evidence'
 
 export type RecapSectionKind = 'qa' | 'action' | 'tags' | 'default'
@@ -116,12 +117,7 @@ export function classifyRecapSection(heading: string): RecapSectionKind {
 }
 
 export function isEmptyRecapBody(body: string): boolean {
-  const cleaned = body
-    .trim()
-    .replace(/^[-*•]\s+/, '')
-    .replace(/\.$/, '')
-    .trim()
-  return /^(?:none|n\/a|aucun(?:e|s|es)?|neant|rien)$/i.test(foldHeading(cleaned))
+  return saysNothing(body.trim())
 }
 
 const UNRESOLVED_RE =
@@ -350,7 +346,7 @@ export function parseActionItems(body: string): ParsedActionItem[] {
         }
         parsed.push({ task, owner, due, initialDone: false })
       }
-      if (parsed.length > 0) return parsed
+      if (parsed.length > 0) return parsed.filter((item) => !saysNothing(item.task))
     }
   }
   const lines = body
@@ -466,7 +462,7 @@ export function parseActionItems(body: string): ParsedActionItem[] {
     items.push({ task: cleanField(task), owner, due, initialDone })
   }
 
-  return items
+  return items.filter((item) => !saysNothing(item.task))
 }
 
 export function parseTagsList(body: string): string[] {

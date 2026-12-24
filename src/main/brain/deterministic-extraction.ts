@@ -305,6 +305,15 @@ function extractTranscriptLines(md: string): Array<{ speaker: string; text: stri
   return lines
 }
 
+/** Who a task row puts first: "Sales team: send it", or "alex to send it" when one person there has that first name. */
+function namedFirst(task: string, present: readonly string[]): string {
+  const team = task.match(/^((?:the )?\p{L}[\p{L}-]* team)\s*:/iu)?.[1]
+  if (team) return team
+  const first = task.match(/^(\p{L}[\p{L}-]*) to \p{L}/u)?.[1]?.toLowerCase()
+  const hits = first ? present.filter((name) => name.split(/\s+/)[0]?.toLowerCase() === first) : []
+  return hits.length === 1 ? hits[0]! : ''
+}
+
 function extractBullets(section: string): string[] {
   const out: string[] = []
   for (const raw of section.split(/\r?\n/)) {
@@ -476,9 +485,12 @@ export function extractMeetingDeterministically(
     addPerson(line.speaker, null, 'EXTRACTED')
   }
 
-  // Action item owners from recap
+  // Who is known to have been there, before the summary's own owners are added.
+  const present = [...peopleMap.values()].map((p) => p.name)
+
+  // Action item owners from recap. A team gets no person page.
   for (const item of recap.actionItems) {
-    if (item.owner) addPerson(item.owner, null, 'EXTRACTED')
+    if (item.owner && !/\bteam$/i.test(item.owner)) addPerson(item.owner, null, 'EXTRACTED')
   }
 
   // Determine external account: external attendee email domain beats title heuristic
@@ -546,14 +558,16 @@ export function extractMeetingDeterministically(
     })
   }
 
-  for (const item of recap.actionItems) {
-    pushCommitment(item.text, item.owner || 'you', item.dueDateText || '', item.text, 'EXTRACTED')
+  // Read once. A second pass over the raw rows gave the user every task that had an owner or said "None".
+  let tasks = recap.actionItems
+  if (tasks.length === 0) {
+    const rows = extractBullets(extractSection(recapBody, /^##\s+(?:Next steps|Follow-ups|Action items)\b[^\r\n]*/im))
+    tasks = parseRecapMarkdown(`## Action items\n${rows.map((row) => `- ${row}`).join('\n')}`).actionItems
   }
-
-  const nextStepsSection = extractSection(recapBody, /^##\s+(?:Next steps|Follow-ups|Action items)\b[^\r\n]*/im)
-  for (const bullet of extractBullets(nextStepsSection)) {
-    const due = bullet.match(DUE_HINT_RE)?.[0] ?? ''
-    pushCommitment(bullet, 'you', due, bullet, 'EXTRACTED')
+  for (const item of tasks) {
+    const by = item.owner || namedFirst(item.text, present) || 'you'
+    const due = item.dueDateText || item.text.match(DUE_HINT_RE)?.[0] || ''
+    pushCommitment(item.text, by, due, item.text, 'EXTRACTED')
   }
 
   if (commitments.length === 0) {

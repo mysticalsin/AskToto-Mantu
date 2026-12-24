@@ -6,9 +6,7 @@ import {
   Building2,
   CalendarCheck,
   Check,
-  ChevronRight,
   ExternalLink,
-  FileWarning,
   Users,
   VolumeX,
   X
@@ -26,13 +24,9 @@ import { AgentStatus, InlineOrb } from './AgentStatus'
 import { WorkProgressMeter } from './WorkProgressMeter'
 import { SectorBars, WeeklyBars } from './BrainBars'
 export { computeWeeklyBars } from './BrainBars'
-import {
-  BrainRecordPage,
-  recordKey,
-  sortAttentionItems,
-  type BrainRecordRef,
-  type RecentMerge
-} from './BrainRecordPage'
+import { BrainRecordPage, recordKey, type BrainRecordRef, type RecentMerge } from './BrainRecordPage'
+import { AttentionSection, BrainFirstParts, BrainTiles } from './brain/BrainFirstParts'
+import { createEarlyParts } from './brain/early-parts'
 import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
 import { TimeSavedCard } from './brain/TimeSavedCard'
 import {
@@ -65,17 +59,6 @@ import { NO_PROVIDER_INDEX_COPY, runIntelligenceUpdateClick } from '../lib/intel
  * Charts follow the dataviz discipline: single-hue bars for magnitude, status colors only for state
  * (with icon + label, never color alone), thin marks, text in ink tokens.
  */
-
-function StatTile({ value, label }: { value: number | string; label: string }): JSX.Element {
-  return (
-    <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-2.5">
-      <div className="font-ui text-[18px] font-semibold leading-none tracking-tight text-[color:var(--color-ink)]">
-        {value}
-      </div>
-      <div className="text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">{label}</div>
-    </div>
-  )
-}
 
 function SectionTitle({ children }: { children: React.ReactNode }): JSX.Element {
   return (
@@ -135,29 +118,47 @@ export function BrainView({
   const statusWasWorkingRef = useRef(false)
   const statusRevisionRef = useRef<number | undefined>(undefined)
   const statusSeq = useMemo(createStatusSequencer, [])
+  // Which parts of the first read are in: until then a part is unknown, not empty.
+  const [arrived, setArrived] = useState({ attention: false, meetings: false, settings: false })
+  const readOnceRef = useRef(false)
   const refresh = useMemo(() => {
+    const nextRead = createEarlyParts(() => !readOnceRef.current)
+    const writeMeetings = (list: MeetingSummary[]): void => {
+      setMeetings(list)
+      setArrived((a) => ({ ...a, meetings: true }))
+    }
+    const writeAttention = (att: { items: AttentionItem[] }): void => {
+      setAttention(att.items)
+      setArrived((a) => ({ ...a, attention: true }))
+    }
+    const writeSettings = (settings: Awaited<ReturnType<typeof window.toto.getSettings>>): void => {
+      setProviderReady(settings.providerReady)
+      setLocalFallbackReady(settings.localFallbackReady)
+      setLocalSummaryReady(settings.localSummaryReady)
+      setUsageStats(settings.usageStats)
+      setTimeSavedAssumptions(settings.timeSaved)
+      setArrived((a) => ({ ...a, settings: true }))
+    }
     const full = createBrainSnapshotRead(
       statusSeq,
       async () => {
+        const early = nextRead()
         const [read, st, list, att, settings] = await Promise.all([
           window.toto.brainRead(),
           window.toto.brainStatus(),
-          window.toto.recallList(),
-          window.toto.brainAttention(),
-          window.toto.getSettings()
+          early(window.toto.recallList(), writeMeetings),
+          early(window.toto.brainAttention(), writeAttention),
+          early(window.toto.getSettings(), writeSettings)
         ])
         return { read, st, list, att, settings }
       },
       { setStatus, setStatusError, setError },
       ({ read, list, att, settings }) => {
+        readOnceRef.current = true
         setData(read)
-        setMeetings(list)
-        setAttention(att.items)
-        setProviderReady(settings.providerReady)
-        setLocalFallbackReady(settings.localFallbackReady)
-        setLocalSummaryReady(settings.localSummaryReady)
-        setUsageStats(settings.usageStats)
-        setTimeSavedAssumptions(settings.timeSaved)
+        writeMeetings(list)
+        writeAttention(att)
+        writeSettings(settings)
       }
     )
     return createBrainRefresh(full.read, full.apply, full.fail, () => setLoading(false))
@@ -521,9 +522,19 @@ export function BrainView({
       )}
 
       {loading && !data ? (
-        <div className="flex items-center justify-center py-10">
-          <AgentStatus kind="searching" size="hero" />
-        </div>
+        <>
+          <BrainFirstParts
+            status={status}
+            timeSaved={arrived.settings ? { usageStats, assumptions: timeSavedAssumptions } : null}
+            attention={arrived.attention ? attention : null}
+            meetings={arrived.meetings ? meetings : null}
+            onOpenMeeting={onOpenMeeting}
+            onOpenSettings={onOpenSettings}
+          />
+          <div className="flex items-center justify-center py-10">
+            <AgentStatus kind="searching" size="hero" />
+          </div>
+        </>
       ) : record && data ? (
         <BrainRecordPage
           // Force remount on every record change so local edit drafts never bleed across entities (see recordKey).
@@ -656,14 +667,7 @@ export function BrainView({
             onAdjust={() => onOpenSettings?.()}
           />
 
-          {/* FACTUAL — KPI tiles */}
-          <div className="flex gap-2">
-            <StatTile value={ingested} label="Meetings" />
-            <StatTile value={status?.people ?? 0} label="People" />
-            <StatTile value={status?.accounts ?? 0} label="Accounts" />
-            <StatTile value={status?.deals ?? 0} label="Deals" />
-            <StatTile value={status?.edges ?? 0} label="Connections" />
-          </div>
+          <BrainTiles ingested={ingested} status={status} />
 
           {/* Ingested, but nothing extracted — explain the 0/0/0 instead of leaving bare zeros that read
               as "broken". Happens with short or non-client-facing transcripts. */}
@@ -678,52 +682,7 @@ export function BrainView({
               </div>
             )}
 
-          {/* ATTENTION — lint contradictions, AMBIGUOUS fields, and pins a later meeting disputed. Never
-              auto-resolved; each row jumps straight to the entity's record page. Empty state is a single
-              quiet line (not a panel) — an empty queue is good news, not a gap to explain. */}
-          <div>
-            <div className="mb-1.5 flex items-center gap-1.5">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-                <AlertTriangle size={11} /> Attention
-              </span>
-              {attention.length > 0 && (
-                <span className="rounded-full bg-white/[0.08] px-1.5 py-px text-[11px] font-semibold text-[color:var(--color-ink-2)]">
-                  {attention.length}
-                </span>
-              )}
-            </div>
-            {attention.length === 0 ? (
-              <div className="text-[12px] text-[color:var(--color-ink-3)]">Nothing needs a look right now.</div>
-            ) : (
-              <div className="flex flex-col gap-1 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">
-                {sortAttentionItems(attention)
-                  .slice(0, 8)
-                  .map((item, i) => (
-                    <button
-                      key={`${item.kind}:${item.entityKind ?? 'file'}:${item.id}:${i}`}
-                      type="button"
-                      // 'ingest_failed' has no entity to jump to (see AttentionItemSchema's doc comment)
-                      // — its `id` is the source filename, so it opens the transcript instead.
-                      onClick={() =>
-                        item.kind === 'ingest_failed' ? onOpenMeeting?.(item.id) : openRecord(item.entityKind!, item.id)
-                      }
-                      className="no-drag focus-ring flex items-center gap-2 rounded-lg px-1.5 py-1 text-left hover:bg-white/[0.06]"
-                    >
-                      {item.kind === 'ingest_failed' && (
-                        <FileWarning size={12} className="shrink-0 text-[color:var(--color-danger)]" />
-                      )}
-                      <span className="min-w-0 flex-1">
-                        <span className="text-[12px] font-semibold text-[color:var(--color-ink)]">{item.label}</span>
-                        <span className="block truncate text-[11px] text-[color:var(--color-ink-3)]">
-                          {item.detail}
-                        </span>
-                      </span>
-                      <ChevronRight size={13} className="shrink-0 text-[color:var(--color-ink-3)]" />
-                    </button>
-                  ))}
-              </div>
-            )}
-          </div>
+          <AttentionSection items={attention} onOpenRecord={openRecord} onOpenMeeting={onOpenMeeting} />
 
           {/* FACTUAL — volume + sectors */}
           <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2.5">

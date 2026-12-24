@@ -32,6 +32,7 @@
 import { constants } from 'node:fs'
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { mapWithConcurrency } from '../concurrency'
 import { createAdmission, type Admission, type Lane } from './admission'
 import { createDatalessDetector, type ContentPresence, type DatalessDetector, type FileVersion } from './dataless'
 import {
@@ -59,6 +60,9 @@ const MAX_POOL_SIZE = 1024
 const RESERVED_POOL_THREADS = 2
 /** stat, readdir and realpath answer from local metadata in microseconds. Also History's degraded-view budget. */
 const METADATA_DEADLINE_MS = 2_000
+/** Files of one classify on the way at once. The admission queue is shared by every reader and refuses
+ *  what does not fit (admission.ts), so one request must not put a whole listing into it. */
+const CLASSIFY_IN_FLIGHT = 64
 /** A local meeting or `.brain` file (a few MB at most) reads in milliseconds. */
 const CONTENT_DEADLINE_MS = 5_000
 /** An explicit open of one cloud-only file waits for the provider's download this long. */
@@ -610,14 +614,17 @@ export function createStorageGateway({
       const base = current.root
       const request = openRequest(METADATA_DEADLINE_MS, signal)
       try {
-        const stats = await Promise.all(
-          relPaths.map(async (rel): Promise<[string, Settled<StatedFile>, boolean]> => {
+        // Once the request ends, the files not started yet are answered without entering the queue.
+        const stats = (await mapWithConcurrency(
+          relPaths,
+          CLASSIFY_IN_FLIGHT,
+          async (rel): Promise<[string, Settled<StatedFile>, boolean]> => {
             const path = underRoot(base, rel)
             if (!path) return [rel, outsideRoot(), true]
             const [file, link] = await Promise.all([statFile(path, request), isSymlink(path, request)])
             return [rel, file, link]
-          })
-        )
+          }
+        )) as Array<[string, Settled<StatedFile>, boolean]> // no stop given, so every slot is filled
         // A non-regular entry never reaches the detector: it is not a file whose presence can be probed.
         const files = stats.flatMap(([, file]) => (file.status === 'ok' && file.value.regular ? [file.value.file] : []))
         const presence = files.length > 0 ? await presenceWithin(files, request) : new Map<string, ContentPresence>()

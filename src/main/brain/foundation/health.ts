@@ -202,20 +202,45 @@ async function parkMerged(root: string, rel: string): Promise<string> {
   return `.metis/merged/${destRel}`
 }
 
-/** Two namesakes: pages that name a different company or address are not one person. */
-function differentPeople(a: string, b: string): boolean {
-  const [one, two] = [frontFields(a), frontFields(b)]
-  return ['company', 'organization', 'org', 'account', 'email'].some((key) => {
-    const [x, y] = [one[key]?.trim().toLowerCase(), two[key]?.trim().toLowerCase()]
-    return !!x && !!y && x !== y
-  })
+/** What a page states that tells namesakes apart. */
+function identity(text: string): Record<string, string> {
+  const fields = frontFields(text)
+  const stated = {
+    company: fields.company || fields.organization || fields.org || fields.account,
+    email: fields.email,
+    domain: fields.domain
+  }
+  return Object.fromEntries(
+    Object.entries(stated).flatMap(([key, value]) => (value?.trim() ? [[key, value.trim().toLowerCase()]] : []))
+  )
+}
+
+/**
+ * Two namesakes are not one when a page names another company, address or domain than the keeper. A keeper that names
+ * none cannot say which of two it is, so neither joins it.
+ */
+function differentOnes(loser: Page, keeper: Page, group: Page[]): boolean {
+  const own = identity(keeper.text)
+  return Object.entries(identity(loser.text)).some(([key, value]) =>
+    own[key] ? own[key] !== value : group.some((page) => (identity(page.text)[key] ?? value) !== value)
+  )
+}
+
+/** slugifyConcept drops Đ, Ł, Ø and the like, which would join "Đan" with "An": the letters themselves must agree. */
+function sameTitleKey(title: string): string {
+  const letters = title
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+  return `${slugifyConcept(title)}:${letters.replace(/^-+|-+$/g, '')}`
 }
 
 async function mergeExactDuplicates(root: string, pages: Page[]): Promise<boolean> {
   const groups = new Map<string, Page[]>()
   for (const page of pages) {
     if (!BACKLINK.has(page.inferred) || !page.title) continue
-    const key = `${page.inferred}:${slugifyConcept(page.title)}`
+    const key = `${page.inferred}:${sameTitleKey(page.title)}`
     groups.set(key, [...(groups.get(key) ?? []), page])
   }
   const moves = new Map<string, string>()
@@ -229,7 +254,7 @@ async function mergeExactDuplicates(root: string, pages: Page[]): Promise<boolea
       if (loser === keeper) continue
       if ((await losslessText(join(root, loser.rel))) == null) continue
       // Both pages stay, and the health report keeps listing them as a possible duplicate.
-      if (loser.inferred === 'person' && differentPeople(keeper.text, loser.text)) continue
+      if (differentOnes(loser, keeper, group)) continue
       if (hasMeetingFlag(loser.text, 'confidential') || looksConfidential(loser.text)) secret = true
       const extra = pageBody(loser.text).trim()
       moves.set(loser.rel, keeper.rel)

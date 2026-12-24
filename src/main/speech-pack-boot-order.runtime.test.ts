@@ -112,7 +112,8 @@ describe('speech-pack boot reachable order', () => {
     await expect(
       withInfraRetry(async () => {
         calls += 1
-        await new Promise((resolve) => setTimeout(resolve, 20))
+        // Never ends by itself: on a machine that stalls, a 20 ms call was once done before its 5 ms limit fired.
+        await new Promise(() => undefined)
       }, 5)
     ).rejects.toBeInstanceOf(InfrastructureError)
     expect(calls).toBe(2)

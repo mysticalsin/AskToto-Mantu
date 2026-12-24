@@ -21,6 +21,8 @@
 .aw-toolbar {
   background: var(--aw-glass-bot);
   display: flex;
+  /* A narrow window has no room for one row: the right controls drop to a second one, never onto an icon. */
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 4px 20px;
@@ -44,6 +46,7 @@
   align-items: center;
   justify-content: flex-end;
   gap: 4px;
+  margin-left: auto;
 }
 .aw-toolbar__timer {
   display: flex;

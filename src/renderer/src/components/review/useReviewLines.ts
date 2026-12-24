@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
+import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { useCarefulPass } from './useCarefulPass'
-import { recapWritten } from '../../lib/recap-write-coordinator'
+import { recapOwed, recapWritten, takeLandedRecap } from '../../lib/recap-write-coordinator'
 
 /** Names reach a saved meeting after Stop (voices are told apart then, sometimes minutes later). */
 export const NAME_READ_DELAYS_MS = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000, 900_000, 1_800_000]
@@ -49,6 +50,36 @@ export function freshSavedRecap(
 ): string | undefined {
   const fresh = summary !== undefined && read?.file === file && read.changed === changed && read.summary === summary
   return fresh ? read.recap : undefined
+}
+
+const OWED_RECAP_COPY = 'This summary is still being written. You can edit it once it is finished.'
+
+/** What an editor saves, with the owners the file holds now: a name can be given between two reads of the file. */
+export async function draftWithFileOwners(file: string, draft: string, opened: string, shown: string): Promise<string> {
+  let held: string | undefined
+  try {
+    const saved = await window.toto.recallRead(file)
+    if (saved?.ok) held = saved.recap
+  } catch {
+    /* the owners on screen are used */
+  }
+  return keepGainedOwners(draft, opened, withSavedOwners(shown, held))
+}
+
+/**
+ * What to say while this meeting's summary is still being written after it was left: nothing may be edited from the
+ * cut copy on screen. Once it has landed, `reopen` reads the meeting again.
+ */
+export function useOwedRecap(
+  savedPath: string | null | undefined,
+  reopen: ((file: string) => void) | false | undefined
+): string | undefined {
+  useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
+  const owed = recapOwed(savedPath)
+  useEffect(() => {
+    if (!owed && savedPath && reopen && takeLandedRecap(savedPath)) reopen(savedPath)
+  }, [owed, savedPath, reopen])
+  return owed ? OWED_RECAP_COPY : undefined
 }
 
 /** The careful pass, then the names the saved meeting has gained since. `recap` is the summary on screen. */
