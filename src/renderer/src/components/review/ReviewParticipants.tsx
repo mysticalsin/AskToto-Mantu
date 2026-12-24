@@ -37,7 +37,10 @@ export function ReviewParticipantsChip({
   isPastMeeting?: boolean
 }): JSX.Element | null {
   const invited = useMeetingAttendeeNames(!isPastMeeting)
-  const names = useMemo(() => collectReviewParticipants(lines, isPastMeeting ? [] : invited), [lines, invited, isPastMeeting])
+  const names = useMemo(
+    () => collectReviewParticipants(lines, isPastMeeting ? [] : invited),
+    [lines, invited, isPastMeeting]
+  )
   if (names.length === 0) return null
   const shown = names.slice(0, MAX_VISIBLE)
   const extra = names.length - shown.length

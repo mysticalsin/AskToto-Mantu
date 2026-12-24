@@ -1,0 +1,29 @@
+# Review of a saved meeting
+
+What a person sees when they open a meeting from History, and what must not move or mislead.
+
+## Order
+
+1. The summary with its toolbar. The toolbar wraps onto a second row in a narrow window (440 px); no button leaves the panel.
+2. The transcript, closed: one button, "Show Transcript".
+3. The meeting record (decisions, open questions, actions), below that button.
+
+The record is read from disk and lands a moment later. Above the closed transcript it pushed "Show Transcript" away
+under the pointer (817 px in a test run), so it stands below while the transcript is closed.
+
+Opening the transcript puts the record above it, or it would end up under hundreds of lines. Whatever was pressed is
+scrolled back into view: the head of the transcript after "Show Transcript", the button after closing it again. React
+moves both blocks, so the record is not read a second time and an edit in progress stays.
+
+## A summary that is still being written
+
+A person can leave a meeting while its summary is being written and come back to it. Until the summary is on disk:
+
+- the line "This summary is still being written." is shown, also over an earlier, finished summary;
+- there is no edit button, because an edit of the half summary would be overwritten or would overwrite the rest;
+- the page reads the meeting again by itself when the summary lands.
+
+## Rows that say nothing
+
+"N/A", "None", "Aucune", "s/o" and the like are not tasks, decisions or questions, and "Owner: N/A" names nobody.
+"Nil" and "Ras" are first names, so they stay owners.

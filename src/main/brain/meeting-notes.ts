@@ -11,6 +11,13 @@ import { readSourceText } from './inputs'
 const MAX_NOTE_MEETINGS = 3
 const MAX_NOTE_CHARS = 1200
 
+/** A saved line usually brings its own full stop: without this the joined note reads "signed.. Next". */
+const bare = (text: string): string => text.replace(/[\s.;]+$/, '')
+const sentence = (label: string, rows: readonly string[]): string => {
+  const text = `${label}: ${rows.map(bare).join('; ')}`
+  return /[!?…]$/.test(text) ? text : `${text}.`
+}
+
 /**
  * One cited line per recent meeting with what its saved summary holds: overview, decisions and action items.
  * Only a file that still has the bytes ingestion saw is read, the same proof its citation carries at send time.
@@ -34,11 +41,11 @@ export async function meetingNotesLines(
       const recap = parseRecapMarkdown(extractRecapBody(read.text, readMeetingFields(read.text).type))
       const actions = recap.actionItems.map((item) => {
         const who = [item.owner, item.dueDateText && `due ${item.dueDateText}`].filter(Boolean).join(', ')
-        return who ? `${item.text} (${who})` : item.text
+        return who ? `${bare(item.text)} (${who})` : item.text
       })
       const parts = [
-        recap.decisions.length ? `Decisions: ${recap.decisions.join('; ')}.` : '',
-        actions.length ? `Action items: ${actions.join('; ')}.` : '',
+        recap.decisions.length ? sentence('Decisions', recap.decisions) : '',
+        actions.length ? sentence('Action items', actions) : '',
         recap.overview ? `Overview: ${recap.overview}` : ''
       ].filter(Boolean)
       if (parts.length === 0) return ''

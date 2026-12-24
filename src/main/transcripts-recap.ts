@@ -1,4 +1,5 @@
 import type { RecapExport } from '@shared/ipc'
+import { saysNothing } from '@shared/recap-nothing'
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -121,7 +122,7 @@ const isOwner = (trailer: string): boolean => {
   const words = trailer.replace(/\bSpeaker \d+/g, 'Speaker').split(/[\s,]+/)
   if (trailer.includes('@')) return true
   if (words.length === 1) return !/\d/.test(words[0])
-  if (/^(?:the )?team$/i.test(trailer)) return true
+  if (/^(?:the )?team$/i.test(trailer) || /^(?:[Tt]he )?\p{Lu}[\p{L}-]+ team$/u.test(trailer)) return true
   return (
     words.length <= 6 &&
     words.every((w) =>
@@ -130,6 +131,9 @@ const isOwner = (trailer: string): boolean => {
   )
 }
 
+/** What stands after "Owner:" when nobody was named. Nil and Ras are first names, so they are not in the list. */
+const NOBODY = /^(?:n\/a|n\.a\.?|none|aucune?|-+|—|tbd|unassigned|unknown)$/i
+
 /**
  * Parse a RECAP_PROMPT markdown document into a structured export (for piping into Jira/Asana/Notion).
  * Sections come from RECAP_PROMPT's fixed "## Name:" headings; action-item owners are pulled from the
@@ -137,10 +141,6 @@ const isOwner = (trailer: string): boolean => {
  * reworded sections fall through to empty arrays, and the full original markdown is always included so
  * nothing is ever lost.
  */
-/** A section that only says it is empty: "None.", "None stated in the transcript.", "Aucune action mentionnée." */
-const NOTHING =
-  /^(?:none|aucun(?:e|s|es)?|neant|no (?:action items?|next steps?)|aucune? (?:action|tache|prochaine etape))(?: (?:were |was )?(?:stated|identified|mentioned|noted|recorded|mentionnee?|indiquee?))?(?: (?:in (?:the|this) (?:transcript|meeting|call)|dans (?:la transcription|la reunion|cette reunion)))?\.?$/
-
 export function parseRecapMarkdown(markdown: string): RecapExport {
   const md = typeof markdown === 'string' ? markdown : ''
 
@@ -222,7 +222,7 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
     (text || '')
       .split('\n')
       .map((l) => l.replace(/^\s*[-*]\s+(\[[ xX]\]\s+)?/, '').trim()) // strip bullet + optional [ ]/[x] checkbox
-      .filter((l) => l.length > 0 && !NOTHING.test(foldRecapLabel(l)))
+      .filter((l) => l.length > 0 && !saysNothing(l))
 
   // Best-effort trailing "by <phrase>" clause on the OWNER-STRIPPED text (e.g. "Send the deck by Friday"
   // → dueDateText "Friday"). Never parsed into a Date — RECAP_PROMPT only asks the model for "an owner
@@ -258,7 +258,7 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
       for (const part of parts.slice(1)) {
         const om = part.match(/^(?:Owner|Responsable|Propri[eé]taire)\s*[:：]\s*(.+)$/i)
         if (om) {
-          owner = om[1].trim() || null
+          owner = NOBODY.test(om[1].trim()) ? null : om[1].trim()
           continue
         }
         const dm = part.match(/^(?:Due|Deadline|By|[EÉ]ch[eé]ance|Pour|Avant)\s*[:：]\s*(.+)$/i)
@@ -282,6 +282,8 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
     if (dash && isOwner(dash[2].trim())) return { ...splitDueDate(dash[1].trim()), owner: dash[2].trim() }
     return { ...splitDueDate(raw), owner: null as string | null }
   })
+  // "N/A | Owner: N/A" is still no task.
+  const tasks = actionItems.filter((item) => !saysNothing(item.text))
 
   // "## Title:" body — first line only, wrapping quotes/emphasis (models mirror the prompt's quoted
   // example) and trailing punctuation stripped, capped for filename/UI safety.
@@ -315,7 +317,7 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
     topics: bullets(sections['topics']),
     keyQA: bullets(sections['key q&a'] || sections['key qa']),
     decisions: bullets(sections['decisions']),
-    actionItems,
+    actionItems: tasks,
     openQuestions: bullets(sections['open questions']),
     notableQuotes: bullets(sections['notable quotes']),
     markdown: md

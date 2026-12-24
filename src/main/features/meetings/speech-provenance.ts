@@ -239,11 +239,14 @@ export function decodeMeetingSpeech(text: string, limits?: SpeechProvenanceLimit
     const lines = canonicalLines(payload.lines, limits)
     if (!lines.some((line) => line.speech)) return unavailable
     const transcript = located.normalized.slice(located.transcriptBegin.end + 1, located.transcriptEnd.start - 1)
-    const canonical = escapeSpeechMarkers(formatTranscriptWithClocks(lines, payload.clocks as string[])).replaceAll(
-      '\r\n',
-      '\n'
-    )
-    if (canonical !== transcript || hash(transcript) !== payload.transcriptSha256) return unavailable
+    const rendered = (asStored: boolean): string =>
+      escapeSpeechMarkers(formatTranscriptWithClocks(lines, payload.clocks as string[], asStored)).replaceAll(
+        '\r\n',
+        '\n'
+      )
+    // A meeting saved before line breaks were removed still holds them.
+    const owned = rendered(false) === transcript || rendered(true) === transcript
+    if (!owned || hash(transcript) !== payload.transcriptSha256) return unavailable
     return { ...projected, status: 'valid', lines, clocks: payload.clocks as string[] }
   } catch {
     return unavailable

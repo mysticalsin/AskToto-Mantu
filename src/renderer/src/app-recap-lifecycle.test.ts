@@ -29,6 +29,7 @@ import {
 } from './lib/recap-write-coordinator'
 import { resolveReviewRecap } from './lib/review-recap'
 import { keepGainedOwners } from '@shared/recap-saved-owners'
+import { draftWithFileOwners } from './components/review/useReviewLines'
 import { savedLengthMs } from './lib/meeting-clock'
 import { coldCallSummarySelected } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
@@ -1210,6 +1211,7 @@ function reviewRecapHost() {
       onRecapSaved,
       savedLinesChanged,
       keepGainedOwners,
+      draftWithFileOwners,
       recapBaseRef,
       setEditingRecap,
       setRecapDraft,
@@ -1262,6 +1264,9 @@ function reviewRecapHost() {
   }
 }
 
+/** A save reads the file's owners first, so its write follows a tick later. */
+const writeAsked = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
 function enterReviewDraft(host: ReturnType<typeof reviewRecapHost>, text: string) {
   host.render().startEditRecap()
   const editor = host.render()
@@ -1277,6 +1282,7 @@ describe('actual Review recap edit callbacks', () => {
     try {
       const editorA = enterReviewDraft(host, 'Submitted A')
       saveA = editorA.saveRecap()
+      await writeAsked()
       expect(host.updateRecap).toHaveBeenCalledExactlyOnceWith('a.md', 'Submitted A')
       const writeA = host.writes[0]!
 
@@ -1293,6 +1299,7 @@ describe('actual Review recap edit callbacks', () => {
       expect(host.writes).toHaveLength(1)
 
       saveB = host.render().saveRecap()
+      await writeAsked()
       expect(host.updateRecap).toHaveBeenNthCalledWith(2, 'a.md', 'Newer B')
       host.writes[1]!.result.resolve({ ok: true })
       await expect(saveB).resolves.toBe(true)
@@ -1337,6 +1344,7 @@ describe('actual Review recap edit callbacks', () => {
     try {
       const editorA = enterReviewDraft(host, 'Submitted A')
       saveA = editorA.saveRecap()
+      await writeAsked()
       const writeA = host.writes[0]!
       // The Cancel button is a deliberate discard. Esc on a dirty draft asks first now (Q07, D4-22), tested below.
       editorA.cancelEditRecap()
@@ -1370,6 +1378,7 @@ describe('actual Review recap edit callbacks', () => {
     try {
       const editor = enterReviewDraft(host, 'Retry me')
       firstSave = editor.saveRecap()
+      await writeAsked()
       if (reject) host.writes[0]!.result.reject(new Error('offline'))
       else host.writes[0]!.result.resolve({ ok: false, error: 'refused' })
       await expect(firstSave).resolves.toBe(false)
@@ -1380,6 +1389,7 @@ describe('actual Review recap edit callbacks', () => {
       expect(host.savedLinesChanged.notify).not.toHaveBeenCalled()
 
       retry = host.render().saveRecap()
+      await writeAsked()
       expect(host.updateRecap).toHaveBeenNthCalledWith(2, 'a.md', 'Retry me')
       host.writes[1]!.result.resolve({ ok: true })
       await expect(retry).resolves.toBe(true)
@@ -1401,10 +1411,32 @@ describe('actual Review recap edit callbacks', () => {
       expect(host.render({ recapText: owned }).recapDirty).toBe(false)
       host.render({ recapText: owned }).draftOnChange({ target: { value: `${opened}\n- Book the room` } })
       save = host.render({ recapText: owned }).saveRecap()
+      await writeAsked()
       expect(host.updateRecap).toHaveBeenCalledExactlyOnceWith('a.md', `${owned}\n- Book the room`)
       host.writes[0]!.result.resolve({ ok: true })
       await expect(save).resolves.toBe(true)
     } finally {
+      await host.cleanup()
+      await Promise.allSettled([save].filter((pending): pending is Promise<boolean> => pending !== undefined))
+    }
+  })
+
+  it('reads the file at Save, so a name given since the last read is not put back to the older owner', async () => {
+    const host = reviewRecapHost()
+    const opened = '## Next steps\n- Send the contract | Owner: Speaker 1'
+    const named = '## Next steps\n- Send the contract | Owner: Marie'
+    vi.stubGlobal('window', { toto: { recallRead: vi.fn(async () => ({ ok: true, recap: named })) } })
+    let save: Promise<boolean> | undefined
+    try {
+      host.render({ recapText: opened }).startEditRecap()
+      host.render({ recapText: opened }).draftOnChange({ target: { value: `${opened}\n- Book the room` } })
+      save = host.render({ recapText: opened }).saveRecap()
+      await writeAsked()
+      expect(host.updateRecap).toHaveBeenCalledExactlyOnceWith('a.md', `${named}\n- Book the room`)
+      host.writes[0]!.result.resolve({ ok: true })
+      await expect(save).resolves.toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
       await host.cleanup()
       await Promise.allSettled([save].filter((pending): pending is Promise<boolean> => pending !== undefined))
     }
@@ -1416,6 +1448,7 @@ describe('actual Review recap edit callbacks', () => {
     try {
       const editor = enterReviewDraft(host, 'Unchanged')
       save = editor.saveRecap()
+      await writeAsked()
       host.writes[0]!.result.resolve({ ok: true })
       await expect(save).resolves.toBe(true)
       expect(host.state.editingRecap).toBe(false)
@@ -1588,6 +1621,7 @@ describe('actual Review recap edit callbacks', () => {
     try {
       const editorA = enterReviewDraft(host, 'Meeting A edit')
       save = editorA.saveRecap()
+      await writeAsked()
       const writeA = host.writes[0]!
       const meetingB = host.render({ savedPath: 'b.md', recapText: 'Meeting B recap.' })
       meetingB.savedPathRefEffect()
@@ -1701,6 +1735,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       onRecapSaved: vi.fn(),
       savedLinesChanged: { notify: vi.fn() },
       keepGainedOwners,
+      draftWithFileOwners,
       recapBaseRef: { current: '' },
       recapText: '',
       window: {
@@ -1716,7 +1751,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
     await Promise.resolve()
     const manual = callback<() => Promise<void>>('saveRecap', editor, review)()
     // Let an incorrectly independent manual queue start before unlocking the old generated write.
-    await Promise.resolve()
+    await new Promise<void>((resolve) => setImmediate(resolve))
     const beforeGenerationFinishes = calls.map((args) => [...args])
     generation.resolve({ ok: true })
     await manual

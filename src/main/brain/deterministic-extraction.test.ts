@@ -331,3 +331,37 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     expect(readDeal(s, 'acme-corp-q4-renewal-rfp-review')).toBeNull()
   })
 })
+
+describe('extractMeetingDeterministically gives nobody a task that is not theirs', () => {
+  const owners = (rows: string[], attendees: string[] = []): string[] => {
+    const md = [
+      '---',
+      `attendees: [${attendees.join(', ')}]`,
+      '---',
+      '',
+      '## Action items',
+      ...rows.map((row) => `- ${row}`),
+      ''
+    ].join('\n')
+    return extractMeetingDeterministically(md, 'owners.md').commitments.map((c) => `${c.by}: ${c.text}`)
+  }
+
+  it('lists a task once, under the owner its row names', () => {
+    expect(owners(['Send the offer | Owner: Sam Reed', 'Book the room (Alex)'])).toEqual([
+      'Sam Reed: Send the offer',
+      'Alex: Book the room'
+    ])
+    expect(owners(['None'])).toEqual([])
+  })
+
+  it('reads a first name in front of a task only when one person there has it', () => {
+    expect(owners(['alex to send the offer'], ['Alex Martin', 'Sam Reed'])).toEqual([
+      'Alex Martin: alex to send the offer'
+    ])
+    expect(owners(['alex to send the offer'], ['Alex Martin', 'Alex Chen'])).toEqual(['you: alex to send the offer'])
+  })
+
+  it('gives a task that opens with a team to the team', () => {
+    expect(owners(['Sales team: send the offer'])).toEqual(['Sales team: Sales team: send the offer'])
+  })
+})

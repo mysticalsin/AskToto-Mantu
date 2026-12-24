@@ -98,18 +98,36 @@ export function ReviewTranscript({
     const timer = setTimeout(() => document.querySelector('[data-passage]')?.scrollIntoView({ block: 'center' }), 150)
     return () => clearTimeout(timer)
   }, [asked, onOpenChange])
+  // The record is read from disk and lands late: above a closed transcript it pushed "Show Transcript" away under the
+  // pointer. So it waits below until the transcript opens. The keys let React move both without reading the file again.
+  const record = savedFile ? (
+    <MeetingRecordPanel
+      key="record"
+      file={savedFile}
+      onJump={jump}
+      onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
+    />
+  ) : null
+  const transcript = (
+    <TranscriptDisclosure
+      key="transcript"
+      {...props}
+      onOpenChange={(open) => {
+        onOpenChange(open)
+        // The record changes sides, so what was pressed is brought back to where the person looks.
+        const block = open ? 'start' : 'nearest'
+        setTimeout(() => document.querySelector('[data-transcript]')?.scrollIntoView({ block }), 0)
+      }}
+      divider={divider}
+      passage={passage}
+      file={savedFile}
+    />
+  )
   return (
     <>
       {passage === -1 ? (asked?.twice ? saidTwiceLine : notFoundLine) : null}
       {savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />}
-      {savedFile ? (
-        <MeetingRecordPanel
-          file={savedFile}
-          onJump={jump}
-          onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
-        />
-      ) : null}
-      <TranscriptDisclosure {...props} divider={divider} passage={passage} file={savedFile} />
+      {props.open ? [record, transcript] : [transcript, record]}
     </>
   )
 }
@@ -212,6 +230,7 @@ export function TranscriptDisclosure({
       // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
       // opted in (Settings → showFullTranscriptInReview). The notes above are the payoff.
       <button
+        data-transcript
         type="button"
         onClick={() => onOpenChange(true)}
         className="no-drag focus-ring flex w-fit items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[color:var(--color-ink-3)] hover:bg-white/[0.06] hover:text-[color:var(--color-ink-2)]"
@@ -224,7 +243,7 @@ export function TranscriptDisclosure({
     )
   }
   return (
-    <section>
+    <section data-transcript>
       <div className="mb-1.5 flex items-center justify-between">
         <button
           type="button"

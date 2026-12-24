@@ -49,3 +49,53 @@ describe('parseRecapMarkdown never cuts words out of an action item', () => {
     expect(parseRecapMarkdown(md).actionItems.map((a) => a.text)).toEqual(['Send the deck', 'Book the room'])
   })
 })
+
+describe('parseRecapMarkdown lists no task or owner that the summary did not name', () => {
+  it('drops a row that only says there is nothing', () => {
+    const empty = [
+      'N/A',
+      'n/a',
+      'None',
+      'Aucune',
+      'Néant',
+      's/o',
+      '-',
+      '**None.**',
+      'Rien à signaler',
+      'N/A | Owner: N/A'
+    ]
+    for (const line of empty) expect(actions(line)).toEqual([])
+    expect(actions('1. None')).toEqual([])
+  })
+
+  it('keeps a task that only contains such a word', () => {
+    for (const line of ['Replace every N/A cell in the sheet', 'None of the slides are final, fix them']) {
+      expect(actions(line)).toEqual([{ text: line, owner: null, dueDateText: null }])
+    }
+  })
+
+  it('takes "N/A" or "TBD" after "Owner:" as nobody', () => {
+    for (const owner of ['N/A', 'TBD', '-']) {
+      expect(actions(`Send the deck | Owner: ${owner}`)).toEqual([
+        { text: 'Send the deck', owner: null, dueDateText: null }
+      ])
+    }
+  })
+
+  it('keeps Nil as a name', () => {
+    expect(actions('Send the deck | Owner: Nil')).toEqual([{ text: 'Send the deck', owner: 'Nil', dueDateText: null }])
+  })
+
+  it('leaves the number of a list row in its text: what a person changed in the meeting record is found by it', () => {
+    expect(parseRecapMarkdown('## Decisions\n1. Ship it\n2) Wait\n3. None').decisions).toEqual([
+      '1. Ship it',
+      '2) Wait'
+    ])
+  })
+
+  it('reads a named team in brackets as the owner, not as part of the date', () => {
+    expect(actions('Send the offer by Friday (Sales team)')).toEqual([
+      { text: 'Send the offer', owner: 'Sales team', dueDateText: 'Friday' }
+    ])
+  })
+})
