@@ -1,6 +1,6 @@
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { JournalRecord } from './journal-reader'
-import { formatTranscript } from './transcript-format'
+import { formatTranscript, oneLineText } from './transcript-format'
 
 /**
  * Merging on-device journal records into a PLAIN draft (CAP-06): an on-device-only meeting's autosave has no speech
@@ -51,7 +51,9 @@ export function planPlainTail(draftText: string, records: readonly JournalRecord
     const record = ordered[i]
     if (record.line.speech) continue // only on-device records can anchor a plain draft
     const clock = clockOf(record.line)
-    if (clock && endsWithLine(transcript, clock, record.line.text)) {
+    // A draft written before line breaks were removed still ends with the text as it was heard.
+    const { text } = record.line
+    if (clock && (endsWithLine(transcript, clock, text) || endsWithLine(transcript, clock, oneLineText(text)))) {
       anchor = i
       break
     }

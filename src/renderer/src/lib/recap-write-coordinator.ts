@@ -29,6 +29,19 @@ export function recapFileIdentity(file: string): string {
 /** Told after a summary write lands, so a screen reading that file can read it again. */
 export const recapWritten = new Set<() => void>()
 
+/** Files whose summary is still being written after their meeting was left, and those where it has since landed. */
+const owed = new Set<string>()
+const landed = new Set<string>()
+
+export function recapOwed(file: string | null | undefined): boolean {
+  return !!file && owed.has(recapFileIdentity(file))
+}
+
+/** True once after such a summary ended: a screen showing this meeting from before has to read it again. */
+export function takeLandedRecap(file: string): boolean {
+  return landed.delete(recapFileIdentity(file))
+}
+
 export type RecapWriteOutcome<T> =
   | { status: 'current'; value: T }
   | { status: 'current'; error: unknown }
@@ -175,9 +188,18 @@ async function writeWhenFinished<TUpdate>(
   rest: KeptRecap
 ): Promise<void> {
   const seen = args.coordinator.revision(path)
-  const { text, complete } = await rest.done
-  if (!text.trim() || args.coordinator.revision(path) !== seen) return
-  await args.coordinator.write(path, args.action!.runId, () =>
-    args.update(path, text, complete ? 'complete' : 'incomplete')
-  )
+  const identity = recapFileIdentity(path)
+  owed.add(identity)
+  for (const listener of recapWritten) listener()
+  try {
+    const { text, complete } = await rest.done
+    if (!text.trim() || args.coordinator.revision(path) !== seen) return
+    await args.coordinator.write(path, args.action!.runId, () =>
+      args.update(path, text, complete ? 'complete' : 'incomplete')
+    )
+  } finally {
+    owed.delete(identity)
+    landed.add(identity)
+    for (const listener of recapWritten) listener()
+  }
 }

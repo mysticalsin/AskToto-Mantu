@@ -39,3 +39,38 @@ describe('two people of one name', () => {
     expect(kept).toContain('.metis/merged/people/alex-morgan-2.md')
   })
 })
+
+describe('namesakes that must not be joined', () => {
+  const stays = async (root: string): Promise<string> => {
+    await checkBrainHealth(root, { fix: true })
+    return readFile(join(root, 'people/alex-morgan-2.md'), 'utf8')
+  }
+
+  it('leaves both apart when the page that would be kept names no company and the others disagree', async () => {
+    const root = await vault(page('', 'First'), page('company: "Harbor"\n', 'Second'))
+    await writeFile(join(root, 'people/alex-morgan-3.md'), page('company: "Quarry"\n', 'Third'))
+    expect(await stays(root)).toContain('Second')
+    expect(await readFile(join(root, 'people/alex-morgan-3.md'), 'utf8')).toContain('Third')
+  })
+
+  it('tells them apart when one page says "company" and the other "organization"', async () => {
+    const root = await vault(page('company: "Harbor"\n', 'First'), page('organization: "Quarry"\n', 'Second'))
+    expect(await stays(root)).toContain('Second')
+  })
+
+  it('keeps two projects of one name apart when their companies differ', async () => {
+    const root = await vault(page('', ''), page('', ''))
+    const atlas = (company: string): string => `---\ntype: "project"\ntitle: "Atlas"\ncompany: "${company}"\n---\n`
+    await mkdir(join(root, 'projects'), { recursive: true })
+    await writeFile(join(root, 'projects/atlas.md'), atlas('Harbor'))
+    await writeFile(join(root, 'projects/atlas-2.md'), atlas('Quarry'))
+    await checkBrainHealth(root, { fix: true })
+    expect(await readFile(join(root, 'projects/atlas-2.md'), 'utf8')).toContain('Quarry')
+  })
+
+  it('does not take "Đan Lê" for "An Lê"', async () => {
+    const titled = (title: string, body: string): string => `---\ntype: "person"\ntitle: "${title}"\n---\n\n${body}\n`
+    const root = await vault(titled('An Lê', 'First'), titled('Đan Lê', 'Second'))
+    expect(await stays(root)).toContain('Second')
+  })
+})

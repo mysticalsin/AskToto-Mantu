@@ -42,7 +42,7 @@ import {
   meetingTime
 } from './review/review-format'
 import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
-import { savedLinesChanged, useReviewLines } from './review/useReviewLines'
+import { draftWithFileOwners, savedLinesChanged, useOwedRecap, useReviewLines } from './review/useReviewLines'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
@@ -339,7 +339,8 @@ export const Review = memo(function Review({
     !coldCall.coaching?.streaming
   const announcement = useRecapAnnouncement(!!recap?.streaming, recapText, !!recap?.error)
 
-  const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving
+  const owed = useOwedRecap(savedPath, isPastMeeting && onOpenPastMeeting)
+  const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving && !owed
   const handleTagsChange = (nextTags: string[]): void =>
     applyInlineRecapTags({
       savedPath,
@@ -395,12 +396,12 @@ export const Review = memo(function Review({
     const forPath = savedPath
     const submittedSession = recapEditSnapshot.session
     const submittedDraftRevision = recapEditSnapshot.draftRevision
-    const submittedDraft = keepGainedOwners(recapDraft, recapBaseRef.current, recapText)
-    const submittedText = submittedDraft.trim()
     setRecapSaving(true)
     setRecapEditError(null)
     try {
       const file = savedPath.split(/[/\\]/).pop() ?? savedPath
+      const submittedDraft = await draftWithFileOwners(file, recapDraft, recapBaseRef.current, recapText)
+      const submittedText = submittedDraft.trim()
       const r = await (onUpdateRecap
         ? onUpdateRecap(file, submittedDraft)
         : window.toto.recallUpdateRecap(file, submittedDraft))
@@ -1037,9 +1038,9 @@ export const Review = memo(function Review({
           </p>
         ) : null}
         {exportError && <div className="mb-1.5 text-[11px] text-[var(--color-danger)]">{exportError}</div>}
-        {recapStatus === 'incomplete' && (
+        {(owed || recapStatus === 'incomplete') && (
           <div className="mb-2 rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-2.5 py-2 text-[12px] text-[color:var(--color-ink-2)]">
-            {INCOMPLETE_RECAP_COPY}
+            {owed ?? INCOMPLETE_RECAP_COPY}
           </div>
         )}
         {editingRecap ? (
@@ -1118,9 +1119,8 @@ export const Review = memo(function Review({
             />
             {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
           </div>
-        ) : recap?.streaming ? (
-          // A past meeting's retroactive "Generate recap" (or a just-finished import) is in flight —
-          // recap here is recapGen's live streaming answer, not the static (still-empty) saved recap.
+        ) : recap?.streaming || owed ? (
+          // Being written: a "Generate recap", an import, or the summary of a meeting left while it ran.
           <AgentStatus kind="writing" size="hero" />
         ) : recapStatus === 'no_consent' ? (
           <p className={EMPTY_NOTE} data-review-empty="no_consent">
@@ -1237,7 +1237,7 @@ export const Review = memo(function Review({
                 {recap?.streaming ? null : 'Generate recap'}
               </Chip>
             )}
-            {(isPastMeeting || canEditRecap) && !recap?.error && (
+            {(isPastMeeting || canEditRecap) && !recap?.error && !recap?.streaming && !owed && (
               <TextButton onClick={startEditRecap} title="Edit these notes">
                 <Pencil size={11} /> Edit
               </TextButton>

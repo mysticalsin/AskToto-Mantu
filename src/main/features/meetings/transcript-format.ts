@@ -163,11 +163,23 @@ export function syncRenamedClustersInRecap(text: string, renames: ReadonlyMap<st
   return `${text.slice(0, notesStart)}${rewritten}${text.slice(notesEnd)}`
 }
 
+const LINE_BREAKS = /[\n\r\u2028\u2029]+/
+
+/** A saved line is one paragraph: the reader stops at a line break, so each one becomes a space. */
+export function oneLineText(text: string): string {
+  if (!LINE_BREAKS.test(text)) return text
+  return text
+    .split(LINE_BREAKS)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
 /** The display-line shape recall.ts reads back, with an optional resolved speaker name. */
-function formatTranscriptLine(l: TranscriptLine, clock?: string): string {
+function formatTranscriptLine(l: TranscriptLine, clock?: string, asStored = false): string {
   const t = clock ?? transcriptClock(l.t)
   const label = transcriptSpeakerLabel(l)
-  return `**[${t}] ${label}:** ${l.text}`
+  return `**[${t}] ${label}:** ${asStored ? l.text : oneLineText(l.text)}`
 }
 
 /** Shared display projection for final saves, autosaves and speaker-name rewrites. Language-switch
@@ -176,14 +188,19 @@ export function formatTranscript(lines: TranscriptLine[]): string {
   return formatTranscriptWithClocks(lines)
 }
 
-/** Explicit saved clocks reproduce the original display across timezone and DST changes. */
-export function formatTranscriptWithClocks(lines: TranscriptLine[], clocks?: readonly string[]): string {
+/** Explicit saved clocks reproduce the original display across timezone and DST changes. `asStored` keeps line
+ * breaks, only to check a speech frame written before they were removed. */
+export function formatTranscriptWithClocks(
+  lines: TranscriptLine[],
+  clocks?: readonly string[],
+  asStored?: boolean
+): string {
   const parts: string[] = []
   let prevLang: string | undefined
   for (const [index, l] of lines.entries()) {
     if (l.lang && prevLang && l.lang !== prevLang) parts.push(`_[conversation switches to ${l.lang}]_`)
     if (l.lang) prevLang = l.lang
-    parts.push(formatTranscriptLine(l, clocks?.[index]))
+    parts.push(formatTranscriptLine(l, clocks?.[index], asStored))
   }
   return parts.join('\n\n')
 }
