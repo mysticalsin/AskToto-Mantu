@@ -122,6 +122,7 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
       const since = performance.now()
       if (!query && onScreenRef.current !== 'list') {
         const first = beginHistoryRequest(undefined, since)
+        pendingRef.current += 1
         try {
           const rows = await fetchNewestMeetings(first.trace)
           first.resolved()
@@ -134,6 +135,8 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
         } catch {
           // The full list below is the request that reports a failure.
           first.failed()
+        } finally {
+          settle()
         }
         if (stale) return
       }

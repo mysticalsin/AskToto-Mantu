@@ -153,6 +153,28 @@ describe('classifyAll asks again about files that got no answer', () => {
     expect(asked).toHaveLength(1)
   })
 
+  it('asks every batch once more, also the late ones, when the cloud check outlasts a deadline', async () => {
+    vi.useFakeTimers()
+    const seen = new Set<string>()
+    const gateway = {
+      // The first ask about a batch ends at its deadline; by the second one the check has its answer.
+      async classify(paths: readonly string[]) {
+        const again = seen.has(paths[0]!)
+        for (const path of paths) seen.add(path)
+        await new Promise((resolve) => setTimeout(resolve, again ? 400 : 2_000))
+        return new Map(paths.map((path): [string, FileClass] => [path, again ? ok : unknown]))
+      }
+    } as unknown as StorageGateway
+
+    const pending = classifyAll(
+      gateway,
+      Array.from({ length: 8_000 }, (_, i) => `f${i}.md`)
+    )
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect([...(await pending).values()].every((fileClass) => fileClass.status === 'ok')).toBe(true)
+  })
+
   it('halves an ask that left the cloud check no time, until it answers', async () => {
     const asked: number[] = []
     const gateway = {

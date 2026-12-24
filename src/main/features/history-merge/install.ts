@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path'
 import { mapWithConcurrency } from '../../infra/concurrency'
-import { storageAt } from '../../infra/storage/meetings-storage'
+import { classifyAll, storageAt } from '../../infra/storage/meetings-storage'
 import { openAccountFiles, withCurrentMark } from '../../memory-partition/item-owner'
 import { getSettings } from '../../store'
 import { decodeSavedMeetingAsync, ensureMeetingsFolder, writeSaved } from '../../transcripts'
@@ -61,6 +61,8 @@ async function migrateNow(): Promise<void> {
   const own = openAccountFiles(listing.names)
   const stored = (name: string): string => own.get(name) ?? withCurrentMark(name)
   const names = [...own.keys()].filter((name) => ASK_FILE.test(name))
+  // One cloud check for all of them: read a few at a time, every few would start a check of their own.
+  await classifyAll(storageAt(folder), names.map(stored))
   const texts = await mapWithConcurrency(names, ASK_READS_AT_ONCE, (name) => readAsk(folder, name, stored(name)))
   const files = names.map((name, index) => ({ name, text: texts[index] ?? null }))
   const settled = await settleAskMigration(loaded.asks, pending, fingerprint, {

@@ -604,6 +604,22 @@ describe('History first page', () => {
     expect(files()).toEqual(['b.md', 'c.md'])
     expect(seen.list.items[0].title).toBe('Renamed')
   })
+
+  it('keeps a delete made while a first page was out over rows already shown', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [meetingNamed('a.md'), meetingNamed('b.md')])
+    await act(async () => {
+      full.reject(new Error('offline'))
+      await full.promise.catch(() => undefined)
+    })
+    const again = gate<unknown[]>()
+    recallList.mockImplementation((_trace, newest) => (newest ? again.promise : new Promise(() => undefined)))
+    await act(async () => seen.list.retryList())
+    act(() => seen.list.edit('a.md', null))
+    await answer(again, [meetingNamed('a.md'), meetingNamed('b.md')])
+    expect(files()).toEqual(['b.md'])
+  })
 })
 
 describe('History graph status poll (MF-61)', () => {

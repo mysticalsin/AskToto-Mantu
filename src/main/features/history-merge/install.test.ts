@@ -59,9 +59,29 @@ describe('ask history install', () => {
     expect(hasPendingAskAttachments()).toBe(true)
   })
 
-  it('reads the saved asks a few at a time: every reader of the folder shares one queue', async () => {
+  function saveSixtyAsks(): void {
     for (let i = 0; i < 60; i += 1)
       writeFileSync(join(dirs.meetings, `ask-c_${i.toString(16).padStart(32, '0')}.md`), '# ask')
+  }
+
+  it('starts one cloud check for all the saved asks, not one for every few', async () => {
+    let checks = 0
+    useStorageForTests({
+      detector: {
+        classify: async (files) => {
+          checks += 1
+          return new Map(files.map((file) => [file.path, 'local' as const]))
+        }
+      }
+    })
+    saveSixtyAsks()
+    installAskHistorySource(async () => ({ asks: [], fingerprint: 'same', skipped: false }))
+    await migrateAsksIfInstalled()
+    expect(checks).toBe(1)
+  })
+
+  it('reads the saved asks a few at a time: every reader of the folder shares one queue', async () => {
+    saveSixtyAsks()
     let open = 0
     let most = 0
     const read = vi.spyOn(storageAt(dirs.meetings), 'read').mockImplementation(async () => {

@@ -67,9 +67,12 @@ async function classifyBatch(
   let size = first.cut ? Math.max(1, first.looked >> 1) : batch.length
   // A batch that was not cut short is asked once more: a cloud check that was slow to start has its answer by then.
   let misses = first.cut ? 0 : MAX_MISSES - 1
+  // That one ask is due however late it is: without it a whole batch of local files stays open.
+  let due = !first.cut
   for (let again = batch.filter(open); again.length > 0; again = batch.filter(open)) {
     for (let from = 0; from < again.length; ) {
-      if (performance.now() >= retryUntil) return
+      if (!due && performance.now() >= retryUntil) return
+      due = false
       const chunk = again.slice(from, from + size)
       const { looked, settled, aborted } = await ask(chunk)
       if (looked === 0 || aborted) return
