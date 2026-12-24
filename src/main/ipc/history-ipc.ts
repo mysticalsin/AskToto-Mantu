@@ -13,7 +13,7 @@ import { safeMeetingBasename } from '../meeting-path'
 import { getSettings } from '../store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
-import { listMeetings, searchMeetingsLatest } from '../history-read'
+import { listMeetings, listNewestMeetings, searchMeetingsLatest } from '../history-read'
 import { installedCompanyBrainLink } from '../brain/foundation/company-link'
 import { openExplicitly } from '../recall'
 import type { HistoryTracer } from '../infra/observability/history-trace'
@@ -30,9 +30,13 @@ export interface HistoryIpcDependencies {
 
 export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   const { ipcMain, assertMainWindow, requireAuth, history, openPath } = deps
-  ipcMain.handle(IPC.recallList, (e, trace: unknown) => {
+  // `newest`: History's first page. Everyone else asks for the full list.
+  ipcMain.handle(IPC.recallList, (e, trace: unknown, newest?: unknown) => {
     assertMainWindow(e)
-    return history.traceList(trace, () => (requireAuth() ? listMeetings() : Promise.resolve([])))
+    return history.traceList(trace, () => {
+      if (!requireAuth()) return Promise.resolve([])
+      return typeof newest === 'number' ? listNewestMeetings(newest) : listMeetings()
+    })
   })
   ipcMain.handle(IPC.recallSearch, (e, q: string) => {
     assertMainWindow(e)
@@ -40,10 +44,9 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     const query = String(q ?? '')
     const company = installedCompanyBrainLink()
     if (!company) return searchMeetingsLatest(query)
-    return Promise.all([
-      searchMeetingsLatest(query),
-      company.recallLine(query).catch(() => null)
-    ]).then(([result, companyLine]) => (companyLine ? { ...result, companyLine } : result))
+    return Promise.all([searchMeetingsLatest(query), company.recallLine(query).catch(() => null)]).then(
+      ([result, companyLine]) => (companyLine ? { ...result, companyLine } : result)
+    )
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)

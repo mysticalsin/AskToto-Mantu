@@ -503,7 +503,7 @@ const api = {
   // shell.openPath resolves '' or an OS error string: callers show the failure (e.g. a deleted meetings folder).
   openMeetingsFolder: (): Promise<string> => ipcRenderer.invoke(IPC.openPath),
   openBrainForClaude: (): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke(IPC.openBrainForClaude),
-  recallList: (trace?: HistoryTrace): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, trace),
+  recallList: (t?: HistoryTrace, n?: number): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, t, n),
   recallSearch: (q: string): Promise<RecallSearchResult> => ipcRenderer.invoke(IPC.recallSearch, q),
   onMemoryPartitionChanged: (cb: () => void): Unsub => sub(IPC.memoryPartitionChanged, cb),
   recallOpen: (file: string): Promise<string> => ipcRenderer.invoke(IPC.recallOpen, file),
