@@ -72,6 +72,8 @@ export function IntelligenceTab({
   const admin = useAdminSettings()
   const initialLayout = layoutSnapshot()
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
+  // The list was asked for and its folder did not answer: unknown, which is not the same as none.
+  const [meetingsUnread, setMeetingsUnread] = useState(false)
   const [brainLine, setBrainLine] = useState(initialLayout.line)
   const [brainOk, setBrainOk] = useState(initialLayout.ok)
   const [brainItems, setBrainItems] = useState<string[]>([])
@@ -158,18 +160,33 @@ export function IntelligenceTab({
   useEffect(() => {
     if (!showIntelligence) return
     let alive = true
-    void window.toto
-      .recallList()
-      .then((list) => {
-        if (alive) {
+    let unread = false
+    const load = (): void => {
+      unread = false
+      void window.toto
+        .recallList()
+        .then((list) => {
+          if (!alive) return
           setMeetings(list)
-        }
-      })
-      .catch(() => {
-        if (alive) setMeetings([])
-      })
+          setMeetingsUnread(false)
+        })
+        .catch(() => {
+          if (!alive) return
+          unread = true
+          setMeetingsUnread(true)
+        })
+    }
+    const onReturn = (): void => {
+      if (unread && !document.hidden) load()
+    }
+    load()
+    // The app's own window never says it was hidden: coming back to it is a focus.
+    window.addEventListener?.('focus', onReturn)
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onReturn)
     return () => {
       alive = false
+      window.removeEventListener?.('focus', onReturn)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onReturn)
     }
   }, [showIntelligence])
   const recent = (meetings ?? []).slice(0, 6)
@@ -269,8 +286,14 @@ export function IntelligenceTab({
               <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Intelligence dashboard</div>
                 <div className="truncate text-[11px] text-[color:var(--cl-muted-foreground)]">
-                  Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
-                  {meetings !== null && meetings.length === 1 ? '' : 's'}.
+                  {meetings === null && meetingsUnread ? (
+                    'Your meetings could not be read.'
+                  ) : (
+                    <>
+                      Graphs and insights from {meetings === null ? 'your' : meetings.length} indexed meeting
+                      {meetings !== null && meetings.length === 1 ? '' : 's'}.
+                    </>
+                  )}
                 </div>
               </div>
               <button
@@ -288,7 +311,11 @@ export function IntelligenceTab({
 
           <Section title="Meetings & follow-up" icon={FolderOpen}>
             <div className="flex flex-col gap-1.5">
-              {meetings === null ? (
+              {meetings === null && meetingsUnread ? (
+                <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                  Your meetings could not be read. Métis tries again when you come back to this window.
+                </div>
+              ) : meetings === null ? (
                 <div className="cl-card px-3 py-2.5">
                   <AgentStatus kind="searching" size="inline" caption />
                 </div>

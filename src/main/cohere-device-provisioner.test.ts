@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { COHERE_MIN_DISK_BYTES, type CohereDeviceTierSpec } from '@shared/cohere-device-tier'
 import type { DeviceHardwareSpecs } from '@shared/whisper-device-tier'
-import { createCohereDeviceProvisioner, type CohereProvisionerDeps } from './cohere-device-provisioner'
+import {
+  cohereDeviceUserError,
+  createCohereDeviceProvisioner,
+  type CohereProvisionerDeps
+} from './cohere-device-provisioner'
 
 const GIB = 1024 ** 3
 const tempDirs: string[] = []
@@ -275,23 +279,29 @@ describe('cohere-device-provisioner', () => {
     expect((await h.provisioner.getState()).eligible).toBe(true)
   })
 
-  it('can finish kept bytes later when only free memory is short now, and never on a too small PC', async () => {
+  it('can ever run it whatever is free now, with nothing kept yet, and never on a too small PC', async () => {
     const specs = {
       totalMemoryBytes: 16 * GIB,
       availableMemoryBytes: 0.5 * GIB,
       cpuCores: 8,
       arch: 'arm64' as const,
       platform: 'darwin' as const,
-      freeDiskBytes: 20 * GIB
+      freeDiskBytes: 0
     }
     const h = makeHarness({ specs })
-    expect(await h.provisioner.canResume()).toBe(false)
-    mkdirSync(join(h.root, h.spec.id), { recursive: true })
-    writeFileSync(join(h.root, h.spec.id, `${h.spec.files[0].filename}.part`), 'abc')
     expect((await h.provisioner.getState()).available).toBe(false)
-    expect(await h.provisioner.canResume()).toBe(true)
+    expect(await h.provisioner.canEverRun()).toBe(true)
+    // It says what is short now, and not that the computer is too small.
+    const said = (): Promise<string> => h.provisioner.install({ explicit: true }).then(() => '', cohereDeviceUserError)
+    expect(await said()).toBe('Not enough free disk space for Cohere Transcribe 2. It needs at least 1.2 GB.')
+    specs.freeDiskBytes = 20 * GIB
+    expect(await said()).toBe(
+      'Not enough free memory for Cohere Transcribe 2 right now. Close other apps, then try again.'
+    )
     specs.totalMemoryBytes = 4 * GIB
-    expect(await h.provisioner.canResume()).toBe(false)
+    expect(await h.provisioner.canEverRun()).toBe(false)
+    expect(await said()).toContain('This device does not meet')
+    expect(h.fetchImpl).not.toHaveBeenCalled()
   })
 
   it('keeps what arrived when stopped from a card, and does not restart by itself', async () => {

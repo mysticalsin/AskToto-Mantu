@@ -79,8 +79,11 @@ export function projectSavedMeetingText(text: string): Promise<string> {
 const FOLDER_UNANSWERED = 'The meetings folder did not answer.'
 
 /** A missing folder is gone (a fresh install, or removed by hand) when the one above it answers. When that one is
- *  out of reach too, the whole drive or share is away. */
-const isGone = async (folder: string): Promise<boolean> => (await storageAt(dirname(folder)).list('')).status === 'ok'
+ *  out of reach too, the whole drive or share is away. A Mac volume that is itself the folder is away when missing:
+ *  /Volumes answers without it. */
+const isGone = async (folder: string): Promise<boolean> =>
+  !(process.platform === 'darwin' && dirname(folder) === '/Volumes') &&
+  (await storageAt(dirname(folder)).list('')).status === 'ok'
 
 /** The saved meetings' file names. Throws when the folder did not answer, so no caller takes that for an empty
  *  library. A folder that is gone holds none, and a stopped (aborted) listing answers none. */

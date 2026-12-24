@@ -237,4 +237,21 @@ describe('"Try again" after a download the app started by itself was cut', () =>
     expect(h.fetchImpl).not.toHaveBeenCalled()
     expect(await h.card('whisper-base')).toMatchObject({ state: 'failed', error: 'Not enough free disk space' })
   })
+  it('counts what its own downloader goes on from as room, and keeps it', async () => {
+    const needed = SPEECH_MODELS.find((row) => row.id === 'whisper-turbo')!.downloadBytes + 512 * 1024 * 1024
+    const h = harness({
+      // Room for the model only with the three bytes that already arrived.
+      pc: () => ({ totalMemoryBytes: 8 * GIB, availableMemoryBytes: 4 * GIB, cpuCores: 4, freeDiskBytes: needed - 3 })
+    })
+    const dir = join(h.root, 'whisper', 'whisper-turbo')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'model.onnx.partial'), BODY.slice(0, 3))
+    // Without the validator beside it the downloader would start this file over.
+    writeFileSync(join(dir, 'model.onnx.partial.json'), JSON.stringify({ validator: '"v1"' }))
+    h.fetchImpl.mockImplementation(async () => new Response('', { status: 404 }))
+    await h.library.act('download', 'whisper-turbo')
+    await h.library.finished('whisper-turbo')
+    expect(h.fetchImpl).toHaveBeenCalled()
+    expect(existsSync(join(dir, 'model.onnx.partial'))).toBe(true)
+  })
 })

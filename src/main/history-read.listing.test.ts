@@ -110,6 +110,21 @@ describe('a meetings folder that does not answer', () => {
     await expect(searchMeetings('budget')).resolves.toEqual({ hits: [], total: 0 })
   })
 
+  // Only a Mac mounts a volume as a folder of /Volumes; node's Windows paths cannot stand in for that.
+  it.skipIf(process.platform === 'win32')('takes a Mac volume that is away for unanswered, not for empty', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'darwin' })
+    try {
+      useStorageForTests({
+        fs: { ...fs, readdir: async (path) => (path === '/Volumes' ? [] : readdir(path)) }
+      })
+      testSettings = { ...testSettings, meetingsFolder: `/Volumes/metis-absent-${process.pid}` }
+      await expect(listMeetings()).rejects.toThrow(NOT_ANSWERED)
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+  })
+
   it('reads no file again once the folder is back', async () => {
     save(1)
     await listMeetings()

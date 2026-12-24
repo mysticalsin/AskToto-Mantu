@@ -467,38 +467,41 @@ export async function readBrainDashboard(s: Settings) {
     return new Set<string>()
   })
   const confidentialKey = confidentialSetFingerprint(confidential)
-  const disk = checked && canCacheDashboardSnapshot() ? await diskIdentity(s) : null
+  const shared = checked && canCacheDashboardSnapshot()
+  const disk = shared ? await diskIdentity(s) : null
   const compute = async () => {
     const answer = await computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential)
     if (checked) confidentialOfAnswer.set(answer, confidential)
     return answer
   }
-  if (!disk) return compute()
+  if (!shared) return compute()
+  // With no stamp from the disk, callers still share the build under way, but its answer is never kept.
   const cacheKey = [
     partitionKey,
     writeGen,
     coachingAllowed ? '1' : '0',
     confidentialKey,
     s.profile?.name ?? '',
-    disk.index,
-    disk.agenda
+    disk?.index ?? '?',
+    disk?.agenda ?? '?'
   ].join('\0')
 
   if (kept?.key === cacheKey) return kept.value
   const existing = dashboardInFlight.get(cacheKey)
   if (existing) return existing
   // The compiled ontology is keyed by the revision and the write counter. A store changed from outside can keep both.
-  if (kept?.partitionKey === partitionKey && kept.writeGen === writeGen && kept.index !== disk.index) {
+  if (disk && kept?.partitionKey === partitionKey && kept.writeGen === writeGen && kept.index !== disk.index) {
     clearOntologyCache(partitionKey)
   }
   // Let go of the old answer before the new one is built.
-  kept = null
+  if (disk) kept = null
 
   const promise = compute()
   dashboardInFlight.set(cacheKey, promise)
   try {
     const value = await promise
-    if (safeBrainPartitionKey(s) === partitionKey && safeBrainWriteGen() === writeGen) {
+    const unchanged = safeBrainPartitionKey(s) === partitionKey && safeBrainWriteGen() === writeGen
+    if (disk && unchanged) {
       kept = { key: cacheKey, partitionKey, writeGen, index: disk.index, value }
     }
     return value

@@ -42,4 +42,17 @@ describe('the fetch the two device installers download with', () => {
     expect(system).toHaveBeenCalledTimes(1)
     expect(env).toHaveBeenCalledTimes(1)
   })
+
+  it('stays on the system fetch with only ALL_PROXY set, which the main-process fetch cannot use', async () => {
+    const env = vi.fn(async () => new Response('env'))
+    const system = vi.fn(async () => new Response('system'))
+    vi.stubGlobal('fetch', env)
+    for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(name, '')
+    vi.stubEnv('ALL_PROXY', 'http://proxy.example.test:8080')
+    await proxyFetch(system)('https://models.example.test/file')
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    expect(system).toHaveBeenCalledTimes(1)
+    expect(env).not.toHaveBeenCalled()
+  })
 })

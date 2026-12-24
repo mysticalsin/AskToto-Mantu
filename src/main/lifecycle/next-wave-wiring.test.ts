@@ -14,6 +14,10 @@ vi.mock('../brain/store', async (importOriginal) => ({
   loadEntitySlugs: vi.fn(async () => []),
   loadPerson: vi.fn(async () => null)
 }))
+vi.mock('../history-read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../history-read')>()),
+  listMeetings: vi.fn(async () => [])
+}))
 vi.mock('../speech-cache-exclusion', () => ({ excludeSpeechCachesFromBackup: vi.fn(async () => undefined) }))
 vi.mock('../infra/scheduler/meeting-detect-poll', () => ({
   startMeetingDetectPoll: vi.fn(() => ({ sync: vi.fn(), wake: vi.fn(), stop: vi.fn(), isArmed: vi.fn(() => false) }))
@@ -32,6 +36,7 @@ import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
 import { importRecapSystemPrefixFor } from '../import-recap'
 import { buildSystem } from '../personas'
 import { loadEntitySlugs, loadPerson } from '../brain/store'
+import { listMeetings } from '../history-read'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
 import {
   bootNextWaveRuntime,
@@ -472,6 +477,38 @@ describe('person lookup by name', () => {
       await expect(ask('')).resolves.toBeNull()
     } finally {
       running.mockRestore()
+    }
+  })
+})
+
+describe('saved meetings for the local tools', () => {
+  it('fails a question while the meetings folder does not answer, and never answers that there are none', async () => {
+    vi.mocked(listMeetings).mockRejectedValue(new Error('The meetings folder did not answer.'))
+    const running = vi.spyOn(LocalMcpServer.prototype, 'isRunning')
+    const runtime = createProductionNextWaveWiring({
+      ipcMain: { handle: () => {} },
+      assertMainWindow: () => {},
+      requireAuth: () => true,
+      userDataDir: makeTempDir(),
+      getMainWindow: () => null,
+      isListening: () => false,
+      getSettings: () => ({ profile: { name: 'Owner' } }) as never
+    })
+    try {
+      await runtime.dispose()
+      const server = running.mock.contexts[0] as unknown as {
+        providers: {
+          search_meetings(a: { query: string }): Promise<unknown>
+          get_meeting(a: { id: string }): Promise<unknown>
+          get_daily_digest(a: { date?: string }): Promise<unknown>
+        }
+      }
+      await expect(server.providers.search_meetings({ query: '' })).rejects.toThrow('did not answer')
+      await expect(server.providers.get_meeting({ id: 'a.md' })).rejects.toThrow('did not answer')
+      await expect(server.providers.get_daily_digest({})).rejects.toThrow('did not answer')
+    } finally {
+      running.mockRestore()
+      vi.mocked(listMeetings).mockResolvedValue([])
     }
   })
 })

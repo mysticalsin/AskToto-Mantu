@@ -45,6 +45,7 @@ import { isUsersEntry } from './who-said'
 import { SELF_PERSON_SLUG } from './merge-extraction'
 import {
   brainDir,
+  countBrainRemoval,
   listEntities,
   listMeetingExtractions,
   readAccount,
@@ -164,6 +165,8 @@ export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetRe
   } catch (error) {
     mainLog.warn(`[brain] forget person failed: ${error instanceof Error ? error.message : String(error)}`)
     return { ok: false, error: 'The person could not be fully erased. Nothing was lost; try again.' }
+  } finally {
+    countBrainRemoval() // however far it got: the last step removes files and writes nothing after them
   }
 }
 

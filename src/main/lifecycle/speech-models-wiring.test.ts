@@ -20,7 +20,7 @@ const electron = vi.hoisted(() => ({
   },
   whisper: { status: 'error', available: true, label: 'Whisper Small' },
   cohere: { status: 'idle', available: true },
-  canResume: vi.fn(async () => false),
+  canEverRun: vi.fn(async () => true),
   installWhisper: vi.fn(async () => null),
   installCohere: vi.fn(async () => null),
   run: null as null | ((request: { action?: string; id?: string }) => Promise<unknown>)
@@ -50,7 +50,7 @@ vi.mock('../logger', () => ({ mainLog: { info: () => undefined, warn: () => unde
 vi.mock('../parakeet', () => ({ parakeetModelReady: async () => false, parakeetRelease: async () => undefined }))
 vi.mock('../cohere-device-provisioner', () => ({
   getCohereDeviceState: async () => electron.cohere,
-  canResumeCohereDownload: electron.canResume,
+  canEverRunCohere: electron.canEverRun,
   installCohereModel: electron.installCohere,
   stopCohereDownload: async () => undefined
 }))
@@ -94,12 +94,13 @@ describe('the models the app fetches by itself', () => {
     await expect(own(small)).resolves.toBeNull()
   })
 
-  it('keeps Cohere with its installer while kept bytes wait for memory or room', async () => {
+  it('keeps Cohere with its installer while memory or room is short, with nothing kept yet', async () => {
     const own = electron.library!.own
     electron.cohere = { status: 'unavailable', available: false }
-    await expect(own(cohere)).resolves.toBeNull()
-    electron.canResume.mockResolvedValueOnce(true)
     await expect(own(cohere)).resolves.not.toBeNull()
+    // A computer that can never run it keeps the downloader of the card.
+    electron.canEverRun.mockResolvedValueOnce(false)
+    await expect(own(cohere)).resolves.toBeNull()
   })
 
   it('never hands Base to an installer busy with another size, and joins the size it is downloading', async () => {

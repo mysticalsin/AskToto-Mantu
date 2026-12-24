@@ -61,6 +61,8 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
     setPartial(what === 'page')
   }, [])
 
+  const rowsRef = useRef(0)
+
   const request = useCallback((query: string, trace?: HistoryRequest['trace']) => {
     pendingRef.current += 1
     return fetchHistory(query, trace)
@@ -98,9 +100,13 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
         setPhase((current) => nextListPhase(current, 'answered'))
       })
       .catch(() => {
+        if (seq !== fetchSeqRef.current) return
         // This request stopped the search before it, so nothing else will report that the search failed. A
-        // list that fails here keeps its answered rows, or is reported by the full list still out.
-        if (query && seq === fetchSeqRef.current) setPhase((current) => nextListPhase(current, 'failed'))
+        // list that fails here keeps its rows. With none, an answered "no meetings" no longer holds, while a
+        // full list still out reports for itself.
+        if (query) setPhase((current) => nextListPhase(current, 'failed'))
+        else if (rowsRef.current === 0)
+          setPhase((current) => (current === 'ready' ? nextListPhase(current, 'failed') : current))
       })
       .finally(settle)
   }, [qRef, request, settle, show])
@@ -197,6 +203,7 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
   const retryList = useCallback((): void => setReloadKey((key) => key + 1), [])
 
   useEffect(() => {
+    rowsRef.current = items.length
     unpaintedRequestRef.current?.painted()
     unpaintedRequestRef.current = null
   }, [items])

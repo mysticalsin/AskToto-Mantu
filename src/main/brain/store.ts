@@ -130,9 +130,9 @@ function touchJsonCache(key: string, entry: { mtimeMs: number; ctimeMs?: number;
 /** Bumps on every writeJson. Receipt Mode's match-key cache must not rely on directory mtime alone:
  *  a same-ms rewrite (alias added to an existing entity) can leave mtime unchanged on a busy disk. */
 let _writeGen = 0
-export function brainWriteGeneration(): number {
-  return _writeGen
-}
+export const brainWriteGeneration = (): number => _writeGen
+/** For a removal, which writes nothing: no answer kept or being built from before it counts afterwards. */
+export const countBrainRemoval = (): number => ++_writeGen
 
 // Exported (unchanged otherwise) so the correction engine (src/main/brain/corrections.ts) can read/write
 // brain-relative JSON that doesn't fit a strict entity schema — a merged-away entity's tombstone

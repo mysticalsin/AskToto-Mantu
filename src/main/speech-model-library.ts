@@ -183,17 +183,23 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     const leftSuffixes = own ? ['.partial', '.partial.json'] : ['.part']
     const left = tier.files.flatMap((file) => leftSuffixes.map((suffix) => join(dir, file.filename + suffix)))
     if (!own) {
-      // What is about to be removed comes back as room. Too little even then, and it stays.
-      const sizes = await Promise.all(
-        left.map((path) =>
-          stat(path).then(
-            (item) => item.size,
-            () => 0
-          )
+      // What is about to be removed comes back as room, and what this downloader goes on from needs none. Too little
+      // even then, and everything stays.
+      const sizeOf = (path: string): Promise<number> =>
+        stat(path).then(
+          (item) => item.size,
+          () => 0
         )
+      const removed = await Promise.all(left.map(sizeOf))
+      const kept = await Promise.all(
+        tier.files.map(async (file) => {
+          const path = join(dir, file.filename)
+          if ((await sizeOf(path)) === file.bytes) return file.bytes
+          return Math.min(await sizeOf(`${path}.partial`), file.bytes)
+        })
       )
       const free = deps.pc().freeDiskBytes
-      const room = typeof free === 'number' ? sizes.reduce((sum, size) => sum + size, free) : null
+      const room = typeof free === 'number' ? [...removed, ...kept].reduce((sum, size) => sum + size, free) : null
       if (room !== null && room < row.downloadBytes + DISK_HEADROOM_BYTES) {
         throw new Error('Not enough free disk space')
       }

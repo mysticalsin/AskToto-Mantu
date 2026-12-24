@@ -3,15 +3,17 @@ import { createHash, type Hash } from 'node:crypto'
 import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { hashFileInto } from './infra/storage/file-digest'
-import { detectProxyFromEnv } from './net/proxy-url'
 
 type ModelFetch = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
+
+/** The proxies the main-process fetch can use. One named in ALL_PROXY alone is not among them. */
+const FETCH_PROXY_VARS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']
 
 /** `net.fetch` knows only the system proxy. One named in the environment is honoured by the main-process fetch. */
 export const proxyFetch =
   (systemFetch: ModelFetch): ModelFetch =>
   (url, init) =>
-    detectProxyFromEnv(process.env) ? fetch(url, init) : systemFetch(url, init)
+    FETCH_PROXY_VARS.some((name) => process.env[name]) ? fetch(url, init) : systemFetch(url, init)
 
 export interface ResumablePart {
   path: string

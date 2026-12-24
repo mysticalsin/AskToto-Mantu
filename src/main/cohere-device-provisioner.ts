@@ -70,6 +70,12 @@ const GENERIC_ERROR = 'Cohere Transcribe 2 could not be downloaded. Try again.'
 const VERIFY_ERROR = 'The downloaded Cohere Transcribe 2 model did not pass SHA-256 verification.'
 
 /** Sanitized error message safe for UI display (never leaks local filesystem paths). */
+/** For a computer that can run the model, only not at this moment: what the person can do about it. */
+const shortNow = ({ freeDiskBytes }: CohereDeviceHardwareSpecs): string =>
+  typeof freeDiskBytes === 'number' && freeDiskBytes < COHERE_MIN_DISK_BYTES
+    ? 'Not enough free disk space for Cohere Transcribe 2. It needs at least 1.2 GB.'
+    : 'Not enough free memory for Cohere Transcribe 2 right now. Close other apps, then try again.'
+
 export function cohereDeviceUserError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
   if (text.startsWith('Not enough free disk space') || text.startsWith('This device does not meet')) return text
@@ -379,7 +385,7 @@ function defaultDeps(): CohereProvisionerDeps {
 
 export interface CohereDeviceProvisioner {
   getState(): Promise<CohereDeviceState>
-  canResume(): Promise<boolean>
+  canEverRun(): Promise<boolean>
   install(options?: { explicit?: boolean }): Promise<InstalledCohereTier | null>
   stop(): Promise<void>
   remove(): Promise<void>
@@ -511,11 +517,9 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     return { ...specs, freeDiskBytes: fits ? Math.max(free + kept, COHERE_MIN_DISK_BYTES) : free + kept }
   }
 
-  /** Kept bytes this computer can finish later: what may refuse now is memory or room, not the computer. */
-  const canResume = async (): Promise<boolean> => {
+  /** Cores, total memory and runtime only: free memory, room and kept bytes change between two presses. */
+  const canEverRun = async (): Promise<boolean> => {
     if (deps.isCloudOnly() || !(await deps.runtimeAvailable())) return false
-    const id = COHERE_TIER_PRIORITY[0]
-    if ((await bytesOnDisk(tierDir(id), tiers[id].files)) === 0) return false
     const specs = await deps.readSpecs(false)
     return evaluateCohereHardware({ ...specs, availableMemoryBytes: specs.totalMemoryBytes, freeDiskBytes: null })
       .eligible
@@ -598,6 +602,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         if (abort.signal.aborted || removeDepth > 0) return null
         const decision = evaluateCohereHardware(specs)
         if (!decision.eligible) {
+          if (await canEverRun()) throw new Error(shortNow(specs))
           throw new Error(`This device does not meet Cohere Transcribe 2 requirements (${decision.reason}).`)
         }
 
@@ -737,7 +742,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     })
   }
 
-  return { getState, canResume, install, stop, remove, bestInstalledTier, triggerAutoProvisionIfSelected }
+  return { getState, canEverRun, install, stop, remove, bestInstalledTier, triggerAutoProvisionIfSelected }
 }
 
 let singleton: CohereDeviceProvisioner | null = null
@@ -746,7 +751,7 @@ function getSingleton(): CohereDeviceProvisioner {
 }
 
 export const getCohereDeviceState = (): Promise<CohereDeviceState> => getSingleton().getState()
-export const canResumeCohereDownload = (): Promise<boolean> => getSingleton().canResume()
+export const canEverRunCohere = (): Promise<boolean> => getSingleton().canEverRun()
 export const installCohereModel = (options?: { explicit?: boolean }): Promise<InstalledCohereTier | null> =>
   getSingleton().install(options)
 export const stopCohereDownload = (): Promise<void> => getSingleton().stop()

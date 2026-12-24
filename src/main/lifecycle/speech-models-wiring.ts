@@ -10,7 +10,7 @@ import type { SpeechModelRow } from '@shared/speech-model-table'
 import { WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { userDataSpeechPackRoot } from '../asr-lean-pack'
 import {
-  canResumeCohereDownload,
+  canEverRunCohere,
   getCohereDeviceState,
   installCohereModel,
   removeCohereModel,
@@ -123,10 +123,9 @@ async function ownInstaller(row: SpeechModelRow) {
     return { install: () => installRecommendedWhisperTier({ explicit: false }), stop: stopWhisperDownload }
   }
   if (row.id !== 'cohere-transcribe-2-nano') return null
-  const state = await getCohereDeviceState().catch(() => null)
-  // Refused only for now (memory, room): its installer says why, and the kept bytes wait for it.
-  const usable = state?.available || state?.status === 'downloading'
-  if (!usable && !(await canResumeCohereDownload().catch(() => false))) return null
+  // Never decided by the free memory or room of this moment, or two presses could use two downloaders. Short of
+  // either now, the installer says so on the card.
+  if (!(await canEverRunCohere().catch(() => false))) return null
   return { install: () => installCohereModel({ explicit: true }), stop: stopCohereDownload }
 }
 

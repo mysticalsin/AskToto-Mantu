@@ -92,11 +92,59 @@ describe('IntelligenceTab & OperatorMcpServersSection hardening', () => {
 
       const searchingOrbs = view.all().filter((el) => el.type === AgentStatus && el.props.kind === 'searching')
       expect(searchingOrbs).toHaveLength(0)
-      expect(textOf(view.tree())).toContain('No meetings saved yet.')
+      expect(textOf(view.tree())).not.toContain('No meetings saved yet.')
+      expect(textOf(view.tree())).toContain('Your meetings could not be read.')
       expect(unhandled).toEqual([])
     } finally {
       process.off('unhandledRejection', onUnhandled)
     }
+  })
+
+  it('asks for an unread meeting list again when the window comes back', async () => {
+    const { doc, setHidden } = createFakeDocument(false)
+    const recallList = vi
+      .fn((): Promise<unknown[]> => Promise.resolve([]))
+      .mockImplementationOnce(() => Promise.reject(new Error('History could not be read.')))
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('window', { setInterval, clearInterval, toto: { recallList } })
+
+    const view = mountComponent(IntelligenceTab, { settings: makeSettings(), patch: () => undefined })
+    mounted.push(view)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    expect(textOf(view.tree())).toContain('Métis tries again when you come back to this window.')
+
+    setHidden(true)
+    setHidden(false)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    expect(recallList).toHaveBeenCalledTimes(2)
+    expect(textOf(view.tree())).toContain('No meetings saved yet.')
+    expect(textOf(view.tree())).not.toContain('could not be read')
+  })
+
+  it('asks again on a focus too, because the window of the app never says it was hidden', async () => {
+    const recallList = vi
+      .fn((): Promise<unknown[]> => Promise.resolve([]))
+      .mockImplementationOnce(() => Promise.reject(new Error('History could not be read.')))
+    const focus = new Set<() => void>()
+    vi.stubGlobal('document', createFakeDocument(false).doc)
+    vi.stubGlobal('window', {
+      setInterval,
+      clearInterval,
+      addEventListener: (event: string, fn: () => void) => void (event === 'focus' && focus.add(fn)),
+      removeEventListener: (_event: string, fn: () => void) => void focus.delete(fn),
+      toto: { recallList }
+    })
+
+    const view = mountComponent(IntelligenceTab, { settings: makeSettings(), patch: () => undefined })
+    mounted.push(view)
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    for (const fn of [...focus]) fn()
+    for (let i = 0; i < 6; i++) await Promise.resolve()
+    expect(recallList).toHaveBeenCalledTimes(2)
+    expect(textOf(view.tree())).toContain('No meetings saved yet.')
+    // An answered list is not asked for again.
+    for (const fn of [...focus]) fn()
+    expect(recallList).toHaveBeenCalledTimes(2)
   })
 
   it('pauses brainStructure and operatorStatus polling while document.hidden is true and resumes on visible', async () => {

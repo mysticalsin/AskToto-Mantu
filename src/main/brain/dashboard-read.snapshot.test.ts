@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { BrainIndexSchema, DealEntitySchema, MeetingExtractionSchema, type BrainIndex } from '@shared/brain'
+import {
+  BrainIndexSchema,
+  DealEntitySchema,
+  MeetingExtractionSchema,
+  PersonEntitySchema,
+  type BrainIndex
+} from '@shared/brain'
 import type { Settings } from '@shared/ipc'
-import { brainDir, writeDeal, writeIndex, writeMeetingExtraction } from './store'
+import { brainDir, writeDeal, writeIndex, writeMeetingExtraction, writePerson } from './store'
+import { forgetPerson } from './forget-person'
 import { clearDashboardSnapshotCache, readBrainDashboard } from './dashboard-read'
 import { withDashboardExtras } from './dashboard-extras'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
@@ -17,6 +24,18 @@ import { TEST_SPEECH_READ_LIMITS } from './__fixtures__/speech-read-policy'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
+const whileForgetting = vi.hoisted(() => ({ run: null as null | (() => Promise<void>) }))
+vi.mock('./publish', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./publish')>()
+  return {
+    ...actual,
+    // The wiki step comes after the last write and before the entity file is removed.
+    removeFromWiki: async (...args: Parameters<typeof actual.removeFromWiki>) => {
+      await whileForgetting.run?.()
+      return actual.removeFromWiki(...args)
+    }
+  }
+})
 vi.mock('./ingest', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./ingest')>()),
   hasUsableProvider: () => false
@@ -26,11 +45,16 @@ vi.mock('./confidential-memo', async (importOriginal) => {
   return { ...actual, readConfidentialMeetingsMemo: vi.fn(actual.readConfidentialMeetingsMemo) }
 })
 
-/** The gateway's real fs calls, with a hook before each one that names a file. */
-function watchedFs(before: (call: 'lstat' | 'stat' | 'read', path: string) => Promise<void> | void) {
+/** The gateway's real fs calls, with a hook before each one that names a file, and one after each read. */
+function watchedFs(
+  before: (call: 'lstat' | 'stat' | 'read', path: string) => Promise<void> | void,
+  afterRead: (path: string) => void = () => undefined
+) {
   const read = async (path: string): Promise<Buffer> => {
     await before('read', path)
-    return readFile(path)
+    const bytes = await readFile(path)
+    afterRead(path)
+    return bytes
   }
   return {
     readdir: (path: string) => readdir(path),
@@ -75,6 +99,7 @@ describe('the dashboard answer and the store on disk', () => {
     vi.mocked(readConfidentialMeetingsMemo).mockClear()
   })
   afterEach(async () => {
+    whileForgetting.run = null
     await settleBrainWritesForTests()
     resetAgendaMemoryCacheForTests()
     useStorageForTests()
@@ -209,5 +234,98 @@ describe('the dashboard answer and the store on disk', () => {
 
     expect(unread).toEqual([])
     expect(unread_total).toEqual({ waiting: 0, failed: 0 })
+  })
+
+  it('shares one build while the disk gives no stamp, and does not keep it', async () => {
+    useStorageForTests({
+      fs: watchedFs((call, path) => {
+        if (call !== 'read' && path.endsWith('index.json')) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      })
+    })
+
+    const [first, second] = await Promise.all([readBrainDashboard(s), readBrainDashboard(s)])
+
+    expect(second).toBe(first)
+    expect(await readBrainDashboard(s)).not.toBe(first)
+  })
+
+  it('does not keep an answer built while a person was being forgotten', async () => {
+    await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+    let during: string[] = []
+    whileForgetting.run = async () => {
+      whileForgetting.run = null
+      during = (await readBrainDashboard(s)).people.map((p) => p.id)
+    }
+
+    expect(await forgetPerson(s, 'sam-sample')).toMatchObject({ ok: true, complete: true })
+
+    expect(during).toEqual(['sam-sample'])
+    expect((await readBrainDashboard(s)).people).toEqual([])
+  })
+
+  it('does not take over the graph of an answer that was still being built when a person was forgotten', async () => {
+    await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+    let personRead = (): void => undefined
+    const readBefore = new Promise<void>((resolve) => {
+      personRead = resolve
+    })
+    let release = (): void => undefined
+    const forgotten = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    useStorageForTests({
+      fs: watchedFs(
+        (call, path) => (call === 'read' && basename(path) === 'm.json' ? forgotten : undefined),
+        (path) => void (basename(path) === 'sam-sample.json' && personRead())
+      )
+    })
+    let building: ReturnType<typeof readBrainDashboard> | undefined
+    whileForgetting.run = async () => {
+      whileForgetting.run = null
+      // Longer than what this process remembers of them, so the build reads both from the disk.
+      for (const rel of ['entities/person/sam-sample.json', 'meetings/m.json']) {
+        const file = join(brainDir(s), rel)
+        writeFileSync(file, `${readFileSync(file, 'utf8')}\n`)
+      }
+      building = readBrainDashboard(s)
+      await readBefore
+    }
+
+    expect(await forgetPerson(s, 'sam-sample')).toMatchObject({ ok: true, complete: true })
+    release()
+    expect((await building)?.people.map((p) => p.id)).toEqual(['sam-sample'])
+
+    const after = await readBrainDashboard(s)
+    expect(after.people).toEqual([])
+    expect(JSON.stringify(after.graph)).not.toMatch(/sam/i)
+  })
+
+  it('keeps an unread note counted when nothing says whether it is on this device, without reading it', async () => {
+    writeFileSync(join(folder, 'late.md'), note('Late'))
+    const reads: string[] = []
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'unknown' as const])) },
+      fs: watchedFs((call, path) => void (call === 'read' && reads.push(basename(path))))
+    })
+
+    const { unread, unread_total } = await unreadMeetings(s, { 'late.md': waiting }, new Set())
+
+    expect(unread).toEqual([])
+    expect(unread_total).toEqual({ waiting: 1, failed: 0 })
+    expect(reads).toEqual([])
+  })
+
+  it('keeps an unread note that did not answer in the total, and takes a gone one off', async () => {
+    writeFileSync(join(folder, 'slow.md'), note('Slow'))
+    useStorageForTests({
+      fs: watchedFs((call, path) => {
+        if (call === 'read' && path.endsWith('slow.md')) throw Object.assign(new Error('busy'), { code: 'EBUSY' })
+      })
+    })
+
+    const { unread, unread_total } = await unreadMeetings(s, { 'slow.md': waiting, 'gone.md': waiting }, new Set())
+
+    expect(unread).toEqual([])
+    expect(unread_total).toEqual({ waiting: 1, failed: 0 })
   })
 })

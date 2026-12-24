@@ -72,11 +72,14 @@ export async function unreadMeetings(
       file && 'version' in file ? `${file.version.mtimeMs}:${file.version.ctimeMs}:${file.version.size}` : ''
     const version = `${record.sourceVersion ?? record.at}:${stamp}`
     const cached = headers.get(key)
-    // No stamp means this look got no answer: the note is then asked about on its own below.
     if (stamp && cached?.version === version) return cached
+    if (file?.status === 'missing' || file?.status === 'dataless') return undefined
+    // The disk, or the check whether the note is on this device, gave no answer: null, so it stays counted.
+    if (file?.status !== 'ok') return null
     const source = await readSourceText(join(folder, key))
-    // A note that is gone, not on this device, or covered by a retention rule (a confidential flag set since the
-    // confidential set was taken is one) is not listed.
+    if (source.status === 'unreadable') return null
+    // A note covered by a retention rule (a confidential flag set since the confidential set was taken is one) is
+    // not listed.
     if (source.status !== 'ok' || retentionGate(s, source.text)) return undefined
     const fields = readMeetingFields(source.text)
     const header = {
@@ -91,7 +94,8 @@ export async function unreadMeetings(
   shown.forEach(({ key, record }, i) => {
     const header = found[i]?.header
     if (header) out.push({ file: key, ...header, state: stateOf(record) })
-    else total[stateOf(record)] -= 1
+    // Only a note that is gone, not on this device or covered by a retention rule comes off the total.
+    else if (found[i] !== null) total[stateOf(record)] -= 1
   })
   return { unread: out, unread_total: total }
 }

@@ -671,6 +671,19 @@ describe('History first page', () => {
     expect(seen.list.phase).toBe('ready')
   })
 
+  it('no longer says there are no meetings when listing an empty History again fails', async () => {
+    const { first, full, recallList, doc } = gates()
+    const { seen } = mountList(doc)
+    await answer(first, [])
+    await answer(full, [])
+    expect(seen.list.phase).toBe('ready')
+    const again = gate<unknown[]>()
+    recallList.mockImplementation(() => again.promise)
+    await act(async () => seen.list.refreshList())
+    await fail(again)
+    expect(seen.list.phase).toBe('failed')
+  })
+
   /** A save lists again while a search is out. Main stops that search, which resolves with no hits. */
   async function refreshDuringSearch() {
     vi.useFakeTimers()

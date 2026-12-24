@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainRead, BrainStatus } from '@shared/brain'
 import { mountComponent, textOf } from '../test-helpers/hook-runtime'
 import { BrainView } from './BrainView'
+import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 
 vi.mock('react', async (original) =>
   (await import('../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -135,6 +136,48 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     const rendered = textOf(view.tree())
     expect(rendered).toContain('Send revised quote')
     expect(rendered).not.toContain('History could not be read.')
+  })
+
+  it('never says there are no meetings while the list is unread, and asks again until it arrives', async () => {
+    vi.useFakeTimers()
+    // The first status brings a revision, so the page reads everything twice before it settles.
+    let away = true
+    const recallList = vi.fn(
+      (): Promise<unknown[]> => (away ? Promise.reject(new Error('History could not be read.')) : Promise.resolve([]))
+    )
+    const { view, setHidden } = mountBrainView(false, recallList)
+    const tick = async (ms: number): Promise<void> => {
+      await vi.advanceTimersByTimeAsync(ms)
+      await flushMicrotasks()
+    }
+    await tick(0)
+    expect(textOf(view.tree())).toContain('Your saved meetings could not be read.')
+
+    setHidden(true)
+    const atHide = recallList.mock.calls.length
+    await tick(20_000)
+    expect(recallList).toHaveBeenCalledTimes(atHide)
+
+    away = false
+    setHidden(false)
+    await tick(2_000)
+    expect(recallList).toHaveBeenCalledTimes(atHide + 1)
+    expect(textOf(view.tree())).not.toContain('could not be read')
+
+    await tick(20_000)
+    expect(recallList).toHaveBeenCalledTimes(atHide + 1)
+  })
+
+  it('keeps the empty brain from claiming anything about meetings it could not read', async () => {
+    const { view } = mountBrainView(false, () => Promise.reject(new Error('History could not be read.')))
+    vi.mocked(window.toto.brainStatus).mockResolvedValue({ ...sampleBrainStatus(), meetings: 0 })
+    await view.settle()
+    const rendered = textOf(view.tree())
+    expect(rendered).toContain('Your saved meetings could not be read. Métis tries again by itself.')
+    expect(rendered).not.toContain('Save a meeting')
+    expect(
+      view.all().find((el) => el.type === IntelligenceUpdateButton && el.props.variant === 'accent')?.props
+    ).toMatchObject({ disabled: true })
   })
 
   it('pauses brainStatus polling while document.hidden is true and refreshes when visible', async () => {
