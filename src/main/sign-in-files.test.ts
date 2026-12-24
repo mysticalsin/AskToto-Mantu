@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -110,6 +110,20 @@ describe('the files behind the sign-in question', () => {
     reuseSignInFiles()
     expect(auth.authStatus()).toMatchObject({ signedIn: true, configured: true, enforced: true })
     auth.signOut()
+    expect(auth.authStatus()).toMatchObject({ signedIn: false, configured: false, enforced: false })
+  })
+
+  it('a recovered profile in the same folder counts at once', async () => {
+    const { reuseSignInFiles } = await import('./sign-in-files')
+    const auth = await signedInApp()
+    reuseSignInFiles()
+    expect(auth.authStatus()).toMatchObject({ signedIn: true, configured: true, enforced: true })
+    auth.resetSpeechAuthProfile()
+    expect(auth.authStatus()).toMatchObject({ enforced: true })
+    // The recovery moves the old profile's files aside.
+    for (const file of ['auth-session.bin', 'auth-configured.flag', 'auth-lkg-config.json'])
+      renameSync(join(userData, file), join(userData, `recovered-${file}`))
+    auth.completeSpeechAuthProfileReset()
     expect(auth.authStatus()).toMatchObject({ signedIn: false, configured: false, enforced: false })
   })
 

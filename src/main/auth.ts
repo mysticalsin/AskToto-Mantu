@@ -368,6 +368,7 @@ export function resetSpeechAuthProfile(): void {
 /** Call after the profile archive/path switch has completed. This releases the pre-archive reload
  * suspension so the next boundary can read only the new profile's session file. */
 export function completeSpeechAuthProfileReset(): void {
+  forgetSignInFiles()
   profileBoundaryEpoch += 1
   suspendedSpeechAuthProfilePath = null
   session = null

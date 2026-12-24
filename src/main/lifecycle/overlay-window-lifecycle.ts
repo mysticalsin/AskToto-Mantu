@@ -55,7 +55,8 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
     warmListenPath: () => {
       try {
         noteMeetingListening(true)
-        // Lowest tier: with speech on this PC the screen reader rests until Stop, so its program leaves the memory now.
+        // Lowest tier: the screen reader's program leaves the memory now. With speech on this PC it rests until Stop;
+        // with cloud speech the next read starts it again.
         if (voiceNamesAfterStop()) ocrFrames().rest()
         void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
         if (speakerIdProcessingEnabled()) {
