@@ -511,6 +511,22 @@ describe('classify-before-read (D1-D6)', () => {
     expect(fs.calls).toContain('lstat linked.md')
   })
 
+  it('classify asks once about a plain file, and about a link and the file behind it', async () => {
+    const fs = memoryFs({ 'a.md': 'A', 'linked.md': 'A' })
+    fs.markSymlink('linked.md')
+    const own = fs.lstat
+    // As the real file system answers: the entry's own record comes with it.
+    fs.lstat = async (path) => ({ ...(await own(path)), stats: { mtimeMs: 1_000, ctimeMs: 1_000, size: 1 } })
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+
+    const result = await gateway.classify(['a.md', 'linked.md'])
+
+    const version = { mtimeMs: 1_000, ctimeMs: 1_000, size: 1 }
+    expect(result.get('a.md')).toEqual({ status: 'ok', version, isSymlink: false, isRegular: true })
+    expect(result.get('linked.md')).toEqual({ status: 'ok', version, isSymlink: true, isRegular: true })
+    expect(fs.calls).toEqual(['lstat a.md', 'lstat linked.md', 'stat linked.md'])
+  })
+
   it('read never opens a file the detector calls dataless or unknown', async () => {
     const fs = memoryFs({ 'cloud.md': 'C', 'odd.md': 'O' })
     const detector = fakeDetector()

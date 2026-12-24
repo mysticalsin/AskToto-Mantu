@@ -32,6 +32,8 @@ export interface CachedMeeting extends FileVersionKey {
   uncounted?: boolean
   /** A locked row or a non-meeting: there is no body to read again. */
   empty: boolean
+  /** Whether its text says it is confidential. Absent: the text could not be read, so this says nothing. */
+  flagged?: boolean
 }
 
 const WEAK = isUltraLowSpec(cpus().length, marketedRamGB(totalmem()))
@@ -71,7 +73,8 @@ export function cacheMeeting(
   version: FileVersionKey,
   sum: MeetingSummary | null,
   text: string,
-  words?: () => WordCounts
+  words?: () => WordCounts,
+  flagged = cachedMeeting(path, version)?.flagged
 ): void {
   if (startedAt.session !== session || startedAt.forgets !== forgets) return
   const keep = sum !== null && text !== '' && !sum.confidential
@@ -86,7 +89,8 @@ export function cacheMeeting(
     size: version.size,
     sum: sum && (JSON.parse(JSON.stringify(sum)) as MeetingSummary),
     empty: !text,
-    uncounted: keep && !counts
+    uncounted: keep && !counts,
+    flagged
   }
   const bytes = counts?.reduce((n, [, joined]) => n + joined.length, 0) ?? 0
   if (!rows.offer(path, { ...row, words: counts }, bytes) && !rows.offer(path, row, 0)) return
