@@ -190,7 +190,8 @@ uploads the binaries as artifacts.
   its exact-duration, allocation-free, self-contained (stringified into worklets) contract.
 - **FR-008**: PCM16 conversion in the capture worklet MUST round to nearest and clamp.
 - **FR-009**: The capture worklet MUST skip partial windows on ultra-low-end devices, except one in the opening turn of
-  each capture (2.5 s of speech): without it the first words wait for the end of the turn or the 6 s cap.
+  each capture (after 2.5 s of audio, counted from just before the voice starts): without it the first words wait for
+  the end of the turn or the 6 s cap.
 - **FR-010**: CI MUST build the Rust ontology engine for win32-x64 and darwin-arm64 and run a parity check against the
   JS fallback; packaging the binary into releases is a separate, later change gated on that check.
 - **FR-011**: Nothing in this feature adds a new programming language, toolchain or outbound destination.

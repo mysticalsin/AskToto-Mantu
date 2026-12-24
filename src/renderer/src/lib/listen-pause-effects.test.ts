@@ -102,6 +102,41 @@ describe('createListenPauseController', () => {
     expect(resume).not.toHaveBeenCalled()
     expect(ctl.hold()).toBe(false)
   })
+
+  it('runs pause effects once when main accepts only after the time limit and publishes paused', async () => {
+    vi.useFakeTimers()
+    let publish: (phase: MeetingPhase) => void = () => undefined
+    const { ctl, effects } = controller((setPhase) => {
+      publish = setPhase
+      return new Promise(() => undefined)
+    })
+    ctl.pause()
+    await vi.advanceTimersByTimeAsync(8000)
+    await flush()
+    expect(effects).not.toHaveBeenCalled()
+    publish('paused')
+    ctl.afterCommit('capturing', 'paused', false)
+    ctl.afterCommit('paused', 'paused', false)
+    expect(effects).toHaveBeenCalledTimes(1)
+    expect(effects).toHaveBeenCalledWith(4)
+    expect(ctl.hold()).toBe(false)
+  })
+
+  it('leaves the effects to the answer while the pause call is still open', async () => {
+    let answer: (accepted: boolean) => void = () => undefined
+    const { ctl, effects } = controller((setPhase) => {
+      setPhase('paused')
+      return new Promise((resolve) => {
+        answer = resolve
+      })
+    })
+    ctl.pause()
+    ctl.afterCommit('capturing', 'paused', false)
+    expect(effects).not.toHaveBeenCalled()
+    answer(true)
+    await flush()
+    expect(effects).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('beginListenPauseEffects', () => {

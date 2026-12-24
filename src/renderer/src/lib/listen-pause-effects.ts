@@ -226,6 +226,11 @@ export function createListenPauseController(runtime: () => ListenPauseRuntime): 
       if (phase === 'capturing') void commit(false)
     },
     afterCommit: (previous, next, mainCapturing) => {
+      if (hold && next === 'paused' && !flight) {
+        // Main accepted after the time limit and only published it: the pause is in force, so nothing may be taken in.
+        hold = false
+        runtime().beginEffects(runtime().epoch())
+      }
       if (!hold || next !== 'capturing') return
       if (!mainCapturing && previous === 'capturing') return
       void commit(mainCapturing)

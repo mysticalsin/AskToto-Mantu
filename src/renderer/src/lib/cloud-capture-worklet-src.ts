@@ -29,6 +29,7 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
       // Same two orders as the window worklet: nothing is taken in between Pause and Resume.
       if (message === 'pause' || message === 'resume') {
         this.paused = message === 'pause'
+        if (this.paused && !this.sealed && this.fill > 0) this.emit(this.fill)
         return
       }
       if (this.sealed || message?.type !== 'seal-and-flush' || typeof message.requestId !== 'string') return
