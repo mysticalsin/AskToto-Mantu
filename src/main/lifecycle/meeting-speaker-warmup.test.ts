@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const ensure = vi.hoisted(() => vi.fn(async () => true))
+const restScreenReader = vi.hoisted(() => vi.fn())
 vi.mock('electron')
+vi.mock('../infra/process/ocr-frame-parent', () => ({ ocrFrames: () => ({ rest: restScreenReader }) }))
 vi.mock('../speaker-model-ensure', () => ({ ensureSpeakerEmbeddingModel: ensure }))
 vi.mock('../features/speaker-attribution/meeting-attendees-context', () => ({
   refreshActiveMeetingAttendees: async () => undefined
@@ -19,6 +21,7 @@ describe('speaker warm-up when a meeting starts', () => {
     setVoiceNamesAfterStopForTests(undefined)
     resetMeetingQuietForTests()
     ensure.mockClear()
+    restScreenReader.mockClear()
   })
 
   const start = () => {
@@ -54,6 +57,12 @@ describe('speaker warm-up when a meeting starts', () => {
     await stop()
     expect(ensure).toHaveBeenCalledTimes(1)
     expect(available).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('releases the resting screen reader at the start only on the lowest tier (%s)', (lowest) => {
+    setVoiceNamesAfterStopForTests(lowest)
+    start()
+    expect(restScreenReader).toHaveBeenCalledTimes(lowest ? 1 : 0)
   })
 
   it('other PCs warm the voice model at the start', async () => {

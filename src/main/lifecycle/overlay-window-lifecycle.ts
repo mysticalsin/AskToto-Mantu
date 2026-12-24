@@ -6,6 +6,7 @@ import { refreshActiveMeetingAttendees } from '../features/speaker-attribution/m
 import { parakeetSpeakerEmbeddingDelegate } from '../parakeet'
 import { setLeanSpeakerEmbeddingDelegate } from '../speaker-embedding-client'
 import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { ocrFrames } from '../infra/process/ocr-frame-parent'
 import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { ensureSpeakerEmbeddingModel } from '../speaker-model-ensure'
 import { stopTeamsObjectionWatch } from '../teams-meeting-notice'
@@ -54,6 +55,8 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
     warmListenPath: () => {
       try {
         noteMeetingListening(true)
+        // Lowest tier: with speech on this PC the screen reader rests until Stop, so its program leaves the memory now.
+        if (voiceNamesAfterStop()) ocrFrames().rest()
         void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
         if (speakerIdProcessingEnabled()) {
           setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
