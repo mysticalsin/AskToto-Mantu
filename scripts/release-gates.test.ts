@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
+import { formatStep, leanReleasePlan } from './lib/lean-release-plan.mjs'
+import { signedPayloadPaths } from './lib/package-inventory.mjs'
 import { formatCommand, releasePlans } from './release/orchestrate.mjs'
 
 const root = join(__dirname, '..')
@@ -295,6 +297,47 @@ describe('embedded-credential placeholder gate (M2-0056)', () => {
       expect(provisionedIndex, `${name}: check-provisioned-secrets must run before electron-builder`).toBeLessThan(
         builderIndex
       )
+    }
+  })
+})
+
+describe('the small Windows program (native/win-helper)', () => {
+  const BUILD = 'scripts/build-win-helper.mjs'
+  const lean = (target: 'mac' | 'win') =>
+    leanReleasePlan({ target, arch: 'x64', hostArch: 'x64' }).steps.map(formatStep).join(' && ')
+
+  it('is built before the packaging on every route that makes a Windows package', () => {
+    const chains = [
+      // npm runs predist:win before dist:win.
+      `${pkg.scripts['predist:win']} && ${pkg.scripts['dist:win']}`,
+      pkg.scripts['dist:win:appx'],
+      releaseCommands('win').join(' && '),
+      releaseCommands('win-store').join(' && '),
+      lean('win')
+    ]
+    for (const chain of chains) {
+      expect(chain.indexOf(BUILD), chain).toBeGreaterThan(-1)
+      expect(chain.indexOf(BUILD), chain).toBeLessThan(chain.indexOf('electron-builder '))
+    }
+  })
+
+  it('is packaged and checked on Windows and named nowhere in a Mac package', () => {
+    const read = (path: string) => readFileSync(join(root, path), 'utf8')
+    const builder = read('electron-builder.yml')
+    const macBlock = builder.slice(builder.indexOf('\nmac:'), builder.indexOf('\nwin:'))
+    expect(builder.slice(builder.indexOf('\nwin:'))).toContain('from: resources/win-helper')
+    expect(macBlock).not.toContain('win-helper')
+    expect(signedPayloadPaths('win32', 'x64')).toContain('win-helper/metis-win-helper.exe')
+    expect(signedPayloadPaths('darwin', 'arm64').join()).not.toContain('win-helper')
+    expect(read('scripts/check-packaged-runtime.mjs')).toContain('metis-win-helper.exe')
+    expect(read('scripts/check-lean-package.mjs')).toContain('win-helper/metis-win-helper.exe')
+    for (const chain of [
+      releaseCommands('mac').join(),
+      releaseCommands('mas').join(),
+      lean('mac'),
+      pkg.scripts.predist
+    ]) {
+      expect(chain).not.toContain('win-helper')
     }
   })
 })

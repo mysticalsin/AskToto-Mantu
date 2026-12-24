@@ -51,6 +51,7 @@ describe('MQA-302 local installer verification parity', () => {
     }
     expect(commands).toContain('node scripts/check-sherpa-platform.mjs mac arm64')
     expect(commands).toContain('node scripts/check-sherpa-platform.mjs mac x64')
+    expect(commands).not.toContain('node scripts/build-win-helper.mjs')
     const bundleBuild = mocks.spawn.mock.calls.find(
       (call) => call[0] === 'npm' && (call[1] as string[]).includes('build')
     )
@@ -70,6 +71,7 @@ describe('MQA-302 local installer verification parity', () => {
     const commands = await plan('win32', 'win', ['--full'])
     expect(commands[0]).toBe('node scripts/check-build-host.mjs win')
     expect(commands).toContain('node scripts/fetch-managed-node.mjs win')
+    expect(commands).toContain('node scripts/build-win-helper.mjs')
     expect(commands).toContain('node scripts/fetch-speaker-model.mjs')
     expect(commands).toContain('node scripts/check-packaged-launch.mjs fixture-installers/win-unpacked/Metis.exe')
     expect(commands).toContain('node scripts/check-packaged-asr.mjs fixture-installers/win-unpacked/Metis.exe')

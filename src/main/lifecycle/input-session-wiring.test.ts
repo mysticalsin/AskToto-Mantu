@@ -14,9 +14,14 @@ const request = { source: 'push-to-talk', purpose: 'command', activation: 'expli
 function setup(windowId = owner.webContentsId) {
   const events: string[] = []
   let trackedLeaseId: string | null = null
-  let voiceActions: { onHardStop: (reason: InputSessionStopReason) => void; onMeetingReserved: () => void } | null = {
+  let voiceActions: {
+    onHardStop: (reason: InputSessionStopReason) => void
+    onMeetingReserved: () => void
+    onMeetingReleased: () => void
+  } | null = {
     onHardStop: vi.fn<(reason: InputSessionStopReason) => void>(),
-    onMeetingReserved: vi.fn<() => void>()
+    onMeetingReserved: vi.fn<() => void>(),
+    onMeetingReleased: vi.fn<() => void>()
   }
   const commandSpeechCapture = { cancelForLease: vi.fn(() => events.push('capture')) }
   const window = {
@@ -116,7 +121,8 @@ describe('main input-session lifecycle wiring', () => {
     context.setVoiceActions(null)
     const lateVoiceActions = {
       onHardStop: vi.fn<(reason: InputSessionStopReason) => void>(),
-      onMeetingReserved: vi.fn<() => void>()
+      onMeetingReserved: vi.fn<() => void>(),
+      onMeetingReleased: vi.fn<() => void>()
     }
     context.setVoiceActions(lateVoiceActions)
 
@@ -129,5 +135,16 @@ describe('main input-session lifecycle wiring', () => {
     // A no-mic hard stop still reaches the voice runtime that owns non-capture speech.
     expect(context.getVoiceActions()).toBe(lateVoiceActions)
     expect(lateVoiceActions.onHardStop).toHaveBeenCalledExactlyOnceWith('auth-revoked')
+  })
+
+  it('tells voice actions when a meeting is reserved and when it is over', () => {
+    const context = setup()
+
+    context.inputSessionAuthority.reserveMeeting(500)
+    expect(context.getVoiceActions()?.onMeetingReleased).not.toHaveBeenCalled()
+    context.inputSessionAuthority.releaseMeeting(500)
+
+    expect(context.getVoiceActions()?.onMeetingReserved).toHaveBeenCalledOnce()
+    expect(context.getVoiceActions()?.onMeetingReleased).toHaveBeenCalledOnce()
   })
 })

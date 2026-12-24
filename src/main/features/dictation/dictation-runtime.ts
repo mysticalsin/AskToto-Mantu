@@ -34,13 +34,15 @@ import {
 } from '@shared/dictation-hud'
 import type { VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { VOICE_ACTIONS_IPC, type VoiceReport } from '@shared/voice/voice-turn'
+import { scheduleTimeout, type TimerDisposer } from '../../infra/scheduler/timers'
 import type { InputSessionAuthority } from '../../input-session-authority'
 import { auditLog } from '../../logger'
 import type { ChordWatcherEvent } from '../../voice/chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from '../../voice/chord-wiring'
 import { createMacDictationPorts } from './dictation-insert-mac'
 import { createWinDictationPorts } from './dictation-insert-win'
-import { stopWinAxHelper, warmWinAxHelper } from '../../win-ax-helper'
+import { releaseWinAxHelper, stopWinAxHelper, warmWinAxHelper } from '../../win-ax-helper'
+import { createWinAxRest } from '../../win-ax-server'
 import type { DictationCaptureHost, DictationCaptureSink } from './dictation-capture-port'
 import { adaptChordEvent } from './dictation-gesture'
 import {
@@ -120,6 +122,7 @@ export interface DictationRuntime {
   onSignedIn(): void
   onHardStop(reason: InputSessionStopReason): void
   onMeetingReserved(): void
+  onMeetingReleased(): void
   onRendererReset(): void
   onSpeechFinished(sessionId: string, result: CommandSpeechResult): void
   /** True when a dictation lease owns this text (so the voice pipeline and the command panel must not see it). */
@@ -206,11 +209,18 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     return Boolean(win && !win.isDestroyed() && win.isVisible())
   }
   const gestureMode = (): 'hold' | 'toggle' => (resolveDictationToggle(dictation()) ? 'toggle' : 'hold')
-  // The persistent Windows insertion helper (win-ax-server.ts) lives and dies with the dictation watcher.
-  const ownsWinInsertHelper = platform === 'win32' && deps.ports === undefined
-  const warmInsertHelper = (): void => {
-    if (ownsWinInsertHelper && effectiveEnabled()) warmWinAxHelper()
-  }
+  // The persistent Windows insertion helper (win-ax-server.ts) lives and dies with the dictation watcher, and rests
+  // while a meeting is reserved.
+  const insertHelper =
+    platform === 'win32' && deps.ports === undefined
+      ? createWinAxRest({
+          wanted: effectiveEnabled,
+          meetingReserved: () => deps.authority.hasMeetingReservation,
+          warm: () => warmWinAxHelper(),
+          release: () => releaseWinAxHelper(),
+          stop: () => stopWinAxHelper()
+        })
+      : null
   const chord =
     deps.chord ??
     createVoiceChordWiring({
@@ -458,30 +468,20 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       }
     }
   }
-  let whisperTimer: ReturnType<typeof setTimeout> | null = null
-  const clearWhisperTimer = (): void => {
-    if (!whisperTimer) return
-    clearTimeout(whisperTimer)
-    whisperTimer = null
-  }
+  let clearWhisperTimer: TimerDisposer = () => undefined
   const stopCorrectionWhisper = onCorrectionLearned((pair) => {
     if (!effectiveEnabled() || dictation()?.memoryWhisper === false) return
     clearWhisperTimer()
     capture?.sendWhisper?.({ heard: pair.heard, written: pair.written, undoId: pair.undoId ?? null })
-    whisperTimer = setTimeout(() => {
-      whisperTimer = null
-      capture?.sendWhisper?.(null)
-    }, 5_000)
-    whisperTimer.unref?.()
+    clearWhisperTimer = scheduleTimeout(() => capture?.sendWhisper?.(null), 5_000)
   })
   let pasteHintActive = false
   let warmed = false
   let modelTicket = 0
   let releaseTail: Promise<void> = Promise.resolve()
-  let releaseTimer: ReturnType<typeof setTimeout> | null = null
+  let releaseTimer: TimerDisposer | null = null
   const clearModelRelease = (): void => {
-    if (!releaseTimer) return
-    clearTimeout(releaseTimer)
+    releaseTimer?.()
     releaseTimer = null
   }
   const releaseInputs = (state: string) => ({
@@ -655,10 +655,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       .catch(() => undefined)
   }
   function armModelRelease(): void {
-    if (releaseTimer) return
-    const timer = setTimeout(onModelReleaseDue, DICTATION_MODEL_RELEASE_MS)
-    releaseTimer = timer
-    timer.unref?.()
+    releaseTimer ??= scheduleTimeout(onModelReleaseDue, DICTATION_MODEL_RELEASE_MS)
   }
   function scheduleModelRelease(state: string): void {
     const inputs = releaseInputs(state)
@@ -747,7 +744,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       chord.start()
       session.refresh()
       configureCapture(false)
-      warmInsertHelper()
+      insertHelper?.warm()
       deps.warmDictionary?.()
     },
     refresh() {
@@ -755,11 +752,12 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       session.refresh()
       chord.refresh()
       configureCapture(true)
-      warmInsertHelper()
+      insertHelper?.warm()
       deps.warmDictionary?.()
     },
     onSignedIn: () => chord.onSignedIn(),
     onHardStop(reason) {
+      if (reason === 'shutdown') insertHelper?.quitting()
       chord.onInputSessionStop(reason)
       // The main window hiding, a renderer reset or a lease change cannot end a capture that is not in that window.
       // The slot is already gone when this runs from the authority; take it back for the rest of the turn.
@@ -772,7 +770,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     onMeetingReserved: () => {
       session.onMeetingReserved()
+      insertHelper?.reserved()
     },
+    onMeetingReleased: () => insertHelper?.released(),
     onRendererReset() {
       if (!capture) session.onRendererReset()
     },
@@ -815,7 +815,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       chord.stop()
       session.dispose()
       capture?.dispose()
-      if (ownsWinInsertHelper) stopWinAxHelper()
+      insertHelper?.dispose()
     }
   }
 }

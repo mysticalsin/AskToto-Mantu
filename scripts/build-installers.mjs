@@ -135,6 +135,7 @@ if (!useFullProfile) {
   for (const target of requestedTargets) run('node', ['scripts/fetch-llama-server.mjs', target])
   for (const target of requestedTargets) run('node', ['scripts/check-llama-sidecar.mjs', target])
   for (const target of requestedTargets) run('node', ['scripts/fetch-managed-node.mjs', target])
+  if (requestedTargets.includes('win')) run('node', ['scripts/build-win-helper.mjs'])
   // metis-mac-helper Swift sidecar: must exist before a mac package or electron-builder only WARNS about
   // the missing extraResources dir and ships a silently degraded app (no Vision OCR, no frontmost watcher).
   if (requestedTargets.includes('mac')) {

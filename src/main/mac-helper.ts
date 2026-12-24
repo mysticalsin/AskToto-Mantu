@@ -91,7 +91,7 @@ export interface ProcessIdentity {
   args: string[]
 }
 
-function findRepoRoot(startDir: string): string {
+export function findRepoRoot(startDir: string): string {
   let dir = startDir
   for (let i = 0; i < 6; i++) {
     if (existsSync(join(dir, 'package.json'))) return dir

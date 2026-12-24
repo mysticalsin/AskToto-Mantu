@@ -221,6 +221,10 @@ const REASONS = [
   {
     match: 'intune-detect.contract.test.ts',
     why: 'Runs the real Windows PowerShell against deploy/intune/Detect.ps1: the version table through its function, and the whole script against a per-user and a per-machine exe. Only a Windows host has PowerShell 5.1 and exe version resources; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The same table runs on every platform in the same file.'
+  },
+  {
+    match: 'process/win-helper.contract.test.ts',
+    why: 'Runs the built metis-win-helper.exe beside the real Windows PowerShell. The program compiles and runs on Windows only; hosted windows-latest builds it first and runs all eight cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight. The start, refusal and PowerShell second way run on every platform in win-helper.test.ts and beside each caller.'
   }
 ]
 
@@ -248,7 +252,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // The read-only Open copy, the planted draft symlink and the two locked-page cases now run on Windows (with its own
 // rules and real access denials): win32 is 37.
 // One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
-const BASELINE = { win32: 37, darwin: hostedCi ? 48 : 38, linux: hostedCi ? 52 : 63 }
+// The Windows helper program added eight win32-only cases (win-helper.contract.test.ts): +8 on darwin and linux.
+const BASELINE = { win32: 37, darwin: hostedCi ? 56 : 46, linux: hostedCi ? 60 : 71 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
