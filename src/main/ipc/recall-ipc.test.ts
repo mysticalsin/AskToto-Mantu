@@ -531,6 +531,22 @@ describe('recall IPC', () => {
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
     })
 
+    it('a tick starts no reading of the meeting; a changed word does, and the flag stays in main', async () => {
+      mocks.updateMeetingRecap.mockResolvedValueOnce({ ok: true, ticksOnly: true } as never)
+      const { handler } = setup()
+      expect(await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send it' })).toEqual({
+        ok: true
+      })
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledExactlyOnceWith(settings, MEETING)
+      expect(mocks.enqueueIngest).not.toHaveBeenCalled()
+      expect(mocks.scheduleRebuild).not.toHaveBeenCalled()
+      expect(mocks.auditLog).toHaveBeenCalledWith('transcript.recap_edited', expect.anything())
+
+      await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send the deck' })
+      expect(mocks.enqueueIngest).toHaveBeenCalledExactlyOnceWith(MEETING, { force: true, reingest: true })
+      expect(mocks.scheduleRebuild).toHaveBeenCalledTimes(1)
+    })
+
     it('a failed rename or recap write schedules no ingest', async () => {
       mocks.renameMeeting.mockResolvedValueOnce({ ok: false } as never)
       mocks.updateMeetingRecap.mockResolvedValueOnce({ ok: false } as never)

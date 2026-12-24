@@ -279,17 +279,26 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = UpdateRecapPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid edit request.' }
-    const result = await updateMeetingRecap(getSettings(), parsed.data.file, parsed.data.recap, parsed.data.recapStatus)
+    const { ticksOnly, ...result } = await updateMeetingRecap(
+      getSettings(),
+      parsed.data.file,
+      parsed.data.recap,
+      parsed.data.recapStatus
+    )
     if (result.ok) {
       auditLog('transcript.recap_edited', { meetingRef: auditMeetingRef(parsed.data.file) })
-      await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
-        force: true,
-        reingest: true
-      })
-      void scheduleRebuild().catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error)
-        mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
-      })
+      // A tick is no new fact: nothing is read again.
+      if (ticksOnly) await acknowledgeEdit(getSettings(), parsed.data.file)
+      else {
+        await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
+          force: true,
+          reingest: true
+        })
+        void scheduleRebuild().catch((error) => {
+          const detail = error instanceof Error ? error.message : String(error)
+          mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
+        })
+      }
     }
     return result
   })
