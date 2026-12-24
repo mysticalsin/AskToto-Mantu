@@ -3305,7 +3305,8 @@ describe('a summary belongs to its meeting, not to the screen', () => {
     )
     // The same meeting may have been opened from History meanwhile; another open meeting keeps its own notes.
     const update = h.context.setPastMeeting.mock.calls.at(-1)![0] as (open: unknown) => unknown
-    expect(update({ file: 'a.md', recap: '' })).toMatchObject({ recap: 'Synthetic summary.', recapStatus: 'complete' })
+    const same = { file: 'a.md', recap: '', lines: [] }
+    expect(update(same)).toMatchObject({ recap: 'Synthetic summary.', recapStatus: 'complete' })
     const other = { file: 'b.md', recap: 'Notes of b.' }
     expect(update(other)).toBe(other)
   })

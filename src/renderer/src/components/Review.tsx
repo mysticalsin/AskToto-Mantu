@@ -1231,7 +1231,7 @@ export const Review = memo(function Review({
           </>
         ) : (
           <>
-            {isPastMeeting && !hasSummary && !recap?.error && onGenerateRecap && (
+            {isPastMeeting && !hasSummary && !recap?.error && !owed && onGenerateRecap && (
               <Chip onClick={() => onGenerateRecap(better)} variant="accent" disabled={recap?.streaming}>
                 {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
                 {recap?.streaming ? null : 'Generate recap'}
@@ -1248,7 +1248,7 @@ export const Review = memo(function Review({
                 {notesCopied ? 'Copied' : 'Copy Summary'}
               </Chip>
             )}
-            {hasSummary && !recap?.error && onRetryRecap && (
+            {hasSummary && !recap?.error && !owed && onRetryRecap && (
               <TextButton
                 onClick={async () => {
                   // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.

@@ -777,6 +777,30 @@ describe('the per-meeting SessionQueue (G14)', () => {
     }
   })
 
+  it('a lock, sleep, sign-out or Private View stops a text question of a meeting that never saw the screen', async () => {
+    for (const reason of ['private-view', 'screen-locked', 'suspended', 'signed-out']) {
+      for (const ended of [false, true]) {
+        const h = harness()
+        const running = codeOf(open(h).enqueue(() => deferred().promise))
+        await flush()
+        if (ended) h.registry.end(STARTED)
+        h.registry.observeScreen(null, 1_000, reason)
+        expect(await running).toBe('TASK_INVALIDATED')
+      }
+    }
+  })
+
+  it('a removed display or withdrawn permission is nothing to a meeting that never saw the screen', async () => {
+    const h = harness()
+    const gate = deferred<string>()
+    const running = open(h).enqueue(() => gate.promise)
+    await flush()
+    h.registry.observeScreen(null, 1_000, 'display-removed')
+    h.registry.observeScreen(null, 2_000, 'permission-revoked')
+    gate.resolve('answered')
+    await expect(running).resolves.toBe('answered')
+  })
+
   it('screen text added after the screen moved on is never published', async () => {
     const h = harness()
     const gate = deferred()

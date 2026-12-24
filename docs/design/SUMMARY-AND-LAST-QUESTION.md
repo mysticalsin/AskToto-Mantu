@@ -18,11 +18,15 @@
   still stop or ignore it. Quit and sign-out save what was written so far; for a summary that was left running, the
   file holds the whole lines that were written when its meeting was left.
 - The last question is one typed or picked by the person and still streaming at the Stop click. A finished answer
-  and an automatic suggestion are not shown. The block lasts until the review page is left.
+  is not shown. The block lasts until the review page is left.
+- Assist and automatic suggestions help with the running call: they stop with it.
 - Opening the just-ended meeting from History while its summary is being written shows that it is being written, from
-  the request on, before the first word. Nothing on that page can be edited or generated again until it ends.
+  the request on, before the first word. Nothing on that page can be edited or generated again until it ends. The same
+  holds for a meeting that was left while its summary ran on.
 - History opened right after Stop lists the meeting as soon as it is saved, without leaving the page.
 - Escape stops questions, never the summary.
+- Locking the computer, sleep, sign-out and Private View stop every question. The end of listening and a new screen
+  stop only questions that use the screen.
 - The coaching after a cold call is written only while the review page is open: no other page shows it.
 - One sound when the summary ends; "thinking" while it is written.
 

@@ -162,8 +162,8 @@ export interface MeetingContextRegistry {
   /**
    * The screen source main is observing changed (G16): a different display or region, or `null` once access to the
    * screen was withdrawn. A new source, and the end of listening (`reason` 'session-ended'), outdate only the asks that
-   * use the screen; a meeting that has ended ignores new sources. Any other withdrawal stops every ask. The same source
-   * seen again moves nothing.
+   * use the screen; a meeting that has ended ignores new sources. A lock, sleep, sign-out or Private View stops every
+   * ask; any other withdrawal does so once the meeting has seen the screen. The same source seen again moves nothing.
    */
   observeScreen(sourceId: string | null, observedAtMs: number, reason?: string): void
   /** A snapshot for the meeting bound to this frame, or null when none is open (or the owner changed). */
@@ -196,6 +196,8 @@ export const MAX_RECORDED_OUTPUTS = 64
 export const CONTEXT_LEDGER_LIMITS = { maxEvents: 60_000, maxUtterances: 8_000 } as const
 
 const LOCAL_EPOCH = 1
+/** The person left or asked for privacy: these stop every ask, also in a meeting that never saw the screen. */
+const STOPS_EVERY_ASK = new Set<string | undefined>(['private-view', 'screen-locked', 'suspended', 'signed-out'])
 const SPEAKER_IDS = { you: 'YOU', them: 'THEM', unknown: 'SPEAKER' } as const
 
 /** One accepted job, held while it runs or waits so a correction can outdate it. */
@@ -721,9 +723,11 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     observeScreen(sourceId, observedAtMs, reason) {
       const listeningEnded = reason === 'session-ended'
       for (const context of contexts.values()) {
-        // The end of listening keeps the source, so a later lock or Private View still stops what survived it.
-        if (!listeningEnded) {
-          if (context.screenSource === sourceId || (context.ended && sourceId !== null)) continue
+        if (context.ended && sourceId !== null) continue
+        const moved = context.screenSource !== sourceId
+        if (!moved && !listeningEnded && !STOPS_EVERY_ASK.has(reason)) continue
+        // The end of listening keeps the source, so a display removed later still stops what survived it.
+        if (moved && !listeningEnded) {
           context.screenSource = sourceId
           try {
             context.session.setScreen(sourceId === null ? null : { scope: context.scope.scope, sourceId, observedAtMs })

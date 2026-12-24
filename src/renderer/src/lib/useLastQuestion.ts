@@ -26,23 +26,31 @@ export function questionAtStop(
   return null
 }
 
-/** Call `pin` at the Stop click. `shown` lasts until the review page is left (`onPage` turns false again). */
+/**
+ * Call `pin` at the Stop click. `shown` lasts until the review page is left (`onPage` turns false again). A suggestion
+ * for the call that just ended is stopped then: nobody would see it, and it would take the Stop meant for the summary.
+ */
 export function useLastQuestion(
   ask: AnswerState | null,
-  suggest: AnswerState | null,
+  suggest: { answer: AnswerState | null; cancel: () => unknown },
   typed: () => { id: string | null; text: string },
   onPage: boolean
 ): { pin: () => void; shown: AskedQuestion | null } {
   const [pinned, setPinned] = useState<Pinned | null>(null)
   const latest = useRef({ ask, suggest })
   latest.current = { ask, suggest }
-  const pin = useCallback(() => setPinned(questionAtStop(latest.current.ask, latest.current.suggest, typed())), [typed])
+  const pin = useCallback(() => {
+    const { ask, suggest } = latest.current
+    const kept = questionAtStop(ask, suggest.answer, typed())
+    if (suggest.answer?.streaming && suggest.answer.id !== kept?.id) suggest.cancel()
+    setPinned(kept)
+  }, [typed])
   const wasOnPage = useRef(false)
   useEffect(() => {
     if (wasOnPage.current && !onPage) setPinned(null)
     wasOnPage.current = onPage
   }, [onPage])
-  const answer = pinned ? [ask, suggest].find((a) => a?.id === pinned.id) : null
+  const answer = pinned ? [ask, suggest.answer].find((a) => a?.id === pinned.id) : null
   // One value while nothing changed, so the memoized review page does not render again for it.
   const shown = useMemo(
     () => (onPage && pinned && answer ? { question: pinned.question, answer } : null),

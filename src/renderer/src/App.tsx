@@ -859,7 +859,7 @@ export function App(): JSX.Element {
     setOperatorGateNotice,
     ownerKey
   })
-  const lastQuestion = useLastQuestion(ask.answer, suggest.answer, typedSuggestion, view === 'review' && !pastMeeting)
+  const lastQuestion = useLastQuestion(ask.answer, suggest, typedSuggestion, view === 'review' && !pastMeeting)
   const openCoachEdgeTool = useCallback(
     (tool: 'prep' | 'demo', company?: string): void => {
       if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {

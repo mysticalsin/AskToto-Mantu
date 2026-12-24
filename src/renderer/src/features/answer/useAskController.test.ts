@@ -709,6 +709,14 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     expect(input.setFocusSignal).toHaveBeenCalledTimes(2)
   })
 
+  it('remembers the question typed in a call until the next one starts: a crash ends listening before it is read', () => {
+    const suggest = askHandle({ run: vi.fn(() => 'typed-1') })
+    const at = (listening: boolean) => ({ suggest, listen: { lines: [], text: () => '', listening, paused: false } })
+    render({ ...at(true), input: 'Who signs it?' }).api.submit()
+    expect(render(at(false)).api.typedSuggestion()).toEqual({ id: 'typed-1', text: 'Who signs it?' })
+    expect(render(at(true)).api.typedSuggestion().id).toBeNull()
+  })
+
   it('clears a painted speculative card when the meeting ends or a real suggestion arrives', () => {
     const listen = { lines: [] as [], text: () => '', listening: true, paused: false }
     const suggest = askHandle()

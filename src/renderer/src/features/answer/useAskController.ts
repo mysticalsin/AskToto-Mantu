@@ -196,9 +196,9 @@ export function useAskController(deps: AskControllerDeps) {
     manualSuggestIdRef.current !== null &&
     (suggest.answer?.id === manualSuggestIdRef.current || suggest.currentId?.() === manualSuggestIdRef.current)
   useEffect(() => {
-    if (listen.listening)
-      honkedRef.current = false // new session re-arms the honk
-    else manualSuggestIdRef.current = null
+    if (!listen.listening) return
+    honkedRef.current = false // new session re-arms the honk
+    manualSuggestIdRef.current = null // not at the end of one: after a crash the review page still asks for it
   }, [listen.listening])
   useEffect(() => {
     if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
