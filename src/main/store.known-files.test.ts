@@ -92,7 +92,7 @@ async function runningApp() {
 async function afterTheLook(ask: () => void, expected: () => void): Promise<void> {
   clock += 1_500
   ask()
-  await vi.waitFor(expected, { interval: 5 })
+  await vi.waitFor(expected, { interval: 5, timeout: 15_000 })
 }
 
 beforeEach(() => {

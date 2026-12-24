@@ -51,6 +51,8 @@ afterEach(() => {
 })
 
 const nextEvent = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+/** The real disk of a busy test machine can take seconds. */
+const onDisk = (expected: () => void): Promise<void> => vi.waitFor(expected, { timeout: 15_000 })
 
 describe('main.log after logInBackground()', () => {
   it('makes no synchronous file call for a line, which is on the disk soon after', async () => {
@@ -75,7 +77,7 @@ describe('main.log after logInBackground()', () => {
       syncBuiltinESMExports()
     }
     expect(read()).not.toContain('in the background')
-    await vi.waitFor(() => expect(read()).toContain('in the background'))
+    await onDisk(() => expect(read()).toContain('in the background'))
   })
 
   it('makes the log folder again when it was removed while the app runs', async () => {
@@ -83,7 +85,7 @@ describe('main.log after logInBackground()', () => {
     logInBackground()
     rmSync(logs, { recursive: true, force: true })
     mainLog.info('after the removal')
-    await vi.waitFor(() => expect(read()).toContain('after the removal'))
+    await onDisk(() => expect(read()).toContain('after the removal'))
   })
 
   it('finishLog() writes what still waits at once, and every later line at once', async () => {
@@ -122,7 +124,7 @@ describe('main.log after logInBackground()', () => {
     arrive()
     await erased
     mainLog.info('after the erasure')
-    await vi.waitFor(() => expect(read()).toContain('after the erasure'))
+    await onDisk(() => expect(read()).toContain('after the erasure'))
     expect(read()).not.toContain('first')
     expect(read()).not.toContain('on its way')
     expect(read()).not.toContain('not sent yet')
@@ -137,7 +139,7 @@ describe('main.log after logInBackground()', () => {
       mainLog.info('x'.repeat(400)) // only the counter knows of it before it is on the disk
       mainLog.info('into the new file')
       expect(read('main.old.log')).toContain('first')
-      await vi.waitFor(() => expect(read()).toContain('into the new file'))
+      await onDisk(() => expect(read()).toContain('into the new file'))
     } finally {
       mainLog.transports.file.maxSize = maxSize
     }
@@ -191,7 +193,7 @@ describe('the audit log while the disk hangs', () => {
     expect(read('audit.log')).not.toContain('question')
     await new Promise((resolve) => setTimeout(resolve, 20))
     await disk.answer()
-    await vi.waitFor(() => expect(read('audit.log')).toContain('second question'))
+    await onDisk(() => expect(read('audit.log')).toContain('second question'))
     const lines = read('audit.log').split(/\r?\n/).filter(Boolean)
     expect(verifyAuditLines(lines)).toMatchObject({ ok: true, chained: 3 })
     const records = lines.map((line) => JSON.parse(line) as { ts: string; probe: string })
@@ -217,6 +219,6 @@ describe('the audit log while the disk hangs', () => {
     logInBackground()
     auditLog('app.stall', { bootId: 'boot-1', durationMs: 21_000 })
     expect(read('audit.log')).not.toContain('app.stall')
-    await vi.waitFor(() => expect(read('audit.log')).toContain('"durationMs":21000'))
+    await onDisk(() => expect(read('audit.log')).toContain('"durationMs":21000'))
   })
 })

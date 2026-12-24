@@ -19,8 +19,9 @@ async function writeNew(file: string, text: string): Promise<void> {
 
 const indexTurns = new Map<string, Promise<void>>()
 
-/** One writer of a folder's index.md at a time: a row added while the file is being made ends under its header. */
-function inIndexTurn(folder: string, write: () => Promise<void>): Promise<void> {
+/** One writer of a folder's index.md at a time: a row added while the file is being made ends under its header, and
+ *  none is lost to a rewrite. */
+export function inIndexTurn(folder: string, write: () => Promise<void>): Promise<void> {
   const turn = (indexTurns.get(folder) ?? Promise.resolve()).then(write)
   indexTurns.set(
     folder,
@@ -29,13 +30,15 @@ function inIndexTurn(folder: string, write: () => Promise<void>): Promise<void> 
   return turn
 }
 
-/** Ensure the meetings folder exists and is self-documenting (README + index). Safe to call repeatedly. */
+/** Ensure the meetings folder exists and is self-documenting (README + index). Safe to call repeatedly. A meeting is
+ *  saved after this, so it never waits for a row that is still being written to an index that is there. */
 export async function ensureMeetingsFolder(settings: Settings): Promise<string> {
   const folder = resolveMeetingsFolder(settings)
+  const index = join(folder, 'index.md')
   try {
     await mkdir(folder, { recursive: true })
     await writeNew(join(folder, 'README.md'), README)
-    await inIndexTurn(folder, () => writeNew(join(folder, 'index.md'), INDEX_HEADER))
+    if (!(await isThere(index))) await inIndexTurn(folder, () => writeNew(index, INDEX_HEADER))
   } catch {
     /* fail-open: folder may be offline/unwritable */
   }

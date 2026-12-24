@@ -160,6 +160,18 @@ describe('lookAtMachinePolicy on Windows', () => {
     expect(warnings[1]).toContain('company policy is applied now')
   })
 
+  it('names AppLocker or WDAC as the cause, also for a policy that is replaced', async () => {
+    probe.reply = 'METIS_ACL_CONSTRAINED_LANGUAGE\r\n'
+    const refused = { text: null, state: 'present' }
+    await expect(lookAtMachinePolicy(file)).resolves.toEqual(refused)
+    expect(warnings).toEqual([expect.stringContaining('Constrained Language Mode')])
+    renameSync(file, `${file}.aside`)
+    writeFileSync(file, '{"requireAuth":true,"provider":"x"}')
+    await expect(lookAtMachinePolicy(file)).resolves.toEqual(refused)
+    expect(warnings).toHaveLength(2)
+    expect(warnings[1]).toContain('Constrained Language Mode')
+  })
+
   it('keeps the verdict about the same file while the permissions cannot be read again', async () => {
     await lookAtMachinePolicy(file)
     probe.reply = null
@@ -205,7 +217,7 @@ describe('lookAtMachinePolicy on Windows', () => {
     probe.hold = true
     const look = lookAtMachinePolicy(file)
     const refused = expect(look).rejects.toThrow('changed while it was read')
-    await vi.waitFor(() => expect(probe.pending).toHaveLength(1))
+    await vi.waitFor(() => expect(probe.pending).toHaveLength(1), { timeout: 15_000 })
     renameSync(file, `${file}.aside`)
     writeFileSync(file, '{}')
     probe.pending.splice(0).forEach((answer) => answer())

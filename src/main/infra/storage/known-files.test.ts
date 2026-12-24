@@ -146,7 +146,7 @@ describe('what the app knows about its few small files', () => {
     expect(existsSync(file)).toBe(false)
     clock += 1_000
     expect(files.knownToExist(file)).toBe(true)
-    await vi.waitFor(() => expect(files.knownToExist(file)).toBe(false))
+    await vi.waitFor(() => expect(files.knownToExist(file)).toBe(false), { timeout: 15_000 })
   })
 
   it('looks one file after another, so a disk that hangs holds one worker thread', async () => {

@@ -12,11 +12,19 @@ import { subscribeWillQuit, type QuitListenerTarget } from './quit-listeners'
  * immediately before app.exit(). hardExit also cancels an in-flight quit-flush. Temps, the updater, and auth
  * run once before exit: the caller's cleanupQuitResources when index supplies it, otherwise the tracked-temp
  * sweep. This module holds the only app.exit() calls in src/main. Nothing here waits for a child.
+ *
+ * Windows ends every process itself at a shutdown, a restart or a sign-out, and Electron then emits no will-quit. Its
+ * windows still say session-end: what waits in memory for the disk is written there.
  */
+
+interface SessionWindow {
+  on(event: 'session-end', listener: () => void): unknown
+}
 
 /** The part of Electron's `app` the exit paths drive. */
 export interface ExitApp {
   on(event: 'will-quit', listener: () => void): unknown
+  on(event: 'browser-window-created', listener: (event: unknown, window: SessionWindow) => void): unknown
   removeListener?(event: 'will-quit', listener: () => void): unknown
   quit(): void
   exit(exitCode: number): void
@@ -80,6 +88,12 @@ export function installExitPaths(
     }
   })
   exitUnsubscribers.set(app, unsubscribe)
+  app.on('browser-window-created', (_event, window) => {
+    window.on('session-end', () => {
+      flushHeldWrites()
+      finishLog()
+    })
+  })
 
   const releaseResources = (): void => {
     try {

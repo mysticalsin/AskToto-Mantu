@@ -8,8 +8,9 @@ import { stat } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const QUICK_ANSWER_MS = 100
-/** A disk that is slow all the time gets its records too. */
+/** A disk that is slow all the time gets its records too, and so does one with a file that never answers. */
 const MAX_SLOW_ANSWERS = 10
+const LONGEST_WAIT_MS = 30_000
 
 let turn: Promise<unknown> = Promise.resolve()
 /** Since when the question under way waits. */
@@ -48,7 +49,8 @@ export function onceDiskAnswers(path: string, record: () => void): void {
 
 async function askUntilQuick(path: string): Promise<void> {
   for (let slow = 0; slow < MAX_SLOW_ANSWERS; slow++) {
-    await askLater(() => stat(path)).catch(() => undefined)
+    const answer = askLater(() => stat(path)).catch(() => undefined)
+    await Promise.race([answer, delay(LONGEST_WAIT_MS, undefined, { ref: false })])
     if (!diskIsSlow()) break
     await delay(1_000, undefined, { ref: false })
   }

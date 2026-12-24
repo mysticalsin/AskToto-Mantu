@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const question = vi.hoisted(() => vi.fn<(path: string) => Promise<unknown>>())
-const pause = vi.hoisted(() => vi.fn<(ms: number) => Promise<void>>(async () => undefined))
+const pause = vi.hoisted(() => vi.fn<(ms: number) => Promise<void>>())
+/** The longest a round waits for its answer. It ends only where a test says so. */
+const LIMIT = 30_000
 
 vi.mock('node:fs/promises', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:fs/promises')>()),
@@ -26,7 +28,7 @@ describe('what the disk says by the way it answers', () => {
     clock = 0
     written = []
     question.mockReset().mockResolvedValue(undefined)
-    pause.mockClear()
+    pause.mockReset().mockImplementation((ms) => (ms === LIMIT ? new Promise(() => undefined) : Promise.resolve()))
     vi.spyOn(performance, 'now').mockImplementation(() => clock)
   })
   afterEach(() => vi.restoreAllMocks())
@@ -67,7 +69,7 @@ describe('what the disk says by the way it answers', () => {
     answer()
     await vi.waitFor(() => expect(written).toEqual([1, 2, 3]))
     expect(question).toHaveBeenCalledTimes(2)
-    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause.mock.calls.filter(([ms]) => ms !== LIMIT)).toHaveLength(1)
   })
 
   it('writes them on a disk that is slow all the time too', async () => {
@@ -77,6 +79,18 @@ describe('what the disk says by the way it answers', () => {
     disk.onceDiskAnswers('/profile', record(1))
     await vi.waitFor(() => expect(written).toEqual([1]))
     expect(question).toHaveBeenCalledTimes(10)
+  })
+
+  it('writes them after ten rounds when one file never answers', async () => {
+    question.mockImplementation(() => new Promise(() => undefined))
+    pause.mockImplementation(async (ms) => {
+      if (ms === LIMIT) await nextEvent()
+      clock += ms
+    })
+    disk.onceDiskAnswers('/profile', record(1))
+    await vi.waitFor(() => expect(written).toEqual([1]))
+    expect(question).toHaveBeenCalledTimes(1)
+    expect(clock).toBe(10 * (LIMIT + 1_000))
   })
 
   it('writes them at once, and only once, when the app ends', async () => {

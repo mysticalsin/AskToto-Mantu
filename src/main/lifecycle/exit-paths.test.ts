@@ -323,4 +323,19 @@ describe('saves still waiting at quit', () => {
     const written = ['stopAll', 'flush', 'finishLog']
     expect(order).toEqual(how === 'will-quit' ? written : [...written, 'exit'])
   })
+
+  it('are written when Windows ends the session, where Electron emits no will-quit', () => {
+    vi.mocked(flushHeldWrites).mockReset().mockReturnValue([])
+    vi.mocked(finishLog).mockReset()
+    const app = new FakeApp([])
+    installExitPaths(app, { stopAll: () => undefined, closeBootWatch: () => undefined, warn: () => undefined })
+    const window = new EventEmitter()
+    app.emit('browser-window-created', {}, window)
+    expect(finishLog).not.toHaveBeenCalled()
+
+    window.emit('session-end')
+
+    expect(flushHeldWrites).toHaveBeenCalledTimes(1)
+    expect(finishLog).toHaveBeenCalledTimes(1)
+  })
 })

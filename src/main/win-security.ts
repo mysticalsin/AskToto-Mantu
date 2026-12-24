@@ -407,8 +407,9 @@ async function aclTrustedLater(path: string, st: Stats): Promise<boolean> {
   const now = Date.now()
   const recent = (at: number | undefined): boolean => at !== undefined && now >= at && now - at < ACL_REFRESH_AFTER_MS
   if (known && (recent(known.askedAt) || (!known.unread && recent(known.at)))) return known.trusted
+  if (!known) warnedUntrusted = false // what is wrong with this file is said again
   const acl = await readAclAsync(path, ACL_BACKGROUND_TIMEOUT_MS)
-  if (!known || (acl && before?.unread)) warnedUntrusted = false // what is wrong with this file is said again
+  if (acl && before?.unread) warnedUntrusted = false
   const { dev, ino, mtimeMs, ctimeMs, size } = st
   const file = { path, dev, ino, mtimeMs, ctimeMs, size }
   const trusted = acl !== null && evaluateAclTrust(acl)
