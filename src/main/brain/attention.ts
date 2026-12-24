@@ -6,6 +6,7 @@ import { mapWithConcurrency } from '../infra/concurrency'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, readIndexAsync } from './store'
 import { ingestFailureDetails } from './ingest'
 import { lintDeal, lintPerson } from './lint'
+import { askAboutSnapshotFiles } from './snapshot-files'
 
 /**
  * Needs-attention aggregation (Task MI-3) — the signal classes BrainView's Attention section surfaces,
@@ -86,6 +87,7 @@ async function loadAll<T>(
 
 export async function computeAttention(s: Settings): Promise<AttentionItem[]> {
   const items: AttentionItem[] = []
+  await askAboutSnapshotFiles(s)
   const [people, accounts, deals] = await Promise.all([
     loadAll(s, 'person', loadPerson),
     loadAll(s, 'account', loadAccount),

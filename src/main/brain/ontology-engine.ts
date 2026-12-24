@@ -6,46 +6,18 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
-import { RENDERABLE_PROVENANCE_STATES, type BrainGraph, type BrainRead, type Confidence } from '@shared/brain'
+import type { BrainGraph, BrainRead, Confidence } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
-import { excludeConfidentialFromEntity } from './context-retention'
-import { createOntologyIdTracker } from './ontology-graph-ids'
+import { inSteps } from './in-steps'
+import {
+  DEFAULT_THRESHOLD,
+  ontologyPayloadSteps,
+  type OntologyAttributeReading,
+  type OntologyCompilePayload,
+  type OntologyEntityNode,
+  type OntologyKnowledgeEdge
+} from './ontology-payload'
 import { findJoinPathsJs, formatFallbackOntologyYaml, runHindsightRecallJsFallback } from './ontology-fallback-helpers'
-
-export interface OntologyEntityNode {
-  id: string
-  kind: 'person' | 'account' | 'deal' | 'meeting' | 'topic' | string
-  label: string
-  aliases: string[]
-  description: string
-  certified: boolean
-  occurredOn?: string
-  meetings: string[]
-}
-
-export interface OntologyKnowledgeEdge {
-  from: string
-  to: string
-  kind: string
-  confidence: Confidence | string
-  weight: number
-  meetings: string[]
-  reason?: string
-}
-
-export interface OntologyAttributeReading {
-  id: string
-  subjectId: string
-  subjectLabel: string
-  attributeKey: string
-  value: string
-  date: string
-  orderIndex: number
-  sourceFile: string
-  quote: string
-  unrealised: boolean
-  certified: boolean
-}
 
 export interface OntologySemanticEdge {
   sourceId: string
@@ -78,14 +50,6 @@ export interface OntologyAuditReport {
   revisionsDerived: number
   contradictionsDetected: number
   precedesDerived: number
-}
-
-export interface OntologyCompilePayload {
-  revision: number
-  threshold?: number
-  nodes: OntologyEntityNode[]
-  edges: OntologyKnowledgeEdge[]
-  readings: OntologyAttributeReading[]
 }
 
 export interface CompiledOntologyResult {
@@ -186,7 +150,6 @@ export interface HindsightRetainFact {
   sourceFile?: string
 }
 
-const DEFAULT_THRESHOLD = 0.9
 const WORKER_TIMEOUT_MS = 4_000
 const MAX_CACHED_PARTITIONS = 8
 
@@ -394,6 +357,19 @@ interface PartitionCacheEntry {
 }
 
 const partitionCache = new Map<string, PartitionCacheEntry>()
+/** Compiles and clears, in the order they started. A compile is built in pieces, so a later one can be done first. */
+let turns = 0
+/** Per partition, the turn of the newest compile sent to the engine or of the last clear. */
+const newestTurn = new Map<string, number>()
+let clearedAllTurn = 0
+
+export { buildOntologyPayloadFromBrain } from './ontology-payload'
+export type {
+  OntologyAttributeReading,
+  OntologyCompilePayload,
+  OntologyEntityNode,
+  OntologyKnowledgeEdge
+} from './ontology-payload'
 
 export function confidentialSetFingerprint(confidential?: ReadonlySet<string>): string {
   if (!confidential || confidential.size === 0) return 'none'
@@ -403,427 +379,18 @@ export function confidentialSetFingerprint(confidential?: ReadonlySet<string>): 
 
 export function clearOntologyCache(partitionKey?: string): void {
   if (!partitionKey) {
+    clearedAllTurn = ++turns
     partitionCache.clear()
     void daemon.call({ op: 'evict', partitionKey: '*' }).catch(() => undefined)
     return
   }
+  newestTurn.set(partitionKey, ++turns)
   partitionCache.delete(partitionKey)
   void daemon.call({ op: 'evict', partitionKey }).catch(() => undefined)
 }
 
 export function getCachedCompiledOntology(partitionKey: string): CompiledOntologyResult | null {
   return partitionCache.get(partitionKey)?.compiled ?? null
-}
-
-// ── BrainRead -> OntologyCompilePayload Extractor ──────────────────────────────────────────────
-
-function clean(raw: unknown): string {
-  if (typeof raw !== 'string') return ''
-  return redactSecrets(raw).replace(/\s+/g, ' ').trim()
-}
-
-function formatProvenantVal(val: unknown): string {
-  if (val === null || val === undefined) return ''
-  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return clean(String(val))
-  if (typeof val === 'object') {
-    const obj = val as Record<string, unknown>
-    if (typeof obj.value === 'number' && typeof obj.currency === 'string') {
-      return `${obj.value} ${obj.currency}`
-    }
-    if (typeof obj.signal === 'string') return obj.signal
-  }
-  return ''
-}
-
-export function buildOntologyPayloadFromBrain(
-  brain: BrainRead,
-  confidential?: ReadonlySet<string>,
-  excludedIds?: ReadonlySet<string>
-): OntologyCompilePayload {
-  const conf = confidential ?? new Set<string>()
-  const nodes: OntologyEntityNode[] = []
-  const nodeIds = new Set<string>()
-  const edges: OntologyKnowledgeEdge[] = []
-  const readings: OntologyAttributeReading[] = []
-  let readingSeq = 0
-
-  const addNode = (n: OntologyEntityNode): void => {
-    if (!n.id || nodeIds.has(n.id)) return
-    nodeIds.add(n.id)
-    nodes.push(n)
-  }
-
-  const pushProvenantReadings = (
-    subjectId: string,
-    subjectLabel: string,
-    attributeKey: string,
-    sidecar:
-      | {
-          value?: unknown
-          state?: string
-          source_file?: string
-          date?: string
-          quote?: string
-          superseded?: Array<{ value?: unknown; source_file?: string; date?: string; quote?: string }>
-        }
-      | undefined,
-    requireRenderableForCurrent = false
-  ): void => {
-    if (!sidecar) return
-    const state = sidecar.state ?? 'extracted'
-    const certified = RENDERABLE_PROVENANCE_STATES.has(state as 'verified' | 'pinned' | 'edited')
-    if (Array.isArray(sidecar.superseded)) {
-      for (const prev of sidecar.superseded) {
-        const srcFile = clean(prev.source_file)
-        if (srcFile && conf.has(srcFile)) continue
-        const pv = formatProvenantVal(prev.value)
-        if (!pv) continue
-        readings.push({
-          id: `r-${subjectId}-${attributeKey}-${readingSeq++}`,
-          subjectId,
-          subjectLabel,
-          attributeKey,
-          value: pv,
-          date: clean(prev.date),
-          orderIndex: readingSeq,
-          sourceFile: srcFile,
-          quote: clean(prev.quote),
-          unrealised: false,
-          certified: false
-        })
-      }
-    }
-    const curFile = clean(sidecar.source_file)
-    if (curFile && conf.has(curFile)) return
-    const curVal = formatProvenantVal(sidecar.value)
-    if (curVal) {
-      readings.push({
-        id: `r-${subjectId}-${attributeKey}-${readingSeq++}`,
-        subjectId,
-        subjectLabel,
-        attributeKey,
-        value: curVal,
-        date: clean(sidecar.date),
-        orderIndex: readingSeq,
-        sourceFile: curFile,
-        quote: clean(sidecar.quote),
-        unrealised: requireRenderableForCurrent && !certified,
-        certified
-      })
-    }
-  }
-
-  // Track entity IDs excluded as confidential or externally excluded, and normalize IDs to `<kind>:<slug>`.
-  const { canonicalEntityId, markExcluded, isConfidentialGraphId, resolveGraphNode, resolveGraphEdge } =
-    createOntologyIdTracker(conf, clean, excludedIds)
-
-  // 1. People (D3 confidential-filtered before entering the ontology)
-  for (const rawP of brain.people ?? []) {
-    const p = excludeConfidentialFromEntity(rawP, conf)
-    if (!p) {
-      markExcluded('person', rawP.id || rawP.name)
-      continue
-    }
-    const id = canonicalEntityId('person', p.id || p.name)
-    if (!id || isConfidentialGraphId(id)) {
-      if (id) markExcluded('person', id)
-      continue
-    }
-    const label = clean(p.name) || id
-    const certified =
-      RENDERABLE_PROVENANCE_STATES.has((p.role_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited') ||
-      RENDERABLE_PROVENANCE_STATES.has((p.org_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited')
-    addNode({
-      id,
-      kind: 'person',
-      label,
-      aliases: (p.aliases ?? []).map(clean).filter(Boolean),
-      description: [clean(p.role), clean(p.account)].filter(Boolean).join(' at '),
-      certified,
-      meetings: (p.meetings ?? []).map((m) => clean(m.file || m.title)).filter(Boolean)
-    })
-    pushProvenantReadings(id, label, 'role', p.role_provenance)
-    pushProvenantReadings(id, label, 'account', p.org_provenance)
-    for (const c of p.commitments ?? []) {
-      if (c.status === 'rejected') continue
-      const src = clean(c.meeting)
-      if (src && conf.has(src)) continue
-      const text = clean(c.text)
-      if (!text) continue
-      const by = clean(c.by) || label
-      const due = clean(c.due_hint)
-      readings.push({
-        id: `r-${id}-commit-${readingSeq++}`,
-        subjectId: id,
-        subjectLabel: label,
-        attributeKey: 'commitment',
-        value: `${by} owes: ${text}${due ? ` (due ${due})` : ''}${c.status === 'kept' ? ' [kept]' : c.status === 'broken' ? ' [broken]' : ''}`,
-        date: clean(c.date) || src.slice(0, 10),
-        orderIndex: readingSeq,
-        sourceFile: src,
-        quote: text,
-        unrealised: true,
-        certified: true
-      })
-    }
-    for (const st of p.stance_trail ?? []) {
-      const src = clean(st.meeting)
-      if (src && conf.has(src)) continue
-      const stmt = clean(st.statement)
-      if (!stmt) continue
-      readings.push({
-        id: `r-${id}-stance-${readingSeq++}`,
-        subjectId: id,
-        subjectLabel: label,
-        attributeKey: clean(st.kind) === 'risk' || clean(st.kind) === 'objection' ? 'risk' : 'stance',
-        value: stmt,
-        date: src.slice(0, 10),
-        orderIndex: readingSeq,
-        sourceFile: src,
-        quote: stmt,
-        unrealised: true,
-        certified: true
-      })
-    }
-    const accId = p.account ? canonicalEntityId('account', p.account) : ''
-    if (accId) {
-      edges.push({
-        from: id,
-        to: accId,
-        kind: 'works-at',
-        confidence: 'EXTRACTED',
-        weight: Math.max(1, p.meetings?.length ?? 1),
-        meetings: (p.meetings ?? []).map((m) => clean(m.file)).filter(Boolean)
-      })
-    }
-  }
-
-  // 2. Accounts (D3 confidential-filtered)
-  for (const rawA of brain.accounts ?? []) {
-    const a = excludeConfidentialFromEntity(rawA, conf)
-    if (!a) {
-      markExcluded('account', rawA.id || rawA.name)
-      continue
-    }
-    const id = canonicalEntityId('account', a.id || a.name)
-    if (!id || isConfidentialGraphId(id)) {
-      if (id) markExcluded('account', id)
-      continue
-    }
-    const label = clean(a.name) || id
-    const certified = RENDERABLE_PROVENANCE_STATES.has(
-      (a.sector_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited'
-    )
-    addNode({
-      id,
-      kind: 'account',
-      label,
-      aliases: (a.aliases ?? []).map(clean).filter(Boolean),
-      description: a.sector && a.sector !== 'other' ? clean(a.sector) : '',
-      certified,
-      meetings: (a.meetings ?? []).map((m) => clean(m.file || m.title)).filter(Boolean)
-    })
-    pushProvenantReadings(id, label, 'sector', a.sector_provenance)
-    for (const wr of a.win_reasons ?? []) {
-      const src = clean(wr.meeting)
-      if (src && conf.has(src)) continue
-      const stmt = clean(wr.statement)
-      if (!stmt) continue
-      readings.push({
-        id: `r-${id}-win-${readingSeq++}`,
-        subjectId: id,
-        subjectLabel: label,
-        attributeKey: 'win_reason',
-        value: stmt,
-        date: src.slice(0, 10),
-        orderIndex: readingSeq,
-        sourceFile: src,
-        quote: clean(wr.quote) || stmt,
-        unrealised: true,
-        certified: true
-      })
-    }
-    for (const lr of a.loss_reasons ?? []) {
-      const src = clean(lr.meeting)
-      if (src && conf.has(src)) continue
-      const stmt = clean(lr.statement)
-      if (!stmt) continue
-      readings.push({
-        id: `r-${id}-loss-${readingSeq++}`,
-        subjectId: id,
-        subjectLabel: label,
-        attributeKey: 'risk',
-        value: stmt,
-        date: src.slice(0, 10),
-        orderIndex: readingSeq,
-        sourceFile: src,
-        quote: clean(lr.quote) || stmt,
-        unrealised: true,
-        certified: true
-      })
-    }
-    for (const dealSlug of a.deals ?? []) {
-      const d = canonicalEntityId('deal', dealSlug)
-      if (d) {
-        edges.push({
-          from: id,
-          to: d,
-          kind: 'has-deal',
-          confidence: 'EXTRACTED',
-          weight: 1,
-          meetings: (a.meetings ?? []).map((m) => clean(m.file)).filter(Boolean)
-        })
-      }
-    }
-  }
-
-  // 3. Deals (D3 confidential-filtered)
-  for (const rawD of brain.deals ?? []) {
-    const d = excludeConfidentialFromEntity(rawD, conf)
-    if (!d) {
-      markExcluded('deal', rawD.id || rawD.name)
-      continue
-    }
-    const id = canonicalEntityId('deal', d.id || d.name)
-    if (!id || isConfidentialGraphId(id)) {
-      if (id) markExcluded('deal', id)
-      continue
-    }
-    const label = clean(d.name) || id
-    const certified =
-      RENDERABLE_PROVENANCE_STATES.has((d.stage_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited') ||
-      RENDERABLE_PROVENANCE_STATES.has((d.amount?.state ?? '') as 'verified' | 'pinned' | 'edited')
-    addNode({
-      id,
-      kind: 'deal',
-      label,
-      aliases: (d.aliases ?? []).map(clean).filter(Boolean),
-      description: [clean(d.stage), clean(d.outcome)].filter(Boolean).join(', '),
-      certified,
-      meetings: (d.meetings ?? []).map((m) => clean(m.file || m.title)).filter(Boolean)
-    })
-    pushProvenantReadings(id, label, 'stage', d.stage_provenance)
-    pushProvenantReadings(id, label, 'win_likelihood_band', d.win_likelihood_band_provenance)
-    pushProvenantReadings(id, label, 'velocity', d.velocity_provenance)
-    // MI-4 invariant: unverified extracted deal amount/close_date are marked unrealised
-    pushProvenantReadings(id, label, 'amount', d.amount, true)
-    pushProvenantReadings(id, label, 'close_date', d.close_date, true)
-    for (const c of d.commitments ?? []) {
-      if (c.status === 'rejected') continue
-      const src = clean(c.meeting)
-      if (src && conf.has(src)) continue
-      const text = clean(c.text)
-      if (!text) continue
-      const by = clean(c.by) || label
-      const due = clean(c.due_hint)
-      readings.push({
-        id: `r-${id}-commit-${readingSeq++}`,
-        subjectId: id,
-        subjectLabel: label,
-        attributeKey: 'commitment',
-        value: `${by} owes: ${text}${due ? ` (due ${due})` : ''}${c.status === 'kept' ? ' [kept]' : c.status === 'broken' ? ' [broken]' : ''}`,
-        date: clean(c.date) || src.slice(0, 10),
-        orderIndex: readingSeq,
-        sourceFile: src,
-        quote: text,
-        unrealised: true,
-        certified: true
-      })
-    }
-    for (const sig of d.signals ?? []) {
-      const src = clean(sig.meeting)
-      if (src && conf.has(src)) continue
-      const stmt = clean(sig.statement)
-      if (!stmt) continue
-      const kind = clean(sig.kind).toLowerCase()
-      const attrKey =
-        kind.includes('risk') || kind.includes('objection') || kind.includes('blocker') || kind.includes('loss')
-          ? 'risk'
-          : kind.includes('win') || kind.includes('positive') || kind.includes('buying')
-            ? 'win_reason'
-            : 'decision'
-      readings.push({
-        id: `r-${id}-sig-${readingSeq++}`,
-        subjectId: id,
-        subjectLabel: label,
-        attributeKey: attrKey,
-        value: stmt,
-        date: src.slice(0, 10),
-        orderIndex: readingSeq,
-        sourceFile: src,
-        quote: clean(sig.quote) || stmt,
-        unrealised: true,
-        certified: sig.confidence === 'EXTRACTED'
-      })
-    }
-    const accId = d.account ? canonicalEntityId('account', d.account) : ''
-    if (accId) {
-      edges.push({
-        from: accId,
-        to: id,
-        kind: 'has-deal',
-        confidence: 'EXTRACTED',
-        weight: Math.max(1, d.meetings?.length ?? 1),
-        meetings: (d.meetings ?? []).map((m) => clean(m.file)).filter(Boolean)
-      })
-    }
-  }
-
-  // 4. Existing graph nodes & edges (skip confidential meeting nodes and confidential-only entities)
-  for (const gn of brain.graph?.nodes ?? []) {
-    const id = resolveGraphNode(gn.id, gn.type)
-    if (!id) continue
-    addNode({
-      id,
-      kind: gn.type,
-      label: clean(gn.label) || id,
-      aliases: [],
-      description: '',
-      certified: false,
-      meetings: []
-    })
-  }
-  for (const ge of brain.graph?.edges ?? []) {
-    const pair = resolveGraphEdge(ge.from, ge.to)
-    if (!pair) continue
-    edges.push({
-      from: pair.from,
-      to: pair.to,
-      kind: clean(ge.rel),
-      confidence: ge.confidence,
-      weight: 1,
-      meetings: []
-    })
-  }
-
-  // 5. Dated non-confidential meetings (for NVIDIA `derive.py` temporal ordering `precedes`)
-  const meetingsRaw = (brain.meetings ?? []).filter((m) => !m.retention_skipped && !conf.has(clean(m.source_file)))
-  for (let i = 0; i < meetingsRaw.length; i++) {
-    const m = meetingsRaw[i]
-    const file = clean(m.source_file)
-    if (!file) continue
-    const id = `meeting:${file}`
-    if (isConfidentialGraphId(id)) continue
-    addNode({
-      id,
-      kind: 'meeting',
-      label: clean(m.title24) || file,
-      aliases: [],
-      description: (m.topics ?? []).map(clean).filter(Boolean).slice(0, 4).join(', '),
-      certified: false,
-      occurredOn: clean(m.date) || undefined,
-      meetings: [file]
-    })
-  }
-
-  // Drop entity-derived edges whose target was marked confidential/excluded in a later pass.
-  return {
-    revision: brain.index?.revision ?? 0,
-    threshold: DEFAULT_THRESHOLD,
-    nodes,
-    edges: edges.filter((e) => !isConfidentialGraphId(e.from) && !isConfidentialGraphId(e.to)),
-    readings
-  }
 }
 
 // ── JS Parity Fallback (when Rust binary is absent in unit tests / stripped environments) ──────
@@ -1417,12 +984,20 @@ export async function compileBrainOntology(
   ) {
     return cached.compiled
   }
-  const payload = buildOntologyPayloadFromBrain(brain, confidential, excludedIds)
+  const turn = ++turns
+  const payload = await inSteps(ontologyPayloadSteps(brain, confidential, excludedIds))
+  // Sending the payload, or compiling it here when the engine is absent, is one more long piece of work.
+  await new Promise((resolve) => setImmediate(resolve))
+  // A newer compile or a clear that came meanwhile stands, in the engine and here: this one answers its caller only.
+  const overtaken = (): boolean => Math.max(newestTurn.get(partitionKey) ?? 0, clearedAllTurn) > turn
+  if (overtaken()) return compileOntologyJsFallback(payload)
+  newestTurn.set(partitionKey, turn)
   const rustResp = await daemon.call({ op: 'compile', partitionKey, payload }, extraRoots)
   const compiled: CompiledOntologyResult =
     rustResp && rustResp.ok === true
       ? (rustResp as unknown as CompiledOntologyResult)
       : compileOntologyJsFallback(payload)
+  if (overtaken()) return compiled
 
   if (partitionCache.size >= MAX_CACHED_PARTITIONS && !partitionCache.has(partitionKey)) {
     const oldest = partitionCache.keys().next().value
