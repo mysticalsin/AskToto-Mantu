@@ -12,7 +12,7 @@ import { auditLog, mainLog } from '../logger'
 import { brainDir } from './brain-root'
 import { purgeOkfMirror } from './okf-mirror'
 import { scrubAgenda } from './retract-copies'
-import { resumePendingRetractions } from './retract-meeting'
+import { resumePendingRetractions, type UpdateIndex } from './retract-meeting'
 import { readIndexAsync } from './store'
 import { publishingConfirmed, removeWiki } from './wiki-files'
 
@@ -43,9 +43,10 @@ export async function removePublishedFiles(s: Settings): Promise<{ ok: boolean }
 /** At start: finishes whatever a crash, a locked file or an earlier version left behind. */
 export async function resumeRemovals(
   s: Settings,
-  excise: (s: Settings, file: string) => Promise<unknown>
+  excise: (s: Settings, file: string) => Promise<unknown>,
+  updateIndex: UpdateIndex
 ): Promise<void> {
-  await resumePendingRetractions(s, excise).catch(() => 0)
+  await resumePendingRetractions(s, excise, updateIndex).catch(() => 0)
   try {
     const unfinished = await access(marker()).then(
       () => true,

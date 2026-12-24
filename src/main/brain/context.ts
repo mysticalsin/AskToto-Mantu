@@ -17,7 +17,7 @@ import {
   readBrainEntityFingerprint,
   brainDir,
   brainWriteGeneration,
-  readIndex,
+  readIndexAsync,
   type BrainEntityByKind,
   type BrainEntityKind
 } from './store'
@@ -30,7 +30,7 @@ import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
 import { meetingNotesLines } from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
-import { queryAgendaMemory } from './agenda-memory'
+import { queryAgendaMemory, seeAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
 import { buildTwoTierRecallBlock, type TwoTierRecallEntry } from './recall-ranking'
 
@@ -317,6 +317,9 @@ function boundedSource(source: string): string | null {
   return value && source === value && source.length <= MAX_BRAIN_CONTEXT_SOURCE_CHARS ? source : null
 }
 
+/** The ask handler takes a true look before it names the owner, who answers from memory. */
+export { indexUnavailableAsync as lookAtBrainIndex } from './store'
+
 /** Revalidate all extraction contributors against their Main-only ingestion receipts and current bytes. */
 export function areBrainContextSourcesCurrent(
   s: Settings,
@@ -346,7 +349,7 @@ export async function buildBrainContextWithSources(
   let sourceReferencesComplete = true
   // Set when an entity's sources do not fit under the cap: that entity is left out whole (see undoIfOverflow).
   let sourceOverflow = false
-  const ingestionReceipts = readIndex(s).ingested
+  const ingestionReceipts = (await readIndexAsync(s)).ingested
   const sourceOwners = new Map<string, MeetingRef[]>()
   let confidentialSet: Set<string> | undefined
   const readStableRecord = async <K extends BrainContextRecordKind>(
@@ -578,6 +581,7 @@ export async function buildBrainContextWithSources(
   // cross-linked covered topics). Runs for both Ask/Receipt Mode and Live Coach grounding.
   try {
     confidentialSet ??= await readConfidentialMeetingsMemo(s)
+    await seeAgendaMemory(s)
     const agendaHits = queryAgendaMemory(s, text, { confidential: confidentialSet, maxResults: 4 })
     for (const hit of agendaHits) lines.push(hit.line)
   } catch {

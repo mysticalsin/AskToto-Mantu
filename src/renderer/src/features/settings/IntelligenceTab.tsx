@@ -312,7 +312,7 @@ export function IntelligenceTab({
           <Section title="Meetings & follow-up" icon={FolderOpen}>
             <div className="flex flex-col gap-1.5">
               {meetings === null && meetingsUnread ? (
-                <div className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                <div role="status" className="cl-card px-3 py-2.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
                   Your meetings could not be read. Métis tries again when you come back to this window.
                 </div>
               ) : meetings === null ? (

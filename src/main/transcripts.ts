@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { readdirSync, readFileSync, existsSync, writeFileSync, unlinkSync, renameSync } from 'node:fs'
+import { readFileSync, existsSync, writeFileSync, unlinkSync, renameSync } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { join, basename } from 'node:path'
@@ -553,32 +553,6 @@ export async function decryptMeetingToTempAsync(path: string, bytes: Buffer): Pr
   await makeDisposableCopyReadOnly(tmp)
   trackDecryptedTemp(path, tmp)
   return tmp
-}
-
-/**
- * Startup sweep: removes orphaned `asktoto-<hex>-*.md` cleartext temp files left by a previous
- * session that was hard-killed (SIGKILL) before the will-quit cleanup hook could run.
- *
- * INTEGRATOR: call this from the main process immediately after `app.whenReady()` resolves,
- * before any transcript is opened, e.g.:
- *   import { sweepStaleTempFiles } from './transcripts'
- *   app.whenReady().then(() => { sweepStaleTempFiles(); … })
- */
-export function sweepStaleTempFiles(): void {
-  try {
-    const tmp = app.getPath('temp')
-    for (const name of readdirSync(tmp)) {
-      if (/^asktoto-[0-9a-f]+-.*\.md$/.test(name)) {
-        try {
-          unlinkSync(join(tmp, name))
-        } catch {
-          /* best-effort — file may already be deleted or still open */
-        }
-      }
-    }
-  } catch {
-    /* ignore — temp dir unreadable */
-  }
 }
 
 // The meetings root is resolved in infra/storage/paths.ts; re-exported for this module's importers.

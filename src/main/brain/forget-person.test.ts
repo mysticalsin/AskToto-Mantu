@@ -1,15 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import {
+  DealEntitySchema,
+  MeetingExtractionSchema,
+  PersonEntitySchema,
+  type MeetingExtraction,
+  type MeetingRef
+} from '@shared/brain'
 
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
 const wiki = vi.hoisted(() => ({ fail: false, refuse: false }))
 const copies = vi.hoisted(() => ({ unreadable: 0 }))
+const silentReads = vi.hoisted(() => new Set<string>())
+vi.mock('../transcripts', async (orig) => {
+  const real = await orig<typeof import('../transcripts')>()
+  return {
+    ...real,
+    readSavedFile: (path: string): string => {
+      if (silentReads.has(path)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      return real.readSavedFile(path)
+    }
+  }
+})
 vi.mock('./retract-copies', async (orig) => {
   const real = await orig<typeof import('./retract-copies')>()
   return {
@@ -38,7 +66,7 @@ import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
 import { mergeExtraction } from './merge-extraction'
-import { publishAll } from './publish'
+import { publishAll, publishEntity, wikiDir } from './publish'
 import {
   brainDir,
   listEntities,
@@ -50,6 +78,7 @@ import {
   purgeBrain,
   readPerson,
   slugify,
+  writeDeal,
   writeIndex,
   writeMeetingExtraction,
   writePerson
@@ -285,6 +314,7 @@ beforeEach(async () => {
   wiki.refuse = false
   copies.unreadable = 0
   wiki.fail = false
+  silentReads.clear()
   useStorageForTests()
   folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
   s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true } as Settings
@@ -460,6 +490,156 @@ describe('forgetPerson', () => {
   })
 })
 
+describe('forgetPerson while the disk does not answer', () => {
+  function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY'): void {
+    const ask = (path: string): string => {
+      if (silent(path)) throw Object.assign(new Error('no answer'), { code })
+      return path
+    }
+    useStorageForTests({
+      fs: {
+        readdir: async (path) => readdir(ask(path)),
+        readFile: async (path) => readFile(ask(path)),
+        readFileBounded: async (path) => readFile(ask(path)),
+        realpath: async (path) => realpath(path),
+        stat: async (path) => stat(ask(path)),
+        lstat: async (path) => {
+          const stats = await lstat(ask(path))
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
+      }
+    })
+  }
+
+  /** An entity that has nothing to do with the person, and whose file stays silent. */
+  async function silentBystander(): Promise<void> {
+    await writePerson(s, 'bo-larsen', PersonEntitySchema.parse({ id: 'bo-larsen', name: 'Bo Larsen' }))
+    noAnswer((path) => basename(path) === 'bo-larsen.json', 'EIO')
+  }
+
+  /** What still names him, apart from the person files a retry needs. */
+  const stillNamed = (): string[] => {
+    const entities = join(brainDir(s), 'entities', 'person').replace(folder, '')
+    return filesContaining('quentin', 'vale').filter((path) => !path.startsWith(entities))
+  }
+
+  it('erases him everywhere it can when an unrelated file is silent, and a later run completes', async () => {
+    await silentBystander()
+
+    const first = await forgetPerson(s, 'quentin-vale')
+
+    expect(first).toMatchObject({ ok: true, found: true, complete: false })
+    expect(stillNamed()).toEqual([])
+    expect(readPerson(s, 'quentin-vale')).not.toBeNull() // still names the forms, for the next run
+
+    useStorageForTests()
+    await publishAll(s) // his record is still there: neither his page nor his index line comes back
+    expect(stillNamed()).toEqual([])
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('removes the page of a silent record that names him, and keeps the pages of others', async () => {
+    const deal = DealEntitySchema.parse({
+      id: 'side-deal',
+      name: 'Side Deal',
+      account: 'Acme',
+      stage: '',
+      commitments: [{ text: 'Call back', by: NAME, meeting: B }]
+    })
+    await writeDeal(s, 'side-deal', deal)
+    await publishEntity(s, 'deal', 'side-deal')
+    const page = join(wikiDir(s), 'deals', 'side-deal.md')
+    expect(readFileSync(page, 'utf8')).toContain(NAME)
+    // Neither the gateway nor a direct read gets an answer. The old time makes the record be read, not remembered.
+    const record = join(brainDir(s), 'entities', 'deal', 'side-deal.json')
+    utimesSync(record, new Date(0), new Date(0))
+    silentReads.add(record)
+    noAnswer((path) => path === record, 'EIO')
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: false })
+
+    expect(existsSync(page)).toBe(false)
+    expect(existsSync(join(wikiDir(s), 'people', 'dana-roe.md'))).toBe(true)
+
+    // The disk answers again and the pages are written before the erasure is run again: the record still names him.
+    silentReads.clear()
+    useStorageForTests()
+    await publishAll(s)
+    expect(readFileSync(page, 'utf8')).toContain('Side Deal')
+    expect(readFileSync(page, 'utf8')).not.toMatch(/quentin|vale/i)
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('is not complete while a stored reading gives no answer, and no card names him from then on', async () => {
+    const reading = join(brainDir(s), 'meetings', `${slugify(A)}.json`)
+    utimesSync(reading, new Date(0), new Date(0)) // so that it is read, not remembered
+    silentReads.add(reading)
+    noAnswer((path) => path === reading, 'EIO')
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: false })
+
+    silentReads.clear()
+    useStorageForTests()
+    await publishAll(s)
+    expect(stillNamed()).toEqual([reading.replace(folder, '')])
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('is complete when a stored reading is damaged and nothing can tell where the files are', async () => {
+    writeFileSync(join(brainDir(s), 'meetings', `${slugify(A)}.json`), '{"people"')
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'unknown'])) }
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
+
+    useStorageForTests()
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('leaves someone whose name is one of his aliases on the pages', async () => {
+    const his = readPerson(s, 'quentin-vale')
+    if (!his) throw new Error('not seeded')
+    await writePerson(s, 'quentin-vale', { ...his, aliases: [...his.aliases, 'Robin'] })
+    const robin = { id: 'robin', name: 'Robin', meetings: [ref(B, '2026-06-02')] }
+    await writePerson(s, 'robin', PersonEntitySchema.parse(robin))
+    const listed = (): boolean => readFileSync(join(wikiDir(s), 'index.md'), 'utf8').includes('people/robin.md')
+
+    await silentBystander()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: false })
+    expect(listed()).toBe(true)
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    await publishAll(s)
+    expect(listed()).toBe(true)
+    expect(existsSync(join(wikiDir(s), 'people', 'robin.md'))).toBe(true)
+  })
+
+  it('does not call a name unknown while a silent file may be theirs', async () => {
+    await silentBystander()
+    expect((await forgetPerson(s, 'nobody-here')).ok).toBe(false)
+  })
+
+  it('removes his own page when the confidential check gets no answer', async () => {
+    const page = join(wikiDir(s), 'people', 'quentin-vale.md')
+    expect(existsSync(page)).toBe(true)
+    // The meetings folder cannot be listed, so no page can be written again.
+    noAnswer((path) => path === folder, 'EBUSY')
+
+    const result = await forgetPerson(s, 'quentin-vale')
+
+    expect(result).toMatchObject({ ok: true, found: true, complete: false })
+    expect(existsSync(page)).toBe(false)
+    // The index cannot be written again either, and the old one lists him.
+    expect(existsSync(join(wikiDir(s), 'index.md'))).toBe(false)
+    expect(stillNamed()).toEqual([])
+  })
+})
+
 describe('no resurrection after the erasure', () => {
   it('a re-extracted meeting naming the person is suppressed before it can reach the merge', async () => {
     await forgetPerson(s, 'quentin-vale')
@@ -485,6 +665,7 @@ describe('no resurrection after the erasure', () => {
     await forgetPerson(s, 'quentin-vale')
     const text = readFileSync(join(brainDir(s), 'forgotten.json'), 'utf8')
     expect(text).not.toMatch(/quentin|vale/i)
+    expect(JSON.parse(text).unfinished).toEqual([]) // pages are written without a second look again
     expect(isSuppressed(s, 'Dana Roe')).toBe(false)
     const clean = MeetingExtractionSchema.parse({ people: [{ name: 'Dana Roe', role: null, org: null }] })
     expect(suppressForgotten(s, clean)).toEqual({ extraction: clean, changed: 0 })

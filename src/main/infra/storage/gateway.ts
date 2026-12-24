@@ -21,8 +21,8 @@
  *   - A deadline or an abort releases the caller; the fs call keeps its permit until it settles.
  *   - Content is read only after the dataless detector says the bytes are on this device. 'dataless' and
  *     'unknown' files are never opened, and at most one detector probe runs at a time. The one exception is
- *     a `hydrate` read: the user's explicit open of a single file, under a content permit. A `hydrate`
- *     read refuses a non-regular file (FIFO, socket, device).
+ *     a `hydrate` read, under a content permit: the user's explicit open of a single file, or the one download
+ *     background work may have at a time (background-download.ts). It refuses a non-regular file (FIFO, socket, device).
  *   - Paths are relative to the injected root and never leave it. A read resolves symlinks only after
  *     classification (on Windows, resolving a path opens the file) and reads the resolved path only if it
  *     lies inside the resolved root.
@@ -84,6 +84,13 @@ export type StorageFailure =
   | { status: 'degraded' }
   | { status: 'aborted' }
 
+const CLOSED_FILE = new Set(['EACCES', 'EPERM', 'OUTSIDE_ROOT', 'NOT_REGULAR', 'SIZE_LIMIT'])
+
+/** The disk did answer: this file may not be read here (no permission, a link that leaves the folder, too large). Asking
+ *  again gives the same, so a reader passes over it as over a damaged file; only a silence is worth waiting for. */
+export const isClosedFile = (answer: { status: string; code?: string }): boolean =>
+  answer.status === 'unavailable' && CLOSED_FILE.has(answer.code ?? '')
+
 /** mtime, ctime and size: the version identity the detector keys on (FileVersion in dataless.ts). */
 export type ContentVersion = Omit<FileVersion, 'path'>
 
@@ -118,9 +125,11 @@ export type HydrationProgress =
   | { state: 'failed'; status: Exclude<ReadResult['status'], 'ok'>; settled: Promise<void> }
 
 export interface ReadOptions extends RequestOptions {
-  /** A user-initiated open of this one file: skips the dataless check and reads it under a content permit,
-   *  waiting for the download for up to a minute. Never for a listing or a search. */
+  /** A user-initiated open of this one file, or background-download.ts: skips the dataless check and reads it under a
+   *  content permit, waiting for the download for up to a minute. Never for a listing or a search. */
   hydrate?: boolean
+  /** Asks the disk although an earlier failure of this file is still remembered. */
+  again?: boolean
   /** Called (never throwing into the gateway) as a `hydrate` read starts and ends, ok or not. */
   onProgress?: (progress: HydrationProgress) => void
   /** Physical byte ceiling for consumers with a trusted decoded-document budget. */
@@ -666,20 +675,20 @@ export function createStorageGateway({
     },
 
     async read(relPath, options = {}) {
-      const { signal, hydrate } = options
+      const { signal, hydrate, again } = options
       const current = currentRoot()
       if (current.status !== 'ok') return current
       const base = current.root
       const path = underRoot(base, relPath)
       if (!path) return outsideRoot()
-      const remembered = hydrate ? undefined : failures.get(path)
+      const remembered = hydrate || again ? undefined : failures.get(path)
       if (remembered && remembered.expiresAt > performance.now()) return remembered.result
       const request = openRequest(hydrate ? HYDRATE_DEADLINE_MS : CONTENT_DEADLINE_MS, signal)
       try {
         const { result, rememberUnavailable } = await readLocal(base, path, request, options)
         // An explicit open answers for itself: its timeout says nothing about a later listing. Its success
         // does: the bytes are now here, so a remembered 'dataless' must stop answering for this file.
-        if (hydrate && result.status === 'ok') failures.delete(path)
+        if ((hydrate || again) && result.status === 'ok') failures.delete(path)
         if (
           !hydrate &&
           result.status !== 'ok' &&

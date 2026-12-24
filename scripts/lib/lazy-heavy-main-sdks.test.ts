@@ -11,7 +11,14 @@ import config, { LAZY_SDK_IMPORTS } from '../../electron.vite.config'
 type Transform = (code: string, id: string) => string | null
 
 const root = resolve(__dirname, '../..')
-const plugins = (config as unknown as { main: { plugins: Array<{ name: string; transform: Transform }> } }).main.plugins
+const { plugins, build } = (
+  config as unknown as {
+    main: {
+      plugins: Array<{ name: string; transform: Transform }>
+      build: { externalizeDeps: { exclude: string[] }; rollupOptions: { input: Record<string, string> } }
+    }
+  }
+).main
 const plugin = plugins.find((p) => p.name === 'metis-lazy-heavy-main-sdks')!
 
 // The file list comes from the config, so a file that moves breaks the build and this test in one place.
@@ -40,6 +47,17 @@ describe('lazy heavy main SDKs build transform', () => {
     expect(js).not.toMatch(
       /^import [^\n]*from ["'](openai|@anthropic-ai\/sdk|@dust-tt\/client|@modelcontextprotocol\/)/m
     )
+  })
+
+  it.each([
+    ['openai', 'OpenAI'],
+    ['@anthropic-ai/sdk', 'Anthropic']
+  ])('builds %s into one file and asks for that file, not for the hundred of the package', (library, name) => {
+    const [file] = handled.find(([, names]) => names.includes(name))!
+    const out = plugin.transform(readFileSync(resolve(root, file), 'utf8'), resolve(root, file))!
+    const asked = /=> \{ const m = require\('\.\/(libraries\/[a-z]+)\.js'\)/.exec(out)?.[1]
+    expect(asked && build.rollupOptions.input[asked]).toBe(library)
+    expect(build.externalizeDeps.exclude).toContain(library)
   })
 
   it('keeps `instanceof OpenAI.APIError` working, loading the SDK only when the check runs', () => {

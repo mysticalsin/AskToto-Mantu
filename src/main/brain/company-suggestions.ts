@@ -3,12 +3,16 @@
  * A person merges (journaled, with Undo) or keeps them apart, and that answer is remembered.
  */
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
+import { AccountEntitySchema } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
+import { mainLog } from '../logger'
 import { COMPANY_KEEP_APART_FILE as KEPT } from './brain-root'
 import { companyBase } from './company-name'
 import { mergeEntities, unmergeEntities } from './corrections'
 import { publishEntity, publishIndexes } from './publish'
-import { listEntities, readAccount, readJson, writeJson } from './store'
+import { brainDir, loadEntitySlugs, loadJson, loadJsonBatch, readJson, writeJson } from './store'
+import { migrateAccount } from './entity-migrate'
 
 export interface CompanySuggestion {
   a: { id: string; name: string }
@@ -19,11 +23,23 @@ export interface CompanySuggestion {
 const pairKey = (a: string, b: string): string => createHash('sha256').update([a, b].sort().join('|')).digest('hex')
 const keptApart = (s: Settings): string[] => readJson<string[]>(s, KEPT, (v) => v as string[]) ?? []
 
-export function listSuggestions(s: Settings, visible?: ReadonlySet<string>): CompanySuggestion[] {
-  const kept = new Set(keptApart(s))
+export async function listSuggestions(s: Settings, visible?: ReadonlySet<string>): Promise<CompanySuggestion[]> {
+  const answered = await loadJson(s, KEPT, (v) => v as string[])
+  // Without the "keep apart" answers a pair a person refused would be offered again.
+  if (answered.status !== 'ok') return []
+  const kept = new Set(answered.value ?? [])
+  const ids = await loadEntitySlugs(s, 'account')
+  const rels = ids.map((id) => join('entities', 'account', `${id}.json`))
+  const idByRel = new Map(rels.map((rel, i) => [rel, ids[i] as string]))
+  const accounts = await loadJsonBatch(
+    s,
+    rels,
+    (v, rel) => migrateAccount(AccountEntitySchema.parse(v), idByRel.get(rel) ?? ''),
+    { download: true }
+  )
   const groups = new Map<string, Array<{ id: string; name: string }>>()
-  for (const id of listEntities(s, 'account')) {
-    const account = readAccount(s, id)
+  for (const [i, id] of ids.entries()) {
+    const account = accounts[i]
     if (!account || (visible && !visible.has(id))) continue
     const base = companyBase(account.name)
     groups.set(base, [...(groups.get(base) ?? []), { id, name: account.name }])
@@ -39,18 +55,27 @@ export function listSuggestions(s: Settings, visible?: ReadonlySet<string>): Com
   return out
 }
 
-const suggested = (s: Settings, a: string, b: string): boolean =>
-  listSuggestions(s).some((p) => pairKey(p.a.id, p.b.id) === pairKey(a, b))
+/** A current suggestion, and still the same owner's store after the wait for it. */
+async function suggested(s: Settings, a: string, b: string): Promise<boolean> {
+  const store = brainDir(s)
+  const current = await listSuggestions(s)
+  return brainDir(s) === store && current.some((p) => pairKey(p.a.id, p.b.id) === pairKey(a, b))
+}
 
 export async function keepApart(s: Settings, a: string, b: string): Promise<{ ok: boolean; error?: string }> {
-  if (!suggested(s, a, b)) return { ok: false, error: 'This suggestion no longer exists.' }
+  if (!(await suggested(s, a, b))) return { ok: false, error: 'This suggestion no longer exists.' }
   await writeJson(s, KEPT, [...keptApart(s), pairKey(a, b)])
   return { ok: true }
 }
 
+/** The person's answer is saved by now, so pages that could not be written do not undo it: the next update writes them. */
 const republish = async (s: Settings, ids: readonly string[]): Promise<void> => {
-  for (const id of ids) await publishEntity(s, 'account', id)
-  await publishIndexes(s)
+  try {
+    for (const id of ids) await publishEntity(s, 'account', id)
+    await publishIndexes(s)
+  } catch (error) {
+    mainLog.warn(`[brain] pages after a company merge: ${error instanceof Error ? error.message : String(error)}`)
+  }
 }
 
 /** Merges the pair `from` into `into`, only if it is a current suggestion. */
@@ -59,7 +84,7 @@ export async function mergeSuggested(
   from: string,
   into: string
 ): Promise<{ ok: boolean; error?: string; seq?: number }> {
-  if (!suggested(s, from, into)) return { ok: false, error: 'This suggestion no longer exists.' }
+  if (!(await suggested(s, from, into))) return { ok: false, error: 'This suggestion no longer exists.' }
   const result = await mergeEntities(s, { kind: 'account', fromId: from, intoId: into })
   if (result.ok) {
     merged.set(result.seq!, [from, into])

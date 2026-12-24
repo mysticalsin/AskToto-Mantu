@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AsyncResource } from 'node:async_hooks'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -11,6 +12,7 @@ const audit = vi.hoisted(() => vi.fn())
 vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
 
+import type { StorageFs } from '../infra/storage/gateway'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { configureErasureFence } from '../memory-partition/erasure-fence'
 import { configureMemoryPartitions, resetMemoryAccessForTests } from '../memory-partition/memory-access'
@@ -170,7 +172,7 @@ afterEach(async () => {
 })
 
 const run = async (opts?: { automatic?: boolean }) => {
-  const r = startSecondPassBackfill(s, deps, opts)
+  const r = await startSecondPassBackfill(s, deps, opts)
   await whenSecondPassSettles()
   return r
 }
@@ -309,7 +311,7 @@ describe('the backfill', () => {
     await legacy(f)
     const before = readMeetingExtraction(s, slugify(f))!
     expect(before.opportunity).toBeUndefined()
-    expect(secondPassStatus(s)).toMatchObject({ pending: 1, analysed: 0, allowed: true })
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 1, analysed: 0, allowed: true })
     const r = await run()
     expect(r).toEqual({ started: true, total: 1 })
     const after = readMeetingExtraction(s, slugify(f))!
@@ -320,7 +322,7 @@ describe('the backfill', () => {
     expect(after.account).toEqual(before.account)
     expect(after.commitments).toEqual(before.commitments)
     expect(calls).toBe(1)
-    expect(secondPassStatus(s)).toMatchObject({ pending: 0, analysed: 1, running: false, done: 1 })
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 0, analysed: 1, running: false, done: 1 })
   })
 
   it('drops an objection the transcript does not support (evidence required) and reports content-free counts', async () => {
@@ -351,7 +353,7 @@ describe('the backfill', () => {
     const list = files(3)
     for (const f of list) await legacy(f)
     policy({ opportunityPass: false })
-    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'policy-off' })
+    expect(await startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'policy-off' })
     expect(calls).toBe(0)
     policy()
     deps.complete = (async () => {
@@ -361,7 +363,12 @@ describe('the backfill', () => {
     }) as SecondPassDeps['complete']
     await run()
     expect(calls).toBe(1)
-    expect(secondPassStatus(s)).toMatchObject({ stoppedBecause: 'policy-off', done: 1, pending: 2, allowed: false })
+    expect(await secondPassStatus(s)).toMatchObject({
+      stoppedBecause: 'policy-off',
+      done: 1,
+      pending: 2,
+      allowed: false
+    })
   })
 
   it('coaching off keeps do-differently moments and call metrics out', async () => {
@@ -386,8 +393,8 @@ describe('the backfill', () => {
       return { text: REPLY, provider: 'test' }
     }) as SecondPassDeps['complete']
     await run()
-    expect(secondPassStatus(s)).toMatchObject({ done: 1, stoppedBecause: 'no-provider', pending: 2 })
-    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'no-provider' })
+    expect(await secondPassStatus(s)).toMatchObject({ done: 1, stoppedBecause: 'no-provider', pending: 2 })
+    expect(await startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'no-provider' })
     // a new session: the work list is derived from disk, so only the two missing meetings are left
     resetSecondPassForTests()
     usable = true
@@ -396,7 +403,7 @@ describe('the backfill', () => {
     const r = await run()
     expect(r).toEqual({ started: true, total: 2 })
     expect(complete).toHaveBeenCalledTimes(2)
-    expect(secondPassStatus(s).pending).toBe(0)
+    expect((await secondPassStatus(s)).pending).toBe(0)
   })
 
   it('a meeting that keeps failing is attempted a bounded number of times, across restarts', async () => {
@@ -407,7 +414,7 @@ describe('the backfill', () => {
       resetSecondPassForTests()
       await run()
     }
-    expect(pendingSecondPass(s)).toEqual([])
+    expect(await pendingSecondPass(s)).toEqual([])
     expect(complete.mock.calls.length).toBeLessThanOrEqual(SECOND_PASS_MAX_ATTEMPTS * 3) // windows retry inside one run
     expect(
       readMeetingExtraction(s, slugify(f))!.opportunity?.run.status === 'failed' ||
@@ -418,11 +425,13 @@ describe('the backfill', () => {
   it('refuses a second concurrent run, has nothing to do when all is analysed, and audits one content-free receipt', async () => {
     const [f] = files(1)
     await legacy(f)
-    const first = startSecondPassBackfill(s, deps)
-    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'running' })
+    // Both at the same moment: the second is refused while the first still reads its work list.
+    const starting = startSecondPassBackfill(s, deps)
+    expect(await startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'running' })
+    const first = await starting
     expect(first.started).toBe(true)
     await whenSecondPassSettles()
-    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'nothing-to-do' })
+    expect(await startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'nothing-to-do' })
     const receipts = audit.mock.calls.filter((c) => c[0] === 'brain.analyse_past')
     expect(receipts).toHaveLength(1)
     expect(receipts[0]?.[1]).toMatchObject({ total: 1, done: 1, failed: 0, stopped: 'completed' })
@@ -449,7 +458,73 @@ describe('the backfill', () => {
     await run()
     expect(calls).toBe(1)
     expect(readMeetingExtraction(s, slugify(g))!.opportunity).toBeUndefined()
-    expect(pendingSecondPass(s)).toEqual([])
+    expect(await pendingSecondPass(s)).toEqual([])
+  })
+})
+
+describe('a disk that is slow or only in the cloud', () => {
+  /** The real disk, except that the content of one stored meeting does not answer. */
+  const silentFor = (name: string): StorageFs => ({
+    readdir: (path) => readdir(path),
+    readFile: async (path) => {
+      if (path.endsWith(name)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      return readFile(path)
+    },
+    realpath: (path) => realpath(path),
+    stat: (path) => stat(path),
+    lstat: async (path) => {
+      const stats = await lstat(path)
+      return { isSymbolicLink: stats.isSymbolicLink(), stats }
+    }
+  })
+
+  it('counts and lists a stored meeting that is only in the cloud', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    useStorageForTests({
+      detector: { classify: async (found) => new Map(found.map((x) => [x.path, 'dataless' as const])) }
+    })
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 1 })
+    expect(await pendingSecondPass(s)).toMatchObject([{ file: f }])
+  })
+
+  it('never says there is nothing to do while a stored meeting does not answer, and can be asked again', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    useStorageForTests({ fs: silentFor(`${slugify(f)}.json`) })
+    await expect(pendingSecondPass(s)).rejects.toThrow('did not answer')
+    await expect(startSecondPassBackfill(s, deps)).rejects.toThrow('did not answer')
+    // the failed start must not leave a run "in progress" behind
+    useStorageForTests()
+    expect(await run()).toEqual({ started: true, total: 1 })
+  })
+
+  it('does not keep a count that was made while a stored meeting did not answer', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    useStorageForTests({ fs: silentFor(`${slugify(f)}.json`) })
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 0 })
+    useStorageForTests()
+    expect(await secondPassStatus(s)).toMatchObject({ pending: 1 })
+  })
+
+  // A refusal is an answer: waiting for that file would fail every later run.
+  it.each(['stat', 'readFile'] as const)('passes over a stored meeting it may not read (%s)', async (call) => {
+    const [f] = files(1)
+    await legacy(f)
+    const real = silentFor('no-such-file')
+    const refuse = (asked: typeof call, path: string): void => {
+      if (asked === call && path.endsWith(`${slugify(f)}.json`))
+        throw Object.assign(new Error('not allowed'), { code: 'EACCES' })
+    }
+    useStorageForTests({
+      fs: {
+        ...real,
+        readFile: async (path) => (refuse('readFile', path), real.readFile(path)),
+        stat: async (path) => (refuse('stat', path), real.stat(path))
+      }
+    })
+    expect(await pendingSecondPass(s)).toEqual([])
   })
 })
 
@@ -487,7 +562,7 @@ describe('the erased stay erased', () => {
     await legacy(f)
     let answer: (v: { text: string; provider: string }) => void = () => {}
     complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
     await addSuppressedForms(s, ['Quentin Vale'])
     answer({ text: ERASED_REPLY, provider: 'test' })
@@ -500,7 +575,7 @@ describe('the erased stay erased', () => {
     for (const f of list) await legacy(f)
     const g = gatedPace()
     deps.pace = g.pace
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await g.parked
     const erasedAt = Date.now() + 1
     configureErasureFence({ ready: Promise.resolve(), record: async () => true, erasedAt: () => erasedAt })
@@ -510,7 +585,7 @@ describe('the erased stay erased', () => {
     g.release()
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled' })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled' })
     expect(complete).toHaveBeenCalledTimes(1)
   })
 
@@ -520,13 +595,13 @@ describe('the erased stay erased', () => {
     for (const f of files(3)) await legacy(f)
     const g = gatedPace()
     deps.pace = g.pace
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await g.parked
     stub.set({ status: 'signed-out' })
     g.release()
     await expect(whenSecondPassSettles()).resolves.toBeUndefined()
     resetMemoryAccessForTests()
-    expect(secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled', done: 1 })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, stoppedBecause: 'cancelled', done: 1 })
     expect(existsSync(join(folder, '.brain-closed'))).toBe(false)
   })
 
@@ -536,18 +611,18 @@ describe('the erased stay erased', () => {
     for (const f of files(3)) await legacy(f)
     const g = gatedPace()
     deps.pace = g.pace
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await g.parked
     stub.set({ status: 'ok', partitionId: 'b', relRoot: '.brain-p-b', legacy: false })
     g.release()
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain-p-b'))).toBe(false)
-    expect(secondPassStatus(s).stoppedBecause).toBe('cancelled')
+    expect((await secondPassStatus(s)).stoppedBecause).toBe('cancelled')
   })
 
-  it('refuses to start while no owner is in force', () => {
+  it('refuses to start while no owner is in force', async () => {
     configureMemoryPartitions(partitionsStub({ status: 'signed-out' }).partitions)
-    expect(startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'signed-out' })
+    expect(await startSecondPassBackfill(s, deps)).toEqual({ started: false, reason: 'signed-out' })
   })
 
   it('a call whose only counterpart was erased keeps no call metrics; a call with someone else keeps them', async () => {
@@ -568,7 +643,7 @@ describe('the erased stay erased', () => {
     await legacy(f, { people: [{ name: 'Quentin Vale', role: null, org: null }], call_metrics: METRICS }, SOLO_BODY)
     let answer: (v: { text: string; provider: string }) => void = () => {}
     complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
     // What Forget person does under the entity lock: the list first, then the scrubbed extraction.
     await addSuppressedForms(s, ['Quentin Vale'])
@@ -589,7 +664,7 @@ describe('the erased stay erased', () => {
     let fail: (e: Error) => void = () => {}
     complete.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
     complete.mockRejectedValue(new Error('provider exploded'))
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
     rmSync(join(folder, f))
     // recall-ipc delete all: the transcripts go, the brain is purged, no fence is written and nothing is cancelled
@@ -598,7 +673,7 @@ describe('the erased stay erased', () => {
     fail(new Error('provider exploded'))
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, failed: 0 })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, failed: 0 })
   })
 
   it('History delete all between two meetings ends the run with nothing remembered', async () => {
@@ -606,7 +681,7 @@ describe('the erased stay erased', () => {
     for (const f of list) await legacy(f)
     const g = gatedPace()
     deps.pace = g.pace
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await g.parked
     for (const f of list) rmSync(join(folder, f))
     expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
@@ -614,7 +689,7 @@ describe('the erased stay erased', () => {
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
     // the purge ends the run
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: 'cancelled' })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, done: 1, failed: 0, stoppedBecause: 'cancelled' })
     expect(complete).toHaveBeenCalledTimes(1)
   })
 
@@ -624,7 +699,7 @@ describe('the erased stay erased', () => {
     let fail: (e: Error) => void = () => {}
     complete.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
     complete.mockRejectedValue(new Error('provider exploded'))
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
     // Someone else holds the lane while the reply comes back; the run queues behind them.
     const hold = holdEntityLane()
@@ -638,7 +713,7 @@ describe('the erased stay erased', () => {
     await hold.done
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0 })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0 })
   })
 
   it('a complete reply with nowhere left to store it is not counted as done', async () => {
@@ -646,7 +721,7 @@ describe('the erased stay erased', () => {
     await legacy(f)
     let answer: (v: { text: string; provider: string }) => void = () => {}
     complete.mockImplementationOnce(() => new Promise((r) => (answer = r)))
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await vi.waitFor(() => expect(complete).toHaveBeenCalledTimes(1))
     const hold = holdEntityLane()
     answer({ text: REPLY, provider: 'test' })
@@ -658,7 +733,7 @@ describe('the erased stay erased', () => {
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
     // the purge ends the run
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
   })
 
   it('History delete all that lands while the run waits for the index lane leaves nothing behind, even when the reply fails', async () => {
@@ -667,7 +742,7 @@ describe('the erased stay erased', () => {
     complete.mockRejectedValue(new Error('provider exploded'))
     const g = gatedIndex()
     deps.updateIndex = g.updateIndex
-    startSecondPassBackfill(s, deps)
+    await startSecondPassBackfill(s, deps)
     await g.parked
     rmSync(join(folder, f))
     // recall-ipc delete all: the transcripts go, the brain is purged, no lane is taken, nothing is cancelled
@@ -676,7 +751,7 @@ describe('the erased stay erased', () => {
     g.release()
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
   })
 
   it('History delete all that lands inside the index lane, after the read and before the write, leaves nothing behind', async () => {
@@ -694,7 +769,7 @@ describe('the erased stay erased', () => {
     await run()
     expect(purged).toBe(true)
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
   })
 
   it('an unattended run keeps its pin inside the maintenance slot: a delete all during the index wait leaves nothing behind', async () => {
@@ -706,7 +781,7 @@ describe('the erased stay erased', () => {
     // The scheduler runs unattended work from its own flow, outside the run's async context; this slot models that hop.
     const slot = new AsyncResource('maintenance-slot')
     deps.maintenance = (work) => slot.runInAsyncScope(work)
-    startSecondPassBackfill(s, deps, { automatic: true })
+    await startSecondPassBackfill(s, deps, { automatic: true })
     await vi.waitFor(() => expect(complete).toHaveBeenCalled())
     await g.parked
     rmSync(join(folder, f))
@@ -714,6 +789,6 @@ describe('the erased stay erased', () => {
     g.release()
     await whenSecondPassSettles()
     expect(existsSync(join(folder, '.brain'))).toBe(false)
-    expect(secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
+    expect(await secondPassStatus(s)).toMatchObject({ running: false, done: 0, failed: 0, stoppedBecause: 'cancelled' })
   })
 })

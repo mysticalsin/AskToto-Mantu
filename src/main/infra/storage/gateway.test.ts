@@ -8,7 +8,7 @@ vi.mock('../../mac-helper', () => ({ macStatFlagsSpawnSpec: vi.fn(() => null) })
 
 import { createAdmission, type Admission } from './admission'
 import type { ContentPresence, DatalessDetector, FileVersion } from './dataless'
-import { createStorageGateway, HYDRATE_DEADLINE_MS, threadpoolSize, type StorageFs } from './gateway'
+import { createStorageGateway, HYDRATE_DEADLINE_MS, isClosedFile, threadpoolSize, type StorageFs } from './gateway'
 
 const ROOT = join(sep, 'meetings')
 const ROOT2 = join(sep, 'meetings2')
@@ -184,6 +184,24 @@ async function flush(times = 30): Promise<void> {
 // ---------------------------------------------------------------------------------------------------
 // T1 — threadpoolSize
 // ---------------------------------------------------------------------------------------------------
+
+// Readers pass over a closed file and wait for a silent one, so a wrong side here stalls them or loses a record.
+describe('isClosedFile', () => {
+  it.each(['EACCES', 'EPERM', 'OUTSIDE_ROOT', 'NOT_REGULAR', 'SIZE_LIMIT'])('passes over %s', (code) => {
+    expect(isClosedFile({ status: 'unavailable', code })).toBe(true)
+  })
+
+  it.each([
+    { status: 'unavailable', code: 'EIO' },
+    { status: 'unavailable', code: 'EBUSY' },
+    { status: 'missing' },
+    { status: 'timeout' },
+    { status: 'degraded' },
+    { status: 'dataless' }
+  ])('does not call $status $code closed', (answer) => {
+    expect(isClosedFile(answer)).toBe(false)
+  })
+})
 
 describe('threadpoolSize', () => {
   const table: Array<[string | undefined, number]> = [
@@ -842,6 +860,16 @@ describe('failure memory (F2-F3)', () => {
     const third = await gateway.read('a.md') // the gate only failed the first stat: this one succeeds
     expect(third).toMatchObject({ status: 'ok' })
     expect(fs.calls.filter((call) => call === 'stat a.md')).toHaveLength(2)
+  })
+
+  it('a read that is told to ask again passes over the remembered failure, and its success ends it', async () => {
+    const fs = memoryFs({ 'a.md': 'A' })
+    fs.fail('stat', 'a.md', 'EPERM') // the first one only
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+    expect(await gateway.read('a.md')).toEqual({ status: 'unavailable', code: 'EPERM' })
+
+    expect(await gateway.read('a.md', { again: true })).toMatchObject({ status: 'ok' })
+    expect(await gateway.read('a.md')).toMatchObject({ status: 'ok' })
   })
 
   it('a read that times out is answered from memory for 60 s, then tried again', async () => {

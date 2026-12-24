@@ -9,7 +9,7 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { resetMemoryAccessForTests } from '../memory-partition/memory-access'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { brainDir, FORGOTTEN_FILE } from './brain-root'
-import { formHash } from './forget-scrub'
+import { formHash, formHashes } from './forget-scrub'
 import {
   addSuppressedForms,
   ensureSuppressionSalt,
@@ -59,7 +59,7 @@ describe('unreadable suppression list is never replaced (b546ac346a)', () => {
     )
   })
 
-  it('a readable list stores folded hashes once, and short forms add nothing', async () => {
+  it('a readable list stores folded hashes once, also of the shortest names', async () => {
     await fc.assert(
       fc.asyncProperty(forms, async (batch) => {
         const s = settings()
@@ -70,13 +70,12 @@ describe('unreadable suppression list is never replaced (b546ac346a)', () => {
         const parsed = JSON.parse(file) as { v: number; salt: string; hashes: string[] }
         expect(parsed.v).toBe(1)
         expect(parsed.hashes).toHaveLength(suppressionCount(s))
-        for (const form of batch) {
-          if (form.trim().length < 3) continue
-          expect(parsed.hashes).not.toContain(form)
-          expect(parsed.hashes).toContain(formHash(parsed.salt, form))
+        const names = batch.filter((form) => form.trim())
+        for (const name of names) {
+          expect(parsed.hashes).not.toContain(name)
+          expect(parsed.hashes).toContain(formHash(parsed.salt, name))
         }
-        const folded = batch.filter((form) => form.trim().length >= 3)
-        expect(parsed.hashes).toHaveLength(new Set(folded.map((form) => formHash(parsed.salt, form))).size)
+        expect(parsed.hashes).toHaveLength(new Set(names.flatMap((name) => formHashes(parsed.salt, name))).size)
         expect(first).toBe(parsed.hashes.length)
       }),
       { seed: SEED, numRuns: 40 }

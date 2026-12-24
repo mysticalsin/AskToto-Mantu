@@ -1,11 +1,11 @@
 import { access, readdir, rm } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
-import type { AccountEntity, DealEntity, EntityKind, PersonEntity } from '@shared/brain'
+import type { AccountEntity, BrainIndex, DealEntity, EntityKind, PersonEntity } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
 import { meetingWithdrawn } from '../infra/meeting-withdrawn'
-import { readSavedFile } from '../transcripts'
+import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { slugify } from './entity-values'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
@@ -19,13 +19,16 @@ import {
   removeMeetingCard,
   wikiDir
 } from './publish'
-import { type CleanupProtection, protector } from './cleanup-protection'
+import { type CleanupProtection, cleanupProtection, protector } from './cleanup-protection'
 import { removePagesCiting } from './wiki-files'
 import { extractionSlug } from './inputs'
 import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
 import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
-import { readAliasMap, resolveEntitySlug } from './corrections'
+import { aliasMapForRemoval } from './alias-map-load'
+import { readMeetingFlag } from './confidential-flags'
+import { meetingKeyOf } from './confidential-sources'
+import { resolveEntitySlug } from './corrections'
 import {
   newTally,
   reduceAccountToHuman,
@@ -55,6 +58,7 @@ import {
   readMeetingExtraction,
   readPerson,
   removeMeetingExtraction,
+  usableIndexAsync,
   withEntityLock,
   writeAccount,
   writeDeal,
@@ -192,19 +196,97 @@ export function pendingRetractions(s: Settings): Array<{ file: string; reason: R
   return Object.entries(readPending(s).items).map(([file, item]) => ({ file, reason: item.reason }))
 }
 
+export type UpdateIndex = (s: Settings, mutate: (idx: BrainIndex) => void) => Promise<void>
+
 /** Finish retractions an earlier run left half done. `excise` is exciseDeletedMeeting (extraction + ledger row). */
 export async function resumePendingRetractions(
   s: Settings,
-  excise: (s: Settings, file: string) => Promise<unknown>
+  excise: (s: Settings, file: string) => Promise<unknown>,
+  updateIndex: UpdateIndex
 ): Promise<number> {
-  const pending = pendingRetractions(s)
-  for (const { file, reason } of pending) {
-    if (reason === 'confidential' || reason === 'reclassify' || reason === 'policy')
-      await retractMeeting(s, file, { reason })
+  const pending = Object.entries(readPending(s).items)
+  for (const [file, item] of pending) {
+    if (item.reason === 'confidential' || isCalledOff(item)) await resumeFlagged(s, file, item, updateIndex)
+    else if (item.reason === 'reclassify') await resumeReclassified(s, file, Date.parse(item.at), updateIndex)
+    else if (item.reason === 'policy') await retractMeeting(s, file, { reason: 'policy' })
     else await excise(s, file)
   }
   return pending.length
 }
+
+/** The flag in the meeting's file decides about a removal it began, at every start again. When the file does not say, a
+ *  removal that was called off here waits, and any other is finished. */
+async function resumeFlagged(s: Settings, file: string, begun: PendingItem, updateIndex: UpdateIndex): Promise<void> {
+  const folder = resolveMeetingsFolder(s)
+  const looked = await readMeetingFlag(folder, file, { download: true }) // outside the lock: a download takes long
+  const calledOff = isCalledOff(begun)
+  const next = await withEntityLock(async (): Promise<'remove' | 'file again' | null> => {
+    const item = readPending(s).items[file]
+    if (item?.reason !== begun.reason || item.at !== begun.at) return null // decided anew since that look
+    const flagged = (await readMeetingFlag(folder, file)) ?? looked // the file itself may have changed since
+    if (flagged ?? !calledOff) return 'remove'
+    if (flagged === null) return null
+    if (!calledOff) await fileAgainInstead(s, file)
+    return 'file again'
+  })
+  if (next === 'remove') await retractMeeting(s, file, { reason: 'confidential' })
+  else if (next === 'file again') await resumeReclassified(s, file, Number.NEGATIVE_INFINITY, updateIndex)
+}
+
+/**
+ * A meeting read again since its retraction began holds old and new facts that nothing tells apart. All of them go,
+ * save what a person entered meanwhile, and its row with them: the next pass files it again from the stored reading,
+ * without a model. That waits until every record answers, and so does a meeting whose row cannot be asked: taking the
+ * facts out alone would leave a meeting that counts as read and has none.
+ */
+async function resumeReclassified(s: Settings, file: string, began: number, updateIndex: UpdateIndex): Promise<void> {
+  const look = await usableIndexAsync(s)
+  if ('unavailable' in look) return
+  if ((look.index.ingested[file]?.at ?? 0) <= began) {
+    await retractMeeting(s, file, { reason: 'reclassify' })
+    return
+  }
+  const again = (key: string): Promise<void> => fileAgain(s, key, updateIndex)
+  await retractMeetings(s, [file], 'reclassify', again, () => cleanupProtection(s))
+}
+
+/** Has the next pass file the meeting again. Rejects when the index did not take that, since it drops a change while it
+ *  gives no answer: the retraction's record must stay then. */
+async function fileAgain(s: Settings, file: string, updateIndex: UpdateIndex): Promise<void> {
+  let taken = false
+  await updateIndex(s, (idx) => {
+    delete idx.ingested[file]
+    idx.backfillRequested = true
+    idx.revision += 1
+    taken = true
+  })
+  if (!taken) throw new Error('the index gave no answer')
+}
+
+/** A reclassify begun at this time stands for a removal called off: the meeting is filed again whatever its row says. */
+const CALLED_OFF = 0
+const isCalledOff = ({ reason, at }: PendingItem): boolean => reason === 'reclassify' && Date.parse(at) === CALLED_OFF
+
+/** From here on no start finishes the removal: some of the facts may be gone already, so the meeting is filed again. */
+async function fileAgainInstead(s: Settings, file: string): Promise<void> {
+  const { items } = readPending(s)
+  const item: PendingItem = { ...items[file], reason: 'reclassify', at: new Date(CALLED_OFF).toISOString() }
+  await writePending(s, { v: 1, items: { ...items, [file]: item } })
+}
+
+/** The confidential flag was taken away before the retraction it began was finished. Says whether one was begun. */
+export const callOffConfidentialRetraction = (s: Settings, file: string, updateIndex: UpdateIndex): Promise<boolean> =>
+  withEntityLock(async () => {
+    if (readPending(s).items[file]?.reason !== 'confidential') return false
+    await fileAgainInstead(s, file)
+    try {
+      await fileAgain(s, file, updateIndex)
+      await clearPending(s, file)
+    } catch (error) {
+      mainLog.warn(`[brain] an unflagged meeting is filed again at the next start: ${String(error)}`)
+    }
+    return true
+  })
 
 function loadStore(s: Settings): Store {
   const out: Store = { person: new Map(), account: new Map(), deal: new Map() }
@@ -349,7 +431,7 @@ async function retractLocked(
 
   const { store } = batch
   const protect = item.cleanup ? protector(store, item.cleanup) : undefined
-  const aliasMap = readAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
+  const names = await aliasMapForRemoval(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
   const tally = newTally()
   const dead = new Set(item.dead)
   const touched = new Set<string>()
@@ -423,9 +505,9 @@ async function retractLocked(
     // The cleanup never scrubs what a person wrote about a promise, not even in an old copy.
     removedKeys: item.cleanup ? new Set() : removed,
     survivingKeys: surviving,
-    resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
+    resolveDeal: (key) => resolveEntitySlug(names.map, 'deal', key)
   }
-  let complete = true
+  let complete = names.complete
   // Nothing a person entered is about a record the cleanup removes, so their own files stay untouched.
   const journal = item.cleanup
     ? { ok: true, tombstoned: 0, redacted: 0, deadForms: [] }
@@ -508,7 +590,7 @@ async function retractLocked(
   if (pruned.removedNodes + pruned.removedEdges + deleted.length > 0) await writeGraph(s, pruned.graph)
 
   const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
-  const copies = await scrubCopies(s, scope, damaged, `${slugify(file)}.json`)
+  const copies = await scrubCopies(s, scope, damaged, `${extractionSlug(file)}.json`)
   if (copies.agendaFailed) complete = false
   // A confidential meeting keeps its transcript and nothing derived from it, the stored extraction included.
   if (reason === 'confidential' && !removeMeetingExtraction(s, extractionSlug(file)).gone) complete = false
@@ -573,6 +655,12 @@ async function refreshWiki(
   return failed
 }
 
+/** Pages count as left over, so the record stays and the refresh is tried again. */
+function pagesNotRefreshed(error: unknown): number {
+  mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)
+  return 1
+}
+
 /** Drop lint warnings that name the retracted meeting or a deleted entity (they are recomputed by the next lint). */
 export function pruneWarnings(warnings: string[], needles: readonly string[]): string[] {
   const usable = needles.filter((n) => n.length >= 3)
@@ -587,7 +675,7 @@ async function retract(
   rawFile: string,
   opts: { reason?: RetractReason } = {}
 ): Promise<RetractionReceipt> {
-  const file = basename(rawFile)
+  const file = meetingKeyOf(rawFile)
   const reason = opts.reason ?? 'delete'
   // Saved answers made from meetings go with it. A reclassified meeting is only read again.
   if (reason !== 'reclassify') await meetingWithdrawn()
@@ -599,11 +687,12 @@ async function retract(
     if (await exists(brainDir(s))) {
       const run = await withEntityLock(() => retractLocked(s, file, reason, counts))
       needles = run.needles
-      let pagesLeft = await refreshWiki(s, [file], run, counts)
-      // Last, so a renamed or conflict copy of a page cannot keep the meeting.
+      let pagesLeft = await refreshWiki(s, [file], run, counts).catch(pagesNotRefreshed)
+      // Last, so a renamed or conflict copy of a page cannot keep the meeting, nor one that was not written again.
       if (reason === 'delete' || reason === 'confidential') pagesLeft += await removePagesCiting(s, file)
-      // The record goes only now, so a quit or a failure before this point is finished at the next start.
-      complete = run.complete && pagesLeft === 0
+      // The record goes only now, so a quit or a failure before this point is finished at the next start. A page left
+      // over does not hold the record of a reclassified meeting (see retractBatch): reading it again writes its pages.
+      complete = run.complete && (pagesLeft === 0 || reason === 'reclassify')
       if (complete) await withEntityLock(() => clearPending(s, file))
     } else complete = true
   } catch (error) {
@@ -618,8 +707,8 @@ async function retract(
 
 /**
  * Several meetings at once, for cleanup jobs: the entity files and stored extractions are read once and the wiki is
- * refreshed once. `settled` runs under the entity lock for each meeting whose retraction is complete, and removes its
- * stored extraction; the rest stay pending.
+ * refreshed once. `settled` runs under the entity lock for each meeting whose retraction is complete, and has it read
+ * or filed again; the rest stay pending.
  */
 export const retractMeetings = holdingOkfRuns(retractBatch)
 
@@ -627,12 +716,15 @@ async function retractBatch(
   s: Settings,
   files: readonly string[],
   reason: RetractReason,
-  settled: (file: string) => void,
+  settled: (file: string) => void | Promise<void>,
   /** Read under the entity lock, so nothing a person enters meanwhile is missed. null: remove nothing. */
   protection: () => Promise<CleanupProtection | null>
 ): Promise<void> {
   if (reason !== 'reclassify' && files.length) await meetingWithdrawn()
-  if (!(await exists(brainDir(s)))) return files.forEach(settled)
+  if (!(await exists(brainDir(s)))) {
+    for (const file of files) await settled(file)
+    return
+  }
   const counts = emptyCounts()
   const changed = new Set<string>()
   const deleted: Array<[EntityKind, string]> = []
@@ -649,7 +741,7 @@ async function retractBatch(
         deleted.push(...run.deleted)
         complete = run.complete
         if (complete) {
-          settled(file)
+          await settled(file)
           done.push(file)
           // Its promises no longer count as stated by a surviving meeting.
           for (const [slug, x] of batch.extractions ?? []) if (x.source === file) batch.extractions?.delete(slug)
@@ -661,10 +753,7 @@ async function retractBatch(
     }
     return batch.store
   })
-  const pagesLeft = await refreshWiki(s, files, { store, changed, deleted }, counts).catch((error) => {
-    mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)
-    return 1
-  })
+  const pagesLeft = await refreshWiki(s, files, { store, changed, deleted }, counts).catch(pagesNotRefreshed)
   // A deletion's record stays while a page of ours may still hold the meeting, so the next start retries it. A
   // reclassified meeting is read again, and a late retry would take the new reading back out: its record goes now.
   // removePagesCiting is not run here: this cleanup holds some records back, and their pages must stay.

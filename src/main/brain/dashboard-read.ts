@@ -5,7 +5,8 @@ import { isSalesReadable } from '@shared/call-type-visibility'
 import { withoutCoaching } from '@shared/brain-coaching-gate'
 import { readBrainRetentionPolicy } from './retention-stage'
 import { readDealDecisionsReadOnly } from './deal-decisions'
-import { readAliasMap, resolveEntitySlug } from './corrections'
+import { loadAliasMap } from './alias-map-load'
+import { resolveEntitySlug, type AliasMap } from './corrections'
 import type { DealDecision } from '@shared/brain-decision'
 import {
   brainDir,
@@ -36,7 +37,7 @@ import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { excludeConfidentialFromEntity } from './context-retention'
-import { AGENDA_MEMORY_FILE, readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
+import { AGENDA_MEMORY_FILE, readAgendaMemory, readAgendaPeopleSummary, seeAgendaMemory } from './agenda-memory'
 import { askAboutSnapshotFiles, forgetSnapshotFileQuestions } from './snapshot-files'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
@@ -157,7 +158,7 @@ async function readDecisionsForDashboard(
 function decisionsForLiveDeals(
   decisions: Record<string, DealDecision>,
   liveSlugs: readonly string[],
-  aliasMap: ReturnType<typeof readAliasMap>
+  aliasMap: AliasMap
 ): Record<string, DealDecision> {
   const live = new Set(liveSlugs)
   const out: Record<string, DealDecision> = {}
@@ -212,7 +213,7 @@ function brainBatch(s: Settings) {
         s,
         files.map((file) => file.rel),
         (v, rel) => byRel.get(rel)!.parse(v),
-        READ_CONCURRENCY
+        { concurrency: READ_CONCURRENCY }
       )
       loaded = await mapWithConcurrency(files, READ_CONCURRENCY, async (file, i) => found[i] ?? file.one())
     }
@@ -224,7 +225,8 @@ async function computeBrainDashboard(
   partitionKey: string,
   writeGen: number,
   coachingAllowed: boolean,
-  confidential: Set<string>
+  confidential: Set<string>,
+  incomplete: () => void
 ) {
   const [index, graph, personSlugs, accountSlugs, dealSlugs, meetingSlugs, decisionsRead] = await Promise.all([
     loadIndexForStatus(s),
@@ -295,6 +297,7 @@ async function computeBrainDashboard(
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
   await pause()
+  await seeAgendaMemory(s)
   const agendaHistory = readAgendaMemory(s, { confidential })
   const agendaPeople = readAgendaPeopleSummary(s, { confidential })
 
@@ -371,7 +374,12 @@ async function computeBrainDashboard(
     excludedGraphIds.size === 0
       ? dealSlugs
       : dealSlugs.filter((slug) => !excludedGraphIds.has(slug) && !excludedGraphIds.has(`deal:${slug}`))
-  const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, liveDealSlugs, readAliasMap(s))
+  // Shown only: without the map, a decision kept under a merged-away deal is left out, never moved elsewhere.
+  const aliases = await loadAliasMap(s).catch((): AliasMap => {
+    incomplete()
+    return new Map()
+  })
+  const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, liveDealSlugs, aliases)
   await pause()
 
   const isExcludedGraphNode = (rawId: string): boolean => {
@@ -460,18 +468,17 @@ export async function readBrainDashboard(s: Settings) {
   const partitionKey = safeBrainPartitionKey(s)
   const writeGen = safeBrainWriteGen()
   const coachingAllowed = readBrainRetentionPolicy(s).coaching
-  // A check that failed leaves its set unknown: that answer is neither kept nor lent to anyone else.
-  let checked = true
-  const confidential = await readConfidentialMeetingsMemo(s).catch(() => {
-    checked = false
-    return new Set<string>()
-  })
+  // Without this check there is no answer: it would show the meetings that must stay hidden.
+  const confidential = await readConfidentialMeetingsMemo(s)
   const confidentialKey = confidentialSetFingerprint(confidential)
-  const shared = checked && canCacheDashboardSnapshot()
+  const shared = canCacheDashboardSnapshot()
   const disk = shared ? await diskIdentity(s) : null
+  let complete = true
   const compute = async () => {
-    const answer = await computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential)
-    if (checked) confidentialOfAnswer.set(answer, confidential)
+    const answer = await computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential, () => {
+      complete = false
+    })
+    confidentialOfAnswer.set(answer, confidential)
     return answer
   }
   if (!shared) return compute()
@@ -501,7 +508,7 @@ export async function readBrainDashboard(s: Settings) {
   try {
     const value = await promise
     const unchanged = safeBrainPartitionKey(s) === partitionKey && safeBrainWriteGen() === writeGen
-    if (disk && unchanged) {
+    if (disk && unchanged && complete) {
       kept = { key: cacheKey, partitionKey, writeGen, index: disk.index, value }
     }
     return value

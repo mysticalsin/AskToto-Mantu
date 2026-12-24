@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AskStartSchema, DEFAULT_SETTINGS, IPC, type AskStart, type Settings } from '@shared/ipc'
 import { createAskMemory, type AskMemoryHost, type BrainSaw } from './ask-memory'
 import { recordGeneralAnswerToCache } from './answer-cache-ask'
@@ -16,7 +16,17 @@ const FOUND: BrainSaw = {
 
 function world() {
   const files = new Map<string, Buffer>()
-  const state = { stamp: 'owner:1' as string | null, corpus: 'c1', true: true, held: false, better: false }
+  const state = {
+    stamp: 'owner:1' as string | null,
+    /** What another device changed becomes known only when the disk is asked. */
+    look: () => {},
+    corpus: 'c1',
+    /** The disk gives no answer to this one. */
+    hung: null as 'look' | 'corpus' | 'stillTrue' | null,
+    true: true,
+    held: false,
+    better: false
+  }
   const cache = createGeneralAnswerCacheStore({
     io: { read: async (p) => files.get(p) ?? null, write: async (p, d) => void files.set(p, d) },
     seal: (p) => Buffer.from(p),
@@ -24,6 +34,10 @@ function world() {
     scope: () => SCOPE
   })
   const sent: { channel: string; payload: Record<string, unknown> }[] = []
+  const answer = async <T>(proof: typeof state.hung, value: () => T): Promise<T> => {
+    if (state.hung === proof) await new Promise(() => {})
+    return value()
+  }
   const ask = (prompt: string, settings: Partial<Settings> = {}, bypassCache = false, req?: AskStart) => {
     const host: AskMemoryHost = {
       req: req ?? AskStartSchema.parse({ id: 'q', mode: 'answer', prompt, bypassCache }),
@@ -31,7 +45,12 @@ function world() {
       turn: { send: (channel, payload) => sent.push({ channel, payload: payload as Record<string, unknown> }) > 0 },
       listening: false,
       cache,
-      proofs: { stamp: () => state.stamp, corpus: async () => state.corpus, stillTrue: async () => state.true },
+      proofs: {
+        look: () => answer('look', () => state.look()),
+        stamp: () => state.stamp,
+        corpus: () => answer('corpus', () => state.corpus),
+        stillTrue: () => answer('stillTrue', () => state.true)
+      },
       holdsContext: async () => state.held,
       betterReady: () => state.better,
       audit: () => {},
@@ -62,6 +81,10 @@ function world() {
 }
 
 describe('ask-memory', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('serves a general answer before the brain is read, dated', async () => {
     const w = world()
     expect(await w.answered(GENERAL, NOTHING)).toBe(true)
@@ -78,6 +101,53 @@ describe('ask-memory', () => {
     expect(await memory.serve()).toBe(false)
     memory.saw(NOTHING)
     expect(await memory.serve({})).toBe(true)
+  })
+
+  it('asks the disk before it trusts what it remembered, so a change from another device counts', async () => {
+    const w = world()
+    await w.answered(GENERAL, NOTHING)
+    w.state.look = () => (w.state.stamp = 'owner:2')
+    expect(await w.ask(GENERAL).serve()).toBe(false)
+    expect(w.sent).toEqual([])
+  })
+
+  it.each([
+    'look',
+    'corpus',
+    'stillTrue'
+  ] as const)('goes on after two seconds when the disk gives no answer to %s, and keeps the saved answer', async (proof) => {
+    const w = world()
+    await w.answered(MEETING, FOUND)
+    w.state.hung = proof
+    vi.useFakeTimers()
+    let served: boolean | undefined
+    void w
+      .ask(MEETING)
+      .serve()
+      .then((hit) => (served = hit))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(served).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(served).toBe(false)
+    expect(w.sent).toEqual([])
+
+    w.state.hung = null
+    expect(await w.ask(MEETING).serve()).toBe(true)
+  })
+
+  it('does not hold a question back for the key of its answer: without one after two seconds', async () => {
+    const w = world()
+    const memory = w.ask(MEETING)
+    await memory.serve()
+    memory.saw(FOUND)
+    w.state.hung = 'corpus'
+    vi.useFakeTimers()
+    let key: Awaited<ReturnType<typeof memory.writeKey>> | undefined
+    void memory.writeKey({}).then((made) => (key = made))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(key).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(key).toBeNull()
   })
 
   it('misses after a changed brain that now knows something', async () => {

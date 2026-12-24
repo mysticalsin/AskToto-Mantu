@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DashboardData } from '../types/data'
 import {
   brainStatusIsWorking,
+  READ_AGAIN_AFTER_FAILURE_MS,
   startSingleFlightStatusPolling,
   shouldReloadForBrainStatus,
   type BrainStatusSnapshot
@@ -46,9 +47,15 @@ export function useDashboardData(): State & {
     let cancelled = false
     let requestId = 0
     let lastLoadAt = 0
+    // The first read brings the revision it shows, so only a status that says something else needs another read.
+    let firstRead = true
+    let lastRevision: number | undefined
+    let failedAt = Infinity
     const fromBrain = async (): Promise<DashboardData> => {
       const { brainToDashboard } = await import('./brainAdapter')
-      return brainToDashboard(await window.intelligence!.getData())
+      const brain = await window.intelligence!.getData()
+      lastRevision ??= brain.index.revision
+      return brainToDashboard(brain)
     }
     const fromFile = async (): Promise<DashboardData> => {
       // Inside Electron (file:// bundle) the preload MUST be present — a missing window.intelligence
@@ -76,20 +83,25 @@ export function useDashboardData(): State & {
     const load = (): void => {
       const myId = ++requestId
       lastLoadAt = Date.now()
+      failedAt = Infinity
       ;(window.intelligence ? fromBrain() : fromFile())
         .then((data) => {
           if (!cancelled && myId === requestId) setState({ data, loading: false, error: null, stale: null })
         })
         .catch((err: Error) => {
-          if (!cancelled && myId === requestId)
-            setState((prev) => ({
-              data: prev.data,
-              loading: false,
-              // With no snapshot to fall back on this is fatal and replaces the view. With one, keep
-              // showing it and mark it stale rather than discarding the failure.
-              error: prev.data ? null : err.message,
-              stale: prev.data ? err.message : null
-            }))
+          if (cancelled || myId !== requestId) return
+          failedAt = Date.now()
+          setState((prev) => ({
+            data: prev.data,
+            loading: false,
+            // With no snapshot to fall back on this is fatal and replaces the view. With one, keep
+            // showing it and mark it stale rather than discarding the failure.
+            error: prev.data ? null : err.message,
+            stale: prev.data ? err.message : null
+          }))
+        })
+        .finally(() => {
+          firstRead = false
         })
     }
     reloadRef.current = () => {
@@ -101,7 +113,6 @@ export function useDashboardData(): State & {
     // Live mode only: while a backfill is ingesting meetings in the host app, refresh so the dashboard
     // fills in as the brain grows instead of freezing at whatever existed when the window opened.
     // Cheap status poll gates the full re-read for the life of the mount (see STALE_REFRESH_MS below).
-    let lastRevision: number | undefined
     let wasWorking = false
     let wasUnavailable = false
     // Wall-clock floor so now()-derived fields (Going-Cold freshness, days-quiet) don't freeze at
@@ -149,7 +160,13 @@ export function useDashboardData(): State & {
           return null
         }
         if (statusChanged(st)) setStatus(st)
+        if (firstRead) {
+          wasWorking ||= brainStatusIsWorking(st)
+          return st
+        }
         const now = Date.now()
+        // A load that failed is tried again while the status answers: nothing else would take the error away.
+        if (now - failedAt >= READ_AGAIN_AFTER_FAILURE_MS) wasUnavailable = true
         if (
           shouldReloadForBrainStatus({
             status: st,

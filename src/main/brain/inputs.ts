@@ -19,7 +19,7 @@ import { mainLog } from '../logger'
 import { erasureFenceReady, isErasureFencedName } from '../memory-partition/erasure-fence'
 import { isOpenAccountName } from '../memory-partition/item-owner'
 import { brainDir, brainRelDir } from './brain-root'
-import { readIndex, slugify } from './store'
+import { readIndexAsync, slugify } from './store'
 
 const MAX_BRAIN_CONTEXT_SOURCE_BYTES = 16 * 1024 * 1024
 const SOURCE_PROOF_CONCURRENCY = 4
@@ -315,7 +315,7 @@ export async function areBrainContextSourcesCurrent(
   references: readonly { source: string; sourceRootId: string; sourceDigest: string }[] | undefined
 ): Promise<boolean> {
   if (!Array.isArray(references) || references.length < 1 || references.length > 64) return false
-  const index = readIndex(s)
+  const index = await readIndexAsync(s) // no answer reads as no receipts: not current
   const personalRoot = resolveMeetingsFolder(s)
   const roots = [
     { root: personalRoot, source: 'meetings' as const },

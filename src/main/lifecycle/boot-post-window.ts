@@ -1,15 +1,18 @@
 import type { Settings } from '@shared/ipc'
+import { PROVIDERS } from '@shared/providers'
 import { sweepAppleSpeechTemp } from '../apple-speech'
 import { bindDeadWindowRecovery } from '../features/meetings/dead-window-drafts'
 import { recoverDeadWindowDrafts, recoverOrphanDrafts } from '../features/meetings/draft-recovery'
 import { registerDisplayMetricsInvalidation } from '../island/metrics'
+import { loadProviderLibrary } from '../llm'
 import { logInBackground } from '../logger'
+import { readSkillsAhead } from '../mode-skills'
 import { startOperatorEnrollment } from '../operator-enrollment-runtime'
 import { startOperatorRuntime, type OperatorRuntimeHooks } from '../operator-ingest'
 import { startOperatorOverlayPoll } from '../operator-overlay'
 import { probeScreenCapture } from '../platform-perms'
 import type { RecoveredDraftCount } from '../recovered-draft-count'
-import { sweepStaleTempFiles } from '../transcripts'
+import { sweepStaleTempFiles } from '../decrypted-temp-files'
 import type { BootWork } from './boot-work'
 
 export function scheduleBootTempSweepsAndDraftRecovery(deps: {
@@ -95,4 +98,7 @@ export function startPostWindowBootServices(deps: {
   bootWork.run('startMeetingNotifier', () => runStep('startMeetingNotifier', startMeetingNotifier))
   runStep('reconcileAfterUpdate', reconcileAfterUpdate)
   bootWork.run('initAutoUpdate', () => runStep('initAutoUpdate', initAutoUpdate))
+  // What the first question would otherwise read from the disk while the person waits, and the app with them.
+  bootWork.run('readSkillsAhead', readSkillsAhead)
+  bootWork.run('loadProviderLibrary', () => loadProviderLibrary(PROVIDERS[getSettings().provider].kind))
 }

@@ -441,7 +441,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   return {
     /** True once found meeting notes were left out because proving them took too long. */
     cut: (): boolean => cutOff,
-    set: (next: BrainContextEnvelope): void => {
+    set: (next: BrainContextEnvelope | undefined): void => {
       envelope = next
     },
     // The first hold starts the ask's wait clock: the brain read runs under it, and its time counts against the cap.

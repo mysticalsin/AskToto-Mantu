@@ -725,7 +725,7 @@ import { runConsolidationIfDue } from './brain/consolidate'
 import { publishAll, publishMeetingCard } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { syncCoachContentProtection } from './windows/coach-capture'
-import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
+import { buildBrainContextWithSources, lookAtBrainIndex, prewarmBrainMatchKeys } from './brain/context'
 import { createAnswerProofs } from './brain/answer-basis'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { askBrainLookup, askBrainLookupText, askBrainPolicy } from './brain/ask-brain-policy'
@@ -6957,17 +6957,17 @@ function registerIpc(): void {
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          const owner = (held = currentBrainContextOwner(s))
           const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: harmless
           const raced = await askBrainLookup(
             { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
             async () => {
+              const owner = await lookAtBrainIndex(s).then(() => (held = currentBrainContextOwner(s))) // true look first
               const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
               return createBrainContextEnvelope(owner, hit)
             }
           )
-          brain.set(askMemory.saw(raced) ?? unavailableBrainContextEnvelope(owner))
+          brain.set(askMemory.saw(raced) ?? (held && unavailableBrainContextEnvelope(held)))
         } catch (err) {
           if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)

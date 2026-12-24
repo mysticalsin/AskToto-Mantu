@@ -51,7 +51,7 @@ import {
   writeGraph,
   listEntities
 } from './store'
-import { cachedAliasMap } from './alias-map-cache'
+import { cachedAliasMap, entityAliasMap, type AliasEntry, type AliasMap } from './alias-map-cache'
 import { acceptIsStale, VALUE_CHANGED_ERROR } from './field-provenance'
 import { changedSinceMerge, renamedByMerge, restoreRenamed } from './merge-undo'
 import { laterEditTouchesMerge, UNMERGE_BLOCKED_ERROR } from './unmerge-guard'
@@ -75,7 +75,6 @@ export { readFieldProvenance } from './field-provenance'
  * back in, so a rebuild reproduces byte-identical provenance dates instead of "now".
  */
 
-const ENTITY_KINDS = ['person', 'account', 'deal'] as const
 const CORRECTIONS_REL = 'corrections.json'
 // MI-2.5 review Fix 1: a durable sentinel written the moment a corrupt journal is detected+quarantined.
 // Its EXISTENCE is what keeps corrections "blocked" across process restarts and across the very next
@@ -149,7 +148,7 @@ export function clearJournalCorruptionLock(s: Settings): boolean {
  *  array position it was read at, and every rewrite of corrections.json puts it back exactly there. */
 type UnrecognizedEntry = { index: number; item: unknown }
 
-type ParsedJournalFile =
+export type ParsedJournalFile =
   | { status: 'absent' }
   | { status: 'unreadable' }
   | { status: 'corrupt' }
@@ -184,6 +183,10 @@ function parseJournalFile(path: string): ParsedJournalFile {
     // unreadable, NEVER corruption (which would arm the durable lock and permanently block corrections).
     return { status: 'unreadable' }
   }
+  return parseJournalBytes(buf, path)
+}
+
+export function parseJournalBytes(buf: Buffer, path: string): ParsedJournalFile {
   // 0 raw bytes on disk: a genuinely empty/torn file has no content to preserve — an empty journal, never
   // a corruption. (Deliberately distinct from a >0-byte file that merely DECODES to '' just below.)
   if (buf.length === 0) return { status: 'absent' }
@@ -231,7 +234,7 @@ export function journalToWrite(entries: CorrectionEntry[], unrecognized: Unrecog
  *  resolved copy is renamed to `<origname>.merged-<ts>.json`, a set-aside corrupt copy to
  *  `corrections.corrupt-conflict-<origname>-<ts>.json`; a prefix match would re-process both on every
  *  subsequent call. */
-function isConflictCopyName(f: string): boolean {
+export function isConflictCopyName(f: string): boolean {
   return (
     f !== CORRECTIONS_REL &&
     f.startsWith('corrections') &&
@@ -320,12 +323,20 @@ function mergeJournalSources(sources: Array<{ sourceId: string; entries: Correct
  *  the write-path gate that also persists the resolution. */
 export function readCorrectionsJournal(s: Settings): CorrectionEntry[] {
   const root = brainDir(s)
-  const primary = parseJournalFile(join(root, CORRECTIONS_REL))
-  const conflictNames = listConflictCopyNames(s)
-  if (conflictNames.length === 0) return primary.status === 'ok' ? primary.entries : []
+  return journalFrom(
+    parseJournalFile(join(root, CORRECTIONS_REL)),
+    listConflictCopyNames(s).map((name) => [name, parseJournalFile(join(root, name))])
+  )
+}
+
+/** The journal as read: the primary file with any conflict copies unioned into it. */
+export function journalFrom(
+  primary: ParsedJournalFile,
+  copies: ReadonlyArray<readonly [string, ParsedJournalFile]>
+): CorrectionEntry[] {
+  if (copies.length === 0) return primary.status === 'ok' ? primary.entries : []
   const sources = [{ sourceId: '__primary__', entries: primary.status === 'ok' ? primary.entries : [] }]
-  for (const name of conflictNames) {
-    const parsed = parseJournalFile(join(root, name))
+  for (const [name, parsed] of copies) {
     if (parsed.status === 'ok') sources.push({ sourceId: name, entries: unerasedEntries(parsed.entries) })
   }
   return mergeJournalSources(sources)
@@ -528,45 +539,10 @@ function readRawEntityFile(s: Settings, kind: EntityKind, slug: string): unknown
 /** Tombstone writes DO go through the shared writeJson (unlike the raw read above) — a write always
  *  invalidates store.ts's cache for this path, which is exactly what every later typed reader needs. */
 function writeRawEntityFile(s: Settings, kind: EntityKind, slug: string, value: unknown): Promise<void> {
-  ensureV1Backup(s)
-  return writeJson(s, join('entities', kind, `${slug}.json`), value)
+  return ensureV1Backup(s, () => writeJson(s, join('entities', kind, `${slug}.json`), value))
 }
 
-interface Tombstone {
-  schema_version: number
-  id: string
-  merged_into: string
-}
-
-function asTombstone(v: unknown): Tombstone | null {
-  if (
-    v &&
-    typeof v === 'object' &&
-    typeof (v as Record<string, unknown>).merged_into === 'string' &&
-    typeof (v as Record<string, unknown>).id === 'string'
-  ) {
-    return v as Tombstone
-  }
-  return null
-}
-
-/** Follow a chain of tombstones to the current live id, cycle-guarded. Merges only ever tombstone a
- *  LIVE entity (applyMerge refuses when either side is already merged away), so a chain longer than one
- *  hop only arises from a later, separate merge of the same target — still resolved iteratively here. */
-function resolveTombstone(s: Settings, kind: EntityKind, id: string): string {
-  const seen = new Set<string>([id])
-  let current = id
-  for (;;) {
-    const tomb = asTombstone(readRawEntityFile(s, kind, current))
-    if (!tomb) return current
-    if (seen.has(tomb.merged_into)) return current // cycle guard — bail at the last good id
-    seen.add(tomb.merged_into)
-    current = tomb.merged_into
-  }
-}
-
-export type AliasEntry = { kind: EntityKind; id: string; displayName: string }
-export type AliasMap = Map<string, AliasEntry>
+export type { AliasEntry, AliasMap }
 
 /**
  * Build the alias map from the ENTITY FILES on disk: every entity's `aliases[]` (which already includes
@@ -590,31 +566,10 @@ export type AliasMap = Map<string, AliasEntry>
  * alike, so the two paths converge regardless of which one baked a given string first.
  */
 export function readEntityAliasMap(s: Settings): AliasMap {
-  const map: AliasMap = new Map()
-  const set = (alias: string, entry: AliasEntry): void => {
-    const key = slugify(alias)
-    if (key) map.set(key, entry)
-  }
-  for (const kind of ENTITY_KINDS) {
-    for (const slug of listEntities(s, kind)) {
-      const raw = readRawEntityFile(s, kind, slug)
-      const tomb = asTombstone(raw)
-      if (tomb) {
-        const liveId = resolveTombstone(s, kind, slug)
-        const liveRaw = readRawEntityFile(s, kind, liveId) as { name?: unknown } | null
-        const liveName = liveRaw && typeof liveRaw.name === 'string' ? liveRaw.name : null
-        if (liveName) set(tomb.id, { kind, id: liveId, displayName: liveName })
-        continue
-      }
-      const obj = raw as { id?: unknown; name?: unknown; aliases?: unknown } | null
-      if (!obj || typeof obj.name !== 'string') continue
-      const id = typeof obj.id === 'string' && obj.id ? obj.id : slug
-      const aliases = Array.isArray(obj.aliases) ? obj.aliases.filter((a): a is string => typeof a === 'string') : []
-      set(obj.name, { kind, id, displayName: obj.name })
-      for (const alias of aliases) set(alias, { kind, id, displayName: obj.name })
-    }
-  }
-  return map
+  return entityAliasMap(
+    (kind) => listEntities(s, kind),
+    (kind, slug) => readRawEntityFile(s, kind, slug)
+  )
 }
 
 /**

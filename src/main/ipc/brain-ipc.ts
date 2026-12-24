@@ -47,7 +47,6 @@ import {
   isJournalCorruptionBlockedAsync,
   clearJournalCorruptionLock,
   readCorrectionsJournal,
-  readAliasMap,
   resolveEntitySlug
 } from '../brain/corrections'
 import { publishEntity, removeFromWiki } from '../brain/publish'
@@ -55,7 +54,6 @@ import { computeAttention } from '../brain/attention'
 import { VALUE_CHANGED_ERROR } from '../brain/field-provenance'
 import { openIntelligenceWindow } from '../intelligence'
 import { openSource } from '../brain/open-source'
-import { readIndex } from '../brain/store'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { storageAt } from '../infra/storage/meetings-storage'
@@ -86,6 +84,7 @@ import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
 import { registerCompanySuggestionIpc } from './company-suggestion-ipc'
 import { withDashboardExtras } from '../brain/dashboard-extras'
+import { loadAliasMap, NAMES_UNANSWERED } from '../brain/alias-map-load'
 import { startBrainGovernance } from '../brain/brain-governance'
 import { registerBrainGovernanceIpc } from './brain-governance-ipc'
 import { registerBrainStructureIpc } from './brain-structure-ipc'
@@ -203,8 +202,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     await resolveMemoryAccess().catch(() => undefined)
     const s = getSettings()
+    const index = await loadBrainIndexForStatus(s) // only compared; no answer reads as empty and is refused
     return openSource(raw, {
-      ingested: () => readIndex(s).ingested,
+      ingested: () => index.ingested,
       confidential: () => readConfidentialMeetingsMemo(s),
       onDisk: async (file) =>
         (await storageAt(resolveMeetingsFolder(s)).classify([file])).get(file)?.status !== 'missing',
@@ -459,7 +459,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
     try {
       const s = getSettings()
-      const aliasMap = readAliasMap(s)
+      const aliasMap = await loadAliasMap(s)
       const updated = await setDealOutcome(
         s,
         resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug),
@@ -492,7 +492,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (decision && decision.decided_on > latestDecisionDay(now)) return { ok: false, error: FUTURE_DATE_ERROR }
     try {
       const s = getSettings()
-      const aliasMap = readAliasMap(s)
+      const aliasMap = await loadAliasMap(s)
       const slug = resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug)
       const deal = readBrainDeal(s, slug)
       if (!deal) return { ok: false, error: 'Deal not found.' }
@@ -640,7 +640,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const { entityKind, entityId: rawEntityId, field, decision } = parsed.data
     const s = getSettings()
-    const entityId = resolveEntitySlug(readAliasMap(s), entityKind, rawEntityId)
+    const aliasMap = await loadAliasMap(s).catch(() => null)
+    if (!aliasMap) return { ok: false, error: NAMES_UNANSWERED }
+    const entityId = resolveEntitySlug(aliasMap, entityKind, rawEntityId)
     if (decision === 'dismiss') {
       // Feature 001: the reviewer rejects the suggested value. Journal-first through dismissEntityField, which
       // refuses unless the field is still pending with the value the reviewer saw. The audit carries no value.
@@ -716,9 +718,11 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // ingest does; it falls back to slugify(name) when there is no alias, so un-renamed deals are
     // unaffected (MQA-013).
     const s = getSettings()
+    const aliasMap = await loadAliasMap(s).catch(() => null)
+    if (!aliasMap) return { ok: false, error: NAMES_UNANSWERED }
     const r = await settleCommitment(
       s,
-      resolveEntitySlug(readAliasMap(s), 'deal', deal),
+      resolveEntitySlug(aliasMap, 'deal', deal),
       text,
       status as 'open' | 'kept' | 'broken'
     )

@@ -15,6 +15,7 @@ import {
 import type { AskStart, Settings } from '@shared/ipc'
 import { classifyQuestionType } from '@shared/question-type'
 import { meetingWithdrawals } from '../../infra/meeting-withdrawn'
+import { settleWithin } from '../../lifecycle/settle-within'
 import {
   type AnswerCacheAskDeps,
   type AnswerCacheContextFlags,
@@ -30,6 +31,8 @@ export interface BrainSaw {
 }
 
 export interface AnswerProofs {
+  /** Lets a change another device made count in the next `stamp`. */
+  look(): Promise<void>
   /** Signed-in owner and brain revision; null when the brain cannot be checked, which is always a miss. */
   stamp(): string | null
   /** Changes when any saved meeting is added, edited, deleted or marked confidential. */
@@ -60,6 +63,8 @@ export interface AskMemoryHost extends Pick<AnswerCacheAskDeps, 'cache' | 'audit
 }
 
 const RANK: Record<string, number> = { base: 0, think: 1, deep: 2 }
+/** A saved answer that takes longer than this to check is not worth the wait: the question is answered afresh. */
+const CHECK_MS = 2_000
 
 export function createAskMemory(host: AskMemoryHost) {
   const { req, settings } = host
@@ -85,6 +90,7 @@ export function createAskMemory(host: AskMemoryHost) {
 
   async function holds(entry: CachedGeneralAnswer, general: boolean): Promise<boolean> {
     const { basis, answeredBy } = entry
+    await host.proofs.look()
     const stamp = host.proofs.stamp()
     if (!basis || !answeredBy || stamp === null) return false
     if ((RANK[answeredBy.tier] ?? -1) < needs) return false
@@ -136,7 +142,7 @@ export function createAskMemory(host: AskMemoryHost) {
                 questionType: classifyQuestionType(prompt, { vision: false })
               })
           },
-          (entry) => holds(entry, general !== null)
+          (entry) => settleWithin(holds(entry, general !== null), CHECK_MS, 'the check took too long')
         )
       } catch {
         return false
@@ -168,7 +174,8 @@ export function createAskMemory(host: AskMemoryHost) {
           sourceDigest
         }))
         if (!key) return null
-        const meetings = { corpus: await host.proofs.corpus(), sources, records }
+        const corpus = await settleWithin(host.proofs.corpus(), CHECK_MS, 'the check took too long')
+        const meetings = { corpus, sources, records }
         return { ...key, withdrawals, basis: { brain, meetings } }
       } catch {
         return null

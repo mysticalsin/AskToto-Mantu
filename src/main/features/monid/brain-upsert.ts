@@ -1,12 +1,13 @@
 import { AccountEntitySchema, PersonEntitySchema, type AccountEntity, type PersonEntity } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
-import { readAliasMap, resolveEntitySlug } from '../../brain/corrections'
+import { loadAliasMap } from '../../brain/alias-map-load'
+import { resolveEntitySlug } from '../../brain/corrections'
 import { isSuppressed } from '../../brain/forget-suppress'
 import { markBrainChanged } from '../../brain/ingest'
 import {
   cloneEntity,
-  indexUnavailable,
+  indexUnavailableAsync,
   readAccount,
   readGraph,
   readPerson,
@@ -44,7 +45,7 @@ export async function upsertMonidPrepIntoBrain(
   prep: MonidMeetingPrepResult
 ): Promise<MonidBrainUpsertResult> {
   const access = await resolveMemoryAccess().catch(() => ({ status: 'locked' as const }))
-  if (access.status !== 'ok' || indexUnavailable(s)) {
+  if (access.status !== 'ok' || (await indexUnavailableAsync(s))) {
     return { accountsUpserted: 0, peopleUpserted: 0 }
   }
 
@@ -59,7 +60,7 @@ export async function upsertMonidPrepIntoBrain(
   const date = todayIso()
 
   await withEntityLock(async () => {
-    const aliasMap = readAliasMap(s)
+    const aliasMap = await loadAliasMap(s)
     const graph = cloneEntity(readGraph(s))
     const nodeIds = new Set(graph.nodes.map((n) => n.id))
     const edgeKeys = new Set(graph.edges.map((e) => `${e.from}|${e.rel}|${e.to}`))

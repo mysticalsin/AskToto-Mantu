@@ -141,7 +141,6 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
 
   it('never says there are no meetings while the list is unread, and asks again until it arrives', async () => {
     vi.useFakeTimers()
-    // The first status brings a revision, so the page reads everything twice before it settles.
     let away = true
     const recallList = vi.fn(
       (): Promise<unknown[]> => (away ? Promise.reject(new Error('History could not be read.')) : Promise.resolve([]))

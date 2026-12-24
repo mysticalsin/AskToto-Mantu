@@ -90,4 +90,13 @@ describe('win-helper', () => {
     expect(state.warn.mock.calls[0][0]).toContain('battery')
     expect(state.warn.mock.calls[0][0]).toContain('ENOENT')
   })
+
+  it('asks the disk for the program only once in the running app', async () => {
+    const { winHelperSpec } = await load()
+    const { answerFromMemory } = await import('../storage/known-files')
+    answerFromMemory()
+    expect(winHelperSpec('battery')).not.toBeNull()
+    expect(winHelperSpec('process-links')).not.toBeNull()
+    expect(state.existsSync).toHaveBeenCalledTimes(1)
+  })
 })

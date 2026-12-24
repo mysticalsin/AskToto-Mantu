@@ -26,9 +26,15 @@ import type { CalendarEventWithAttendees } from '../calendar'
 import { orgOfAddress } from '../calendar'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
-import { readSavedFile, writeSaved } from '../transcripts'
+import { fetchForAnswer } from '../infra/storage/background-download'
+import type { ReadResult } from '../infra/storage/gateway'
+import { answersFromMemory } from '../infra/storage/known-files'
+import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
+import { onStorePurge } from '../memory-partition/store-purge'
+import { decodeSavedResult, readSavedFile, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { cleanField, dropRetractedText, summarizeExtraction } from './agenda-covered'
-import { brainDir } from './brain-root'
+import { normNameKey, tokenize } from './agenda-text'
+import { brainDir, brainRelDir } from './brain-root'
 
 export const AGENDA_MEMORY_FILE = 'agenda-memory.json'
 export const AGENDA_MEMORY_SCHEMA_VERSION = 1
@@ -40,48 +46,6 @@ const MAX_SUBJECT_CHARS = 140
 const MAX_LOCATION_CHARS = 80
 const SYNC_MIN_INTERVAL_MS = 30 * 60_000
 const DAY_MS = 24 * 60 * 60_000
-
-const STOPWORDS = new Set([
-  'the',
-  'and',
-  'for',
-  'with',
-  'from',
-  'that',
-  'this',
-  'your',
-  'have',
-  'about',
-  'call',
-  'sync',
-  'meet',
-  'meeting',
-  'weekly',
-  'daily',
-  'monthly',
-  'update',
-  'check',
-  'review',
-  'follow',
-  'followup',
-  'intro',
-  'chat',
-  'catch',
-  'catchup',
-  'zoom',
-  'teams',
-  'google',
-  'outlook',
-  'invite',
-  'when',
-  'what',
-  'where',
-  'who',
-  'last',
-  'past',
-  'did',
-  'met'
-])
 
 interface AgendaMemoryStore {
   schema_version: number
@@ -119,12 +83,24 @@ export interface AgendaQueryHit {
 
 const indexCache = new Map<string, AgendaIndexCache>()
 const INDEX_CACHE_MAX = 8
+/** Files seeAgendaMemory has looked at: the running app answers for them from indexCache, without asking the disk. */
+const seen = new Set<string>()
+/** Moves with every write and removal of ours, so a look that overlapped one is taken again. */
+let changes = 0
 let writeChain: Promise<void> = Promise.resolve()
 const lastSyncByDir = new Map<string, number>()
 const inflightSyncByDir = new Map<string, Promise<number>>()
 
-export function resetAgendaMemoryCacheForTests(): void {
+function forgetLooks(): void {
+  changes += 1
   indexCache.clear()
+  seen.clear()
+}
+
+onStorePurge(forgetLooks)
+
+export function resetAgendaMemoryCacheForTests(): void {
+  forgetLooks()
   lastSyncByDir.clear()
   inflightSyncByDir.clear()
 }
@@ -136,35 +112,6 @@ function withAgendaWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined
   )
   return run
-}
-
-export function normAgendaText(raw: string): string {
-  return raw
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9@.\-_\s]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function normNameKey(raw: string): string {
-  return raw
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-}
-
-function tokenize(raw: string): string[] {
-  const cleaned = normNameKey(raw)
-  if (!cleaned) return []
-  const out: string[] = []
-  for (const tok of cleaned.split(' ')) {
-    if (tok.length >= 3 && !STOPWORDS.has(tok)) out.push(tok)
-  }
-  return out
 }
 
 function sanitizeEmail(raw: string | undefined | null): string | undefined {
@@ -338,7 +285,9 @@ async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<voi
   if (!existsSync(root)) mkdirSync(root, { recursive: true })
   const path = agendaFilePath(s)
   await writeSaved(path, JSON.stringify(store), !!s.encryptTranscripts, () => assertMemoryOpen())
+  changes += 1
   indexCache.delete(path)
+  seen.delete(path)
 }
 
 function buildIndex(records: AgendaMemoryRecord[], mtimeMs: number, size: number): AgendaIndexCache {
@@ -422,6 +371,7 @@ function loadIndexSync(s: Settings): AgendaIndexCache | null {
     return null
   }
   const path = agendaFilePath(s)
+  if (answersFromMemory() && seen.has(path)) return indexCache.get(path) ?? null
   let st: { mtimeMs: number; size: number }
   try {
     st = statSync(path)
@@ -432,11 +382,53 @@ function loadIndexSync(s: Settings): AgendaIndexCache | null {
   const hit = indexCache.get(path)
   if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit
   const read = readRawStoreStrict(s)
-  if (!read.ok) return null
-  const built = buildIndex(read.store.records, st.mtimeMs, st.size)
-  if (indexCache.size >= INDEX_CACHE_MAX) indexCache.clear()
+  return read.ok ? keep(path, buildIndex(read.store.records, st.mtimeMs, st.size)) : null
+}
+
+function keep(path: string, built: AgendaIndexCache): AgendaIndexCache {
+  if (indexCache.size >= INDEX_CACHE_MAX) {
+    indexCache.clear()
+    seen.clear()
+  }
   indexCache.set(path, built)
   return built
+}
+
+/**
+ * The same look without holding the main process: await it right before a query or read. No answer from the disk
+ * leaves nothing to show. For showing only: writers read the store themselves (readRawStoreStrict). Never rejects.
+ */
+export async function seeAgendaMemory(s: Settings): Promise<void> {
+  try {
+    assertMemoryOpen()
+    const root = brainRelDir()
+    const path = join(brainDir(s, root), AGENDA_MEMORY_FILE)
+    const rel = join(root, AGENDA_MEMORY_FILE)
+    const gateway = storageAt(resolveMeetingsFolder(s))
+    const before = changes
+    const found = (await classifyAll(gateway, [rel])).get(rel)
+    const file = found && 'version' in found ? found : undefined
+    const hit = indexCache.get(path)
+    let built = hit && hit.mtimeMs === file?.version.mtimeMs && hit.size === file.version.size ? hit : null
+    if (!built && file) {
+      const { mtimeMs, size } = file.version
+      const use = (read: ReadResult): AgendaIndexCache | null => {
+        const decoded = read.status === 'ok' ? decodeSavedResult(read.bytes) : undefined
+        const store = decoded?.ok ? parseStore(JSON.parse(decoded.text)) : null
+        if (!store) return null
+        const index = buildIndex(store.records, mtimeMs, size)
+        return before === changes ? keep(path, index) : index // also when nobody waits for it any more
+      }
+      const fetched = file.status !== 'ok'
+      built = fetched ? await fetchForAnswer(gateway, rel, file.version, use) : use(await gateway.read(rel))
+    }
+    if (before !== changes) return seeAgendaMemory(s)
+    if (built) keep(path, built)
+    else indexCache.delete(path)
+    seen.add(path)
+  } catch {
+    /* locked or damaged: the synchronous reader decides, as it did without a look */
+  }
 }
 
 function pruneAndSort(records: AgendaMemoryRecord[], nowMs: number): AgendaMemoryRecord[] {

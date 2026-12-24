@@ -6,7 +6,8 @@ import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
 import type { AutoFilingRule, RecapTemplate, VoiceMemoRecord } from '@shared/meeting-workflows'
 import { MONID_PREBRIEF_TIMEOUT_MS, type MonidMeetingPrepResult } from '@shared/monid-prep'
-import { readAliasMap } from '../brain/corrections'
+import { loadAliasMap } from '../brain/alias-map-load'
+import type { AliasMap } from '../brain/corrections'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
 import { loadMembers } from '../brain/account-members'
@@ -75,14 +76,10 @@ function readableSettings(): Settings | null {
   return published?.readable === true ? published.settings : null
 }
 
-function readAccountAliases(settings: Settings): Map<string, string> {
+function accountAliases(names: AliasMap): Map<string, string> {
   const out = new Map<string, string>()
-  try {
-    for (const [key, entry] of readAliasMap(settings)) {
-      if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
-    }
-  } catch {
-    return out
+  for (const [key, entry] of names) {
+    if (entry.kind === 'account' && entry.id) out.set(key, entry.id)
   }
   return out
 }
@@ -150,7 +147,10 @@ export async function loadExternalPreBriefContext(
     domains: externalInfo.externalDomains,
     ownDomains: [...ownDomains]
   }
-  const hiddenFiles = await readConfidentialMeetingsMemo(settings).catch(() => new Set<string>())
+  // A failed check rejects: the loader's caller then shows the brief without the brain.
+  const hiddenFiles = await readConfidentialMeetingsMemo(settings)
+  // Shown only: without the map a renamed or merged name is not matched, so less is shown.
+  const names = await loadAliasMap(settings).catch((): AliasMap => new Map())
   const library: CoachContextLibrary = {
     accounts: loaded.map((account) => ({
       id: account.id,
@@ -173,12 +173,11 @@ export async function loadExternalPreBriefContext(
         }))
     ),
     hiddenFiles,
-    aliasToAccount: readAccountAliases(settings)
+    aliasToAccount: accountAliases(names)
   }
   const matched = resolveCoachAccount(library.accounts, query, library.aliasToAccount)
   const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
   if (account) {
-    const names = readAliasMap(settings)
     const [people, deals] = await Promise.all([
       loadMembers(account.people.slice(0, MAX_PEOPLE), 'person', names, (slug) => loadPerson(settings, slug)),
       loadMembers(account.deals.slice(0, MAX_DEALS), 'deal', names, (slug) => loadDeal(settings, slug))

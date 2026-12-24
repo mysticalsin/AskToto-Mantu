@@ -27,7 +27,7 @@
 import { AsyncResource } from 'node:async_hooks'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
-import type { MeetingExtraction } from '@shared/brain'
+import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { computeCallMetrics, nextStepFrom } from '@shared/brain-call-metrics'
 import { filterEventFromReport } from '@shared/brain-filter-event'
 import { applyRetentionFilter } from '@shared/brain-retention-filter'
@@ -47,7 +47,11 @@ import { suppressForgotten } from './forget-suppress'
 import { runOpportunityPass, type OpportunityPort } from './opportunity-pass'
 import { classifyMeetingDeterministic, readBrainRetentionPolicy } from './retention-stage'
 import {
-  listMeetingExtractions,
+  brainDir,
+  brainWriteGeneration,
+  loadJson,
+  loadJsonBatch,
+  loadMeetingExtractionSlugs,
   readJson,
   readMeetingExtraction,
   withEntityLock,
@@ -77,12 +81,13 @@ interface PersistedState {
   notApplicable: string[]
 }
 
-const readState = (s: Settings): PersistedState =>
-  readJson<PersistedState>(s, STATE_REL, (v) => {
-    const p = v as Partial<PersistedState>
-    if (p?.v !== 1 || typeof p.attempts !== 'object' || !Array.isArray(p.notApplicable)) throw new Error('invalid')
-    return p as PersistedState
-  }) ?? { v: 1, attempts: {}, notApplicable: [] }
+const parseState = (v: unknown): PersistedState => {
+  const p = v as Partial<PersistedState>
+  if (p?.v !== 1 || typeof p.attempts !== 'object' || !Array.isArray(p.notApplicable)) throw new Error('invalid')
+  return p as PersistedState
+}
+const emptyState = (): PersistedState => ({ v: 1, attempts: {}, notApplicable: [] })
+const readState = (s: Settings): PersistedState => readJson(s, STATE_REL, parseState) ?? emptyState()
 
 export interface SecondPassProgress {
   running: boolean
@@ -106,17 +111,42 @@ export function needsSecondPass(x: MeetingExtraction, attempts: number, notAppli
   return !x.opportunity || status === 'skipped_no_provider' || status === 'failed'
 }
 
-/** Meetings (newest first) waiting for the second pass. */
-export function pendingSecondPass(s: Settings): Array<{ slug: string; file: string }> {
-  const state = readState(s)
+type Waiting = Array<{ slug: string; file: string }>
+
+/** Every stored extraction in one batch read: what waits for the pass (newest first) and how many are analysed. */
+async function surveyExtractions(s: Settings): Promise<{ pending: Waiting; analysed: number; complete: boolean }> {
+  const slugs = await loadMeetingExtractionSlugs(s)
+  // No answer is not an empty store: the caller must not report "nothing waiting".
+  if (!slugs) throw new Error('The stored meetings could not be listed. Try again.')
+  const loaded = await loadJson(s, STATE_REL, parseState)
+  // A state file the gateway cannot give (damaged, not answered) is read as before.
+  const state = loaded.status === 'ok' ? (loaded.value ?? emptyState()) : readState(s)
   const na = new Set(state.notApplicable)
-  const out: Array<{ slug: string; file: string; date: string }> = []
-  for (const slug of listMeetingExtractions(s)) {
-    const x = readMeetingExtraction(s, slug)
-    if (x && needsSecondPass(x, state.attempts[x.source_file] ?? 0, na.has(x.source_file)))
-      out.push({ slug, file: x.source_file, date: x.date })
-  }
-  return out.sort((a, b) => b.date.localeCompare(a.date)).map(({ slug, file }) => ({ slug, file }))
+  let complete = true
+  const extractions = await loadJsonBatch(
+    s,
+    slugs.map((slug) => join('meetings', `${slug}.json`)),
+    (v) => MeetingExtractionSchema.parse(v),
+    { download: true, unanswered: () => (complete = false) }
+  )
+  const waiting: Array<{ slug: string; file: string; date: string }> = []
+  let analysed = 0
+  extractions.forEach((x, i) => {
+    if (!x) return
+    if (x.opportunity && !['skipped_no_provider', 'failed'].includes(x.opportunity.run.status)) analysed += 1
+    if (needsSecondPass(x, state.attempts[x.source_file] ?? 0, na.has(x.source_file)))
+      waiting.push({ slug: slugs[i] as string, file: x.source_file, date: x.date })
+  })
+  const pending = waiting.sort((a, b) => b.date.localeCompare(a.date)).map(({ slug, file }) => ({ slug, file }))
+  return { pending, analysed, complete }
+}
+
+/** Meetings (newest first) waiting for the second pass. */
+export async function pendingSecondPass(s: Settings): Promise<Waiting> {
+  const { pending, complete } = await surveyExtractions(s)
+  // "Every call is already analysed" may only be said when every call answered.
+  if (pending.length === 0 && !complete) throw new Error('Some stored meetings did not answer. Try again.')
+  return pending
 }
 
 export interface SecondPassStatus extends SecondPassProgress {
@@ -126,16 +156,34 @@ export interface SecondPassStatus extends SecondPassProgress {
   allowed: boolean
 }
 
-export function secondPassStatus(s: Settings): SecondPassStatus {
-  const policy = readBrainRetentionPolicy(s)
-  let analysed = 0
-  for (const slug of listMeetingExtractions(s)) {
-    const x = readMeetingExtraction(s, slug)
-    if (x?.opportunity && !['skipped_no_provider', 'failed'].includes(x.opportunity.run.status)) analysed += 1
+/** The page asks at each opening and every few seconds during a run: the count is kept until the next store write,
+ *  for a minute at most, and one read serves every caller waiting for it. */
+const COUNT_MAX_AGE_MS = 60_000
+let counted: { key: string; until: number; survey: ReturnType<typeof surveyExtractions> } | null = null
+
+function countExtractions(s: Settings): ReturnType<typeof surveyExtractions> {
+  const key = `${brainDir(s)}|${brainWriteGeneration()}`
+  if (counted?.key === key && Date.now() < counted.until) return counted.survey
+  // Its age counts from its end: a slow count would otherwise be old, and started again, before it has answered.
+  const mine = { key, until: Infinity, survey: surveyExtractions(s) }
+  counted = mine
+  const drop = (): void => {
+    if (counted === mine) counted = null
   }
+  // A failed or partial count is never kept.
+  mine.survey.then((r) => {
+    if (r.complete) mine.until = Date.now() + COUNT_MAX_AGE_MS
+    else drop()
+  }, drop)
+  return mine.survey
+}
+
+export async function secondPassStatus(s: Settings): Promise<SecondPassStatus> {
+  const { pending, analysed } = await countExtractions(s)
+  const policy = readBrainRetentionPolicy(s)
   return {
     ...progress,
-    pending: pendingSecondPass(s).length,
+    pending: pending.length,
     analysed,
     allowed: policy.enabled && policy.opportunityPass
   }
@@ -234,12 +282,12 @@ async function runAll(
   s: Settings,
   deps: SecondPassDeps,
   automatic: boolean,
-  run: { partitionId: string; startedAt: number }
+  run: { partitionId: string; startedAt: number },
+  list: Waiting
 ): Promise<void> {
   // The one admission question (G19, G82): the pin still holds (same owner, same store, no purge since) and not
   // behind the owner's erasure.
   const admitted = (): boolean => !cancelled && pinnedMemoryOpen() && !isErasureFenced(run.startedAt, run.partitionId)
-  const list = pendingSecondPass(s)
   progress = { running: true, total: list.length, done: 0, failed: 0, stoppedBecause: null }
   let first = true
   try {
@@ -292,34 +340,48 @@ export type SecondPassStart =
   | { started: true; total: number }
   | { started: false; reason: 'running' | 'policy-off' | 'no-provider' | 'nothing-to-do' | 'signed-out' }
 
-/** Start (or refuse to start) the backfill. Returns at once; progress is read with `secondPassStatus`. */
-export function startSecondPassBackfill(
+/** Set while a start is reading the work list, so a second click in that time is refused too. */
+let starting = false
+
+/** Start (or refuse to start) the backfill. Returns once the work list is read; progress is read with
+ *  `secondPassStatus`. */
+export async function startSecondPassBackfill(
   s: Settings,
   deps: SecondPassDeps,
   opts: { automatic?: boolean } = {}
-): SecondPassStart {
-  if (task) return { started: false, reason: 'running' }
+): Promise<SecondPassStart> {
+  if (task || starting) return { started: false, reason: 'running' }
   const partitionId = currentPartitionId()
   if (!partitionId) return { started: false, reason: 'signed-out' }
   const policy = readBrainRetentionPolicy(s)
   if (!policy.enabled || !policy.opportunityPass) return { started: false, reason: 'policy-off' }
   if (!deps.fit(s)) return { started: false, reason: 'no-provider' }
-  const total = pendingSecondPass(s).length
-  if (total === 0) return { started: false, reason: 'nothing-to-do' }
-  cancelled = false
+  starting = true
   const startedAt = Date.now()
-  // Pinned like an ingest job: a store write after an owner switch is refused instead of landing in another partition,
-  // and nothing from the run reaches the process as an unhandled rejection.
-  task = runInPartition(partitionId, () => runAll(s, deps, opts.automatic === true, { partitionId, startedAt }))
-    .catch((error: unknown) => {
-      mainLog.warn(`[brain] second pass ended early: ${error instanceof Error ? error.message : String(error)}`)
-      progress.running = false
-      progress.stoppedBecause ??= 'cancelled'
-    })
-    .finally(() => {
-      task = null
-    })
-  return { started: true, total }
+  // Pinned like an ingest job, before the first await: a store write after an owner switch or a purge is refused
+  // instead of landing in another partition, and nothing from the run reaches the process as an unhandled rejection.
+  return runInPartition(partitionId, async (): Promise<SecondPassStart> => {
+    try {
+      const list = await pendingSecondPass(s)
+      if (currentPartitionId() !== partitionId) return { started: false, reason: 'signed-out' }
+      // The store was purged while it was being read.
+      if (!pinnedMemoryOpen() || isErasureFenced(startedAt, partitionId) || list.length === 0)
+        return { started: false, reason: 'nothing-to-do' }
+      cancelled = false
+      task = runAll(s, deps, opts.automatic === true, { partitionId, startedAt }, list)
+        .catch((error: unknown) => {
+          mainLog.warn(`[brain] second pass ended early: ${error instanceof Error ? error.message : String(error)}`)
+          progress.running = false
+          progress.stoppedBecause ??= 'cancelled'
+        })
+        .finally(() => {
+          task = null
+        })
+      return { started: true, total: list.length }
+    } finally {
+      starting = false
+    }
+  })
 }
 
 export function whenSecondPassSettles(): Promise<void> {
@@ -330,4 +392,6 @@ export function resetSecondPassForTests(): void {
   progress = { running: false, total: 0, done: 0, failed: 0, stoppedBecause: null }
   cancelled = false
   task = null
+  starting = false
+  counted = null
 }

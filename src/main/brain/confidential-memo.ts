@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { cachedMeeting } from '../history-cache'
 import { resolveMeetingsFolder } from '../transcripts'
-import { readIndex } from './store'
+import { rememberedTeamKeys } from './confidential-sources'
 import { readConfidentialMeetings } from './publish'
 import type { FileFlags } from './confidential-flags'
 import {
@@ -119,7 +119,7 @@ export async function meetingsCorpusStamp(s: Settings, own: Map<string, string> 
   const parts: string[] = []
   await folderStamp(resolveMeetingsFolder(s), parts, own)
   for (const team of s.teamTranscriptFolders ?? []) if (team) await folderStamp(team, parts)
-  for (const key of Object.keys(readIndex(s).ingested)) if (key.startsWith('team/')) parts.push(key)
+  parts.push(...(await rememberedTeamKeys(s)))
   return createHash('sha256').update(parts.join('\n')).digest('hex')
 }
 

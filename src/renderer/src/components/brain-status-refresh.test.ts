@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainStatus } from '@shared/brain'
 import { INTELLIGENCE_STATUS_UNAVAILABLE } from '@shared/intelligence-pass'
 import { createBrainRefresh } from './brain-refresh'
@@ -9,8 +9,10 @@ import {
   brainStatusIsWorking,
   brainStatusPollInterval,
   createBrainSnapshotRead,
+  createReadAgainRule,
   createStatusSequencer,
   failStatusRead,
+  READ_AGAIN_AFTER_FAILURE_MS,
   shouldRefreshAfterBrainStatus,
   shouldRefreshAfterBrainStatusTransition
 } from './brain-status-refresh'
@@ -258,6 +260,77 @@ describe('in-app Intelligence status refresh', () => {
       w.reads[0].reject(new Error('read failed'))
       await expect(done).resolves.toEqual({ ok: false })
       expect(w.calls).toEqual([`error:${INTELLIGENCE_STATUS_UNAVAILABLE}`])
+    })
+  })
+})
+
+describe('when the page reads everything again', () => {
+  const after = (revision: number | undefined, isWorking = false) => ({ firstRead: false, revision, isWorking })
+  const during = (revision: number | undefined, isWorking = false) => ({ firstRead: true, revision, isWorking })
+
+  it('asks nothing for the revision already shown, and once for a newer one', () => {
+    const rule = createReadAgainRule()
+    rule.shown(7)
+    expect(rule.wanted(after(7))).toBe(false)
+    expect(rule.wanted(after(8))).toBe(true)
+    expect(rule.wanted(after(8))).toBe(false)
+  })
+
+  it('waits for the first read, then asks once if that read brought an older revision', () => {
+    const rule = createReadAgainRule()
+    expect(rule.wanted(during(7))).toBe(false)
+    rule.shown(6)
+    expect(rule.wanted(after(7))).toBe(true)
+    expect(rule.wanted(after(7))).toBe(false)
+  })
+
+  it('asks once when a run that was at work during the first read has ended', () => {
+    const rule = createReadAgainRule()
+    expect(rule.wanted(during(7, true))).toBe(false)
+    rule.shown(7)
+    expect(rule.wanted(after(7))).toBe(true)
+    expect(rule.wanted(after(7))).toBe(false)
+  })
+
+  it('asks once after a first read that showed nothing', () => {
+    const rule = createReadAgainRule()
+    expect(rule.wanted(during(7))).toBe(false)
+    expect(rule.wanted(after(7))).toBe(true)
+    expect(rule.wanted(after(7))).toBe(false)
+  })
+
+  describe('after a read that failed', () => {
+    // Only the clock is faked: the rule reads Date.now and sets no timer.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(0)
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('asks again 10 s later, once for each failure', () => {
+      const rule = createReadAgainRule()
+      rule.shown(7)
+      for (const failedAt of [0, 60_000]) {
+        vi.setSystemTime(failedAt)
+        rule.failed()
+        vi.setSystemTime(failedAt + READ_AGAIN_AFTER_FAILURE_MS - 1)
+        expect(rule.wanted(after(7))).toBe(false)
+        vi.setSystemTime(failedAt + READ_AGAIN_AFTER_FAILURE_MS)
+        expect(rule.wanted(after(7))).toBe(true)
+        vi.setSystemTime(failedAt + 3 * READ_AGAIN_AFTER_FAILURE_MS)
+        expect(rule.wanted(after(7))).toBe(false)
+      }
+    })
+
+    it('asks no more once a read was shown', () => {
+      const rule = createReadAgainRule()
+      rule.shown(7)
+      rule.failed()
+      rule.shown(7)
+      vi.setSystemTime(READ_AGAIN_AFTER_FAILURE_MS)
+      expect(rule.wanted(after(7))).toBe(false)
     })
   })
 })

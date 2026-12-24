@@ -25,8 +25,11 @@ vi.mock('../../auth', () => ({
   authStatus: () => ({ signedIn: true, email: 'owner@mantu.example', domain: 'mantu.example' }),
   authSessionGeneration: () => 1
 }))
-vi.mock('../../brain/agenda-memory', () => ({ queryAgendaMemory: mocks.agenda }))
-vi.mock('../../brain/corrections', () => ({ readAliasMap: () => new Map() }))
+vi.mock('../../brain/agenda-memory', () => ({
+  queryAgendaMemory: mocks.agenda,
+  seeAgendaMemory: async () => undefined
+}))
+vi.mock('../../brain/alias-map-load', () => ({ loadAliasMap: async () => new Map() }))
 vi.mock('../../brain/own-domains', () => ({ deriveOwnDomains: () => ['mantu.example'] }))
 vi.mock('../../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
 vi.mock('../../brain/store', () => ({
@@ -304,6 +307,16 @@ describe('coach context wiring', () => {
     const value = await service.get()
     expect(value.kind).toBe('unavailable')
     expect(mocks.loadEntitySlugs).not.toHaveBeenCalled()
+  })
+
+  it('gives no context when which meetings are confidential cannot be checked', async () => {
+    mocks.confidential.mockRejectedValueOnce(new Error('The brain index could not be read.'))
+    const service = createProductionCoachContext({
+      harnessCalendar: () => [event('Northwind Example quarterly review', 'northwind.example')],
+      heldNews: () => null
+    })
+    const value = await service.get()
+    expect(value.kind).toBe('unavailable')
   })
 
   it('writes a null title onto the pinned account after the calendar has moved on', async () => {

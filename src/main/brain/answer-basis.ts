@@ -8,9 +8,12 @@ import {
   type BrainContextRecordFingerprint
 } from './context'
 import type { BrainContextOwner } from './context-envelope'
+import { indexUnavailableAsync } from './store'
 
 export function createAnswerProofs(settings: Settings, currentOwner: (s: Settings) => BrainContextOwner) {
   return {
+    /** Asks the disk once: the revision in `stamp` is otherwise the one this device last saw. */
+    look: async (): Promise<void> => void (await indexUnavailableAsync(settings)),
     stamp(): string | null {
       try {
         // Server memory changes where this device cannot see it, so nothing can be proved while it is on.

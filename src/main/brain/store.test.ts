@@ -188,6 +188,57 @@ describe('the read/replace invariant — I/O faults, retry, and quarantine limit
     expect(store.indexUnavailable(s)).toBeNull()
   })
 
+  // 'unknown' is every file while the check itself fails: its helper program is blocked or missing.
+  it.each(['unknown', 'dataless'] as const)('serves an index whose place on this device is %s', async (presence) => {
+    writeFileSync(primary, JSON.stringify({ ingested: { 'a.md': { at: 1, ok: true } } }), 'utf8')
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, presence])) }
+    })
+    try {
+      expect(await store.indexUnavailableAsync(s)).toBeNull()
+      expect(Object.keys((await store.readIndexAsync(s)).ingested)).toEqual(['a.md'])
+    } finally {
+      useStorageForTests()
+    }
+  })
+
+  it.each([
+    'while they wait',
+    'after they went on'
+  ])('fetches a cloud-only index once for all who look, and has it when it arrives %s', async (when) => {
+    writeFileSync(primary, JSON.stringify({ ingested: { 'a.md': { at: 1, ok: true } } }), 'utf8')
+    let reads = 0
+    let arrive = (): void => {}
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    const fs: StorageFs = {
+      readdir: (p) => Promise.resolve(realFs.readdirSync(p)),
+      realpath: (p) => Promise.resolve(realFs.realpathSync(p)),
+      stat: (p) => Promise.resolve(realFs.statSync(p)),
+      lstat: (p) => Promise.resolve({ isSymbolicLink: realFs.lstatSync(p).isSymbolicLink() }),
+      readFile: async (p) => {
+        reads += 1
+        await arrived
+        return realFs.readFileSync(p)
+      }
+    }
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'dataless'])) },
+      fs
+    })
+    try {
+      const looks = Promise.all([1, 2, 3].map(() => store.indexUnavailableAsync(s)))
+      await vi.waitFor(() => expect(reads).toBe(1))
+      if (when === 'while they wait') arrive()
+      expect(await looks).toEqual(when === 'while they wait' ? [null, null, null] : ['io', 'io', 'io'])
+      arrive()
+      await vi.waitFor(async () => expect(await store.indexUnavailableAsync(s)).toBeNull())
+      expect(reads).toBe(1)
+      await store.writeIndex(s, store.readIndex(s)) // is refused while the index is unavailable
+    } finally {
+      useStorageForTests()
+    }
+  }, 20_000)
+
   it("a failed set-aside rename (EPERM) leaves the invalid index in place as 'corrupt-kept', without spinning on every read", () => {
     const bad = Buffer.from('{"ingested": tru', 'utf8')
     writeFileSync(primary, bad)

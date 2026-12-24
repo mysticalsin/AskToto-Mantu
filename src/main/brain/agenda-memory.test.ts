@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,11 +18,19 @@ import {
   readAgendaPeopleSummary,
   recordAgendaEvents,
   resetAgendaMemoryCacheForTests,
+  seeAgendaMemory,
   syncAgendaMemoryIfDue
 } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { buildBrainContextWithSources } from './context'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 
+/** The running app shows what its last look found; a test asks the disk unless it says otherwise. */
+const running = vi.hoisted(() => ({ app: false }))
+vi.mock('../infra/storage/known-files', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../infra/storage/known-files')>()),
+  answersFromMemory: () => running.app
+}))
 vi.mock('../memory-partition/memory-access', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../memory-partition/memory-access')>()
   return {
@@ -364,6 +373,64 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     }
     const elapsedMs = performance.now() - t0
     expect(elapsedMs).toBeLessThan(150) // 50 queries well under 3ms/query even on loaded CI / 4-core CPU
+  })
+
+  describe('after a start', () => {
+    let reads = 0
+    const shown = (): number => queryAgendaMemory(settings, 'sarah.chen@acme.com', { nowMs }).length
+
+    /** One past meeting on the disk, in a file of this class whose bytes take until `arrived`. */
+    async function start(presence: 'unknown' | 'dataless', arrived?: Promise<void>): Promise<void> {
+      const startMs = Date.parse('2026-11-18T14:00:00Z')
+      const attendees = [{ name: 'Sarah Chen', email: 'sarah.chen@acme.com' }]
+      const past = { subject: 'Acme Q4 Pricing Review', startMs, endMs: startMs + 60_000, allDay: false, online: true }
+      await recordAgendaEvents(settings, [{ ...past, location: '', attendees }], { nowMs })
+      // A version this process has written counts as local where the check cannot tell.
+      utimesSync(join(brainDir(settings), AGENDA_MEMORY_FILE), new Date(0), new Date(0))
+      resetAgendaMemoryCacheForTests()
+      reads = 0
+      useStorageForTests({
+        detector: { classify: async (files) => new Map(files.map((file) => [file.path, presence])) },
+        fs: {
+          readdir: (path) => readdir(path),
+          realpath: (path) => realpath(path),
+          stat: (path) => stat(path),
+          lstat: async (path) => ({ isSymbolicLink: (await lstat(path)).isSymbolicLink() }),
+          readFile: async (path) => {
+            reads += 1
+            await arrived
+            return readFile(path)
+          }
+        }
+      })
+      running.app = true
+    }
+    afterEach(() => {
+      running.app = false
+      useStorageForTests()
+    })
+
+    it.each([
+      'unknown',
+      'dataless'
+    ] as const)('is seen by two looks at once when its place on this device is %s', async (presence) => {
+      await start(presence)
+      await Promise.all([seeAgendaMemory(settings), seeAgendaMemory(settings)])
+      expect(shown()).toBe(1)
+      expect(reads).toBe(1)
+    })
+
+    it('is there when it arrives after the looks went on', async () => {
+      let arrive = (): void => {}
+      await start('dataless', new Promise((resolve) => (arrive = resolve)))
+      await Promise.all([seeAgendaMemory(settings), seeAgendaMemory(settings)])
+      expect(shown()).toBe(0)
+      arrive()
+      await vi.waitFor(() => expect(shown()).toBe(1))
+      await seeAgendaMemory(settings)
+      expect(shown()).toBe(1)
+      expect(reads).toBe(1)
+    }, 20_000)
   })
 
   it('throttles background sync to <= 1x per 30 minutes and coalesces concurrent flights', async () => {

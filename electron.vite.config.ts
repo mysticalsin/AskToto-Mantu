@@ -54,9 +54,21 @@ function stripStaleMainBytecode(): { name: string; apply: 'build'; buildStart: (
 /** One static SDK import and what replaces it: the text, plus how each value name it bound is loaded. */
 type LazySdkImport = { line: string; replacement: string; values: Record<string, string> }
 
+/**
+ * Libraries of a hundred small files, each built into the one file `out/main/<value>.js`. The app reads them when they are
+ * first used, and every file is found, checked and read in turn while all else waits: 30 to 55 ms on a fast Mac for
+ * `openai`, in the middle of the first question. As one file it takes 6 to 9 ms.
+ */
+const ONE_FILE_LIBRARIES: Record<string, string> = {
+  openai: 'libraries/openai',
+  '@anthropic-ai/sdk': 'libraries/anthropic'
+}
+
 /** `require` accessor for one export of a module; `pick` is applied to the module object. */
 function lazyRequire(accessor: string, specifier: string, pick: string): string {
-  return `const ${accessor} = () => { const m = require('${specifier}') as typeof import('${specifier}'); return ${pick} }`
+  const library = ONE_FILE_LIBRARIES[specifier]
+  const file = library ? `./${library}.js` : specifier
+  return `const ${accessor} = () => { const m = require('${file}') as typeof import('${specifier}'); return ${pick} }`
 }
 
 function lazyDefaultImport(name: string, specifier: string): LazySdkImport {
@@ -240,6 +252,7 @@ const fullConfig: UserConfig = {
     esbuild: { keepNames: true },
     build: {
       bytecode: MAIN_BYTECODE,
+      externalizeDeps: { exclude: Object.keys(ONE_FILE_LIBRARIES) },
       minify: 'esbuild',
       reportCompressedSize: false,
       // A readable Windows CI diagnostic maps startup stacks to their original source without changing
@@ -265,7 +278,8 @@ const fullConfig: UserConfig = {
           // Screen OCR decode, resize and region scan stay off the main and audio paths.
           'ocr-frame-host': resolve(__dirname, 'src/main/ocr-frame-host.ts'),
           // Large bounded meeting speech codec/AES work runs in this dedicated worker thread.
-          'meeting-speech-worker': resolve(__dirname, 'src/main/meeting-speech-worker.ts')
+          'meeting-speech-worker': resolve(__dirname, 'src/main/meeting-speech-worker.ts'),
+          ...Object.fromEntries(Object.entries(ONE_FILE_LIBRARIES).map(([library, file]) => [file, library]))
         }
       }
     },

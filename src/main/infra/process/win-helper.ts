@@ -5,12 +5,12 @@
  * first unexpected result for a job refuses the program for that job until Métis restarts. This module starts no
  * process; each caller keeps its own.
  */
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { mainLog } from '../../logger'
 import { findRepoRoot } from '../../mac-helper'
 import { isHelperQuarantined } from '../../update/helper-quarantine'
+import { knownToExist } from '../storage/known-files'
 
 export type WinHelperJob = 'watch-frontmost' | 'watch-modifiers' | 'stat-attributes' | 'process-links' | 'battery'
 
@@ -35,7 +35,7 @@ export function winHelperSpec(
   try {
     if (isHelperQuarantined()) return null
     const command = winHelperPath()
-    return existsSync(command) ? { command, args: [job, ...args] } : null
+    return knownToExist(command) ? { command, args: [job, ...args] } : null
   } catch {
     return null
   }

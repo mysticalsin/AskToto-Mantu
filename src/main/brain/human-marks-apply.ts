@@ -9,7 +9,8 @@ import {
   writeDeal,
   writePerson
 } from './store'
-import { readAliasMap, resolveEntitySlug } from './corrections'
+import { loadAliasMap } from './alias-map-load'
+import { resolveEntitySlug } from './corrections'
 import { commitmentMarkKey, readHumanMarks, recordCommitmentMark } from './human-marks'
 
 /**
@@ -75,7 +76,7 @@ export async function settleCommitment(
 export async function applyHumanMarks(s: Settings): Promise<{ applied: number }> {
   return withEntityLock(async () => {
     const marks = await readHumanMarks(s)
-    const aliasMap = readAliasMap(s)
+    const aliasMap = await loadAliasMap(s)
     let applied = 0
     for (const [slug, mark] of Object.entries(marks.dealOutcomes)) {
       const id = resolveEntitySlug(aliasMap, 'deal', slug)
