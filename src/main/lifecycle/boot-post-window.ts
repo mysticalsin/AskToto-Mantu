@@ -1,6 +1,7 @@
 import type { Settings } from '@shared/ipc'
 import { sweepAppleSpeechTemp } from '../apple-speech'
-import { recoverOrphanDrafts } from '../features/meetings/draft-recovery'
+import { bindDeadWindowRecovery } from '../features/meetings/dead-window-drafts'
+import { recoverDeadWindowDrafts, recoverOrphanDrafts } from '../features/meetings/draft-recovery'
 import { registerDisplayMetricsInvalidation } from '../island/metrics'
 import { startOperatorEnrollment } from '../operator-enrollment-runtime'
 import { startOperatorRuntime, type OperatorRuntimeHooks } from '../operator-ingest'
@@ -20,9 +21,10 @@ export function scheduleBootTempSweepsAndDraftRecovery(deps: {
   const { bootWork, getSettings, recoveredDraftCount, auditLog, publishRecoveredDraftCount } = deps
   bootWork.run('sweepStaleTempFiles', sweepStaleTempFiles)
   bootWork.run('sweepAppleSpeechTemp', sweepAppleSpeechTemp)
-  bootWork.run('recoverOrphanDrafts', () => {
+  // The person is told the same way whether the meeting was found at launch or after a window died.
+  const recoverAndTell = (recover: () => Promise<{ recovered: number }>): Promise<void> => {
     const recoveryRevision = recoveredDraftCount.revisionToken()
-    return recoverOrphanDrafts(getSettings())
+    return recover()
       .then((r) => {
         if (recoveredDraftCount.recordRecovered(recoveryRevision, r.recovered)) {
           auditLog('transcript.recovered', { recovered: r.recovered })
@@ -32,6 +34,11 @@ export function scheduleBootTempSweepsAndDraftRecovery(deps: {
       .catch(() => {
         /* best-effort: never block startup */
       })
+  }
+  bootWork.run('recoverOrphanDrafts', () => recoverAndTell(() => recoverOrphanDrafts(getSettings())))
+  // Not awaited by anything: the window's reload goes on while the dead window's meetings are saved.
+  bindDeadWindowRecovery((startedAts) => {
+    void recoverAndTell(() => recoverDeadWindowDrafts(getSettings(), startedAts))
   })
 }
 

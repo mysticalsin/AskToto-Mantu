@@ -880,7 +880,7 @@ function isFile(fileClass: FileClass | undefined): boolean {
  */
 export async function recoverOrphanDrafts(
   settings: Settings,
-  savedDrafts?: ReadonlySet<string>,
+  savedDrafts?: Pick<ReadonlySet<string>, 'has'>,
   journal?: DraftJournalHooks | null
 ) {
   let recovered = 0
