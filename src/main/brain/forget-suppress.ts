@@ -15,7 +15,7 @@ import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
-import { formHash, makeHashMatcher, scrubExtractionOf } from './forget-scrub'
+import { formHash, makeHashMatcher, scrubExtractionOf, type Matcher } from './forget-scrub'
 import { brainDir, FORGOTTEN_FILE } from './brain-root'
 import { readJson, writeJson } from './store'
 
@@ -26,6 +26,8 @@ interface SuppressFile {
   v: 1
   salt: string
   hashes: string[]
+  /** Hashed ids of the people whose erasure has not come to its end: their records still exist. */
+  unfinished: string[]
 }
 
 function read(s: Settings): SuppressFile | null {
@@ -33,7 +35,9 @@ function read(s: Settings): SuppressFile | null {
     const f = v as Partial<SuppressFile>
     if (f?.v !== 1 || typeof f.salt !== 'string' || !Array.isArray(f.hashes))
       throw new Error('invalid suppression list')
-    return { v: 1, salt: f.salt, hashes: f.hashes.filter((h): h is string => typeof h === 'string') }
+    const strings = (list: unknown): string[] =>
+      Array.isArray(list) ? list.filter((h): h is string => typeof h === 'string') : []
+    return { v: 1, salt: f.salt, hashes: strings(f.hashes), unfinished: strings(f.unfinished) }
   })
 }
 
@@ -45,11 +49,16 @@ export class SuppressionListUnreadableError extends Error {
   }
 }
 
-/** Add the forms of an erased person. Returns how many new entries the list gained. A list that exists but cannot be
- *  read is never replaced (that would forget every earlier erasure): this throws and writes nothing. */
-export async function addSuppressedForms(s: Settings, forms: readonly string[]): Promise<number> {
+/** Add the forms of an erased person, whose erasure begins under these record ids. Returns how many new entries the list
+ *  gained. A list that exists but cannot be read is never replaced (that would forget every earlier erasure): this
+ *  throws and writes nothing. */
+export async function addSuppressedForms(
+  s: Settings,
+  forms: readonly string[],
+  ids: readonly string[] = []
+): Promise<number> {
   if (await suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
-  const file = read(s) ?? { v: 1 as const, salt: randomBytes(16).toString('hex'), hashes: [] }
+  const file = read(s) ?? { v: 1 as const, salt: randomBytes(16).toString('hex'), hashes: [], unfinished: [] }
   const have = new Set(file.hashes)
   let added = 0
   for (const form of forms) {
@@ -60,8 +69,19 @@ export async function addSuppressedForms(s: Settings, forms: readonly string[]):
       added += 1
     }
   }
-  if (added > 0 || !read(s)) await writeJson(s, REL, { ...file, hashes: [...have].slice(-MAX_HASHES) })
+  const unfinished = [...new Set([...file.unfinished, ...ids.map((id) => formHash(file.salt, id))])]
+  if (added > 0 || unfinished.length > file.unfinished.length || !read(s))
+    await writeJson(s, REL, { ...file, hashes: [...have].slice(-MAX_HASHES), unfinished })
   return added
+}
+
+/** The erasure that began under these record ids has come to its end. */
+export async function erasureFinished(s: Settings, ids: readonly string[]): Promise<void> {
+  const file = read(s)
+  if (!file) return
+  const done = new Set(ids.map((id) => formHash(file.salt, id)))
+  const unfinished = file.unfinished.filter((h) => !done.has(h))
+  if (unfinished.length < file.unfinished.length) await writeJson(s, REL, { ...file, unfinished })
 }
 
 /** The list's salt, or null while none exists yet. The dismissed-field fingerprints reuse it (FRI-02). */
@@ -87,7 +107,7 @@ export async function ensureSuppressionSalt(s: Settings): Promise<string> {
   if (file) return file.salt
   if (await suppressionListUnreadable(s)) throw new SuppressionListUnreadableError()
   const salt = randomBytes(16).toString('hex')
-  await writeJson(s, REL, { v: 1 as const, salt, hashes: [] })
+  await writeJson(s, REL, { v: 1 as const, salt, hashes: [], unfinished: [] })
   return salt
 }
 
@@ -97,12 +117,16 @@ export function isSuppressed(s: Settings, form: string): boolean {
   return !!file && file.hashes.includes(formHash(file.salt, form))
 }
 
-/** Tells an erased person by their record, which stays until the erasure is complete. The list is read once. */
-export function erasedPeople(s: Settings): (person: { id: string; name: string }) => boolean {
+/** What pages leave out until every erasure has come to its end: the records of those people, by id, and what other
+ *  records still say of them. Null when none is unfinished. */
+export function unfinishedErasures(s: Settings): { isErased(id: string): boolean; mentions: Matcher } | null {
   const file = read(s)
-  if (!file || file.hashes.length === 0) return () => false
-  const hashes = new Set(file.hashes)
-  return ({ id, name }) => hashes.has(formHash(file.salt, name)) || hashes.has(formHash(file.salt, id))
+  if (!file || file.unfinished.length === 0) return null
+  const ids = new Set(file.unfinished)
+  return {
+    isErased: (id) => ids.has(formHash(file.salt, id)),
+    mentions: makeHashMatcher(file.salt, new Set(file.hashes))
+  }
 }
 
 export function suppressionCount(s: Settings): number {

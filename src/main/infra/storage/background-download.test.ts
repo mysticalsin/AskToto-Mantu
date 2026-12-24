@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readDownloading } from './background-download'
+import { readClassed, readDownloading } from './background-download'
 import type { ReadOptions, ReadResult, StorageGateway } from './gateway'
 
 const bytes: ReadResult = { status: 'ok', version: { mtimeMs: 1, ctimeMs: 1, size: 1 }, bytes: Buffer.from('x') }
@@ -56,5 +56,35 @@ describe('background downloads of cloud-only files', () => {
     running.open()
     await idle()
     expect(await readDownloading(gateway, 'b')).toEqual(bytes)
+  })
+})
+
+// Windows also refuses a file that is just being replaced, so one refusal is not believed.
+describe('a background read that is refused', () => {
+  const refused: ReadResult = { status: 'unavailable', code: 'EPERM' }
+  const answering = (...answers: ReadResult[]) => vi.fn<StorageGateway['read']>(async () => answers.shift() ?? bytes)
+
+  it.each([
+    ['ok', undefined],
+    ['dataless', true]
+  ] as const)('gives the bytes of a file of class %s that is readable at the second look', async (status, hydrate) => {
+    const read = answering(refused)
+    expect(await readClassed(gatewayReading(read), 'a', status)).toEqual(bytes)
+    // Only a cloud-only file is downloaded. That asks the disk each time; a plain second look has to say so.
+    expect(read.mock.calls.map(([, options]) => options?.hydrate)).toEqual([hydrate, hydrate])
+    expect(read.mock.calls[1]?.[1]).toMatchObject(hydrate ? { hydrate } : { again: true })
+  })
+
+  it('stays refused when the second look is refused too, and is not asked a third time', async () => {
+    const read = answering(refused, refused)
+    expect(await readClassed(gatewayReading(read), 'a', 'ok')).toEqual(refused)
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not ask a silent disk again', async () => {
+    const silent: ReadResult = { status: 'unavailable', code: 'EIO' }
+    const read = answering(silent)
+    expect(await readClassed(gatewayReading(read), 'a', 'ok')).toEqual(silent)
+    expect(read).toHaveBeenCalledTimes(1)
   })
 })

@@ -18,19 +18,31 @@ const listed: string[] = []
 /** A file that may not be read here, and which question about it says so. */
 let closed: { call: 'stat' | 'readFile'; name: string } | null = null
 const refuse = (call: 'stat' | 'readFile', path: string): void => {
+  if (refusedOnce?.call === call && path.endsWith(refusedOnce.path)) {
+    refusedOnce = null
+    throw Object.assign(new Error('not allowed'), { code: 'EPERM' })
+  }
   if (closed?.call === call && path.endsWith(closed.name))
     throw Object.assign(new Error('not allowed'), { code: 'EACCES' })
 }
+/** Refused the next time it is asked for this only, as Windows does with a file that is being replaced. */
+let refusedOnce: { call: 'stat' | 'readFile'; path: string } | null = null
+/** A file whose read never ends. */
+let hanging: string | null = null
+/** A folder that gives no listing. */
+let silentFolder: string | null = null
 /** Holds every file read back until it resolves, as a slow disk does. */
 let slow: Promise<void> | null = null
 const storage = {
-  readdir: (path: string) => {
+  readdir: async (path: string) => {
     listed.push(path)
+    if (silentFolder && path.endsWith(silentFolder)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
     return readdir(path)
   },
   readFile: async (path: string): Promise<Buffer> => {
     reads.push(path)
     await slow
+    if (hanging && path.endsWith(hanging)) await new Promise(() => {})
     refuse('readFile', path)
     if (silent && path.endsWith(silent)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
     return readFile(path)
@@ -65,6 +77,9 @@ beforeEach(() => {
   listed.length = 0
   silent = null
   closed = null
+  refusedOnce = null
+  hanging = null
+  silentFolder = null
   slow = null
   useStorageForTests({ fs: storage })
 
@@ -89,6 +104,7 @@ beforeEach(() => {
   file('corrections-laptop.json', [rename(1, 'Northwind SA')])
 })
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   rmSync(folder, { recursive: true, force: true })
 })
@@ -137,6 +153,63 @@ describe('loadAliasMap', () => {
     const { map, complete } = await aliasMapForRemoval(s)
     expect(complete).toBe(false)
     expect([...map.keys()]).toEqual(expect.arrayContaining(['alex-doe', 'northwind']))
+  })
+
+  it.each(['stat', 'readFile'] as const)('has the names of a record that is refused once at %s', async (call) => {
+    refusedOnce = { call, path: 'renewal.json' }
+    expect((await loadAliasMap(s)).has('renewal')).toBe(true)
+  })
+
+  it('gives a removal every rename of the journal although a record runs out of time', async () => {
+    hanging = 'alex-doe.json'
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const names = aliasMapForRemoval(s)
+    await vi.waitFor(() => expect(reads.some((path) => path.endsWith('alex-doe.json'))).toBe(true))
+    await vi.advanceTimersByTimeAsync(5_000) // the time one read is given
+    const { map, complete } = await names
+    expect(complete).toBe(false)
+    expect(map.get('northwind-group')?.id).toBe('northwind')
+    expect(map.get('northwind-sa')?.id).toBe('northwind')
+  })
+
+  it('does not keep a map with a silent record: the next call has every name', async () => {
+    silent = 'renewal.json'
+    await expect(loadAliasMap(s)).rejects.toBeInstanceOf(AliasMapUnavailableError)
+    const partial = await aliasMapForRemoval(s)
+    expect(partial.complete).toBe(false)
+    expect(partial.map.has('alex-doe')).toBe(true)
+    // What the disk did not give is not fetched by stopping the app for a second reader.
+    expect(partial.map.has('renewal')).toBe(false)
+    silent = null
+    expect((await loadAliasMap(s)).has('renewal')).toBe(true)
+  })
+
+  it('calls the map incomplete when a folder gives no listing, not when the folder is not there', async () => {
+    silentFolder = join('entities', 'person')
+    const partial = await aliasMapForRemoval(s)
+    expect(partial.complete).toBe(false)
+    expect(partial.map.has('northwind')).toBe(true)
+    expect(partial.map.has('alex-doe')).toBe(false)
+
+    silentFolder = null
+    rmSync(join(folder, '.brain', 'entities', 'deal'), { recursive: true })
+    const whole = await aliasMapForRemoval(s)
+    expect(whole.complete).toBe(true)
+    expect(whole.map.has('alex-doe')).toBe(true)
+  })
+
+  // Each further read of a stalled disk would only run out of time as well.
+  it('reads no further record once one has run out of time', async () => {
+    for (let i = 0; i < 30; i++) entity('person', `extra-${i}`, `Extra ${i}`)
+    slow = new Promise<void>(() => {})
+    useStorageForTests({ fs: storage, poolSize: 64 }) // room for every read the loader starts at once
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let built: Awaited<ReturnType<typeof aliasMapForRemoval>> | undefined
+    void aliasMapForRemoval(s).then((names) => (built = names))
+    await vi.waitFor(() => expect(reads.length).toBeGreaterThan(0))
+    await vi.advanceTimersByTimeAsync(5_000) // the time one read is given
+    expect(built?.complete).toBe(false)
+    expect(reads.length).toBeLessThan(30)
   })
 
   it('lets a later caller wait for a slow build instead of starting a second one', async () => {

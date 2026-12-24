@@ -4,7 +4,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { exciseDeletedMeeting, updateIndex } from './ingest'
 import { mergeExtraction } from './merge-extraction'
@@ -20,7 +20,13 @@ import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
 import { publishAll, wikiDir } from './publish'
-import { pendingRetractions, resumePendingRetractions, retractMeeting } from './retract-meeting'
+import {
+  callOffConfidentialRetraction,
+  pendingRetractions,
+  resumePendingRetractions,
+  retractMeeting,
+  type UpdateIndex
+} from './retract-meeting'
 import {
   brainDir,
   listEntities,
@@ -34,7 +40,8 @@ import {
   setDealOutcome,
   slugify,
   writeIndex,
-  writeMeetingExtraction
+  writeMeetingExtraction,
+  writePerson
 } from './store'
 import { commitmentKey } from './entity-values'
 import { brainPreservedRelDir } from './brain-root'
@@ -531,6 +538,137 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(readIndex(s).ingested[A]).toBeUndefined()
     expect(readIndex(s).backfillRequested).toBe(true)
     expect(pendingRetractions(s)).toEqual([])
+  })
+
+  /** A retraction that begins and does not finish: the marks cannot be written. */
+  async function beginRetraction(reason: 'delete' | 'confidential' | 'reclassify'): Promise<void> {
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    await retractMeeting(s, A, { reason })
+    boom.mockRestore()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason }])
+  }
+
+  /** A reclassify that stopped half way, the meeting read again, and what a person entered on that reading. */
+  async function readAgainAndEdited(): Promise<void> {
+    await beginRetraction('reclassify')
+    const again = MeetingExtractionSchema.parse({
+      account: { name: 'Nova', sector: 'retail', confidence: 'EXTRACTED' },
+      people: [
+        { name: 'Carol Chen', role: `${MARK} buyer`, org: 'Nova' },
+        { name: 'Dina Dorn', role: `${MARK} lead`, org: 'Nova' }
+      ],
+      deal: { name: 'Nova Pilot', stage: `${MARK}-pilot` },
+      commitments: [
+        { text: `${MARK} send the minutes`, by: 'Carol Chen', quote: '', confidence: 'EXTRACTED' },
+        { text: `${MARK} book the room`, by: 'Carol Chen', quote: '', confidence: 'EXTRACTED' }
+      ]
+    })
+    again.source_file = A
+    again.date = '2026-06-01'
+    await mergeExtraction(s, again, ref(A, '2026-06-01'))
+    await writeMeetingExtraction(s, slugify(A), again)
+    const idx = readIndex(s)
+    idx.ingested[A] = { at: Date.now() + 1000, ok: true }
+    await writeIndex(s, idx)
+    const rejected = { personSlug: 'carol-chen', dealSlug: 'nova-pilot', text: `${MARK} send the minutes` }
+    expect((await rejectCommitment(s, rejected)).ok).toBe(true)
+    const edit = { kind: 'person', id: 'carol-chen', field: 'role', value: 'Sponsor' } as const
+    expect((await updateEntityField(s, edit)).ok).toBe(true)
+    await recordCommitmentMark(s, 'nova-pilot', commitmentKey(`${MARK} book the room`), 'kept')
+  }
+
+  it('keeps what a person entered since that reading, and drops its facts from records nobody edited', async () => {
+    await readAgainAndEdited()
+    expect(readPerson(s, 'dina-dorn')).not.toBeNull()
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(readPerson(s, 'carol-chen')?.role).toBe('Sponsor')
+    expect(Object.keys((await readHumanMarks(s)).commitmentStatus)).toContain(
+      `nova-pilot::${commitmentKey(`${MARK} book the room`)}`
+    )
+    const rejected = readCorrectionsJournal(s).flatMap((e) => (e.kind === 'commitment_reject' ? [e.payload.text] : []))
+    expect(rejected).toContain(`${MARK} send the minutes`)
+    expect(readPerson(s, 'dina-dorn')).toBeNull()
+    expect(readPerson(s, 'bob')?.meetings.map((m) => m.file)).toEqual([B])
+    expect(readDeal(s, 'acme-core')?.meetings.map((m) => m.file)).toContain(B)
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+  })
+
+  it('takes nothing out of a meeting read again while one record gives no answer', async () => {
+    await readAgainAndEdited()
+    // A new record, so the names are read from the disk again.
+    await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+    const records = (): unknown[] => [
+      readPerson(s, 'dina-dorn'),
+      readPerson(s, 'carol-chen'),
+      readDeal(s, 'nova-pilot'),
+      readMeetingExtraction(s, slugify(A))
+    ]
+    const before = records()
+    noAnswer((path) => basename(path) === 'bob.json', 'EIO')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    useStorageForTests()
+    expect(records()).toEqual(before)
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+  })
+
+  /** The index gives no answer from the moment it is to be changed. */
+  const silentIndex: UpdateIndex = (settings, mutate) => {
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+    return updateIndex(settings, mutate)
+  }
+
+  it('keeps the record of a meeting read again when the index stops answering before its row is dropped', async () => {
+    await readAgainAndEdited()
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, silentIndex)
+
+    useStorageForTests()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('calls off a removal the confidential flag began, and has the meeting filed again', async () => {
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+    await beginRetraction('confidential')
+
+    expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(true)
+
+    expect(pendingRetractions(s)).toEqual([])
+    // Asked for on the disk: a quit right after this must not leave it counted as read and without its facts.
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(false)
+  })
+
+  it('does not call off a removal when the index does not take the meeting to be filed again', async () => {
+    await beginRetraction('confidential')
+
+    await expect(callOffConfidentialRetraction(s, A, silentIndex)).rejects.toThrow()
+
+    useStorageForTests()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'confidential' }])
+  })
+
+  it('does not call off the removal of a deleted meeting', async () => {
+    rmSync(join(folder, A))
+    await beginRetraction('delete')
+
+    expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(false)
+
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
+    expect(readIndex(s).ingested[A]).toBeDefined()
   })
 
   it('leaves a half-done reclassify as it is while the index gives no answer', async () => {

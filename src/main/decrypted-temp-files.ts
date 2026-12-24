@@ -27,7 +27,8 @@ export function clearTrackedDecryptedTemps(): void {
 /**
  * Removes the `asktoto-<hex>-*.md` copies of a session that was killed before will-quit could. A PC's temp folder can
  * hold thousands of files, so the app does not wait for the list. It can come after this session has opened a copy of
- * its own: only older ones go. Best effort: a file may be gone or still open.
+ * its own: only older ones go, and those from ahead of a clock that was set back. Best effort: a file may be gone or
+ * still open.
  */
 export async function sweepStaleTempFiles(): Promise<void> {
   const tmp = app.getPath('temp')
@@ -35,8 +36,9 @@ export async function sweepStaleTempFiles(): Promise<void> {
     if (!/^asktoto-[0-9a-f]+-.*\.md$/.test(name)) continue
     const written = await lstat(join(tmp, name)).then(
       (stats) => stats.mtimeMs,
-      () => Infinity
+      () => null
     )
-    if (written < performance.timeOrigin) await unlink(join(tmp, name)).catch(() => undefined)
+    if (written === null || (written >= performance.timeOrigin && written < Date.now() + 60_000)) continue
+    await unlink(join(tmp, name)).catch(() => undefined)
   }
 }

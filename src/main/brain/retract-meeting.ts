@@ -225,22 +225,31 @@ async function resumeReclassified(s: Settings, file: string, began: number, upda
     await retractMeeting(s, file, { reason: 'reclassify' })
     return
   }
-  const fileAgain = (key: string): Promise<void> =>
-    updateIndex(s, (idx) => {
-      delete idx.ingested[key]
-      idx.backfillRequested = true
-      idx.revision += 1
-    })
-  await retractMeetings(s, [file], 'reclassify', fileAgain, () => cleanupProtection(s))
+  const again = (key: string): Promise<void> => fileAgain(s, key, updateIndex)
+  await retractMeetings(s, [file], 'reclassify', again, () => cleanupProtection(s))
 }
 
-/** The flag was taken away before the retraction it began was finished: the next start must not finish it. Says whether
- *  one was begun: it may have taken some of the facts already. */
-export const callOffConfidentialRetraction = (s: Settings, file: string): Promise<boolean> =>
+/** Has the next pass file the meeting again. Rejects when the index did not take that, since it drops a change while it
+ *  gives no answer: the retraction's record must stay then. */
+async function fileAgain(s: Settings, file: string, updateIndex: UpdateIndex): Promise<void> {
+  let taken = false
+  await updateIndex(s, (idx) => {
+    delete idx.ingested[file]
+    idx.backfillRequested = true
+    idx.revision += 1
+    taken = true
+  })
+  if (!taken) throw new Error('the index gave no answer')
+}
+
+/** The flag was taken away before the retraction it began was finished: the next start must not finish it. Some of the
+ *  facts may be gone already, so the meeting is to be filed again. Says whether one was begun. */
+export const callOffConfidentialRetraction = (s: Settings, file: string, updateIndex: UpdateIndex): Promise<boolean> =>
   withEntityLock(async () => {
-    const begun = readPending(s).items[file]?.reason === 'confidential'
-    if (begun) await clearPending(s, file)
-    return begun
+    if (readPending(s).items[file]?.reason !== 'confidential') return false
+    await fileAgain(s, file, updateIndex)
+    await clearPending(s, file)
+    return true
   })
 
 function loadStore(s: Settings): Store {

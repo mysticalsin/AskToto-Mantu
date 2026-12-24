@@ -51,6 +51,12 @@ describe('clean-up of the temp folder at start', () => {
     expect(existsSync(opened)).toBe(true)
   })
 
+  it('removes a copy from ahead of a clock that was set back', async () => {
+    const left = file('asktoto-0a1b-weekly.md', new Date(Date.now() + 3_600_000))
+    await sweepStaleTempFiles()
+    expect(existsSync(left)).toBe(false)
+  })
+
   it('goes on to the next file when one cannot be removed', async () => {
     // A folder under such a name cannot be unlinked on any system.
     mkdirSync(join(temp, 'asktoto-00-held.md'))

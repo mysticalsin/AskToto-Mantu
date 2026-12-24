@@ -300,13 +300,14 @@ describe('the dashboard answer and the store on disk', () => {
     const forgotten = new Promise<void>((resolve) => {
       release = resolve
     })
+    let building: ReturnType<typeof readBrainDashboard> | undefined
     useStorageForTests({
       fs: watchedFs(
         (call, path) => (call === 'read' && basename(path) === 'm.json' ? forgotten : undefined),
-        (path) => void (basename(path) === 'sam-sample.json' && personRead())
+        // The erasure reads the file too, before this build begins.
+        (path) => void (building && basename(path) === 'sam-sample.json' && personRead())
       )
     })
-    let building: ReturnType<typeof readBrainDashboard> | undefined
     whileForgetting.run = async () => {
       whileForgetting.run = null
       // Longer than what this process remembers of them, so the build reads both from the disk.

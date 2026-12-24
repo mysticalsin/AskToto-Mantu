@@ -2,23 +2,14 @@ import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
-import {
-  AccountEntitySchema,
-  DealEntitySchema,
-  PersonEntitySchema,
-  type AccountEntity,
-  type DealEntity,
-  type EntityKind,
-  type MeetingExtraction,
-  type PersonEntity
-} from '@shared/brain'
+import type { AccountEntity, DealEntity, EntityKind, MeetingExtraction, PersonEntity } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
 import { resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
-import { addSuppressedForms, SuppressionListUnreadableError } from './forget-suppress'
-import { makeMatcher, scrubDeep, scrubExtractionOf, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { addSuppressedForms, erasureFinished, SuppressionListUnreadableError } from './forget-suppress'
+import { makeMatcher, scrubEntity, scrubExtractionOf } from './forget-scrub'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
 import { forgetPersonFromAgendaMemory } from './agenda-memory'
@@ -88,7 +79,6 @@ export { scrubExtractionOf } from './forget-scrub'
 
 const SENTINEL_FILE = '\u0000person-erasure'
 const KINDS = ['person', 'account', 'deal'] as const
-const IDENTITY_KEYS = new Set(['id', 'name', 'account', 'schema_version'])
 
 export interface ForgetCounts {
   extractions: number
@@ -139,8 +129,6 @@ function tombstonePointingAt(s: Settings, slug: string): string[] {
   return out
 }
 
-type AnyEntity = PersonEntity | AccountEntity | DealEntity
-
 /** The transcript of a stored extraction when it is still on disk: it says who the counterparts were once `people` cannot. */
 function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   if (!x.source_file) return undefined
@@ -149,15 +137,6 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   } catch {
     return undefined // the transcript was deleted; the stored people list is all the rule has
   }
-}
-
-function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number; kept?: true } {
-  const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
-  if (tallyTotal(tally) === 0) return { e, items: 0 }
-  const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
-  const parsed = schema.safeParse(scrubbed)
-  return parsed.success ? { e: parsed.data as AnyEntity, items: tallyTotal(tally) } : { e, items: 0, kept: true }
 }
 
 export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
@@ -198,7 +177,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
 
   // 1. Suppress first, so a concurrent ingest cannot resurrect while the rest runs.
   try {
-    await addSuppressedForms(s, forms)
+    await addSuppressedForms(s, forms, [id, slug])
   } catch (error) {
     if (!(error instanceof SuppressionListUnreadableError)) throw error
     // Nothing has been written yet. The receipt names no one: only the short id hash.
@@ -355,6 +334,10 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     await rm(join(brainDir(s), 'entities', 'person', `${v}.json`), { force: true })
   }
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'person'))
+  // A mark left behind only costs time when pages are written.
+  await erasureFinished(s, [id, slug]).catch((error) =>
+    mainLog.warn(`[brain] an erasure could not be marked as finished: ${String(error)}`)
+  )
   if (s.publishBrainPages) {
     try {
       await publishIndexes(s, confidential ?? undefined)

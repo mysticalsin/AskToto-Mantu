@@ -128,6 +128,8 @@ export interface ReadOptions extends RequestOptions {
   /** A user-initiated open of this one file, or background-download.ts: skips the dataless check and reads it under a
    *  content permit, waiting for the download for up to a minute. Never for a listing or a search. */
   hydrate?: boolean
+  /** Asks the disk although an earlier failure of this file is still remembered. */
+  again?: boolean
   /** Called (never throwing into the gateway) as a `hydrate` read starts and ends, ok or not. */
   onProgress?: (progress: HydrationProgress) => void
   /** Physical byte ceiling for consumers with a trusted decoded-document budget. */
@@ -673,20 +675,20 @@ export function createStorageGateway({
     },
 
     async read(relPath, options = {}) {
-      const { signal, hydrate } = options
+      const { signal, hydrate, again } = options
       const current = currentRoot()
       if (current.status !== 'ok') return current
       const base = current.root
       const path = underRoot(base, relPath)
       if (!path) return outsideRoot()
-      const remembered = hydrate ? undefined : failures.get(path)
+      const remembered = hydrate || again ? undefined : failures.get(path)
       if (remembered && remembered.expiresAt > performance.now()) return remembered.result
       const request = openRequest(hydrate ? HYDRATE_DEADLINE_MS : CONTENT_DEADLINE_MS, signal)
       try {
         const { result, rememberUnavailable } = await readLocal(base, path, request, options)
         // An explicit open answers for itself: its timeout says nothing about a later listing. Its success
         // does: the bytes are now here, so a remembered 'dataless' must stop answering for this file.
-        if (hydrate && result.status === 'ok') failures.delete(path)
+        if ((hydrate || again) && result.status === 'ok') failures.delete(path)
         if (
           !hydrate &&
           result.status !== 'ok' &&

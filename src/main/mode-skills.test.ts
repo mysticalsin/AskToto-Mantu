@@ -206,13 +206,14 @@ describe('skills read ahead of the first question', () => {
     }
   })
 
-  it('still refuses a file with a wrong hash', async () => {
+  it('still refuses a file with a wrong hash, and has the others at hand', async () => {
     const root = copiedSkills()
     const target = join(root, 'modes', 'interview', 'SKILL.md')
     writeFileSync(target, `${readFileSync(target, 'utf8')}\n# tampered\n`, 'utf8')
     await readSkillsAhead()
     rmSync(root, { recursive: true, force: true })
     expect(() => loadVerifiedSkill('interview')).toThrow(/hash mismatch/)
+    expect(loadVerifiedSkill('sales').id).toBe('sales')
   })
 
   it('says a missing file is missing and keeps the others', async () => {
@@ -221,6 +222,26 @@ describe('skills read ahead of the first question', () => {
     await readSkillsAhead()
     expect(() => loadVerifiedSkill('interview')).toThrow(/missing file/)
     expect(loadVerifiedSkill('sales').id).toBe('sales')
+  })
+
+  // A file can be put right while the app runs: the refusal must not last until the next start.
+  it.each([
+    'a wrong text',
+    'a missing file'
+  ])('gives a skill refused for %s once it is put right, and keeps the loaded ones', async (fault) => {
+    const root = copiedSkills()
+    const target = join(root, 'modes', 'interview', 'SKILL.md')
+    const good = readFileSync(target, 'utf8')
+    if (fault === 'a missing file') rmSync(target)
+    else writeFileSync(target, `${good}\n# tampered\n`, 'utf8')
+    await readSkillsAhead()
+    const sales = loadVerifiedSkill('sales')
+    expect(() => loadVerifiedSkill('interview')).toThrow(ModeSkillIntegrityError)
+
+    writeFileSync(target, good, 'utf8')
+    rmSync(join(root, 'modes', 'sales'), { recursive: true, force: true })
+    expect(loadVerifiedSkill('interview').raw).toBe(good)
+    expect(loadVerifiedSkill('sales')).toBe(sales)
   })
 
   it.each([

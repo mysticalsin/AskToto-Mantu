@@ -44,9 +44,10 @@ export async function readClassed(
   relPath: string,
   status: FileClass['status']
 ): Promise<ReadResult> {
-  const read = (): Promise<ReadResult> => (status === 'ok' ? gateway.read(relPath) : readDownloading(gateway, relPath))
-  const first = await read()
+  const read = (again: boolean): Promise<ReadResult> =>
+    status === 'ok' ? gateway.read(relPath, { again }) : readDownloading(gateway, relPath)
+  const first = await read(false)
   if (!isClosedFile(first)) return first
   await pause(REFUSAL_PASSES_MS)
-  return read()
+  return read(true)
 }

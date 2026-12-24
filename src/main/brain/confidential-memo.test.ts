@@ -156,8 +156,8 @@ describe('readConfidentialMeetingsMemo', () => {
     expect([...(await readConfidentialMeetingsMemo(s))]).toEqual([key])
 
     useStorageForTests({ fs: busyFor((path) => path.endsWith('index.json') || path.endsWith('one.json')) })
-    await expect(readConfidentialMeetings(s)).rejects.toThrow('brain index')
-    await expect(readConfidentialMeetingsMemo(s)).rejects.toThrow('brain index')
+    await expect(readConfidentialMeetings(s)).rejects.toThrow('index file')
+    await expect(readConfidentialMeetingsMemo(s)).rejects.toThrow('index file')
 
     useStorageForTests()
     expect([...(await readConfidentialMeetingsMemo(s))]).toEqual([key])

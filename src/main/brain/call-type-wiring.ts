@@ -181,7 +181,7 @@ export async function listCallTypes(s: Settings): Promise<CallTypeListResult> {
 export async function reingestAfterUnflag(s: Settings, rawFile: string, port: CallTypeIngestPort): Promise<boolean> {
   const key = safeMeetingBasename(rawFile)
   if (!key) return false
-  const begun = await callOffConfidentialRetraction(s, key)
+  const begun = await callOffConfidentialRetraction(s, key, port.updateIndex)
   const row = (await readIndexAsync(s)).ingested[key]
   // Flagging removes the stored extraction. A meeting ingested before the flag keeps its ledger row without a skip
   // reason, so a row with no extraction behind it is stale too.

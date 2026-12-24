@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainRead } from '@shared/brain'
+import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { deferred, mountComponent, type Mounted } from '../test-helpers/hook-runtime'
 import { BrainView } from './BrainView'
 
@@ -37,7 +38,7 @@ describe('the Intelligence tab reads everything once at opening', () => {
         brainStatus: () => Promise.resolve({ meetings: 1, revision }),
         recallList,
         brainAttention: () => Promise.resolve({ items: [] }),
-        getSettings: () => new Promise(() => undefined)
+        getSettings: () => Promise.resolve(DEFAULT_SETTINGS)
       }
     })
   })

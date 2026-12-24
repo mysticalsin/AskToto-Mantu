@@ -1,16 +1,43 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import {
+  DealEntitySchema,
+  MeetingExtractionSchema,
+  PersonEntitySchema,
+  type MeetingExtraction,
+  type MeetingRef
+} from '@shared/brain'
 
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
 const wiki = vi.hoisted(() => ({ fail: false, refuse: false }))
 const copies = vi.hoisted(() => ({ unreadable: 0 }))
+const silentReads = vi.hoisted(() => new Set<string>())
+vi.mock('../transcripts', async (orig) => {
+  const real = await orig<typeof import('../transcripts')>()
+  return {
+    ...real,
+    readSavedFile: (path: string): string => {
+      if (silentReads.has(path)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      return real.readSavedFile(path)
+    }
+  }
+})
 vi.mock('./retract-copies', async (orig) => {
   const real = await orig<typeof import('./retract-copies')>()
   return {
@@ -39,7 +66,7 @@ import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
 import { mergeExtraction } from './merge-extraction'
-import { publishAll, wikiDir } from './publish'
+import { publishAll, publishEntity, wikiDir } from './publish'
 import {
   brainDir,
   listEntities,
@@ -51,6 +78,7 @@ import {
   purgeBrain,
   readPerson,
   slugify,
+  writeDeal,
   writeIndex,
   writeMeetingExtraction,
   writePerson
@@ -286,6 +314,7 @@ beforeEach(async () => {
   wiki.refuse = false
   copies.unreadable = 0
   wiki.fail = false
+  silentReads.clear()
   useStorageForTests()
   folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
   s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true } as Settings
@@ -488,11 +517,10 @@ describe('forgetPerson while the disk does not answer', () => {
     noAnswer((path) => basename(path) === 'bo-larsen.json', 'EIO')
   }
 
-  /** What still names him, apart from the entity files a retry needs. The wiki's index is not judged here. */
+  /** What still names him, apart from the person files a retry needs. */
   const stillNamed = (): string[] => {
     const entities = join(brainDir(s), 'entities', 'person').replace(folder, '')
-    const index = join(wikiDir(s), 'index.md').replace(folder, '')
-    return filesContaining('quentin', 'vale').filter((path) => !path.startsWith(entities) && path !== index)
+    return filesContaining('quentin', 'vale').filter((path) => !path.startsWith(entities))
   }
 
   it('erases him everywhere it can when an unrelated file is silent, and a later run completes', async () => {
@@ -505,8 +533,62 @@ describe('forgetPerson while the disk does not answer', () => {
     expect(readPerson(s, 'quentin-vale')).not.toBeNull() // still names the forms, for the next run
 
     useStorageForTests()
+    await publishAll(s) // his record is still there: neither his page nor his index line comes back
+    expect(stillNamed()).toEqual([])
     expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('removes the page of a silent record that names him, and keeps the pages of others', async () => {
+    const deal = DealEntitySchema.parse({
+      id: 'side-deal',
+      name: 'Side Deal',
+      account: 'Acme',
+      stage: '',
+      commitments: [{ text: 'Call back', by: NAME, meeting: B }]
+    })
+    await writeDeal(s, 'side-deal', deal)
+    await publishEntity(s, 'deal', 'side-deal')
+    const page = join(wikiDir(s), 'deals', 'side-deal.md')
+    expect(readFileSync(page, 'utf8')).toContain(NAME)
+    // Neither the gateway nor a direct read gets an answer. The old time makes the record be read, not remembered.
+    const record = join(brainDir(s), 'entities', 'deal', 'side-deal.json')
+    utimesSync(record, new Date(0), new Date(0))
+    silentReads.add(record)
+    noAnswer((path) => path === record, 'EIO')
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: false })
+
+    expect(existsSync(page)).toBe(false)
+    expect(existsSync(join(wikiDir(s), 'people', 'dana-roe.md'))).toBe(true)
+
+    // The disk answers again and the pages are written before the erasure is run again: the record still names him.
+    silentReads.clear()
+    useStorageForTests()
+    await publishAll(s)
+    expect(readFileSync(page, 'utf8')).toContain('Side Deal')
+    expect(readFileSync(page, 'utf8')).not.toMatch(/quentin|vale/i)
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('leaves someone whose name is one of his aliases on the pages', async () => {
+    const his = readPerson(s, 'quentin-vale')
+    if (!his) throw new Error('not seeded')
+    await writePerson(s, 'quentin-vale', { ...his, aliases: [...his.aliases, 'Robin'] })
+    const robin = { id: 'robin', name: 'Robin', meetings: [ref(B, '2026-06-02')] }
+    await writePerson(s, 'robin', PersonEntitySchema.parse(robin))
+    const listed = (): boolean => readFileSync(join(wikiDir(s), 'index.md'), 'utf8').includes('people/robin.md')
+
+    await silentBystander()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: false })
+    expect(listed()).toBe(true)
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    await publishAll(s)
+    expect(listed()).toBe(true)
+    expect(existsSync(join(wikiDir(s), 'people', 'robin.md'))).toBe(true)
   })
 
   it('does not call a name unknown while a silent file may be theirs', async () => {
@@ -524,6 +606,8 @@ describe('forgetPerson while the disk does not answer', () => {
 
     expect(result).toMatchObject({ ok: true, found: true, complete: false })
     expect(existsSync(page)).toBe(false)
+    // The index cannot be written again either, and the old one lists him.
+    expect(existsSync(join(wikiDir(s), 'index.md'))).toBe(false)
     expect(stillNamed()).toEqual([])
   })
 })
@@ -553,6 +637,7 @@ describe('no resurrection after the erasure', () => {
     await forgetPerson(s, 'quentin-vale')
     const text = readFileSync(join(brainDir(s), 'forgotten.json'), 'utf8')
     expect(text).not.toMatch(/quentin|vale/i)
+    expect(JSON.parse(text).unfinished).toEqual([]) // pages are written without a second look again
     expect(isSuppressed(s, 'Dana Roe')).toBe(false)
     const clean = MeetingExtractionSchema.parse({ people: [{ name: 'Dana Roe', role: null, org: null }] })
     expect(suppressForgotten(s, clean)).toEqual({ extraction: clean, changed: 0 })

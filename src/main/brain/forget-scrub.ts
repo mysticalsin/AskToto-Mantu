@@ -9,7 +9,17 @@
  * a stored meeting extraction, shared by Forget person, ingest and the second pass.
  */
 import { createHash } from 'node:crypto'
-import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
+import {
+  AccountEntitySchema,
+  DealEntitySchema,
+  MeetingExtractionSchema,
+  PersonEntitySchema,
+  type AccountEntity,
+  type DealEntity,
+  type EntityKind,
+  type MeetingExtraction,
+  type PersonEntity
+} from '@shared/brain'
 
 export type Matcher = (text: string) => boolean
 
@@ -112,6 +122,20 @@ export function scrubDeep<T>(value: T, m: Matcher, tally: ScrubTally, protectTop
 }
 
 export const tallyTotal = (t: ScrubTally): number => t.removed + t.blanked
+
+export type AnyEntity = PersonEntity | AccountEntity | DealEntity
+
+const IDENTITY_KEYS = new Set(['id', 'name', 'account', 'schema_version'])
+
+/** A record without what it says of the person. `kept`: it would no longer be one, so it is as it was. */
+export function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number; kept?: true } {
+  const tally: ScrubTally = { removed: 0, blanked: 0 }
+  const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
+  if (tallyTotal(tally) === 0) return { e, items: 0 }
+  const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
+  const parsed = schema.safeParse(scrubbed)
+  return parsed.success ? { e: parsed.data as AnyEntity, items: tallyTotal(tally) } : { e, items: 0, kept: true }
+}
 
 /** The `Them (Name)` label of a saved transcript line (the line format brain-call-metrics.ts measures). */
 const THEM_LABEL = /^\*\*\[[^\]]*\]\s+Them\s*\(([^)]*)\):\*\*/

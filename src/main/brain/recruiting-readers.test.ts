@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({
 }))
 vi.mock('./store', () => ({
   loadIndexForStatus: async () => ({ ingested: m.ingested, revision: 1, warnings: [] }),
+  usableIndexAsync: async () => ({ index: { ingested: m.ingested } }),
   loadGraph: async () => ({ nodes: [], edges: [] }),
   // Answers nothing, so the dashboard asks the single loaders below.
   loadJsonBatch: async (_s: unknown, rels: readonly string[]) => rels.map(() => null),

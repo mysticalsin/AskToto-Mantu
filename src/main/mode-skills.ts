@@ -172,7 +172,11 @@ export function loadVerifiedSkill(id: ModeSkillId): LoadedSkill {
   try {
     return readVerifiedSkill(id)
   } catch (error) {
-    texts = new Map() // what was refused is read again at the next question: it may have been put right
+    // What was refused is read again at the next question: it may have been put right. The other skills stay read.
+    const shipped = lock().skills[id]
+    if (shipped) texts.delete(join(resolveSkillsRoot(), shipped.path))
+    if (overlayRoot)
+      for (const path of [overlayLockPath(overlayRoot), join(overlayRoot, overlaySkillRelPath(id))]) texts.delete(path)
     throw error
   }
 }

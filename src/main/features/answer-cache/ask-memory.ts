@@ -64,7 +64,7 @@ export interface AskMemoryHost extends Pick<AnswerCacheAskDeps, 'cache' | 'audit
 
 const RANK: Record<string, number> = { base: 0, think: 1, deep: 2 }
 /** A saved answer that takes longer than this to check is not worth the wait: the question is answered afresh. */
-const LOOK_MS = 1_000
+const CHECK_MS = 2_000
 
 export function createAskMemory(host: AskMemoryHost) {
   const { req, settings } = host
@@ -90,7 +90,7 @@ export function createAskMemory(host: AskMemoryHost) {
 
   async function holds(entry: CachedGeneralAnswer, general: boolean): Promise<boolean> {
     const { basis, answeredBy } = entry
-    await settleWithin(host.proofs.look(), LOOK_MS, 'the second brain did not answer in time')
+    await host.proofs.look()
     const stamp = host.proofs.stamp()
     if (!basis || !answeredBy || stamp === null) return false
     if ((RANK[answeredBy.tier] ?? -1) < needs) return false
@@ -142,7 +142,7 @@ export function createAskMemory(host: AskMemoryHost) {
                 questionType: classifyQuestionType(prompt, { vision: false })
               })
           },
-          (entry) => holds(entry, general !== null)
+          (entry) => settleWithin(holds(entry, general !== null), CHECK_MS, 'the check took too long')
         )
       } catch {
         return false

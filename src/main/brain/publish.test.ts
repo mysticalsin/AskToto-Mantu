@@ -965,6 +965,29 @@ describe('publish.ts — Task MI-5 markdown mirror', () => {
       expect(existsSync(card())).toBe(true)
     })
 
+    it('finishes a run that only had cards to remove, though the names give no answer', async () => {
+      const cardOf = (file: string): string => join(wikiDir(s), 'meetings', `${slugify(file)}.md`)
+      for (const file of ['gone.md', 'secret.md']) {
+        writeMeetingFile(folder, file, { date: '2026-01-01' })
+        await writeMeetingExtraction(s, slugify(file), MeetingExtractionSchema.parse({ source_file: file }))
+      }
+      await publishAll(s)
+      expect(existsSync(cardOf('gone.md'))).toBe(true)
+      expect(existsSync(cardOf('secret.md'))).toBe(true)
+      rmSync(join(folder, 'gone.md'))
+      writeMeetingFile(folder, 'secret.md', { date: '2026-01-01', confidential: true })
+      // A new record, so the names are read from the disk again, and this one does not answer.
+      await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+      onEveryAsk((path) => {
+        if (path.endsWith('sam-sample.json')) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      })
+
+      await publishAll(s)
+
+      expect(existsSync(cardOf('gone.md'))).toBe(false)
+      expect(existsSync(cardOf('secret.md'))).toBe(false)
+    })
+
     // Its file name can be one of the owner's own meetings, and the card there is that meeting's.
     it('keeps the own card when a shared-folder meeting of the same name is removed', async () => {
       expect(await removeMeetingCard(s, `team/sample/${name}`)).toBe(true)

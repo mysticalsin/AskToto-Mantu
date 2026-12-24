@@ -862,6 +862,16 @@ describe('failure memory (F2-F3)', () => {
     expect(fs.calls.filter((call) => call === 'stat a.md')).toHaveLength(2)
   })
 
+  it('a read that is told to ask again passes over the remembered failure, and its success ends it', async () => {
+    const fs = memoryFs({ 'a.md': 'A' })
+    fs.fail('stat', 'a.md', 'EPERM') // the first one only
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+    expect(await gateway.read('a.md')).toEqual({ status: 'unavailable', code: 'EPERM' })
+
+    expect(await gateway.read('a.md', { again: true })).toMatchObject({ status: 'ok' })
+    expect(await gateway.read('a.md')).toMatchObject({ status: 'ok' })
+  })
+
   it('a read that times out is answered from memory for 60 s, then tried again', async () => {
     const fs = memoryFs({ 'a.md': 'A' })
     const heldA = fs.hold('readFile', 'a.md')

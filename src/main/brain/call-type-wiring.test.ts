@@ -180,6 +180,17 @@ describe('confidential unflag and recruiting policy', () => {
     expect(await reingestAfterUnflag(s, FILE, port())).toBe(true)
   })
 
+  it('reads the meeting again when a removal had begun, though its row and extraction look fine', async () => {
+    m.index.ingested[FILE] = { at: 1, ok: true, attempts: 0 }
+    m.extractions[FILE.replace('.md', '')] = {} as MeetingExtraction
+    m.callOff.mockResolvedValueOnce(true)
+    const p = port()
+
+    expect(await reingestAfterUnflag(s, FILE, p)).toBe(true)
+
+    expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
+  })
+
   it('retracts every recruiting extraction with S1 and leaves the others', async () => {
     const rec = {
       call_type: { category: 'recruiting', source: 'mode', confidence: 0.9 },

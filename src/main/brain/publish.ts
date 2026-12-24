@@ -29,7 +29,8 @@ import { listEntities, readAccount, readDeal, readMeetingExtraction, listMeeting
 import { AliasMapUnavailableError, loadAliasMap } from './alias-map-load'
 import { resolveEntitySlug, type AliasMap } from './corrections'
 import { isUser, readContact } from './who-said'
-import { erasedPeople } from './forget-suppress'
+import { scrubEntity, type AnyEntity } from './forget-scrub'
+import { unfinishedErasures } from './forget-suppress'
 import {
   AGENTS_MD,
   AI_NOTICE,
@@ -346,12 +347,19 @@ function renderDealPage(d: DealEntity, confidential: Set<string>): string {
 
 // ── Public entity publish/remove ──────────────────────────────────────────────────────────────────────
 
-/** Reads people for a page. An erased one is not there, though their record stays until the erasure is complete. */
-function contactReader(s: Settings): (id: string) => PersonEntity | null {
-  const erased = erasedPeople(s)
-  return (id) => {
-    const person = readContact(s, id)
-    return person && !erased(person) ? person : null
+/** Reads records for pages. Until an erasure has come to its end its person is not there, though their record is, and
+ *  no other record says anything of them. */
+function recordsForPages(s: Settings) {
+  const erasures = unfinishedErasures(s)
+  const shown = <E extends AnyEntity>(kind: EntityKind, record: E | null): E | null => {
+    if (!record || !erasures) return record
+    const { e, kept } = scrubEntity(kind, record, erasures.mentions)
+    return kept ? null : (e as E)
+  }
+  return {
+    person: (id: string) => (erasures?.isErased(id) ? null : shown('person', readContact(s, id))),
+    account: (id: string) => shown('account', readAccount(s, id)),
+    deal: (id: string) => shown('deal', readDeal(s, id))
   }
 }
 
@@ -372,20 +380,21 @@ export async function publishEntity(
   if (!confidential) return false
   let md: string | null = null
   let meetings: MeetingRef[] = []
+  const records = recordsForPages(s)
   if (kind === 'person') {
-    const p = contactReader(s)(id)
+    const p = records.person(id)
     if (p) {
       meetings = p.meetings
       md = renderPersonPage(p, confidential)
     }
   } else if (kind === 'account') {
-    const a = readAccount(s, id)
+    const a = records.account(id)
     if (a) {
       meetings = a.meetings
       md = renderAccountPage(a, confidential)
     }
   } else {
-    const d = readDeal(s, id)
+    const d = records.deal(id)
     if (d) {
       meetings = d.meetings
       md = renderDealPage(d, confidential)
@@ -588,14 +597,9 @@ function topByActivity<T extends { id?: string; name: string; meetings: MeetingR
   )
 }
 
-function readAllMeetingRefs(s: Settings, contact: (id: string) => PersonEntity | null): MeetingRef[] {
+function meetingRefsOf(entities: readonly AnyEntity[]): MeetingRef[] {
   const seen = new Map<string, MeetingRef>()
-  for (const kind of ['person', 'account', 'deal'] as const) {
-    for (const id of listEntities(s, kind)) {
-      const e = kind === 'person' ? contact(id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
-      for (const m of e?.meetings ?? []) if (!seen.has(m.file)) seen.set(m.file, m)
-    }
-  }
+  for (const e of entities) for (const m of e.meetings) if (!seen.has(m.file)) seen.set(m.file, m)
   return [...seen.values()]
 }
 
@@ -606,18 +610,18 @@ export async function publishIndexes(s: Settings, knownConfidential?: Set<string
   ensureWikiDirs(s)
   const confidential = knownConfidential ?? (await readConfidentialMeetings(s))
 
+  const records = recordsForPages(s)
   const accounts = listEntities(s, 'account')
-    .map((id) => readAccount(s, id))
+    .map(records.account)
     .filter((a): a is AccountEntity => !!a)
-  const contact = contactReader(s)
   const people = listEntities(s, 'person')
-    .map(contact)
+    .map(records.person)
     .filter((p): p is PersonEntity => !!p)
   const deals = listEntities(s, 'deal')
-    .map((id) => readDeal(s, id))
+    .map(records.deal)
     .filter((d): d is DealEntity => !!d)
 
-  const recentMeetings = timelineRows(readAllMeetingRefs(s, contact), confidential).slice(0, 20)
+  const recentMeetings = timelineRows(meetingRefsOf([...people, ...accounts, ...deals]), confidential).slice(0, 20)
   const topAccounts = topByActivity(accounts, confidential, 10)
   const topPeople = topByActivity(people, confidential, 10)
   const topDeals = topByActivity(deals, confidential, 10)

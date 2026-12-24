@@ -141,6 +141,14 @@ async function read(folder: string, root: string): Promise<Names> {
     return read.status === 'ok' ? read.bytes : nothing(read)
   }
 
+  // Started first: a record that runs out of time must not leave a removal without every rename and merge.
+  const readingJournals = Promise.all(
+    journals.map(async (name) => {
+      const rel = join(root, name)
+      const bytes = await bytesOf(rel, classes.get(rel))
+      return { name, file: bytes && parseJournalBytes(bytes, join(folder, rel)) }
+    })
+  )
   const raws = new Map<string, unknown>()
   await mapWithConcurrency(entities, READS_AT_ONCE, async ({ id, rel }) => {
     const path = join(folder, rel)
@@ -172,13 +180,10 @@ async function read(folder: string, root: string): Promise<Names> {
 
   let primary: ParsedJournalFile = { status: 'absent' }
   const siblings: Array<[string, ParsedJournalFile]> = []
-  for (const name of journals) {
-    const rel = join(root, name)
-    const bytes = await bytesOf(rel, classes.get(rel))
-    if (!bytes) continue
-    const parsed = parseJournalBytes(bytes, join(folder, rel))
-    if (name === JOURNAL) primary = parsed
-    else siblings.push([name, parsed])
+  for (const { name, file } of await readingJournals) {
+    if (!file) continue
+    if (name === JOURNAL) primary = file
+    else siblings.push([name, file])
   }
 
   const map = entityAliasMap(
