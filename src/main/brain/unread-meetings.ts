@@ -6,6 +6,8 @@ import { basename, join } from 'node:path'
 import type { BrainIndex } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
+import { mapWithConcurrency } from '../infra/concurrency'
+import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { resolveMeetingsFolder } from '../infra/storage/paths'
 import { APP_NOTE_FILE, readSourceText } from './inputs'
 import { newestFirst } from './inputs-order'
@@ -22,7 +24,9 @@ export interface UnreadMeeting {
 
 /** The most meetings whose note is opened for a title; a longer backlog lists its newest ones and counts them all. */
 const LIMIT = 200
-const headers = new Map<string, { version: string; header: Omit<UnreadMeeting, 'state' | 'file'> | null }>()
+/** Few enough that a note on a slow folder is not timed out waiting behind the others. */
+const NOTES_AT_ONCE = 4
+const headers = new Map<string, { version: string; header: Omit<UnreadMeeting, 'state' | 'file'> }>()
 
 /** The names under `attendees:` in the frontmatter, without their e-mail addresses. */
 function attendeesOf(text: string): string[] {
@@ -54,27 +58,40 @@ export async function unreadMeetings(
     isPendingIngestRecord(record) ? 'waiting' : 'failed'
   const total = { waiting: 0, failed: 0 }
   for (const { record } of rows) total[stateOf(record)] += 1
-  const out: UnreadMeeting[] = []
-  for (const { key, record } of newestFirst(rows).slice(0, LIMIT)) {
-    const version = record.sourceVersion ?? String(record.at)
-    let cached = headers.get(key)
-    if (cached?.version !== version) {
-      const source = await readSourceText(join(resolveMeetingsFolder(s), key))
-      // A note that is gone, not on this device, or covered by a retention rule is not listed.
-      if (source.status !== 'ok' || retentionGate(s, source.text)) {
-        total[stateOf(record)] -= 1
-        continue
-      }
-      const fields = readMeetingFields(source.text)
-      const header = {
-        title: fields.title || key.replace(/\.md$/, ''),
-        date: (fields.date || '').slice(0, 10),
-        attendees: attendeesOf(source.text)
-      }
-      cached = { version, header }
-      headers.set(key, cached)
+  const shown = newestFirst(rows).slice(0, LIMIT)
+  const folder = resolveMeetingsFolder(s)
+  // A kept header stands only for the file it was read from: a note flagged confidential after the confidential set
+  // was taken has a new stamp, though its ledger version has not moved.
+  const looked = await classifyAll(
+    storageAt(folder),
+    shown.map(({ key }) => key)
+  )
+  const found = await mapWithConcurrency(shown, NOTES_AT_ONCE, async ({ key, record }) => {
+    const file = looked.get(key)
+    const stamp =
+      file && 'version' in file ? `${file.version.mtimeMs}:${file.version.ctimeMs}:${file.version.size}` : ''
+    const version = `${record.sourceVersion ?? record.at}:${stamp}`
+    const cached = headers.get(key)
+    // No stamp means this look got no answer: the note is then asked about on its own below.
+    if (stamp && cached?.version === version) return cached
+    const source = await readSourceText(join(folder, key))
+    // A note that is gone, not on this device, or covered by a retention rule (a confidential flag set since the
+    // confidential set was taken is one) is not listed.
+    if (source.status !== 'ok' || retentionGate(s, source.text)) return undefined
+    const fields = readMeetingFields(source.text)
+    const header = {
+      title: fields.title || key.replace(/\.md$/, ''),
+      date: (fields.date || '').slice(0, 10),
+      attendees: attendeesOf(source.text)
     }
-    if (cached.header) out.push({ file: key, ...cached.header, state: stateOf(record) })
-  }
+    headers.set(key, { version, header })
+    return { version, header }
+  })
+  const out: UnreadMeeting[] = []
+  shown.forEach(({ key, record }, i) => {
+    const header = found[i]?.header
+    if (header) out.push({ file: key, ...header, state: stateOf(record) })
+    else total[stateOf(record)] -= 1
+  })
   return { unread: out, unread_total: total }
 }

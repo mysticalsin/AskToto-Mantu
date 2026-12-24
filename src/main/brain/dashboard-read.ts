@@ -1,4 +1,6 @@
+import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { AccountEntitySchema, DealEntitySchema, MeetingExtractionSchema, PersonEntitySchema } from '@shared/brain'
 import { isSalesReadable } from '@shared/call-type-visibility'
 import { withoutCoaching } from '@shared/brain-coaching-gate'
 import { readBrainRetentionPolicy } from './retention-stage'
@@ -14,32 +16,54 @@ import {
   loadAccount,
   loadDeal,
   loadEntitySlugs,
+  loadJsonBatch,
   loadMeetingExtraction,
   loadMeetingExtractionSlugs,
   slugify
 } from './store'
 import { isUsersEntry, ownLedger } from './who-said'
-import { compileBrainOntology, confidentialSetFingerprint, projectCompiledBrainGraph } from './ontology-engine'
+import {
+  clearOntologyCache,
+  compileBrainOntology,
+  confidentialSetFingerprint,
+  projectCompiledBrainGraph
+} from './ontology-engine'
+import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
+import { brainRelDir } from './brain-root'
+import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { excludeConfidentialFromEntity } from './context-retention'
-import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
+import { AGENDA_MEMORY_FILE, readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
 import { askAboutSnapshotFiles, forgetSnapshotFileQuestions } from './snapshot-files'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
-const MAX_SNAPSHOT_CACHE_ENTRIES = 8
 
 type BrainStatusCounts = { people: number; accounts: number; deals: number; nodes: number; edges: number }
 let brainStatusCountsCache: { partitionKey: string; revision: number; counts: BrainStatusCounts } | null = null
 
-const dashboardSnapshotCache = new Map<string, Awaited<ReturnType<typeof computeBrainDashboard>>>()
+/** Only the newest finished answer: the write counter only rises, so an older one is rarely asked for again, and each
+ *  holds the whole library. */
+let kept: {
+  key: string
+  partitionKey: string
+  writeGen: number
+  index: string
+  value: Awaited<ReturnType<typeof computeBrainDashboard>>
+} | null = null
+/** The confidential meetings each answer was built without, so what is added to it leaves out the same ones. */
+const confidentialOfAnswer = new WeakMap<object, ReadonlySet<string>>()
+
+export function dashboardConfidentialSet(answer: object): ReadonlySet<string> | undefined {
+  return confidentialOfAnswer.get(answer)
+}
 const dashboardInFlight = new Map<string, Promise<Awaited<ReturnType<typeof computeBrainDashboard>>>>()
 
 export function clearDashboardSnapshotCache(): void {
-  dashboardSnapshotCache.clear()
+  kept = null
   dashboardInFlight.clear()
   forgetSnapshotFileQuestions()
 }
@@ -146,6 +170,55 @@ function decisionsForLiveDeals(
   return out
 }
 
+/** The index and the agenda memory as they are on disk. Another computer that syncs the folder, and the agenda sync
+ *  here, change them without moving this process's write counter. Null when the disk did not answer for one. */
+async function diskIdentity(s: Settings): Promise<{ index: string; agenda: string } | null> {
+  const rels = ['index.json', AGENDA_MEMORY_FILE].map((file) => join(brainRelDir(), file))
+  const classes = await classifyAll(storageAt(resolveMeetingsFolder(s)), rels)
+  const [index, agenda] = rels.map((rel) => {
+    const found = classes.get(rel)
+    if (!found) return null
+    if ('version' in found) return `${found.version.mtimeMs}:${found.version.ctimeMs}:${found.version.size}`
+    return found.status === 'missing' ? 'absent' : null
+  })
+  return index && agenda ? { index, agenda } : null
+}
+
+/** The files of several kinds, loaded in one batch: all are classified before the first is read. Batches running side
+ *  by side would keep each other's reads waiting behind their classification, and a slow disk then times them out.
+ *  The batch answers null both for a file that is not there and for one it did not reach in time, so each null is
+ *  asked about again on its own before it is left out. */
+function brainBatch(s: Settings) {
+  const files: Array<{ rel: string; parse: (v: unknown) => unknown; one: () => Promise<unknown> }> = []
+  let loaded: unknown[] = []
+  return {
+    /** Adds one kind; call what it returns after load(). */
+    add<T>(
+      dir: string,
+      slugs: readonly string[],
+      parse: (v: unknown, slug: string) => T,
+      one: (s: Settings, slug: string) => Promise<T | null>
+    ): () => Array<T | null> {
+      const from = files.length
+      for (const slug of slugs) {
+        const rel = join(dir, `${slug}.json`)
+        files.push({ rel, parse: (v) => parse(v, slug), one: () => one(s, slug) })
+      }
+      return () => loaded.slice(from, from + slugs.length) as Array<T | null>
+    },
+    async load(): Promise<void> {
+      const byRel = new Map(files.map((file) => [file.rel, file]))
+      const found = await loadJsonBatch(
+        s,
+        files.map((file) => file.rel),
+        (v, rel) => byRel.get(rel)!.parse(v),
+        READ_CONCURRENCY
+      )
+      loaded = await mapWithConcurrency(files, READ_CONCURRENCY, async (file, i) => found[i] ?? file.one())
+    }
+  }
+}
+
 async function computeBrainDashboard(
   s: Settings,
   partitionKey: string,
@@ -162,15 +235,37 @@ async function computeBrainDashboard(
     loadMeetingExtractionSlugs(s),
     readDecisionsForDashboard(s)
   ])
-  const [people, accounts, deals, meetings] = await Promise.all([
-    mapWithConcurrency(personSlugs, READ_CONCURRENCY, (slug) => loadPerson(s, slug)),
-    mapWithConcurrency(accountSlugs, READ_CONCURRENCY, (slug) => loadAccount(s, slug)),
-    mapWithConcurrency(dealSlugs, READ_CONCURRENCY, (slug) => loadDeal(s, slug)),
-    mapWithConcurrency(meetingSlugs ?? [], READ_CONCURRENCY, (slug) => loadMeetingExtraction(s, slug)).then(
-      // Recruiting calls live in their own context (D4): never in the sales dashboard.
-      (all) => all.filter(isSalesReadable)
-    )
-  ])
+  const batch = brainBatch(s)
+  const peopleLoaded = batch.add(
+    join('entities', 'person'),
+    personSlugs,
+    (v, slug) => migratePerson(PersonEntitySchema.parse(v), slug),
+    loadPerson
+  )
+  const accountsLoaded = batch.add(
+    join('entities', 'account'),
+    accountSlugs,
+    (v, slug) => migrateAccount(AccountEntitySchema.parse(v), slug),
+    loadAccount
+  )
+  const dealsLoaded = batch.add(
+    join('entities', 'deal'),
+    dealSlugs,
+    (v, slug) => migrateDeal(DealEntitySchema.parse(v), slug),
+    loadDeal
+  )
+  const meetingsLoaded = batch.add(
+    'meetings',
+    meetingSlugs ?? [],
+    (v) => MeetingExtractionSchema.parse(v),
+    loadMeetingExtraction
+  )
+  await batch.load()
+  const people = peopleLoaded()
+  const accounts = accountsLoaded()
+  const deals = dealsLoaded()
+  // Recruiting calls live in their own context (D4): never in the sales dashboard.
+  const meetings = meetingsLoaded().filter(isSalesReadable)
   // Source receipts bind private on-device paths/bytes to ingestion. Keep them Main-only even though the
   // dashboard needs the ordinary meeting refs and extraction fields.
   const stripMeetingReceipt = <T extends { sourceRootId?: string }>(meeting: T) => {
@@ -365,36 +460,48 @@ export async function readBrainDashboard(s: Settings) {
   const partitionKey = safeBrainPartitionKey(s)
   const writeGen = safeBrainWriteGen()
   const coachingAllowed = readBrainRetentionPolicy(s).coaching
-  const confidential = await readConfidentialMeetingsMemo(s).catch(() => new Set<string>())
+  // A check that failed leaves its set unknown: that answer is neither kept nor lent to anyone else.
+  let checked = true
+  const confidential = await readConfidentialMeetingsMemo(s).catch(() => {
+    checked = false
+    return new Set<string>()
+  })
   const confidentialKey = confidentialSetFingerprint(confidential)
-  const cacheable = canCacheDashboardSnapshot()
-  const cacheKey = `${partitionKey}\0${writeGen}\0${coachingAllowed ? '1' : '0'}\0${confidentialKey}\0${s.profile?.name ?? ''}`
-
-  if (cacheable) {
-    const hit = dashboardSnapshotCache.get(cacheKey)
-    if (hit) {
-      dashboardSnapshotCache.delete(cacheKey)
-      dashboardSnapshotCache.set(cacheKey, hit)
-      return hit
-    }
-    const existing = dashboardInFlight.get(cacheKey)
-    if (existing) return existing
+  const disk = checked && canCacheDashboardSnapshot() ? await diskIdentity(s) : null
+  const compute = async () => {
+    const answer = await computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential)
+    if (checked) confidentialOfAnswer.set(answer, confidential)
+    return answer
   }
+  if (!disk) return compute()
+  const cacheKey = [
+    partitionKey,
+    writeGen,
+    coachingAllowed ? '1' : '0',
+    confidentialKey,
+    s.profile?.name ?? '',
+    disk.index,
+    disk.agenda
+  ].join('\0')
 
-  const promise = computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential)
-  if (!cacheable) return promise
+  if (kept?.key === cacheKey) return kept.value
+  const existing = dashboardInFlight.get(cacheKey)
+  if (existing) return existing
+  // The compiled ontology is keyed by the revision and the write counter. A store changed from outside can keep both.
+  if (kept?.partitionKey === partitionKey && kept.writeGen === writeGen && kept.index !== disk.index) {
+    clearOntologyCache(partitionKey)
+  }
+  // Let go of the old answer before the new one is built.
+  kept = null
 
+  const promise = compute()
   dashboardInFlight.set(cacheKey, promise)
   try {
-    const result = await promise
+    const value = await promise
     if (safeBrainPartitionKey(s) === partitionKey && safeBrainWriteGen() === writeGen) {
-      if (dashboardSnapshotCache.size >= MAX_SNAPSHOT_CACHE_ENTRIES && !dashboardSnapshotCache.has(cacheKey)) {
-        const oldest = dashboardSnapshotCache.keys().next().value
-        if (oldest !== undefined) dashboardSnapshotCache.delete(oldest)
-      }
-      dashboardSnapshotCache.set(cacheKey, result)
+      kept = { key: cacheKey, partitionKey, writeGen, index: disk.index, value }
     }
-    return result
+    return value
   } finally {
     if (dashboardInFlight.get(cacheKey) === promise) {
       dashboardInFlight.delete(cacheKey)
