@@ -11,6 +11,16 @@ timestamp, the signed-in actor's email (security and data events), and event-spe
 basename, provider id, counts). Transcript text, prompts, and key material are never written —
 `auditLog`'s contract and the crash path's `redactSecrets` enforce it.
 
+## When a record is written
+
+A record is on the disk when the action goes on. The exception is a disk that hangs: while it lets a small
+question of the app wait for a tenth of a second or more, records wait in memory, in order and with the
+time they happened. They are written once it answers, after about five minutes without an answer, or when
+the app or the Windows session ends. Writing them at once would stop the whole app for as long as the disk
+hangs. An app that was itself busy for that long cannot tell the difference, so a record made right after
+that, and every `app.stall` record, waits for one quick answer first: a few milliseconds on a healthy disk.
+An app that is killed while records wait loses them; the chain below stays unbroken.
+
 ## Diagnostic events
 
 `app.*`, `reveal`, `sidecar.*` and `history.*` pass an allowlist projection and carry no actor. Messages

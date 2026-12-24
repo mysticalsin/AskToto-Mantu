@@ -38,6 +38,10 @@ It is a JSON object. Keys that start with `_` are ignored, so use them for comme
 write it. macOS: owned by root, not writable by group or others. Otherwise the app ignores it. On Windows the app
 checks this with PowerShell: where PowerShell is blocked, the file is ignored and the log says so.
 
+**When a change counts.** A running app looks at the file again about once a second, so a new, changed or removed policy
+counts within seconds, without a restart. If the disk does not answer, the policy that was last read stays in force until
+it does. A changed file whose permissions cannot be read is not applied, and the log says so.
+
 **Per-user file.** `managed-config.json` in the user's data folder can give defaults and add restrictions. Rules that
 grant something or redirect something are read from the machine file only.
 

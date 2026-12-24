@@ -3,11 +3,13 @@ import log from 'electron-log'
 import { chromiumProfilePath } from './lifecycle/profile-path'
 import type { ContractAuditEventName } from '@shared/contracts/audit-event'
 import { app } from 'electron'
-import { tmpdir } from 'node:os'
+import { EOL, tmpdir } from 'node:os'
 import { join, dirname, basename, extname } from 'node:path'
 import { createHash } from 'node:crypto'
-import { rm, stat } from 'node:fs/promises'
+import { appendFile, mkdir, rm, stat } from 'node:fs/promises'
 import { existsSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
+import { BackgroundLines } from './infra/storage/background-lines'
+import { diskIsSlow, onceDiskAnswers, runWaitingRecords } from './infra/storage/disk-answers'
 import { ensureLogDir } from './infra/storage/log-dir'
 import {
   isObservabilityEvent,
@@ -75,6 +77,59 @@ export function initLogging(): void {
 /** The shared main logger (file + dev console). Use for diagnostics + crash dumps. */
 export const mainLog = log
 
+/** The parts of electron-log's file object (src/node/transports/file/File.js) that its types leave out. */
+type LogFile = { writeLine(line: string): void; increaseBytesWrittenCounter(text: string): void }
+
+let background: { file: LogFile; writeNow: LogFile['writeLine']; lines: BackgroundLines; path: string } | null = null
+
+/**
+ * From here on a line of main.log never holds the main process: a disk that did not answer stopped the whole app at the
+ * next line. Until then a line is on the disk when the call returns, because the last line before a failed start says
+ * why. A native crash and a Windows sign-out can lose the lines of the last moment. The audit log goes on being written
+ * at once, except while the disk hangs (auditLog).
+ */
+export function logInBackground(): void {
+  if (background) return
+  try {
+    const live = log.transports.file.getFile()
+    const { path } = live
+    const file = live as unknown as LogFile
+    const options = { mode: log.transports.file.writeOptions?.mode }
+    const lines = new BackgroundLines(async (text) => {
+      try {
+        await appendFile(path, text, options)
+      } catch {
+        await mkdir(dirname(path), { recursive: true }) // removed while the app runs
+        await appendFile(path, text, options)
+      }
+    })
+    background = { file, writeNow: file.writeLine.bind(file), lines, path }
+    file.writeLine = (line) => {
+      lines.add(line + EOL)
+      file.increaseBytesWrittenCounter(line + EOL) // electron-log rotates by it
+    }
+    log.transports.file.resolvePathFn = (): string => path // the folder is there: no look at every line
+  } catch {
+    /* the lines go on being written at once */
+  }
+}
+
+/** The process ends: writes what still waits, and every later line at once again. */
+export function finishLog(): void {
+  if (!background) return
+  const { file, writeNow, lines, path } = background
+  background = null
+  file.writeLine = writeNow
+  try {
+    ensureLogDir(dirname(path)) // it may have been removed while the app ran
+  } catch {
+    /* then nothing can be written there */
+  }
+  const rest = lines.take()
+  if (rest) writeNow(rest.slice(0, -EOL.length)) // it adds the last line end itself
+  runWaitingRecords()
+}
+
 /**
  * electron-log rotates `main.log` to main.old.log beside it once it passes `maxSize`. The rotated generation holds
  * the same kind of lines as the live file, so an erasure has to remove it too (G95 P-06). Null when the path is unknown.
@@ -107,6 +162,8 @@ export async function mainLogRotatedPresent(): Promise<boolean> {
  */
 export async function clearMainLogFile(): Promise<void> {
   try {
+    background?.lines.take() // nothing written before the erasure may arrive after it
+    await background?.lines.settled()
     log.transports.file.getFile().clear()
   } catch {
     /* best effort: a log that cannot be emptied never throws into the caller */
@@ -563,10 +620,18 @@ export function setAuditActor(fn: () => string | undefined): void {
 /** Chain and identity fields. A caller detail must not replace them. */
 const ENVELOPE_OWNED = new Set(['ts', 'seq', 'prev', 'event', 'actor'])
 
+/** Records that wait for the disk. While there are any, a new one goes behind them. */
+let auditWaiting = 0
+
 /**
  * Append a structured audit record. NEVER pass secrets or message/transcript CONTENT — metadata only
  * (provider id, mode, outcome, byte counts, domain, event type). Best-effort; never throws.
  * The envelope owns ts, seq, prev, event and actor; a detail cannot replace those fields.
+ *
+ * The record is on the disk when the call returns, except while the disk hangs in the running app: writing would stop
+ * the whole app with it, at every AI question of a meeting. The record then waits in memory, in order and with its own
+ * time, until the disk answers or the app ends. A stall says that something held the app, most often the disk, so its
+ * record asks first.
  */
 export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>): void {
   try {
@@ -581,17 +646,25 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
         /* a broken resolver must never block the audit write */
       }
     }
+    const payload = Object.fromEntries(Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key)))
+    const ts = new Date().toISOString()
+    const append = (): void => appendAuditRecord(ts, { event, ...(actor ? { actor } : {}), ...payload })
+    if (!background || !(auditWaiting || event === 'app.stall' || diskIsSlow())) return append()
+    auditWaiting += 1
+    onceDiskAnswers(auditFilePath(), () => {
+      auditWaiting -= 1
+      append()
+    })
+  } catch {
+    /* never let auditing break the app */
+  }
+}
+
+function appendAuditRecord(ts: string, record: Record<string, unknown>): void {
+  try {
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
-    const payload = Object.fromEntries(Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key)))
-    const line = JSON.stringify({
-      ts: new Date().toISOString(),
-      seq: chainSeq,
-      prev: chainPrev,
-      event,
-      ...(actor ? { actor } : {}),
-      ...payload
-    })
+    const line = JSON.stringify({ ts, seq: chainSeq, prev: chainPrev, ...record })
     // Advance the tip BEFORE handing the line to the transport: audit.info is synchronous here
     // (file transport sync:true), but the chain must stay correct even if a future transport buffers.
     chainPrev = sha256(line)

@@ -46,6 +46,7 @@ import { app } from 'electron'
 import { z } from 'zod'
 import { createMacOcrSession, MAC_OCR_SERVE_ARGS, type MacOcrPayload } from './features/screen-ocr/mac-ocr-session'
 import { formatScreenText, type ScreenText } from './features/screen-ocr/screen-layout'
+import { knownToExist } from './infra/storage/known-files'
 import { mainLog } from './logger'
 import { isHelperQuarantined } from './update/helper-quarantine'
 
@@ -115,7 +116,7 @@ export function macHelperPath(options?: { isPackaged?: boolean; resourcesPath?: 
 /** G86: `underVerification` lets post-update re-verification use the helper while it is still held back. */
 export function macHelperPresent(platform: NodeJS.Platform = process.platform, underVerification = false): boolean {
   // G86: helpers stay unspawned while post-update re-verification is pending or has failed.
-  return platform === 'darwin' && (underVerification || !isHelperQuarantined()) && existsSync(macHelperPath())
+  return platform === 'darwin' && (underVerification || !isHelperQuarantined()) && knownToExist(macHelperPath())
 }
 
 /** Spawn spec for the darwin foreground watcher, or null when the helper isn't available (the watcher

@@ -83,6 +83,12 @@ flowchart LR
   `src/main/features/meetings/transcript-format.ts` owns the pure display projection;
   `src/main/features/meetings/meeting-document.ts` owns frontmatter and recap-section boundaries;
   `src/main/recall.ts` owns typed History reads and edits.
+- The meetings folder itself (making it, its README.md and index.md, free file names) →
+  `src/main/infra/storage/meetings-folder.ts`, moved from `src/main/transcripts.ts`, which still exports it.
+- Files the running app knows from memory, so that a disk that hangs cannot hold it (settings, sign-in files, company
+  policy) → `src/main/infra/storage/known-files.ts`; `src/main/sign-in-files.ts` names the sign-in and policy files.
+- main.log in the background → `src/main/logger.ts` with `src/main/infra/storage/background-lines.ts`; audit records
+  that wait while the disk hangs → `src/main/infra/storage/disk-answers.ts`.
 - Incremental record canonicalization → `src/main/infra/storage/incremental-record-canonical.ts`
   owns canonical bytes, record limits and identity digests.
 - Incremental record canonicalization coverage → `src/main/infra/storage/incremental-record-canonical.test.ts`

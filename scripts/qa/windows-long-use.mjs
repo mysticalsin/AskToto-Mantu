@@ -11,9 +11,13 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   realpathSync,
   renameSync,
@@ -110,6 +114,64 @@ export function summaryMarkdown(rows) {
     ),
     ''
   ].join('\n')
+}
+
+/** Windows refuses to rename a folder while a file in it is open, which lasts a moment. */
+export async function renameWhenFree(from, to, { rename = renameSync, wait = sleep } = {}) {
+  for (let left = 15_000 / 250; ; left--) {
+    try {
+      return rename(from, to)
+    } catch (error) {
+      if (!left || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error
+    }
+    await wait(250)
+  }
+}
+
+/** Up to `length` bytes of a file from `start`; none when it is not there. */
+function bytesFrom(file, start, length = Infinity) {
+  let fd
+  try {
+    fd = openSync(file, 'r')
+    const bytes = Buffer.alloc(Math.min(length, Math.max(0, fstatSync(fd).size - start)))
+    return bytes.subarray(0, readSync(fd, bytes, 0, bytes.length, start))
+  } catch {
+    return Buffer.alloc(0)
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+/** Where a log stands. Its first bytes, which hold a time, tell it from the file that takes its place. */
+export function logMark(file) {
+  let size = 0
+  try {
+    size = statSync(file).size
+  } catch {
+    // Not there yet.
+  }
+  return { size, head: bytesFrom(file, 0, Math.min(size, 64)) }
+}
+
+/** What was added after the mark, also when the app has put the file aside as *.old.log since (logger.ts). */
+export function logSince(file, mark) {
+  const marked = (path) => bytesFrom(path, 0, mark.head.length).equals(mark.head)
+  if (marked(file)) return bytesFrom(file, mark.size).toString('utf8')
+  const old = file.replace(/\.log$/, '.old.log')
+  const rest = marked(old) ? bytesFrom(old, mark.size).toString('utf8') : ''
+  return rest + bytesFrom(file, 0).toString('utf8')
+}
+
+/**
+ * The stops of a second or more that the app wrote down itself (lifecycle/next-wave-wiring.ts), so that a slow disk of
+ * the test machine can be told from a fault of the app. Reported, with no limit.
+ */
+export function stallFigure(text) {
+  const stops = [...text.matchAll(/\[stall-monitor\] main thread (?:lag|stall) (\d+)ms/g)].map((found) =>
+    Number(found[1])
+  )
+  const unit = stops.length ? `times, longest ${Math.max(...stops)} ms` : 'times'
+  return { what: 'the app says it stopped', value: stops.length, unit }
 }
 
 // Defines window.__measure: from the next input event of one type to the first frame painted after `seen` is true.
@@ -421,7 +483,16 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           .page()
           ?.evaluate(PROBE)
           .catch(() => {})
-        const detail = await run(result)
+        const log = join(profile, 'logs', 'main.log')
+        const mark = logMark(log)
+        let detail
+        try {
+          detail = await run(result)
+        } finally {
+          // The app sees a stop half a second after it ends and writes the line in the background.
+          await sleep(1_000)
+          result.figures.push(stallFigure(logSince(log, mark)))
+        }
         const over = overLimit(result.figures)
         check(!over.length, `over the limit: ${over.map(figureText).join('; ')}. ${detail}`)
         return detail
@@ -1046,12 +1117,13 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         const away = `${where} moved away`
         const before = await settled()
         try {
-          renameSync(where, away)
+          await renameWhenFree(where, away)
         } catch (error) {
           await stop()
           throw new Error(`the folder cannot be moved while a meeting runs: ${error.code}`)
         }
         let outcome = null
+        let notPutBack = null
         try {
           await stop()
           outcome = await waitFor(
@@ -1064,11 +1136,16 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           )
           result.pictures.push(await picture('folder away'))
         } finally {
-          // The folder comes back; what was saved meanwhile goes into it.
-          for (const name of transcripts(where)) renameSync(join(where, name), join(away, name))
-          if (existsSync(where)) renameSync(where, `${where} made meanwhile`)
-          renameSync(away, where)
+          // The folder comes back; what was saved meanwhile goes into it. A failure here must not hide the row's own.
+          try {
+            for (const name of transcripts(where)) await renameWhenFree(join(where, name), join(away, name))
+            if (existsSync(where)) await renameWhenFree(where, `${where} made meanwhile`)
+            await renameWhenFree(away, where)
+          } catch (error) {
+            notPutBack = error
+          }
         }
+        check(!notPutBack, `${outcome}, but the folder could not be put back: ${notPutBack?.code}`)
         const file = await savedSince(had, 90_000)
         check(file, `${outcome}, but the meeting is not saved 90 s after the folder came back`)
         const share = keptShare(before, await wordsOf(file))

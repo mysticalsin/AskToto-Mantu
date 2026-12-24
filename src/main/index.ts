@@ -144,8 +144,6 @@ import {
 import { bindExclusiveMainWindow, profileNameFromSettings, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
   getSettings,
-  leaseSettingsMtimes,
-  releaseSettingsMtimeLease,
   setSettings,
   getLockedKeys,
   getAllowedProviders,
@@ -316,7 +314,6 @@ import type { RightEdgeSurfaceState } from '@shared/right-edge-state'
 import { registerRightEdgeIpc } from './ipc/right-edge-ipc'
 import {
   CURSOR_WATCH_INTERVAL_MS,
-  CURSOR_WATCH_SETTINGS_TTL_MS,
   OVERLAY_LEAVE_PARK_MS,
   RIGHT_EDGE_UNHOVERED_REVEAL_GRACE_MS,
   cursorRevealDwellMs,
@@ -3651,7 +3648,6 @@ function stopOverlayCursorWatch(): void {
   overlayCursorWatchLastPoint = null
   overlayCursorWatchLastGeometryAt = 0
   pointerDisplayFollower.reset()
-  releaseSettingsMtimeLease()
   cancelOverlayLeavePark()
 }
 
@@ -3678,7 +3674,6 @@ function sampleOverlayCursorWatch(): number | null {
   overlayCursorWatchLastPoint = cursor
   if (!schedule.geometry) return schedule.delayMs
   overlayCursorWatchLastGeometryAt = now
-  leaseSettingsMtimes(CURSOR_WATCH_SETTINGS_TTL_MS)
   try {
     tickOverlayCursorWatch()
   } catch {
@@ -8679,11 +8674,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // Silent on macOS by construction: eligibility now requires the Screen Recording grant to ALREADY exist
       // (screenCaptureGranted above), so this reconcile can never be what raises the TCC prompt (MQA-209).
       bootWork.run('refreshScreenPreprocess', () => runStep('refreshScreenPreprocess', refreshScreenPreprocess))
-      // Synchronous OneDrive fs work (mkdir + two writeFileSync on first run) that nothing needs before the first show:
-      // saveMeeting/saveNote create the folder themselves on first use.
-      bootWork.run('ensureMeetingsFolder', () =>
-        runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
-      )
+      // Nothing needs the folder before the first show: saveMeeting/saveNote create it themselves on first use.
+      bootWork.run('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
       bootWork.run('importJobs', () => runStep('initializeImportJobs', initializeImportJobs))
       const importRecoverRetry: { current: ReturnType<typeof setTimeout> | null } = { current: null }
       const recoverImports = (): Promise<unknown> | undefined =>

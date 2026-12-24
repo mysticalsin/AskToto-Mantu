@@ -53,7 +53,7 @@ async function migrateNow(): Promise<void> {
   const loaded = await load({ fingerprint, pending })
   if (!loaded || loaded.skipped) return
   const settings = getSettings()
-  const folder = ensureMeetingsFolder(settings)
+  const folder = await ensureMeetingsFolder(settings)
   const encrypt = settings.encryptTranscripts === true
   const listing = await storageAt(folder).list('')
   if (listing.status !== 'ok') return

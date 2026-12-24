@@ -4,10 +4,15 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushHeldWrites } from '../infra/storage/held-writes'
+import { finishLog } from '../logger'
 import { createStopAll, type OwnedChildren } from '../infra/process/stop-all'
 import { installExitPaths, runQuitCleanups, type ExitApp } from './exit-paths'
 
 vi.mock('../infra/storage/held-writes', () => ({ flushHeldWrites: vi.fn(() => []) }))
+vi.mock('../logger', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../logger')>()),
+  finishLog: vi.fn()
+}))
 
 /** A real OS process that runs until it is killed, on every platform. Standing in for a sidecar so the
  *  exit paths are proven against something the OS actually has to tear down, not a spy. */
@@ -289,13 +294,19 @@ describe('installExitPaths', () => {
 })
 
 describe('saves still waiting at quit', () => {
-  it.each(['will-quit', 'hard exit'] as const)('are written after the children are stopped, on %s', (how) => {
+  it.each([
+    'will-quit',
+    'hard exit',
+    'relaunch'
+  ] as const)('are written after the children are stopped, then the waiting log lines, on %s', (how) => {
     const order: string[] = []
     vi.mocked(flushHeldWrites).mockImplementation(() => {
       order.push('flush')
       return []
     })
+    vi.mocked(finishLog).mockImplementation(() => void order.push('finishLog'))
     const app = new FakeApp([])
+    app.exit = () => void order.push('exit')
     const paths = installExitPaths(app, {
       stopAll: () => order.push('stopAll'),
       closeBootWatch: () => undefined,
@@ -303,8 +314,28 @@ describe('saves still waiting at quit', () => {
     })
 
     if (how === 'will-quit') app.emit('will-quit')
-    else paths.exitAndRelaunch()
+    else if (how === 'relaunch') paths.exitAndRelaunch()
+    else {
+      paths.forceQuit()
+      paths.forceQuit() // the second press exits hard
+    }
 
-    expect(order).toEqual(['stopAll', 'flush'])
+    const written = ['stopAll', 'flush', 'finishLog']
+    expect(order).toEqual(how === 'will-quit' ? written : [...written, 'exit'])
+  })
+
+  it('are written when Windows ends the session, where Electron emits no will-quit', () => {
+    vi.mocked(flushHeldWrites).mockReset().mockReturnValue([])
+    vi.mocked(finishLog).mockReset()
+    const app = new FakeApp([])
+    installExitPaths(app, { stopAll: () => undefined, closeBootWatch: () => undefined, warn: () => undefined })
+    const window = new EventEmitter()
+    app.emit('browser-window-created', {}, window)
+    expect(finishLog).not.toHaveBeenCalled()
+
+    window.emit('session-end')
+
+    expect(flushHeldWrites).toHaveBeenCalledTimes(1)
+    expect(finishLog).toHaveBeenCalledTimes(1)
   })
 })

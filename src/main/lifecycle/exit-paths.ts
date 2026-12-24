@@ -1,4 +1,5 @@
 import { flushHeldWrites } from '../infra/storage/held-writes'
+import { finishLog } from '../logger'
 import { cleanupDecryptedTemps } from '../transcripts'
 import { settleQuitFlushForHardExit } from './app-quit-lifecycle'
 import { subscribeWillQuit, type QuitListenerTarget } from './quit-listeners'
@@ -11,11 +12,19 @@ import { subscribeWillQuit, type QuitListenerTarget } from './quit-listeners'
  * immediately before app.exit(). hardExit also cancels an in-flight quit-flush. Temps, the updater, and auth
  * run once before exit: the caller's cleanupQuitResources when index supplies it, otherwise the tracked-temp
  * sweep. This module holds the only app.exit() calls in src/main. Nothing here waits for a child.
+ *
+ * Windows ends every process itself at a shutdown, a restart or a sign-out, and Electron then emits no will-quit. Its
+ * windows still say session-end: what waits in memory for the disk is written there.
  */
+
+interface SessionWindow {
+  on(event: 'session-end', listener: () => void): unknown
+}
 
 /** The part of Electron's `app` the exit paths drive. */
 export interface ExitApp {
   on(event: 'will-quit', listener: () => void): unknown
+  on(event: 'browser-window-created', listener: (event: unknown, window: SessionWindow) => void): unknown
   removeListener?(event: 'will-quit', listener: () => void): unknown
   quit(): void
   exit(exitCode: number): void
@@ -75,9 +84,16 @@ export function installExitPaths(
     } finally {
       // Last, so a save refused while the children stop is written too: Windows may still have held a file.
       flushHeldWrites()
+      finishLog()
     }
   })
   exitUnsubscribers.set(app, unsubscribe)
+  app.on('browser-window-created', (_event, window) => {
+    window.on('session-end', () => {
+      flushHeldWrites()
+      finishLog()
+    })
+  })
 
   const releaseResources = (): void => {
     try {
@@ -105,6 +121,7 @@ export function installExitPaths(
     releaseResources()
     stopAll()
     flushHeldWrites() // app.exit() does not emit will-quit
+    finishLog()
     try {
       closeBootWatch()
     } catch (error) {
@@ -136,6 +153,7 @@ export function installExitPaths(
       releaseResources()
       stopAll()
       flushHeldWrites()
+      finishLog()
       app.relaunch()
       app.exit(0)
     }

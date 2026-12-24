@@ -12,7 +12,7 @@ vi.mock('../../store', () => ({
 }))
 
 vi.mock('../../transcripts', () => ({
-  ensureMeetingsFolder: (settings: { meetingsFolder: string }) => settings.meetingsFolder,
+  ensureMeetingsFolder: async (settings: { meetingsFolder: string }) => settings.meetingsFolder,
   writeSaved: async (_file: string, body: string, encrypt: boolean) => {
     saved.push({ encrypt, body })
   },

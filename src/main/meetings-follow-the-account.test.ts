@@ -128,10 +128,10 @@ describe('meetings follow the account to another install', () => {
     expect(basename(wikiDir(settings))).toBe(`wiki~u-${TWO}`)
   })
 
-  it('keeps a marked item out of the shared index', () => {
+  it('keeps a marked item out of the shared index', async () => {
     writeFileSync(join(folder, 'index.md'), '| Date | Title |\n')
-    appendIndexRow(folder, '2026-01-02 10:00', 'private title', 'meeting', 1, `2026-01-02_100000-x~u-${TWO}.md`)
-    appendIndexRow(folder, '2026-01-02 11:00', 'own title', 'meeting', 1, oldMeeting)
+    await appendIndexRow(folder, '2026-01-02 10:00', 'private title', 'meeting', 1, `2026-01-02_100000-x~u-${TWO}.md`)
+    await appendIndexRow(folder, '2026-01-02 11:00', 'own title', 'meeting', 1, oldMeeting)
     const index = readFileSync(join(folder, 'index.md'), 'utf8')
     expect(index).toContain('own title')
     expect(index).not.toContain('private title')

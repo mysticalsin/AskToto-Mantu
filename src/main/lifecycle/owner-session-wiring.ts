@@ -17,7 +17,7 @@ import type { AuthorizeSender } from '../ipc/sender-auth'
 import { ensureDefaultAsrVocabularyProvider } from '../asr-vocabulary'
 import { authSessionGeneration, authStatus, requireAuth } from '../auth'
 import { cancelSignIn } from '../auth-sign-in-attempt'
-import { reuseSignInFiles } from '../sign-in-files'
+import { answerFromMemory } from '../infra/storage/known-files'
 import { auditLog, mainLog } from '../logger'
 import { getResponsivenessRecorder } from '../infra/observability/responsiveness-recorder'
 import { bindMeetingMicRendererReset } from '../meeting-mic-capture-authority'
@@ -98,7 +98,7 @@ function meetingSpeechWorkerEnabled(): boolean {
  */
 export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSessionWiring {
   const { ipcMain, assertMainWindow, currentInputSessionContext, privateView } = deps
-  reuseSignInFiles() // before the first window: from here on the sign-in question is asked many times a second
+  answerFromMemory() // before the first window: from here on settings and sign-in are asked for many times a second
   // The trusted speech budget must exist before any handler can save, autosave or read a meeting: without it a
   // broker-speech line is refused (fail closed). registerIpc runs before the first window shows and before any
   // boot-work job (draft recovery, retention, brain reads), so this is the earliest main seam that covers them all.
