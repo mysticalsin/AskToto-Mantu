@@ -114,6 +114,28 @@ describe('right-edge dock', () => {
     expect(submissions).toBe(2)
   })
 
+  it('stops a summary being written, and sends instead once a question is typed', () => {
+    let stopped = 0
+    const chat = (value: string): ReactNode =>
+      SidecarChat({
+        value,
+        onChange: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => {
+          stopped += 1
+        },
+        stoppable: true
+      })
+    const stop = findElement(chat(''), 'button')!.props
+    expect(stop).toMatchObject({ type: 'button', 'aria-label': 'Stop summary' })
+    ;(stop.onClick as () => void)()
+    expect(stopped).toBe(1)
+    expect(findElement(chat(''), 'textarea')!.props.disabled).toBe(false)
+    const send = findElement(chat('Who signs it?'), 'button')!.props
+    expect(send).toMatchObject({ type: 'submit', 'aria-label': 'Ask Métis', disabled: false })
+    expect(send.onClick).toBeUndefined()
+  })
+
   it('renders the supplied answer inside an accessible vertical dock', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar

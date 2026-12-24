@@ -15,7 +15,7 @@ import { createLatestGate } from './lib/latest-request'
 import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
 import { LISTEN_RIGHTS_MSG, rememberRights, runPendingStart, type RightsEntry } from './lib/listen-preflight'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
-import { openedMeetingStillWanted } from './lib/past-meeting'
+import { openedMeetingStillWanted, withWrittenRecap } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap } from './lib/quit-flush'
 import { signInWallRequired } from '@shared/sso-onboarding'
@@ -467,15 +467,20 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     // The live save reads the mode frozen for this meeting, which this host keeps at its own mode.
     meetingRunMode: () => context.mode,
     modesUsedFor: () => ['meeting'],
+    setPastMeeting: vi.fn(),
+    withWrittenRecap,
     savedPath: null,
     saveError: null,
     saveAttempts: 0,
-    ask: {
-      answer: partial,
+    // The question slot and the summary slot, as App holds them.
+    ask: { answer: null as AnswerState | null, cancel: vi.fn(() => null), clear: vi.fn() },
+    recap: {
+      answer: partial as AnswerState | null,
       cancel: vi.fn(() => {
         events.push('cancel')
         return partial
-      })
+      }),
+      clear: vi.fn()
     },
     listen: {
       lines: [...lines],
@@ -514,6 +519,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     }
   })
   for (const name of [
+    'cancelForExit',
     'recapWriteKey',
     'defaultMeetingTitle',
     'meetingSaveIsRedundant',
@@ -571,7 +577,10 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     ),
     discardMeeting: callback<() => Promise<void>>('discardMeeting', context),
     autosave() {
-      const run = evaluate<() => void>(appEffectExpression("if (view !== 'review') return"), context)
+      const run = evaluate<() => void>(
+        appEffectExpression('const actionKey = recapWriteKey(action.ownerId, action.runId)'),
+        context
+      )
       return run()
     }
   }
@@ -616,7 +625,7 @@ describe('actual App live recap lifecycle', () => {
         lineCount: lines.length,
         handled,
         ownership,
-        persist: () => h.context.persistAndRetireLiveMeeting(h.context.ask.cancel()),
+        persist: () => h.context.persistAndRetireLiveMeeting(h.context.recap.cancel()),
         ...override
       })
 
@@ -649,7 +658,7 @@ describe('actual App live recap lifecycle', () => {
         claimedSavesRef: h.context.claimedSavesRef,
         savedRef: h.context.savedRef
       },
-      persist: () => h.context.persistAndRetireLiveMeeting(h.context.ask.cancel())
+      persist: () => h.context.persistAndRetireLiveMeeting(h.context.recap.cancel())
     }
     for (const reason of ['sign-out', 'auth-revoked'])
       await expect(saveRevokedMeeting({ ...base, ended: { reason, startedAt: 100 } })).resolves.toBeNull()
@@ -679,7 +688,7 @@ describe('actual App live recap lifecycle', () => {
         claimedSavesRef: h.context.claimedSavesRef,
         savedRef: h.context.savedRef
       },
-      persist: () => h.context.persistAndRetireLiveMeeting(h.context.ask.cancel())
+      persist: () => h.context.persistAndRetireLiveMeeting(h.context.recap.cancel())
     })
     expect(saved).toBeNull()
     expect(errorWithSavedNote('Listening stopped.', { reason: 'system-suspend', startedAt: 100 }, saved)).toBe(
@@ -745,7 +754,7 @@ describe('actual App live recap lifecycle', () => {
   it('joins an earlier transcript-only manual save then updates that file with the newly cancelled recap', async () => {
     const storage = deferred<{ path: string }>()
     const h = lifecycleHost(() => storage.promise)
-    h.context.ask.answer = null
+    h.context.recap.answer = null
     const manual = h.manualSave()
     h.newMeeting()
     storage.resolve({ path: '/synthetic/meetings/a.md' })
@@ -777,7 +786,7 @@ describe('actual App live recap lifecycle', () => {
     const h = lifecycleHost((payload) => (payload.startedAt === 100 ? a.promise : b.promise))
     const first = h.manualSave()
     h.context.meetingStartRef.current = 200
-    h.context.ask.answer = { ...partial, id: 'run-b', text: 'Meeting B notes.' }
+    h.context.recap.answer = { ...partial, id: 'run-b', text: 'Meeting B notes.' }
     h.context.liveRecapTargetRef.current = { ownerId: '200', runId: 'run-b', file: null, priorText: '' }
     const second = h.manualSave()
     const bPath = h.context.savingPromiseRef.current as Promise<string | null>
@@ -812,7 +821,10 @@ describe('actual App live recap lifecycle', () => {
       answerCompletion: 'complete',
       saveAttempts: 0
     })
-    const autosave = evaluate<() => void>(appEffectExpression("if (view !== 'review') return"), h.context)
+    const autosave = evaluate<() => void>(
+      appEffectExpression('const actionKey = recapWriteKey(action.ownerId, action.runId)'),
+      h.context
+    )
     autosave()
     const aPath = h.context.savingPromiseRef.current as Promise<string | null>
     h.context.meetingStartRef.current = 200
@@ -850,7 +862,7 @@ describe('actual App live recap lifecycle', () => {
     { ...partial, id: 'unrelated-run', text: 'Unrelated answer.' }
   ])('manual Save retains ASR without attributing absent or unowned recap text', async (answer) => {
     const h = lifecycleHost(async () => ({ path: 'transcript-only.md' }))
-    h.context.ask.answer = answer
+    h.context.recap.answer = answer
     await h.manualSave()
     expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
       title: 'Synthetic meeting A speech.',
@@ -906,7 +918,7 @@ describe('actual App live recap lifecycle', () => {
       expect(h.preserveDraftTranscript).not.toHaveBeenCalled()
 
       h.context.meetingStartRef.current = 200
-      h.context.ask.answer = { ...partial, id: 'run-b', text: 'Meeting B notes.' }
+      h.context.recap.answer = { ...partial, id: 'run-b', text: 'Meeting B notes.' }
       h.context.liveRecapTargetRef.current = { ownerId: '200', runId: 'run-b', file: null, priorText: '' }
       h.context.listen.lines = [{ speaker: 'them', text: 'Synthetic meeting B speech.', t: 2 }]
       await h.manualSave()
@@ -932,7 +944,7 @@ describe('actual App live recap lifecycle', () => {
     try {
       const exit = failed.persistLiveMeetingOnExit(partial, 0)
       failed.context.meetingStartRef.current = 200
-      failed.context.ask.answer = { ...partial, id: 'run-b', text: 'Meeting B notes.' }
+      failed.context.recap.answer = { ...partial, id: 'run-b', text: 'Meeting B notes.' }
       storage.reject(new Error('Synthetic save failure'))
       await exit
       expect(failed.preserveDraftTranscript).toHaveBeenCalledExactlyOnceWith(100)
@@ -1673,6 +1685,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       setPastMeeting: vi.fn((update: (value: typeof pastMeeting) => typeof pastMeeting) => {
         pastMeeting = update(pastMeeting)
       }),
+      withWrittenRecap,
       setRecapSaveError: vi.fn(),
       // A live generated write starts with the absolute path returned by saveTranscript. Later History
       // reopens the same file under its basename; the actual Review callback must join that write too.
@@ -1714,7 +1727,11 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
     })
     context.recapWriteKey = callback('recapWriteKey', context)
     const generated = evaluate<() => void>(
-      appEffectExpression(lane === 'past' ? 'const owningId = recapGenId' : "if (view !== 'review') return"),
+      appEffectExpression(
+        lane === 'past'
+          ? 'const owningId = recapGenId'
+          : 'const actionKey = recapWriteKey(action.ownerId, action.runId)'
+      ),
       context
     )
     context.updateRecapManually = callback('updateRecapManually', context)
@@ -2105,7 +2122,6 @@ describe('meeting exit while the stop drain is in flight', () => {
       setDemoDismissed: vi.fn()
     })
     h.context.window.toto.resetAskContext = vi.fn(async () => undefined)
-    h.context.ask.clear = vi.fn()
     return {
       h,
       live,
@@ -2275,7 +2291,8 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
   const h = lifecycleHost(async () => ({ path: '/synthetic/meetings/a.md' }))
   const live: TranscriptLine[] = [...lines]
   const stops: Array<(outcome: 'drained' | 'aborted' | 'revoked') => void> = []
-  const askRun = vi.fn((_request: { mode: string }) => 'run-recap')
+  const askRun = vi.fn((_request: { mode: string }) => 'run-ask')
+  const recapRun = vi.fn((_request: { mode: string }) => 'run-recap')
   const suggestRun = vi.fn((_request: { mode: string }) => 'run-suggest')
   const text = () => live.map((line) => `${line.speaker.toUpperCase()}: ${line.text}`).join('\n')
   const listen = {
@@ -2297,6 +2314,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
   Object.assign(ctx, {
     listen,
     ask: { answer: null, cancel: vi.fn(() => null), clear: vi.fn(), run: askRun, fail: vi.fn() },
+    recap: { answer: null, cancel: vi.fn(() => null), clear: vi.fn(), run: recapRun },
+    lastQuestion: { pin: vi.fn() },
+    manualSuggestTextRef: ref(''),
     suggest: { answer: null, cancel: vi.fn(), clear: vi.fn(), run: suggestRun },
     followup: { clear: vi.fn() },
     settings,
@@ -2448,6 +2468,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     listen,
     stops,
     askRun,
+    recapRun,
     suggestRun,
     endReview,
     escape,
@@ -2480,7 +2501,7 @@ const recapRuns = (run: { mock: { calls: Array<[{ mode: string }]> } }) =>
   run.mock.calls.map(([request]) => request.mode).filter((mode) => mode === 'recap' || mode === 'summary')
 
 describe('leaving Review while Stop drains', () => {
-  it('Escape during the drain: the saved meeting holds the drained tail and no recap is requested', async () => {
+  it('Escape during the drain: the saved meeting holds the drained tail and its summary is still requested', async () => {
     const s = stopHost()
     s.endReview()
     await s.escape()
@@ -2493,12 +2514,12 @@ describe('leaving Review while Stop drains', () => {
     await settle()
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
   })
 
   // The view change away from Review commits only after the surface exit (150 ms) and a transition, so the
   // drain can end in between: the leave is the request, not the commit.
-  it('the Ask hotkey during the drain: drain ends before the view switch commits, no recap, tail saved', async () => {
+  it('the Ask hotkey during the drain: drain ends before the view switch commits, summary requested, tail saved', async () => {
     const s = stopHost()
     s.endReview()
     s.handlers('ask')
@@ -2510,12 +2531,12 @@ describe('leaving Review while Stop drains', () => {
     await settle()
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
 
-  it('submitting a question during the drain: drain ends before the switch commits, no recap, tail saved', async () => {
+  it('submitting a question during the drain: drain ends before the switch commits, summary requested, tail saved', async () => {
     const s = stopHost()
     s.endReview()
     s.submit() // listening is still true, so it routes to the copilot suggestion
@@ -2527,12 +2548,12 @@ describe('leaving Review while Stop drains', () => {
     await settle()
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
 
-  it('a screen ask from the draining Review does not leave a recap to replace: the drain ends first', async () => {
+  it('a screen ask from the draining Review does not replace the summary of that meeting', async () => {
     const s = stopHost()
     const capture = deferred<{ image: string; capturedAt: number }>()
     s.ctx.window.toto.capture = vi.fn(() => capture.promise)
@@ -2546,6 +2567,7 @@ describe('leaving Review while Stop drains', () => {
     await settle()
     await Promise.all(s.h.exitPromises)
     expect(s.askRun.mock.calls.map(([request]) => request.mode)).toEqual(['vision'])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
@@ -2555,7 +2577,7 @@ describe('leaving Review while Stop drains', () => {
     s.endReview()
     s.finishDrain(drainTail)
     await settle()
-    expect(recapRuns(s.askRun)).toEqual(['recap'])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
@@ -2566,7 +2588,7 @@ describe('leaving Review while Stop drains', () => {
     meeting.finishDrain(drainTail)
     await settle()
     expect(meeting.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(meeting.askRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'meeting' })
+    expect(meeting.recapRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'meeting' })
 
     const off = stopHost({ providerReady: true, cloudCoachOn: false, meetingMode: 'cold-call' })
     off.endReview()
@@ -2579,7 +2601,18 @@ describe('leaving Review while Stop drains', () => {
     on.finishDrain(drainTail)
     await settle()
     expect(on.ctx.generateColdCallCoaching).toHaveBeenCalledTimes(1)
-    expect(on.askRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'cold-call' })
+    expect(on.recapRun.mock.calls.at(-1)?.[0]).toMatchObject({ mode: 'recap', recapMode: 'cold-call' })
+  })
+
+  it('writes no coaching when Review was left during the drain: only that page shows it', async () => {
+    const settings = { providerReady: true, onboardingDone: true, cloudCoachOn: true, meetingMode: 'cold-call' }
+    const s = stopHost(settings)
+    s.endReview()
+    s.handlers('ask')
+    s.finishDrain(drainTail)
+    await settle()
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
+    expect(s.ctx.generateColdCallCoaching).not.toHaveBeenCalled()
   })
 })
 
@@ -2592,10 +2625,10 @@ describe('screen asks that outlive a Stop', () => {
     s.endReview()
     s.finishDrain()
     await settle()
-    expect(recapRuns(s.askRun)).toEqual(['recap'])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     capture.resolve({ image: 'synthetic-image', capturedAt: 5 })
     await asked
-    expect(s.askRun.mock.calls.map(([request]) => request.mode)).toEqual(['recap'])
+    expect(s.askRun).not.toHaveBeenCalled()
   })
 
   it('assist: a capture resolving after Stop does not start a screen suggestion', async () => {
@@ -2690,13 +2723,13 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     await settle()
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual([])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
     expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
   })
 
-  it('opening a past meeting on the draining Review leaves it: tail saved, no recap into the other meeting', async () => {
+  it('opening a past meeting on the draining Review: tail saved, the summary stays with the meeting that ended', async () => {
     const s = stopHost()
     s.endReview()
     const read = deferred<{ ok: true; title: string; recap: string; lines: TranscriptLine[] }>()
@@ -2711,7 +2744,7 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     await settle()
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
@@ -2733,7 +2766,7 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     await settle()
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual([])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
@@ -2816,7 +2849,7 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1) // the reset meeting, never again under the next owner
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).startedAt).toBe(100)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
-    expect(recapRuns(s.askRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual([])
   })
 
   it('Resume while a start already waits for the drain keeps the past meeting open and starts nothing of its own', () => {
@@ -2896,7 +2929,6 @@ describe('a screen ask deferred across a reset', () => {
     const s = reviewed()
     const capture = deferred<{ image: string; capturedAt: number }>()
     s.ctx.window.toto.capture = vi.fn(() => capture.promise)
-    s.askRun.mockClear() // the recap the drain started is not under test
     const asked = s.askScreen('Help me with what is on my screen.', {})
     s.reset()
     capture.resolve({ image: 'synthetic-image', capturedAt: 5 })
@@ -2919,7 +2951,6 @@ describe('a screen ask deferred across a reset', () => {
     const s = reviewed()
     const capture = deferred<{ image: string; capturedAt: number }>()
     s.ctx.window.toto.capture = vi.fn(() => capture.promise)
-    s.askRun.mockClear()
     const asked = s.askScreen('Help me with what is on my screen.', {})
     capture.resolve({ image: 'synthetic-image', capturedAt: 5 })
     await asked
@@ -3086,6 +3117,7 @@ function shownReviewRecap(ctx: Record<string, any>): AnswerState | null {
   ctx.generatingThisPm = resolved.generatingThisPm
   ctx.recapGenDisplay = resolved.recapGenDisplay
   ctx.liveRecap = resolved.liveRecap
+  ctx.ownRecap = resolved.ownRecap
   return reviewProp<AnswerState | null>('recap', ctx)
 }
 
@@ -3097,18 +3129,18 @@ function silence(s: ReturnType<typeof stopHost>): void {
   s.ctx.meetingSessionRef.current = { phase: 'live', epoch: 1 }
 }
 
-describe('a silent listen does not reuse the previous ask as the meeting summary', () => {
+describe('a silent listen does not reuse an earlier answer as the meeting summary', () => {
   it('ask, then a silent listen: Review shows no summary and the ask panel keeps the answer', () => {
     const s = stopHost()
     const answer = previousAsk()
-    s.ctx.ask.answer = answer
+    s.ctx.recap.answer = answer
     silence(s)
     s.endReview()
     expect(shownReviewRecap(s.ctx)).toBeNull()
-    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.ctx.recap.answer).toBe(answer)
     s.finishDrain()
-    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
-    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.ctx.recap.clear).not.toHaveBeenCalled()
+    expect(s.ctx.recap.answer).toBe(answer)
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
     expect(shownReviewRecap(s.ctx)).toBeNull()
   })
@@ -3116,41 +3148,41 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
   it('the none branch leaves the ask in place and Review still has no summary', () => {
     const s = stopHost()
     const answer = previousAsk()
-    s.ctx.ask.answer = answer
+    s.ctx.recap.answer = answer
     s.live.splice(0, s.live.length)
     s.listen.lines = []
     s.listen.listening = false
     s.ctx.liveRecapTargetRef.current = null
     s.ctx.meetingSessionRef.current = { phase: 'idle', epoch: 1 }
     s.maybeFireRecap()
-    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
-    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.ctx.recap.clear).not.toHaveBeenCalled()
+    expect(s.ctx.recap.answer).toBe(answer)
     expect(shownReviewRecap(s.ctx)).toBeNull()
   })
 
-  it('the save branch with no speech does not show the previous ask as the summary', () => {
+  it('a Stop with no speech does not show an earlier answer as the summary', () => {
     const s = stopHost()
     const answer = previousAsk()
-    s.ctx.ask.answer = answer
+    s.ctx.recap.answer = answer
     s.live.splice(0, s.live.length)
     s.listen.lines = []
     s.listen.listening = false
     s.ctx.liveRecapTargetRef.current = null
-    s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 2 }
+    s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'armed', epoch: 2 }
     s.maybeFireRecap()
-    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
-    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.ctx.recap.clear).not.toHaveBeenCalled()
+    expect(s.ctx.recap.answer).toBe(answer)
     expect(shownReviewRecap(s.ctx)).toBeNull()
   })
 
   it('speech that belongs to another answer stays off the summary', () => {
     const s = stopHost()
     const answer = previousAsk()
-    s.ctx.ask.answer = answer
+    s.ctx.recap.answer = answer
     s.listen.listening = false
     s.ctx.liveRecapTargetRef.current = null
     s.ctx.meetingSessionRef.current = { phase: 'review', epoch: 2 }
-    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.ctx.recap.answer).toBe(answer)
     expect(shownReviewRecap(s.ctx)).toBeNull()
   })
 
@@ -3163,7 +3195,7 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
       error: null,
       prompt: 'Summarize this meeting.'
     }
-    s.ctx.ask.answer = recap
+    s.ctx.recap.answer = recap
     s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: 'run-recap', file: null, priorText: '' }
     s.listen.listening = false
     s.ctx.meetingSessionRef.current = { phase: 'review', epoch: 2 }
@@ -3173,11 +3205,11 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
   it('a spoken stop keeps the ask text, then shows the recap once its first token arrives', () => {
     const s = stopHost()
     const previous = previousAsk()
-    s.ctx.ask.answer = previous
+    s.ctx.recap.answer = previous
     s.listen.listening = false
     s.ctx.meetingSessionRef.current = { phase: 'stopping', recap: 'armed', epoch: 2 }
-    s.ctx.ask.run = (req: { prompt?: string }) => {
-      s.ctx.ask.answer = {
+    s.ctx.recap.run = (req: { prompt?: string }) => {
+      s.ctx.recap.answer = {
         ...previous,
         id: 'run-spoken',
         streaming: true,
@@ -3190,42 +3222,42 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
     }
     s.maybeFireRecap()
     expect(s.ctx.liveRecapTargetRef.current).toMatchObject({ runId: 'run-spoken' })
-    expect(s.ctx.ask.clear).not.toHaveBeenCalled()
-    expect(s.ctx.ask.answer?.text).toBe('4')
+    expect(s.ctx.recap.clear).not.toHaveBeenCalled()
+    expect(s.ctx.recap.answer?.text).toBe('4')
     expect(shownReviewRecap(s.ctx)).toBeNull()
     const streaming = {
-      ...s.ctx.ask.answer,
+      ...s.ctx.recap.answer,
       text: 'Synthetic summary of the spoken meeting.',
       awaitingFirst: false
     }
-    s.ctx.ask.answer = streaming
+    s.ctx.recap.answer = streaming
     expect(shownReviewRecap(s.ctx)).toBe(streaming)
   })
 
   it('does not show the previous ask text while the recap awaits its first token', () => {
     const s = stopHost()
     const carried: AnswerState = { ...previousAsk(), id: 'run-recap', streaming: true, awaitingFirst: true }
-    s.ctx.ask.answer = carried
+    s.ctx.recap.answer = carried
     s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: 'run-recap', file: null, priorText: '' }
     s.listen.listening = false
     expect(shownReviewRecap(s.ctx)).toBeNull()
-    expect(s.ctx.ask.answer).toBe(carried)
+    expect(s.ctx.recap.answer).toBe(carried)
   })
 
   it('a whitespace transcript does not show a matching ask as the summary', () => {
     const s = stopHost()
     const answer = previousAsk()
-    s.ctx.ask.answer = answer
+    s.ctx.recap.answer = answer
     s.ctx.liveRecapTargetRef.current = { ownerId: '100', runId: answer.id, file: null, priorText: '' }
     s.listen.text = () => '  \n\t'
     s.listen.listening = false
     expect(shownReviewRecap(s.ctx)).toBeNull()
-    expect(s.ctx.ask.answer).toBe(answer)
+    expect(s.ctx.recap.answer).toBe(answer)
   })
 
   it('a past meeting still shows its saved recap, not the live ask', () => {
     const s = stopHost()
-    s.ctx.ask.answer = previousAsk()
+    s.ctx.recap.answer = previousAsk()
     s.ctx.pastMeeting = {
       file: 'notes/synthetic.md',
       recap: 'Saved synthetic recap.',
@@ -3241,12 +3273,71 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
       error: null,
       prompt: ''
     })
-    expect(s.ctx.ask.answer?.text).toBe('4')
+    expect(s.ctx.recap.answer?.text).toBe('4')
   })
 })
 
 describe('New chat lets a summary run on only when the meeting is saved', () => {
   it('cancels it when the meeting was thrown away or nothing will write it', () => {
-    expect(owningSource('reset').text).toContain("ask.cancel(persistsOnExit ? 'keep' : undefined)")
+    expect(owningSource('reset').text).toContain("cancelForExit(persistsOnExit ? 'keep' : undefined)")
+  })
+})
+
+describe('a summary belongs to its meeting, not to the screen', () => {
+  it('a summary that ends while another view is open is still written into its meeting', async () => {
+    const h = lifecycleHost(async () => ({ path: 'unused.md' }))
+    Object.assign(h.context, {
+      view: 'history',
+      savedPath: '/synthetic/meetings/a.md',
+      answerId: 'run-a',
+      answerText: 'Synthetic summary.',
+      answerStreaming: false,
+      answerError: null,
+      answerCompletion: 'complete'
+    })
+    h.context.savedRef.current = '100'
+    h.autosave()
+    await settle()
+    expect(h.recallUpdateRecap).toHaveBeenCalledExactlyOnceWith(
+      '/synthetic/meetings/a.md',
+      'Synthetic summary.',
+      'complete'
+    )
+    // The same meeting may have been opened from History meanwhile; another open meeting keeps its own notes.
+    const update = h.context.setPastMeeting.mock.calls.at(-1)![0] as (open: unknown) => unknown
+    expect(update({ file: 'a.md', recap: '' })).toMatchObject({ recap: 'Synthetic summary.', recapStatus: 'complete' })
+    const other = { file: 'b.md', recap: 'Notes of b.' }
+    expect(update(other)).toBe(other)
+  })
+
+  it('Escape on the review page lets the summary run on and leaves it in no other slot', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.finishDrain()
+    await settle()
+    await s.escape()
+    await settle()
+    expect(s.ctx.recap.cancel).toHaveBeenCalledExactlyOnceWith('keep')
+    expect(s.ctx.recap.clear).toHaveBeenCalled()
+  })
+
+  it('a question typed on the review page does not touch the summary', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.finishDrain()
+    await settle()
+    s.listen.listening = false
+    s.submit()
+    expect(s.askRun).toHaveBeenCalledTimes(1)
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
+    expect(s.ctx.recap.cancel).not.toHaveBeenCalled()
+  })
+
+  it('Stop keeps the question that is still being answered, and New chat stops it', () => {
+    const s = stopHost()
+    s.endReview()
+    expect(s.ctx.lastQuestion.pin).toHaveBeenCalledTimes(1)
+    s.reset()
+    expect(s.ctx.ask.cancel).toHaveBeenCalledTimes(1)
   })
 })

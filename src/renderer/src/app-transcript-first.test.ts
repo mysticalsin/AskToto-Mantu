@@ -135,7 +135,7 @@ function host(
         return save.promise
       })
     ),
-    ask: {
+    recap: {
       run: vi.fn((req: { mode: string }) => {
         events.push(`recap:${req.mode}`)
         return 'run-1'
@@ -209,22 +209,22 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     const meeting = host({ ...ready, cloudCoachOn: true, meetingMode: 'meeting' })
     meeting.maybeFireRecap()
     expect(meeting.context.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(meeting.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ mode: 'summary', recapMode: 'meeting' })
+    expect(meeting.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ mode: 'summary', recapMode: 'meeting' })
 
     const guessed = host({ ...ready, cloudCoachOn: true, meetingMode: 'cold call' })
     guessed.maybeFireRecap()
     expect(guessed.context.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(guessed.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+    expect(guessed.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
 
     const off = host({ ...ready, cloudCoachOn: false, meetingMode: 'cold-call' })
     off.maybeFireRecap()
     expect(off.context.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(off.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+    expect(off.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
 
     const on = host({ ...ready, cloudCoachOn: true, meetingMode: 'cold-call' })
     on.maybeFireRecap()
     expect(on.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
-    expect(on.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+    expect(on.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
   })
 
   it('keeps the chosen mode whatever the first line says', () => {
@@ -232,7 +232,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     const said: TranscriptLine[] = [{ speaker: 'them', text: 'Candidate interview', t: 1 }]
     const generic = host({ ...ready, meetingMode: 'general' }, said)
     generic.maybeFireRecap()
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+    expect(generic.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
     generic.context.pm = null
     const interview = evaluate<string>(reviewModeExpression(), generic.context)
     expect(interview).toBe('general')
@@ -240,7 +240,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe('general')
     const sales = host({ ...ready, meetingMode: 'sales' }, said)
     sales.maybeFireRecap()
-    expect(sales.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'sales' })
+    expect(sales.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'sales' })
     expect(sales.context.generateColdCallCoaching).not.toHaveBeenCalled()
     sales.context.pm = null
     const salesMode = evaluate<string>(reviewModeExpression(), sales.context)
@@ -257,7 +257,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     const generic = host({ ...ready, meetingMode }, said)
     generic.maybeFireRecap()
     expect(generic.context.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: meetingMode })
+    expect(generic.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: meetingMode })
     generic.context.pm = null
     expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe(meetingMode)
   })
@@ -375,7 +375,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
 
   it('a recap request that throws still leaves the empty-recap save already issued', () => {
     const h = host({ localSummaryReady: true, providerReady: false })
-    h.context.ask.run.mockImplementation(() => {
+    h.context.recap.run.mockImplementation(() => {
       throw new Error('recap down')
     })
     expect(() => h.maybeFireRecap()).toThrow(/recap down/)
@@ -395,13 +395,14 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(h.context.liveRecapTargetRef.current).toMatchObject({ ownerId: '100', runId: 'run-1', file: null })
   })
 
-  it('a drain cancelled by leaving Review saves once and requests no recap', () => {
+  it('leaving Review during the drain still saves once and requests the recap', () => {
     const h = host({ localSummaryReady: true, providerReady: false })
-    h.context.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 1 }
+    h.context.meetingSessionRef.current = meetingSession.meetingSessionNext(
+      h.context.meetingSessionRef.current,
+      'leave'
+    )
     h.maybeFireRecap()
-    expect(h.events).toEqual(['save:100:1:""'])
-    expect(h.context.ask.run).not.toHaveBeenCalled()
-    expect(h.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(h.events).toEqual(['save:100:1:""', 'recap:summary'])
   })
 
   it('the keyless path still saves once when the drain completion runs twice', () => {
@@ -409,7 +410,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     h.maybeFireRecap()
     h.maybeFireRecap()
     expect(h.events).toEqual(['clear', 'save:100:1:""'])
-    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.recap.run).not.toHaveBeenCalled()
   })
 
   it('saves the durable document before the recap when it is longer than the capped lines', () => {
@@ -427,20 +428,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     )
     h.maybeFireRecap()
     expect(h.events).toEqual(['clear', 'save:100:2:""'])
-    expect(h.context.ask.run).not.toHaveBeenCalled()
-  })
-
-  it('a cancelled drain saves the durable document and does not coach or request a recap', () => {
-    const h = host(
-      { localSummaryReady: true, providerReady: false, cloudCoachOn: true, meetingMode: 'cold-call' },
-      cappedLines,
-      durableLines
-    )
-    h.context.meetingSessionRef.current = { phase: 'stopping', recap: 'cancelled', epoch: 1 }
-    h.maybeFireRecap()
-    expect(h.events).toEqual(['save:100:2:""'])
-    expect(h.context.ask.run).not.toHaveBeenCalled()
-    expect(h.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(h.context.recap.run).not.toHaveBeenCalled()
   })
 
   it('coaches a cold-call meeting only after the durable save, and skips a spaced label', () => {
@@ -453,7 +441,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     spaced.maybeFireRecap()
     expect(spaced.events).toEqual(['save:100:2:""', 'recap:summary'])
     expect(spaced.context.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(spaced.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+    expect(spaced.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
   })
 
   it('prefers a local summary after the save when a provider is also ready', () => {
@@ -467,13 +455,13 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     dust.context.isDustReady = () => true
     dust.maybeFireRecap()
     expect(dust.events).toEqual(['save:100:1:""', 'recap:recap'])
-    expect(dust.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ providerOverride: 'dust' })
+    expect(dust.context.recap.run.mock.calls[0]?.[0]).toMatchObject({ providerOverride: 'dust' })
 
     const local = host({ localSummaryReady: true, providerReady: true })
     local.context.isDustReady = () => true
     local.maybeFireRecap()
     expect(local.events).toEqual(['save:100:1:""', 'recap:summary'])
-    expect(local.context.ask.run.mock.calls[0]?.[0]).not.toHaveProperty('providerOverride')
+    expect(local.context.recap.run.mock.calls[0]?.[0]).not.toHaveProperty('providerOverride')
   })
 
   it('an empty transcript saves nothing and requests no recap', () => {
@@ -481,7 +469,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     h.context.listen.text = () => ' \n\t '
     h.maybeFireRecap()
     expect(h.events).toEqual([])
-    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.recap.run).not.toHaveBeenCalled()
     expect(h.context.liveRecapTargetRef.current).toBeNull()
   })
 
@@ -490,7 +478,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     h.context.meetingSessionRef.current = { phase: 'stopping', recap: 'handed-off', epoch: 2 }
     h.maybeFireRecap()
     expect(h.events).toEqual([])
-    expect(h.context.ask.run).not.toHaveBeenCalled()
+    expect(h.context.recap.run).not.toHaveBeenCalled()
     expect(h.context.generateColdCallCoaching).not.toHaveBeenCalled()
   })
 })

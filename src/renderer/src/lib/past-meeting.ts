@@ -3,6 +3,7 @@ import type { RecallReadResult, TranscriptLine } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RendererView } from '@shared/renderer-view'
 import type { LatestRequestGate } from './latest-request'
+import { recapFileIdentity } from './recap-write-coordinator'
 
 /** The saved-meeting snapshot App holds while Review shows a past meeting (read once from recall:read). */
 export type PastMeeting = {
@@ -56,6 +57,15 @@ export function withGeneratedRecap(prev: PastMeeting, action: { text: string; re
     recapStatus: action.recapStatus,
     recapEdited: prev.recapEdited === true && action.text === prev.recap
   }
+}
+
+/** The meeting on screen after a summary was written into `file`. A live run names the full path, History the name. */
+export function withWrittenRecap(
+  prev: PastMeeting | null,
+  file: string,
+  action: { text: string; recapStatus: RecapStatus }
+): PastMeeting | null {
+  return prev && recapFileIdentity(prev.file) === recapFileIdentity(file) ? withGeneratedRecap(prev, action) : prev
 }
 
 /** The snapshot after the person saved an edit to the notes. */

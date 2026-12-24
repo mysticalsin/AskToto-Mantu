@@ -10,7 +10,8 @@ import {
   askStartFailureMessage,
   createAskTurns,
   stopReasonOf,
-  type AskTurn
+  type AskTurn,
+  type AskTurnRequest
 } from './ask-turn'
 import { createMeetingContextRegistry, type ContextHandle, type FrameKey } from './meeting-context-registry'
 import { meetingPermissions } from './wiring'
@@ -614,5 +615,32 @@ describe('G27: the observer hears what the renderer hears, and can never change 
     expect(turn.send(IPC.streamDelta, { id: 'typed', text: 'hello' })).toBe(true)
     expect(turn.send(IPC.streamDone, { id: 'typed' })).toBe(true)
     expect(sent.map((s) => s.channel)).toEqual([IPC.streamDelta, IPC.streamDone])
+  })
+})
+
+describe('the screen moves on only under answers that use it', () => {
+  const ask = (w: ReturnType<typeof world>, id: string, goal: AskTurnRequest['ask'] & object) =>
+    w.turns.begin({ id, mode: goal.mode, handle: w.handle(), ask: goal })
+
+  it('a text answer survives the end of listening and a new screen source', async () => {
+    const w = world()
+    const turn = need(await ask(w, 'a', { mode: 'answer', prompt: 'What is two plus two?' }))
+    w.registry.observeScreen('display:1', 1_000)
+    w.registry.observeScreen(null, 2_000, 'session-ended')
+    expect(turn.send(IPC.streamDone, { id: 'a' })).toBe(true)
+    expect(w.errors('a')).toEqual([])
+  })
+
+  it.each([
+    ['a vision ask', { mode: 'vision', prompt: 'What is this?' }],
+    ['an ask that wants the screen', { mode: 'answer', prompt: 'What is this?', wantsScreenContext: true }],
+    ['an ask with a picture', { mode: 'answer', prompt: 'What is this?', image: 'synthetic' }],
+    ['an ask with an attached screen snapshot', { mode: 'answer', prompt: '<context-data origin="screen" x>' }]
+  ])('%s stops at the end of listening', async (_name, goal) => {
+    const w = world()
+    need(await ask(w, 'a', goal))
+    w.registry.observeScreen(null, 1_000, 'session-ended')
+    await flush()
+    expect(w.errors('a')).toEqual([STALE_ANSWER_MESSAGE])
   })
 })

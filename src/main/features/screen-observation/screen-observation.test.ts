@@ -17,9 +17,7 @@ class PrivateViewError extends Error {
 
 type CaptureRequest = { displayId: number; region?: { x: number; y: number; width: number; height: number } }
 
-function makeHarness(
-  init: { background?: boolean; access?: string; prewarm?: boolean; issuedLimit?: number } = {}
-) {
+function makeHarness(init: { background?: boolean; access?: string; prewarm?: boolean; issuedLimit?: number } = {}) {
   let clock = 1_000_000
   const state = {
     privateView: false,
@@ -765,6 +763,18 @@ describe('screen source changes reach the meeting context (G14)', () => {
     expect(seen).toEqual(['display:7'])
     observation.revoke('private-view')
     expect(seen).toEqual(['display:7', null])
+  })
+
+  it('says why the source was withdrawn, so the end of listening can be told from a lock', () => {
+    const why: Array<string | undefined> = []
+    const h = makeHarness()
+    const observation = createScreenObservation({
+      ...harnessDeps(h),
+      onSourceChange: (_id, _at, revoked) => void why.push(revoked)
+    })
+    observation.revoke('session-ended')
+    observation.revoke('screen-locked')
+    expect(why).toEqual(['session-ended', 'screen-locked'])
   })
 
   it('an observer that throws never changes the capture', async () => {

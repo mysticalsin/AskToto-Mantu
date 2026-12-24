@@ -147,6 +147,7 @@ function askHandle(over: Partial<Ask> = {}): Ask {
 
 function deps(over: Record<string, unknown> = {}) {
   const ask = (over.ask as Ask | undefined) ?? askHandle()
+  const recap = (over.recap as Ask | undefined) ?? askHandle()
   const suggest = (over.suggest as Ask | undefined) ?? askHandle()
   const speculative = (over.speculative as Ask | undefined) ?? askHandle()
   const meetingSessionRef = (over.meetingSessionRef as { current: { epoch: number } } | undefined) ?? {
@@ -155,6 +156,7 @@ function deps(over: Record<string, unknown> = {}) {
   const capturingRef = (over.capturingRef as { current: boolean } | undefined) ?? { current: false }
   const base = {
     ask,
+    recap,
     suggest,
     speculative,
     listen: { lines: [], text: () => '', listening: false, paused: false },
@@ -182,7 +184,7 @@ function deps(over: Record<string, unknown> = {}) {
     openSettings: vi.fn(),
     setOperatorGateNotice: vi.fn()
   }
-  return { ...base, ...over, ask, suggest, speculative, meetingSessionRef, capturingRef }
+  return { ...base, ...over, ask, recap, suggest, speculative, meetingSessionRef, capturingRef }
 }
 
 function render(over: Record<string, unknown> = {}) {
@@ -299,6 +301,7 @@ describe('askScreen', () => {
       host.render(() =>
         useAskController({
           ask: ask as never,
+          recap: askHandle() as never,
           suggest: suggest as never,
           speculative: speculative as never,
           listen: listen as never,
@@ -638,6 +641,30 @@ describe('submit, speculative adopt, and answer controls', () => {
     const idle = render()
     idle.api.clearAnswer()
     expect(idle.setView).toHaveBeenCalledWith('answer')
+  })
+
+  it('Stop ends a running question first, then the summary, and nothing when neither runs', () => {
+    const running = (id: string): Ask => askHandle({ answer: answer({ id, streaming: true }) })
+    const both = render({ view: 'review', ask: running('question'), recap: running('summary') })
+    both.api.onStop()
+    expect(both.ask.cancel).toHaveBeenCalledWith('user')
+    expect(both.recap.cancel).not.toHaveBeenCalled()
+    const summary = render({ view: 'review', recap: running('summary') })
+    summary.api.onStop()
+    expect(summary.recap.cancel).toHaveBeenCalledWith('user')
+    const idle = render({ view: 'review' })
+    idle.api.onStop()
+    expect(idle.ask.cancel).not.toHaveBeenCalled()
+    expect(idle.suggest.cancel).not.toHaveBeenCalled()
+    expect(idle.recap.cancel).not.toHaveBeenCalled()
+  })
+
+  it('warms the on-device model for a typed question only once the summary is written', () => {
+    const typing = { input: 'Who signs it?', settings: { providerReady: true, localFallbackReady: true } }
+    render({ ...typing, recap: askHandle({ answer: answer({ streaming: true }) }) })
+    expect(window.toto.localPrewarm).not.toHaveBeenCalled()
+    render({ ...typing, recap: askHandle({ answer: answer() }) })
+    expect(window.toto.localPrewarm).toHaveBeenCalledExactlyOnceWith('Who signs it?')
   })
 
   it('retry and go-deeper do nothing when the answer has no prompt', () => {

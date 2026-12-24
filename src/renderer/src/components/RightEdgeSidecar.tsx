@@ -35,7 +35,7 @@ export interface SidecarChatProps {
   onStop?: () => void
   /** Prevents a second request while the existing route is working. */
   busy?: boolean
-  /** True only when the current busy request can actually be cancelled. */
+  /** True when what runs now can be cancelled. While not busy (a summary being written) a typed question goes first. */
   stoppable?: boolean
   /** Existing answer content, supplied by App rather than recreated in the dock. */
   body?: ReactNode
@@ -63,6 +63,7 @@ export function SidecarChat({
   onComposingChange
 }: SidecarChatProps): JSX.Element {
   const available = typeof onChange === 'function' && typeof onSubmit === 'function'
+  const stops = stoppable && (busy || !value.trim())
   const submit = (): void => {
     if (!available || busy) return
     onSubmit()
@@ -117,20 +118,18 @@ export function SidecarChat({
             Enter to send · Shift+Enter for a new line
           </span>
           <button
-            type={busy && stoppable ? 'button' : 'submit'}
-            aria-label={busy && stoppable ? 'Stop answer' : 'Ask Métis'}
-            title={busy && stoppable ? 'Stop answer' : 'Send'}
+            type={stops ? 'button' : 'submit'}
+            aria-label={stops ? (busy ? 'Stop answer' : 'Stop summary') : 'Ask Métis'}
+            title={stops ? (busy ? 'Stop answer' : 'Stop summary') : 'Send'}
             className="right-edge-sidecar__chat-submit no-drag focus-ring"
             data-ready={(!busy && value.trim().length > 0) || undefined}
             disabled={!available || (busy && !stoppable)}
-            onClick={busy && stoppable ? onStop : undefined}
+            onClick={stops ? onStop : undefined}
           >
-            {busy ? (
-              stoppable ? (
-                <Square size={13} strokeWidth={2.4} fill="currentColor" />
-              ) : (
-                <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
-              )
+            {stops ? (
+              <Square size={13} strokeWidth={2.4} fill="currentColor" />
+            ) : busy ? (
+              <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
             ) : (
               <ArrowUp size={16} strokeWidth={2.2} />
             )}

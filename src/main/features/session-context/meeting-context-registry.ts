@@ -100,6 +100,8 @@ export interface AskJob {
 export interface EnqueueOptions {
   /** This job's own deadline in milliseconds (a streamed answer outlives the queue default). */
   readonly timeoutMs?: number
+  /** True when the answer is built from the screen. Without it only a `screen` handle counts as using it. */
+  readonly usesScreen?: () => boolean
 }
 
 /** Whether work started from a snapshot may still publish. `advanced` means only transcript text moved on. */
@@ -159,10 +161,11 @@ export interface MeetingContextRegistry {
   ): boolean
   /**
    * The screen source main is observing changed (G16): a different display or region, or `null` once access to the
-   * screen was withdrawn. Moves every open meeting's context, so an ask or suggestion still running from a snapshot
-   * of the previous screen is outdated and stops. The same source seen again moves nothing.
+   * screen was withdrawn. A new source, and the end of listening (`reason` 'session-ended'), outdate only the asks that
+   * use the screen; a meeting that has ended ignores new sources. Any other withdrawal stops every ask. The same source
+   * seen again moves nothing.
    */
-  observeScreen(sourceId: string | null, observedAtMs: number): void
+  observeScreen(sourceId: string | null, observedAtMs: number, reason?: string): void
   /** A snapshot for the meeting bound to this frame, or null when none is open (or the owner changed). */
   acquire(frame: FrameKey, kind: SessionOutputKind): ContextHandle | null
   /** Who owns the open meeting (frame and owner key), or null once it is closed or was never opened. */
@@ -198,6 +201,8 @@ const SPEAKER_IDS = { you: 'YOU', them: 'THEM', unknown: 'SPEAKER' } as const
 /** One accepted job, held while it runs or waits so a correction can outdate it. */
 interface LiveJob {
   readonly deps: LineDeps
+  /** Read when the screen changes: main fills a request's screen text after the job is accepted. */
+  usesScreen(): boolean
   invalidate(): void
 }
 
@@ -212,6 +217,8 @@ interface MeetingContext {
   readonly queue: SessionQueue
   /** The screen source this context was last told about, so a repeat observation does not outdate anything. */
   screenSource: string | null
+  /** How often the screen moved on under an ask that uses it. */
+  screenMoves: number
   /** Jobs accepted and not yet finished (the active one plus the pending ones), for queue health. */
   inFlight: number
   /** Ended normally and only finishing accepted asks. */
@@ -368,8 +375,10 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     kind: SessionOutputKind,
     work: (job: AskJob) => PromiseLike<T> | T,
     lines: LineDeps,
+    screenMoves: number,
     options?: EnqueueOptions
   ): Promise<T> => {
+    const usesScreen = (): boolean => kind === 'screen' || options?.usesScreen?.() === true
     const now = deps.now ?? Date.now
     const queuedAt = now()
     // The job reads the transcript its handle was built from, so a correction since then already outdates it.
@@ -378,7 +387,11 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
       outdated.signal.addEventListener('abort', () => reject(outdated.signal.reason), { once: true })
     })
     rejection.catch(() => undefined)
-    const live: LiveJob = { deps: lines, invalidate: () => outdated.abort(new ContractError('TASK_INVALIDATED')) }
+    const live: LiveJob = {
+      deps: lines,
+      usesScreen,
+      invalidate: () => outdated.abort(new ContractError('TASK_INVALIDATED'))
+    }
     context.liveJobs.add(live)
     if (context.corrections.affects(lines)) live.invalidate()
     context.inFlight += 1
@@ -393,7 +406,10 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
           observeHealth((health) => health.recordLatency('queue_wait_ms', waited))
           // Outdated while it waited for its turn: it never starts.
           if (outdated.signal.aborted) throw outdated.signal.reason
-          const check = checkWith(context, snapshot, lines)
+          const current = checkWith(context, snapshot, lines)
+          // Also asked at each publish, for screen text main added after the screen had already moved.
+          const check = (): ContextCheck =>
+            context.screenMoves !== screenMoves && usesScreen() ? { state: 'stale', code: 'STALE_CONTEXT' } : current()
           return Promise.race([
             Promise.resolve(work({ signal: AbortSignal.any([signal, outdated.signal]), check })),
             rejection
@@ -441,7 +457,15 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     if (byFrame.get(context.frameOwner) === meetingStartedAt) byFrame.delete(context.frameOwner)
   }
 
-  const open = (frame: FrameKey, meetingStartedAt: number): MeetingContext | null => {
+  const hasUtterance = (context: MeetingContext, utteranceId: string): boolean =>
+    context.ledger.snapshot().segments.some((segment) => segment.utteranceId === utteranceId)
+
+  /** `changes` says the event is about a line this context already holds: an ended meeting takes only those. */
+  const open = (
+    frame: FrameKey,
+    meetingStartedAt: number,
+    changes: (context: MeetingContext) => boolean = () => false
+  ): MeetingContext | null => {
     if (!Number.isSafeInteger(meetingStartedAt) || meetingStartedAt <= 0) return null
     let scope: MeetingScope | null
     try {
@@ -452,8 +476,8 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     if (!scope) return null
     const existing = contexts.get(meetingStartedAt)
     if (existing) {
-      // A late line never reopens an ended meeting.
-      if (existing.ended) return null
+      // A late line never reopens an ended meeting. A retraction, revision or new label of a held line still counts.
+      if (existing.ended && !changes(existing)) return null
       return existing.frameOwner === frameOwnerOf(frame) && sameScope(existing.scope, scope) ? existing : null
     }
     // One live meeting at a time, as the transcript revision store does: a new meeting ends the previous one.
@@ -478,9 +502,11 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
         queue: new SessionQueue(session, {
           maxPending: ASK_QUEUE_MAX_PENDING,
           timeoutMs: ASK_QUEUE_TIMEOUT_MS,
-          tolerate: ['transcript']
+          // observeScreen stops the asks a screen change outdates; a text question survives it.
+          tolerate: ['transcript', 'screen']
         }),
         screenSource: null,
+        screenMoves: 0,
         inFlight: 0,
         ended: false,
         corrections: new CorrectionTracker(),
@@ -518,7 +544,8 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     lastApplied = verdict.applied
     if (verdict.applied) {
       publish(context)
-      if (event.state === 'final' || event.state === 'retracted') {
+      // An ended meeting only outdates answers: its journal and translation are closed.
+      if (!context.ended && (event.state === 'final' || event.state === 'retracted')) {
         try {
           deps.onUtterance?.(context.frame, context.startedAt, {
             scope: context.scope.scope,
@@ -542,10 +569,13 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     ingestDelivered(frame, meetingStartedAt, event) {
       // Partials are never usable context and would spend the ledger's bounded event budget for nothing.
       if (event.type !== 'segment' || !event.segment.final) return
-      const context = open(frame, meetingStartedAt)
+      const segment = event as SegmentEvent
+      const context = open(frame, meetingStartedAt, (held) =>
+        hasUtterance(held, speechSegmentToLedgerEvent(segment, held.scope.scope).utteranceId)
+      )
       if (!context) return
       try {
-        apply(context, speechSegmentToLedgerEvent(event as SegmentEvent, context.scope.scope))
+        apply(context, speechSegmentToLedgerEvent(segment, context.scope.scope))
       } catch (error) {
         degrade(context, error)
       }
@@ -601,7 +631,7 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     },
 
     retractLocalLine(frame, line) {
-      const context = open(frame, line.startedAt)
+      const context = open(frame, line.startedAt, (held) => held.localLines.has(line.t))
       const known = context?.localLines.get(line.t)
       if (!context || !known) return false
       try {
@@ -623,10 +653,11 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
         if (retracted) {
           context.localLines.delete(line.t)
           try {
-            deps.onLocalRetract?.(context.frame, context.startedAt, {
-              utteranceId: known.utteranceId,
-              line: { t: line.t, speaker: known.speaker, text: known.text }
-            })
+            if (!context.ended)
+              deps.onLocalRetract?.(context.frame, context.startedAt, {
+                utteranceId: known.utteranceId,
+                line: { t: line.t, speaker: known.speaker, text: known.text }
+              })
           } catch {
             // the journal never changes the canonical transcript
           }
@@ -639,7 +670,9 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
     },
 
     labelLine(frame, line) {
-      const context = open(frame, line.startedAt)
+      const context = open(frame, line.startedAt, (held) =>
+        line.utteranceId ? hasUtterance(held, line.utteranceId) : line.t !== undefined && held.localLines.has(line.t)
+      )
       if (!context) return false
       const utteranceId =
         line.utteranceId ?? (line.t === undefined ? undefined : context.localLines.get(line.t)?.utteranceId)
@@ -674,25 +707,33 @@ export function createMeetingContextRegistry(deps: MeetingContextRegistryDeps): 
       }
       // What this snapshot's prompt is built from: a later correction to any of these lines outdates its output.
       const lines = context.corrections.capture(utteranceIdsOf(snapshot))
+      const screenMoves = context.screenMoves
       return {
         meetingStartedAt: context.startedAt,
         snapshot,
         check: checkWith(context, snapshot, lines),
-        enqueue: (work, options) => enqueue(context, kind, work, lines, options),
+        enqueue: (work, options) => enqueue(context, kind, work, lines, screenMoves, options),
         recordOutput: (outputId) => recordOutput(context, outputId, lines),
         retireOutput: (outputId) => void context.outputs.delete(outputId)
       }
     },
 
-    observeScreen(sourceId, observedAtMs) {
+    observeScreen(sourceId, observedAtMs, reason) {
+      const listeningEnded = reason === 'session-ended'
       for (const context of contexts.values()) {
-        if (context.screenSource === sourceId) continue
-        context.screenSource = sourceId
-        try {
-          context.session.setScreen(sourceId === null ? null : { scope: context.scope.scope, sourceId, observedAtMs })
-        } catch {
-          // an unusable observation leaves the context as it was
+        // The end of listening keeps the source, so a later lock or Private View still stops what survived it.
+        if (!listeningEnded) {
+          if (context.screenSource === sourceId || (context.ended && sourceId !== null)) continue
+          context.screenSource = sourceId
+          try {
+            context.session.setScreen(sourceId === null ? null : { scope: context.scope.scope, sourceId, observedAtMs })
+          } catch {
+            // an unusable observation leaves the context as it was
+          }
         }
+        context.screenMoves += 1
+        const everyAsk = sourceId === null && !listeningEnded
+        for (const job of [...context.liveJobs]) if (everyAsk || job.usesScreen()) job.invalidate()
       }
     },
 

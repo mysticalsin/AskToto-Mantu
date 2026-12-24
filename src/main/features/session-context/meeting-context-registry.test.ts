@@ -717,13 +717,14 @@ describe('the per-meeting SessionQueue (G14)', () => {
     await Promise.all(held)
   })
 
-  it('a changed screen source outdates a running ask; the same source again does not (G16)', async () => {
+  // A text question used to stop with every screen change; only answers that use the screen go stale with it (G16).
+  it('a changed screen source outdates a running screen ask; the same source again does not', async () => {
     const h = harness()
-    const handle = open(h)
+    open(h)
     const gate = deferred()
     let signal: AbortSignal | undefined
     const running = codeOf(
-      handle.enqueue((job) => {
+      h.registry.acquire(FRAME, 'screen')!.enqueue((job) => {
         signal = job.signal
         return gate.promise
       })
@@ -732,12 +733,79 @@ describe('the per-meeting SessionQueue (G14)', () => {
     h.registry.observeScreen('display:1', 1_000)
     expect(signal?.aborted).toBe(true)
     expect(await running).toBe('TASK_INVALIDATED')
-    const next = open(h)
+    const next = h.registry.acquire(FRAME, 'screen')!
     const again = codeOf(next.enqueue(() => gate.promise))
     await flush()
     h.registry.observeScreen('display:1', 2_000)
     expect(next.check().state).toBe('current')
-    h.registry.observeScreen(null, 3_000)
+    h.registry.observeScreen(null, 3_000, 'screen-locked')
     expect(await again).toBe('TASK_INVALIDATED')
+  })
+
+  it('a new source and the end of listening leave a text question running', async () => {
+    const h = harness()
+    const gate = deferred()
+    const running = open(h).enqueue(() => gate.promise)
+    await flush()
+    h.registry.observeScreen('display:1', 1_000)
+    h.registry.observeScreen(null, 2_000, 'session-ended')
+    gate.resolve('answered')
+    await expect(running).resolves.toBe('answered')
+  })
+
+  it('the end of listening stops an ask that uses the screen, also when no source was ever seen', async () => {
+    const h = harness()
+    const gate = deferred()
+    let used = false
+    const running = codeOf(open(h).enqueue(() => gate.promise, { usesScreen: () => used }))
+    await flush()
+    used = true
+    h.registry.observeScreen(null, 1_000, 'session-ended')
+    expect(await running).toBe('TASK_INVALIDATED')
+  })
+
+  it('every other withdrawal still stops a text question, also after listening ended', async () => {
+    for (const reason of ['private-view', 'screen-locked', 'suspended', 'signed-out', 'display-removed']) {
+      const h = harness()
+      const handle = open(h)
+      h.registry.observeScreen('display:1', 1_000)
+      const running = codeOf(handle.enqueue(() => deferred().promise))
+      await flush()
+      h.registry.observeScreen(null, 2_000, 'session-ended')
+      h.registry.observeScreen(null, 3_000, reason)
+      expect(await running).toBe('TASK_INVALIDATED')
+    }
+  })
+
+  it('screen text added after the screen moved on is never published', async () => {
+    const h = harness()
+    const gate = deferred()
+    let used = false
+    let state = ''
+    const running = open(h).enqueue(
+      async (job) => {
+        await gate.promise
+        used = true
+        state = job.check().state
+      },
+      { usesScreen: () => used }
+    )
+    await flush()
+    h.registry.observeScreen('display:1', 1_000)
+    gate.resolve()
+    await running
+    expect(state).toBe('stale')
+  })
+
+  it('after the meeting ended a retracted line still outdates its answer, and a new line is refused', async () => {
+    const h = harness()
+    h.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000, speaker: 'them', text: 'on friday' })
+    const running = codeOf(h.registry.acquire(FRAME, 'conversation')!.enqueue(() => deferred().promise))
+    await flush()
+    h.registry.end(STARTED)
+    const late = { startedAt: STARTED, t: STARTED + 2_000, speaker: 'them' as const, text: 'late line' }
+    expect(h.registry.ingestLocalLine(FRAME, late)).toBe(false)
+    expect(h.registry.retractLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000 })).toBe(true)
+    expect(await running).toBe('TASK_INVALIDATED')
   })
 })

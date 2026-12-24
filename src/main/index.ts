@@ -4621,8 +4621,8 @@ const screenObservation = createScreenObservation({
     process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
   backgroundAllowed: () => getSettings().backgroundScreenContext === true,
   prewarmAllowed: () => getSettings().screenHoverPrewarm === true,
-  onSourceChange: (sourceId, at) => {
-    currentMeetingContexts()?.observeScreen(sourceId, at)
+  onSourceChange: (sourceId, at, revoked) => {
+    currentMeetingContexts()?.observeScreen(sourceId, at, revoked)
     if (sourceId === null) void contextGrants?.revokeAll('screen_revoked') // stop, sign-out, lock, Private View
   },
   audit: (event, data) => auditLog(event, data)
