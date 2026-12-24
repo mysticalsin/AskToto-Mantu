@@ -1,6 +1,6 @@
 /**
- * Cloud-only files that background work needs (the name map, the lint, the count of past calls), downloaded one at a
- * time for the whole app.
+ * Cloud-only files that the app needs itself (the name map, the lint, the count of past calls, the index), downloaded
+ * one at a time for the whole app.
  *
  * A download holds one of the few disk permits (gateway.ts) until the provider answers, for minutes when offline.
  * Several at once would hold them all, and History and the person's questions would wait behind them. The person's own
@@ -30,6 +30,24 @@ export function readDownloading(gateway: StorageGateway, relPath: string): Promi
   })
   last = read.catch(() => undefined)
   return read
+}
+
+/** How long an answer somebody is waiting for waits for a download. */
+const MOMENT_MS = 2_000
+
+/**
+ * The bytes of one of the app's own files, for an answer somebody is waiting for. A file that is not known to be on this
+ * device, also because the check itself fails, is fetched as above and waited for a moment only: what arrives later is
+ * there for the next answer.
+ */
+export function readForAnswer(
+  gateway: StorageGateway,
+  relPath: string,
+  status: 'ok' | 'dataless' | 'unknown'
+): Promise<ReadResult> {
+  if (status === 'ok') return gateway.read(relPath)
+  const late = pause(MOMENT_MS, { status: 'timeout' } as const, { ref: false })
+  return Promise.race([readDownloading(gateway, relPath), late])
 }
 
 /** How long a refusal gets to pass. */

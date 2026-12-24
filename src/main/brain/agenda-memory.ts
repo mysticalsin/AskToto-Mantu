@@ -26,6 +26,7 @@ import type { CalendarEventWithAttendees } from '../calendar'
 import { orgOfAddress } from '../calendar'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
+import { readForAnswer } from '../infra/storage/background-download'
 import { answersFromMemory } from '../infra/storage/known-files'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { onStorePurge } from '../memory-partition/store-purge'
@@ -405,14 +406,14 @@ export async function seeAgendaMemory(s: Settings): Promise<void> {
     const gateway = storageAt(resolveMeetingsFolder(s))
     const before = changes
     const found = (await classifyAll(gateway, [rel])).get(rel)
-    const version = found && 'version' in found ? found.version : undefined
+    const file = found && 'version' in found ? found : undefined
     const hit = indexCache.get(path)
-    let built = hit && hit.mtimeMs === version?.mtimeMs && hit.size === version.size ? hit : undefined
-    if (!built && version) {
-      const read = await gateway.read(rel)
+    let built = hit && hit.mtimeMs === file?.version.mtimeMs && hit.size === file.version.size ? hit : undefined
+    if (!built && file) {
+      const read = await readForAnswer(gateway, rel, file.status)
       const decoded = read.status === 'ok' ? decodeSavedResult(read.bytes) : undefined
       const store = decoded?.ok ? parseStore(JSON.parse(decoded.text)) : null
-      if (store) built = buildIndex(store.records, version.mtimeMs, version.size)
+      if (store) built = buildIndex(store.records, file.version.mtimeMs, file.version.size)
     }
     if (before !== changes) return seeAgendaMemory(s)
     if (built) keep(path, built)

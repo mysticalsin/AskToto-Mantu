@@ -188,6 +188,20 @@ describe('the read/replace invariant — I/O faults, retry, and quarantine limit
     expect(store.indexUnavailable(s)).toBeNull()
   })
 
+  // 'unknown' is every file while the check itself fails: its helper program is blocked or missing.
+  it.each(['unknown', 'dataless'] as const)('serves an index whose place on this device is %s', async (presence) => {
+    writeFileSync(primary, JSON.stringify({ ingested: { 'a.md': { at: 1, ok: true } } }), 'utf8')
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, presence])) }
+    })
+    try {
+      expect(await store.indexUnavailableAsync(s)).toBeNull()
+      expect(Object.keys((await store.readIndexAsync(s)).ingested)).toEqual(['a.md'])
+    } finally {
+      useStorageForTests()
+    }
+  })
+
   it("a failed set-aside rename (EPERM) leaves the invalid index in place as 'corrupt-kept', without spinning on every read", () => {
     const bad = Buffer.from('{"ingested": tru', 'utf8')
     writeFileSync(primary, bad)

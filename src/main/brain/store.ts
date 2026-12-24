@@ -37,7 +37,7 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { answersFromMemory } from '../infra/storage/known-files'
-import { readClassed } from '../infra/storage/background-download'
+import { readClassed, readForAnswer } from '../infra/storage/background-download'
 import { isClosedFile } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
@@ -606,10 +606,7 @@ async function lookAtIndexAsync(s: Settings): Promise<ResolvedIndex> {
   }
   const { mtimeMs, size } = fileClass.version
   if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !ioRetryDue(hit)) return hit.load
-  if (fileClass.status !== 'ok') {
-    return recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: fileClass.status })
-  }
-  const read = await gateway.read(indexRel)
+  const read = await readForAnswer(gateway, indexRel, fileClass.status)
   if (read.status === 'missing') {
     indexCache.delete(p)
     return { kind: 'absent' }

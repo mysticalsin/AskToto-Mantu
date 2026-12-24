@@ -17,11 +17,19 @@ import {
   readAgendaPeopleSummary,
   recordAgendaEvents,
   resetAgendaMemoryCacheForTests,
+  seeAgendaMemory,
   syncAgendaMemoryIfDue
 } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { buildBrainContextWithSources } from './context'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 
+/** The running app shows what its last look found; a test asks the disk unless it says otherwise. */
+const running = vi.hoisted(() => ({ app: false }))
+vi.mock('../infra/storage/known-files', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../infra/storage/known-files')>()),
+  answersFromMemory: () => running.app
+}))
 vi.mock('../memory-partition/memory-access', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../memory-partition/memory-access')>()
   return {
@@ -364,6 +372,28 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     }
     const elapsedMs = performance.now() - t0
     expect(elapsedMs).toBeLessThan(150) // 50 queries well under 3ms/query even on loaded CI / 4-core CPU
+  })
+
+  it.each([
+    'unknown',
+    'dataless'
+  ] as const)('is seen after a start when its place on this device is %s', async (presence) => {
+    const startMs = Date.parse('2026-11-18T14:00:00Z')
+    const attendees = [{ name: 'Sarah Chen', email: 'sarah.chen@acme.com' }]
+    const past = { subject: 'Acme Q4 Pricing Review', startMs, endMs: startMs + 60_000, allDay: false, online: true }
+    await recordAgendaEvents(settings, [{ ...past, location: '', attendees }], { nowMs })
+    resetAgendaMemoryCacheForTests()
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, presence])) }
+    })
+    running.app = true
+    try {
+      await seeAgendaMemory(settings)
+      expect(queryAgendaMemory(settings, 'sarah.chen@acme.com', { nowMs })).toHaveLength(1)
+    } finally {
+      running.app = false
+      useStorageForTests()
+    }
   })
 
   it('throttles background sync to <= 1x per 30 minutes and coalesces concurrent flights', async () => {

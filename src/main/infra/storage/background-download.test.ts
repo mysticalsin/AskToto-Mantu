@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { readClassed, readDownloading } from './background-download'
+import { readClassed, readDownloading, readForAnswer } from './background-download'
 import type { ReadOptions, ReadResult, StorageGateway } from './gateway'
 
 const bytes: ReadResult = { status: 'ok', version: { mtimeMs: 1, ctimeMs: 1, size: 1 }, bytes: Buffer.from('x') }
@@ -57,6 +57,31 @@ describe('background downloads of cloud-only files', () => {
     await idle()
     expect(await readDownloading(gateway, 'b')).toEqual(bytes)
   })
+})
+
+describe('a file that an answer is waiting for', () => {
+  it.each([
+    ['ok', undefined],
+    ['dataless', true],
+    ['unknown', true]
+  ] as const)('gives the bytes of a file of class %s', async (status, hydrate) => {
+    const read = vi.fn<StorageGateway['read']>(async () => bytes)
+    expect(await readForAnswer(gatewayReading(read), 'a', status)).toEqual(bytes)
+    expect(read.mock.calls.map(([, options]) => options?.hydrate)).toEqual([hydrate])
+  })
+
+  it('does not wait for the end of a slow download, which goes on', async () => {
+    const running = gate()
+    const read = vi.fn<StorageGateway['read']>(async () => {
+      await running.done
+      return bytes
+    })
+    const gateway = gatewayReading(read)
+    expect(await readForAnswer(gateway, 'a', 'dataless')).toEqual({ status: 'timeout' })
+    running.open()
+    expect(await readDownloading(gateway, 'b')).toEqual(bytes)
+    expect(read.mock.calls.map(([rel]) => rel)).toEqual(['a', 'b'])
+  }, 20_000)
 })
 
 // Windows also refuses a file that is just being replaced, so one refusal is not believed.
