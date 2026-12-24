@@ -35,6 +35,21 @@ export function helperName(command) {
   return name ?? 'unnamed'
 }
 
+/**
+ * A kind that says which process it is. A Node utility process's command line holds no service name, only its
+ * sub-type. A PowerShell helper with an inline script is named by its first cmdlet and the class it asks for.
+ */
+export function namedKind(kind, command) {
+  if (kind === 'utility') return `utility ${/--utility-sub-type=([\w.-]+)/.exec(command)?.[1] ?? 'unnamed'}`
+  if (kind !== 'other') return kind
+  const name = helperName(command)
+  if (name.toLowerCase() !== 'powershell.exe') return `other ${name}`
+  const script = command.slice(command.search(/-Command\b/i) + 1)
+  const cmdlet = /\b(?:Get|Set|New|Add|Start|Stop|Invoke|Test|Out|ConvertTo)-[A-Za-z]+/.exec(script)?.[0]
+  const asked = [cmdlet, /\bWin32_\w+/.exec(script)?.[0]].filter(Boolean).join(' ')
+  return `other powershell ${asked || 'inline command'}`
+}
+
 /** One sample of the app's tree in the shape the macOS sampler returns. Command lines never leave this function. */
 export function parseWindowsSample(output, { mainPid, installRoot }) {
   // PowerShell's UTF-8 console encoding can prefix a byte order mark, which JSON.parse refuses.
@@ -52,7 +67,7 @@ export function parseWindowsSample(output, { mainPid, installRoot }) {
       return {
         pid: entry.pid,
         startedMs: entry.startedMs,
-        kind: kind === 'other' ? `other ${helperName(row.cmd ?? '')}` : kind,
+        kind: namedKind(kind, row.cmd ?? ''),
         rssBytes: Number.isFinite(row.ws) ? row.ws : null,
         cpuSeconds: Number.isFinite(row.cpu100ns) ? row.cpu100ns / 1e7 : null
       }
@@ -192,7 +207,12 @@ export async function quitApp({ pid, exited, remaining, ask, kill, politeMs, wai
 export function startApp(exe, { profile, args = [], env = {} }) {
   const child = spawn(exe, args, { stdio: 'ignore', env: { ...throwawayEnv(profile), ...env } })
   let exited = false
-  child.once('exit', () => (exited = true))
+  // Null until the process ends by itself, and for one that never started.
+  let code = null
+  child.once('exit', (status) => {
+    exited = true
+    code = status
+  })
   child.once('error', () => (exited = true))
   const installRoot = path.dirname(exe)
   const taskkill = (args) => {
@@ -208,6 +228,7 @@ export function startApp(exe, { profile, args = [], env = {} }) {
   return {
     pid: child.pid,
     exited: () => exited,
+    code: () => code,
     /** @returns {Promise<'closed' | 'killed'>} */
     stop: ({ politeMs = 0 } = {}) =>
       quitApp({

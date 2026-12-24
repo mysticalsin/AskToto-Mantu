@@ -1,5 +1,5 @@
 // The packaged Windows app on a weak PC: 2 processors, 4 GB of committed memory, real speech into the microphone.
-// Reports W1 to W7. Speeds are reported only; the run fails on hard faults (see hardFaults).
+// Reports W1 to W7. The run fails on hard faults (see hardFaults) and on a figure over its limit (see overLimit).
 //
 //   node scripts/qa/measure-weak-pc.mjs <Metis.exe of the shim package> --out report.json
 //
@@ -35,22 +35,34 @@ export const LIMITS = { affinity: 0b11, memoryBytes: 4 * 1024 ** 3 }
 const WEAK_PC = '2,4,1.5'
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 
+// The last number is the limit: a figure above it fails the build. Where it is higher than the target, runs of
+// December 2026 came near the target or over it; the limit is above all of them, so it stops an app that got slower.
 const ROWS = [
-  ['W1', 'Live speech: decode time / speech time', '<= 0.5'],
-  ['W2', 'First right words after Start (s)', '<= 6'],
-  ['W3', 'Words lost, in missing passages of 10 or more', '0'],
-  ['W4', 'Memory of the whole app while listening, peak (GB)', '<= 1.5'],
-  ['W5', 'CPU while idle, bar / hidden (% of one core)', '<= 6 / 1'],
-  ['W6', 'Longest freeze of the screen (ms)', '<= 200'],
-  ['W7', 'Start to usable bar (s)', '<= 6']
+  ['W1', 'Live speech: decode time / speech time', '<= 0.5', 0.5],
+  ['W2', 'First right words after Start (s)', '<= 6', 7],
+  ['W3', 'Words lost, in missing passages of 10 or more', '0', 0],
+  ['W4', 'Memory of the whole app while listening, peak (GB)', '<= 1.5', 1.5],
+  ['W5', 'CPU while idle, bar / hidden (% of one core)', '<= 6 / 1', 10],
+  ['W6', 'Longest freeze of the screen (ms)', '<= 200', 1000],
+  ['W7', 'Start to usable bar (s)', '<= 6', 6]
 ]
+
+/** The figures over their limit, and those that could not be measured. Lost words (W3) are a hard fault already. */
+export function overLimit(metrics) {
+  return ROWS.filter(([key]) => key !== 'W3').flatMap(([key, , , limit]) => {
+    const { value, notMeasured = 'not reached' } = metrics[key] ?? {}
+    if (value === undefined) return [`${key} was not measured: ${notMeasured}`]
+    const worst = Math.max(...String(value).split(' / ').map(Number))
+    return worst <= limit ? [] : [`${key} is ${value}, over its limit of ${limit}`]
+  })
+}
 
 export function hardFaults({ started, crashed, limits, savedText, wordsLost }) {
   if (!started) return ['the app did not start']
   const faults = []
   if (crashed) faults.push(`crash: ${crashed}`)
   if (limits) faults.push(`the weak-PC limits did not reach the app: ${limits}`)
-  if (!savedText?.trim()) faults.push('no text was saved')
+  if (!savedText?.trim()) faults.push('no text was saved from the microphone')
   else if (wordsLost > 0) faults.push(`${wordsLost} words lost`)
   return faults
 }
@@ -67,6 +79,77 @@ export function limitsProblem({ affinity, tiers }, mask) {
 export const wordsFigure = ({ wordsLost, longestMissedRun, wer }) =>
   `${wordsLost} (longest miss: ${longestMissedRun} words, word error rate ${wer})`
 
+/** The fake sound card plays one recording into the microphone and as computer sound, so every sentence is heard
+ *  twice. Only the microphone lines are scored; the other side's are information. */
+export function scoreSaved(reference, lines) {
+  const side = (own) =>
+    lines
+      .filter((line) => (line.speaker === 'you') === own)
+      .map((line) => line.text)
+      .join(' ')
+  const savedText = side(true)
+  const otherText = side(false)
+  return {
+    savedText,
+    score: scoreTranscript(reference, savedText),
+    other: { text: otherText, score: scoreTranscript(reference, otherText) }
+  }
+}
+
+/** Your own bubbles of the live transcript, preview included, without their name labels. The whole panel's text
+ *  also holds the other side's copy and a line of explanation that has "on" and "the" in it. */
+export const OWN_TRANSCRIPT = `[...document.querySelectorAll('div.justify-end > div > span.uppercase:first-child')].map((label) => label.parentElement.textContent.slice(label.textContent.length)).join(' ')`
+
+/** W2: 5 of the recording's first 6 words are on screen. */
+export function openingShown(reference, shown) {
+  const heard = normaliseWords(shown)
+  return (
+    normaliseWords(reference)
+      .slice(0, 6)
+      .filter((word) => heard.includes(word)).length >= 5
+  )
+}
+
+/** W1 from the shim's decode rows: engine time per second of speech. Both sides play the recording at once, so a
+ *  second of it is two seconds of speech. A preview decodes the same sound again: it adds time and no speech. */
+export function decodeMetric(rows, speechSeconds) {
+  const windows = rows.filter((row) => row.kind === 'decode')
+  if (!windows.length) return { notMeasured: 'no speech window reached a speech helper' }
+  const busy = windows.reduce((sum, row) => sum + row.busyMs, 0) / 1000
+  const round = (value) => Math.round(value * 100) / 100
+  return {
+    value: round(busy / (2 * speechSeconds)),
+    says:
+      'engine seconds per second of speech, both sides counted, previews included; ' +
+      `busy ${round(busy / speechSeconds)} of the clock while both sides talk, must stay under 1 or words pile up; ` +
+      'earlier runs showed that second figure here'
+  }
+}
+
+/** W4: the peak sample's memory, summed for each kind of process. */
+export function memoryByKind(processes) {
+  const bytes = {}
+  for (const { kind, rssBytes } of processes) bytes[kind] = (bytes[kind] ?? 0) + (rssBytes ?? 0)
+  return Object.entries(bytes)
+    .sort((a, b) => b[1] - a[1])
+    .map(([kind, sum]) => `${kind} ${Math.round(sum / 1024 ** 2)}`)
+    .join(', ')
+}
+
+/** What the profiled processes were at during a freeze: their blocks that overlap it, the longest first. */
+export function namesOfFreeze(profiles, endedAt, ms) {
+  const CLOCKS_MS = 50 // the page and the processes read the clock in their own way
+  const names = profiles.flatMap(({ entry, from, stalls }) =>
+    stalls
+      .filter(
+        ({ atMs, ms: held }) => from + atMs < endedAt + CLOCKS_MS && from + atMs + held > endedAt - ms - CLOCKS_MS
+      )
+      .map(({ ms: held, stack }) => ({ held, says: `${entry} ${held} ms in ${stack.slice(-3).join(' > ')}` }))
+  )
+  const longest = names.sort((a, b) => b.held - a.held).slice(0, 3)
+  return longest.map(({ says }) => says).join('; ') || 'no profiled process was at work for so long'
+}
+
 export function summaryMarkdown({ faults, metrics, notes = [] }) {
   const cell = (value) =>
     String(value)
@@ -75,11 +158,15 @@ export function summaryMarkdown({ faults, metrics, notes = [] }) {
   return [
     `### Weak PC proof (2 processors, 4 GB): ${faults.length ? `FAIL: ${cell(faults.join('; '))}` : 'PASS'}`,
     '',
-    '| # | Measure | Value | Target (not enforced, except words lost) |',
-    '|---|---|---|---|',
-    ...ROWS.map(([key, name, target]) => {
+    '| # | Measure | Value | Target | Build fails above |',
+    '|---|---|---|---|---|',
+    ...ROWS.map(([key, name, target, limit]) => {
       const metric = metrics[key] ?? { notMeasured: 'not reached' }
-      return `| ${key} | ${name} | ${cell(metric.value ?? `not measured: ${metric.notMeasured}`)} | ${target} |`
+      const figure =
+        metric.value === undefined
+          ? `not measured: ${metric.notMeasured}`
+          : `${metric.value}${metric.says ? ` (${metric.says})` : ''}`
+      return `| ${key} | ${name} | ${cell(figure)} | ${target} | ${limit} |`
     }),
     '',
     ...notes.map((note) => `- ${cell(note)}`),
@@ -120,17 +207,18 @@ async function click(page, expression) {
   return true
 }
 
-// Longest gap between frames, and longest wait for a cheap call into the main process.
+// Longest gap between frames, and longest wait for a cheap call into the main process, each with the time it ended.
 const FREEZE_PROBE = `(() => {
   const w = (window.__freeze = { frame: 0, call: 0, on: true })
+  const seen = (kind, ms, at) => { if (ms > w[kind]) { w[kind] = ms; w[kind + 'At'] = performance.timeOrigin + at } }
   let last = performance.now()
-  const tick = (t) => { if (!w.on) return; w.frame = Math.max(w.frame, t - last); last = t; requestAnimationFrame(tick) }
+  const tick = (t) => { if (!w.on) return; seen('frame', t - last, t); last = t; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
   ;(async () => {
     while (w.on) {
       const t = performance.now()
       await window.toto.getSettings()
-      w.call = Math.max(w.call, performance.now() - t)
+      seen('call', performance.now() - t, performance.now())
       await new Promise((r) => setTimeout(r, 100))
     }
   })()
@@ -169,6 +257,11 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       await page.until('!!window.toto && document.querySelector("#root")?.childElementCount > 0', 90_000)
       return await use(page, app)
     } finally {
+      // The figures of this session are taken: now every process may stop for a moment and say what it was doing.
+      if (page && !app.exited()) {
+        writeFileSync(`${shimLog}.ask`, name)
+        await sleep(5000)
+      }
       if (app.exited()) facts.crashed = `the main process exited during ${name} (code ${app.seen().exitCode})`
       page?.close()
       await app.stop()
@@ -202,14 +295,14 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       if (await click(page, byLabel('Show the live transcript'))) details.transcriptPresses++
     }
 
-    const opening = normaliseWords(speech.reference).slice(0, 6)
     let memory = 0
+    let byKind = ''
     let sampledAt = 0
     while (Date.now() - startedAt < (speech.fileSeconds + 8) * 1000 && !app.exited()) {
       await openTranscript().catch(() => {})
-      const heard = normaliseWords(await page.evaluate(TRANSCRIPT).catch(() => ''))
-      if (!metrics.W2 && opening.filter((word) => heard.includes(word)).length >= 5) {
-        metrics.W2 = { value: (Date.now() - startedAt) / 1000 }
+      const shownOwn = await page.evaluate(OWN_TRANSCRIPT).catch(() => '')
+      if (!metrics.W2 && openingShown(speech.reference, shownOwn)) {
+        metrics.W2 = { value: (Date.now() - startedAt) / 1000, says: 'your own lines, the preview line counts' }
       }
       if (Date.now() - sampledAt > 10_000) {
         sampledAt = Date.now()
@@ -218,6 +311,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
           const total = sample.processes.reduce((sum, p) => sum + (p.rssBytes ?? 0), 0)
           if (total > memory) {
             memory = total
+            byKind = memoryByKind(sample.processes)
             details.memoryMbByProcess = sample.processes
               .map((p) => `${p.kind} ${Math.round((p.rssBytes ?? 0) / 1024 ** 2)}`)
               .sort()
@@ -237,8 +331,10 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       }
       await sleep(500)
     }
-    metrics.W2 ??= { notMeasured: 'the opening words never showed in the live transcript' }
-    metrics.W4 = memory ? { value: Math.round((memory / 1024 ** 3) * 100) / 100 } : { notMeasured: 'no memory sample' }
+    metrics.W2 ??= { notMeasured: 'the opening words never showed on your own lines of the live transcript' }
+    metrics.W4 = memory
+      ? { value: Math.round((memory / 1024 ** 3) * 100) / 100, says: `by kind of process, MB: ${byKind}` }
+      : { notMeasured: 'no memory sample' }
 
     const stoppedAt = Date.now()
     if (!(await click(page, byLabel('Stop meeting')))) throw new Error('there was no Stop meeting button')
@@ -252,11 +348,18 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       // Let the last windows be written before reading back.
       await sleep(5000)
       const meeting = await page.evaluate(`window.toto.recallRead(${JSON.stringify(saved[0].file)})`)
-      facts.savedText = (meeting.lines ?? []).map((line) => line.text).join(' ')
+      // The speech is a fixed test text, so the report may hold it: a later run can be scored again from these.
+      details.savedLines = (meeting.lines ?? []).map(({ speaker, text }) => ({ speaker, text }))
     }
     const freeze = await page.evaluate('((window.__freeze.on = false), window.__freeze)')
-    metrics.W6 = { value: Math.round(Math.max(freeze.frame, freeze.call)) }
-    details.freezeMs = { frame: Math.round(freeze.frame), mainCall: Math.round(freeze.call) }
+    const longest = freeze.frame > freeze.call ? 'frame' : 'call'
+    metrics.W6 = { value: Math.round(freeze[longest]) }
+    details.freezeMs = {
+      frame: Math.round(freeze.frame),
+      mainCall: Math.round(freeze.call),
+      endedAt: Math.round(freeze[`${longest}At`]),
+      secondsAfterStart: Math.round((freeze[`${longest}At`] - startedAt) / 100) / 10
+    }
     details.speechBytesDownloadedAtStop = downloads()
   }
 
@@ -334,19 +437,26 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
           .filter(Boolean)
           .map((line) => JSON.parse(line))
       : []
-    const windows = rows.filter((row) => row.kind === 'decode')
     details.profiles = rows.filter((row) => row.kind === 'profile').slice(0, 80)
-    const busy = windows.reduce((sum, row) => sum + row.busyMs, 0)
-    details.decode = { windows: windows.length, busySeconds: Math.round(busy / 100) / 10 }
-    metrics.W1 = windows.length
-      ? { value: Math.round((busy / 1000 / speech.speechSeconds) * 100) / 100 }
-      : { notMeasured: 'no speech window reached a speech helper' }
+    details.decodeRows = rows.filter((row) => row.kind === 'decode')
+    const busy = details.decodeRows.reduce((sum, row) => sum + row.busyMs, 0)
+    details.decode = { windows: details.decodeRows.length, busySeconds: Math.round(busy / 100) / 10 }
+    metrics.W1 = decodeMetric(rows, speech.speechSeconds)
+    if (details.freezeMs) {
+      const { endedAt, secondsAfterStart } = details.freezeMs
+      const names = namesOfFreeze(details.profiles, endedAt, metrics.W6.value)
+      metrics.W6.says = `it ended ${secondsAfterStart} s after Start; ${names}`
+    }
 
-    const score = scoreTranscript(speech.reference, facts.savedText ?? '')
+    const { savedText, score, other } = scoreSaved(speech.reference, details.savedLines ?? [])
+    facts.savedText = savedText
     facts.wordsLost = score.wordsLost
     details.score = score
-    details.savedText = facts.savedText
-    metrics.W3 = facts.savedText?.trim() ? { value: wordsFigure(score) } : { notMeasured: 'no text was saved' }
+    details.savedText = savedText
+    details.otherSide = other
+    metrics.W3 = savedText.trim()
+      ? { value: wordsFigure(score), says: 'your own lines only' }
+      : { notMeasured: 'no text was saved from the microphone' }
 
     const audit = existsSync(auditLog) ? readFileSync(auditLog, 'utf8') : ''
     const fatal = audit.split('\n').find((line) => line.includes('"app.crash"') && /"fatal"\s*:\s*true/.test(line))
@@ -359,12 +469,18 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       console.error(`[weak-pc] clean-up failed: ${error.message}`)
     }
   }
-  if (details.score) note(`word error rate ${details.score.wer}, engine ${details.asrEngine}`)
+  if (details.score) {
+    note(`word error rate ${details.score.wer} on your own lines, engine ${details.asrEngine}`)
+    note(
+      `the other side (the same recording, as computer sound), for information: ` +
+        `${normaliseWords(details.otherSide.text).length} words saved, word error rate ${details.otherSide.score.wer}`
+    )
+  }
   note(
     `speech model downloaded by the app: ${details.speechBytesDownloadedAtStart ?? '?'} bytes at Start, ` +
       `${details.speechBytesDownloadedAtStop ?? '?'} at Stop`
   )
-  return { faults: hardFaults(facts), metrics, notes, details }
+  return { faults: [...hardFaults(facts), ...(facts.started ? overLimit(metrics) : [])], metrics, notes, details }
 }
 
 async function main(argv) {

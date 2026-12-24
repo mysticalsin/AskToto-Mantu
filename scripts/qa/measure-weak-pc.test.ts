@@ -51,6 +51,71 @@ describe('scoring the saved text', () => {
   })
 })
 
+// The fake sound card feeds one recording to both sides, so the saved meeting holds every sentence twice.
+const [FIRST, SECOND] = [SENTENCE.split(' ').slice(0, 18).join(' '), SENTENCE.split(' ').slice(18).join(' ')]
+const BOTH_SIDES = [
+  { speaker: 'you', text: FIRST },
+  { speaker: 'them', text: FIRST },
+  { speaker: 'them', text: SECOND },
+  { speaker: 'you', text: SECOND }
+]
+
+describe('a recording both sides hear', () => {
+  it('scores your own lines and reports the other side as information', async () => {
+    const { scoreTranscript } = await load('weak-pc/speech.mjs')
+    const { scoreSaved } = await load('measure-weak-pc.mjs')
+    // Every line together reads the second copy as errors although no word is lost.
+    expect(scoreTranscript(SENTENCE, BOTH_SIDES.map((line) => line.text).join(' ')).wer).toBeGreaterThan(0.5)
+    const { savedText, score, other } = scoreSaved(SENTENCE, BOTH_SIDES)
+    expect(savedText).toBe(SENTENCE)
+    expect(score).toMatchObject({ wer: 0, wordsLost: 0 })
+    expect(other).toMatchObject({ text: SENTENCE, score: { wer: 0 } })
+  })
+
+  it('does not let the other side stand in for words your own lines lost', async () => {
+    const { scoreSaved } = await load('measure-weak-pc.mjs')
+    const { score } = scoreSaved(SENTENCE, BOTH_SIDES.slice(0, 3))
+    expect(score.wordsLost).toBe(SENTENCE.split(' ').length - 18)
+  })
+
+  it('times the first words from your own bubbles, preview included, and nothing else', async () => {
+    const { OWN_TRANSCRIPT, openingShown } = await load('measure-weak-pc.mjs')
+    // The panel's line of explanation has "on" and "the": three real words must not pass as five.
+    expect(openingShown(SENTENCE, 'team will meet')).toBe(false)
+    expect(openingShown(SENTENCE, 'the team will meet on')).toBe(true)
+    // The probe reads what follows the name label in each of your own bubbles.
+    const bubble = (name: string, said: string) => ({
+      textContent: name,
+      parentElement: { textContent: name + said }
+    })
+    const asked: string[] = []
+    const document = { querySelectorAll: (query: string) => (asked.push(query), [bubble('You', 'the team will')]) }
+    expect(new Function('document', `return ${OWN_TRANSCRIPT}`)(document)).toBe('the team will')
+    expect(asked).toEqual(['div.justify-end > div > span.uppercase:first-child'])
+  })
+
+  it('reports the engine cost per second of sound, and the busy share while both sides talk', async () => {
+    const { decodeMetric, summaryMarkdown } = await load('measure-weak-pc.mjs')
+    const row = { kind: 'decode', audioMs: 10_000, busyMs: 3_000 }
+    const metric = decodeMetric([{ kind: 'hardware' }, row, row], 10)
+    expect(metric.value).toBe(0.3)
+    expect(metric.says).toContain('busy 0.6 of the clock while both sides talk')
+    expect(summaryMarkdown({ faults: [], metrics: { W1: metric } })).toContain(
+      '| W1 | Live speech: decode time / speech time | 0.3 (engine seconds per second of speech'
+    )
+    // Previews decode the same ten seconds again and again: 40 s of sound at 0.4, for 20 s of speech on two sides.
+    const previews = [2, 4, 6, 8, 10, 10].map((s) => ({ kind: 'decode', audioMs: s * 1000, busyMs: s * 400 }))
+    expect(decodeMetric(previews, 10).value).toBe(0.8)
+    expect(decodeMetric([], 10)).toEqual({ notMeasured: 'no speech window reached a speech helper' })
+  })
+
+  it('sums the memory of each kind of process', async () => {
+    const { memoryByKind } = await load('measure-weak-pc.mjs')
+    const row = (kind: string, mb: number) => ({ kind, rssBytes: mb * 1024 ** 2 })
+    expect(memoryByKind([row('main', 100), row('utility', 500), row('main', 30)])).toBe('utility 500, main 130')
+  })
+})
+
 describe('the microphone file', () => {
   it('is 16-bit mono PCM with the silence asked for', async () => {
     const { wavFromClips } = await load('weak-pc/speech.mjs')
@@ -149,6 +214,43 @@ describe('what keeps a process busy', () => {
     expect(figures).toMatchObject({ seconds: 1, busyPercent: 65 })
     expect(figures.top[0]).toBe('60 % spawnSync')
     expect(figures.stalls).toEqual([{ atMs: 100, ms: 600, stack: ['onStart index.js:7', 'spawnSync'] }])
+  })
+
+  it('reads the profiler only when asked: its own work must be in no figure', { timeout: 30_000 }, () => {
+    const ask = JSON.stringify(join(temp(), 'ask'))
+    const code = `const rows = []
+require(${JSON.stringify(resolve(__dirname, 'weak-pc/profile.cjs'))}).watch((row) => rows.push(row), 'entry.js', ${ask})
+for (const end = Date.now() + 400; Date.now() < end; );
+setTimeout(() => {
+  const before = rows.length
+  require('node:fs').writeFileSync(${ask}, '')
+  setInterval(() => {
+    if (!rows.length) return
+    process.stdout.write(JSON.stringify({ before, row: rows[0] }))
+    process.exit(0)
+  }, 50)
+}, 1500)`
+    const { before, row } = run(code, {})
+    expect(before).toBe(0)
+    expect(row.stalls[0].ms).toBeGreaterThan(300)
+    expect(Math.abs(Date.now() - row.from)).toBeLessThan(30_000)
+  })
+
+  it('names what ran during the longest freeze, and nothing that ran before or after it', async () => {
+    const { namesOfFreeze } = await load('measure-weak-pc.mjs')
+    const at = (entry: string, atMs: number, ms: number) => ({
+      entry,
+      from: 1_000,
+      stalls: [{ atMs, ms, stack: ['a', 'b', 'c', 'd'] }]
+    })
+    const profiles = [
+      at('index.js', 100, 700),
+      at('speech.js', 4_900, 1_100),
+      at('index.js', 5_100, 300),
+      at('late.js', 9_000, 400)
+    ]
+    expect(namesOfFreeze(profiles, 6_600, 594)).toBe('speech.js 1100 ms in b > c > d; index.js 300 ms in b > c > d')
+    expect(namesOfFreeze(profiles, 20_000, 594)).toBe('no profiled process was at work for so long')
   })
 
   it('names a helper by the script it runs, never by its command line', async () => {
@@ -263,6 +365,21 @@ describe('what fails the job', () => {
     expect(hardFaults({ ...good, ...change }).join('; ')).toMatch(message)
   })
 
+  it('fails on a figure over its limit and on one that is missing, not on one between target and limit', async () => {
+    const { overLimit } = await load('measure-weak-pc.mjs')
+    const value = (v: number | string) => ({ value: v })
+    const met = { W1: value(0.35), W2: value(4), W4: value(1.3), W5: value('4.3 / 6.6'), W6: value(594), W7: value(3) }
+    expect(overLimit(met)).toEqual([])
+    expect(overLimit({ ...met, W5: value('4.3 / 11'), W6: value(1571) })).toEqual([
+      'W5 is 4.3 / 11, over its limit of 10',
+      'W6 is 1571, over its limit of 1000'
+    ])
+    expect(overLimit({ ...met, W2: { notMeasured: 'no words' }, W7: undefined })).toEqual([
+      'W2 was not measured: no words',
+      'W7 was not measured: not reached'
+    ])
+  })
+
   it('refuses limits that did not reach the app', async () => {
     const { limitsProblem } = await load('measure-weak-pc.mjs')
     const probe = { affinity: [3, 3], tiers: ['ultra-low-end'] }
@@ -272,11 +389,11 @@ describe('what fails the job', () => {
     expect(limitsProblem({ affinity: [], tiers: [] }, 3)).toMatch(/affinity/)
   })
 
-  it('reports W1 to W7 as a table, speeds with their targets', async () => {
+  it('reports W1 to W7 as a table, with targets and limits', async () => {
     const { summaryMarkdown } = await load('measure-weak-pc.mjs')
     const text = summaryMarkdown({ faults: [], metrics: { W1: { value: 0.9 }, W2: { notMeasured: 'no | text' } } })
     for (const key of ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7']) expect(text).toContain(`| ${key} `)
-    expect(text).toContain('<= 0.5')
+    expect(text).toContain('| W1 | Live speech: decode time / speech time | 0.9 | <= 0.5 | 0.5 |')
     expect(text).toContain('no / text')
   })
 })

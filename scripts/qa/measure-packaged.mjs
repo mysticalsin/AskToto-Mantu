@@ -228,7 +228,7 @@ export function evaluate(budgets, platform, /** @type {Record<string, any>} */ m
       }
     } else if (measured.value <= budget.max) {
       metrics[key] = { value: measured.value, status: 'PASS' }
-    } else if (budget.enforced === false) {
+    } else if (budget.enforced === false && !(measured.value > budget.failAbove)) {
       metrics[key] = { value: measured.value, status: 'OVER_BUDGET_REPORT_ONLY' }
     } else {
       metrics[key] = { value: measured.value, status: 'FAIL' }
@@ -276,8 +276,9 @@ export function buildReport({
   /** @type {Record<string, any>} */
   const metrics = {}
   for (const key of platformMetrics(budgets, platform)) {
-    const { max, basis, enforced = true, label } = platformBudgets[key]
-    metrics[key] = { ...evaluation.metrics[key], budget: { max, basis, enforced }, ...(label ? { label } : {}) }
+    const { max, basis, enforced = true, failAbove, label } = platformBudgets[key]
+    const budget = { max, basis, enforced, ...(failAbove ? { failAbove } : {}) }
+    metrics[key] = { ...evaluation.metrics[key], budget, ...(label ? { label } : {}) }
   }
   return {
     schema: 1,
