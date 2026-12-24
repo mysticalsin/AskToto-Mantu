@@ -1,6 +1,6 @@
 // Long use: the generated meetings and the shim's encryption held against the app's own writer, readers and decoder,
 // and the verdict rules of the driver. On any host.
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -262,6 +262,55 @@ describe('the rules that keep a row honest', () => {
     expect(ids.at(-1)).toBe('twelve')
     for (const id of ['power', 'window', 'helper', 'aiaway', 'moved']) {
       expect(ids.indexOf(id)).toBeGreaterThan(ids.indexOf('memory'))
+    }
+  })
+})
+
+describe("what a row does about the machine's disk", () => {
+  const driver = () => load('windows-long-use.mjs')
+  const refusal = (code: string) => Object.assign(new Error(code), { code })
+
+  it('tries a refused rename again for 15 seconds, and no other failure', async () => {
+    const { renameWhenFree } = await driver()
+    const waits: number[] = []
+    const wait = async (ms: number) => void waits.push(ms)
+    const refusing = (times: number, code: string) =>
+      vi.fn(() => {
+        if (times-- > 0) throw refusal(code)
+      })
+    for (const code of ['EPERM', 'EBUSY', 'EACCES']) {
+      const rename = refusing(2, code)
+      await renameWhenFree('a', 'b', { rename, wait })
+      expect(rename).toHaveBeenCalledTimes(3)
+    }
+    waits.length = 0
+    await expect(renameWhenFree('a', 'b', { rename: refusing(1000, 'EPERM'), wait })).rejects.toThrow('EPERM')
+    expect(waits).toEqual(Array<number>(60).fill(250))
+    const gone = refusing(1000, 'ENOENT')
+    await expect(renameWhenFree('a', 'b', { rename: gone, wait })).rejects.toThrow('ENOENT')
+    expect(gone).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts the stops the app wrote down during the row only, also across a new log file', async () => {
+    const { logMark, logSince, stallFigure } = await driver()
+    const dir = mkdtempSync(join(tmpdir(), 'metis-stalls-'))
+    const log = join(dir, 'main.log')
+    const lag = (ms: number) => `[warn]  [stall-monitor] main thread lag ${ms}ms undefined\n`
+    try {
+      const none = logMark(log)
+      expect(stallFigure(logSince(log, none))).toEqual({ what: 'the app says it stopped', value: 0, unit: 'times' })
+      writeFileSync(log, `10:00 ${lag(9000)}`)
+      const mark = logMark(log)
+      // The monitor's own line for the same stop is not a second one.
+      appendFileSync(log, `[warn]  [main-stall-monitor] main-thread stall detected {}\n${lag(1200)}`)
+      appendFileSync(log, '[error] [stall-monitor] main thread stall 6000ms undefined\n')
+      const twice = { what: 'the app says it stopped', value: 2, unit: 'times, longest 6000 ms' }
+      expect(stallFigure(logSince(log, mark))).toEqual(twice)
+      renameSync(log, join(dir, 'main.old.log'))
+      writeFileSync(log, `10:05 ${lag(1500)}`)
+      expect(stallFigure(logSince(log, mark))).toEqual({ ...twice, value: 3 })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })

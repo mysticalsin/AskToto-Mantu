@@ -11,6 +11,14 @@ timestamp, the signed-in actor's email (security and data events), and event-spe
 basename, provider id, counts). Transcript text, prompts, and key material are never written —
 `auditLog`'s contract and the crash path's `redactSecrets` enforce it.
 
+## When a record is written
+
+A record is on the disk when the action goes on. The one exception is a disk that hangs: while it lets a
+small question of the app wait for a tenth of a second or more, records wait in memory, in order and with
+the time they happened, and are written once it answers or when the app ends. Writing them at once would
+stop the whole app for as long as the disk hangs. An app that is killed in that state loses them; the
+chain below stays unbroken.
+
 ## Diagnostic events
 
 `app.*`, `reveal`, `sidecar.*` and `history.*` pass an allowlist projection and carry no actor. Messages

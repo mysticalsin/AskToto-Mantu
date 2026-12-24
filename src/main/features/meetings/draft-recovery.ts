@@ -173,7 +173,7 @@ async function promoteJournalOnlyMeeting(
   // G82: nothing the owner erased is written back as a recovered meeting.
   if (isErasureFenced(startedAt)) return false
   try {
-    const folder = ensureMeetingsFolder(settings)
+    const folder = await ensureMeetingsFolder(settings)
     const listing = await storageAt(folder).list('')
     if (listing.status !== 'ok') return false
     const all = [...lines]
@@ -194,7 +194,7 @@ async function promoteJournalOnlyMeeting(
     await writeSaved(join(folder, name), document, encrypt)
     if (!encrypt) {
       const { dateStr, title, mode } = recoveredDraftIndexFields(document)
-      appendIndexRow(folder, dateStr, title, mode, 0, name)
+      await appendIndexRow(folder, dateStr, title, mode, 0, name)
     }
     return true
   } catch {

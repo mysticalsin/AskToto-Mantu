@@ -119,9 +119,12 @@ function copyName(path: string, suffix = ''): string {
   return name
 }
 
+/** Counted apart: a used copy that was set aside must not push out what is left of a really damaged file. */
 function pruneCopies(dir: string): void {
   try {
-    for (const name of copies(dir).slice(0, -KEPT_COPIES)) rmSync(join(dir, name), { force: true })
+    const setAside = (name: string): boolean => name.endsWith('-recovered')
+    for (const kind of [copies(dir).filter(setAside), copies(dir).filter((name) => !setAside(name))])
+      for (const name of kind.slice(0, -KEPT_COPIES)) rmSync(join(dir, name), { force: true })
   } catch (e) {
     mainLog.warn('[store] could not remove an old damaged settings copy:', reason(e))
   }

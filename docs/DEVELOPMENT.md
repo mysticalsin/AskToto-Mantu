@@ -95,7 +95,8 @@ npm run test:smoke:import  # builds, then runs scripts/smoke-import.mjs (playwri
 ```
 
 **Logging** (`src/main/logger.ts`): main-process diagnostic logs go through `electron-log`, rotated at
-5 MB, written to a file (mode `0o600`) under the OS-standard userData logs location; console output is
+5 MB, written to a file (mode `0o600`) under the OS-standard userData logs location, in the background once the
+window is up (a disk that hangs must not hold the main process); console output is
 `'silly'`-level only when `NODE_ENV === 'development'`, otherwise silent. A **separate** append-only
 audit log (`<userData>/logs/audit.log`, one JSON object per line, mode `0o600`) records only
 security-relevant events (`auth.signin`, `key.set`, `capture.blocked`, `transcript.deleted`, etc. — see

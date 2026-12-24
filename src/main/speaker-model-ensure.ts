@@ -6,7 +6,8 @@
  * file, verifies exact byte length and SHA-256 against the pinned manifest entry, and atomically
  * renames into place.
  */
-import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statfsSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
@@ -80,7 +81,7 @@ export function resolveSpeakerModelPath(
 
 async function fileMatchesPinned(filePath: string, expectedBytes: number, expectedSha256: string): Promise<boolean> {
   try {
-    if (statSync(filePath).size !== expectedBytes) return false
+    if ((await stat(filePath)).size !== expectedBytes) return false
   } catch {
     return false
   }
@@ -273,7 +274,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
     )
     await writerClosed
 
-    const actualSize = statSync(partial).size
+    const actualSize = (await stat(partial)).size
     if (actualSize !== expectedBytes) {
       rmSync(partial, { force: true })
       return { ok: false, reason: 'verify', error: `Speaker model got ${actualSize} bytes, expected ${expectedBytes}.` }

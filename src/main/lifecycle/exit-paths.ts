@@ -1,4 +1,5 @@
 import { flushHeldWrites } from '../infra/storage/held-writes'
+import { finishLog } from '../logger'
 import { cleanupDecryptedTemps } from '../transcripts'
 import { settleQuitFlushForHardExit } from './app-quit-lifecycle'
 import { subscribeWillQuit, type QuitListenerTarget } from './quit-listeners'
@@ -75,6 +76,7 @@ export function installExitPaths(
     } finally {
       // Last, so a save refused while the children stop is written too: Windows may still have held a file.
       flushHeldWrites()
+      finishLog()
     }
   })
   exitUnsubscribers.set(app, unsubscribe)
@@ -105,6 +107,7 @@ export function installExitPaths(
     releaseResources()
     stopAll()
     flushHeldWrites() // app.exit() does not emit will-quit
+    finishLog()
     try {
       closeBootWatch()
     } catch (error) {
@@ -136,6 +139,7 @@ export function installExitPaths(
       releaseResources()
       stopAll()
       flushHeldWrites()
+      finishLog()
       app.relaunch()
       app.exit(0)
     }

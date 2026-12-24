@@ -18,7 +18,7 @@
 
 import { execFile, execFileSync } from 'node:child_process'
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
-import { constants as fsConstants, lstat, open, type FileHandle } from 'node:fs/promises'
+import { constants as fsConstants, lstat, open, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
 import { system32Path } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
@@ -296,9 +296,12 @@ type AclMemo = {
   size: number
   trusted: boolean
   at: number
+  /** When a question about it last stayed without an answer. */
+  askedAt?: number
   /** No probe of this identity has answered yet. */
   unread: boolean
 }
+const POLICY_APPLIED_NOW = '[win-security] the file permissions are read: company policy is applied now.'
 // One slot: production probes exactly one path (adminManagedConfigPath()); a second path just evicts it.
 let aclMemo: AclMemo | null = null
 // Background probes by file identity, so a burst of reads starts only one.
@@ -307,6 +310,7 @@ const aclRefreshing = new Map<string, Promise<void>>()
 /** Test-only: drop the ACL verdict memo between cases that recreate the policy file or fake the clock. */
 export function resetAclMemoForTests(): void {
   aclMemo = null
+  refusingSince = null
   aclRefreshing.clear()
   warnedUntrusted = false
 }
@@ -351,7 +355,7 @@ function refreshAclVerdict(stale: AclMemo): void {
     if (!now || !memoDescribes(stale, stale.path, now)) return
     aclMemo = { ...stale, trusted, at, unread: false }
     if (!stale.unread) return
-    if (trusted) log.warn('[win-security] the file permissions are read: company policy is applied now.')
+    if (trusted) log.warn(POLICY_APPLIED_NOW)
     else {
       warnedUntrusted = false
       warnUntrusted(stale.path)
@@ -384,16 +388,46 @@ function aclTrusted(path: string, st: Stats): boolean {
   const { dev, ino, mtimeMs, ctimeMs, size } = st
   aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now, unread }
   if (unread) {
-    if (!warnedUntrusted) {
-      warnedUntrusted = true // "not admin-owned" would name a cause nobody has seen
-      log.warn(
-        `[win-security] could not read the permissions of ${path} in time: company policy is not applied yet. ` +
-          'Trying again in the background.'
-      )
-    }
+    aclMemo.askedAt = now
+    warnUnread(path)
     refreshAclVerdict(aclMemo)
   }
   return trusted
+}
+
+/**
+ * aclTrusted for the running app: a verdict older than ACL_REFRESH_AFTER_MS is asked for again without holding the main
+ * process. The caller holds the file open meanwhile and compares it with the path afterwards, as a synchronous read
+ * does, so this answer may also grant trust. Without an answer the last verdict about this very file stands, and a file
+ * nobody has judged yet is refused. It asks again a period later: every question starts a PowerShell process.
+ */
+async function aclTrustedLater(path: string, st: Stats): Promise<boolean> {
+  const before = aclMemo
+  const known = before && memoDescribes(before, path, st) ? before : null
+  const now = Date.now()
+  const recent = (at: number | undefined): boolean => at !== undefined && now >= at && now - at < ACL_REFRESH_AFTER_MS
+  if (known && (recent(known.askedAt) || (!known.unread && recent(known.at)))) return known.trusted
+  const acl = await readAclAsync(path, ACL_BACKGROUND_TIMEOUT_MS)
+  if (!known || (acl && before?.unread)) warnedUntrusted = false // what is wrong with this file is said again
+  const { dev, ino, mtimeMs, ctimeMs, size } = st
+  const file = { path, dev, ino, mtimeMs, ctimeMs, size }
+  const trusted = acl !== null && evaluateAclTrust(acl)
+  const next: AclMemo = acl
+    ? { ...file, trusted, at: now, unread: false }
+    : { ...(known ?? { ...file, trusted, at: now, unread: true }), askedAt: now }
+  if (aclMemo === before) aclMemo = next // else a synchronous read asked meanwhile, and its verdict is the newer one
+  if (next.unread) warnUnread(path)
+  if (trusted && before?.unread) log.warn(POLICY_APPLIED_NOW)
+  return next.trusted
+}
+
+function warnUnread(path: string): void {
+  if (warnedUntrusted) return
+  warnedUntrusted = true // "not admin-owned" would name a cause nobody has seen
+  log.warn(
+    `[win-security] could not read the permissions of ${path} in time: company policy is not applied yet. ` +
+      'Trying again in the background.'
+  )
 }
 
 function warnUntrusted(path: string): void {
@@ -463,6 +497,15 @@ export function trustedAdminManagedPath(): string | null {
   return isAdminManagedTrusted(p) ? p : null
 }
 
+export interface MachinePolicy {
+  text: string | null
+  /** 'present' without a text: a file is there that must not be honored. */
+  state: 'absent' | 'present' | 'unknown'
+}
+const REFUSED_POLICY: MachinePolicy = { text: null, state: 'present' }
+const adminPolicyOpenFlags = (): number =>
+  fsConstants.O_RDONLY | (process.platform === 'win32' ? 0 : (fsConstants.O_NOFOLLOW ?? 0))
+
 /**
  * Read the machine managed-config file's content IFF it is admin-trusted — closing the TOCTOU that
  * `isAdminManagedTrusted(p) ? readFileSync(p) : ...` leaves open: a standard user with create/delete
@@ -481,25 +524,25 @@ export function trustedAdminManagedPath(): string | null {
  *   after the identity check passes.
  *
  * Non-win32: the same held descriptor must be a root-owned regular file opened without
- * following a symlink, and it must not be group- or world-writable. Returns null when
- * absent, unreadable, untrusted, or the path was swapped mid-check.
+ * following a symlink, and it must not be group- or world-writable. The text is null when
+ * the file is absent, unreadable, untrusted, or was swapped mid-check; `state` tells whether one is there.
  */
-export function readTrustedAdminManaged(path: string = adminManagedConfigPath()): string | null {
+export function readMachinePolicy(path: string = adminManagedConfigPath()): MachinePolicy {
   let fd: number
   try {
-    const noFollow = process.platform === 'win32' ? 0 : (fsConstants.O_NOFOLLOW ?? 0)
-    fd = openSync(path, fsConstants.O_RDONLY | noFollow)
-  } catch {
-    return null // absent, symlink, or unreadable → no policy to honor
+    fd = openSync(path, adminPolicyOpenFlags())
+  } catch (error) {
+    // absent, symlink, or unreadable → no policy to honor
+    return { text: null, state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown' }
   }
   try {
     const st = fstatSync(fd)
-    if (!st.isFile()) return null
+    if (!st.isFile()) return REFUSED_POLICY
     if (process.platform === 'win32') {
       const trusted = aclTrusted(path, st)
       if (!trusted) {
         warnUntrusted(path)
-        return null
+        return REFUSED_POLICY
       }
       // Defend the Get-Acl-by-path step above: confirm the path still resolves to the exact file our fd
       // holds before trusting its content. A swap during the ACL check would change dev/ino here.
@@ -507,19 +550,70 @@ export function readTrustedAdminManaged(path: string = adminManagedConfigPath())
       try {
         st2 = statSync(path)
       } catch {
-        return null
+        return REFUSED_POLICY
       }
-      if (st2.dev !== st.dev || st2.ino !== st.ino) return null
+      if (st2.dev !== st.dev || st2.ino !== st.ino) return REFUSED_POLICY
     } else if (!posixAdminFileTrusted(st)) {
       warnUntrusted(path)
-      return null
+      return REFUSED_POLICY
     }
 
-    return policyText(readFileSync(fd, 'utf8'))
+    return { text: policyText(readFileSync(fd, 'utf8')), state: 'present' }
   } catch {
-    return null
+    return REFUSED_POLICY
   } finally {
     closeSync(fd)
+  }
+}
+
+/** The machine policy's text when an administrator wrote it, else null (see readMachinePolicy). */
+export const readTrustedAdminManaged = (path?: string): string | null => readMachinePolicy(path).text
+
+/** How long the policy file may refuse to be read before that counts as an answer. */
+const REFUSE_AFTER_MS = 5_000
+let refusingSince: number | null = null
+
+/**
+ * readMachinePolicy without holding the main process, for the running app: the same held descriptor and the same rules,
+ * with the Windows permission question asked in the background. A file that cannot be read for a moment (locked, or
+ * being replaced) rejects, so the caller keeps what was last proven. One that stays so is refused, as a synchronous read
+ * refuses it at once: holding a new policy shut must not keep the old one in force.
+ */
+export async function lookAtMachinePolicy(path: string = adminManagedConfigPath()): Promise<MachinePolicy> {
+  try {
+    const policy = await judgeMachinePolicy(path)
+    refusingSince = null
+    return policy
+  } catch (error) {
+    refusingSince ??= performance.now()
+    if (performance.now() - refusingSince < REFUSE_AFTER_MS) throw error
+    return { text: null, state: 'unknown' }
+  }
+}
+
+async function judgeMachinePolicy(path: string): Promise<MachinePolicy> {
+  let handle: FileHandle
+  try {
+    handle = await open(path, adminPolicyOpenFlags())
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { text: null, state: 'absent' }
+    throw error
+  }
+  try {
+    const st = await handle.stat()
+    if (!st.isFile()) return REFUSED_POLICY
+    const trusted = process.platform === 'win32' ? await aclTrustedLater(path, st) : posixAdminFileTrusted(st)
+    if (!trusted) {
+      warnUntrusted(path)
+      return REFUSED_POLICY
+    }
+    const text = policyText(await handle.readFile('utf8'))
+    // The permissions were asked about by path, and the text was read over time: both must be about this very file.
+    if (!sameTrustedAdminSnapshot(st, await stat(path)) || !sameTrustedAdminSnapshot(st, await handle.stat()))
+      throw new Error('the machine policy changed while it was read')
+    return { text, state: 'present' }
+  } finally {
+    await handle.close().catch(() => undefined)
   }
 }
 

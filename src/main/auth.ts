@@ -10,7 +10,8 @@ import { auditLog, mainLog, setAuditActor } from './logger'
 import { usesMasterKeyBackend, encryptSecret, decryptSecret } from './secrets'
 import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath } from './win-security'
-import { adminPolicyText, forgetSignInFiles, signInFile, userPolicyText } from './sign-in-files'
+import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
+import { adminPolicyText, signInText, userPolicyText } from './sign-in-files'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
   embeddedAzure,
@@ -122,23 +123,22 @@ function writeStickyConfigured(): void {
       /* best-effort */
     }
   }
-  forgetSignInFiles()
+  forgetKnownFiles(path)
 }
 
 function clearStickyConfigured(): void {
+  const path = stickyConfiguredPath()
   try {
-    const path = stickyConfiguredPath()
     if (existsSync(path)) rmSync(path)
   } catch {
     /* best-effort */
   }
-  forgetSignInFiles()
+  forgetKnownFiles(path)
 }
 
 function isStickyConfigured(): boolean {
   try {
-    const path = stickyConfiguredPath()
-    return signInFile(path, () => existsSync(path))
+    return knownToExist(stickyConfiguredPath())
   } catch {
     return false
   }
@@ -164,7 +164,7 @@ function writeLkgConfig(config: AzureConfig): boolean {
   } catch {
     return false
   }
-  forgetSignInFiles()
+  forgetKnownFiles(lkgConfigPath())
   const readBack = readLkgConfig()
   return (
     readBack.clientId === config.clientId &&
@@ -175,8 +175,7 @@ function writeLkgConfig(config: AzureConfig): boolean {
 
 function readLkgConfig(): Partial<AzureConfig> {
   try {
-    const path = lkgConfigPath()
-    const value = JSON.parse(signInFile(path, () => readFileSync(path, 'utf8')))
+    const value = JSON.parse(signInText(lkgConfigPath()) ?? '')
     const clientId = String(value?.clientId || '').trim()
     const tenantId = String(value?.tenantId || '').trim()
     const allowedDomain = String(value?.allowedDomain || '')
@@ -190,13 +189,13 @@ function readLkgConfig(): Partial<AzureConfig> {
 }
 
 function clearLkgConfig(): void {
+  const path = lkgConfigPath()
   try {
-    const path = lkgConfigPath()
     if (existsSync(path)) rmSync(path)
   } catch {
     /* best-effort */
   }
-  forgetSignInFiles()
+  forgetKnownFiles(path)
 }
 
 function msalCachePath(): string {
@@ -368,7 +367,7 @@ export function resetSpeechAuthProfile(): void {
 /** Call after the profile archive/path switch has completed. This releases the pre-archive reload
  * suspension so the next boundary can read only the new profile's session file. */
 export function completeSpeechAuthProfileReset(): void {
-  forgetSignInFiles()
+  forgetKnownFiles(app.getPath('userData'))
   profileBoundaryEpoch += 1
   suspendedSpeechAuthProfilePath = null
   session = null

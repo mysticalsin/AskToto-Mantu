@@ -27,7 +27,7 @@ async function readNote(folder: string, name: string, stored: string): Promise<s
 
 export async function syncUserMemoryNotes(items: readonly MemoryNoteItem[]): Promise<void> {
   const settings = getSettings()
-  const folder = ensureMeetingsFolder(settings)
+  const folder = await ensureMeetingsFolder(settings)
   const encrypt = settings.encryptTranscripts === true
   const listing = await storageAt(folder).list('')
   if (listing.status !== 'ok') return
