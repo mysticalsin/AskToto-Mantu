@@ -794,7 +794,7 @@ describe('confidential flag (plan D3) and crash safety', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const resumed = resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
     await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 10_000 })
-    await vi.advanceTimersByTimeAsync(5_000) // the time an ordinary read has
+    await vi.advanceTimersByTimeAsync(10_000) // the time of two ordinary reads: before the lock and inside it
     vi.useRealTimers()
     answer()
 

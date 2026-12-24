@@ -21,7 +21,8 @@ const READ_CONCURRENCY = 16
 
 interface FlagOptions {
   known?: FileFlags
-  /** Believes a refusal at the second look only, and gives a file that does not answer the time of a download. */
+  /** Believes a refusal at the second look only, and gives a file that does not answer the time of a download. Not while
+   *  the whole disk or an earlier download hangs: every read is refused at once then. */
   download?: boolean
 }
 
