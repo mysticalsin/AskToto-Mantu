@@ -637,6 +637,86 @@ describe('History first page', () => {
     await answer(again, [meetingNamed('a.md'), meetingNamed('b.md')])
     expect(files()).toEqual(['b.md'])
   })
+
+  /** The window comes back while the full list is still out: a second request is sent for the same rows. */
+  async function refreshWhileOut() {
+    const { first, full, recallList, doc } = gates()
+    const { seen, files } = mountList(doc)
+    await answer(first, [])
+    const again = gate<unknown[]>()
+    recallList.mockImplementation(() => again.promise)
+    await act(async () => seen.list.refreshList())
+    return { full, again, seen, files }
+  }
+
+  async function fail(to: Gate<unknown[]>): Promise<void> {
+    await act(async () => {
+      to.reject(new Error('offline'))
+      await to.promise.catch(() => undefined)
+    })
+  }
+
+  it('is not answered when the full list and the refresh sent after it both fail', async () => {
+    const { full, again, seen } = await refreshWhileOut()
+    await fail(full)
+    await fail(again)
+    expect(seen.list.phase).toBe('failed')
+  })
+
+  it('shows the full list that answers after the refresh sent later failed', async () => {
+    const { full, again, seen, files } = await refreshWhileOut()
+    await fail(again)
+    await answer(full, [meetingNamed('a.md')])
+    expect(files()).toEqual(['a.md'])
+    expect(seen.list.phase).toBe('ready')
+  })
+
+  /** A save lists again while a search is out. Main stops that search, which resolves with no hits. */
+  async function refreshDuringSearch() {
+    vi.useFakeTimers()
+    const searches: Array<Gate<unknown>> = []
+    const doc = installDom({
+      ...quietToto,
+      recallList: () => Promise.resolve([]),
+      recallSearch: () => {
+        const next = gate<unknown>()
+        searches.push(next)
+        return next.promise
+      }
+    })
+    const seen = {} as { list: ReturnType<typeof useHistoryList> }
+    function Probe(): null {
+      seen.list = useHistoryList('budget', { current: 'budget' })
+      return null
+    }
+    root = mount(doc, <Probe />).root
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    await act(async () => seen.list.refreshList())
+    vi.useRealTimers()
+    const [search, again] = searches
+    await answer(search, { hits: [], total: 0 })
+    return { again, seen }
+  }
+
+  it('does not take a stopped search for one that found nothing, and reports the failure after it', async () => {
+    const { again, seen } = await refreshDuringSearch()
+    expect(seen.list.phase).toBe('loading')
+    await act(async () => {
+      again.reject(new Error('offline'))
+      await again.promise.catch(() => undefined)
+    })
+    expect(seen.list.phase).toBe('failed')
+  })
+
+  it('shows the hits of the refresh that stopped a search, as the answer to what was typed', async () => {
+    const { again, seen } = await refreshDuringSearch()
+    await answer(again, { hits: [meetingNamed('a.md')], total: 1 })
+    expect(seen.list.items.map((row) => row.file)).toEqual(['a.md'])
+    expect(seen.list.phase).toBe('ready')
+    expect(seen.list.debouncedQ).toBe('budget')
+  })
 })
 
 describe('History graph status poll (MF-61)', () => {

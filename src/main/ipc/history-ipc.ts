@@ -28,6 +28,12 @@ export interface HistoryIpcDependencies {
   openPath: (path: string) => Promise<string>
 }
 
+/** A failed list or search crosses to the renderer as this sentence only: an fs or keychain error can name a
+ *  path or a meeting file. */
+function unread(): never {
+  throw new Error('History could not be read.')
+}
+
 export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   const { ipcMain, assertMainWindow, requireAuth, history, openPath } = deps
   // `newest`: History's first page. Everyone else asks for the full list.
@@ -35,7 +41,7 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     assertMainWindow(e)
     return history.traceList(trace, () => {
       if (!requireAuth()) return Promise.resolve([])
-      return typeof newest === 'number' ? listNewestMeetings(newest) : listMeetings()
+      return (typeof newest === 'number' ? listNewestMeetings(newest) : listMeetings()).catch(unread)
     })
   })
   ipcMain.handle(IPC.recallSearch, (e, q: string) => {
@@ -43,8 +49,8 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     if (!requireAuth()) return withheldRecallSearch()
     const query = String(q ?? '')
     const company = installedCompanyBrainLink()
-    if (!company) return searchMeetingsLatest(query)
-    return Promise.all([searchMeetingsLatest(query), company.recallLine(query).catch(() => null)]).then(
+    if (!company) return searchMeetingsLatest(query).catch(unread)
+    return Promise.all([searchMeetingsLatest(query).catch(unread), company.recallLine(query).catch(() => null)]).then(
       ([result, companyLine]) => (companyLine ? { ...result, companyLine } : result)
     )
   })

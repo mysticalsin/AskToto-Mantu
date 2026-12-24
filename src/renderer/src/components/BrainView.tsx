@@ -146,7 +146,7 @@ export function BrainView({
         const [read, st, list, att, settings] = await Promise.all([
           window.toto.brainRead(),
           window.toto.brainStatus(),
-          early(window.toto.recallList(), writeMeetings),
+          early(window.toto.recallList(), writeMeetings).catch(() => null), // no answer: the last list stays
           early(window.toto.brainAttention(), writeAttention),
           early(window.toto.getSettings(), writeSettings)
         ])
@@ -156,7 +156,7 @@ export function BrainView({
       ({ read, list, att, settings }) => {
         readOnceRef.current = true
         setData(read)
-        writeMeetings(list)
+        if (list) writeMeetings(list)
         writeAttention(att)
         writeSettings(settings)
       }

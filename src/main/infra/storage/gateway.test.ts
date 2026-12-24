@@ -478,6 +478,33 @@ describe('a classify keeps only a few files in the shared queue', () => {
 // D — classification before any read
 // ---------------------------------------------------------------------------------------------------
 
+describe('a link is not asked about twice once its request ended', () => {
+  const cases: Array<['aborted' | 'timeout', 'a link' | 'a failed lstat']> = [
+    ['aborted', 'a link'],
+    ['aborted', 'a failed lstat'],
+    ['timeout', 'a link']
+  ]
+
+  it.each(cases)('%s, %s: no stat is sent after the lstat settles', async (status, entry) => {
+    const fs = memoryFs({ 'linked.md': 'x' })
+    if (entry === 'a link') fs.markSymlink('linked.md')
+    const held = fs.hold('lstat', 'linked.md')
+    const gateway = createStorageGateway({ root: () => ROOT, fs, detector: localDetector() })
+    const controller = new AbortController()
+
+    const classes = gateway.classify(['linked.md'], { signal: controller.signal })
+    await vi.advanceTimersByTimeAsync(0)
+    if (status === 'aborted') controller.abort()
+    else await vi.advanceTimersByTimeAsync(2_000)
+    expect((await classes).get('linked.md')).toEqual({ status })
+
+    if (entry === 'a link') held.release()
+    else held.fail('EIO')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fs.calls).toEqual(['lstat linked.md'])
+  })
+})
+
 describe('classify-before-read (D1-D6)', () => {
   it('classify stats every path, probes once for the batch and classes each path', async () => {
     const fs = memoryFs({ 'a.md': 'A', 'cloud.md': 'C', 'odd.md': 'O' })

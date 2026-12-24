@@ -62,6 +62,13 @@ describe('deriveThreadStatus (G49)', () => {
     expect(deriveThreadStatus({ ...archived, meetingFile: 'm1' }, c).deadReason).toBe('remote-lost')
   })
 
+  it('decides nothing about a meeting while the meetings folder does not answer', () => {
+    const c = ctx({ meetingFiles: null })
+    expect(deriveThreadStatus(record({ meetingFile: 'm1' }), c).status).toBe('live')
+    const lost = record({ meetingFile: 'm1', remote: { provider: 'dust', epoch: 1, at: 0 } })
+    expect(deriveThreadStatus(lost, c).deadReason).toBe('remote-lost')
+  })
+
   it('treats a remote thread as lost on a new epoch or past its time to live, and not before', () => {
     const remote = { provider: 'dust' as const, epoch: 3, at: 0 }
     expect(deriveThreadStatus(record({ remote }), ctx({ now: 1000 })).status).toBe('live')

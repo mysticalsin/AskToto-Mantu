@@ -91,7 +91,7 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     vi.restoreAllMocks()
   })
 
-  function mountBrainView(initiallyHidden: boolean) {
+  function mountBrainView(initiallyHidden: boolean, recallList = (): Promise<unknown[]> => Promise.resolve([])) {
     const { doc, setHidden } = createFakeDocument(initiallyHidden)
     const brainStatus = vi.fn(() => Promise.resolve(sampleBrainStatus()))
     const brainOpenDashboard = vi.fn(() =>
@@ -102,7 +102,7 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
       toto: {
         brainRead: vi.fn(() => Promise.resolve(sampleBrainRead())),
         brainStatus,
-        recallList: vi.fn(() => Promise.resolve([])),
+        recallList,
         brainAttention: vi.fn(() => Promise.resolve({ items: [] })),
         getSettings: vi.fn(() =>
           Promise.resolve({
@@ -127,6 +127,14 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     const rendered = textOf(view.tree())
     expect(rendered).toContain('Send revised quote')
     expect(rendered).not.toContain('NaNd')
+  })
+
+  it('shows what was learned although the meetings folder does not answer', async () => {
+    const { view } = mountBrainView(false, () => Promise.reject(new Error('History could not be read.')))
+    await view.settle()
+    const rendered = textOf(view.tree())
+    expect(rendered).toContain('Send revised quote')
+    expect(rendered).not.toContain('History could not be read.')
   })
 
   it('pauses brainStatus polling while document.hidden is true and refreshes when visible', async () => {

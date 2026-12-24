@@ -32,8 +32,8 @@ export interface ConversationsWiringDeps {
   open(sealed: Buffer): string
   /** The owner's assistants (system assistants included), read only. */
   assistants: Pick<AssistantService, 'list'>
-  /** The saved meetings, read only. */
-  meetings(): Promise<ReadonlyArray<{ file: string }>>
+  /** The saved meetings, read only. Null while their folder does not answer. */
+  meetings(): Promise<ReadonlyArray<{ file: string }> | null>
   /** The remote (Dust) conversation epoch, whether one is held, and its time to live. */
   remote(): { epoch: number; active: boolean; ttlMs: number }
   audit(record: { phase: ConversationAuditPhase; reason?: string; count?: number }): void
@@ -127,7 +127,7 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     open: deps.open,
     scope
   })
-  const meetingFiles = async (): Promise<string[]> => (await deps.meetings()).map((row) => row.file)
+  const meetingFiles = async (): Promise<string[] | null> => (await deps.meetings())?.map((row) => row.file) ?? null
   const workspace = createWorkspaceService({
     conversations: conversationStore,
     workspace: createWorkspaceStore({ io: workspaceIo, seal: deps.seal, open: deps.open, scope }),
