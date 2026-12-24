@@ -8,6 +8,9 @@ import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, i
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
 
+/** Naming the library is what loads it: see LAZY_SDK_IMPORTS in electron.vite.config.ts. */
+export const loadOpenAILibrary = (): unknown => 'mock' in OpenAI
+
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
 const cacheUnsupported = new Set<string>()
 

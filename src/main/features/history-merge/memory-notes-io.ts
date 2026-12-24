@@ -7,6 +7,7 @@ import { scheduleRebuild } from '../../graphify'
 import { storageAt } from '../../infra/storage/meetings-storage'
 import { removeMeetingFile } from '../../meeting-files'
 import { openAccountFiles, withCurrentMark } from '../../memory-partition/item-owner'
+import { assertMemoryOpen, currentPartitionId, runInPartition } from '../../memory-partition/memory-access'
 import { getSettings } from '../../store'
 import { decodeSavedMeetingAsync, ensureMeetingsFolder, writeSaved } from '../../transcripts'
 import { memoryNoteName, syncMemoryNotes, type MemoryNoteItem } from './memory-notes'
@@ -25,12 +26,19 @@ async function readNote(folder: string, name: string, stored: string): Promise<s
   }
 }
 
+/** Runs `run` for the account that is open now; its notes are refused once another account is (assertMemoryOpen). */
+export async function pinnedToAccount(run: () => Promise<void>): Promise<void> {
+  const partitionId = currentPartitionId()
+  if (partitionId) await runInPartition(partitionId, run)
+}
+
 export async function syncUserMemoryNotes(items: readonly MemoryNoteItem[]): Promise<void> {
   const settings = getSettings()
   const folder = await ensureMeetingsFolder(settings)
   const encrypt = settings.encryptTranscripts === true
   const listing = await storageAt(folder).list('')
   if (listing.status !== 'ok') return
+  assertMemoryOpen()
   let changed = false
   const own = openAccountFiles(listing.names)
   const stored = (name: string): string => own.get(name) ?? withCurrentMark(name)
@@ -44,11 +52,13 @@ export async function syncUserMemoryNotes(items: readonly MemoryNoteItem[]): Pro
       async write(name, body) {
         const id = name.slice('memory-'.length, -'.md'.length)
         if (memoryNoteName(id) !== name) return
+        assertMemoryOpen()
         await writeSaved(join(folder, stored(name)), body, encrypt)
         changed = true
       },
       async remove(name) {
         if (!MEMORY_FILE.test(name)) return
+        assertMemoryOpen()
         try {
           await removeMeetingFile(folder, stored(name))
           changed = true

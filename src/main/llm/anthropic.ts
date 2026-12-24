@@ -5,6 +5,9 @@ import { mapAnthropicUsage, type CacheTtl } from '@shared/operator'
 import { claudeParams, isModelUnavailable, withModelFallback } from '@shared/model-ladder'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 
+/** Naming the library is what loads it: see LAZY_SDK_IMPORTS in electron.vite.config.ts. */
+export const loadAnthropicLibrary = (): unknown => 'mock' in Anthropic
+
 const MAX_CACHED_CLIENTS = 16
 const anthropicClientCache = new Map<string, Anthropic>()
 

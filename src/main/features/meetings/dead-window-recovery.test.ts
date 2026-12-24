@@ -21,6 +21,8 @@ vi.mock('electron')
 // The other boot services of the module under test; none of them takes part in draft recovery.
 vi.mock('../../apple-speech', () => ({ sweepAppleSpeechTemp: vi.fn() }))
 vi.mock('../../island/metrics', () => ({ registerDisplayMetricsInvalidation: vi.fn() }))
+vi.mock('../../llm', () => ({ loadProviderLibrary: vi.fn() }))
+vi.mock('../../mode-skills', () => ({ readSkillsAhead: vi.fn() }))
 vi.mock('../../operator-enrollment-runtime', () => ({ startOperatorEnrollment: vi.fn() }))
 vi.mock('../../operator-ingest', () => ({ startOperatorRuntime: vi.fn() }))
 vi.mock('../../operator-overlay', () => ({ startOperatorOverlayPoll: vi.fn() }))
