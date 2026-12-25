@@ -5,7 +5,8 @@ one-click connect flow and the remote screen reading were removed. Screen questi
 
 ## Cloud speech
 
-Cloud speech (`cloudflare-nova3`) still runs through Cloudflare, on one of two transports:
+Speech is recognized on the device by default. Cloud speech, when a person or IT chooses it, runs through Cloudflare on
+one of two transports:
 
 - `broker-v1`: audio goes to the organization's Operator, which calls the speech engine. No Cloudflare
   credential is stored on the device.

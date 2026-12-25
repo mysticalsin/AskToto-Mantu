@@ -88,8 +88,4 @@ or turn off Use for Ask for a tool.
 
 ## 5. Checks
 
-The policy rules above are covered by the policy tests; they are resolved here and run in CI:
-
-```bash verify-dry
-npx vitest run src/main/features/custom-mcp/policy.test.ts
-```
+The policy rules above are covered by `src/main/features/custom-mcp/policy.test.ts`, which runs in GitHub Actions.

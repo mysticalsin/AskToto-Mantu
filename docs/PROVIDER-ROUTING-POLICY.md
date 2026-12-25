@@ -4,45 +4,30 @@
 
 ## Routing modes (Wave 2)
 
-| Mode | Setting | Behavior |
-|---|---|---|
-| **Local** | `routingMode: 'local'` | Prefer Métis Local / Apple FM for every eligible mode. Escalate to cloud only on hard failure; show a one-shot status chip. |
-| **API** | `routingMode: 'api'` | Use `provider` / `providerFallbackOrder`. Local is not first; local floor still applies when `localLlm.fallback` and everything else is exhausted. |
-| **Auto** | `routingMode: 'auto'` (default) | Health + headroom + free-tier exhaustion + per-mode `localLlm.useFor`. |
-
-Legacy installs without `routingMode` behave as **auto**.
+Routing is always the API. A stored `routingMode` of `local` or `auto` is read as `api` (`src/shared/ipc.ts`). Local AI is removed from the product: the old `localLlm` settings still parse, but every flag reads false.
 
 ## Precedence (auto / shared)
 
 1. **Screen privacy** — pixels are read on device and dropped before routing. An empty read
    returns the canned line and does not call a model.
 2. **Pinned override** — `providerOverride` / Dust `agentOverride`. Pinned Dust agent → no cross-provider hop (`allowCrossProviderFailover`).
-3. **Local first** — `localEligibleFor`: mode ∈ {suggest, summary}, base tier,
-   `localLlm.useFor[mode]`, binary + model + RAM ready.
+3. **No local model** — Local AI is removed, so no question goes to an on-device model.
 4. **CLI primary** — any connected CLI (`claude-cli` / `codex-cli`, last-clicked first) answers every question (`pickWorkingCliPrimary`, `src/shared/ask-routing.ts`). Independent of `providerPriority`, which only orders failover candidates (`'cli'` sorts CLIs first) when `providerFallbackOrder` is empty.
 5. **Active provider** — with no CLI, an Operator-funded provider when one is advertised (`nextAskRoute`); else `settings.provider` (kept in sync with the head of `providerFallbackOrder`).
-6. **Exhaustion / health** — `preferFreeOnExhaustion`, provider cooldowns (`provider-health.ts`), usage headroom preempt.
-7. **Local fallback** — `localFallbackEligibleFor` (in-scope modes) then `localAnswerFloorEligibleFor` (any mode)
-   when `localLlm.fallback`. One provider chain per ask: a slow primary is not raced.
+6. **Backup order** — when the first provider cannot answer: the other connected CLI (only with no `providerFallbackOrder`), then an Operator-funded provider, then `failoverOrder` (`src/main/llm/failover-order.ts`): your `providerFallbackOrder` first, otherwise free tiers and then the lowest list price. Capped and cooling providers and usage headroom are taken into account. One provider chain per ask: a slow primary is not raced.
 
-## Mode scope (v1)
+## Model per question
 
-Métis Local is **not** a general answer/recap engine unless the answer floor is the only remaining route. Recap prefers cloud/CLI/Dust; local `summary` is the degraded but honest path when no cloud key exists.
-
-## Warm-up
-
-`localPrewarmEligible` warms the sidecar when local will serve the next summary or suggestion, or when fallback
-is armed and no cloud is ready, so the first failover does not pay a cold ~730 MB load.
+Each provider has its models listed cheapest first (`src/shared/model-ladder.ts`). With Thinking mode on Auto (the default), a chat or screen question starts on the cheapest model, unless the person asks for depth. That model can hand the question over by writing `NEEDS_DEEPER`; Métis then asks again one step up, at most once (`src/shared/step-up-signal.ts`, `src/main/llm/ask-step-up.ts`). Live suggestions always use the cheapest model. Recap uses the middle step. "Always think" uses the deep step and "Fast only" the cheapest (`src/shared/routing.ts`).
 
 ## UI surfaces
 
-- Settings → **AI → Routing** — `routingMode`
-- Settings → **Local AI** — enabled, useFor, fallback
+- Settings → **AI → Thinking mode** — Auto, Always think, Fast only
 - Settings → **Backups & limits** — prefer free, budget preempt, fallback order
 - Status chip — last failover reason (non-noisy: once per session unless Settings opened)
 
 ## Invariants (contract-tested)
 
-- Out-of-scope modes never pick local as *first* attempt via `useFor`.
+- No ask picks an on-device model: every `localLlm` flag reads false.
 - Pinned Dust agent never silently hops to OpenAI/Anthropic.
 - Transcript save never depends on recap provider success.

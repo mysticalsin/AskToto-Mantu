@@ -111,8 +111,9 @@ const OWN_SENTENCE = rx("[.;!?…]\\s*(?:don['’]t|do not|forget it)\\s*[.!]*$"
 /** In a search, a pause or a word of hesitation before the closing phrase makes it a retraction, not the query. */
 const HESITATION =
   "(?:no|nope|wait|please|ah|oh|uh|um|sorry|actually|non|attends|attendez|euh|en fait|finalement|stp|svp|s['’]il (?:te|vous) pla[iî]t)"
+// The blanks after a word belong to that word only: a second place to put them doubles the work with every "no".
 const SEARCH_RETRACTION = rx(
-  `(?:[,.;:!?…\u2014\u2013](?:\\s*${HESITATION}[\\s,.;!]+)*|\\s${HESITATION}[\\s,.;!]+)\\s*(?:actually[, ]+)?` +
+  `(?:[,.;:!?…\u2014\u2013]\\s*(?:${HESITATION}[\\s,.;!]+)*|\\s${HESITATION}[\\s,.;!]+)(?:actually[, ]+)?` +
     `(?:never ?mind(?: that| it)?|don['’]t(?: do (?:it|that))?|do not(?: do (?:it|that))?|scratch that|cancel(?: that| it)?|` +
     `forget (?:it|that|about it)|stop|abort|laisse tomber|annule(?: ça)?|oublie(?: ça)?|arrête|ne (?:le )?fais pas(?: ça)?|` +
     `fais pas ça)\\s*[.!]*$`

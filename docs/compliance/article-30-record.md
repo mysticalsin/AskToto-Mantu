@@ -18,7 +18,7 @@ This document does not register a particular organization's processing or establ
 ## Version-specific provider inventory input
 
 Read [providers.ts](../../src/shared/providers.ts) for the exact source register. Provider IDs in this
-source version: `anthropic`, `openai`, `nvidia`, `deepseek`, `qwen`, `minimax`, `kimi`, `openrouter`, `groq`, `mistral`, `grok`, `dust`, `claude-cli`, `codex-cli`, `gemini`, `local`, `custom`.
+source version: `anthropic`, `openai`, `nvidia`, `deepseek`, `minimax`, `kimi`, `openrouter`, `groq`, `mistral`, `grok`, `dust`, `claude-cli`, `codex-cli`, `gemini`, `local`, `custom`.
 API/custom routes can disclose meeting prompts and content. Local CLI subprocesses can invoke remote
 services; inventory their authentication and service configuration too. A local provider does not prove
 all app traffic is local. Cloud speech through Cloudflare is separate from these providers; see the
