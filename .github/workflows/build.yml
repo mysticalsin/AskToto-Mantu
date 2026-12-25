@@ -224,9 +224,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-ubuntu-latest-*
           path: ${{ runner.temp }}/shard-reports
-          merge-multiple: true
+          merge-multiple: false
       - name: Merge shard reports, audit declared skips, and log diagnostics
         shell: bash
         env:
@@ -364,9 +364,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-windows-latest-*
           path: ${{ runner.temp }}/shard-reports
-          merge-multiple: true
+          merge-multiple: false
       - name: Merge shard reports, audit declared skips, and log diagnostics
         shell: bash
         env:
@@ -489,9 +489,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-macos-latest-*
           path: ${{ runner.temp }}/shard-reports
-          merge-multiple: true
+          merge-multiple: false
       - name: Merge shard reports, audit declared skips, and log diagnostics
         shell: bash
         env:
