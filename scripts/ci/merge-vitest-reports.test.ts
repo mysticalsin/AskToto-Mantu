@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -120,5 +120,136 @@ describe('check-skipped-tests --platform override', () => {
     const bogus = spawnSync(process.execPath, [script, '--platform=solaris', reportPath], { encoding: 'utf8' })
     expect(bogus.status).toBe(1)
     expect(bogus.stderr).toContain('no declared skip baseline for platform solaris')
+  })
+})
+
+describe('merge-vitest-reports --shard-dir rerun-failed selection', () => {
+  const mergeScript = join(__dirname, 'merge-vitest-reports.mjs')
+
+  function writeArtifact(
+    shardDir: string,
+    runId: string,
+    attempt: number,
+    os: string,
+    shard: number,
+    report: ReturnType<typeof makeShard>
+  ): void {
+    const dir = join(shardDir, `metis-ci-shard-report-${runId}-${attempt}-${os}-${shard}`)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `metis-ci-shard-${os}-${shard}.json`), JSON.stringify(report))
+  }
+
+  it('merges passed shards from attempt 1 with re-run failed shards from attempt 2', () => {
+    const root = mkdtempSync(join(tmpdir(), 'metis-rerun-merge-'))
+    tempDirs.push(root)
+    const shardDir = join(root, 'shard-reports')
+    const outPath = join(root, 'merged.json')
+    const workspace = join(root, 'ws')
+
+    writeArtifact(
+      shardDir,
+      '42',
+      1,
+      'windows-latest',
+      1,
+      makeShard([{ name: 'D:\\a\\repo\\src\\a.test.ts', status: 'passed', statuses: ['passed'] }])
+    )
+    writeArtifact(
+      shardDir,
+      '42',
+      1,
+      'windows-latest',
+      2,
+      makeShard([{ name: 'D:\\a\\repo\\src\\b.test.ts', status: 'failed', statuses: ['failed'] }])
+    )
+    writeArtifact(
+      shardDir,
+      '42',
+      2,
+      'windows-latest',
+      2,
+      makeShard([{ name: 'D:\\a\\repo\\src\\b.test.ts', status: 'passed', statuses: ['passed'] }])
+    )
+    // Future attempt and foreign run artifacts must be ignored.
+    writeArtifact(
+      shardDir,
+      '42',
+      3,
+      'windows-latest',
+      1,
+      makeShard([{ name: 'D:\\a\\repo\\src\\a.test.ts', status: 'failed', statuses: ['failed'] }])
+    )
+    writeArtifact(
+      shardDir,
+      '99',
+      2,
+      'windows-latest',
+      1,
+      makeShard([{ name: 'D:\\a\\repo\\src\\a.test.ts', status: 'failed', statuses: ['failed'] }])
+    )
+
+    const res = spawnSync(
+      process.execPath,
+      [
+        mergeScript,
+        '--expected',
+        '2',
+        '--workspace',
+        workspace,
+        '--out',
+        outPath,
+        '--shard-dir',
+        shardDir,
+        '--run-id',
+        '42',
+        '--max-attempt',
+        '2',
+        '--os',
+        'windows-latest'
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(res.status, res.stderr).toBe(0)
+    expect(res.stdout).toContain('merged 2 shards -> 2 files, 2 tests (success=true)')
+  })
+
+  it('fails closed when any expected shard is missing across attempts <= maxAttempt', () => {
+    const root = mkdtempSync(join(tmpdir(), 'metis-rerun-missing-'))
+    tempDirs.push(root)
+    const shardDir = join(root, 'shard-reports')
+    const outPath = join(root, 'merged.json')
+
+    writeArtifact(
+      shardDir,
+      '42',
+      2,
+      'windows-latest',
+      2,
+      makeShard([{ name: 'D:\\a\\repo\\src\\b.test.ts', status: 'passed', statuses: ['passed'] }])
+    )
+
+    const res = spawnSync(
+      process.execPath,
+      [
+        mergeScript,
+        '--expected',
+        '2',
+        '--workspace',
+        root,
+        '--out',
+        outPath,
+        '--shard-dir',
+        shardDir,
+        '--run-id',
+        '42',
+        '--max-attempt',
+        '2',
+        '--os',
+        'windows-latest'
+      ],
+      { encoding: 'utf8' }
+    )
+    expect(res.status).toBe(1)
+    expect(res.stderr).toContain('missing shard')
   })
 })
