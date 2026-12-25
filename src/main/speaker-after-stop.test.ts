@@ -85,16 +85,22 @@ describe('lowest tier: voices are named after Stop', () => {
   })
 
   // The small installer has no pass over the whole recording: diarizeAudio answers null there.
-  const withoutWholePass = async (cores: number, ramGB: number) => {
+  const withoutWholePass = async (
+    cores: number,
+    ramGB: number,
+    during: { read?: () => void; signedIn?: () => boolean } = {}
+  ) => {
     const voices = new Map([
       [0.1, 'Speaker 1'],
       [0.2, 'Speaker 2'],
-      [0.3, 'Speaker 3']
+      [0.3, 'Speaker 3'],
+      [0.5, 'Unknown speaker']
     ])
     const speakerId = {
       diarizeAudio: vi.fn(async () => null),
       createSession: vi.fn(() => true),
       labelSessionWindow: vi.fn(async (_key: string, samples: Float32Array) => {
+        during.read?.()
         const name = voices.get(Math.round(samples[0] * 10) / 10)
         return name ? { name, source: 'cluster', similarity: 1 } : { name: '', echo: true }
       }),
@@ -102,7 +108,7 @@ describe('lowest tier: voices are named after Stop', () => {
       disposeSession: vi.fn(() => true)
     }
     const saved = vi.fn(async (_settings: unknown, _file: string, _lines: { name?: string }[]) => ({ ok: true }))
-    const levels = [0.1, 0.2, 0.3, 0.4]
+    const levels = [0.1, 0.2, 0.3, 0.4, 0.5]
     const pcm = new Float32Array(levels.length * 16_000)
     levels.forEach((level, i) => pcm.fill(level, i * 16_000, (i + 1) * 16_000))
     await refineLiveSavedSpeakersWithPyAnnote(
@@ -116,7 +122,7 @@ describe('lowest tier: voices are named after Stop', () => {
           lines: levels.map((_, i) => ({ speaker: 'them', text: `line ${i}`, t: (i + 1) * 20_000 }))
         }),
         getActiveMeetingContext: () => ({}),
-        requireAuth: () => true,
+        requireAuth: during.signedIn ?? (() => true),
         authStatus: () => ({}),
         updateMeetingTranscript: saved,
         auditLog: () => undefined,
@@ -142,15 +148,56 @@ describe('lowest tier: voices are named after Stop', () => {
   it('without the pass over the whole recording, each kept passage gets its voice by itself', async () => {
     const { speakerId, saved } = await withoutWholePass(2, 4)
     expect(speakerId.labelSessionWindow.mock.calls.map(([, samples]) => samples.length)).toEqual([
-      16_000, 16_000, 16_000, 16_000
+      16_000, 16_000, 16_000, 16_000, 16_000
     ])
-    // One voice that was counted twice is one voice; the user's own voice from the loudspeaker is nobody's.
+    // One voice that was counted twice is one voice. The user's own voice from the loudspeaker and the group of
+    // voices beyond the limit are nobody's.
     expect(saved.mock.calls[0]?.[2].map((line) => line.name)).toEqual([
       'Speaker 1',
       'Speaker 2',
       'Speaker 1',
+      undefined,
       undefined
     ])
+    expect(speakerId.disposeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits when the next meeting starts between two passages', async () => {
+    let listening = false
+    let passages = 0
+    const polls: Array<() => void> = []
+    configureMeetingQuiet({
+      listening: () => listening,
+      strong: false,
+      schedule: (run) => {
+        polls.push(run)
+      }
+    })
+    const done = withoutWholePass(2, 4, {
+      read: () => {
+        passages++
+        listening = passages === 2
+      }
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(passages).toBe(2)
+    listening = false
+    for (const run of polls.splice(0)) run()
+    const { saved } = await done
+    expect(passages).toBe(5)
+    expect(saved).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends when the person signs out between two passages', async () => {
+    let signedIn = true
+    const { speakerId, saved } = await withoutWholePass(2, 4, {
+      read: () => {
+        signedIn = false
+      },
+      signedIn: () => signedIn
+    })
+    expect(speakerId.labelSessionWindow).toHaveBeenCalledTimes(1)
+    expect(saved).not.toHaveBeenCalled()
     expect(speakerId.disposeSession).toHaveBeenCalledTimes(1)
   })
 

@@ -2,7 +2,7 @@ import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import type { TranscriptLine } from '@shared/ipc'
 import { matchCandidateToRoster } from '@shared/multilingual-speaker-patterns'
-import { isOverlapSpeakerLabel, isReservedSpeakerName } from '@shared/speaker-names'
+import { isOverlapSpeakerLabel, isReservedSpeakerName, isUnknownSpeakerLabel } from '@shared/speaker-names'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { retiredSpeakerLabels } from './features/meetings/recap-speaker-renames'
@@ -41,16 +41,25 @@ export interface SpeakerPostStopDeps {
   lowResourceProfile?: ReturnType<typeof computeLowResourceProfile>
 }
 
-/** Each kept passage gets its voice by itself, the way a stronger PC does it during the meeting. */
-async function voicesByPassage(id: PassageVoices, kept: SpooledRemote, file: string): Promise<DiarizationSegment[]> {
+/**
+ * Each kept passage gets its voice by itself, the way a stronger PC does it during the meeting. `mayGoOn` is asked
+ * before each one: on such a PC the next meeting has to come first.
+ */
+async function voicesByPassage(
+  id: PassageVoices,
+  kept: SpooledRemote,
+  file: string,
+  mayGoOn: () => Promise<boolean>
+): Promise<DiarizationSegment[]> {
   const key = `after-stop:${file}`
   if (kept.timeline.length === 0 || !id.createSession(key)) return []
   try {
     const segments: DiarizationSegment[] = []
     const at = (sec: number): number => Math.round(sec * SPEAKER_SAMPLE_RATE)
     for (const { startSec, endSec } of kept.timeline) {
+      if (!(await mayGoOn())) return []
       const voice = await id.labelSessionWindow(key, kept.pcm.subarray(at(startSec), at(endSec)), 'live')
-      if (!voice || voice.echo || isOverlapSpeakerLabel(voice.name)) continue
+      if (!voice || voice.echo || isOverlapSpeakerLabel(voice.name) || isUnknownSpeakerLabel(voice.name)) continue
       segments.push({ startSec, endSec, speaker: voice.name, overlap: false })
     }
     const merged = id.finalizeSessionByKey(key)
@@ -81,17 +90,19 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   let shouldReingest = false
   try {
     // Lowest tier: the whole naming happens here, so it must not run beside the next meeting either.
-    if (hw.ultraLowSpec) {
+    const mayGoOn = async (): Promise<boolean> => {
       await whenMeetingOver()
       // The wait can be a whole meeting long: a sign-out ends the pass, and changed settings apply.
-      if (!deps.speakerIdProcessingEnabled() || !deps.requireAuth()) return 0
       settings = deps.getSettings()
+      return deps.speakerIdProcessingEnabled() && deps.requireAuth()
     }
+    if (hw.ultraLowSpec && !(await mayGoOn())) return 0
     // No cap from the invite: guests and several people in one room would be merged. The diarizer's own bound holds.
     const speakerId = deps.getSpeakerId()
     const whole = await speakerId.diarizeAudio(spooled.pcm, { owner: 'live' })
     // The small installer has no pass over the whole recording, and the lowest tier named no voice in the meeting.
-    const segments = whole?.segments ?? (hw.ultraLowSpec ? await voicesByPassage(speakerId, spooled, safeName) : [])
+    const segments =
+      whole?.segments ?? (hw.ultraLowSpec ? await voicesByPassage(speakerId, spooled, safeName, mayGoOn) : [])
     // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,
     // before transcript read/write and brain re-ingest run.
     spooled.pcm = new Float32Array(0)
