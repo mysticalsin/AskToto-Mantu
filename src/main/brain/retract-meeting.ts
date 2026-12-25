@@ -26,6 +26,7 @@ import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
 import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
 import { aliasMapForRemoval } from './alias-map-load'
+import { anyUnseen, isRecord, type StoredFile } from './unseen-files'
 import { readMeetingFlag } from './confidential-flags'
 import { meetingKeyOf } from './confidential-sources'
 import { resolveEntitySlug } from './corrections'
@@ -316,13 +317,15 @@ const entityPath = (s: Settings, kind: EntityKind, slug: string): string =>
 
 const meetingFiles = (e: Entity): Set<string> => new Set(e.meetings.map((m) => m.file))
 
-/** Entity files that do not parse as an entity: tombstones are returned, a damaged file naming the meeting is deleted. */
+/** Entity files the store does not hold: tombstones are returned, a damaged file naming the meeting is deleted, and one
+ *  that gave no answer is noted. */
 async function sweepUnparsed(
   s: Settings,
   kind: EntityKind,
   live: Map<string, Entity>,
   file: string,
-  c: RetractionCounts
+  c: RetractionCounts,
+  unseen: StoredFile[]
 ) {
   const tombstones: Array<{ slug: string; target: string }> = []
   for (const slug of listEntities(s, kind)) {
@@ -331,11 +334,13 @@ async function sweepUnparsed(
     try {
       text = readSavedFile(entityPath(s, kind, slug))
     } catch {
+      unseen.push([kind, slug])
       continue
     }
     if (!text) continue
+    let raw: { merged_into?: unknown } | undefined
     try {
-      const raw = JSON.parse(text) as { merged_into?: unknown }
+      raw = JSON.parse(text) as { merged_into?: unknown }
       if (typeof raw.merged_into === 'string') {
         tombstones.push({ slug, target: raw.merged_into })
         continue
@@ -343,10 +348,13 @@ async function sweepUnparsed(
     } catch {
       /* damaged JSON: handled below */
     }
-    if (text.includes(file)) {
-      await rm(entityPath(s, kind, slug), { force: true })
-      c.entities_deleted += 1
+    if (!text.includes(file)) continue
+    if (isRecord(kind, raw, slug)) {
+      unseen.push([kind, slug]) // not damaged: it gave no answer when the store was read
+      continue
     }
+    await rm(entityPath(s, kind, slug), { force: true })
+    c.entities_deleted += 1
   }
   return tombstones
 }
@@ -561,8 +569,9 @@ async function retractLocked(
     invalidateMatchKeyDir(join(brainDir(s), 'entities', kind))
   }
   // Merge tombstones whose target is gone, and damaged entity files that name the meeting.
+  const unseen: StoredFile[] = []
   for (const kind of KINDS) {
-    const tombs = await sweepUnparsed(s, kind, store[kind], file, counts)
+    const tombs = await sweepUnparsed(s, kind, store[kind], file, counts, unseen)
     const next = new Map(tombs.map((t) => [t.slug, t.target]))
     for (const t of tombs) {
       let end = t.target
@@ -573,6 +582,7 @@ async function retractLocked(
     }
     invalidateMatchKeyDir(join(brainDir(s), 'entities', kind))
   }
+  if (await anyUnseen(s, unseen)) complete = false // the record may still hold the meeting
 
   const meetingsOf = new Map<string, Set<string>>()
   const sectorOf = new Map<string, string>()

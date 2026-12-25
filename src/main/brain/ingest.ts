@@ -30,6 +30,7 @@ import {
   classifySourceDrift,
   hasIncompleteSource,
   countUnextracted,
+  scanIsDue,
   hasSavedReconciliationCandidate,
   readSourceText,
   sourceFileObservation,
@@ -2369,7 +2370,9 @@ async function startBackfillAsync(
     const route = options.route ?? 'default'
     const providerAvailable =
       route === 'intelligence-pass' ? pickIntelligencePassCandidates(s).length > 0 : hasUsableProvider(s)
-    if (!options.force && !options.allowSourceRefresh && (idx.sourceRefreshRequested || hasSourceDrift(scan, idx))) {
+    // A changed source is read again below; only a missing one needs the rebuild (D8-1, as in the periodic tick).
+    const drift = classifySourceDrift(scan, idx)
+    if (!options.force && !options.allowSourceRefresh && (idx.sourceRefreshRequested || drift.missing.length > 0)) {
       void requestSourceRefresh(s).catch((e) => mainLog.warn('[brain] source refresh request failed:', e))
       return providerAvailable ? { queued: 0 } : { queued: 0, deferred: 'no-provider' }
     }
@@ -2377,7 +2380,6 @@ async function startBackfillAsync(
       updateIndexDetached(s, (i) => {
         i.backfillRequested = true
       })
-    const drift = classifySourceDrift(scan, idx)
     const reingestKeys = new Set(options.reingestKeys)
     for (const k of drift.changed) reingestKeys.add(k)
     const already = new Set(
@@ -2520,12 +2522,10 @@ function todayKey(now = Date.now()): string {
 }
 
 /**
- * Daily cap on BULK background rescans (Tony, 2026-08-22): a dashboard open or a periodic OneDrive
- * reconciliation tick each count as one "run" against a 3-per-day budget, independent of provider — this
- * bounds cost/compute even when the active provider is Métis Local, not only a metered cloud one. Does
- * NOT touch enqueueIngest's own live-save path (that always indexes a just-recorded meeting immediately;
- * this only bounds how often the app goes LOOKING for old/drifted work on its own). Returns true and
- * consumes one run when budget remains; false (leaving the counter untouched) once the day's 3 are spent.
+ * Daily cap on BULK background rescans (2026-08-22), whatever the provider: a dashboard open or a periodic tick
+ * that has something to do (scanIsDue) spends one of the day's 3 runs. It does not touch enqueueIngest's live-save
+ * path, which indexes a just-recorded meeting at once: it only bounds how often the app goes LOOKING for
+ * old/drifted work on its own. False leaves the counter untouched: the day's runs are spent.
  */
 const DAILY_BACKFILL_RUN_BUDGET = 3
 async function consumeDailyBackfillRun(s: Settings): Promise<boolean> {
@@ -2577,17 +2577,17 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
   }
   backfillPreparing = true
   pendingBackfillTrigger = options.trigger ?? 'automatic'
-  // Named 06:00 / 12:00 / 18:00 local-time slots and an explicit Update Intelligence click bypass the old
-  // 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings exist but have not been extracted.
-  if (!options.force && !(await consumeDailyBackfillRun(s))) {
-    const unextracted = await hasUnextractedMeetings(s)
-    releaseBackfillPreparing()
-    return unextracted ? { queued: 0, preparing: true } : { queued: 0, upToDate: true }
-  }
-
   let idx: BrainIndex
   try {
     idx = await readIndexAsync(s)
+    // The 06:00 / 12:00 / 18:00 slots and an explicit click (force) need no run. upToDate only if all are extracted.
+    if (!options.force) {
+      const scan = await scanMeetingSources(s)
+      if (!scanIsDue(scan, idx, pendingBackfillTrigger) || !(await consumeDailyBackfillRun(s))) {
+        releaseBackfillPreparing()
+        return countUnextracted(scan, idx) > 0 ? { queued: 0, preparing: true } : { queued: 0, upToDate: true }
+      }
+    }
   } catch (error) {
     releaseBackfillPreparing()
     throw error

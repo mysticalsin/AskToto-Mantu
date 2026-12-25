@@ -3,7 +3,6 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import {
-  MeetingExtractionSchema,
   type AccountEntity,
   type DealEntity,
   type EntityKind,
@@ -43,6 +42,7 @@ import {
   type JournalScope
 } from './retract-journal'
 import { pruneGraph } from './retract-graph'
+import { anyUnseen, type StoredFile } from './unseen-files'
 import { isUsersEntry } from './who-said'
 import { SELF_PERSON_SLUG } from './merge-extraction'
 import {
@@ -51,7 +51,6 @@ import {
   indexUnavailableAsync,
   listEntities,
   listMeetingExtractions,
-  loadJsonBatch,
   readAccount,
   readDeal,
   readGraph,
@@ -150,14 +149,6 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   }
 }
 
-/** Whether one of these extractions gives no answer, or does only now: it may still name the person. */
-async function mayStillName(s: Settings, rels: string[]): Promise<boolean> {
-  let silent = false
-  const parse = (v: unknown): MeetingExtraction => MeetingExtractionSchema.parse(v)
-  const readNow = await loadJsonBatch(s, rels, parse, { download: true, unanswered: () => (silent = true) })
-  return silent || readNow.some((x) => x !== null)
-}
-
 export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
   const requested = String(rawId ?? '').trim()
   if (!requested) return { ok: false, error: 'No person given.' }
@@ -209,11 +200,11 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   }
 
   // 2. Stored meeting extractions.
-  const notRead: string[] = []
+  const notRead: StoredFile[] = []
   for (const fileSlug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, fileSlug)
     if (!x) {
-      notRead.push(join('meetings', `${fileSlug}.json`))
+      notRead.push(['meeting', fileSlug])
       continue
     }
     const r = scrubExtractionOf(x, m, transcriptOf(s, x))
@@ -226,7 +217,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
 
   // 3. Every other entity.
   const removedKeys = new Set<string>()
-  let unscrubbed = await mayStillName(s, notRead) // so does an entity that could not be rewritten
+  let unscrubbed = false // an entity that could not be rewritten
   const unread: string[] = [] // merged away, or a record that gives no answer: its page may name the person
   for (const c of person.commitments) removedKeys.add(keyFp(c.text))
   for (const kind of KINDS) {
@@ -236,6 +227,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
         kind === 'person' ? readPerson(s, other) : kind === 'account' ? readAccount(s, other) : readDeal(s, other)
       if (!e) {
         unread.push(`${kind}:${other}`)
+        notRead.push([kind, other])
         continue
       }
       const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
@@ -255,6 +247,8 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
       counts.items += r.items
     }
   }
+
+  if (await anyUnseen(s, notRead)) unscrubbed = true // it may still name the person
 
   // 4. Journal, marks and copies through S1's scrubbers.
   const dead = new Set<string>([

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
@@ -7,9 +7,15 @@ import { PROVIDER_IDS } from '@shared/providers'
 import { DealEntitySchema } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
-import { acknowledgeMetadataEdit, brainBackfillProgress, enqueueIngest, reconcileMeetingsInBackground } from './ingest'
+import {
+  acknowledgeMetadataEdit,
+  brainBackfillProgress,
+  enqueueIngest,
+  reconcileMeetingsInBackground,
+  requestBackfill
+} from './ingest'
 import { scanMeetingSources, sourceVersions } from './inputs'
-import { readDeal, readIndex, writeDeal, writeIndex } from './store'
+import { brainDir, readDeal, readIndex, writeDeal, writeIndex } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
@@ -108,6 +114,38 @@ describe('source drift: per-meeting re-ingest and a budgeted rebuild (Q04 / D8-1
     expect(idx.ingested['a.md']?.sourceVersion).not.toBe('stale-version')
     // A whole-brain purge would have removed this entity file.
     expect(readDeal(getSettings(), 'survivor')).not.toBeNull()
+  })
+
+  it('opening the dashboard after one file changed reads that one again and keeps the rest', async () => {
+    await seedIndex({ aStale: true })
+
+    await requestBackfill()
+    await vi.waitFor(() => expect(createStreamMock).toHaveBeenCalled(), { timeout: 15_000 })
+    await waitForIdle()
+
+    expect(createStreamMock).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(createStreamMock.mock.calls[0][0])).toContain('Alpha content')
+    expect(readIndex(getSettings()).sourceRefreshRequested).toBeFalsy()
+    expect(readDeal(getSettings(), 'survivor')).not.toBeNull()
+  })
+
+  it('ticks with nothing to read cost none of the day\u2019s runs, so a meeting that arrives later is read', async () => {
+    await seedIndex({ aStale: false })
+    await waitForIdle()
+    const index = join(brainDir(getSettings()), 'index.json')
+    const before = readFileSync(index)
+
+    for (let tick = 0; tick < 4; tick += 1) {
+      await reconcileMeetingsInBackground()
+      await waitForIdle()
+    }
+    expect(readFileSync(index).equals(before)).toBe(true)
+
+    writeFileSync(join(meetingsFolder, 'c.md'), '---\ndate: 2026-01-03\n---\nGamma, from another computer.', 'utf8')
+    await reconcileMeetingsInBackground()
+    await vi.waitFor(() => expect(readIndex(getSettings()).ingested['c.md']?.ok).toBe(true), { timeout: 15_000 })
+    await waitForIdle()
+    expect(readIndex(getSettings()).dailyRunCount).toBe(1)
   })
 
   it('does not re-ingest a changed source once the daily budget is spent', async () => {

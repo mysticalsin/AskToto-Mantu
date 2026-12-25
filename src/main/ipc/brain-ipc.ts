@@ -204,7 +204,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       void (async () => {
         try {
           // Source versions, not only a count of successful filenames, decide whether Intelligence is
-          // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
+          // current. requestBackfill reads changed sources again and rebuilds when one is gone.
           const r = await requestBackfill()
           auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
           if (r.deferred === 'no-provider') {

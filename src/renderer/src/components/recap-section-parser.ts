@@ -469,7 +469,6 @@ const ITEM_MARK_RE = /^(\s*(?:(?:[-*•]|\d+[.)])\s+)?)(\[[ xX✓]\](?=\s+\S))?/
 const FENCE_RE = /^\s*(?:[-*•]\s+)?(?:```|~~~)/
 
 function markItemLine(line: string, done: boolean): string {
-  if (FENCE_RE.test(line)) return line
   return line.replace(ITEM_MARK_RE, (all, lead: string, box?: string) => {
     if (!box) return done ? `${lead}[x] ` : all
     return (box[1] !== ' ') === done ? all : `${lead}[${done ? 'x' : ' '}]`
@@ -498,8 +497,12 @@ export function setRecapActionDone(markdown: string, index: number, done: boolea
       continue
     }
     const lines = body.split('\n')
+    let code = false
     for (let j = 0; j < lines.length; j += 1) {
+      const fence = FENCE_RE.test(lines[j]!)
+      if (fence) code = !code
       if (parseActionItems(lines[j]!).length === 0 || left-- > 0) continue
+      if (fence || code) return markdown // a box there would be part of the code
       lines[j] = markItemLine(lines[j]!, done)
       return markdown.slice(0, start) + lines.join('\n') + markdown.slice(end)
     }

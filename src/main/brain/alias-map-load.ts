@@ -55,17 +55,22 @@ const remembered = new Map<string, { version: string; raw: unknown }>()
 let shared: { key: string; until: number; build: Promise<Names> } | null = null
 
 export async function loadAliasMap(s: Settings): Promise<AliasMap> {
-  const { map, complete } = await aliasMapForRemoval(s)
+  const { map, complete } = await namesOf(s)
   if (!complete) throw new AliasMapUnavailableError()
   return map
 }
 
-/** For a removal, which no other file's silence may hold back: the names of the records that can be read. */
-export async function aliasMapForRemoval(s: Settings): Promise<Names> {
+/**
+ * For a removal, which no other file's silence may hold back: the names of the records that can be read. It lists the
+ * records itself, because a map built a moment ago does not show that the disk answers now.
+ */
+export const aliasMapForRemoval = (s: Settings): Promise<Names> => namesOf(s, true)
+
+async function namesOf(s: Settings, fresh = false): Promise<Names> {
   const folder = resolveMeetingsFolder(s)
   const root = brainRelDir()
   const key = `${join(folder, root)}|${brainWriteGeneration()}`
-  if (!shared || shared.key !== key || Date.now() > shared.until) {
+  if (fresh || !shared || shared.key !== key || Date.now() > shared.until) {
     const partitionId = currentPartitionId()
     // Pinned: an owner switch or a purge while the files were being read fails the load instead of answering.
     const build = partitionId
