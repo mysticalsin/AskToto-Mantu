@@ -257,8 +257,11 @@ export function GraphView({ data }: Props) {
             damping: 0.4,
             avoidOverlap: 0.8,
           },
-          stabilization: { iterations: 200, fit: true },
+          // Five steps at a time, so the window answers in between: the library's own 50 are one long stop on a slow PC.
+          stabilization: { iterations: 200, updateInterval: 5, fit: true },
         },
+        // Off: the library works out its starting layout in one go, and with 150 dots a slow PC stands still for it.
+        layout: { improvedLayout: false },
         interaction: { hover: true, tooltipDelay: 100, hideEdgesOnDrag: true },
         nodes: { shape: 'dot', borderWidth: 1.5 },
         edges: { smooth: { enabled: true, type: 'continuous', roundness: 0.2 } },

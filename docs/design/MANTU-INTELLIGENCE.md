@@ -27,6 +27,7 @@ Mantu Intelligence into an evidence-first workspace") owns the fuller workspace 
 - Index cadence + click contract: `docs/design/INTELLIGENCE-UPDATE.md` (06:00 / 12:00 / 18:00 local time, catch-up, fail-loud).
 - Wiki / graphify routing already prefers the plaintext `wiki/` mirror when `publishBrainPages` is on (`graphifySourceDir`).
 - Onboarding demo already titles recap **Mantu Intelligence**.
+- The Relationships page places its dots from a plain circle, five steps at a time, so the window answers in between. The graph library's own starting layout stays off: it is worked out in one go.
 - Intelligence Vite app under `intelligence/` is the full dashboard shell — must be filled with live data from the connected brain, never demo fixtures in production.
 
 ## Gaps this FRAME closes

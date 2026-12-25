@@ -1,6 +1,6 @@
 # Métis 2.22 release notes (draft)
 
-Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 781,
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 788,
 December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
@@ -13,6 +13,7 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - When somebody objects to being recorded, recording stops at once. After an objection that was spoken, Métis asks whether
   to delete or keep the recording. After one in the meeting chat, or with the button, the draft is deleted.
 - A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
+- Review shows "Saved" once a meeting is saved, not a grey Save button. Save is there only until then, as a retry.
 - If the window dies, the meeting is in History at once with what was said, without a restart.
 - A summary is written into the file of its meeting even if you leave the page or start the next meeting. If you stop it
   or sign out, the part written so far stays, marked as incomplete. A question asked right before Stop keeps its answer.
@@ -38,8 +39,10 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
-- With 2,000 saved meetings the first figures show at once, the tab is complete after 2.4 seconds, and each page of the full
-  dashboard opens in about 0.6 seconds at most.
+- With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 3 seconds, and each page of the
+  full dashboard opens within a second as a rule.
+- The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from
+  0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
 
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
@@ -55,6 +58,8 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - A disk or a folder that does not answer no longer stops the app. A meetings folder that cannot be reached is said to be
   unreachable, never shown as empty.
 - History, search and Mantu Intelligence answer completely with thousands of meetings.
+- When a virus scanner holds a file for a moment, the second brain tries again. The check of the app's own files no longer
+  takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
 - Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
