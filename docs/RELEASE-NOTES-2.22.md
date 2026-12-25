@@ -1,6 +1,6 @@
 # Métis 2.22 release notes (draft)
 
-Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 774,
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 781,
 December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
@@ -49,6 +49,7 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - At rest the app uses about 3 % of one processor core. It was more than 50 % on the same weak PC before.
 - One small program takes over five background jobs that each started PowerShell. It answers in 5 to 8 ms instead of 224 to
   285 ms. PowerShell stays as the second way where a company blocks the program.
+- The small installer shows its window first and checks its own files after that. It used to read about 2,000 files before.
 - A disk or a folder that does not answer no longer stops the app. A meetings folder that cannot be reached is said to be
   unreachable, never shown as empty.
 - History, search and Mantu Intelligence answer completely with thousands of meetings.

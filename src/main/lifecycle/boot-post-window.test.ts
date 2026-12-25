@@ -1,5 +1,7 @@
 import type { Settings } from '@shared/ipc'
 import { describe, expect, it, vi } from 'vitest'
+import { checkPackageFiles } from '../features/components/speech-pack/package-runtime-state'
+import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { loadProviderLibrary } from '../llm'
 import { logInBackground } from '../logger'
 import { readSkillsAhead } from '../mode-skills'
@@ -7,6 +9,7 @@ import { startPostWindowBootServices } from './boot-post-window'
 
 // Every job here is only queued, never run: the stand-ins keep the modules behind them out.
 vi.mock('../apple-speech', () => ({ sweepAppleSpeechTemp: vi.fn() }))
+vi.mock('../features/components/speech-pack/package-runtime-state', () => ({ checkPackageFiles: vi.fn() }))
 vi.mock('../features/meetings/dead-window-drafts', () => ({ bindDeadWindowRecovery: vi.fn() }))
 vi.mock('../features/meetings/draft-recovery', () => ({
   recoverDeadWindowDrafts: vi.fn(),
@@ -44,9 +47,10 @@ describe('startPostWindowBootServices', () => {
     ['anthropic', 'anthropic'],
     ['dust', 'dust'],
     ['claude-cli', 'cli']
-  ] as const)('after the window, reads the skills and the library of %s', async (provider, kind) => {
+  ] as const)('after the window, reads the skills, the library of %s and the package files', async (provider, kind) => {
     vi.mocked(loadProviderLibrary).mockClear()
     vi.mocked(readSkillsAhead).mockClear()
+    vi.mocked(checkPackageFiles).mockClear()
     const queued = new Map<string, () => unknown>()
     startPostWindowBootServices({
       bootWork: { run: (name, job) => void queued.set(name, job), releaseAfterFirstShow: vi.fn() },
@@ -63,9 +67,12 @@ describe('startPostWindowBootServices', () => {
     // Only queued so far: none of it may hold the first window back.
     expect(readSkillsAhead).not.toHaveBeenCalled()
     expect(loadProviderLibrary).not.toHaveBeenCalled()
+    expect(checkPackageFiles).not.toHaveBeenCalled()
     await queued.get('readSkillsAhead')?.()
     await queued.get('loadProviderLibrary')?.()
     expect(readSkillsAhead).toHaveBeenCalledTimes(1)
     expect(loadProviderLibrary).toHaveBeenCalledWith(kind)
+    await queued.get('checkPackageFiles')?.()
+    expect(checkPackageFiles).toHaveBeenCalledWith(whenMeetingOver)
   })
 })
