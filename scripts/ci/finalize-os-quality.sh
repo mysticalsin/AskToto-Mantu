@@ -8,17 +8,21 @@ shopt -s nullglob
 : "${PLATFORM:?PLATFORM is required}"
 : "${EXPECTED_SHARDS:?EXPECTED_SHARDS is required}"
 : "${PIPELINE_OUTCOME:?PIPELINE_OUTCOME is required}"
+: "${GITHUB_RUN_ID:?GITHUB_RUN_ID is required}"
+: "${GITHUB_RUN_ATTEMPT:?GITHUB_RUN_ATTEMPT is required}"
 
 overall_fail=0
 merged="${RUNNER_TEMP}/metis-ci-root-report-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${MATRIX_OS}.json"
-shard_files=("${RUNNER_TEMP}/shard-reports/metis-ci-shard-${MATRIX_OS}-"*.json)
 
-echo "=== Merging ${MATRIX_OS} (${#shard_files[@]}/${EXPECTED_SHARDS} shards) ==="
+echo "=== Merging ${MATRIX_OS} (${EXPECTED_SHARDS} shards, run ${GITHUB_RUN_ID} attempt <= ${GITHUB_RUN_ATTEMPT}) ==="
 if ! node scripts/ci/merge-vitest-reports.mjs \
   --expected "$EXPECTED_SHARDS" \
   --workspace "$GITHUB_WORKSPACE" \
   --out "$merged" \
-  "${shard_files[@]}"; then
+  --shard-dir "${RUNNER_TEMP}/shard-reports" \
+  --run-id "$GITHUB_RUN_ID" \
+  --max-attempt "$GITHUB_RUN_ATTEMPT" \
+  --os "$MATRIX_OS"; then
   overall_fail=1
 fi
 

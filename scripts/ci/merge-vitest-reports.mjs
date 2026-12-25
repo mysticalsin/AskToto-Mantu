@@ -11,7 +11,7 @@
  * - Cross-OS paths (Windows backslashes, macOS runner paths) are rebased onto `--workspace` so
  *   `root-report-diagnostic.mjs` can verify every reported file against the checked-out tree.
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -148,10 +148,98 @@ export function mergeShardReports(shards, { expectedShards, workspace }) {
   }
 }
 
+/**
+ * Selects the latest artifact report (highest attempt <= maxAttempt) for each shard 1..expectedShards
+ * from a directory populated by `actions/download-artifact` with `merge-multiple: false`.
+ */
+export function selectLatestShardFiles(shardDir, { runId, maxAttempt, matrixOs, expectedShards }) {
+  if (typeof shardDir !== 'string' || !shardDir.trim()) {
+    throw new Error('shardDir path is required')
+  }
+  if (typeof runId !== 'string' || !/^\d+$/.test(runId)) {
+    throw new Error(`Invalid runId: ${JSON.stringify(runId)}`)
+  }
+  if (!Number.isSafeInteger(maxAttempt) || maxAttempt < 1) {
+    throw new Error(`maxAttempt must be a positive integer, got ${maxAttempt}`)
+  }
+  if (typeof matrixOs !== 'string' || !/^[A-Za-z0-9._-]+$/.test(matrixOs)) {
+    throw new Error(`Invalid matrixOs: ${JSON.stringify(matrixOs)}`)
+  }
+  if (!Number.isSafeInteger(expectedShards) || expectedShards < 1) {
+    throw new Error(`expectedShards must be a positive integer, got ${expectedShards}`)
+  }
+
+  let entries = []
+  try {
+    entries = readdirSync(shardDir, { withFileTypes: true })
+  } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT') {
+      entries = []
+    } else {
+      throw err
+    }
+  }
+
+  const escapedOs = matrixOs.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const dirRe = new RegExp(`^metis-ci-shard-report-${runId}-(\\d+)-${escapedOs}-(\\d+)$`)
+  /** @type {Map<number, { attempt: number, dirName: string }>} */
+  const bestByShard = new Map()
+
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const match = dirRe.exec(entry.name)
+    if (!match) continue
+    const attempt = Number.parseInt(match[1], 10)
+    const shard = Number.parseInt(match[2], 10)
+    if (!Number.isSafeInteger(attempt) || attempt < 1 || attempt > maxAttempt) continue
+    if (!Number.isSafeInteger(shard) || shard < 1 || shard > expectedShards) {
+      throw new Error(`Unexpected shard index ${shard} for ${matrixOs} (expected 1..${expectedShards})`)
+    }
+    const prev = bestByShard.get(shard)
+    if (!prev || attempt > prev.attempt) {
+      bestByShard.set(shard, { attempt, dirName: entry.name })
+    }
+  }
+
+  const missing = []
+  const selected = []
+  for (let shard = 1; shard <= expectedShards; shard += 1) {
+    const best = bestByShard.get(shard)
+    if (!best) {
+      missing.push(shard)
+      continue
+    }
+    const filePath = join(shardDir, best.dirName, `metis-ci-shard-${matrixOs}-${shard}.json`)
+    let stat
+    try {
+      stat = lstatSync(filePath)
+    } catch {
+      throw new Error(`Missing shard report file in ${best.dirName}: metis-ci-shard-${matrixOs}-${shard}.json`)
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`Shard report path is not a regular file: ${filePath}`)
+    }
+    selected.push({ shard, attempt: best.attempt, filePath })
+  }
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Expected ${expectedShards} shard report(s) for ${matrixOs} (run ${runId}, attempt <= ${maxAttempt}), ` +
+        `missing shard(s): ${missing.join(', ')}`
+    )
+  }
+
+  return selected
+}
+
 function parseCliArgs(argv) {
   let expectedShards = null
   let workspace = process.cwd()
   let outPath = null
+  let shardDir = null
+  let runId = null
+  let maxAttempt = null
+  let matrixOs = null
   const inputs = []
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -161,6 +249,14 @@ function parseCliArgs(argv) {
       workspace = argv[++i] ?? ''
     } else if (arg === '--out') {
       outPath = argv[++i] ?? ''
+    } else if (arg === '--shard-dir') {
+      shardDir = argv[++i] ?? ''
+    } else if (arg === '--run-id') {
+      runId = argv[++i] ?? ''
+    } else if (arg === '--max-attempt') {
+      maxAttempt = Number.parseInt(argv[++i] ?? '', 10)
+    } else if (arg === '--os') {
+      matrixOs = argv[++i] ?? ''
     } else if (arg.startsWith('--')) {
       throw new Error(`Unknown option: ${arg}`)
     } else {
@@ -169,12 +265,27 @@ function parseCliArgs(argv) {
   }
   if (!outPath) throw new Error('--out <path> is required')
   if (!expectedShards) throw new Error('--expected <N> is required')
-  return { expectedShards, workspace, outPath, inputs }
+  if (shardDir !== null) {
+    if (inputs.length > 0) throw new Error('Cannot combine --shard-dir with positional shard files')
+    if (!runId || !maxAttempt || !matrixOs) {
+      throw new Error('--shard-dir requires --run-id, --max-attempt, and --os')
+    }
+  }
+  return { expectedShards, workspace, outPath, shardDir, runId, maxAttempt, matrixOs, inputs }
 }
 
 function main() {
-  const { expectedShards, workspace, outPath, inputs } = parseCliArgs(process.argv.slice(2))
-  const shards = inputs.map((file) => JSON.parse(readFileSync(file, 'utf8')))
+  const { expectedShards, workspace, outPath, shardDir, runId, maxAttempt, matrixOs, inputs } = parseCliArgs(
+    process.argv.slice(2)
+  )
+  let files = inputs
+  let attemptSummary = ''
+  if (shardDir !== null) {
+    const selected = selectLatestShardFiles(shardDir, { runId, maxAttempt, matrixOs, expectedShards })
+    files = selected.map((item) => item.filePath)
+    attemptSummary = ` [attempts: ${selected.map((item) => `s${item.shard}=a${item.attempt}`).join(', ')}]`
+  }
+  const shards = files.map((file) => JSON.parse(readFileSync(file, 'utf8')))
   const merged = mergeShardReports(shards, { expectedShards, workspace })
   const target = resolve(outPath)
   mkdirSync(dirname(target), { recursive: true })
@@ -182,8 +293,8 @@ function main() {
   writeFileSync(tmp, `${JSON.stringify(merged)}\n`, 'utf8')
   renameSync(tmp, target)
   console.log(
-    `[merge-vitest-reports] merged ${inputs.length} shards -> ${merged.testResults.length} files, ` +
-      `${merged.numTotalTests} tests (success=${merged.success})`
+    `[merge-vitest-reports] merged ${files.length} shards -> ${merged.testResults.length} files, ` +
+      `${merged.numTotalTests} tests (success=${merged.success})${attemptSummary}`
   )
 }
 
