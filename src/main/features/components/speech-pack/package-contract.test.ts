@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { chmod, link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createPackageRuntimeContractProvider,
   readPackageRuntimeContract,
@@ -234,6 +234,42 @@ describe('readPackageRuntimeContract', () => {
     const second = await provider()
     expect(first.status).toBe('verified')
     expect(second).toBe(first)
+  })
+
+  const target = (root: string) => ({
+    resourcesRoot: root,
+    compiledProfile: 'lean' as const,
+    appVersion: '2.1.0',
+    platform: 'darwin' as const,
+    arch: 'arm64',
+    electronVersion: '43.8.3'
+  })
+
+  it('answers before the listed files are read, and closes the package when one of them is damaged', async () => {
+    const root = await fixture()
+    await writeFile(join(root, 'license-lease', '.gitkeep'), 'changed')
+    const provider = createPackageRuntimeContractProvider(target(root))
+    expect((await provider()).status).toBe('verified')
+    await provider.checkFiles()
+    expect(await provider()).toMatchObject({ status: 'invalid', reason: 'inventory-invalid' })
+  })
+
+  it('closes the package when a file lies there that the inventory does not list', async () => {
+    const root = await fixture()
+    await writeFile(join(root, 'license-lease', 'extra.js'), '')
+    const provider = createPackageRuntimeContractProvider(target(root))
+    await provider.checkFiles()
+    expect((await provider()).status).toBe('invalid')
+  })
+
+  it('keeps the answer of a whole package, and asks before every file whether it may go on', async () => {
+    const provider = createPackageRuntimeContractProvider(target(await fixture()))
+    const first = await provider()
+    const mayGoOn = vi.fn(async () => {})
+    await provider.checkFiles(mayGoOn)
+    expect(await provider()).toBe(first)
+    if (first.status !== 'verified') throw new Error('expected a whole package')
+    expect(mayGoOn).toHaveBeenCalledTimes(first.inventory.coreFiles.length)
   })
 
   it('accepts a valid lean inventory with the observed 4835 core files', async () => {

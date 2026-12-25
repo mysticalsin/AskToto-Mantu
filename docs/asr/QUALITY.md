@@ -29,7 +29,7 @@ The packaged model and the model actually running must be described accurately. 
 ## Latency
 
 - Live captions must not wait on a 6 s monologue cap. Stream a first partial once enough speech is in the buffer; replace it when the turn ends. A 2-core or 4 GB machine previews only the opening turn of a capture, after 2.5 s of audio counted from just before the voice starts.
-- Time-to-first-caption (TTFC) is speech-onset → first non-empty caption. Measure the scheduling budget in tests / `scripts/bench-asr-ttfc.mjs`; decode time is hardware-bound and must also be measured on the actual packaged engine.
+- Time-to-first-caption (TTFC) is speech-onset → first non-empty caption. Measure the scheduling budget in tests; decode time is hardware-bound and must also be measured on the actual packaged engine.
 - Prewarm the selected engine and available model. A stored `best` preference must not be presented as proof of a large live model in a package that uses Whisper base.
 
 ## Echo and empty stalls

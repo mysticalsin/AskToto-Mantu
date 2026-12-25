@@ -7,7 +7,7 @@ import { freshBackupState } from './speech-backup-state'
 
 // Turning the backup off sets 'off', then awaits the state write, then cancels the transfer. Progress that the
 // engine delivers during that write must not put the status back on 'downloading'.
-function setup() {
+function setup(isReady: () => Promise<boolean> = async () => false) {
   const componentId = PARAKEET_TDT_V3_INT8.id
   let resolveSave!: () => void
   const saveGate = new Promise<void>((resolve) => {
@@ -38,7 +38,7 @@ function setup() {
     captureActive: () => false,
     admit,
     engineState: () => ({ status: 'error', kind: 'cancelled' }) as never,
-    isReady: async () => false,
+    isReady,
     freeBytes: async () => Number.MAX_SAFE_INTEGER,
     discardPartial,
     subscribe: (fn) => {
@@ -90,5 +90,19 @@ describe('automatic backup turn-off while a transfer reports progress', () => {
     await runAttempt(2)
     emit('downloading', 5)
     expect(backup.status().state).toBe('downloading')
+  })
+})
+
+describe('automatic backup stopped while it still looks at the disk', () => {
+  it('says nothing more, also when the pack is then found ready', async () => {
+    let found: ((ready: boolean) => void) | undefined
+    const { backup, resolveSave, statuses } = setup(() => new Promise((resolve) => (found = resolve)))
+    const starting = backup.start()
+    await vi.waitFor(() => expect(found).toBeDefined())
+    resolveSave()
+    await backup.stop()
+    found?.(true)
+    await starting
+    expect(statuses).not.toContain('ready')
   })
 })

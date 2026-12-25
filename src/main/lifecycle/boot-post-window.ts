@@ -1,8 +1,10 @@
 import type { Settings } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
 import { sweepAppleSpeechTemp } from '../apple-speech'
+import { checkPackageFiles } from '../features/components/speech-pack/package-runtime-state'
 import { bindDeadWindowRecovery } from '../features/meetings/dead-window-drafts'
 import { recoverDeadWindowDrafts, recoverOrphanDrafts } from '../features/meetings/draft-recovery'
+import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { registerDisplayMetricsInvalidation } from '../island/metrics'
 import { loadProviderLibrary } from '../llm'
 import { logInBackground } from '../logger'
@@ -100,5 +102,6 @@ export function startPostWindowBootServices(deps: {
   bootWork.run('initAutoUpdate', () => runStep('initAutoUpdate', initAutoUpdate))
   // What the first question would otherwise read from the disk while the person waits, and the app with them.
   bootWork.run('readSkillsAhead', readSkillsAhead)
+  bootWork.run('checkPackageFiles', () => checkPackageFiles(whenMeetingOver))
   bootWork.run('loadProviderLibrary', () => loadProviderLibrary(PROVIDERS[getSettings().provider].kind))
 }

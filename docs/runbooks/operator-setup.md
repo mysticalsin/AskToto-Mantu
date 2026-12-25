@@ -33,7 +33,9 @@ there.
 ## 0. Where the source lives
 
 The Operator source is not in this repository any more. It was removed from the public GitHub repo (commit `30d2bf11a`,
-"clean desktop repo"). It is still in the Azure DevOps repo `metis`, under the app folder `resources/metis/`:
+"clean desktop repo"). On December 24, 2026 it is still on the branch `main` of the Azure DevOps repo `metis`, under the app
+folder `resources/metis/`. The branch `dev` no longer has it, so the next merge of `dev` into `main` takes it out there too.
+After that, use the history of `main` (commit `154e82943`):
 
 | What | Path in the Azure DevOps repo |
 |---|---|
