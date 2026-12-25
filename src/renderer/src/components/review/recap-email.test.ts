@@ -200,6 +200,16 @@ describe('buildRecapEmail', () => {
     expect(body.endsWith('Text')).toBe(true)
   })
 
+  it('a heading followed by a long run of blanks does not hold the window up', () => {
+    const start = performance.now()
+    const blanks = ' '.repeat(4000)
+    expect(buildRecapEmail(`##${blanks}\u2028`, META).body).toContain('Weekly sync')
+    expect(buildRecapEmail(`##${blanks}Risks${blanks}##${blanks}\n- One`, META).body).toBe(
+      buildRecapEmail('## Risks\n- One', META).body
+    )
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('005-FR-002: an empty recap still yields a usable subject and a header-only body', () => {
     const out = buildRecapEmail('', META)
     expect(out.subject).toBe('Recap: Weekly sync (2026-12-16)')

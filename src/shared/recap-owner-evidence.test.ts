@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from './transcript-line'
 import { certainOwners } from './recap-certain-owners'
+import { citedLineShows } from './recap-owner-evidence'
 
 const you = (text: string): TranscriptLine => ({ speaker: 'you', text, t: 1 })
 const them = (name: string, text: string): TranscriptLine => ({
@@ -73,6 +74,15 @@ describe('a cited transcript line shows who owns a task, in any language', () =>
     ]
   ])('leaves the owner out when the cited line does not show it', (lines, row, owner, said) => {
     expect(kept(lines, `${row} | Owner: ${owner} | Said: "${said}"`)).toBe(row)
+  })
+
+  it('a word the speech recognition repeats does not hold the app up', () => {
+    const line = (times: number) => them('Marie', `Je ${"m'en ".repeat(times)}de toute façon pour le contrat.`)
+    const shows = (times: number) =>
+      citedLineShows('de toute façon pour le contrat', 'marie', 'Send the contract', [line(times)], new Set())
+    const start = performance.now()
+    expect(shows(29)).toBe(shows(1))
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 
   it('hides citations when there are no lines to check them', () => {
