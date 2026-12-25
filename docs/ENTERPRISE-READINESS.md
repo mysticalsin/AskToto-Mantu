@@ -43,12 +43,15 @@ meetings, is). A version over a limit fails the build.
 | Search for a rare word: the first, the next | 1 s, 0.3 s | 5 s, 1.5 s | 0.39 s, 0.37 s, **target not met** |
 | Open a meeting of one hour | 1 s | 5 s | 0.54 s |
 | Mantu Intelligence tab: first figures | 1 s | 5 s | 0.06 s |
-| Mantu Intelligence tab: complete | 1 s | 5 s | 2.39 s, **target not met** |
-| Full dashboard, slowest of seven pages | 1 s | 5 s | 0.61 s |
+| Mantu Intelligence tab: complete | 1 s | 5 s | 2.2 to 3.3 s on first opening, in four runs, **target not met** |
+| Full dashboard, slowest of seven pages | 1 s | 5 s | 0.6 to 1.0 s in 24 of 28 measurements, 2.1 to 2.9 s in the others, **target missed four times** |
 | Longest freeze: History, search, a meeting | 200 ms | 1,000 ms | 78 ms |
-| Longest freeze: full dashboard | 200 ms | 1,000 ms | 234 ms, **target not met** |
+| Longest freeze: full dashboard | 200 ms | 1,000 ms | 234 to 547 ms, once 1,391 ms, in 28 measurements, **target not met, limit passed once** |
 | A letter typed during a meeting | 50 ms | 250 ms | 11.8 ms, worst 19 ms |
 | First word of an answer about a past meeting | 2 s | 10 s | 0.13 s with a stand-in AI |
+
+The rows on the Mantu Intelligence tab when complete and on the full dashboard give the range of four later runs
+(51778950729, 51810078012, 51812745868 and 51819909310, December 24 and 25), not of the one named at the top.
 
 ## 4. Right answers
 

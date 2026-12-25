@@ -166,8 +166,8 @@ describe('App.tsx, GraphView.tsx, and callTypes.ts hardening contracts', () => {
 
   // The graph library is not installed where these tests run, so its two settings are held here as text.
   it('GraphView places its dots in short steps, never all in one go', () => {
-    expect(graphView).toContain('layout: { improvedLayout: false }')
-    expect(Number(/updateInterval: (\d+)/.exec(graphView)?.[1] ?? 50)).toBeLessThanOrEqual(10)
+    expect(graphView).toMatch(/^\s*layout: \{ improvedLayout: false \}/m)
+    expect(Number(/^\s*stabilization: \{.*updateInterval: (\d+)/m.exec(graphView)?.[1] ?? 50)).toBeLessThanOrEqual(10)
   })
 
   it('callTypes pauses background polling while hidden and avoids interval when bridge is absent', () => {
