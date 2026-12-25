@@ -208,6 +208,50 @@ describe('license.ts — phone-home activation', () => {
       }
     })
 
+    it('MQA-344: never steals an aged recovery gate owned by a live process', () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      const gate = `${lockPath}.recover`
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
+      writeFileSync(gate, JSON.stringify({ pid: process.pid, createdAt: Date.now() - 10 * 60_000 }))
+      const old = new Date(Date.now() - 10 * 60_000)
+      utimesSync(gate, old, old)
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        return true
+      })
+      try {
+        expect(getDurableMachineId()).toBeNull()
+        expect(existsSync(gate)).toBe(true)
+        expect(existsSync(lockPath)).toBe(true)
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
+    it('MQA-344: recovers when a recovery gate owner is confirmed gone without waiting 60s for mtime', () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      const gate = `${lockPath}.recover`
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
+      writeFileSync(gate, JSON.stringify({ pid: 987654322, createdAt: Date.now() - 10_000 }))
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321 || pid === 987654322) {
+          throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        }
+        return true
+      })
+      try {
+        const id = getDurableMachineId()
+        expect(id).toBeTruthy()
+        expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
+        expect(existsSync(lockPath)).toBe(false)
+        expect(existsSync(gate)).toBe(false)
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
     it('never reclaims a repair lock whose owner is still running', () => {
       const lockPath = join(ud, 'machine-id.txt.lock')
       writeFileSync(join(ud, 'machine-id.txt'), '')
