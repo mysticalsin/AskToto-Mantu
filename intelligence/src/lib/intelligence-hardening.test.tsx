@@ -149,6 +149,8 @@ describe('ErrorBoundary recovery action', () => {
 })
 
 describe('App.tsx, GraphView.tsx, and callTypes.ts hardening contracts', () => {
+  const graphView = readFileSync(resolve(__dirname, '../views/GraphView.tsx'), 'utf8')
+
   it('App provides a Retry button for data errors, a wildcard fallback route, and safe generated timestamp', () => {
     const app = readFileSync(resolve(__dirname, '../App.tsx'), 'utf8')
     expect(app).toContain('onRetry')
@@ -158,9 +160,14 @@ describe('App.tsx, GraphView.tsx, and callTypes.ts hardening contracts', () => {
   })
 
   it('GraphView checks nodesDsRef before focusing or querying connected nodes', () => {
-    const graphView = readFileSync(resolve(__dirname, '../views/GraphView.tsx'), 'utf8')
     expect(graphView).toMatch(/nodesDsRef\.current\?\.get\(id\)/)
     expect(graphView).toMatch(/nodesDsRef\.current\?\.get\(selected\.id\)/)
+  })
+
+  // The graph library is not installed where these tests run, so its two settings are held here as text.
+  it('GraphView places its dots in short steps, never all in one go', () => {
+    expect(graphView).toContain('layout: { improvedLayout: false }')
+    expect(Number(/updateInterval: (\d+)/.exec(graphView)?.[1] ?? 50)).toBeLessThanOrEqual(10)
   })
 
   it('callTypes pauses background polling while hidden and avoids interval when bridge is absent', () => {

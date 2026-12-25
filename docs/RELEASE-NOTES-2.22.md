@@ -1,6 +1,6 @@
 # Métis 2.22 release notes (draft)
 
-Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 781,
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 788,
 December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
@@ -39,7 +39,9 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2.4 seconds, and each page of the full
-  dashboard opens in about 0.6 seconds at most.
+  dashboard opens in about 0.7 seconds at most.
+- The Relationships page no longer stops the window while it places its dots. With 150 of them, on a computer slowed down
+  six times, the longest stop went from 0.68 to 0.06 seconds.
 
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
@@ -55,6 +57,8 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - A disk or a folder that does not answer no longer stops the app. A meetings folder that cannot be reached is said to be
   unreachable, never shown as empty.
 - History, search and Mantu Intelligence answer completely with thousands of meetings.
+- When a virus scanner holds a file for a moment, the second brain tries again. The check of the app's own files no longer
+  takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
 - Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
