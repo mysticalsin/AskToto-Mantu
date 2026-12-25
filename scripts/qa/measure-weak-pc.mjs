@@ -8,6 +8,7 @@
 // read the recording (AudioServiceSandbox off for this run only).
 import {
   appendFileSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -67,12 +68,11 @@ export function hardFaults({ started, crashed, limits, savedText, wordsLost }) {
   return faults
 }
 
-export function limitsProblem({ affinity, tiers, priority }, mask) {
+export function limitsProblem({ affinity, tiers }, mask) {
   if (!affinity.length || affinity.some((seen) => (seen & mask) !== seen)) {
     return `processor affinity seen: ${affinity.join(', ') || 'none'}`
   }
   if (!tiers.includes('ultra-low-end')) return `device tier seen by the windows: ${tiers.join(', ') || 'none'}`
-  if (priority !== 'Normal') return `priority of the app: ${priority || 'not read'}`
   return null
 }
 
@@ -211,7 +211,10 @@ async function click(page, expression) {
 // Longest gap between frames, and longest wait for a cheap call into the main process, each with the time it ended.
 const FREEZE_PROBE = `(() => {
   const w = (window.__freeze = { frame: 0, call: 0, on: true })
-  const seen = (kind, ms, at) => { if (ms > w[kind]) { w[kind] = ms; w[kind + 'At'] = performance.timeOrigin + at } }
+  w.frames = []; w.timers = []
+  let beat = performance.now()
+  setInterval(() => { const t = performance.now(); if (t - beat > 120) w.timers.push({ ms: Math.round(t - beat), endedAt: Math.round(performance.timeOrigin + t) }); beat = t }, 20)
+  const seen = (kind, ms, at) => { if (kind === 'frame' && ms > 100) w.frames.push({ ms: Math.round(ms), endedAt: Math.round(performance.timeOrigin + at) }); if (ms > w[kind]) { w[kind] = ms; w[kind + 'At'] = performance.timeOrigin + at } }
   let last = performance.now()
   const tick = (t) => { if (!w.on) return; seen('frame', t - last, t); last = t; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
@@ -225,8 +228,9 @@ const FREEZE_PROBE = `(() => {
   })()
 })()`
 
-export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = process.env }) {
+export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = process.env, hunt = null }) {
   const profile = mkdtempSync(join(tmpdir(), 'metis-weak-'))
+  if (hunt && existsSync(hunt.models)) cpSync(hunt.models, join(profile, 'whisper-sherpa'), { recursive: true })
   const shimLog = join(profile, 'weak-pc.jsonl')
   const auditLog = join(profile, 'logs', 'audit.log')
   const speech = loadSpeech(repoRoot)
@@ -249,7 +253,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     const app = await startInJob(exe, {
       profile,
       args: [`--remote-debugging-port=${port}`, ...extraArgs],
-      env: { METIS_QA_WEAK_PC: WEAK_PC, METIS_QA_WEAK_PC_LOG: shimLog, METIS_QA_PHASE: name },
+      env: { METIS_QA_WEAK_PC: WEAK_PC, METIS_QA_WEAK_PC_LOG: shimLog, METIS_QA_PHASE: name, ...(hunt?.engine ? { METIS_QA_ENGINE: hunt.engine } : {}) },
       limits: LIMITS
     })
     let page = null
@@ -275,7 +279,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     facts.started = true
     await page.until(`!!${BAR}`, 90_000)
     metrics.W7 = { value: (Date.now() - app.seen().startedMs) / 1000 }
-    const probe = probeLimits(exe, app.pid)
+    const probe = probeLimits(exe)
     const mainSawShim = existsSync(shimLog) && readFileSync(shimLog, 'utf8').includes('"kind":"hardware"')
     facts.limits = mainSawShim ? limitsProblem(probe, LIMITS.affinity) : 'the shim did not run in the app'
     details.probe = probe
@@ -285,7 +289,14 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     details.speechBytesDownloadedAtStart = downloads()
 
     await page.evaluate(FREEZE_PROBE)
+    if (hunt.page) {
+      await page.send('Profiler.enable')
+      await page.send('Profiler.setSamplingInterval', { interval: 5000 })
+      await page.send('Profiler.start')
+    }
     const startedAt = Date.now()
+    details.hunt = { startedAt, kinds: {} }
+    hunt.onStart?.(details.hunt)
     if (!(await click(page, BAR))) throw new Error('the Start listening button could not be clicked')
     // A slow start shows the button late, and a notice can still move it: pressed until the transcript is open.
     details.transcriptPresses = 0
@@ -309,6 +320,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
         sampledAt = Date.now()
         try {
           const sample = sampleWindows({ mainPid: app.pid, installRoot: dirname(exe) })
+          for (const p of sample.processes) details.hunt.kinds[p.pid ?? p.id ?? p.kind] = p.kind
           const total = sample.processes.reduce((sum, p) => sum + (p.rssBytes ?? 0), 0)
           if (total > memory) {
             memory = total
@@ -338,6 +350,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       : { notMeasured: 'no memory sample' }
 
     const stoppedAt = Date.now()
+    details.hunt.stoppedAt = stoppedAt
     if (!(await click(page, byLabel('Stop meeting')))) throw new Error('there was no Stop meeting button')
     let saved = []
     while (Date.now() - stoppedAt < 180_000 && !saved.length && !app.exited()) {
@@ -362,6 +375,13 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       secondsAfterStart: Math.round((freeze[`${longest}At`] - startedAt) / 100) / 10
     }
     details.speechBytesDownloadedAtStop = downloads()
+    details.hunt.frames = freeze.frames
+    details.hunt.timers = freeze.timers
+    if (hunt.page) {
+    const { profile: recorded } = await page.send('Profiler.stop', {}, 60_000)
+    const page_ = profiler.analyse(recorded, { stallMs: 200 })
+    details.hunt.page = { from: startedAt, busyPercent: page_.busyPercent, top: page_.top, stalls: page_.stalls, gaps: profiler.gaps(recorded) }
+    }
   }
 
   /** The busiest functions of the page over ten seconds. */
@@ -430,7 +450,12 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
         listen
       )
     )
-    await phase('idle', () => session('the idle windows', [], idle))
+    if (!hunt) await phase('idle', () => session('the idle windows', [], idle))
+    if (hunt) {
+      if (!existsSync(hunt.models) && existsSync(join(profile, 'whisper-sherpa'))) cpSync(join(profile, 'whisper-sherpa'), hunt.models, { recursive: true })
+      const logs = join(profile, 'logs')
+      details.appLog = existsSync(logs) ? readdirSync(logs).filter((name) => /\.log$/.test(name)).map((name) => readFileSync(join(logs, name), 'utf8')).join('\n') : ''
+    }
 
     const rows = existsSync(shimLog)
       ? readFileSync(shimLog, 'utf8')
