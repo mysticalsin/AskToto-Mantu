@@ -48,6 +48,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { appWindow } from './lib/app-window.mjs'
 import { prepareInspectableCopy } from './lib/inspectable-copy.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
@@ -231,8 +232,7 @@ async function main() {
 
   let page
   try {
-    page = await app.firstWindow()
-    await page.waitForFunction(() => !!window.toto, undefined, { timeout: 60_000 })
+    page = await appWindow(app)
   } catch (error) {
     await fail(
       `no renderer window exposing window.toto appeared within 60s: ${error instanceof Error ? error.message : String(error)}`

@@ -152,9 +152,10 @@ function splitSingleLineQa(line: string): ParsedQaItem | null {
     }
   }
 
-  // 2) Explicit Q: ... (separator) A: ... on one line
+  // 2) Explicit Q: ... (separator) A: ... on one line. The question starts at the first character that is not a
+  // blank, and cleanField takes off the blanks behind it: read any other way, a long run of blanks holds the window up.
   const inlineQa = stripped.match(
-    /^(?:\*\*)?(?:Q|Question)(?:\*\*)?\s*[:：]\s*(.+?)\s*(?:[—–-]\s*|\s+)(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(.+)$/i
+    /^(?:\*\*)?(?:Q|Question)(?:\*\*)?\s*[:：]\s*(\S.*?)[—–\s-]\s*(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(.+)$/i
   )
   if (inlineQa) {
     const question = cleanField(inlineQa[1])

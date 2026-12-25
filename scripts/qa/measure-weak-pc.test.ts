@@ -382,11 +382,13 @@ describe('what fails the job', () => {
 
   it('refuses limits that did not reach the app', async () => {
     const { limitsProblem } = await load('measure-weak-pc.mjs')
-    const probe = { affinity: [3, 3], tiers: ['ultra-low-end'] }
+    const probe = { affinity: [3, 3], tiers: ['ultra-low-end'], priority: 'Normal' }
     expect(limitsProblem(probe, 3)).toBeNull()
     expect(limitsProblem({ ...probe, affinity: [3, 15] }, 3)).toMatch(/affinity/)
     expect(limitsProblem({ ...probe, tiers: [] }, 3)).toMatch(/tier/)
     expect(limitsProblem({ affinity: [], tiers: [] }, 3)).toMatch(/affinity/)
+    expect(limitsProblem({ ...probe, priority: 'BelowNormal' }, 3)).toBe('priority of the app: BelowNormal')
+    expect(limitsProblem({ ...probe, priority: '' }, 3)).toMatch(/priority/)
   })
 
   it('reports W1 to W7 as a table, with targets and limits', async () => {
@@ -413,11 +415,22 @@ describe('the Windows package job', () => {
 
   it('waits for every platform of its run; only a run started by hand can leave the Mac out', () => {
     const job = yml.slice(yml.indexOf('\n  build-windows:'))
-    expect(job.slice(0, job.indexOf('steps:'))).toContain('needs: [quality, security]')
-    expect(yml).toContain(
-      `inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]'`
+    expect(job.slice(0, job.indexOf('steps:'))).toContain('needs: [static-checks, quality, security]')
+    const fanIn = yml.slice(yml.indexOf('\n  quality:'))
+    expect(fanIn.slice(0, fanIn.indexOf('steps:'))).toContain('needs: [quality-ubuntu, quality-windows, quality-macos]')
+    const macTest = yml.slice(yml.indexOf('\n  quality-macos-test:'))
+    expect(macTest.slice(0, macTest.indexOf('steps:'))).toContain(
+      "!(github.event_name == 'workflow_dispatch' && inputs.without_mac)"
     )
-    // The two Mac jobs ask the same input, and only behind a start by hand.
+    // A Mac that was left out must not leave out the packages as well: each job asks for the results it needs by name.
+    for (const name of ['build-macos', 'build-windows', 'build-windows-appx', 'build-windows-weak-pc']) {
+      const packaging = yml.slice(yml.indexOf(`\n  ${name}:\n`))
+      const condition = packaging.slice(packaging.indexOf('    if: '), packaging.indexOf('    steps:'))
+      expect(condition, name).toContain('!cancelled()')
+      for (const need of ['static-checks', 'quality', 'security'])
+        expect(condition, name).toContain(`needs.${need}.result == 'success'`)
+    }
+    // The other two Mac jobs ask the same input, and only behind a start by hand.
     expect(yml).toMatch(/workflow_dispatch' && !inputs\.without_mac\)/)
     expect(yml.match(/!inputs\.without_mac/g)).toHaveLength(2)
   })

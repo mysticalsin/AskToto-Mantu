@@ -256,7 +256,9 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'recoverOrphanDrafts',
     'runRetentionSweep',
     'endBootWatch',
-    'probeScreenCapture'
+    'probeScreenCapture',
+    // The small installer lists about 2,000 files; read one by one before the window they cost seconds.
+    'checkPackageFiles'
   ])('starts %s at launch only through the boot-work queue', (name) => {
     expect(whenReady).toHaveLength(1)
     expect(bootCallback).toBeDefined()
