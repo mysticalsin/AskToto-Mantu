@@ -28,6 +28,10 @@ Pressing every button in the running app showed results that did not last:
 - "Accept" and "Dismiss" stay off after a decision was taken, until the dashboard shows it.
 - After a correction the click is answered at once and the pages that name or link to the record follow.
 - The answer card says whether the fault is the provider's or the connection's.
+- "Adjust estimate" opens the settings page that holds the estimate. It opened the AI models before.
+- "Share" on a record says that sharing is not set up on this computer, instead of only "not available".
+- A record that is gone names both reasons: it was merged, or none of its meetings counts for it any more, for example
+  after a call type was changed to delivery.
 
 No new screens, colours or controls.
 

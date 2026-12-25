@@ -131,7 +131,7 @@ describe('BrainRecordPage company share', () => {
     for (const [error, copy] of [
       ['invalid', 'That page is not in the brain.'],
       ['signed-out', 'Sign in to share a page.'],
-      ['unavailable', 'Share is not available.']
+      ['unavailable', 'Sharing is not set up on this computer.']
     ] as const) {
       calls.length = 0
       brainStructure = async () => view({ ok: false, error, line: '' })

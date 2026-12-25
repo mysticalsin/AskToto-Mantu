@@ -7,7 +7,7 @@ Status: Implemented
 The card that erases a person sits on that person's own page. A finished erasure removes the record, the page refreshes at
 once, and the card goes with it. The result ("Forgotten. 22 items removed from the brain.", or that some saved copies
 could not be read and may still mention them) was therefore never on screen. The page said instead: "This record no longer
-exists. It may have been merged into another entity."
+exists. It may have been merged into another entity." (the wording of that time)
 
 ## Decision
 

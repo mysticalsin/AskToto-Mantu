@@ -2085,7 +2085,7 @@ export function App(): JSX.Element {
       <BrainView
         onBack={() => setView(brainReturnViewRef.current)}
         onOpenMeeting={openPastMeeting}
-        onOpenSettings={() => openSettings('ai')}
+        onOpenSettings={(tab) => openSettings(tab ?? 'ai')}
         onDashboardOpen={minimizeForIntelligence}
       />
     ),

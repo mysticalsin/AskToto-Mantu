@@ -4,11 +4,14 @@ import { TextButton } from './ui'
 
 type Stage = 'idle' | 'confirm' | 'working' | 'partial' | 'done'
 
-/** In place of a record that is gone: what its erasure reported, otherwise that it may have been merged. */
+/** In place of a record that is gone: what its erasure reported, otherwise the two ways a record goes. */
 export function RecordGone({ told }: { told: string }): JSX.Element {
   return (
     <div className="flex flex-col items-center gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-4 py-8 text-center text-[12px] text-[color:var(--color-ink-3)]">
-      <p role="status">{told || 'This record no longer exists. It may have been merged into another entity.'}</p>
+      <p role="status">
+        {told ||
+          'This record no longer exists. It was merged into another one, or none of its meetings counts for it any more.'}
+      </p>
     </div>
   )
 }

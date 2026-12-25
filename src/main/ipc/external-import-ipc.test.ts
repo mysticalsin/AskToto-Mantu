@@ -2,8 +2,14 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { importTranscriptFolder } from '../features/import/external-history-importer'
 import { EXTERNAL_IMPORT_IPC, registerExternalImportIpc } from './external-import-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
+
+vi.mock('../features/import/external-history-importer', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../features/import/external-history-importer')>()
+  return { ...real, importTranscriptFolder: vi.fn(real.importTranscriptFolder) }
+})
 
 const tempDirs: string[] = []
 
@@ -275,6 +281,21 @@ describe('registerExternalImportIpc', () => {
       ok: true,
       imported: 1,
       expired: 1
+    })
+  })
+
+  it('names both what was left out and what could not be read when nothing else was there', async () => {
+    const errors = ['Could not read /b.txt: offline']
+    vi.mocked(importTranscriptFolder).mockResolvedValueOnce({ items: [{}] as never, skipped: 0, scanned: 2, errors })
+    const { handlers } = setupIpc({
+      pickDirectory: async () => '/picked',
+      persistTranscripts: async () => ({ failed: 0, expired: 1 })
+    })
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 0,
+      expired: 1,
+      errors
     })
   })
 

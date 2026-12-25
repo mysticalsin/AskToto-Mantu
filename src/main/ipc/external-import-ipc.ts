@@ -116,7 +116,7 @@ function meetingImportSummary(
     saved?.error ??
     (nothingSaved ? `Could not save ${failed === 1 ? '1 item' : `${failed} items`}. Try again.` : res.errors[0])
   return {
-    ok: !nothingSaved && (res.errors.length === 0 || imported > 0 || res.skipped > 0),
+    ok: !nothingSaved && (res.errors.length === 0 || imported > 0 || res.skipped > 0 || expired > 0),
     imported,
     skipped: res.skipped,
     scanned: res.scanned,
