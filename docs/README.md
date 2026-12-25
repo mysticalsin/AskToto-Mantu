@@ -10,7 +10,7 @@ page describes the version it is in, not a hosted state or a release approval.
 
 ## I run it for a company
 - [Administrator guide](ADMIN-GUIDE.md) and [policy keys](POLICY-KEYS.md)
-- [Deploy on Windows](ENTERPRISE-DEPLOY-WINDOWS.md), [Métis on Windows](WINDOWS.md), [request to an IT department](MANTU-IT-REQUEST.md)
+- [Deploy on Windows](ENTERPRISE-DEPLOY-WINDOWS.md), [Métis on Windows](WINDOWS.md), [worksheet for a deployment](MANTU-IT-REQUEST.md)
 - [Enterprise readiness](ENTERPRISE-READINESS.md): what is checked, how, the last results, and what is not checked
 - [Security overview](SECURITY-OVERVIEW.md), [threat model](security/THREAT-MODEL.md), [contacted hosts](NETWORK-EGRESS.md), [audit log](AUDIT-LOG.md)
 - [What Métis uses Cloudflare for](CLOUDFLARE.md)
