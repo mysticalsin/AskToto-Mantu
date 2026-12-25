@@ -1,8 +1,8 @@
-import type { PackageRuntimeContract } from './package-contract'
+import type { PackageRuntimeContract, PackageRuntimeContractProvider } from './package-contract'
 import { resolveOptionalRuntimeReadiness } from './runtime-components'
 import { app } from 'electron'
 
-let loadContract: (() => Promise<PackageRuntimeContract>) | null = null
+let loadContract: PackageRuntimeContractProvider | (() => Promise<PackageRuntimeContract>) | null = null
 
 /** Installed by the main startup boundary before ASR/LLM consumers can run. */
 export function configurePackageRuntimeContractProvider(provider: () => Promise<PackageRuntimeContract>): void {
@@ -22,6 +22,11 @@ export async function getPackageRuntimeContract(): Promise<PackageRuntimeContrac
   } catch {
     return { status: 'invalid', reason: 'inventory-invalid', profile: null, inventory: null }
   }
+}
+
+/** Reads every file the package lists, once per launch and after the first picture; a damaged one closes speech. */
+export async function checkPackageFiles(mayGoOn: () => Promise<void>): Promise<void> {
+  if (loadContract && 'checkFiles' in loadContract) await loadContract.checkFiles(mayGoOn)
 }
 
 export async function legacyRuntimeClosureAvailable(): Promise<boolean> {
