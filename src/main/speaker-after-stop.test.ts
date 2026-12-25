@@ -84,6 +84,129 @@ describe('lowest tier: voices are named after Stop', () => {
     expect(diarizeAudio).toHaveBeenCalledTimes(1)
   })
 
+  // The small installer has no pass over the whole recording: diarizeAudio answers null there.
+  const withoutWholePass = async (
+    cores: number,
+    ramGB: number,
+    during: { read?: () => void; signedIn?: () => boolean } = {}
+  ) => {
+    const voices = new Map([
+      [0.1, 'Speaker 1'],
+      [0.2, 'Speaker 2'],
+      [0.3, 'Speaker 3'],
+      [0.5, 'Unknown speaker']
+    ])
+    const speakerId = {
+      diarizeAudio: vi.fn(async () => null),
+      createSession: vi.fn(() => true),
+      labelSessionWindow: vi.fn(async (_key: string, samples: Float32Array) => {
+        during.read?.()
+        const name = voices.get(Math.round(samples[0] * 10) / 10)
+        return name ? { name, source: 'cluster', similarity: 1 } : { name: '', echo: true }
+      }),
+      finalizeSessionByKey: vi.fn(() => new Map([['Speaker 3', 'Speaker 1']])),
+      disposeSession: vi.fn(() => true)
+    }
+    const saved = vi.fn(async (_settings: unknown, _file: string, _lines: { name?: string }[]) => ({ ok: true }))
+    const levels = [0.1, 0.2, 0.3, 0.4, 0.5]
+    const pcm = new Float32Array(levels.length * 16_000)
+    levels.forEach((level, i) => pcm.fill(level, i * 16_000, (i + 1) * 16_000))
+    await refineLiveSavedSpeakersWithPyAnnote(
+      {
+        speakerIdProcessingEnabled: () => true,
+        getSettings: () => ({}),
+        safeMeetingBasename: (file: string) => file,
+        getSpeakerId: () => speakerId,
+        recallRead: async () => ({
+          ok: true,
+          lines: levels.map((_, i) => ({ speaker: 'them', text: `line ${i}`, t: (i + 1) * 20_000 }))
+        }),
+        getActiveMeetingContext: () => ({}),
+        requireAuth: during.signedIn ?? (() => true),
+        authStatus: () => ({}),
+        updateMeetingTranscript: saved,
+        auditLog: () => undefined,
+        enqueueIngest: async () => undefined,
+        resolveMeetingsFolder: () => '/meetings',
+        releaseSpeakerEmbedding: async () => undefined,
+        lowResourceProfile: computeLowResourceProfile(cores, ramGB, 'win32')
+      } as unknown as SpeakerPostStopDeps,
+      'northwind.md',
+      {
+        pcm,
+        timeline: levels.map((_, i) => ({
+          startSec: i,
+          endSec: i + 1,
+          capturedAtMs: (i + 1) * 20_000,
+          durationMs: 1_000
+        }))
+      }
+    )
+    return { speakerId, saved }
+  }
+
+  it('without the pass over the whole recording, each kept passage gets its voice by itself', async () => {
+    const { speakerId, saved } = await withoutWholePass(2, 4)
+    expect(speakerId.labelSessionWindow.mock.calls.map(([, samples]) => samples.length)).toEqual([
+      16_000, 16_000, 16_000, 16_000, 16_000
+    ])
+    // One voice that was counted twice is one voice. The user's own voice from the loudspeaker and the group of
+    // voices beyond the limit are nobody's.
+    expect(saved.mock.calls[0]?.[2].map((line) => line.name)).toEqual([
+      'Speaker 1',
+      'Speaker 2',
+      'Speaker 1',
+      undefined,
+      undefined
+    ])
+    expect(speakerId.disposeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits when the next meeting starts between two passages', async () => {
+    let listening = false
+    let passages = 0
+    const polls: Array<() => void> = []
+    configureMeetingQuiet({
+      listening: () => listening,
+      strong: false,
+      schedule: (run) => {
+        polls.push(run)
+      }
+    })
+    const done = withoutWholePass(2, 4, {
+      read: () => {
+        passages++
+        listening = passages === 2
+      }
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(passages).toBe(2)
+    listening = false
+    for (const run of polls.splice(0)) run()
+    const { saved } = await done
+    expect(passages).toBe(5)
+    expect(saved).toHaveBeenCalledTimes(1)
+  })
+
+  it('ends when the person signs out between two passages', async () => {
+    let signedIn = true
+    const { speakerId, saved } = await withoutWholePass(2, 4, {
+      read: () => {
+        signedIn = false
+      },
+      signedIn: () => signedIn
+    })
+    expect(speakerId.labelSessionWindow).toHaveBeenCalledTimes(1)
+    expect(saved).not.toHaveBeenCalled()
+    expect(speakerId.disposeSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('a stronger PC told the voices apart during the meeting and does not do it again', async () => {
+    const { speakerId, saved } = await withoutWholePass(8, 16)
+    expect(speakerId.createSession).not.toHaveBeenCalled()
+    expect(saved).not.toHaveBeenCalled()
+  })
+
   const afterAWait = async (signedIn: () => boolean, folder: () => string) => {
     let listening = true
     const polls: Array<() => void> = []

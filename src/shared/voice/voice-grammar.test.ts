@@ -296,6 +296,14 @@ describe('voice grammar: questions and the rest', () => {
     }
   })
 
+  it('a "no" the speech recognition repeats does not hold the app up', () => {
+    const start = performance.now()
+    const stuck = `search for flights to Paris${', no'.repeat(28)}`
+    expect(parseVoiceUtterance(stuck)).toMatchObject({ kind: 'action' })
+    expect(parseVoiceUtterance(`${stuck}, never mind`)).toEqual({ kind: 'cancelled' })
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('unrecognised plain text is neither a question nor an action', () => {
     expect(parseVoiceUtterance('the meeting went well')).toEqual({ kind: 'none' })
     expect(parseVoiceUtterance('')).toEqual({ kind: 'none' })

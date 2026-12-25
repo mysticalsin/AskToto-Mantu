@@ -21,7 +21,7 @@ import { parakeetModelReady } from './parakeet'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
 import { resolveTrustedSpeechPackPolicy } from './speech-downloads-blocked'
-import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
+import { getPackageRuntimeContract, onPackageDamaged } from './features/components/speech-pack/package-runtime-state'
 import { engineRuntimeClosureReady } from './features/components/speech-pack/runtime-components'
 import {
   configurePackageRuntimeContractProvider,
@@ -421,6 +421,12 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  // It starts on the first answer about the package. If its files then turn out to be damaged, nobody may count on it.
+  if (backup)
+    onPackageDamaged(() => {
+      void backup.stop()
+      publishSpeechBackupStatus(null)
+    })
   const requireAuth = options.requireAuth
   if (requireAuth) registerSpeechModels({ ...options, requireAuth, backup })
   refresh()

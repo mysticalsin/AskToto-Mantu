@@ -2,7 +2,7 @@
 // and the verdict rules of the driver. On any host.
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { getPriority, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { safeStorage } from 'electron'
@@ -245,6 +245,15 @@ describe('the rules that keep a row honest', () => {
     const app = startApp(process.execPath, { profile: folder, args: ['-e', 'process.exit(3)'] })
     await vi.waitFor(() => expect(app.exited()).toBe(true), { timeout: 10_000 })
     expect(app.code()).toBe(3)
+  })
+
+  it('start the app at the priority a click gives it, not at the lower one of a GitHub step', async () => {
+    const { startApp } = await load('lib/windows-host.mjs')
+    const said = join(folder, 'priority.txt')
+    const tell = `require('fs').writeFileSync(${JSON.stringify(said)}, String(require('os').getPriority()))`
+    const app = startApp(process.execPath, { profile: folder, args: ['-e', tell] })
+    await vi.waitFor(() => expect(app.exited()).toBe(true), { timeout: 10_000 })
+    expect(Number(readFileSync(said, 'utf8'))).toBe(process.platform === 'win32' ? 0 : getPriority())
   })
 
   it('call a row the time did not reach not run, never a pass or a failure', async () => {

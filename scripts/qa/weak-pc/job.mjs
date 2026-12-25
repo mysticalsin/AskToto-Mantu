@@ -4,7 +4,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import path from 'node:path'
 import { listProcesses, ownedProcesses } from '../owned-processes.mjs'
-import { powershellPath, quitApp, throwawayEnv } from '../lib/windows-host.mjs'
+import { powershellPath, quitApp, throwawayEnv, useNormalPriority } from '../lib/windows-host.mjs'
 
 const AFFINITY_FLAG = '0x10' // JOB_OBJECT_LIMIT_AFFINITY
 const JOB_MEMORY_FLAG = '0x200' // JOB_OBJECT_LIMIT_JOB_MEMORY
@@ -83,6 +83,7 @@ export function parseLauncher(output) {
 /** Resolves once the app process exists. `seen()` gives what the launcher has said so far. */
 export async function startInJob(exe, { profile, args = [], env = {}, limits, timeoutMs = 60_000 }) {
   const script = launcherScript(exe, args, limits)
+  useNormalPriority()
   const launcher = spawn(
     powershellPath(),
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
@@ -153,20 +154,22 @@ export async function startInJob(exe, { profile, args = [], env = {}, limits, ti
   }
 }
 
-/** The affinity of every process of the app, and the device tier its windows were told. No command line leaves. */
-export function probeLimits(exe) {
+/** The affinity of every process of the app, the device tier its windows were told, and the priority of its main
+ *  process. No command line leaves. */
+export function probeLimits(exe, mainPid) {
   const query = `[Console]::OutputEncoding = [Text.Encoding]::UTF8;
 $rows = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq ${quote(exe)} } | ForEach-Object {
   $mask = 0; try { $mask = [long](Get-Process -Id $_.ProcessId).ProcessorAffinity } catch {}
   $tier = ''; if ($_.CommandLine -match '--metis-device-tier=([a-z-]+)') { $tier = $Matches[1] }
   [pscustomobject]@{ affinity = $mask; tier = $tier } });
-ConvertTo-Json -Compress -InputObject $rows`
+@{ rows = $rows; priority = [string](Get-Process -Id ${mainPid}).PriorityClass } | ConvertTo-Json -Compress -Depth 3`
   const output = execFileSync(powershellPath(), ['-NoProfile', '-NonInteractive', '-Command', query], {
     encoding: 'utf8',
     timeout: 30_000
   })
-  const rows = [JSON.parse(output.replace(/^\uFEFF/, ''))].flat()
+  const { rows, priority } = JSON.parse(output.replace(/^\uFEFF/, ''))
   return {
+    priority,
     affinity: rows.map((row) => row.affinity).filter((mask) => mask > 0),
     tiers: rows.map((row) => row.tier).filter(Boolean)
   }

@@ -18,7 +18,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const INTELLIGENCE_BUNDLE_INDEX = join(ROOT, 'intelligence', 'dist', 'index.html')
 export const INTELLIGENCE_HASH_FILE = join(ROOT, 'intelligence', '.dist-build-hash')
 
-const INPUT_DIRS = ['src', 'public']
+// The dashboard is built with the code it shares with the app, so a change there needs a new bundle as well.
+const INPUT_DIRS = ['src', 'public', join('..', 'src', 'shared')]
 const INPUT_FILES = [
   'index.html',
   'package.json',

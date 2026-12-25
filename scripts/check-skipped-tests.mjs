@@ -272,14 +272,6 @@ const pwshMissing =
   !hostedCi && spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], { timeout: 30_000 }).status !== 0
 const reasonFor = (id) => REASONS.find((reason) => (reason.exact ? id === reason.match : id.includes(reason.match)))
 
-const platform = process.platform
-const allowed =
-  BASELINE[platform] === undefined ? undefined : BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
-if (allowed === undefined) {
-  console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
-  process.exit(1)
-}
-
 const REQUIRED_SUMMARY_COUNTS = [
   'numTotalTestSuites',
   'numPassedTestSuites',
@@ -365,8 +357,34 @@ function validateSuppliedReport(report) {
   if (assertions !== report.numTotalTests) failReport('[report:incomplete]')
 }
 
-const reportArgs = process.argv.slice(2)
+const cliArgs = process.argv.slice(2)
+let platformOverride = null
+const reportArgs = []
+for (let i = 0; i < cliArgs.length; i += 1) {
+  const arg = cliArgs[i]
+  if (arg === '--platform') {
+    if (platformOverride !== null || i + 1 >= cliArgs.length) failReport('[report:arguments]')
+    platformOverride = cliArgs[++i]
+  } else if (arg.startsWith('--platform=')) {
+    if (platformOverride !== null) failReport('[report:arguments]')
+    platformOverride = arg.slice('--platform='.length)
+  } else if (arg.startsWith('--')) {
+    failReport('[report:arguments]')
+  } else {
+    reportArgs.push(arg)
+  }
+}
 if (reportArgs.length > 1) failReport('[report:arguments]')
+if (platformOverride !== null && reportArgs.length !== 1) failReport('[report:arguments]')
+
+const platform = platformOverride ?? process.platform
+const allowed = Object.hasOwn(BASELINE, platform)
+  ? BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
+  : undefined
+if (allowed === undefined) {
+  console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
+  process.exit(1)
+}
 
 const suppliedReport = reportArgs.length === 1
 let reportPath
