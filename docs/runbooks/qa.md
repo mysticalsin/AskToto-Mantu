@@ -38,7 +38,7 @@ The job "Windows package" builds the installer and then uses it. It runs for pul
 | Long use | `scripts/qa/windows-long-use.mjs` | 2,000 saved meetings, twelve meetings in a row, eight things broken on purpose | no, it reports |
 
 Every step starts the app at normal priority, as a click does. GitHub runs its own steps below that and a child inherits
-it, so another busy program could stop the app for seconds; the weak PC step fails when the app did not get normal priority.
+it; the weak PC step fails when the app did not get normal priority.
 
 The walk and the long use run only when the workflow is started by hand. This leaves the Mac out and takes 65 to 110
 minutes:

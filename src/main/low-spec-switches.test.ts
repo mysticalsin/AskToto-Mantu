@@ -27,11 +27,22 @@ describe('applyLowSpecChromiumSwitches per field', () => {
 
   it('004-US2-AS2: ultra-low-end output is unchanged', () => {
     expect(switchesFor(2, 4, 'win32')).toEqual([
-      ['js-flags', '--max-old-space-size=384'],
+      ['js-flags', '--max-old-space-size=384 --single-threaded-gc'],
       ['disk-cache-size', String(32 * 1024 * 1024)],
       ['media-cache-size', String(16 * 1024 * 1024)],
       ['renderer-process-limit', '2']
     ])
+  })
+
+  it('tidies memory without helper threads on every PC with fewer than four processors, and only there', () => {
+    const tidiesAlone = (cores: number, ramGB: number): boolean =>
+      switchesFor(cores, ramGB, 'win32').some(
+        ([name, value]) => name === 'js-flags' && value?.split(' ').includes('--single-threaded-gc')
+      )
+    for (const ramGB of [4, 8, 16]) {
+      expect([1, 2, 3].map((cores) => tidiesAlone(cores, ramGB))).toEqual([true, true, true])
+      expect([4, 6, 12].map((cores) => tidiesAlone(cores, ramGB))).toEqual([false, false, false])
+    }
   })
 
   it('004-US2-AS2: mid-range and high-end append nothing', () => {
