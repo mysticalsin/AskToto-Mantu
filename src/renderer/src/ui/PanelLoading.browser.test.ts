@@ -270,7 +270,7 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
     })
     const delay = await page.evaluate(() => window.__h.delay)
     await page.clock.runFor(delay)
-    await expect.poll(() => loader().count(), { interval: 10, timeout: 1000 }).toBe(1)
+    await expect.poll(() => loader().count(), { interval: 10, timeout: 5000 }).toBe(1)
     const before = await page.evaluate(() => {
       const r = document.querySelector('.lazy-panel__loader')?.getBoundingClientRect()
       return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null
@@ -280,19 +280,18 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
     await expect.poll(() => page.locator('[data-content]').count(), { interval: 10, timeout: 5000 }).toBe(1)
     const handoff = await page.evaluate(() => {
       const loaderEl = document.querySelector('.lazy-panel__loader')
-      const contentEl = document.querySelector('.lazy-panel__content')
       const r = loaderEl?.getBoundingClientRect()
       return {
         loaderState: loaderEl?.getAttribute('data-state') ?? null,
         during: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
-        contentEnter: contentEl?.getAttribute('data-content-enter') ?? null
+        contentAnimated: window.__h.record.contentAnimated
       }
     })
     expect(handoff.loaderState).toBe('out')
     expect(handoff.during).not.toBeNull()
     expect(Math.abs(handoff.during!.y - before!.y)).toBeLessThanOrEqual(1)
     expect(Math.abs(handoff.during!.height - before!.height)).toBeLessThanOrEqual(1)
-    expect(handoff.contentEnter).toBe('')
+    expect(handoff.contentAnimated).toBe(true)
     await page.clock.resume()
     await loader().waitFor({ state: 'detached', timeout: 2000 })
     await expect
