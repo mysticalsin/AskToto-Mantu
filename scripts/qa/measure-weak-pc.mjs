@@ -67,11 +67,12 @@ export function hardFaults({ started, crashed, limits, savedText, wordsLost }) {
   return faults
 }
 
-export function limitsProblem({ affinity, tiers }, mask) {
+export function limitsProblem({ affinity, tiers, priority }, mask) {
   if (!affinity.length || affinity.some((seen) => (seen & mask) !== seen)) {
     return `processor affinity seen: ${affinity.join(', ') || 'none'}`
   }
   if (!tiers.includes('ultra-low-end')) return `device tier seen by the windows: ${tiers.join(', ') || 'none'}`
+  if (priority !== 'Normal') return `priority of the app: ${priority || 'not read'}`
   return null
 }
 
@@ -274,7 +275,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     facts.started = true
     await page.until(`!!${BAR}`, 90_000)
     metrics.W7 = { value: (Date.now() - app.seen().startedMs) / 1000 }
-    const probe = probeLimits(exe)
+    const probe = probeLimits(exe, app.pid)
     const mainSawShim = existsSync(shimLog) && readFileSync(shimLog, 'utf8').includes('"kind":"hardware"')
     facts.limits = mainSawShim ? limitsProblem(probe, LIMITS.affinity) : 'the shim did not run in the app'
     details.probe = probe

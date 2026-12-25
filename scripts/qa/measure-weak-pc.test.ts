@@ -382,11 +382,13 @@ describe('what fails the job', () => {
 
   it('refuses limits that did not reach the app', async () => {
     const { limitsProblem } = await load('measure-weak-pc.mjs')
-    const probe = { affinity: [3, 3], tiers: ['ultra-low-end'] }
+    const probe = { affinity: [3, 3], tiers: ['ultra-low-end'], priority: 'Normal' }
     expect(limitsProblem(probe, 3)).toBeNull()
     expect(limitsProblem({ ...probe, affinity: [3, 15] }, 3)).toMatch(/affinity/)
     expect(limitsProblem({ ...probe, tiers: [] }, 3)).toMatch(/tier/)
     expect(limitsProblem({ affinity: [], tiers: [] }, 3)).toMatch(/affinity/)
+    expect(limitsProblem({ ...probe, priority: 'BelowNormal' }, 3)).toBe('priority of the app: BelowNormal')
+    expect(limitsProblem({ ...probe, priority: '' }, 3)).toMatch(/priority/)
   })
 
   it('reports W1 to W7 as a table, with targets and limits', async () => {
