@@ -150,6 +150,7 @@ if (walk && process.type === 'browser' && require('node:worker_threads').isMainT
   const { appendFileSync, readFileSync } = require('node:fs')
   const { join } = require('node:path')
   const { app, dialog, safeStorage, shell } = require('electron')
+  if (process.env.METIS_QA_STALLS) require('./qa-weak-pc-profile.cjs').recordStops(process.env.METIS_QA_STALLS)
   app.whenReady().then(() => watchForEncryption(walk, safeStorage))
   // Every helper has the same command line; only the app knows which is which (windows-long-use.mjs, processesOf).
   const names = join(walk, 'processes.json')

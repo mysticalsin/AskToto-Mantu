@@ -7,6 +7,7 @@
 // The call side is a recording handed to the page, because a hosted runner has no sound device. The AI is a local
 // stand-in. Every name is invented; the pictures are published with the build.
 // On a Mac, for work on this script: give the Electron binary, and `--pre <arg>` for each argument before the app's.
+import { TRANSCRIPT as LINES } from './lib/walk-session.mjs'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve, win32 } from 'node:path'
@@ -27,7 +28,7 @@ import {
 export { nothingLeft }
 
 /** The step has 12 minutes: rows not begun by then are reported as not run, and the report is still written. */
-const BUDGET_MS = 10.5 * 60_000
+const BUDGET_MS = 36 * 60_000
 const ROW_MS = 150_000
 
 const USER = 'Alex Morgan'
@@ -204,6 +205,42 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     let startedAt = 0
     // Meeting files already there before the first meeting; a draft of it may be written while it runs.
     let earlier = []
+    // Throwaway count: Stop is pressed once, at the moment the lines change.
+    await row(
+      'listen',
+      async () => {
+        const { point, click } = session
+        const place = () => evaluate(`(() => { const e = document.querySelector('[aria-label="Stop meeting"]'); return e ? [Math.round(e.getBoundingClientRect().y), innerHeight, Math.round(document.scrollingElement.scrollTop)] : null })()`)
+        const where = await folder()
+        const seen = []
+        await home()
+        for (let i = 1; i <= 25; i++) {
+          const had = transcripts(where).length
+          await startListening()
+          await showLive()
+          await hear(3, 0, 60_000)
+          const before = await evaluate(LINES)
+          for (let n = 0; n < 500 && (await evaluate(LINES)) === before; n++) await sleep(15)
+          const was = await place()
+          await click(await point('Stop meeting'))
+          const moved = await evaluate('window.__moved')
+          const stopped = !!(await waitFor(async () => !(await sees('Stop meeting')), 10_000, 'late').catch(() => false))
+          seen.push({ i, moved, stopped, was, now: stopped ? null : await place() })
+          if (!stopped || moved !== false) console.log(`[hunt] ${JSON.stringify(seen.at(-1))}`)
+          if (!stopped) await press('Stop meeting')
+          await waitFor(() => sees('Start listening'), 60_000, `no "Start listening" after meeting ${i}`)
+          await waitFor(async () => transcripts(where).length > had, 60_000, `meeting ${i} was not saved`)
+          await sleep(1500)
+        }
+        const count = (one) => seen.filter(one).length
+        const said = `${seen.length} presses: ${count((s) => s.moved === false && s.stopped)} on the button and stopped, ${count((s) => s.moved === false && !s.stopped)} on the button and did nothing, ${count((s) => s.moved === true && !s.stopped)} beside, ${count((s) => typeof s.moved !== 'boolean' || (s.moved && s.stopped))} unclear. Not plain: ${JSON.stringify(seen.filter((s) => !s.stopped || s.moved !== false))}`
+        check(!count((s) => s.moved !== true && !s.stopped), said)
+        return said
+      },
+      18 * 60_000
+    )
+    if (process.env.METIS_QA_PRESS_ONLY) return
+
     await row('listen', async () => {
       await home()
       earlier = transcripts(await folder())
