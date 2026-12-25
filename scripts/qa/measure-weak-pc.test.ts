@@ -413,7 +413,7 @@ describe('the Windows package job', () => {
 
   it('waits for every platform of its run; only a run started by hand can leave the Mac out', () => {
     const job = yml.slice(yml.indexOf('\n  build-windows:'))
-    expect(job.slice(0, job.indexOf('steps:'))).toContain('needs: [quality, security]')
+    expect(job.slice(0, job.indexOf('steps:'))).toContain('needs: [static-checks, quality, security]')
     expect(yml).toContain(
       `inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]'`
     )

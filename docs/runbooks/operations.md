@@ -1,14 +1,13 @@
 # Runbook: operations
 
-Day-to-day operation of what Métis ships with: the Operator Worker and the Cloudflare provider Worker.
+Day-to-day operation of the Operator Worker.
 The desktop app itself has no server to operate; its health is read from its own logs (see
 [diagnostics](diagnostics.md)).
 
 | Component | What it is | Runbook |
 |---|---|---|
-| Operator | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access. Source: Azure DevOps repo `metis`, `resources/metis/operator/` | [operator setup](operator-setup.md): deploy, migrate, backup and restore, secret rotation, Access policy, installer wiring |
-| Cloudflare proxy | Worker the operator's team deploys so provider account tokens never ship in the app. Source: Azure DevOps repo `metis`, `resources/metis/cloudflare-proxy/` | [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md) |
-| Server intelligence plane | Local compose profile only; nothing is deployed until the owner approves a host. Source: Azure DevOps repo `metis`, `resources/metis/services/` | `resources/metis/services/README.md` in that repo |
+| Operator | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access. Source: see [where the source lives](operator-setup.md#0-where-the-source-lives) | [operator setup](operator-setup.md): deploy, migrate, backup and restore, secret rotation, Access policy, installer wiring |
+| Server intelligence plane | Local compose profile only; nothing is deployed until the owner approves a host. Its source is kept next to the Operator's, in `services/` | the `README.md` in that folder |
 
 ## 1. Deploy, migrate, back up
 

@@ -1,0 +1,75 @@
+# Métis 2.22 release notes (draft)
+
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 781,
+December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
+[ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
+
+## Meetings
+- The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
+  transcript. What is said during a pause is not.
+- Names come from what is said and shown. A calendar invitation is only a hint, and a meeting without one works the same.
+- The transcript shows one paragraph for each speaker turn, and it follows the talk only while you are at its end.
+- The "Métis is listening" notice has a button "Don't show again". Settings, Privacy brings it back. A company rule wins.
+- When somebody objects to being recorded, recording stops at once. After an objection that was spoken, Métis asks whether
+  to delete or keep the recording. After one in the meeting chat, or with the button, the draft is deleted.
+- A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
+- If the window dies, the meeting is in History at once with what was said, without a restart.
+- A summary is written into the file of its meeting even if you leave the page or start the next meeting. If you stop it
+  or sign out, the part written so far stays, marked as incomplete. A question asked right before Stop keeps its answer.
+- "Email recap" opens a ready email in your mail app. A text too long for that is copied in full, and the email says where
+  to paste it.
+- Speech recognition that gets stuck on one word, and long runs of blanks in a summary or a translation, no longer hold
+  the app up.
+- The small installer tells voices apart in an imported recording, also when no meeting was recorded since the app was
+  started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
+- Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
+  any other meeting, and the import says which files were empty or could not be read.
+
+## Answers
+- Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
+  by your company always wins.
+- The answer to a general question is kept on this computer, encrypted, for seven days. An answer built on your meetings is
+  kept too, and used again only while those meetings are unchanged and none is confidential. "Ask again" gets a fresh one.
+- Text on the screen is read on this computer. AI answers through Cloudflare and remote screen reading are gone.
+- An error says whether the fault is the provider's or the connection's, and offers Retry.
+- The live coach speaks only when what was said supports the hint.
+
+## Mantu Intelligence
+- Every statement needs a meeting behind it. A guess is shown as a guess.
+- Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
+- Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- With 2,000 saved meetings the first figures show at once, the tab is complete after 2.4 seconds, and each page of the full
+  dashboard opens in about 0.6 seconds at most.
+
+## Weak PCs and Windows
+- Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
+  others stay available in Settings, AI Models.
+- On 2 processors and 4 GB the first words appear about 4 seconds after Start, the whole app needs about 1.3 GB while it
+  listens, and no passage was lost in the measured speech.
+- At rest the app uses about 3 % of one processor core. It was more than 50 % on the same weak PC before.
+- One small program takes over five background jobs that each started PowerShell. It answers in 5 to 8 ms instead of 224 to
+  285 ms. PowerShell stays as the second way where a company blocks the program.
+- The small installer shows its window first and checks its own files after that. It used to read about 2,000 files before.
+- A disk or a folder that does not answer no longer stops the app. A meetings folder that cannot be reached is said to be
+  unreachable, never shown as empty.
+- History, search and Mantu Intelligence answer completely with thousands of meetings.
+
+## Settings, accounts and administration
+- Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
+  Settings, About.
+- Each account on a computer keeps its own meetings and personal settings. When another person signs in, the AI keys of the
+  one before are removed.
+- A damaged settings file is said on screen, kept, and replaced by working defaults.
+- There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
+  [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
+
+## Security updates
+Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
+app, and a [threat model](security/THREAT-MODEL.md).
+
+## Known limits
+- Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
+  Intune, a proxy with sign-in, endpoint protection), and a signed installer.
+- A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"
+  button for them.
+- The first search after a start waits until every meeting was read once.
