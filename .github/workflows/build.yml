@@ -61,17 +61,14 @@ jobs:
 
   # OS-independent static gates run once in parallel on Ubuntu (~1.5m) instead of repeating
   # 73-86s TypeScript checks on Windows and 10x-cost macOS runners or waiting 10m+ behind Vitest.
-  # `security` depends on this job so packaging (`needs: [quality, security]`) stays gated on it
-  # with zero added critical-path latency.
+  # Packaging jobs depend directly on [static-checks, quality, security] so security scanning still
+  # runs in parallel even when a static gate fails.
   static-checks:
     name: Static checks (typecheck & architecture)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          # scripts/check-color-literals.test.ts and check:colors read history for baseline ratchets.
-          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
@@ -83,18 +80,22 @@ jobs:
       # regression test that cites its MQA id, so a re-broken bug fails a named test instead of
       # silently shipping again.
       - name: Bug ledger check
+        if: ${{ !cancelled() }}
         run: npm run check:bugs
       # FF-01: production code never imports across a process or layer boundary. Test-only crossings are
       # warnings held by the ratchet below.
       - name: Architecture layering
+        if: ${{ !cancelled() }}
         run: npm run check:layering
       # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
       # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237).
       - name: Architecture ratchet
+        if: ${{ !cancelled() }}
         run: npm run check:architecture
       # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
       # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
       - name: Color literal ratchet
+        if: ${{ !cancelled() }}
         run: npm run check:colors
 
   quality:
@@ -240,7 +241,6 @@ jobs:
         run: node scripts/ci/lint-ratchet.mjs format-patch
 
   security:
-    needs: static-checks
     name: Security & supply chain
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -401,7 +401,7 @@ jobs:
 
   build-macos:
     name: macOS package
-    needs: [quality, security]
+    needs: [static-checks, quality, security]
     # COST GATE (added 2026-08-17). This job ran on every push to every branch, and a macOS runner bills
     # at 10x wall-clock against the Actions allowance — so a single feature-branch push could reserve up
     # to 900 quota-minutes here, plus 180 more on the Windows job below. On a private repo's monthly
@@ -584,7 +584,7 @@ jobs:
 
   build-windows:
     name: Windows package
-    needs: [quality, security]
+    needs: [static-checks, quality, security]
     # Same cost gate as build-macos above (see the reasoning there). Windows bills at 2x rather than 10x,
     # but it is the same 90-minute packaging job and the two together are what drained the allowance.
     # Kept in lockstep deliberately: if a push packages one platform it must package both, or a release
