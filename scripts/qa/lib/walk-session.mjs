@@ -138,7 +138,12 @@ export function walkSession({
   const wavPath = join(base, 'microphone.wav')
   writeFileSync(wavPath, wavFromClips(['fr-fr-clean', 'en-us-clean'].map((id) => readPcm(repoRoot, id))))
   // The other side of the call starts after ten seconds, so both sides are heard apart at first.
-  const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates')], { leadSeconds: 10 }).toString('base64')
+  const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates'), readPcm(repoRoot, 'en-au-clean')], { leadSeconds: 10, gapSeconds: 2 }).toString('base64')
+  const importPath = join(base, 'recording to import.wav')
+  writeFileSync(
+    importPath,
+    wavFromClips(['en-us-clean', 'en-uk-clean', 'en-au-clean'].map((id) => readPcm(repoRoot, id)), { gapSeconds: 2 })
+  )
   const mine = new Set([...referenceWords(repoRoot, 'fr-fr-clean'), ...referenceWords(repoRoot, 'en-us-clean')])
   // Without the words both sides say: the microphone alone must not count as the other side.
   const theirs = new Set([...referenceWords(repoRoot, 'en-uk-dates')].filter((word) => !mine.has(word)))
@@ -417,6 +422,7 @@ export function walkSession({
 
   return {
     base,
+    importPath,
     profile,
     answers,
     moved,
