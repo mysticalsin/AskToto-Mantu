@@ -59,11 +59,12 @@ jobs:
       - id: native
         run: bash scripts/ci/native-changes.sh
 
-  quality:
+  quality-test:
     # Matrix over all three host platforms is LOAD-BEARING: cross-platform runtime cases and Darwin-only
     # supervision cases must execute on the platforms they target, while Windows-only test branches stay
-    # covered on Windows. Packaging remains gated on every quality matrix entry below.
-    name: Quality checks (${{ matrix.os }})
+    # covered on Windows. Sharding cuts per-OS Vitest wall-clock time by ~3-4x (4 Linux, 4 Windows, and
+    # 3 macOS shards to stay within GitHub's 5-macOS concurrency cap on public repositories).
+    name: Quality tests (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.os == 'macos-latest' && 3 || 4 }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -71,8 +72,11 @@ jobs:
         # A hosted Mac can be missing for hours. A run started by hand can leave it out; a push, a pull request and
         # main always ask for all three, and the packages still wait for every platform of their run.
         os: ${{ fromJSON(inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
-    # Windows runners are consistently slower at npm ci + the Electron build than ubuntu.
-    timeout-minutes: 30
+        shard: [1, 2, 3, 4]
+        exclude:
+          - os: macos-latest
+            shard: 4
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -83,100 +87,150 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
+      - if: matrix.shard == 1
+        run: npm run typecheck
       # Anti-regression gate: every bug in docs/qa/BUG-LEDGER.md marked FIXED must be pinned by a
-      # regression test that cites its MQA id, so a re-broken bug fails a named test instead of
-      # silently shipping again. Runs before the suite — it is fast and its failure is unambiguous.
-      - run: npm run check:bugs
+      # regression test that cites its MQA id. Runs once per OS (shard 1).
+      - if: matrix.shard == 1
+        run: npm run check:bugs
       - run: npm run build
-      # The small Windows program (native/win-helper). Built before the tests, which run the real program
-      # (win-helper.contract.test.ts). The last step prints it beside PowerShell and fails only when it gives no answer.
+      # The small Windows program (native/win-helper). Built on every Windows shard so
+      # win-helper.contract.test.ts runs whichever shard owns it; Rust tests & measurement run on shard 1.
       - name: Build the Windows helper
         if: runner.os == 'Windows'
         run: node scripts/build-win-helper.mjs
       - name: Test the Windows helper
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.shard == 1
         working-directory: native/win-helper
         run: cargo test --locked
       - name: Compare the Windows helper with PowerShell
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && matrix.shard == 1
         timeout-minutes: 8
         run: node scripts/qa/win-helper-measure.mjs
-      # 004-US5-AS1: build the Rust ontology engine (cargo ships on every hosted runner image) so
-      # ontology-engine.test.ts and hindsight-memory.test.ts exercise the native engine and its Rust/TS
-      # parity on Linux, macOS and Windows instead of silently testing only the JS fallback. The binary
-      # stays in this job's workspace; installer packaging is unchanged.
+      # 004-US5-AS1: build the Rust ontology engine so ontology-engine.test.ts and hindsight-memory.test.ts
+      # exercise the native engine and its Rust/TS parity on whichever shard owns them.
       - name: Build Rust ontology engine
         run: node scripts/build-ontology-engine.mjs
       - name: QA fault-hook deterministic repeat
+        if: matrix.shard == 1
         shell: bash
         run: |
           for run in 1 2 3; do
             npx vitest run scripts/lib/qa-fault-hook.test.ts
           done
-      # bar-toolbar.layout.test.ts launches Playwright Chromium. `npm ci` installs the npm package
-      # only — not the browser binary. Without this step, ubuntu and windows Quality both die at
-      # chromium.launch with `Executable doesn't exist ... chromium_headless_shell`. Chromium only
-      # (not the full browser set) is enough for that fixture. `--with-deps` is apt-oriented; Windows
-      # installs the browser without OS packages.
       - name: Install Playwright Chromium
         run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
-      # The root config adds JSON only when this quality-scoped destination is set. Keep npm test as the
-      # sole mode-lock/root/proxy/Operator pipeline and clear only this attempt's report before it starts.
-      - name: Run complete test pipeline
+      # Each shard runs its Vitest slice and writes a shard JSON report to runner.temp. The `quality`
+      # job below merges all shards per OS and runs the authoritative check:skips and diagnostic gates.
+      - name: Run sharded test pipeline
         id: complete_tests
         env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-${{ matrix.os }}-${{ matrix.shard }}.json
+          SHARD_TOTAL: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
         run: |
-          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test
-      # MQA-252 (M2-0048): every skipped test must be declared and stay within its per-OS baseline, so a
-      # newly-skipped test fails the build instead of quietly joining the pile. Audit the JSON from the
-      # root suite npm test just completed rather than starting a second root Vitest pass.
-      # Inspect the same report after pipeline failure too; the original strict audit still rejects a
-      # failed/incomplete root report. This never converts a failed pipeline into a successful job.
-      - name: Audit declared skips from root report
-        id: declared_skips
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test -- --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+      - name: Upload shard test report
         if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-${{ matrix.os }}-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+
+  quality:
+    # Authoritative quality aggregator: merges every OS shard report, enforces MQA-252 per-OS skip
+    # baselines and bounded diagnostics, retains the merged reports, and runs architecture gates.
+    # Keeps job id `quality` so packaging (`needs: [quality, security]`) waits for every OS shard.
+    name: Quality checks (merge & gates)
+    needs: quality-test
+    if: ${{ !cancelled() && (success() || failure()) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - name: Download shard test reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: true
+      - name: Merge shard reports, audit declared skips, and log diagnostics
+        id: merge_and_audit
+        shell: bash
         env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-        run: npm run check:skips -- "${{ env.METIS_CI_ROOT_REPORT }}"
-      # Diagnostic only: retain bounded counts and source-bound skip digests in existing job logs.
-      # The complete pipeline and original audit remain authoritative; missing/failed evidence is not PASS.
-      - name: Log bounded root report diagnostic
-        if: ${{ always() }}
-        env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          WITHOUT_MAC: ${{ inputs.without_mac == true && 'true' || 'false' }}
+          PIPELINE_OUTCOME: ${{ needs.quality-test.result }}
           METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
           METIS_CI_WORKSPACE: ${{ github.workspace }}
           METIS_CI_RUN_ID: ${{ github.run_id }}
           METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
-          METIS_CI_MATRIX_OS: ${{ matrix.os }}
-          METIS_CI_PIPELINE_OUTCOME: ${{ steps.complete_tests.outcome }}
-          METIS_CI_AUDIT_OUTCOME: ${{ steps.declared_skips.outcome }}
-        run: node scripts/ci/root-report-diagnostic.mjs
-      # Retain only the original hermetic root-suite report, including failed attempts. The bounded
-      # diagnostic stays content-free; the unchanged strict audit and pipeline remain authoritative.
-      - name: Retain original root test report
-        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        run: |
+          set -uo pipefail
+          shopt -s nullglob
+          overall_fail=0
+          entries=("ubuntu-latest:linux:4" "windows-latest:win32:4")
+          if [ "$WITHOUT_MAC" != "true" ]; then
+            entries+=("macos-latest:darwin:3")
+          fi
+          for entry in "${entries[@]}"; do
+            IFS=':' read -r os platform shards <<< "$entry"
+            merged="$RUNNER_TEMP/metis-ci-root-report-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${os}.json"
+            shard_files=("$RUNNER_TEMP/shard-reports/metis-ci-shard-${os}-"*.json)
+            echo "=== Merging ${os} (${#shard_files[@]}/${shards} shards) ==="
+            if ! node scripts/ci/merge-vitest-reports.mjs --expected "$shards" --workspace "$GITHUB_WORKSPACE" --out "$merged" "${shard_files[@]}"; then
+              overall_fail=1
+            fi
+            audit_outcome="skipped"
+            if [ -f "$merged" ]; then
+              if npm run check:skips -- --platform="$platform" "$merged"; then
+                audit_outcome="success"
+              else
+                audit_outcome="failure"
+                overall_fail=1
+              fi
+            else
+              audit_outcome="failure"
+            fi
+            METIS_CI_ROOT_REPORT="$merged" \
+            METIS_CI_MATRIX_OS="$os" \
+            METIS_CI_PIPELINE_OUTCOME="$PIPELINE_OUTCOME" \
+            METIS_CI_AUDIT_OUTCOME="$audit_outcome" \
+              node scripts/ci/root-report-diagnostic.mjs || overall_fail=1
+          done
+          if [ "$PIPELINE_OUTCOME" != "success" ]; then
+            echo "::error::quality-test ended with result=${PIPELINE_OUTCOME}"
+            overall_fail=1
+          fi
+          exit "$overall_fail"
+      - name: Retain merged root test reports
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-          if-no-files-found: error
+          name: metis-ci-root-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-*.json
+          if-no-files-found: warn
           retention-days: 1
           overwrite: false
-      # Run after retaining the root report so architecture failures cannot hide test/skip inventory.
-      # Keep both Linux gates blocking; they also run after a failed root attempt unless cancelled.
       # FF-01: production code never imports across a process or layer boundary. Test-only crossings are
       # warnings held by the ratchet below.
       - name: Architecture layering
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() }}
         run: npm run check:layering
       # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
       # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237): the report-only period
       # (M2-0047) is over, so a differing count fails the job instead of only showing here.
       - name: Architecture ratchet
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() }}
         run: npm run check:architecture
       # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
       # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
