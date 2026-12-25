@@ -30,6 +30,7 @@ import {
   classifySourceDrift,
   hasIncompleteSource,
   countUnextracted,
+  scanIsDue,
   hasSavedReconciliationCandidate,
   readSourceText,
   sourceFileObservation,
@@ -798,22 +799,22 @@ export function readMeetingSourceMode(md: string): string {
  * Cheap source identity for OneDrive-backed folders. mtime plus size detects normal edits without
  * re-reading every transcript on each background scan; a missing snapshot is treated as stale.
  */
-async function meetingSourceVersion(file: string): Promise<string | undefined> {
+export async function meetingSourceVersion(file: string): Promise<string | undefined> {
   return (await sourceFileObservation(file)).version
 }
 
 /**
- * D8-1: an in-app metadata-only write (Confidential flag, CRM-pushed marker) changes the transcript file's
- * version without changing anything the extraction read. Record the new version on the ingested record so the
- * reconcile tick does not read it as drift. Never re-extracts; does nothing for a meeting not ingested ok.
+ * D8-1: an in-app metadata-only write (flag, marker, tick) changes a file's version and nothing the extraction read:
+ * the ok record takes the new version, so the reconcile tick sees no drift. Never re-extracts. `before` is the version
+ * ahead of the write (null: not known): when that one was not read yet, the drift stays and the tick reads the file.
  */
-export async function acknowledgeMetadataEdit(s: Settings, file: string): Promise<void> {
+export async function acknowledgeMetadataEdit(s: Settings, file: string, before?: string | null): Promise<void> {
   const key = basename(file)
   const version = await meetingSourceVersion(file)
   if (!version) return
   await updateIndex(s, (idx) => {
     const record = idx.ingested[key]
-    if (record?.ok) record.sourceVersion = version
+    if (record?.ok && (before === undefined || record.sourceVersion === before)) record.sourceVersion = version
   })
 }
 
@@ -1347,17 +1348,16 @@ function maybeFinishDrain(): void {
     const s = getSettings()
     drainTask = (async () => {
       try {
-        const scan = await scanMeetingSources(s)
-        await updateIndex(s, (idx) => {
-          if (backfillObserver) return // observer owns the final source/gate-aware durability decision
-          if (
-            !idx.backfillRequested ||
-            Object.values(idx.ingested).some((entry) => !entry.ok) ||
-            hasIncompleteSource(scan, idx)
-          )
-            return
-          idx.backfillRequested = false
-        })
+        await indexLock // a marker set a moment ago is saved first
+        // Every update rewrites the whole index, so without a marker there is nothing to scan or to write.
+        if ((await readIndexAsync(s)).backfillRequested) {
+          const scan = await scanMeetingSources(s)
+          await updateIndex(s, (idx) => {
+            if (backfillObserver) return // observer owns the final source/gate-aware durability decision
+            if (Object.values(idx.ingested).some((entry) => !entry.ok) || hasIncompleteSource(scan, idx)) return
+            idx.backfillRequested = false
+          })
+        }
       } catch (error) {
         // A disk failure cannot starve rebuild/source-refresh callbacks: their finally blocks release
         // the shared lifecycle guards. The completion observer still records the real failed write.
@@ -1901,18 +1901,18 @@ async function performStartRebuild(
 
 /** Deleting ONE meeting without a provider (MQA-230, BRAIN-S1): close its jobs, retract it, drop extraction and row. */
 export const exciseDeletedMeeting = holdingOkfRuns(excise)
-async function excise(s: Settings, file: string): Promise<{ gone: boolean }> {
+async function excise(s: Settings, file: string): Promise<{ gone: boolean; complete: boolean }> {
   const key = basename(file)
   // Closed before the lock wait: a job past the lock lands its writes first, and the retraction below removes them.
   for (const job of [...queue, ...inFlightJobs]) if (jobKey(job) === key) closeJob(job)
   const retraction = await retractMeeting(s, key)
   const removed = removeMeetingExtraction(s, extractionSlug(key))
   await updateIndex(s, (idx) => {
-    if (idx.ingested[key]) delete idx.ingested[key]
+    if (removed.gone) delete idx.ingested[key] // a row without its meeting has the reconcile tick clean up
     idx.warnings = pruneWarnings(idx.warnings, retraction.warningNeedles)
     idx.revision += 1
   })
-  return removed
+  return { ...removed, complete: removed.gone && retraction.complete }
 }
 
 /** Persisted source edits/deletions are replayed as a clean rebuild when a provider is ready. */
@@ -2063,8 +2063,6 @@ export type BackfillStartOptions = {
   trigger?: WorkTrigger
   /** Update Intelligence button: stamp jobs so extraction uses local-first then API once. */
   route?: IngestRoute
-  /** Source keys already ingested ok whose file changed on disk: queue only these again (D8-1). */
-  reingestKeys?: ReadonlySet<string>
 }
 
 export interface BackfillCompletion {
@@ -2369,7 +2367,9 @@ async function startBackfillAsync(
     const route = options.route ?? 'default'
     const providerAvailable =
       route === 'intelligence-pass' ? pickIntelligencePassCandidates(s).length > 0 : hasUsableProvider(s)
-    if (!options.force && !options.allowSourceRefresh && (idx.sourceRefreshRequested || hasSourceDrift(scan, idx))) {
+    // A changed source is read again below; only a missing one needs the rebuild (D8-1, as in the periodic tick).
+    const drift = classifySourceDrift(scan, idx)
+    if (!options.force && !options.allowSourceRefresh && (idx.sourceRefreshRequested || drift.missing.length > 0)) {
       void requestSourceRefresh(s).catch((e) => mainLog.warn('[brain] source refresh request failed:', e))
       return providerAvailable ? { queued: 0 } : { queued: 0, deferred: 'no-provider' }
     }
@@ -2377,9 +2377,7 @@ async function startBackfillAsync(
       updateIndexDetached(s, (i) => {
         i.backfillRequested = true
       })
-    const drift = classifySourceDrift(scan, idx)
-    const reingestKeys = new Set(options.reingestKeys)
-    for (const k of drift.changed) reingestKeys.add(k)
+    const reingestKeys = new Set(drift.changed)
     const already = new Set(
       Object.entries(idx.ingested)
         .filter(([k, v]) => v.ok && !reingestKeys.has(k))
@@ -2520,12 +2518,10 @@ function todayKey(now = Date.now()): string {
 }
 
 /**
- * Daily cap on BULK background rescans (Tony, 2026-08-22): a dashboard open or a periodic OneDrive
- * reconciliation tick each count as one "run" against a 3-per-day budget, independent of provider — this
- * bounds cost/compute even when the active provider is Métis Local, not only a metered cloud one. Does
- * NOT touch enqueueIngest's own live-save path (that always indexes a just-recorded meeting immediately;
- * this only bounds how often the app goes LOOKING for old/drifted work on its own). Returns true and
- * consumes one run when budget remains; false (leaving the counter untouched) once the day's 3 are spent.
+ * Daily cap on BULK background rescans (2026-08-22), whatever the provider: a dashboard open or a periodic tick
+ * that has something to do (scanIsDue) spends one of the day's 3 runs. It does not touch enqueueIngest's live-save
+ * path, which indexes a just-recorded meeting at once: it only bounds how often the app goes LOOKING for
+ * old/drifted work on its own. False leaves the counter untouched: the day's runs are spent.
  */
 const DAILY_BACKFILL_RUN_BUDGET = 3
 async function consumeDailyBackfillRun(s: Settings): Promise<boolean> {
@@ -2577,17 +2573,17 @@ async function requestBackfillAsync(options: BackfillStartOptions = {}): Promise
   }
   backfillPreparing = true
   pendingBackfillTrigger = options.trigger ?? 'automatic'
-  // Named 06:00 / 12:00 / 18:00 local-time slots and an explicit Update Intelligence click bypass the old
-  // 3-per-day reconcile budget. queued:0 + upToDate is illegal when meetings exist but have not been extracted.
-  if (!options.force && !(await consumeDailyBackfillRun(s))) {
-    const unextracted = await hasUnextractedMeetings(s)
-    releaseBackfillPreparing()
-    return unextracted ? { queued: 0, preparing: true } : { queued: 0, upToDate: true }
-  }
-
   let idx: BrainIndex
   try {
     idx = await readIndexAsync(s)
+    // The 06:00 / 12:00 / 18:00 slots and an explicit click (force) need no run. upToDate only if all are extracted.
+    if (!options.force) {
+      const scan = await scanMeetingSources(s)
+      if (!scanIsDue(scan, idx, pendingBackfillTrigger) || !(await consumeDailyBackfillRun(s))) {
+        releaseBackfillPreparing()
+        return countUnextracted(scan, idx) > 0 ? { queued: 0, preparing: true } : { queued: 0, upToDate: true }
+      }
+    }
   } catch (error) {
     releaseBackfillPreparing()
     throw error
@@ -2643,8 +2639,9 @@ export async function reconcileMeetingsInBackground(): Promise<void> {
     const idx = await readIndexAsync(s)
     const drift = await meetingSourceDrift(s, idx)
     // D8-1: missing source / refresh requires rebuild (daily budget); changed source re-extracts that meeting.
-    if (idx.sourceRefreshRequested || drift.missing.length > 0 || drift.changed.length > 0) {
-      const rebuild = idx.sourceRefreshRequested || drift.missing.length > 0
+    const rebuild = idx.sourceRefreshRequested || drift.missing.length > 0
+    // One that waits in the queue already (after a launch, in a meeting) has cost its run.
+    if (rebuild || drift.changed.some((key) => !queue.some((job) => jobKey(job) === key))) {
       // Catch async rejections so they cannot surface as false app.crash ticks (MQA-155).
       if (!hasUsableProvider(s)) {
         if (rebuild)
@@ -2658,8 +2655,7 @@ export async function reconcileMeetingsInBackground(): Promise<void> {
       if (rebuild) {
         void requestSourceRefresh(s).catch((e) => mainLog.warn('[brain] source refresh request failed:', e))
       } else {
-        const reingestKeys = new Set(drift.changed)
-        void startBackfill(undefined, { allowSourceRefresh: true, reingestKeys, trigger: 'automatic' }).catch((e) =>
+        void startBackfill(undefined, { allowSourceRefresh: true, trigger: 'automatic' }).catch((e) =>
           mainLog.warn('[brain] changed-source re-ingest failed:', e)
         )
       }

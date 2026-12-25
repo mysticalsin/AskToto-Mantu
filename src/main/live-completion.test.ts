@@ -13,7 +13,7 @@ import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThinkStripper } from './llm/think-strip'
 import { classifyExhaustion } from './llm/exhaustion'
-import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
+import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker, transientSentence } from './llm/retry'
 import type { StreamHandle, StreamHandlers, StreamOptions } from './llm/shared'
 import { pathTagForSeatProvider } from './operator-ingest'
 
@@ -132,6 +132,7 @@ function setup(
     screenGrounded: false,
     ThinkStripper,
     isTransient,
+    transientSentence,
     nextBackoff,
     classifyExhaustion,
     isProxyOperatorFault,
@@ -445,6 +446,7 @@ function ask(over: Record<string, unknown> = {}, thinkingMode = 'auto') {
       screenGrounded: false,
       ThinkStripper,
       isTransient,
+      transientSentence,
       nextBackoff,
       classifyExhaustion,
       isProxyOperatorFault,

@@ -22,11 +22,20 @@ import {
   type AutoStopReason,
   type MeetingDetectionConfig
 } from '@shared/meeting-workflows'
+import { enqueueIngest } from '../brain/ingest'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
 import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
 import { listMeetings } from '../history-read'
+import {
+  saveImportedTranscripts,
+  saveImportedZoomMeetings,
+  type ImportedMeetingDeps
+} from '../features/import/save-imported-meetings'
+import { isErasureFenced } from '../memory-partition/erasure-fence'
+import { localMark } from '../memory-partition/item-owner'
+import { saveMeeting } from '../transcripts'
 import { presentOpenDialogOverOverlay } from '../import-audio'
 import { detectMcpClients, installMcpClient, uninstallMcpClient } from '../features/local-mcp/mcp-client-installer'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
@@ -93,6 +102,11 @@ export interface NextWaveWiringDeps {
   now?: () => number
   logWarn?: (msg: string, detail?: unknown) => void
   logError?: (msg: string, detail?: unknown) => void
+  /** Writers for imported transcripts and Zoom recordings; without them nothing is saved. */
+  importedMeetings?: Pick<
+    ImportedMeetingDeps,
+    'getSettings' | 'saveMeeting' | 'enqueueIngest' | 'accountMark' | 'erased'
+  >
 }
 
 export interface NextWaveRuntime {
@@ -440,6 +454,12 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     for (const h of hashes) existing.add(h)
     await importedHashesStore.write([...existing])
   }
+  const importedMeetings: ImportedMeetingDeps | undefined = deps.importedMeetings && {
+    ...deps.importedMeetings,
+    rememberHashes,
+    signedIn: deps.requireAuth,
+    logWarn: (message, detail) => deps.logWarn?.(message, detail)
+  }
 
   registerExternalImportIpc({
     ipcMain: deps.ipcMain,
@@ -463,31 +483,10 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       return res.canceled ? null : (res.filePaths[0] ?? null)
     },
     getExistingHashes: async () => new Set(await importedHashesStore.read()),
-    persistZoomMeetings: async (items) => {
-      for (const item of items) {
-        const transcript = item.transcriptText || item.chatText || `Imported Zoom recording: ${item.title}`
-        await voiceMemos.create({
-          title: item.title,
-          transcript,
-          durationSec: 0,
-          source: 'desktop',
-          tags: ['imported', 'zoom']
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
-    },
-    persistTranscripts: async (items) => {
-      for (const item of items) {
-        await voiceMemos.create({
-          title: item.title,
-          transcript: item.text,
-          durationSec: 0,
-          source: 'desktop',
-          tags: ['imported', item.format]
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
-    },
+    persistZoomMeetings: async (items) =>
+      importedMeetings ? saveImportedZoomMeetings(importedMeetings, items) : { failed: items.length },
+    persistTranscripts: async (items) =>
+      importedMeetings ? saveImportedTranscripts(importedMeetings, items) : { failed: items.length },
     persistDictations: async (items) => {
       for (const item of items) {
         await voiceMemos.create({
@@ -637,6 +636,13 @@ export function createProductionNextWaveWiring(host: {
     requireAuth: host.requireAuth,
     userDataDir: host.userDataDir,
     getMainWindow: host.getMainWindow,
+    importedMeetings: {
+      getSettings: host.getSettings,
+      saveMeeting,
+      enqueueIngest: (file, assertAdmission) => enqueueIngest(file, undefined, assertAdmission),
+      accountMark: localMark,
+      erased: isErasureFenced
+    },
     isListening: host.isListening,
     // A list that cannot be read throws: the local tools then answer "failed", never "no meetings".
     listSavedMeetings: async () => {

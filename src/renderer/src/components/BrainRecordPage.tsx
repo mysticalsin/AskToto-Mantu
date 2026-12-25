@@ -21,6 +21,7 @@ import { MergeBanner } from './MergeBanner'
 import { VelocityOptions } from './VelocityOptions'
 import { BrainRecordShare } from './BrainRecordShare'
 import { ForgetPerson, RecordGone } from './ForgetPerson'
+import { personIdByName } from './person-by-name'
 
 /** Which entity the record page is currently showing. BrainView owns this navigation state. */
 export interface BrainRecordRef {
@@ -440,14 +441,11 @@ export function BrainRecordPage({
   // carry which deal they belong to (LedgerCommitmentSchema has no `deal` field), so settling one from a
   // PERSON page needs the owning deal resolved by matching commitment TEXT across every deal —
   // best-effort, matching how BrainView's own "Open promises" rail is deal-keyed.
-  const findPersonIdByName = (name: string): string | undefined =>
-    data.people.find((p) => p.name.trim().toLowerCase() === name.trim().toLowerCase())?.id
-
   const openCommitments =
     deal != null
       ? deal.commitments
           .filter((c) => c.status === 'open')
-          .map((c) => ({ c, dealName: deal.name, dealId: deal.id, personId: findPersonIdByName(c.by) }))
+          .map((c) => ({ c, dealName: deal.name, dealId: deal.id, personId: personIdByName(data.people, c.by) }))
       : person != null
         ? person.commitments
             .filter((c) => c.status === 'open')

@@ -2,8 +2,14 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { importTranscriptFolder } from '../features/import/external-history-importer'
 import { EXTERNAL_IMPORT_IPC, registerExternalImportIpc } from './external-import-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
+
+vi.mock('../features/import/external-history-importer', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../features/import/external-history-importer')>()
+  return { ...real, importTranscriptFolder: vi.fn(real.importTranscriptFolder) }
+})
 
 const tempDirs: string[] = []
 
@@ -236,5 +242,82 @@ describe('registerExternalImportIpc', () => {
     })
     const res = await handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})
     expect(res).toEqual({ ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 })
+  })
+
+  it('runs one import at a time, so the same files are never saved twice', async () => {
+    const docsDir = await makeTempDir()
+    await writeFile(join(docsDir, 'a.txt'), 'One.')
+    let finish!: () => void
+    const saving = new Promise<void>((done) => (finish = done))
+    const persistTranscripts = vi.fn(async () => {
+      await saving
+      return { failed: 0 }
+    })
+    const { handlers } = setupIpc({ pickDirectory: async () => docsDir, persistTranscripts })
+    const folder = handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!
+
+    const first = folder({})
+    await vi.waitFor(() => expect(persistTranscripts).toHaveBeenCalledTimes(1))
+    for (const kind of ['runFolder', 'runZoom', 'runDictationArchive'] as const) {
+      await expect(handlers.get(EXTERNAL_IMPORT_IPC[kind])!({})).resolves.toMatchObject({
+        ok: false,
+        error: 'An import is already running. Try again when it is done.'
+      })
+    }
+    finish()
+    await expect(first).resolves.toMatchObject({ ok: true, imported: 1 })
+    await expect(folder({})).resolves.toMatchObject({ ok: true, imported: 1 })
+  })
+
+  it('counts what auto-delete would remove again apart from imported items', async () => {
+    const docsDir = await makeTempDir()
+    await writeFile(join(docsDir, 'a.txt'), 'One.')
+    await writeFile(join(docsDir, 'b.txt'), 'Two.')
+    const { handlers } = setupIpc({
+      pickDirectory: async () => docsDir,
+      persistTranscripts: async () => ({ failed: 0, expired: 1 })
+    })
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 1,
+      expired: 1
+    })
+  })
+
+  it('names both what was left out and what could not be read when nothing else was there', async () => {
+    const errors = ['Could not read /b.txt: offline']
+    vi.mocked(importTranscriptFolder).mockResolvedValueOnce({ items: [{}] as never, skipped: 0, scanned: 2, errors })
+    const { handlers } = setupIpc({
+      pickDirectory: async () => '/picked',
+      persistTranscripts: async () => ({ failed: 0, expired: 1 })
+    })
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 0,
+      expired: 1,
+      errors
+    })
+  })
+
+  it('counts items that could not be saved and empty files apart from imported ones', async () => {
+    const docsDir = await makeTempDir()
+    await writeFile(join(docsDir, 'a.txt'), 'One.')
+    await writeFile(join(docsDir, 'b.txt'), 'Two.')
+    await writeFile(join(docsDir, 'blank.txt'), ' ')
+    let failed = 1
+    const { handlers } = setupIpc({
+      pickDirectory: async () => docsDir,
+      persistTranscripts: async () => ({ failed })
+    })
+    const run = handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!
+
+    await expect(run({})).resolves.toMatchObject({ ok: true, imported: 1, failed: 1, empty: 1, skipped: 0 })
+    failed = 2
+    await expect(run({})).resolves.toMatchObject({
+      ok: false,
+      imported: 0,
+      failed: 2,
+      error: 'Could not save 2 items. Try again.'
+    })
   })
 })

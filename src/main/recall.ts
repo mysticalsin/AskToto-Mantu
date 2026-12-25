@@ -35,7 +35,8 @@ import {
   nextStepsMarkerValue,
   parseKeyList,
   recapBodyOf,
-  recapEditedAfterWrite
+  recapEditedAfterWrite,
+  onlyTicksDiffer
 } from './features/meetings/meeting-markers'
 import { storageAt } from './infra/storage/meetings-storage'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
@@ -499,10 +500,9 @@ function sanitizeRecap(s: string): string {
  * identically to a normally-saved recap. Same basename guard as renameMeeting/deleteMeeting (no traversal,
  * no index/README).
  *
- * Encryption is preserved exactly as found: isEncryptedFile (not the live `encryptTranscripts` toggle, which
- * may differ from when this file was saved) decides decrypt-edit-re-encrypt vs. edit-plaintext-in-place, so
- * an edited encrypted meeting stays encrypted and still opens. index.md is not touched: it carries only
- * title/date/duration/link, none of which the recap changes.
+ * Encryption stays as found (not the live `encryptTranscripts` toggle, which may differ from when this file was
+ * saved), so an edited encrypted meeting stays encrypted and still opens. index.md is not touched: it carries
+ * only title/date/duration/link, none of which the recap changes.
  */
 async function updateMeetingRecapUnlocked(
   settings: Settings,
@@ -510,7 +510,7 @@ async function updateMeetingRecapUnlocked(
   newRecap: string,
   recapStatus?: RecapStatus,
   beforeReplace?: () => void
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; ticksOnly?: boolean }> {
   const statusError = recapStatusValidationError(newRecap, recapStatus)
   if (statusError) return { ok: false, error: statusError }
   if (recapStatus !== undefined && newRecap.length > RECAP_MAX) {
@@ -588,7 +588,7 @@ async function updateMeetingRecapUnlocked(
   const write = await writeWithAdmission(beforeReplace, (guard) => writeSaved(fullPath, updated, wasEncrypted, guard))
   if (write.kind === 'admission-refused') throw write.error
   if (write.kind === 'write-failed') return { ok: false, error: 'Could not save your changes.' }
-  return { ok: true }
+  return !recapStatus && onlyTicksDiffer(text, updated, type) ? { ok: true, ticksOnly: true } : { ok: true }
 }
 
 /**

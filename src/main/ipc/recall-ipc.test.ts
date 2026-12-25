@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   requestSourceRefresh: vi.fn(async () => {}),
   enqueueIngest: vi.fn(async () => {}),
   acknowledgeMetadataEdit: vi.fn(async () => {}),
+  meetingSourceVersion: vi.fn(async (): Promise<string | undefined> => 'v1'),
   appendDebrief: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
   renameMeeting: vi.fn(async () => ({ ok: true })),
   updateMeetingRecap: vi.fn(async () => ({ ok: true })),
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
   setMeetingCrmPushed: vi.fn(async () => ({ ok: true })),
   publishAll: vi.fn(async () => {}),
   publishMeetingCard: vi.fn(async () => {}),
-  exciseDeletedMeeting: vi.fn(async () => ({ gone: true })),
+  exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: true })),
   retractMeeting: vi.fn(async (..._a: unknown[]) => ({ complete: true })),
   pendingRetractions: vi.fn((): Array<{ file: string }> => []),
   listMeetings: vi.fn(async (): Promise<{ file?: string }[]> => [{}, {}]),
@@ -60,6 +61,7 @@ vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn()
 vi.mock('../brain/ingest', () => ({
   enqueueIngest: mocks.enqueueIngest,
   acknowledgeMetadataEdit: mocks.acknowledgeMetadataEdit,
+  meetingSourceVersion: mocks.meetingSourceVersion,
   exciseDeletedMeeting: mocks.exciseDeletedMeeting,
   requestSourceRefresh: mocks.requestSourceRefresh
 }))
@@ -223,7 +225,17 @@ describe('recall IPC', () => {
     expect(mocks.deleteMeeting).toHaveBeenCalledWith('a.md')
     expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: 'other' })
     expect(mocks.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
-    expect(mocks.requestSourceRefresh).toHaveBeenCalledWith(settings)
+    expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
+  })
+
+  it('has the other meetings read again only when a removal could not finish', async () => {
+    const { handler } = setup()
+    mocks.exciseDeletedMeeting.mockResolvedValueOnce({ gone: true, complete: false })
+    expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(mocks.requestSourceRefresh).toHaveBeenCalledTimes(1)
+    mocks.exciseDeletedMeeting.mockRejectedValueOnce(new Error('locked'))
+    expect(await handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(mocks.requestSourceRefresh).toHaveBeenCalledTimes(2)
   })
 
   it('recallDelete prunes the deleted meeting from the graph and schedules a rebuild', async () => {
@@ -521,6 +533,26 @@ describe('recall IPC', () => {
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
     })
 
+    it('a tick starts no reading of the meeting; a changed word does, and the flag stays in main', async () => {
+      mocks.updateMeetingRecap.mockResolvedValueOnce({ ok: true, ticksOnly: true } as never)
+      const { handler } = setup()
+      expect(await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send it' })).toEqual({
+        ok: true
+      })
+      // With the version ahead of the write, so a change from outside that was not read yet stays unread.
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledExactlyOnceWith(settings, MEETING, 'v1')
+      expect(mocks.meetingSourceVersion.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.updateMeetingRecap.mock.invocationCallOrder[0]!
+      )
+      expect(mocks.enqueueIngest).not.toHaveBeenCalled()
+      expect(mocks.scheduleRebuild).not.toHaveBeenCalled()
+      expect(mocks.auditLog).toHaveBeenCalledWith('transcript.recap_edited', expect.anything())
+
+      await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send the deck' })
+      expect(mocks.enqueueIngest).toHaveBeenCalledExactlyOnceWith(MEETING, { force: true, reingest: true })
+      expect(mocks.scheduleRebuild).toHaveBeenCalledTimes(1)
+    })
+
     it('a failed rename or recap write schedules no ingest', async () => {
       mocks.renameMeeting.mockResolvedValueOnce({ ok: false } as never)
       mocks.updateMeetingRecap.mockResolvedValueOnce({ ok: false } as never)
@@ -535,8 +567,8 @@ describe('recall IPC', () => {
       await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })
       await handler(IPC.recallSetCrmPushed)(event, { file: 'a.md', key: 'abc123' })
       expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledTimes(2)
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(1, settings, MEETING)
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING)
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(1, settings, MEETING, undefined)
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING, 'v1')
       expect(mocks.enqueueIngest).not.toHaveBeenCalled()
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
     })
@@ -614,7 +646,7 @@ describe('recall IPC — honest flags and bounded debriefs (Q07)', () => {
     expect(await marker(event, { file: 'a.md', field: 'clickup_pushed', key: 'k1' })).toEqual({ ok: true })
     expect(mocks.setMeetingPushMarker).toHaveBeenCalledWith(settings, 'a.md', 'clickup_pushed', 'k1')
     // Metadata-only write (Q04b): acknowledged, never an ingest or a whole-brain refresh.
-    expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledWith(settings, join('/meetings', 'a.md'))
+    expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledWith(settings, join('/meetings', 'a.md'), 'v1')
     expect(mocks.enqueueIngest).not.toHaveBeenCalled()
     expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
   })

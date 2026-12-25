@@ -29,6 +29,8 @@ const mocks = vi.hoisted(() => ({
   readFieldProvenance: vi.fn(() => undefined as { state: string; value: unknown } | undefined),
   updateEntityField: vi.fn(async () => ({ ok: true }) as { ok: boolean; error?: string }),
   publishEntity: vi.fn(async () => {}),
+  publishRenamed: vi.fn(async () => {}),
+  publishRecords: vi.fn(async () => {}),
   dismissEntityField: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: boolean; error?: string })
 }))
 
@@ -70,7 +72,11 @@ vi.mock('../brain/corrections', () => ({
   resolveEntitySlug: mocks.resolveEntitySlug
 }))
 vi.mock('../brain/field-dismiss', () => ({ dismissEntityField: mocks.dismissEntityField }))
-vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn() }))
+vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn(async () => true) }))
+vi.mock('../brain/publish-correction', () => ({
+  publishRenamed: mocks.publishRenamed,
+  publishRecords: mocks.publishRecords
+}))
 vi.mock('../brain/attention', () => ({ computeAttention: mocks.computeAttention }))
 vi.mock('../intelligence', () => ({ openIntelligenceWindow: mocks.openIntelligenceWindow }))
 vi.mock('../brain/store', () => ({
@@ -117,6 +123,14 @@ vi.mock('../brain/deterministic-extraction', () => ({
 
 import { registerBrainIpc } from './brain-ipc'
 import { loadMeetingExtraction } from '../brain/store'
+import { settleCommitment } from '../brain/ingest'
+import {
+  mergeEntities,
+  readCorrectionsJournal,
+  rejectCommitment,
+  renameEntity,
+  unmergeEntities
+} from '../brain/corrections'
 import { mainLog } from '../logger'
 
 type Handler = (event: IpcMainInvokeEvent, raw?: unknown) => Promise<unknown> | unknown
@@ -602,6 +616,66 @@ describe('brain IPC behaviour kept from the entry point', () => {
     const result = await handler(IPC.brainOpenDashboard)(event)
     expect(result).toEqual({ ok: false, error: 'Mantu Intelligence is missing' })
     expect(mocks.requestBackfill).not.toHaveBeenCalled()
+  })
+})
+
+describe('brain IPC: published pages follow a correction', () => {
+  const published = (): unknown[] => (mocks.publishRecords.mock.calls as unknown[][]).map((c) => c[1])
+
+  it('publishes the deal page after an outcome and after a decision', async () => {
+    const { handler } = setup()
+    await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'acme', outcome: 'won' })
+    await handler(IPC.brainSetDealDecision)(event, { dealSlug: 'globex', decision: null })
+    expect(published()).toEqual([[['deal', 'resolved-acme']], [['deal', 'resolved-globex']]])
+  })
+
+  it('publishes the person and deal pages after a rejected promise', async () => {
+    vi.mocked(rejectCommitment).mockResolvedValueOnce({ ok: true })
+    const { handler } = setup()
+    await handler(IPC.brainCommitmentReject)(event, { personSlug: 'quentin-vale', dealSlug: 'acme', text: 'send it' })
+    expect(published()).toEqual([
+      [
+        ['person', 'quentin-vale'],
+        ['deal', 'acme']
+      ]
+    ])
+  })
+
+  it('publishes the deal and the changed people after a settle, and keeps their ids from the renderer', async () => {
+    vi.mocked(settleCommitment).mockResolvedValueOnce({ ok: true, people: ['quentin-vale'] })
+    const { handler } = setup()
+    const answer = await handler(IPC.brainCommitmentSettle)(event, { deal: 'acme', text: 'send it', status: 'kept' })
+    expect(answer).toEqual({ ok: true })
+    expect(published()).toEqual([
+      [
+        ['deal', 'resolved-acme'],
+        ['person', 'quentin-vale']
+      ]
+    ])
+  })
+
+  it('publishes around the records after a rename, a merge and an unmerge', async () => {
+    vi.mocked(renameEntity).mockResolvedValueOnce({ ok: true })
+    vi.mocked(mergeEntities).mockResolvedValueOnce({ ok: true, seq: 1 })
+    vi.mocked(unmergeEntities).mockResolvedValueOnce({ ok: true })
+    vi.mocked(readCorrectionsJournal).mockReturnValueOnce([
+      { seq: 1, kind: 'entity_merge', payload: { kind: 'person', fromId: 'q-vale', intoId: 'quentin-vale' } }
+    ] as unknown as ReturnType<typeof readCorrectionsJournal>)
+    const { handler } = setup()
+    await handler(IPC.brainEntityRename)(event, { kind: 'account', id: 'acme', newName: 'Borealis' })
+    await handler(IPC.brainEntityMerge)(event, { kind: 'person', fromId: 'q-vale', intoId: 'quentin-vale' })
+    await handler(IPC.brainEntityUnmerge)(event, { targetSeq: 1 })
+    expect(mocks.publishRenamed.mock.calls).toEqual([
+      [settings, 'account', ['acme']],
+      [settings, 'person', ['quentin-vale', 'q-vale']],
+      [settings, 'person', ['q-vale', 'quentin-vale']]
+    ])
+  })
+
+  it('still reports a saved change when its page cannot be written', async () => {
+    mocks.publishRecords.mockRejectedValueOnce(new Error('disk'))
+    const { handler } = setup()
+    expect(await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'acme', outcome: 'won' })).toEqual({ ok: true })
   })
 })
 

@@ -14,6 +14,7 @@ import {
   formatSourceVersion,
   hasIncompleteSource,
   hasSourceDrift,
+  scanIsDue,
   scanMeetingSources,
   sourceVersions
 } from './inputs'
@@ -139,6 +140,34 @@ describe('scanMeetingSources missing-root classification', () => {
     expect(classifySourceDrift(scan, idx)).toEqual({ changed: ['edited.md'], missing: ['deleted.md'] })
     expect(hasSourceDrift(scan, idx)).toBe(true)
     expect(classifySourceDrift(scan, emptyIndex())).toEqual({ changed: [], missing: [] })
+  })
+
+  it('is due only when a scan nobody asked for would find something to do', async () => {
+    const root = join(temp, 'due')
+    mkdirSync(root)
+    writeFileSync(join(root, 'm.md'), 'one meeting\n', 'utf8')
+    const scan = await scanOnly(settings(root))
+    const { version, changedAtMs } = scan[0]!.sources[0]!
+    const read = { at: 1, ok: true, sourceVersion: version }
+    const failed = { at: 1, ok: false, error: 'synthetic', sourceVersion: version, attempts: 2 }
+    const now = 1_000_000
+    const due = (row: object | undefined, more: object = {}, trigger: 'automatic' | 'user' = 'automatic'): boolean =>
+      scanIsDue(scan, BrainIndexSchema.parse({ ingested: row ? { 'm.md': row } : {}, ...more }), trigger, now)
+
+    expect(due(undefined)).toBe(true) // not read yet
+    expect(due({ ...read, sourceVersion: 'stale-version' })).toBe(true)
+    expect(due({ ...failed, retryAfter: now - 1 })).toBe(true)
+    expect(due(read, { sourceRefreshRequested: true })).toBe(true)
+    expect(due(read, { backfillRequested: true })).toBe(true) // a finished request to close
+
+    expect(due(read)).toBe(false)
+    expect(due({ ...failed, retryAfter: now + 1 })).toBe(false)
+    expect(due({ ...failed, exhausted: true }, { backfillRequested: true })).toBe(false)
+    expect(due({ ...failed, unreadable: { changedAtMs } })).toBe(false)
+    expect(due({ ...failed, exhausted: true }, {}, 'user')).toBe(true)
+
+    const silent = await scanOnly(settings(join(temp, 'not-there')))
+    expect(scanIsDue(silent, BrainIndexSchema.parse({ backfillRequested: true }), 'automatic', now)).toBe(false)
   })
 
   it('reports no drift of either kind while the scan cannot prove versions', async () => {

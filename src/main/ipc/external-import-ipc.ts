@@ -17,6 +17,7 @@ import {
   type ImportedTranscriptItem,
   type ImportedZoomMeeting
 } from '../features/import/external-history-importer'
+import type { ImportSaveResult } from '../features/import/save-imported-meetings'
 import { SenderRefusal, type AuthorizeSender, type SenderEventLike } from './sender-auth'
 
 export const EXTERNAL_IMPORT_IPC = {
@@ -31,6 +32,11 @@ export interface ExternalImportSummary {
   cancelled?: boolean
   imported: number
   skipped: number
+  empty?: number
+  /** Items found but not saved; the next import tries them again. */
+  failed?: number
+  /** Items left out because auto-delete would remove them again. */
+  expired?: number
   scanned: number
   errors?: string[]
   error?: string
@@ -56,8 +62,8 @@ export interface ExternalImportIpcDeps {
   pickArchiveFile?: (title: string) => Promise<string | null>
   sqliteReader?: DictationSqliteReader
   getExistingHashes?: () => Promise<ReadonlySet<string>>
-  persistZoomMeetings?: (items: readonly ImportedZoomMeeting[]) => Promise<void>
-  persistTranscripts?: (items: readonly ImportedTranscriptItem[]) => Promise<void>
+  persistZoomMeetings?: (items: readonly ImportedZoomMeeting[]) => Promise<ImportSaveResult | void>
+  persistTranscripts?: (items: readonly ImportedTranscriptItem[]) => Promise<ImportSaveResult | void>
   persistDictations?: (items: readonly ImportedDictationEntry[]) => Promise<void>
 }
 
@@ -98,6 +104,30 @@ async function pathExists(target: string): Promise<boolean> {
   }
 }
 
+function meetingImportSummary(
+  res: { items: readonly unknown[]; skipped: number; empty?: number; scanned: number; errors: string[] },
+  saved: ImportSaveResult | void
+): ExternalImportSummary {
+  const failed = saved?.failed ?? 0
+  const expired = saved?.expired ?? 0
+  const imported = res.items.length - failed - expired
+  const nothingSaved = failed > 0 && imported === 0
+  const error =
+    saved?.error ??
+    (nothingSaved ? `Could not save ${failed === 1 ? '1 item' : `${failed} items`}. Try again.` : res.errors[0])
+  return {
+    ok: !nothingSaved && (res.errors.length === 0 || imported > 0 || res.skipped > 0 || expired > 0),
+    imported,
+    skipped: res.skipped,
+    scanned: res.scanned,
+    ...(res.empty ? { empty: res.empty } : {}),
+    ...(failed ? { failed } : {}),
+    ...(expired ? { expired } : {}),
+    ...(res.errors.length > 0 ? { errors: res.errors } : {}),
+    ...(error ? { error } : {})
+  }
+}
+
 export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
   const { ipcMain } = deps
   const defaultZoomDir = deps.defaultZoomDir ?? join(homedir(), 'Documents', 'Zoom')
@@ -119,6 +149,25 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
       throw error
     }
     return deps.requireAuth ? deps.requireAuth() : true
+  }
+
+  // One import at a time: a second one would look up what is already imported before the first has noted it, and save
+  // the same files twice. The card's own busy mark ends when Settings is closed.
+  let importing = false
+  const handleImport = (
+    kind: 'runZoom' | 'runFolder' | 'runDictationArchive',
+    run: (raw: unknown) => Promise<ExternalImportSummary>
+  ): void => {
+    ipcMain.handle(EXTERNAL_IMPORT_IPC[kind], async (event, raw): Promise<ExternalImportSummary> => {
+      if (!guard(event, kind)) return emptyImportFailure('Sign in first to import history.')
+      if (importing) return emptyImportFailure('An import is already running. Try again when it is done.')
+      importing = true
+      try {
+        return await run(raw)
+      } finally {
+        importing = false
+      }
+    })
   }
 
   ipcMain.handle(EXTERNAL_IMPORT_IPC.scanSources, async (event): Promise<ExternalImportSourcesSnapshot> => {
@@ -151,10 +200,7 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
     }
   })
 
-  ipcMain.handle(EXTERNAL_IMPORT_IPC.runZoom, async (event, raw): Promise<ExternalImportSummary> => {
-    if (!guard(event, 'runZoom')) {
-      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Sign in first to import history.' }
-    }
+  handleImport('runZoom', async (raw) => {
     const parsed = OptionalPathPayloadSchema.safeParse(raw)
     if (!parsed.success) {
       return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid folder path.' }
@@ -177,22 +223,11 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
     const res = await scanZoomRecordings(targetDir, { existingHashes })
-    if (res.items.length > 0 && deps.persistZoomMeetings) {
-      await deps.persistZoomMeetings(res.items)
-    }
-    return {
-      ok: res.errors.length === 0 || res.items.length > 0 || res.skipped > 0,
-      imported: res.items.length,
-      skipped: res.skipped,
-      scanned: res.scanned,
-      ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
-    }
+    const saved = res.items.length > 0 ? await deps.persistZoomMeetings?.(res.items) : undefined
+    return meetingImportSummary(res, saved)
   })
 
-  ipcMain.handle(EXTERNAL_IMPORT_IPC.runFolder, async (event, raw): Promise<ExternalImportSummary> => {
-    if (!guard(event, 'runFolder')) {
-      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Sign in first to import history.' }
-    }
+  handleImport('runFolder', async (raw) => {
     const parsed = OptionalPathPayloadSchema.safeParse(raw)
     if (!parsed.success) {
       return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid folder path.' }
@@ -213,22 +248,11 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
     const res = await importTranscriptFolder(targetDir, { existingHashes })
-    if (res.items.length > 0 && deps.persistTranscripts) {
-      await deps.persistTranscripts(res.items)
-    }
-    return {
-      ok: res.errors.length === 0 || res.items.length > 0 || res.skipped > 0,
-      imported: res.items.length,
-      skipped: res.skipped,
-      scanned: res.scanned,
-      ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
-    }
+    const saved = res.items.length > 0 ? await deps.persistTranscripts?.(res.items) : undefined
+    return meetingImportSummary(res, saved)
   })
 
-  ipcMain.handle(EXTERNAL_IMPORT_IPC.runDictationArchive, async (event, raw): Promise<ExternalImportSummary> => {
-    if (!guard(event, 'runDictationArchive')) {
-      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Sign in first to import history.' }
-    }
+  handleImport('runDictationArchive', async (raw) => {
     const parsed = OptionalPathPayloadSchema.safeParse(raw)
     if (!parsed.success) {
       return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid archive path.' }

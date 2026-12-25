@@ -32,7 +32,13 @@ import {
 import { getSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
-import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
+import {
+  acknowledgeMetadataEdit,
+  enqueueIngest,
+  exciseDeletedMeeting,
+  meetingSourceVersion,
+  requestSourceRefresh
+} from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
 import { pendingRetractions, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
@@ -79,10 +85,15 @@ export interface RecallIpcDependencies {
   backfillSpeakerNames: (file: string) => Promise<{ ok: boolean; named?: number; error?: string }>
 }
 
+/** The file's version ahead of a write, for acknowledgeEdit: null when the disk does not say. */
+async function versionOf(s: Settings, file: string): Promise<string | null> {
+  return (await meetingSourceVersion(join(resolveMeetingsFolder(s), basename(file))).catch(() => undefined)) ?? null
+}
+
 /** Records a metadata-only write as already ingested, so the drift tick never re-extracts it. Never throws. */
-async function acknowledgeEdit(s: Settings, file: string): Promise<void> {
+async function acknowledgeEdit(s: Settings, file: string, before?: string | null): Promise<void> {
   try {
-    await acknowledgeMetadataEdit(s, join(resolveMeetingsFolder(s), basename(file)))
+    await acknowledgeMetadataEdit(s, join(resolveMeetingsFolder(s), basename(file)), before)
   } catch (error) {
     mainLog.warn(
       `[brain] could not acknowledge a metadata edit: ${error instanceof Error ? error.message : String(error)}`
@@ -198,20 +209,21 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (result.ok) {
       auditLog('transcript.deleted', { meetingRef: auditMeetingRef(safeName) })
       // The published note card is derived from a file that no longer exists — publishMeetingCard unlinks
-      // it in exactly that case (and no-ops when publishing is off). Done here rather than left to the
-      // next rebuild: requestSourceRefresh below bails on a busy queue, a pending replay, or a profile
-      // with no usable provider, which would leave the deleted meeting's plaintext card on disk for good.
+      // it in exactly that case (and no-ops when publishing is off). Done here rather than left to a
+      // rebuild, which bails on a busy queue, a pending replay, or a profile with no usable provider and
+      // would leave the deleted meeting's plaintext card on disk for good.
       await publishMeetingCard(getSettings(), safeName).catch((error) => {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)
       })
       // MQA-230: the deleted meeting's own extraction JSON + ledger row need no provider to remove —
-      // erase them NOW rather than leaving them to the refresh below, which no-ops while no provider is
-      // usable. Best-effort like the card removal above: a locked file must not fail the delete the user
-      // already confirmed, but it is logged so the residue is never silent.
+      // erase them NOW. Best-effort like the card removal above: a locked file must not fail the delete the
+      // user already confirmed, but it is logged so the residue is never silent.
+      let complete = false
       await exciseDeletedMeeting(getSettings(), safeName)
-        .then(({ gone }) => {
-          if (!gone) mainLog.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
+        .then((removed) => {
+          complete = removed.complete
+          if (!removed.gone) mainLog.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
         })
         .catch((error) => {
           const detail = error instanceof Error ? error.message : String(error)
@@ -227,7 +239,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         const detail = error instanceof Error ? error.message : String(error)
         mainLog.warn(`[graphify] rebuild after a meeting delete failed: ${detail}`)
       })
-      await requestSourceRefresh(getSettings())
+      // An exact removal leaves nothing to read again. The refresh empties the dashboard and has the AI read every
+      // other meeting once more, so only a removal that could not finish asks for it.
+      if (!complete) await requestSourceRefresh(getSettings())
       if (retractionUnfinished(getSettings(), safeName)) {
         await showMessageBox({
           type: 'warning' as const,
@@ -276,17 +290,27 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = UpdateRecapPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid edit request.' }
-    const result = await updateMeetingRecap(getSettings(), parsed.data.file, parsed.data.recap, parsed.data.recapStatus)
+    const before = await versionOf(getSettings(), parsed.data.file)
+    const { ticksOnly, ...result } = await updateMeetingRecap(
+      getSettings(),
+      parsed.data.file,
+      parsed.data.recap,
+      parsed.data.recapStatus
+    )
     if (result.ok) {
       auditLog('transcript.recap_edited', { meetingRef: auditMeetingRef(parsed.data.file) })
-      await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
-        force: true,
-        reingest: true
-      })
-      void scheduleRebuild().catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error)
-        mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
-      })
+      // A tick is no new fact: nothing is read again.
+      if (ticksOnly) await acknowledgeEdit(getSettings(), parsed.data.file, before)
+      else {
+        await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
+          force: true,
+          reingest: true
+        })
+        void scheduleRebuild().catch((error) => {
+          const detail = error instanceof Error ? error.message : String(error)
+          mainLog.warn(`[graphify] rebuild after a recap edit failed: ${detail}`)
+        })
+      }
     }
     return result
   })
@@ -369,8 +393,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const parsed = SetCrmPushedPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const s = getSettings()
+    const before = await versionOf(s, parsed.data.file)
     const result = await setMeetingCrmPushed(s, parsed.data.file, parsed.data.key)
-    if (result.ok) await acknowledgeEdit(s, parsed.data.file)
+    if (result.ok) await acknowledgeEdit(s, parsed.data.file, before)
     return result
   })
 
@@ -382,9 +407,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const parsed = SetPushMarkerPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const s = getSettings()
+    const before = await versionOf(s, parsed.data.file)
     const result = await setMeetingPushMarker(s, parsed.data.file, parsed.data.field, parsed.data.key)
     // A marker is a metadata-only write: acknowledge it like the CRM flag, never rebuild the brain (Q04b).
-    if (result.ok) await acknowledgeEdit(s, parsed.data.file)
+    if (result.ok) await acknowledgeEdit(s, parsed.data.file, before)
     return result
   })
 

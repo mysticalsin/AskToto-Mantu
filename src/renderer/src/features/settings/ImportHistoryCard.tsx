@@ -12,7 +12,12 @@ export interface ExternalImportOutcome {
   cancelled?: boolean
   imported: number
   skipped: number
+  empty?: number
+  failed?: number
+  expired?: number
   scanned: number
+  /** One entry per file or folder that could not be read. */
+  errors?: string[]
   error?: string
 }
 
@@ -46,11 +51,20 @@ function resolveBridge(propApi?: ExternalImportBridge): ExternalImportBridge | n
 
 /** Formats a clear deduped summary sentence for a completed import run. */
 export function formatImportSummary(result: ExternalImportOutcome): string {
-  if (result.imported === 0 && result.skipped === 0) {
+  const { imported, skipped, empty = 0, failed = 0, expired = 0, errors = [] } = result
+  const extra = [
+    empty ? `${empty} ${empty === 1 ? 'file was' : 'files were'} empty.` : '',
+    errors.length ? `${errors.length} ${errors.length === 1 ? 'item' : 'items'} could not be read.` : '',
+    failed ? `${failed} ${failed === 1 ? 'item' : 'items'} could not be saved.` : '',
+    expired
+      ? `${expired} ${expired === 1 ? 'item was' : 'items were'} left out: older than your auto-delete limit.`
+      : ''
+  ].filter(Boolean)
+  if (imported === 0 && skipped === 0 && extra.length === 0) {
     return 'No importable items found in that location.'
   }
-  const itemWord = result.imported === 1 ? 'item' : 'items'
-  return `Imported ${result.imported} new ${itemWord}, skipped ${result.skipped} already imported.`
+  const itemWord = imported === 1 ? 'item' : 'items'
+  return [`Imported ${imported} new ${itemWord}, skipped ${skipped} already imported.`, ...extra].join(' ')
 }
 
 export function ImportHistoryCard({

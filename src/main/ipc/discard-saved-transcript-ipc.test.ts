@@ -57,7 +57,7 @@ function setup(overrides: Partial<DiscardSavedTranscriptIpcDependencies> = {}) {
     auditLog: vi.fn() as never,
     publishMeetingCard: vi.fn(async () => {}) as never,
     warn: vi.fn(),
-    exciseDeletedMeeting: vi.fn(async () => ({ gone: true })),
+    exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: true })),
     requestSourceRefresh: vi.fn(async () => {}),
     ...overrides
   }
@@ -109,8 +109,18 @@ describe('discard saved transcript IPC', () => {
     expect(deps.deleteMeetingAtPath).toHaveBeenCalledWith(settings, path)
     expect(receipts.markDurablePathDiscarded).toHaveBeenCalledWith(path, 7)
     expect(deps.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
+    expect(deps.requestSourceRefresh).not.toHaveBeenCalled()
     expect(releaseFence).toHaveBeenCalledOnce()
     expect(receipts.releaseMeetingSeal).toHaveBeenCalledWith(100, 7)
+  })
+
+  it('has the other meetings read again only when the removal could not finish', async () => {
+    const { handler, deps, durable } = setup({
+      exciseDeletedMeeting: vi.fn(async () => ({ gone: true, complete: false }))
+    })
+    durable.push({ path: join(folder, 'a.md'), settings })
+    await expect(handler(event, { startedAt: 100, title: 'Standup' })).resolves.toMatchObject({ ok: true })
+    expect(deps.requestSourceRefresh).toHaveBeenCalledWith(settings)
   })
 
   it('keeps files when the confirmation is cancelled', async () => {

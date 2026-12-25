@@ -3,6 +3,7 @@ import { mountComponent } from '../test-helpers/hook-runtime'
 import { BrainView } from './BrainView'
 import { AttentionSection, BrainFirstParts } from './brain/BrainFirstParts'
 import { createEarlyParts } from './brain/early-parts'
+import { TimeSavedCard } from './brain/TimeSavedCard'
 
 vi.mock('react', async (original) =>
   (await import('../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -40,6 +41,23 @@ describe('the Intelligence tab while the knowledge base is still being read', ()
   it('draws nothing before the status says there is something in the brain', () => {
     const nothing = { timeSaved: null, attention: null, meetings: null }
     expect(BrainFirstParts({ ...nothing, status: null })).toBeNull()
+  })
+
+  it('leads from the estimate to the settings page that holds it', () => {
+    const onOpenSettings = vi.fn()
+    const view = mountComponent(BrainFirstParts, {
+      status: { meetings: 7 } as never,
+      timeSaved: { usageStats: {} as never, assumptions: {} as never },
+      attention: null,
+      meetings: null,
+      onOpenSettings
+    })
+    view
+      .all()
+      .find((el) => el.type === TimeSavedCard)
+      ?.props.onAdjust()
+    expect(onOpenSettings).toHaveBeenCalledWith('intelligence')
+    view.unmount()
   })
 
   it('opens a record only once there is one to show, and an unread transcript at any time', () => {

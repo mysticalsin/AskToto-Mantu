@@ -173,7 +173,7 @@ import {
 import { createStream } from './llm'
 import { cappedNotice } from './llm/capped-notice'
 import { NO_SCREEN_TEXT_MESSAGE, settleScreenAsk } from './features/screen-ocr/empty-screen'
-import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
+import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker, transientSentence } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
 import { isBudgetExhausted, resetHeadroom } from './llm/usage-headroom'
 import {
@@ -7537,7 +7537,7 @@ function registerIpc(): void {
               isProxyOperatorFault(message)
               ? stripProxyFaultMarker(message)
               : isTransient(message)
-                ? "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
+                ? transientSentence(message, def.label)
                 : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
                   // the inline copy missed the current "authenticated credential" wording, so a dead Dust
                   // session surfaced its raw 401 instead of this reconnect prompt.
@@ -8534,17 +8534,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         whenUnattendedMayRun('retention')
           .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
           .then((r) => {
-            if (r.deleted > 0) {
-              auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
-              // Not awaited (the sweep must not hold the interval), but the rejection is observed: a transient
-              // index.json write failure must not write a crash log (MQA-075). The 60s reconcile asks again.
-              void requestSourceRefresh(getSettings()).catch((e) =>
-                mainLog.warn(
-                  '[brain] source refresh after retention sweep failed:',
-                  e instanceof Error ? e.message : String(e)
-                )
-              )
-            }
+            // Each delete took its meeting out of the brain, so nothing is read again. The sweep itself asks for
+            // the full read when a removal could not finish.
+            if (r.deleted > 0) auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
           })
           .catch(() => {
             /* best-effort — never block startup or the interval */

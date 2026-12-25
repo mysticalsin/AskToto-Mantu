@@ -105,12 +105,12 @@ export function BrainFirstParts({
   attention: AttentionItem[] | null
   meetings: MeetingSummary[] | null
   onOpenMeeting?: (file: string) => void
-  onOpenSettings?: () => void
+  onOpenSettings?: (tab?: 'intelligence') => void
 }): JSX.Element | null {
   if (!status || status.meetings === 0) return null
   return (
     <>
-      {timeSaved && <TimeSavedCard {...timeSaved} nextSteps={0} onAdjust={() => onOpenSettings?.()} />}
+      {timeSaved && <TimeSavedCard {...timeSaved} nextSteps={0} onAdjust={() => onOpenSettings?.('intelligence')} />}
       <BrainTiles ingested={status.meetings} status={status} />
       {attention && <AttentionSection items={attention} onOpenMeeting={onOpenMeeting} />}
       {meetings && (

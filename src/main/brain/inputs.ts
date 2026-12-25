@@ -13,6 +13,7 @@ import type { BrainIndex } from '@shared/brain'
 import { fnv1a } from '@shared/hash'
 import { storageAt, classifyAll } from '../infra/storage/meetings-storage'
 import type { ContentVersion, StorageGateway } from '../infra/storage/gateway'
+import { admitSource, type WorkTrigger } from '../infra/scheduler/policy'
 import { canonicalPath, readStableRegularFile } from '../infra/storage/stable-read'
 import { decodeSavedMeetingAsync, resolveMeetingsFolder } from '../transcripts'
 import { mainLog } from '../logger'
@@ -193,6 +194,21 @@ export function hasIncompleteSource(scan: SourceScan, idx: BrainIndex): boolean 
     if (folder.sources.some((source) => source.local && !idx.ingested[source.key]?.ok)) return true
   }
   return false
+}
+
+/**
+ * Whether a scan that nobody asked for would find something to do: a meeting that may be read now, one that changed or
+ * is gone, or a finished request to close. Without that it must not cost one of the day's runs.
+ */
+export function scanIsDue(scan: SourceScan, idx: BrainIndex, trigger: WorkTrigger, now = Date.now()): boolean {
+  if (idx.sourceRefreshRequested || hasSourceDrift(scan, idx)) return true
+  if (!hasIncompleteSource(scan, idx)) return idx.backfillRequested
+  return scan.some((folder) =>
+    folder.sources.some((source) => {
+      const record = idx.ingested[source.key]
+      return source.local && !record?.ok && admitSource(record, source, trigger, now).action !== 'hold'
+    })
+  )
 }
 
 export function countUnextracted(scan: SourceScan, idx: BrainIndex): number {

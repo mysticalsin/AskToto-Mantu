@@ -32,7 +32,8 @@ export function decisionPayload({ entityKind, entityId, field, expectedValue }: 
  *
  * On success the correction-engine's markBrainChanged bump reaches this view on the next
  * useDashboardData revision poll (~2s) — no local data mutation here; the field simply drops out of
- * `field_state` once the reload lands, and this button disappears with it.
+ * `field_state` once the reload lands, and this button disappears with it. Until then it stays pending: a second
+ * click would be refused, and say "failed" about a value that was taken.
  */
 export function AcceptSuggestion(props: Props) {
   const [status, setStatus] = useState<'idle' | 'pending' | 'error'>('idle')
@@ -42,7 +43,7 @@ export function AcceptSuggestion(props: Props) {
     setStatus('pending')
     try {
       const r = await window.intelligence.fieldDecision(decisionPayload(props, decision))
-      setStatus(r.ok ? 'idle' : 'error')
+      if (!r.ok) setStatus('error')
     } catch {
       setStatus('error')
     }

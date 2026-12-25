@@ -752,6 +752,19 @@ describe('recall — updateMeetingRecap', () => {
     expect(read.ok && read.recap).toBe('Speaker 1 was misheard: it was Bo.')
   })
 
+  it('says when only the boxes of tasks changed, and not when a word or the status did', async () => {
+    const file = await saveMeeting(testSettings, meeting)
+    const ticked = meeting.recap!.replace('- Send deck', '- [x] Send deck')
+    expect(await updateMeetingRecap(testSettings, file, ticked)).toEqual({ ok: true, ticksOnly: true })
+    const unticked = ticked.replace('[x]', '[ ]')
+    expect(await updateMeetingRecap(testSettings, file, unticked)).toEqual({ ok: true, ticksOnly: true })
+    expect(await updateMeetingRecap(testSettings, file, unticked)).toEqual({ ok: true })
+    expect(await updateMeetingRecap(testSettings, file, ticked.replace('deck', 'plan'))).toEqual({ ok: true })
+    expect(await updateMeetingRecap(testSettings, file, meeting.recap!.replace('deck', 'plan'), 'complete')).toEqual({
+      ok: true
+    })
+  })
+
   it('rewrites only the recap section; recallRead returns the edit and the transcript still parses', async () => {
     const file = await saveMeeting(testSettings, meeting)
     const edited = '## Overview:\nAlice (not Bob) owns the deck.\n\n## Action items:\n- Send deck (Alice)'

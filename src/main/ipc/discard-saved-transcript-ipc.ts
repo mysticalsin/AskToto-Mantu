@@ -134,16 +134,19 @@ export function registerDiscardSavedTranscriptIpc(deps: DiscardSavedTranscriptIp
           const detail = error instanceof Error ? error.message : String(error)
           deps.warn(`[publish] could not remove the note card for a deleted meeting: ${detail}`)
         })
+        let complete = false
         await deps
           .exciseDeletedMeeting(entry.settings, safeName)
-          .then(({ gone }) => {
-            if (!gone) deps.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
+          .then((removed) => {
+            complete = removed.complete
+            if (!removed.gone) deps.warn(`[brain] extraction for a deleted meeting could not be removed: ${safeName}`)
           })
           .catch((error) => {
             const detail = error instanceof Error ? error.message : String(error)
             deps.warn(`[brain] excise failed for a deleted meeting: ${detail}`)
           })
-        await deps.requestSourceRefresh(entry.settings)
+        // As in recall-ipc: the other meetings are read again only when this removal could not finish.
+        if (!complete) await deps.requestSourceRefresh(entry.settings)
       }
       return { ok: true, deletedPaths }
     } finally {

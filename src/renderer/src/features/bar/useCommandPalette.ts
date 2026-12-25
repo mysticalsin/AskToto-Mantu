@@ -12,6 +12,7 @@ import {
   type CommandPaletteState
 } from '../../lib/command-palette'
 import { isMac, isWindows } from '../../lib/keys'
+import { ipcErrorMessage } from '../../lib/save-failure'
 import type { RecentMeetingRef } from '../../components/CompanyPrepPanel'
 import type { QuickKind } from '../../components/QuickActions'
 
@@ -123,7 +124,7 @@ export async function importMeetingAudioFromCommand(onOpenHistory?: () => void, 
     afterRun?.()
     onOpenHistory?.()
   } catch (caught) {
-    reportImportCommandError(caught instanceof Error ? caught.message : 'Could not start the import.')
+    reportImportCommandError(ipcErrorMessage(caught, 'Could not start the import.'))
     onOpenHistory?.()
   }
 }

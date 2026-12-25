@@ -39,6 +39,7 @@ function previewMessage(error: string): string {
   if (error === 'refused') return 'This page cannot be shared.'
   if (error === 'invalid') return 'That page is not in the brain.'
   if (error === 'signed-out') return 'Sign in to share a page.'
+  if (error === 'unavailable') return 'Sharing is not set up on this computer.'
   return 'Share is not available.'
 }
 

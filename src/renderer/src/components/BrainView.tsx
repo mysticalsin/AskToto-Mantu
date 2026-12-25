@@ -84,7 +84,7 @@ export function BrainView({
   onOpenMeeting?: (file: string) => void
   /** Opens Settings → AI — this view and Settings live in the same window, so this is just a `setView`
    *  swap in App.tsx, not a new cross-window mechanism. Wired into the no-provider CTAs below. */
-  onOpenSettings?: () => void
+  onOpenSettings?: (tab?: 'intelligence') => void
   /** Optional: called once the full Mantu Intelligence dashboard window actually opened successfully —
    *  App.tsx uses this to minimize this in-bar glance panel so it isn't fighting the new window for
    *  screen space. Never called on failure (the error stays visible in THIS panel for the user to read). */
@@ -555,7 +555,7 @@ export function BrainView({
           {!canIndex && meetings.length > 0 && (
             <div className="flex flex-col items-center gap-0.5 text-[11px] text-[color:var(--color-ink-3)]">
               <span>{NO_PROVIDER_INDEX_COPY}</span>
-              {onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
+              {onOpenSettings && <TextButton onClick={() => onOpenSettings()}>Open Settings</TextButton>}
             </div>
           )}
           <button
@@ -625,7 +625,7 @@ export function BrainView({
                 {!canIndex && ' Connect an AI provider in Settings to ingest them.'}
               </span>
               <span className="flex shrink-0 items-center gap-1">
-                {!canIndex && onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
+                {!canIndex && onOpenSettings && <TextButton onClick={() => onOpenSettings()}>Open Settings</TextButton>}
                 <IntelligenceUpdateButton
                   variant="retry"
                   updating={backfilling || statusWorking}
@@ -641,7 +641,7 @@ export function BrainView({
             usageStats={usageStats}
             assumptions={timeSavedAssumptions}
             nextSteps={nextStepsCount}
-            onAdjust={() => onOpenSettings?.()}
+            onAdjust={() => onOpenSettings?.('intelligence')}
           />
 
           <BrainTiles ingested={ingested} status={status} />

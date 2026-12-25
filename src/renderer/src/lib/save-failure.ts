@@ -18,3 +18,8 @@ export function saveFailureReason(err: unknown): string {
   if (/\bENOENT\b/.test(raw)) return 'your meetings folder is missing. Choose a folder, then press Save.'
   return raw
 }
+
+/** The sentence main threw, without the channel wrapper. */
+export function ipcErrorMessage(caught: unknown, fallback: string): string {
+  return caught instanceof Error ? caught.message.replace(IPC_INVOKE_WRAPPER, '') : fallback
+}

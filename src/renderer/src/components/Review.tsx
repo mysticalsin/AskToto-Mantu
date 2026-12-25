@@ -85,7 +85,7 @@ export {
 import {
   INCOMPLETE_RECAP_COPY,
   RecapBody,
-  applyInlineRecapTags,
+  applyInlineRecapChange,
   coldCallHasPeopleToFollowUp,
   displayedRecapText,
   saveStatusLine
@@ -340,15 +340,15 @@ export const Review = memo(function Review({
 
   const owed = useOwedRecap(savedPath, isPastMeeting && onOpenPastMeeting)
   const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving && !owed
-  const handleTagsChange = (nextTags: string[]): void =>
-    applyInlineRecapTags({
+  const changeRecap = (change: (text: string) => string): void =>
+    applyInlineRecapChange({
       savedPath,
       savedPathRef,
       recapSaving,
       recapText,
       recapBase: recap?.text ?? '',
       prevEdited: editedRecap,
-      nextTags,
+      change,
       setEditedRecap,
       setRecapEditError,
       onUpdateRecap,
@@ -1115,7 +1115,7 @@ export const Review = memo(function Review({
               mode={mode}
               editable={canEditRecap}
               onDoubleClickEdit={canEditRecap ? startEditRecap : undefined}
-              onTagsChange={canEditRecap ? handleTagsChange : undefined}
+              onChange={canEditRecap ? changeRecap : undefined}
             />
             {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
           </div>

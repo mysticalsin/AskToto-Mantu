@@ -66,7 +66,7 @@ Crash reporting uploads are disabled (`crashReporter.start({ uploadToServer: fal
 - **Egress guard coverage gaps:** `egressAllowlist` governs Node `fetch` and Chromium `webRequest`. Raw `https.request` sockets (MSAL token client), `ws` WebSocket clients (speech relay and direct live speech sockets), and child processes (CLI providers, stdio MCP servers) bypass the guard. Enforce strict egress boundaries for those paths at the OS firewall or corporate proxy (`docs/NETWORK-EGRESS.md`).
 - **Additional tracked hardening items:**
   - `src/shared/redact.ts` retains email addresses and phone numbers and does not rewrite the user's own typed question.
-  - External import handlers accept renderer-supplied folder paths checked for length only (`src/main/ipc/external-import-ipc.ts:64-69`); constraining imports to dialog-selected paths is tracked as follow-up work.
+  - External import handlers accept renderer-supplied folder paths checked for length only (`OptionalPathPayloadSchema` in `src/main/ipc/external-import-ipc.ts`); constraining imports to dialog-selected paths is tracked as follow-up work.
   - `asr-model:` responses include `Access-Control-Allow-Origin: *` (`src/main/asr-model-protocol.ts`).
   - Packaged builds default to unlimited transcript retention (`transcriptRetentionDays: 0`, F8) and require policy configuration to enforce retention limits.
   - `ASKTOTO_ALLOW_NO_SSO` behavior in `src/main/auth-enforcement.ts:38-41` (F7) is tracked for restriction to unpackaged/inspector launches or signed admin policy.

@@ -269,7 +269,8 @@ describe('residue before retraction (the bug)', () => {
 describe('deleting meeting A (BRAIN-S1)', () => {
   it('leaves no trace of A in any store while B survives, with no provider', async () => {
     rmSync(join(folder, A))
-    await exciseDeletedMeeting(s, A)
+    expect(await exciseDeletedMeeting(s, A)).toEqual({ gone: true, complete: true })
+    expect(readIndex(s).sourceRefreshRequested).toBeFalsy() // B is not read again
     expect(filesContaining(MARK)).toEqual([])
     expect(filesContaining(A)).toEqual([])
     // B's data is intact.
@@ -284,6 +285,16 @@ describe('deleting meeting A (BRAIN-S1)', () => {
     expect(readIndex(s).ingested[A]).toBeUndefined()
     expect(readIndex(s).ingested[B]).toBeDefined()
     expect(readIndex(s).warnings).toEqual(['BRAVO stale deal Bob'])
+  })
+
+  it('keeps the row of a meeting whose stored reading could not be removed, so that the reconcile tick cleans up', async () => {
+    rmSync(join(folder, A))
+    const stored = join(brainDir(s), 'meetings', `${slugify(A)}.json`)
+    rmSync(stored)
+    mkdirSync(join(stored, 'held'), { recursive: true }) // a folder stands for a file another program holds
+    expect(await exciseDeletedMeeting(s, A)).toMatchObject({ gone: false, complete: false })
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(readIndex(s).ingested[B]).toBeDefined()
   })
 
   it('deletes entities no surviving meeting supports, and keeps only the human fields of a pinned one', async () => {

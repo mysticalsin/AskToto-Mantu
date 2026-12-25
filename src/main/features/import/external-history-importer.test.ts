@@ -1,13 +1,30 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   importDictationArchive,
   importTranscriptFolder,
   parseDictationSqliteArchive,
   scanZoomRecordings
 } from './external-history-importer'
+
+/** Names a listing shows as plain files although they cannot be read, as a cloud-only file does while offline. */
+const unreadable = vi.hoisted(() => new Set<string>())
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const readdir = async (...args: Parameters<typeof actual.readdir>): Promise<unknown> => {
+    const entries = (await actual.readdir(...args)) as unknown as {
+      name: string
+      isFile(): boolean
+      isDirectory(): boolean
+    }[]
+    return entries.map((entry) =>
+      unreadable.has(entry.name) ? { name: entry.name, isFile: () => true, isDirectory: () => false } : entry
+    )
+  }
+  return { ...actual, readdir }
+})
 
 const tempDirs: string[] = []
 
@@ -56,6 +73,39 @@ describe('scanZoomRecordings', () => {
     expect(second.skipped).toBe(1)
     expect(second.items).toEqual([])
   })
+
+  it('leaves a recording whose transcript gives no answer for the next import, and says so', async () => {
+    const root = await makeTempDir()
+    const meetingDir = join(root, '2026-04-12 14.30.00 Weekly Architecture Review')
+    // A folder where the transcript belongs: listed as a file by the stand-in below, and every read of it fails.
+    await mkdir(join(meetingDir, 'late.vtt'), { recursive: true })
+    await writeFile(join(meetingDir, 'audio_only.m4a'), Buffer.from('fake-m4a-bytes'))
+    unreadable.add('late.vtt')
+
+    const first = await scanZoomRecordings(root)
+    expect(first).toMatchObject({ items: [], scanned: 1, skipped: 0 })
+    expect(first.errors).toEqual([expect.stringContaining('Could not read ')])
+
+    unreadable.clear()
+    await rm(join(meetingDir, 'late.vtt'), { recursive: true })
+    await writeFile(
+      join(meetingDir, 'late.vtt'),
+      'WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n<v Alice Martin>Welcome.</v>\n'
+    )
+    const second = await scanZoomRecordings(root)
+    expect(second.errors).toEqual([])
+    expect(second.items).toMatchObject([{ transcriptText: 'Alice Martin: Welcome.' }])
+  })
+
+  it('names a recording without a usable topic by a word and its date', async () => {
+    const root = await makeTempDir()
+    for (const folder of ['2026-04-12 14.30.00', '2026-04-13 09.00.00 1-1']) {
+      await mkdir(join(root, folder), { recursive: true })
+      await writeFile(join(root, folder, 'meeting_saved_chat.txt'), `Talk of ${folder}`)
+    }
+    const { items } = await scanZoomRecordings(root)
+    expect(items.map((item) => item.title)).toEqual(['Zoom Recording 2026-04-12', 'Zoom Recording 1-1'])
+  })
 })
 
 describe('importTranscriptFolder', () => {
@@ -92,6 +142,14 @@ describe('importTranscriptFolder', () => {
     })
     expect(rerun.items).toEqual([])
     expect(rerun.skipped).toBe(4)
+  })
+
+  it('keeps the date of a file that is called only by it, since History drops a title without letters', async () => {
+    const dir = await makeTempDir()
+    await writeFile(join(dir, '2026-05-01.txt'), 'We met.')
+    await writeFile(join(dir, 'short.md'), '# Q3\nWe met again.')
+    const { items } = await importTranscriptFolder(dir)
+    expect(items.map((item) => item.title)).toEqual(['Imported Transcript 2026 05 01', 'Imported Transcript Q3'])
   })
 })
 

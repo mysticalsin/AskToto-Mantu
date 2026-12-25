@@ -132,6 +132,6 @@ describe('the result of an erasure that took the record off the page', () => {
     const gone = m.one((e) => e.type === RecordGone, 'what stands in place of the record')
     const text = (told: string): string => mountComponent(RecordGone, { told }).text()
     expect(text(gone.props.told)).toBe('Forgotten. 4 items removed from the brain.')
-    expect(text('')).toContain('It may have been merged into another entity.')
+    expect(text('')).toContain('It was merged into another one, or none of its meetings counts for it any more.')
   })
 })
