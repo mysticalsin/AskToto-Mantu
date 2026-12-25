@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { RotateCcw, Save } from 'lucide-react'
+import { Check, RotateCcw, Save } from 'lucide-react'
 import type { AnswerState } from '../../lib/ask-types'
 import { confirmAction } from '../../lib/navigation-guard'
 import type { ConfirmActionInput, NavigationGuardService } from '../../lib/navigation-guard'
@@ -35,6 +35,10 @@ export function FinishingNote(): JSX.Element {
 }
 
 export const ALREADY_SAVED = 'Already saved to your meetings folder.'
+
+/** MEETINGS-FR-27: a meeting saves on its own at Stop, so the Review row says Saved instead of a greyed Save. */
+export const SAVED_LABEL = 'Saved'
+export const SAVED_TITLE = 'Saved automatically to your meetings folder.'
 
 export const WAIT_FOR_SUMMARY = 'Wait for the summary to finish before saving.'
 
@@ -188,7 +192,24 @@ export function saveBlockedReason(
   return undefined
 }
 
-/** Save for the meeting on screen. Disabled with a reason, and busy from the click until a promise settles. */
+/** Quiet mark for a meeting that is already saved. Not a control: there is nothing left to do. */
+function SavedMark(): JSX.Element {
+  return (
+    <span
+      role="status"
+      title={SAVED_TITLE}
+      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[color:var(--color-ink-2)]"
+    >
+      <Check size={11} aria-hidden="true" className="text-[var(--color-success)]" />
+      {SAVED_LABEL}
+    </span>
+  )
+}
+
+/**
+ * Save for the meeting on screen. Disabled with a reason, and busy from the click until a promise settles.
+ * Once the meeting is saved (automatically at Stop, or by this button) it turns into the Saved mark.
+ */
 export function ReviewSaveButton({
   onSave,
   lines,
@@ -213,6 +234,7 @@ export function ReviewSaveButton({
     []
   )
   const blocked = saveBlockedReason(lines, savedPath, streaming, emptyWhy)
+  if (savedPath && phase !== 'saving') return <SavedMark />
   const onClick = (): void => {
     if (blocked || busy.current) return
     busy.current = true

@@ -6,6 +6,8 @@ import {
   EmptyMeetingNote,
   NOTHING_TO_SAVE,
   NOTHING_TO_SAVE_OR_GENERATE,
+  ReviewSaveButton,
+  SAVED_TITLE,
   WAIT_FOR_SUMMARY,
   coachingCanGenerate,
   confirmEmptyDisregard,
@@ -71,6 +73,27 @@ describe('Empty meeting (PE-8)', () => {
     expect(coachingCanGenerate([{ text: 'hello', provisional: true }])).toBe(false)
     expect(coachingCanGenerate([{ text: 'hello', provisional: true }, { text: ' \n ' }])).toBe(false)
     expect(coachingCanGenerate([{ text: 'The pilot starts Friday.' }])).toBe(true)
+  })
+
+  it('MEETINGS-AC-31: shows a quiet Saved mark, not a greyed Save button, once the meeting is saved', () => {
+    const saved = renderToStaticMarkup(
+      <ReviewSaveButton onSave={() => undefined} lines={2} savedPath="/notes/meeting.md" streaming={false} />
+    )
+    expect(saved).not.toContain('<button')
+    expect(saved).toContain('role="status"')
+    expect(saved).toContain(`title="${SAVED_TITLE}"`)
+    // The visible label, not the title attribute (which also contains the word).
+    expect(saved).toContain('Saved</span>')
+    expect(SAVED_TITLE).toBe('Saved automatically to your meetings folder.')
+  })
+
+  it('MEETINGS-AC-31: keeps Save as a button while the meeting is not saved yet', () => {
+    const unsaved = renderToStaticMarkup(
+      <ReviewSaveButton onSave={() => undefined} lines={2} savedPath={null} streaming={false} />
+    )
+    expect(unsaved).toContain('<button')
+    expect(unsaved).toContain('>Save</span>')
+    expect(unsaved).not.toContain('role="status"')
   })
 
   it('names every reason Save stays disabled, and lets a real listen through', () => {
