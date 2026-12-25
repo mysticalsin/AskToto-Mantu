@@ -588,13 +588,13 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
   }
 
   /**
-   * Presses until the press takes, and gives how many did nothing. The bar sits under the live lines and moves as
-   * they grow, so one press can land beside it; a person presses again.
+   * Presses until the press takes, and gives how many did nothing for 30 seconds. `press` itself repeats one before
+   * which the button had moved away, so these are the app's.
    */
   async function pressUntil(label, done, problem) {
     for (let missed = 0; missed < 3; missed++) {
       if (await sees(label)) await press(label, { timeoutMs: 30_000 })
-      if (await waitFor(done, 10_000, 'late').catch(() => false)) return missed
+      if (await waitFor(done, 30_000, 'late').catch(() => false)) return missed
     }
     const said = await evaluate(
       `[...document.querySelectorAll('[role=alert], [role=status]')].map((e) => e.innerText.trim()).filter(Boolean).join(' ')`
@@ -1347,7 +1347,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           const then = megabytes(lasting(last.list, third.list))
           figure(result, 'processes that stay, in the third', then, 'MB')
           figure(result, 'the same processes in the last', megabytes(stayed), 'MB', undefined, Math.round(then * 1.1))
-          figure(result, 'presses that did nothing', missed, '')
+          figure(result, 'presses that did nothing', missed, '', undefined, 0)
           await freeze(result, undefined, 1000)
           check(
             last.count === third.count,
