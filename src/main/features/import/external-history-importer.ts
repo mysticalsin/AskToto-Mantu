@@ -67,8 +67,11 @@ const VTT_VOICE_RE = /^<v(?:\.[^>\s]+)?\s+([^>]+)>(.*)$/i
 const VTT_META_RE = /^(?:WEBVTT|NOTE\b|Kind:|Language:)/
 
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-const readTextSafe = (filePath: string | null): Promise<string> =>
-  filePath ? readFile(filePath, 'utf8').catch(() => '') : Promise.resolve('')
+const readText = (filePath: string | null): Promise<string> =>
+  filePath ? readFile(filePath, 'utf8') : Promise.resolve('')
+/** A title with fewer than three letters is not kept by History, so a file called only by its date gets a word. */
+const titled = (title: string, kind: string): string =>
+  (title.match(/\p{L}/gu) ?? []).length >= 3 ? title : `${kind} ${title}`.trim()
 
 function sha256(parts: readonly string[]): string {
   const hash = createHash('sha256')
@@ -151,23 +154,23 @@ export async function scanZoomRecordings(
     const resolvedAudio = audioPath ?? fallbackAudio
     if (resolvedAudio || chatPath || transcriptPath) {
       scanned += 1
-      const [rawVtt, rawChat, audioSize] = await Promise.all([
-        readTextSafe(transcriptPath),
-        readTextSafe(chatPath),
-        resolvedAudio
-          ? stat(resolvedAudio)
-              .then((s) => String(s.size))
-              .catch(() => '0')
-          : Promise.resolve('0')
-      ])
+      // A part that gives no answer is not a missing one: the whole folder waits for the next import.
+      const read = await Promise.all([
+        readText(transcriptPath),
+        readText(chatPath),
+        resolvedAudio ? stat(resolvedAudio).then((s) => String(s.size)) : Promise.resolve('0')
+      ]).catch((error: unknown) => {
+        errors.push(`Could not read ${dirPath}: ${errMsg(error)}`)
+        return null
+      })
+      if (!read) return
+      const [rawVtt, rawChat, audioSize] = read
       const transcriptText = rawVtt ? parseWebVtt(rawVtt) : ''
       const chatText = rawChat.trim()
       const folderName = basename(dirPath)
       const match = ZOOM_DATE_RE.exec(folderName.trim())
       const recordedAt = match ? `${match[1]}T${match[2]}:${match[3]}:${match[4]}Z` : null
-      const title = match
-        ? (match[5] ?? '').trim() || `Zoom Recording ${match[1]}`
-        : folderName.trim() || 'Zoom Recording'
+      const title = titled(match ? (match[5] ?? '').trim() || match[1]! : folderName.trim(), 'Zoom Recording')
       const contentHash = sha256(['zoom-meeting', folderName, audioSize, transcriptText, chatText])
       if (seen.has(contentHash)) skipped += 1
       else {
@@ -202,10 +205,10 @@ function extractTitleFromText(text: string, fallbackStem: string): string {
     const trimmed = line.trim()
     if (!trimmed) continue
     const heading = /^#{1,3}\s+(.+)$/.exec(trimmed)
-    if (heading?.[1]) return heading[1].trim()
+    if (heading?.[1]) return titled(heading[1].trim(), 'Imported Transcript')
     break
   }
-  return fallbackStem.replace(/[_-]+/g, ' ').trim() || 'Imported Transcript'
+  return titled(fallbackStem.replace(/[_-]+/g, ' ').trim(), 'Imported Transcript')
 }
 
 /** Imports .md, .txt, .vtt, and .srt files read-only into normalized transcript items. */

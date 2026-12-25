@@ -9,6 +9,7 @@ import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
 import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
 import {
   acknowledgeMetadataEdit,
+  meetingSourceVersion,
   brainBackfillProgress,
   enqueueIngest,
   reconcileMeetingsInBackground,
@@ -254,6 +255,17 @@ describe('source drift: per-meeting re-ingest and a budgeted rebuild (Q04 / D8-1
     await vi.waitFor(() => expect(createStreamMock).toHaveBeenCalled(), { timeout: 15_000 })
     await waitForIdle()
     expect(readDeal(getSettings(), 'survivor')).toBeNull()
+  })
+
+  it('a tick on a meeting changed elsewhere leaves that change to be read', async () => {
+    await seedIndex({ aStale: true })
+    const file = join(meetingsFolder, 'a.md')
+    await acknowledgeMetadataEdit(getSettings(), file, await meetingSourceVersion(file))
+    await acknowledgeMetadataEdit(getSettings(), file, null)
+    expect(readIndex(getSettings()).ingested['a.md']?.sourceVersion).toBe('stale-version')
+
+    await acknowledgeMetadataEdit(getSettings(), file, 'stale-version')
+    expect(readIndex(getSettings()).ingested['a.md']?.sourceVersion).toBe(await meetingSourceVersion(file))
   })
 
   it('acknowledging a meeting that is not ingested ok adds no record', async () => {

@@ -203,7 +203,8 @@ describe('team-transcript ingest', () => {
     // This profile has no AI, so the edit is noticed and waits for one. The rest of the brain is left alone.
     expect(await startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
     await settleBrainWritesForTests()
-    expect(readIndex(getSettings())).toMatchObject({ backfillRequested: true, sourceRefreshRequested: false })
+    expect(readIndex(getSettings()).sourceRefreshRequested).toBeFalsy()
+    expect(readIndex(getSettings()).ingested[key]?.sourceVersion).toBe('stale-version')
   })
 
   it('MQA-160 — an unavailable shared folder is never read as a deleted team transcript', async () => {

@@ -8534,8 +8534,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         whenUnattendedMayRun('retention')
           .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
           .then((r) => {
-            // Each delete took its meeting out of the brain, so nothing is read again. What a delete could not
-            // finish keeps its row, and the 60s reconcile cleans up.
+            // Each delete took its meeting out of the brain, so nothing is read again. The sweep itself asks for
+            // the full read when a removal could not finish.
             if (r.deleted > 0) auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
           })
           .catch(() => {

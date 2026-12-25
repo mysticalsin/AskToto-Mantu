@@ -68,13 +68,12 @@ export async function keepApart(s: Settings, a: string, b: string): Promise<{ ok
   return { ok: true }
 }
 
-/** The person's answer is saved by now, so pages that could not be written do not undo it: the next update writes them. */
-const republish = async (s: Settings, ids: readonly string[]): Promise<void> => {
-  try {
-    await publishRenamed(s, 'account', ids)
-  } catch (error) {
+/** Not awaited: a company can have hundreds of meetings. The person's answer is saved by now, so pages that could not
+ *  be written do not undo it: the next update writes them. */
+function republish(s: Settings, ids: readonly string[]): void {
+  void publishRenamed(s, 'account', ids).catch((error) => {
     mainLog.warn(`[brain] pages after a company merge: ${error instanceof Error ? error.message : String(error)}`)
-  }
+  })
 }
 
 /** Merges the pair `from` into `into`, only if it is a current suggestion. */
@@ -87,7 +86,7 @@ export async function mergeSuggested(
   const result = await mergeEntities(s, { kind: 'account', fromId: from, intoId: into })
   if (result.ok) {
     merged.set(result.seq!, [from, into])
-    await republish(s, [from, into])
+    republish(s, [from, into])
   }
   return result
 }
@@ -101,7 +100,7 @@ export async function undoMerge(s: Settings, seq: number): Promise<{ ok: boolean
   const result = await unmergeEntities(s, { targetSeq: seq })
   if (result.ok) {
     merged.delete(seq)
-    await republish(s, pair)
+    republish(s, pair)
   }
   return result
 }

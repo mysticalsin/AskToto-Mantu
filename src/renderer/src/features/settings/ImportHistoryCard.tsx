@@ -14,7 +14,10 @@ export interface ExternalImportOutcome {
   skipped: number
   empty?: number
   failed?: number
+  expired?: number
   scanned: number
+  /** One entry per file or folder that could not be read. */
+  errors?: string[]
   error?: string
 }
 
@@ -48,10 +51,14 @@ function resolveBridge(propApi?: ExternalImportBridge): ExternalImportBridge | n
 
 /** Formats a clear deduped summary sentence for a completed import run. */
 export function formatImportSummary(result: ExternalImportOutcome): string {
-  const { imported, skipped, empty = 0, failed = 0 } = result
+  const { imported, skipped, empty = 0, failed = 0, expired = 0, errors = [] } = result
   const extra = [
     empty ? `${empty} ${empty === 1 ? 'file was' : 'files were'} empty.` : '',
-    failed ? `${failed} ${failed === 1 ? 'item' : 'items'} could not be saved.` : ''
+    errors.length ? `${errors.length} ${errors.length === 1 ? 'item' : 'items'} could not be read.` : '',
+    failed ? `${failed} ${failed === 1 ? 'item' : 'items'} could not be saved.` : '',
+    expired
+      ? `${expired} ${expired === 1 ? 'item was' : 'items were'} left out: older than your auto-delete limit.`
+      : ''
   ].filter(Boolean)
   if (imported === 0 && skipped === 0 && extra.length === 0) {
     return 'No importable items found in that location.'

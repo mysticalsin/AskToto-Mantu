@@ -32,7 +32,13 @@ import {
 import { getSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
-import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
+import {
+  acknowledgeMetadataEdit,
+  enqueueIngest,
+  exciseDeletedMeeting,
+  meetingSourceVersion,
+  requestSourceRefresh
+} from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
 import { pendingRetractions, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
@@ -79,10 +85,15 @@ export interface RecallIpcDependencies {
   backfillSpeakerNames: (file: string) => Promise<{ ok: boolean; named?: number; error?: string }>
 }
 
+/** The file's version ahead of a write, for acknowledgeEdit: null when the disk does not say. */
+async function versionOf(s: Settings, file: string): Promise<string | null> {
+  return (await meetingSourceVersion(join(resolveMeetingsFolder(s), basename(file))).catch(() => undefined)) ?? null
+}
+
 /** Records a metadata-only write as already ingested, so the drift tick never re-extracts it. Never throws. */
-async function acknowledgeEdit(s: Settings, file: string): Promise<void> {
+async function acknowledgeEdit(s: Settings, file: string, before?: string | null): Promise<void> {
   try {
-    await acknowledgeMetadataEdit(s, join(resolveMeetingsFolder(s), basename(file)))
+    await acknowledgeMetadataEdit(s, join(resolveMeetingsFolder(s), basename(file)), before)
   } catch (error) {
     mainLog.warn(
       `[brain] could not acknowledge a metadata edit: ${error instanceof Error ? error.message : String(error)}`
@@ -279,6 +290,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = UpdateRecapPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid edit request.' }
+    const before = await versionOf(getSettings(), parsed.data.file)
     const { ticksOnly, ...result } = await updateMeetingRecap(
       getSettings(),
       parsed.data.file,
@@ -288,7 +300,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     if (result.ok) {
       auditLog('transcript.recap_edited', { meetingRef: auditMeetingRef(parsed.data.file) })
       // A tick is no new fact: nothing is read again.
-      if (ticksOnly) await acknowledgeEdit(getSettings(), parsed.data.file)
+      if (ticksOnly) await acknowledgeEdit(getSettings(), parsed.data.file, before)
       else {
         await enqueueIngest(join(resolveMeetingsFolder(getSettings()), basename(parsed.data.file)), {
           force: true,
@@ -381,8 +393,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const parsed = SetCrmPushedPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const s = getSettings()
+    const before = await versionOf(s, parsed.data.file)
     const result = await setMeetingCrmPushed(s, parsed.data.file, parsed.data.key)
-    if (result.ok) await acknowledgeEdit(s, parsed.data.file)
+    if (result.ok) await acknowledgeEdit(s, parsed.data.file, before)
     return result
   })
 
@@ -394,9 +407,10 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
     const parsed = SetPushMarkerPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
     const s = getSettings()
+    const before = await versionOf(s, parsed.data.file)
     const result = await setMeetingPushMarker(s, parsed.data.file, parsed.data.field, parsed.data.key)
     // A marker is a metadata-only write: acknowledge it like the CRM flag, never rebuild the brain (Q04b).
-    if (result.ok) await acknowledgeEdit(s, parsed.data.file)
+    if (result.ok) await acknowledgeEdit(s, parsed.data.file, before)
     return result
   })
 

@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { brainDir, readIndex, slugify } from './brain/store'
 import { saveMeeting } from './transcripts'
 import { sweepExpiredMeetings } from './recall'
 import type { Settings } from '@shared/ipc'
@@ -10,7 +11,11 @@ import { useStorageForTests } from './infra/storage/meetings-storage'
 vi.mock('electron')
 
 let testSettings: Settings
-vi.mock('./store', () => ({ getSettings: () => testSettings }))
+vi.mock('./store', () => ({
+  getSettings: () => testSettings,
+  getApiKey: () => '',
+  getAllowedProviders: () => null
+}))
 
 const DAY = 24 * 60 * 60 * 1000
 
@@ -55,6 +60,23 @@ describe('retention sweep only purges files Métis provably wrote (SEC-T M6)', (
     const r = await sweepExpiredMeetings(30, deps)
     expect(r.deleted).toBe(1)
     expect(existsSync(old)).toBe(false)
+    expect(readIndex(testSettings).sourceRefreshRequested).toBeFalsy() // nothing is left to read again
+  })
+
+  it('has everything read afresh when what the second brain holds of a purged meeting could not be removed', async () => {
+    const old = await saveMeeting(testSettings, {
+      title: 'Old one',
+      mode: 'meeting',
+      startedAt: Date.now() - 100 * DAY,
+      lines: [],
+      recap: 'r'
+    })
+    // A folder stands for a stored reading that another program holds.
+    const stored = join(brainDir(testSettings), 'meetings', `${slugify(basename(old))}.json`)
+    mkdirSync(join(stored, 'held'), { recursive: true })
+
+    expect((await sweepExpiredMeetings(30, deps)).deleted).toBe(1)
+    expect(readIndex(testSettings).sourceRefreshRequested).toBe(true)
   })
 
   it('does not follow a symlink wearing a meeting name', async () => {

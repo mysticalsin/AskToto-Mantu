@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   requestSourceRefresh: vi.fn(async () => {}),
   enqueueIngest: vi.fn(async () => {}),
   acknowledgeMetadataEdit: vi.fn(async () => {}),
+  meetingSourceVersion: vi.fn(async (): Promise<string | undefined> => 'v1'),
   appendDebrief: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
   renameMeeting: vi.fn(async () => ({ ok: true })),
   updateMeetingRecap: vi.fn(async () => ({ ok: true })),
@@ -60,6 +61,7 @@ vi.mock('../logger', () => ({ auditLog: mocks.auditLog, mainLog: { warn: vi.fn()
 vi.mock('../brain/ingest', () => ({
   enqueueIngest: mocks.enqueueIngest,
   acknowledgeMetadataEdit: mocks.acknowledgeMetadataEdit,
+  meetingSourceVersion: mocks.meetingSourceVersion,
   exciseDeletedMeeting: mocks.exciseDeletedMeeting,
   requestSourceRefresh: mocks.requestSourceRefresh
 }))
@@ -537,7 +539,11 @@ describe('recall IPC', () => {
       expect(await handler(IPC.recallUpdateRecap)(event, { file: 'a.md', recap: '- [x] Send it' })).toEqual({
         ok: true
       })
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledExactlyOnceWith(settings, MEETING)
+      // With the version ahead of the write, so a change from outside that was not read yet stays unread.
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledExactlyOnceWith(settings, MEETING, 'v1')
+      expect(mocks.meetingSourceVersion.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.updateMeetingRecap.mock.invocationCallOrder[0]!
+      )
       expect(mocks.enqueueIngest).not.toHaveBeenCalled()
       expect(mocks.scheduleRebuild).not.toHaveBeenCalled()
       expect(mocks.auditLog).toHaveBeenCalledWith('transcript.recap_edited', expect.anything())
@@ -561,8 +567,8 @@ describe('recall IPC', () => {
       await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })
       await handler(IPC.recallSetCrmPushed)(event, { file: 'a.md', key: 'abc123' })
       expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledTimes(2)
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(1, settings, MEETING)
-      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING)
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(1, settings, MEETING, undefined)
+      expect(mocks.acknowledgeMetadataEdit).toHaveBeenNthCalledWith(2, settings, MEETING, 'v1')
       expect(mocks.enqueueIngest).not.toHaveBeenCalled()
       expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
     })
@@ -640,7 +646,7 @@ describe('recall IPC — honest flags and bounded debriefs (Q07)', () => {
     expect(await marker(event, { file: 'a.md', field: 'clickup_pushed', key: 'k1' })).toEqual({ ok: true })
     expect(mocks.setMeetingPushMarker).toHaveBeenCalledWith(settings, 'a.md', 'clickup_pushed', 'k1')
     // Metadata-only write (Q04b): acknowledged, never an ingest or a whole-brain refresh.
-    expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledWith(settings, join('/meetings', 'a.md'))
+    expect(mocks.acknowledgeMetadataEdit).toHaveBeenCalledWith(settings, join('/meetings', 'a.md'), 'v1')
     expect(mocks.enqueueIngest).not.toHaveBeenCalled()
     expect(mocks.requestSourceRefresh).not.toHaveBeenCalled()
   })

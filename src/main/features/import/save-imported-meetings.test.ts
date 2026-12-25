@@ -90,7 +90,7 @@ describe('saveImportedTranscripts', () => {
 
     await saveImportedTranscripts(deps, [items[0]!, twin])
 
-    expect(saved.map((meeting) => meeting.title)).toEqual(['a', 'a'])
+    expect(saved.map((meeting) => meeting.title)).toEqual([items[0]!.title, items[0]!.title])
     expect(hashes.size).toBe(2)
   })
 
@@ -101,15 +101,33 @@ describe('saveImportedTranscripts', () => {
     const deps: ImportedMeetingDeps = {
       ...base.deps,
       saveMeeting: async (settings, meeting, beforeReplace) => {
-        if (meeting.title === 'b') throw new Error('disk full')
+        if (meeting.lines[0]?.text === 'Two.') throw new Error('disk full')
         return base.deps.saveMeeting(settings, meeting, beforeReplace)
       }
     }
 
     await expect(saveImportedTranscripts(deps, items)).resolves.toEqual({ failed: 1 })
 
-    expect(base.events).toEqual(['saved a', 'remembered', 'saved c', 'remembered'])
+    expect(base.events).toEqual([
+      'saved Imported Transcript a',
+      'remembered',
+      'saved Imported Transcript c',
+      'remembered'
+    ])
     expect(base.hashes).toEqual(new Set([items[0]!.contentHash, items[2]!.contentHash]))
+  })
+
+  it('leaves out what auto-delete would remove again, counts it, and does not remember it as imported', async () => {
+    const dir = await makeFolder({ 'old call.txt': 'Old.', 'new call.txt': 'New.' })
+    const { items } = await importTranscriptFolder(dir)
+    const { deps, saved, hashes } = setup({ getSettings: () => ({ transcriptRetentionDays: 90 }) as Settings })
+    const aged = items.map((item) =>
+      item.title === 'old call' ? { ...item, createdAt: new Date(Date.now() - 91 * 86_400_000).toISOString() } : item
+    )
+
+    await expect(saveImportedTranscripts(deps, aged)).resolves.toEqual({ failed: 0, expired: 1 })
+    expect(saved.map((meeting) => meeting.title)).toEqual(['new call'])
+    expect(hashes.size).toBe(1)
   })
 
   it('does not report a saved meeting as failed when indexing it fails', async () => {

@@ -26,6 +26,9 @@ export interface ExternalImportOutcome {
   cancelled?: boolean
   imported: number
   skipped: number
+  empty?: number
+  failed?: number
+  expired?: number
   scanned: number
   errors?: string[]
   error?: string

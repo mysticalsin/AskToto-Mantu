@@ -85,4 +85,14 @@ describe('formatImportSummary', () => {
       'Imported 1 new item, skipped 0 already imported. 2 files were empty. 2 items could not be saved.'
     )
   })
+
+  it('says how many items could not be read, and how many auto-delete would have removed again', () => {
+    const errors = ['Could not read /a.txt: offline', 'Could not read /b.txt: offline']
+    expect(formatImportSummary({ ok: true, imported: 3, skipped: 0, scanned: 5, errors })).toBe(
+      'Imported 3 new items, skipped 0 already imported. 2 items could not be read.'
+    )
+    expect(formatImportSummary({ ok: true, imported: 0, skipped: 0, scanned: 1, expired: 1 })).toBe(
+      'Imported 0 new items, skipped 0 already imported. 1 item was left out: older than your auto-delete limit.'
+    )
+  })
 })

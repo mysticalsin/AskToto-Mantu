@@ -238,6 +238,46 @@ describe('registerExternalImportIpc', () => {
     expect(res).toEqual({ ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 })
   })
 
+  it('runs one import at a time, so the same files are never saved twice', async () => {
+    const docsDir = await makeTempDir()
+    await writeFile(join(docsDir, 'a.txt'), 'One.')
+    let finish!: () => void
+    const saving = new Promise<void>((done) => (finish = done))
+    const persistTranscripts = vi.fn(async () => {
+      await saving
+      return { failed: 0 }
+    })
+    const { handlers } = setupIpc({ pickDirectory: async () => docsDir, persistTranscripts })
+    const folder = handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!
+
+    const first = folder({})
+    await vi.waitFor(() => expect(persistTranscripts).toHaveBeenCalledTimes(1))
+    for (const kind of ['runFolder', 'runZoom', 'runDictationArchive'] as const) {
+      await expect(handlers.get(EXTERNAL_IMPORT_IPC[kind])!({})).resolves.toMatchObject({
+        ok: false,
+        error: 'An import is already running. Try again when it is done.'
+      })
+    }
+    finish()
+    await expect(first).resolves.toMatchObject({ ok: true, imported: 1 })
+    await expect(folder({})).resolves.toMatchObject({ ok: true, imported: 1 })
+  })
+
+  it('counts what auto-delete would remove again apart from imported items', async () => {
+    const docsDir = await makeTempDir()
+    await writeFile(join(docsDir, 'a.txt'), 'One.')
+    await writeFile(join(docsDir, 'b.txt'), 'Two.')
+    const { handlers } = setupIpc({
+      pickDirectory: async () => docsDir,
+      persistTranscripts: async () => ({ failed: 0, expired: 1 })
+    })
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 1,
+      expired: 1
+    })
+  })
+
   it('counts items that could not be saved and empty files apart from imported ones', async () => {
     const docsDir = await makeTempDir()
     await writeFile(join(docsDir, 'a.txt'), 'One.')

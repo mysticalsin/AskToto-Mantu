@@ -9,11 +9,20 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { readCorrectionsJournal } from './corrections'
 import { ingestExtraction } from './ingest'
 import { wikiDir } from './publish'
+import { publishRecords } from './publish-correction'
 import { retractMeeting } from './retract-meeting'
 import { listEntities, purgeBrain, readAccount, readDeal, readGraph, readPerson } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
+/** While a test holds this, the pages after a merge wait for it. */
+const pages = vi.hoisted(() => ({ held: undefined as Promise<void> | undefined }))
+vi.mock('./publish-correction', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./publish-correction')>()
+  const publishRenamed: typeof actual.publishRenamed = (...args) =>
+    pages.held ? pages.held.then(() => actual.publishRenamed(...args)) : actual.publishRenamed(...args)
+  return { ...actual, publishRenamed }
+})
 
 const meeting = (account: string) =>
   MeetingExtractionSchema.parse({
@@ -39,7 +48,11 @@ describe('one company, one account', () => {
     setSettings({ meetingsFolder, publishBrainPages: true })
   })
 
+  /** The pages follow the answer through one queue: this waits for what is in it. */
+  const published = () => publishRecords(getSettings(), [])
+
   afterEach(async () => {
+    await published()
     await settleBrainWritesForTests()
     rmSync(userData, { recursive: true, force: true })
     rmSync(meetingsFolder, { recursive: true, force: true })
@@ -84,10 +97,36 @@ describe('one company, one account', () => {
     const merged = await mod.mergeSuggested(getSettings(), pair!.a.id, pair!.b.id)
     expect(merged.ok).toBe(true)
     expect(accounts()).toHaveLength(1)
+    await published()
     expect([page('northwind'), page('northwind-inc')].filter(Boolean)).toHaveLength(1)
     expect((await mod.undoMerge(getSettings(), merged.seq!)).ok).toBe(true)
     expect(accounts()).toHaveLength(2)
+    await published()
     expect([page('northwind'), page('northwind-inc')]).toEqual([true, true])
+  })
+
+  it('answers a merge and its undo before their pages are written', async () => {
+    await save('Northwind', 'a.md')
+    await save('Northwind Inc', 'b.md')
+    const mod = await suggestions()
+    const count = () => [page('northwind'), page('northwind-inc')].filter(Boolean).length
+    /** The answer, and the pages there were when it came; the pages follow once they may be written. */
+    const whilePagesWait = async <T>(act: () => Promise<T>): Promise<[T, number]> => {
+      let release!: () => void
+      const held = new Promise<void>((done) => (release = done))
+      pages.held = held
+      const answer = await act()
+      const then = count()
+      pages.held = undefined
+      release()
+      await held
+      await published()
+      return [answer, then]
+    }
+    const [merged, both] = await whilePagesWait(() => mod.mergeSuggested(getSettings(), 'northwind', 'northwind-inc'))
+    expect([merged.ok, both, count()]).toEqual([true, 2, 1])
+    const [undone, one] = await whilePagesWait(() => mod.undoMerge(getSettings(), merged.seq!))
+    expect([undone.ok, one, count()]).toEqual([true, 1, 2])
   })
 
   it('reports a merge as done even when its pages cannot be written', async () => {

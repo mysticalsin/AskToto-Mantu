@@ -12,14 +12,20 @@ Pressing every button in the running app showed results that did not last:
 - A published deal page kept saying "open" after the deal was won, and older pages kept the old name after a rename or a
   merge.
 - A provider that answered with a server error was described as a problem with the person's network.
+- A meeting file changed outside the app emptied Mantu Intelligence, and every meeting was read again.
+- After "Accept" on a suggestion the two buttons came back, and a second click said "failed" about a value that was taken.
 
 ## Decision
 
 - A tick is written into the saved summary, through the same path as a tag. It is not a new fact, so nothing is read again.
   If the save fails, the tick goes back and the card says so.
 - Imported transcripts and Zoom recordings are saved as meetings. The result line also names empty files and items that
-  could not be saved. Files imported by an earlier version can be imported once more.
-- A deleted meeting is taken out exactly. The full refresh runs only when that could not finish.
+  could not be read or saved, and items older than the auto-delete limit, which are left out because the next sweep
+  would delete them. One import runs at a time. A file called only by its date is titled "Imported Transcript" and that
+  date. Files imported by an earlier version can be imported once more.
+- A deleted or expired meeting is taken out exactly. The full refresh runs only when that could not finish.
+- A meeting file changed outside the app is read again alone. Only a missing file still starts the full refresh.
+- "Accept" and "Dismiss" stay off after a decision was taken, until the dashboard shows it.
 - After a correction the click is answered at once and the pages that name or link to the record follow.
 - The answer card says whether the fault is the provider's or the connection's.
 
@@ -31,4 +37,5 @@ No new screens, colours or controls.
 - `src/main/features/import/save-imported-meetings.ts`, `src/renderer/src/features/settings/ImportHistoryCard.tsx`: imports
 - `src/main/brain/ingest.ts` (`excise`), `src/main/ipc/recall-ipc.ts`: deletes
 - `src/main/brain/publish-correction.ts`: pages after a correction
+- `intelligence/src/components/AcceptSuggestion.tsx`: a suggestion on the dashboard
 - `src/main/llm/retry.ts` (`transientSentence`): the sentence on the answer card

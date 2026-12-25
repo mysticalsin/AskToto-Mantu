@@ -19,6 +19,8 @@ export interface ImportedMeetingDeps {
 
 export interface ImportSaveResult {
   failed: number
+  /** Older than meetings are kept (auto-delete): not saved, since the next sweep would delete them again. */
+  expired?: number
   error?: string
 }
 
@@ -60,13 +62,20 @@ async function saveAll(deps: ImportedMeetingDeps, items: readonly PendingMeeting
     if (!canRetainImportedTranscript(deps.getSettings())) throw new Error(SUMMARY_ONLY_IMPORT_REFUSAL)
   }
   const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+  const keepDays = deps.getSettings().transcriptRetentionDays
+  const oldestKept = keepDays > 0 ? runStartedAt - keepDays * 24 * 60 * 60 * 1000 : Number.NEGATIVE_INFINITY
 
   let failed = 0
+  let expired = 0
   for (const item of items) {
     let file: string
     try {
       writeAllowed()
       const startedAt = await item.startedAt()
+      if (startedAt < oldestKept) {
+        expired += 1
+        continue
+      }
       const lines = item.text
         .split('\n')
         .map((line) => line.trim())
@@ -92,7 +101,7 @@ async function saveAll(deps: ImportedMeetingDeps, items: readonly PendingMeeting
       .enqueueIngest(file, writeAllowed)
       .catch((error) => deps.logWarn('[history-import] saved, but not yet indexed', reason(error)))
   }
-  return { failed }
+  return { failed, ...(expired ? { expired } : {}) }
 }
 
 export function saveImportedTranscripts(
