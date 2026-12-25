@@ -56,8 +56,9 @@ const actions = (text: string): number[] => {
 /** Unknown on either side says nothing. */
 const otherAction = (a: number[], b: number[]): boolean => !!a.length && !!b.length && !a.some((i) => b.includes(i))
 
+// "m'en " is read as "m'" and "en ". Listed as well, it doubles the work with every repeat.
 const I_WILL =
-  /\b(?:i'll|i will|i can|i am going to|i'm going to|i'm on it|let me|i've got (?:it|this|that)|leave (?:it|that|this) (?:with|to) me|i(?:'ll)? take|je (?:(?:vous|te|lui|leur|le|la|les|en|y) |t'|l'|m'en |m')*(?:[a-z]+(?:erai|irai|drai|rrai)|vais|occupe|charge|prends|fais|peux|envoie|prepare|note|gere|regarde|reviens|confirme|relis|verifie|rappelle)|j'(?:envoie|enverrai|ajoute|appelle|organise|y vais)|c'est moi qui)\b/
+  /\b(?:i'll|i will|i can|i am going to|i'm going to|i'm on it|let me|i've got (?:it|this|that)|leave (?:it|that|this) (?:with|to) me|i(?:'ll)? take|je (?:(?:vous|te|lui|leur|le|la|les|en|y) |t'|l'|m')*(?:[a-z]+(?:erai|irai|drai|rrai)|vais|occupe|charge|prends|fais|peux|envoie|prepare|note|gere|regarde|reviens|confirme|relis|verifie|rappelle)|j'(?:envoie|enverrai|ajoute|appelle|organise|y vais)|c'est moi qui)\b/
 const REFUSED =
   /\b(?:won't|can't|cannot|not able|i (?:will|can|am|do) not|i don't|je ne|je n'|je (?:[a-z']+ ){0,3}pas|j'ai pas)\b/
 const UNSURE = /\b(?:if|whether|si|not sure|doubt|pense pas|pas sur)\b/

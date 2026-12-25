@@ -1,7 +1,7 @@
 # Métis 2.22 release notes (draft)
 
-Status: not released. This page describes what is on `main` since 2.21.3: pull requests 699 to 768, December 17 to 24,
-2026. The figures come from the packaged Windows app; how they are measured is in
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 774,
+December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
@@ -18,6 +18,10 @@ Status: not released. This page describes what is on `main` since 2.21.3: pull r
   or sign out, the part written so far stays, marked as incomplete. A question asked right before Stop keeps its answer.
 - "Email recap" opens a ready email in your mail app. A text too long for that is copied in full, and the email says where
   to paste it.
+- Speech recognition that gets stuck on one word, and long runs of blanks in a summary or a translation, no longer hold
+  the app up.
+- The small installer tells voices apart in an imported recording, also when no meeting was recorded since the app was
+  started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
 
