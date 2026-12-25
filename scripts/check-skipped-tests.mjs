@@ -378,8 +378,9 @@ if (reportArgs.length > 1) failReport('[report:arguments]')
 if (platformOverride !== null && reportArgs.length !== 1) failReport('[report:arguments]')
 
 const platform = platformOverride ?? process.platform
-const allowed =
-  BASELINE[platform] === undefined ? undefined : BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
+const allowed = Object.hasOwn(BASELINE, platform)
+  ? BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
+  : undefined
 if (allowed === undefined) {
   console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
   process.exit(1)

@@ -65,7 +65,17 @@ export function mergeShardReports(shards, { expectedShards, workspace }) {
     throw new Error('workspace path is required')
   }
   const resolvedWorkspace = resolve(workspace)
-  const totals = Object.fromEntries(COUNT_KEYS.map((key) => [key, 0]))
+  const totals = {
+    numTotalTestSuites: 0,
+    numPassedTestSuites: 0,
+    numFailedTestSuites: 0,
+    numPendingTestSuites: 0,
+    numTotalTests: 0,
+    numPassedTests: 0,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    numTodoTests: 0
+  }
   const seenFiles = new Set()
   const mergedResults = []
   let allSucceeded = true
@@ -122,7 +132,15 @@ export function mergeShardReports(shards, { expectedShards, workspace }) {
   }
 
   return {
-    ...totals,
+    numTotalTestSuites: totals.numTotalTestSuites,
+    numPassedTestSuites: totals.numPassedTestSuites,
+    numFailedTestSuites: totals.numFailedTestSuites,
+    numPendingTestSuites: totals.numPendingTestSuites,
+    numTotalTests: totals.numTotalTests,
+    numPassedTests: totals.numPassedTests,
+    numFailedTests: totals.numFailedTests,
+    numPendingTests: totals.numPendingTests,
+    numTodoTests: totals.numTodoTests,
     startTime: Number.isFinite(startTime) ? startTime : Date.now(),
     success: allSucceeded,
     ...(snapshot ? { snapshot } : {}),

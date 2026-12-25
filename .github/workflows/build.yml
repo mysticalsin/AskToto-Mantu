@@ -124,6 +124,7 @@ jobs:
       # job below merges all shards per OS and runs the authoritative check:skips and diagnostic gates.
       - name: Run sharded test pipeline
         id: complete_tests
+        shell: bash
         env:
           METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-${{ matrix.os }}-${{ matrix.shard }}.json
           SHARD_TOTAL: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
@@ -145,7 +146,7 @@ jobs:
     # Keeps job id `quality` so packaging (`needs: [quality, security]`) waits for every OS shard.
     name: Quality checks (merge & gates)
     needs: quality-test
-    if: ${{ !cancelled() && (success() || failure()) }}
+    if: ${{ !cancelled() && (needs.quality-test.result == 'success' || needs.quality-test.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
