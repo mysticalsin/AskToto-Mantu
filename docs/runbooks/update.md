@@ -13,16 +13,16 @@ A release is a pushed `v*` tag: `release.yml` builds and signs macOS and Windows
 `latest*.yml` sizes and SHA-512 values match the built files before anything is published. **Never push a tag as part of a
 docs, QA or feature change.** Tagging is the owner's step.
 
-A candidate that has not been tagged is published as an owner-channel prerelease by `promote-candidate.yml`: never Latest, no
-`latest*.yml`, so no installed app updates from it.
+No workflow publishes a candidate that has not been tagged. The tag must point at current main, and publishing also needs
+a passing release decision. A run of `release.yml` started by hand publishes nothing.
 
 ## 2. Check the release gates
 
 The metadata gate compares the update files against the built artifacts, the version-parity gate compares the places the
 version is written, and the release gate is the pre-release check. They read files and need the built release directory or
-release secrets, so this page resolves them and the release job runs them:
+release secrets, so they run in the release job:
 
-```bash verify-dry
+```bash
 node scripts/check-update-metadata.mjs
 node scripts/check-version-parity.mjs
 node scripts/check-release.mjs
@@ -41,7 +41,7 @@ rollback: the size and SHA-512 must match the asset, and a mismatch makes every 
 A release decision is computed from the evidence registry on the release commit, not asserted; see
 `scripts/release/decide.mjs`. What ran in CI is read with `gh run view`:
 
-```bash verify-dry
-node scripts/release/decide.mjs --commit HEAD
+```bash
+node scripts/release/decide.mjs --commit HEAD --ledger <tickets.json> --matrix <matrix.json>
 gh run view
 ```

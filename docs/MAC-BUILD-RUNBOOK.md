@@ -106,6 +106,7 @@ node scripts/provision-electron-dist.mjs
 node scripts/fetch-llama-server.mjs mac && node scripts/check-llama-sidecar.mjs mac
 node scripts/build-mac-helper.mjs      && node scripts/check-mac-helper.mjs mac
 node scripts/fetch-local-model.mjs     && node scripts/check-local-model.mjs
+node scripts/fetch-managed-node.mjs mac
 node scripts/fetch-speaker-model.mjs && node scripts/fetch-models.mjs
 npm run build:intelligence && npm run build
 
@@ -133,6 +134,7 @@ provision-mac-natives                    fetch
 provision-electron-dist                  fetch
 fetch-llama-server mac  → check-llama-sidecar mac
 build-mac-helper        → check-mac-helper mac      ← the Swift compile
+fetch-managed-node mac                   fetch
 fetch-local-model       → check-local-model
 fetch-speaker-model     fetch-models                build:intelligence
 ```
@@ -229,15 +231,13 @@ Windows assets for 1.6.0 — `Metis-Setup-1.6.0.exe`, `Metis-Portable-1.6.0.exe`
 ## If CI is meant to do this instead
 
 `.github/workflows/build.yml` has a `build-macos` job on `macos-latest` that uploads the DMG as the
-`metis-macos` artifact, and `release.yml` builds and publishes on a `v*` tag. Both were blocked as of
-2026-08-18 by an account-level Actions spending limit — GitHub refuses to start any job with *"The job
-was not started because an Actions budget is preventing further use."* Lift the limit at
-**github.com/settings/billing**, then either push the tag again or:
+`metis-macos` artifact, and `release.yml` builds and publishes on a `v*` tag. Both run on GitHub's own machines. To build
+without a tag:
 
 ```bash
 gh workflow run "Build & Test" --ref main
 gh run download <run-id> -n metis-macos
 ```
 
-`scripts/ci-cost-gates.contract.test.ts` keeps the packaging jobs off every feature-branch push so the
+The `if:` on each packaging job in `build.yml` keeps packaging off feature-branch pushes so the
 allowance is not drained again; `workflow_dispatch` above is deliberately still allowed.
