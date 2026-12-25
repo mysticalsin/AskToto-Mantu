@@ -76,5 +76,6 @@ describe('lean mac arm64 runtime package contract', () => {
     expect(contract.inventory.coreFiles).toHaveLength(LEAN_MAC_ARM64_CORE_FILES)
     expect(contract.inventory.coreFiles.some((file) => file.path.includes('@'))).toBe(true)
     expect(contract.inventory.coreFiles.some((file) => file.path.includes('+'))).toBe(true)
-  })
+    // 4,835 files take 11 s on a hosted Windows PC, and longer when it is busy.
+  }, 120_000)
 })

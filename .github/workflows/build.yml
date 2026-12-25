@@ -760,10 +760,14 @@ jobs:
     # demand. What it no longer does is repackage 3.2 GB of sidecars for every intermediate commit on a
     # work-in-progress branch. The cheap gates are untouched — quality (ubuntu + windows) and security
     # still run on every push, so branch feedback is unchanged.
+    # The results are asked by name. GitHub's own rule also skips a job when one further up was left out on purpose, such
+    # as the Mac's in a run started with `without_mac`: nothing was packaged then, and the run still ended green.
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       (github.event_name == 'workflow_dispatch' && !inputs.without_mac) ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -949,9 +953,11 @@ jobs:
     # Kept in lockstep deliberately: if a push packages one platform it must package both, or a release
     # candidate could reach main verified on only one of the two targets it ships.
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: windows-latest
     # Installer build, packaged budget measurement, and silent install/uninstall check (walk & long-use run in build-windows-weak-pc).
     timeout-minutes: 60
@@ -1093,9 +1099,11 @@ jobs:
     name: Windows AppX package
     needs: [static-checks, quality, security]
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -1199,9 +1207,11 @@ jobs:
     name: Windows weak-PC proof
     needs: [static-checks, quality, security]
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
