@@ -588,8 +588,8 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
   }
 
   /**
-   * Presses until the press takes, and gives how many did nothing. The bar sits under the live lines and moves as
-   * they grow, so one press can land beside it; a person presses again.
+   * Presses until the press takes, and gives how many did nothing. `press` itself repeats one that landed beside the
+   * button, so these did reach it.
    */
   async function pressUntil(label, done, problem) {
     for (let missed = 0; missed < 3; missed++) {
@@ -1347,7 +1347,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
           const then = megabytes(lasting(last.list, third.list))
           figure(result, 'processes that stay, in the third', then, 'MB')
           figure(result, 'the same processes in the last', megabytes(stayed), 'MB', undefined, Math.round(then * 1.1))
-          figure(result, 'presses that did nothing', missed, '')
+          figure(result, 'presses that did nothing', missed, '', undefined, 0)
           await freeze(result, undefined, 1000)
           check(
             last.count === third.count,
