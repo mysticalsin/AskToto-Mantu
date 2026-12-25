@@ -20,7 +20,7 @@ export function applyLowSpecChromiumSwitches(
   if (hw.v8MaxOldSpaceMb) engineFlags.push(`--max-old-space-size=${hw.v8MaxOldSpaceMb}`)
   // The window hears each side of a meeting on a time-critical thread. V8 tidies such a thread's memory together with
   // helper threads of normal priority. With fewer than four processors the helpers can be left without one, and then the
-  // sound, the window and everything else stand still for seconds. Without helpers there is nothing to wait for.
+  // app stands still for seconds. The flag keeps the helpers out of the big clean-up, where that wait was.
   if (cpuCount < 4) engineFlags.push('--single-threaded-gc')
   if (engineFlags.length > 0) commandLine.appendSwitch('js-flags', engineFlags.join(' '))
   if (hw.chromiumDiskCacheBytes) {
