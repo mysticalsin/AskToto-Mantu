@@ -1,6 +1,6 @@
 # Métis 2.22 release notes (draft)
 
-Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 775,
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 781,
 December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
