@@ -42,6 +42,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref) && startsWith(github.ref, 'refs/heads/') && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref)) }}
 
+# Optional faster runners (e.g. Blacksmith, Depot, WarpBuild once under a GitHub org, or self-hosted):
+# set repository Actions variables CI_UBUNTU_RUNNER (linux/amd64 + Docker for security), CI_WINDOWS_RUNNER,
+# or CI_MACOS_RUNNER. Untrusted/fork PRs always fall back to stock GitHub-hosted runners; tiny control jobs
+# and jobs requiring RUNNER_ENVIRONMENT=github-hosted (lint, build-windows, build-windows-weak-pc) stay hosted.
 jobs:
   # Decides (1) whether this run is a duplicate feature-branch `push` whose open PR already triggers
   # `pull_request` (scripts/ci/should-run-ci.mjs), and (2) whether the macOS-only Native job must run
@@ -79,7 +83,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
     name: Static checks (typecheck & architecture)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -116,7 +120,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
     name: Quality tests (ubuntu-latest ${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -249,7 +253,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
     name: Quality tests (windows-latest ${{ matrix.shard }}/4)
-    runs-on: windows-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -391,7 +395,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.should_run == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.without_mac)
     name: Quality tests (macos-latest ${{ matrix.shard }}/3)
-    runs-on: macos-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -546,7 +550,7 @@ jobs:
     if: needs.changes.outputs.should_run == 'true' && needs.changes.outputs.native == 'true' && !inputs.without_mac
     # The shipped metis-mac-helper sidecar. The legacy SwiftUI app is removed.
     name: Native (mac-helper)
-    runs-on: macos-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -587,7 +591,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
     name: Security & supply chain
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -768,7 +772,7 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
       ) }}
-    runs-on: macos-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -1104,7 +1108,7 @@ jobs:
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
       ) }}
-    runs-on: windows-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
