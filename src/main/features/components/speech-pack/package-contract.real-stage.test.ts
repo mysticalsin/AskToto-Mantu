@@ -62,7 +62,7 @@ const options = (root: string) => ({
 describe('real staged package files', () => {
   it('binds bundleUid from the resources owner before a listed file is read', () => {
     const src = readFileSync(new URL('./package-contract.ts', import.meta.url), 'utf8')
-    expect(src).toMatch(/const bundleUid = \(await lstat\(options\.resourcesRoot\)\)\.uid/)
+    expect(src).toMatch(/const bundleUid = \(await lstat\(options\.resourcesRoot, \{ bigint: true \}\)\)\.uid/)
     expect(src).toContain('inventoriedFileMatches(options.resourcesRoot, entry, bundleUid)')
     expect(src).toContain('readBoundedFile(full, entry.bytes, bundleUid)')
     expect(src).toMatch(/before\.uid !== bundleUid/)
