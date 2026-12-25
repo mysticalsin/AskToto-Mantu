@@ -41,18 +41,25 @@ describe('MQA-306 packaged Windows transcription gate', () => {
 
 describe('the window the gate drives', () => {
   const page = (answer: () => Promise<unknown>) => ({ waitForFunction: vi.fn(answer) })
+  const running = () => ({ exitCode: null })
 
   it("passes over the bare page the app opens and closes at its start, and waits for the app's own", async () => {
     const bare = page(() => Promise.reject(new Error('Target page, context or browser has been closed')))
     const own = page(() => Promise.resolve({}))
     const seen = [[], [bare], [bare], [bare, own]]
-    const app = { windows: () => (seen.length > 1 ? seen.shift() : seen[0]) }
+    const app = { windows: () => (seen.length > 1 ? seen.shift() : seen[0]), process: running }
     await expect(appWindow(app as never)).resolves.toBe(own)
     expect(bare.waitForFunction).toHaveBeenCalled()
   })
 
   it('gives up when no window of the app comes', async () => {
-    await expect(appWindow({ windows: () => [] } as never, { timeoutMs: 60 })).rejects.toThrow('no window of its own')
+    const app = { windows: () => [], process: running }
+    await expect(appWindow(app as never, { timeoutMs: 60 })).rejects.toThrow('no window of its own')
+  })
+
+  it('says at once when the app has ended', async () => {
+    const app = { windows: () => [], process: () => ({ exitCode: 3 }) }
+    await expect(appWindow(app as never)).rejects.toThrow('ended with code 3')
   })
 
   it('is not simply the first one', () => {

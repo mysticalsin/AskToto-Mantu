@@ -18,6 +18,8 @@ export async function appWindow(app, { timeoutMs = 60_000 } = {}) {
         )
       if (found) return page
     }
+    const { exitCode } = app.process()
+    if (exitCode !== null) throw new Error(`the app ended with code ${exitCode} before its window came`)
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   throw new Error(`the app showed no window of its own; open pages: ${app.windows().length}`)
