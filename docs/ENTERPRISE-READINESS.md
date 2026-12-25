@@ -67,7 +67,7 @@ meetings, is). A version over a limit fails the build.
 | Every channel between window and app checks who is asking | `src/main/ipc/sender-auth.invariants.test.ts` |
 | Windows are isolated and open links only from a list | `scripts/window-isolation.contract.test.ts` |
 | Meetings are encrypted on disk by default, and a company can lock that | `src/main/transcripts.test.ts`, `src/main/infra/security/content-key-wrap.test.ts` |
-| Every web address in the code is listed in [NETWORK-EGRESS.md](NETWORK-EGRESS.md), and a company can allow only some hosts | `scripts/egress-docs.test.ts`, `src/main/net/egress-guard.test.ts` |
+| Every web address written out in the app's code is in [NETWORK-EGRESS.md](NETWORK-EGRESS.md), help and key pages as one group, and a company can allow only some hosts | `scripts/egress-docs.test.ts`, `src/main/net/egress-guard.test.ts` |
 | The audit log holds no meeting title, and a change to it is seen | `src/main/audit-meeting-ref.test.ts`, `src/main/audit-log-chain.test.ts`, `scripts/verify-audit-log.mjs` |
 | Deleting a meeting and forgetting a person take out everything taken from them | `src/main/brain/retract-meeting.test.ts`, `src/main/brain/forget-person.test.ts`, `src/main/lifecycle/removal-completeness.test.ts` |
 | Each account on a computer sees only its own data | `src/main/memory-partition/memory-access.test.ts` |
@@ -84,7 +84,7 @@ The risks and what answers them are in the [threat model](security/THREAT-MODEL.
 | A company policy file does not slow the app: with one in place its main process never stopped for more than 6 ms, limit 100 ms | `scripts/qa/measure-packaged.mjs`, every Windows package |
 | Updates can be pinned or switched off, and no older version installs itself | `src/main/updater.test.ts` |
 | The support file holds no personal data | `src/main/features/export/diagnostics-redaction.test.ts` |
-| The models that come with the app or are downloaded are named with their licences | `scripts/third-party-notices.test.ts` |
+| Every model that the app carries or downloads is named with its licence in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | `scripts/third-party-notices.test.ts` |
 
 Start with the [administrator guide](ADMIN-GUIDE.md) and the [Windows deployment guide](ENTERPRISE-DEPLOY-WINDOWS.md).
 

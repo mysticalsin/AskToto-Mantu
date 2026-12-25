@@ -8,7 +8,10 @@ The machine policy file is
 
 Local AI was removed from the product. The installers that `release.yml` builds use the full package profile: they still
 carry a local model file, the llama runtime and speech models. The lean installers built by `pipelines/` carry none of
-these; speech models are then optional downloads that the app offers, and `localSpeechPack: blocked` stops them.
+these: Métis downloads the speech model the PC can run by itself after the first launch, and `localSpeechPack: blocked`
+stops that ([what is downloaded](NETWORK-EGRESS.md)). Both tell voices apart during a meeting. The pass that separates the
+speakers of a whole recording, after Stop and for an import, runs only in the full package, so in the lean one the
+speakers of an imported recording can stay without names.
 
 The device licence check is compiled off (`LICENSE_ENFORCEMENT` is false). Do not advertise activation, seats or
 revocation as features.

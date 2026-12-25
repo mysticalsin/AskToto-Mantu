@@ -1,7 +1,8 @@
 # Network egress: every host Métis can reach, and how to restrict it
 
-The question a bank asks first. A web address in the code that is missing here fails the build
-(`scripts/egress-docs.test.ts`), so add the host in the same change. Last read against the code in full: 2026-12-24.
+The question a bank asks first. A web address written out in the app's code and missing here fails the build
+(`scripts/egress-docs.test.ts`). The test cannot see an address that the code puts together from parts, so add such a host
+by hand, in the same change. Last read against the code in full: 2026-12-24.
 
 ## What never leaves the device
 
@@ -50,8 +51,9 @@ The question a bank asks first. A web address in the code that is missing here f
 | Company intel: reference (Coach tab) | `en.wikipedia.org` | Same conditions as above. Sends the company name as the page title. Reads the short public summary | Switch the source off; `egressAllowlist` without the host |
 | Company intel summary (the coach's own AI route) | The provider already selected for the coach (see the provider rows above) | When a brief is built. Sends only the public headlines, snippets, dates and links fetched above, never meeting content, to the coach's base (Haiku-class) tier. A failing or absent model leaves the headlines as they are | `allowedProviders`; switch the coach off |
 | Auto-update check and download | `api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
-| Speech model for this computer | `huggingface.co` and its CDN redirect targets (`*.hf.co`) | By itself after the first launch, when the installer carried none that this computer uses: Whisper Base (161 MB), Cohere 2.0 Nano (518 MB) or Parakeet v3 (672 MB), by memory and processor ([which one](design/SPEECH-MODEL-CHOICE.md)). Pinned commit, size and SHA-256 checked. Resumes, retries and waits while a meeting runs | Admin `localSpeechPack: blocked`, a managed cloud-only profile, or `egressAllowlist` without `huggingface.co` |
-| Speaker models, and other speech models | The same | The two models that tell voices apart (28 MB and 6 MB): by themselves after the first launch, when the installer carried none. Another speech model: when a person presses Download in Settings › AI Models | A managed cloud-only profile, or `egressAllowlist` without `huggingface.co`. `localSpeechPack: blocked` stops the speech models, not the two speaker models |
+| Speech model for this computer | `huggingface.co` and its CDN redirect targets (`*.hf.co`) | By itself after the first launch, when the installer carried none that this computer uses: Whisper Base (161 MB), Cohere 2.0 Nano (518 MB) or Parakeet v3 (672 MB), by memory, processor and language ([which one](design/SPEECH-MODEL-CHOICE.md)). Pinned commit, size and SHA-256 checked. Resumes, retries and waits while a meeting runs | Admin `localSpeechPack: blocked`, a managed cloud-only profile, or `egressAllowlist` without `huggingface.co` |
+| A second speech model | The same | By itself in three cases. Parakeet v3 as a spare, after a lean installer, on a computer strong enough for it: also when a person chose another model there. Whisper Base, when Cohere is chosen and cannot run. The next smaller model, when Métis had picked one by itself and it proves too slow. Any other one only when a person presses Download in Settings › AI Models | The same as above |
+| Speaker models | The same | The two models that tell voices apart (28 MB and 6 MB): by themselves after the first launch, when the installer carried none | A managed cloud-only profile, or `egressAllowlist` without `huggingface.co`. `localSpeechPack: blocked` does not stop these two |
 | CLI provider install | `registry.npmjs.org`, `nodejs.org`; for the Dust CLI only, also `github.com` and `objects.githubusercontent.com` (its redirect target) | "Install" for Claude Code / Codex CLI, or Set up Dust. The GitHub hosts serve keytar's prebuilt native module, which the Dust CLI needs to store its login in the OS keychain. The archive is sha256-pinned in the app, checked before anything is written, and fetched only when the user installs the Dust CLI | Do not use CLI providers; `egressAllowlist` without the GitHub hosts makes the Dust install fail closed |
 | Plane (tasks) | `mcp.plane.so` or the IT-set URL | Connect + Book next steps | Do not connect |
 | ClickUp (tasks) | `mcp.clickup.com` | Connect + Book next steps | Do not connect |
@@ -83,9 +85,9 @@ Nothing accepts connections from other computers unless a person turns on the ph
 
 | Listener | Address | When | Who gets in |
 | --- | --- | --- | --- |
-| Phone companion (typed or dictated notes from a phone) | Every network address of this computer, over http, on a new port each time | While switched on in Settings › Connections › Power & integrations, which administrator settings show. Off after a restart | A phone on the same network with the PIN. Five wrong PINs in a minute shut that phone out for a minute |
+| Phone companion (typed or dictated notes from a phone) | Every network address of this computer, over http, on a new port each time | While switched on in Settings › Connections › Power & integrations, which administrator settings show. Off after a restart | A phone on the same network with the PIN. After five wrong PINs within a minute a phone is refused until the first of them is a minute old |
 | Local AI tools (MCP server: meetings, notes and second brain for an AI program on this computer) | `127.0.0.1`, port 19224 | Switched on in the same place. Off after a restart | A program on this computer with the key of this run |
-| Answer page of a sign-in | `127.0.0.1`, a new port | While a person signs in with Microsoft or Pipedream | The browser on this computer |
+| Answer page of a sign-in | `127.0.0.1`, for Microsoft also `::1`, a new port | While a person signs in with Microsoft or Pipedream | The browser on this computer |
 
 No policy key turns the first two off. To rule out the phone companion, block incoming connections to Métis in the
 firewall.
@@ -185,7 +187,7 @@ Managed config (machine-wide `managed-config.json`, see [ADMIN-GUIDE.md](ADMIN-G
 
 ## Proof
 
-- `scripts/egress-docs.test.ts`: every web address in the code is on this page.
+- `scripts/egress-docs.test.ts`: every web address written out in the app's code is on this page.
 - `src/main/net/egress-policy.test.ts`: parsing, wildcard and loopback rules.
 - `src/main/net/egress-guard.test.ts`: fetch rejection, Chromium cancel, once-per-host audit, no-policy no-op.
 - `src/main/bank-grade-hardening.contract.test.ts`: the guard is armed at boot, after the proxy, in a
