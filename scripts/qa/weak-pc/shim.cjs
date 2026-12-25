@@ -21,6 +21,20 @@ if (spec) {
   os.freemem = () => Math.min(freemem(), freeGB * 1024 ** 3)
   require('node:module').syncBuiltinESMExports()
   log({ kind: 'hardware', cores: os.cpus().length, ramGB })
+  if (process.type === 'browser' && process.env.METIS_QA_ENGINE) {
+    // {old: leave the repair out, busy: let the engine tidy its memory all the time, log: where to note the final flags}
+    const asked = JSON.parse(process.env.METIS_QA_ENGINE)
+    const { app } = require('electron')
+    const add = app.commandLine.appendSwitch.bind(app.commandLine)
+    app.commandLine.appendSwitch = (name, value) => {
+      if (value === undefined) return add(name)
+      if (name !== 'js-flags') return add(name, value)
+      const flags = value.split(' ').filter((flag) => !asked.old || flag !== '--single-threaded-gc')
+      if (asked.busy) flags.push('--stress-incremental-marking')
+      appendFileSync(asked.log, flags.join(' '))
+      return add(name, flags.join(' '))
+    }
+  }
   try {
     const entry = require('node:path').basename(module.parent?.filename ?? 'unknown')
     require('./qa-weak-pc-profile.cjs').watch(log, entry, `${process.env.METIS_QA_WEAK_PC_LOG}.ask`)
@@ -54,7 +68,7 @@ if (spec) {
         waiting.delete(message.id)
         const now = performance.now()
         // A window that queued behind another one is charged from when the helper became free.
-        log({ kind: 'decode', audioMs: request.audioMs, busyMs: now - Math.max(request.at, lastReply) })
+        log({ kind: 'decode', audioMs: request.audioMs, busyMs: now - Math.max(request.at, lastReply), endedAt: Date.now(), pid: process.pid })
         lastReply = now
       }
       return post(message, ...rest)

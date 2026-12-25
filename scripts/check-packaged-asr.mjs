@@ -219,9 +219,57 @@ async function fail(reason) {
   process.exit(1)
 }
 
+// Throwaway: why does the packaged app sometimes end within a second of its start?
+const gate = (text) => console.log(`[gate] ${text}`)
+async function dump(dir) {
+  const fs = await import('node:fs')
+  const list = (d, depth) => (depth > 4 ? [] : fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? list(join(d, e.name), depth + 1) : [join(d, e.name)])))
+  let files = []
+  try { files = list(dir, 0) } catch (error) { gate(`no profile: ${error.message}`) }
+  gate(`files in the profile: ${files.map((f) => f.slice(dir.length + 1)).filter((f) => !/Cache|GPU|Local State|blob/i.test(f)).slice(0, 40).join(', ')}`)
+  for (const f of files.filter((f) => /\.log$/.test(f) && !/leveldb|Local Storage|Session Storage/i.test(f))) for (const line of fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).slice(-45)) gate(`   ${f.slice(dir.length + 1)}: ${line.slice(0, 260)}`)
+}
+async function opened(withEnv, tries) {
+  for (let go = 1; ; go++) {
+    const t0 = Date.now()
+    let one
+    try {
+      one = await electron.launch({ executablePath: testTarget, env: withEnv })
+      one.process().on('exit', (code, signal) => gate(`the app ended after ${Date.now() - t0} ms: code ${code}, signal ${signal}`))
+      let said = ''
+      one.process().stderr?.on('data', (d) => (said += d))
+      one.on('window', (w) => { gate(`window after ${Date.now() - t0} ms: ${w.url().slice(-60)}`); w.on('close', () => gate(`window closed after ${Date.now() - t0} ms: ${w.url().slice(-60)}`)); w.on('crash', () => gate(`window crashed after ${Date.now() - t0} ms`)) })
+      try {
+        const first = await one.firstWindow()
+        await first.waitForFunction(() => !!window.toto, undefined, { timeout: 60_000 })
+        gate(`start is fine, ${Date.now() - t0} ms, first window ${first.url().slice(-60)}`)
+        return one
+      } catch (error) {
+        gate(`START FAILED after ${Date.now() - t0} ms: ${error.message.slice(0, 200)} | said: ${said.replaceAll(/\s+/g, ' ').slice(-900)}`)
+      }
+    } catch (error) {
+      gate(`START FAILED, no launch, after ${Date.now() - t0} ms: ${error.message.slice(0, 600)}`)
+    }
+    await sleep(2500)
+    gate(`programs of the app still there: ${(() => { try { return execFileSync('tasklist', ['/fi', 'imagename eq Metis.exe', '/fo', 'csv', '/nh']).toString().replaceAll(/\s+/g, ' ').slice(0, 300) } catch (e) { return e.message } })()}`)
+    await dump(withEnv.ASKTOTO_USERDATA)
+    try { await one?.close() } catch { /* it is gone already */ }
+    if (go >= tries) throw new Error(`the app did not start in ${tries} tries`)
+  }
+}
+async function rehearse() {
+  for (let i = 1; i <= 8; i++) {
+    const dir = mkdtempSync(join(tmpdir(), 'metis-gate-'))
+    gate(`rehearsal ${i}`)
+    try { const one = await opened({ ...env, ASKTOTO_USERDATA: dir }, 1); await one.close() } catch (error) { gate(error.message) }
+    await sleep(800)
+  }
+}
+
 async function main() {
   try {
-    app = await electron.launch({ executablePath: testTarget, env })
+    await rehearse()
+    app = await opened(env, 4)
     await app.evaluate(installAsrObserver)
   } catch (error) {
     return fail(
