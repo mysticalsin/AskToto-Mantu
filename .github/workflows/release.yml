@@ -139,7 +139,7 @@ jobs:
       # Playwright version and install `--only-shell chromium` on miss; check `ldd` on Linux hits.
       - name: Resolve Playwright Chromium cache
         id: playwright_cache
-        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.platform==='darwin'?p.join(os.homedir(),'Library','Caches','ms-playwright'):process.platform==='win32'?p.join(process.env.LOCALAPPDATA||p.join(os.homedir(),'AppData','Local'),'ms-playwright'):p.join(process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache'),'ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||(process.platform==='darwin'?p.join(os.homedir(),'Library','Caches','ms-playwright'):process.platform==='win32'?p.join(process.env.LOCALAPPDATA||p.join(os.homedir(),'AppData','Local'),'ms-playwright'):p.join(process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache'),'ms-playwright'));fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
       - name: Cache Playwright Chromium
         id: playwright_chromium
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -153,7 +153,7 @@ jobs:
         if: runner.os == 'Linux' && steps.playwright_chromium.outputs.cache-hit == 'true'
         shell: bash
         run: |
-          browser=$(find "${{ steps.playwright_cache.outputs.path }}" -name chrome-headless-shell -type f -print -quit)
+          browser=$(find "${{ steps.playwright_cache.outputs.path }}" \( -name chrome-headless-shell -o -name headless_shell \) -type f -print -quit)
           test -n "$browser"
           if ldd "$browser" | grep -q '=> not found'; then
             npx playwright install-deps chromium
@@ -163,14 +163,6 @@ jobs:
         env:
           METIS_FEEDBACK_EMAIL: ${{ vars.METIS_FEEDBACK_EMAIL }}
       # The tests below run the real Windows program (win-helper.contract.test.ts).
-      - name: Cache Windows helper
-        if: runner.os == 'Windows'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            resources/win-helper
-            build/.win-helper.sha256
-          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
       - name: Build the Windows helper
         if: runner.os == 'Windows'
         run: node scripts/build-win-helper.mjs
@@ -325,30 +317,16 @@ jobs:
           key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            resources/mac-helper
-            build/.mac-helper.sha256
-          key: mac-helper-universal-v2-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
+          path: resources/mac-helper
+          key: mac-helper-universal-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: |
-            resources/electron-dist
-            build/.electron-shasums-v*.txt
+          path: resources/electron-dist
           key: electron-dist-darwin-v1-${{ hashFiles('package-lock.json', 'scripts/provision-electron-dist.mjs') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: resources/managed-node
           key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: ~/Library/Caches/electron-builder
-          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            intelligence/dist
-            intelligence/.dist-build-hash
-          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: ocr-core-mac-cache
         with:
@@ -485,27 +463,9 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
-            resources/win-helper
-            build/.win-helper.sha256
-          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
             resources/managed-node
             resources/vcredist
           key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs', 'scripts/lib/vcredist-pin.mjs') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            ~/AppData/Local/electron-builder/Cache
-            ~/AppData/Local/electron/Cache
-          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            intelligence/dist
-            intelligence/.dist-build-hash
-          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: ocr-core-win-cache
         with:
