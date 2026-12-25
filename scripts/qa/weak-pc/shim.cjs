@@ -54,7 +54,7 @@ if (spec) {
         waiting.delete(message.id)
         const now = performance.now()
         // A window that queued behind another one is charged from when the helper became free.
-        log({ kind: 'decode', audioMs: request.audioMs, busyMs: now - Math.max(request.at, lastReply) })
+        log({ kind: 'decode', audioMs: request.audioMs, busyMs: now - Math.max(request.at, lastReply), endedAt: Date.now(), pid: process.pid })
         lastReply = now
       }
       return post(message, ...rest)

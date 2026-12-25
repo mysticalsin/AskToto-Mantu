@@ -89,13 +89,13 @@ function watch(log, entry, ask) {
       from = Date.now()
       if (error) return
       const figures = analyse(result.profile)
-      if (figures.busyPercent < 3 && !figures.stalls.length) return
       log({
         kind: 'profile',
         phase: process.env.METIS_QA_PHASE,
         entry,
         upSeconds: Math.round(process.uptime()),
         from: startedAt,
+        gaps: gaps(result.profile),
         ...figures
       })
     })
@@ -118,4 +118,16 @@ function watch(log, entry, ask) {
   process.on('exit', report)
 }
 
-module.exports = { analyse, watch }
+/** Times between two samples of the profiler of `ms` or more: the whole process was held, not only its main thread. */
+function gaps({ nodes, samples = [], timeDeltas = [] }, ms = 300) {
+  const names = new Map(nodes.map((node) => [node.id, node.callFrame.functionName]))
+  const out = []
+  let at = 0
+  timeDeltas.forEach((us, i) => {
+    at += us
+    if (us >= ms * 1000) out.push({ endedAtMs: Math.round(at / 1000), ms: Math.round(us / 1000), fn: names.get(samples[i - 1]) ?? '' })
+  })
+  return out
+}
+
+module.exports = { analyse, watch, gaps }
