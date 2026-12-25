@@ -50,6 +50,8 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
   noteListeningStopped: () => void
 } {
   const { noteMeetingListening, speakerIdProcessingEnabled, getSpeakerId, onTeamsMeetingStop } = deps
+  // At start, not at the first meeting: in the small installer an import needs it too.
+  setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
 
   return {
     warmListenPath: () => {
@@ -60,7 +62,6 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
         if (voiceNamesAfterStop()) ocrFrames().rest()
         void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
         if (speakerIdProcessingEnabled()) {
-          setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
           // Lowest tier: nothing is fetched or loaded beside speech; the pass after Stop loads the model.
           if (voiceNamesAfterStop())
             void whenMeetingOver()

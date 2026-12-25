@@ -43,23 +43,37 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref)) }}
 
 jobs:
-  # M2-0525 — decides whether the macOS-only Native job runs (scripts/ci/native-changes.sh: always on
-  # m2/integration, main, master, release/*, pull requests and dispatch; on a ticket-branch push only when it
-  # touches the native surface). A skipped job leaves the run green.
+  # Decides (1) whether this run is a duplicate feature-branch `push` whose open PR already triggers
+  # `pull_request` (scripts/ci/should-run-ci.mjs), and (2) whether the macOS-only Native job must run
+  # (scripts/ci/native-changes.sh: always on main, master, m2/integration, release/* and dispatch; on
+  # PRs and feature branches only when native/mac-helper or workflow wiring changed).
   changes:
-    name: Native surface changed
+    name: Change detection & dedup
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      should_run: ${{ steps.dedup.outputs.should_run }}
       native: ${{ steps.native.outputs.native }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+      - id: dedup
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/should-run-ci.mjs
       - id: native
+        if: steps.dedup.outputs.should_run == 'true'
+        env:
+          GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/ci/native-changes.sh
 
   quality:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
     # Matrix over all three host platforms is LOAD-BEARING: cross-platform runtime cases and Darwin-only
     # supervision cases must execute on the platforms they target, while Windows-only test branches stay
     # covered on Windows. Packaging remains gated on every quality matrix entry below.
@@ -218,7 +232,7 @@ jobs:
 
   native:
     needs: changes
-    if: needs.changes.outputs.native == 'true' && !inputs.without_mac
+    if: needs.changes.outputs.should_run == 'true' && needs.changes.outputs.native == 'true' && !inputs.without_mac
     # The shipped metis-mac-helper sidecar. The legacy SwiftUI app is removed.
     name: Native (mac-helper)
     runs-on: macos-latest
@@ -229,6 +243,8 @@ jobs:
         run: bash native/mac-helper/Tests/run-helper-tests.sh
 
   lint:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
     # Changed-file lint and format (M2-0052). Biome is npx at the pinned version, so this job needs no npm ci.
     # fetch-depth 0: the ratchet compares each changed file with its merge-base revision. No later step pushes.
     name: Lint and format (changed files)
@@ -257,6 +273,8 @@ jobs:
         run: node scripts/ci/lint-ratchet.mjs format-patch
 
   security:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
     name: Security & supply chain
     runs-on: ubuntu-latest
     timeout-minutes: 15

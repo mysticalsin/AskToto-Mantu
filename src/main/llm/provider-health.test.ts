@@ -62,6 +62,13 @@ describe('isAuthFailure — only credential rejections are remembered (MQA-004)'
     expect(isAuthFailure(msg)).toBe(false)
   })
 
+  it('reads an error page with a long rule under "expired" at once', () => {
+    const start = performance.now()
+    expect(isAuthFailure(`expired ${'_'.repeat(4000)}`)).toBe(false)
+    expect(isAuthFailure(`expired ${'_'.repeat(4000)}access_token`)).toBe(true)
+    expect(performance.now() - start).toBeLessThan(1000)
+  })
+
   it('never treats a 5xx as a credential problem even when it mentions auth', () => {
     // A server erroring out while logging the word "authentication" is the provider having a bad
     // minute — demoting the user's perfectly good key for 10 minutes over it would be its own bug.

@@ -7,9 +7,9 @@ Electron 39.8.10, electron-builder 26.15.3 — on 2026-07-15/16, covering the st
 The Cahê pilot edition, previously built from its own separate electron-builder config, was retired on
 2026-09-26 (ticket M2-0214) and removed from this repository entirely.
 
-**This page describes the full local build.** Released installers are the lean profile, built with
-`node scripts/lean-release.mjs win x64` (see `pipelines/windows-installer.yml`): no model is inside them. For installing
-and managing the app, see [ADMIN-GUIDE.md](ADMIN-GUIDE.md).
+**This page describes the full local build.** The Azure pipeline builds the lean profile with
+`node scripts/lean-release.mjs win x64` (`pipelines/windows-installer.yml`): no model is inside it. A tagged GitHub release
+(`release.yml`) builds the full profile. For installing and managing the app, see [ADMIN-GUIDE.md](ADMIN-GUIDE.md).
 
 ## Why Windows Must Build On Windows
 
@@ -84,7 +84,7 @@ node scripts/fetch-local-model.mjs
 node scripts/check-local-model.mjs
 ```
 
-The bundled Qwen3.5 0.8b GGUF chat model plus its vision projector.
+The Superwhisper S1-mini model file of the full package. Local AI for answers is removed; nothing routes to it.
 
 **4. ASR models:**
 
