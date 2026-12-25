@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -38,7 +38,13 @@ function transport(reply: (url: string, headers: Record<string, string>, index: 
             (async function* () {
               yield* answer.chunks
               if (!answer.cutWith) return
-              await delay(20)
+              // The cut comes once the bytes before it are on disk. After a fixed pause a busy machine had not read them
+              // yet: they went with the connection, and the download rightly began again at byte 0.
+              const sent = Buffer.concat(answer.chunks).length
+              await vi.waitFor(
+                async () => expect((await stat(join(dir, 'weights.bin.partial'))).size).toBe(sent),
+                10_000
+              )
               throw new Error(answer.cutWith)
             })()
           )

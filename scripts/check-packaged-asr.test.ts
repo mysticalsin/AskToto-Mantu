@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { appWindow } from './lib/app-window.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
   describeFixture,
@@ -27,12 +28,35 @@ describe('MQA-306 packaged Windows transcription gate', () => {
   })
 
   it('installs passive observation before import and keeps native-dialog coverage explicit', () => {
-    expect(source.indexOf('await app.evaluate(installAsrObserver)')).toBeLessThan(source.indexOf('app.firstWindow()'))
+    expect(source.indexOf('await app.evaluate(installAsrObserver)')).toBeLessThan(
+      source.indexOf('await appWindow(app)')
+    )
     expect(source).toMatch(/MQA-233/)
     expect(source).toMatch(/const timeoutSeconds = timeoutIndex === -1 \? 180/)
     expect(source).toMatch(/const SAPI_SYNTH_TIMEOUT_MS = 180_000/)
     expect(source).toMatch(/timeout: SAPI_SYNTH_TIMEOUT_MS/)
     expect(source).toMatch(/readFileSync\(mainLogPath, 'utf8'\)/)
+  })
+})
+
+describe('the window the gate drives', () => {
+  const page = (answer: () => Promise<unknown>) => ({ waitForFunction: vi.fn(answer) })
+
+  it("passes over the bare page the app opens and closes at its start, and waits for the app's own", async () => {
+    const bare = page(() => Promise.reject(new Error('Target page, context or browser has been closed')))
+    const own = page(() => Promise.resolve({}))
+    const seen = [[], [bare], [bare], [bare, own]]
+    const app = { windows: () => (seen.length > 1 ? seen.shift() : seen[0]) }
+    await expect(appWindow(app as never)).resolves.toBe(own)
+    expect(bare.waitForFunction).toHaveBeenCalled()
+  })
+
+  it('gives up when no window of the app comes', async () => {
+    await expect(appWindow({ windows: () => [] } as never, { timeoutMs: 60 })).rejects.toThrow('no window of its own')
+  })
+
+  it('is not simply the first one', () => {
+    expect(source).not.toContain('firstWindow(')
   })
 })
 
