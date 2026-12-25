@@ -116,7 +116,9 @@ describe('real staged package files', () => {
       ['win32', 'x64']
     ] as const) {
       const owned = packagerOwnedResources(platform, arch)
-      for (const rel of signedPayloadPaths(platform, arch)) expect(owned.has(rel), `${platform}-${arch} ${rel}`).toBe(true)
+      for (const rel of signedPayloadPaths(platform, arch)) {
+        expect(owned.has(rel), `${platform}-${arch} ${rel}`).toBe(true)
+      }
     }
   })
 })
