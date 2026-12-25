@@ -224,9 +224,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-ubuntu-latest-*
           path: ${{ runner.temp }}/shard-reports
-          merge-multiple: true
+          merge-multiple: false
       - name: Merge shard reports, audit declared skips, and log diagnostics
         shell: bash
         env:
@@ -364,9 +364,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-windows-latest-*
           path: ${{ runner.temp }}/shard-reports
-          merge-multiple: true
+          merge-multiple: false
       - name: Merge shard reports, audit declared skips, and log diagnostics
         shell: bash
         env:
@@ -489,9 +489,9 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-macos-latest-*
           path: ${{ runner.temp }}/shard-reports
-          merge-multiple: true
+          merge-multiple: false
       - name: Merge shard reports, audit declared skips, and log diagnostics
         shell: bash
         env:
@@ -764,10 +764,14 @@ jobs:
     # demand. What it no longer does is repackage 3.2 GB of sidecars for every intermediate commit on a
     # work-in-progress branch. The cheap gates are untouched — quality (ubuntu + windows) and security
     # still run on every push, so branch feedback is unchanged.
+    # The results are asked by name. GitHub's own rule also skips a job when one further up was left out on purpose, such
+    # as the Mac's in a run started with `without_mac`: nothing was packaged then, and the run still ended green.
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       (github.event_name == 'workflow_dispatch' && !inputs.without_mac) ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 90
     steps:
@@ -895,7 +899,7 @@ jobs:
           path: |
             intelligence/dist
             intelligence/.dist-build-hash
-          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: ocr-core-mac-cache
         with:
@@ -953,9 +957,11 @@ jobs:
     # Kept in lockstep deliberately: if a push packages one platform it must package both, or a release
     # candidate could reach main verified on only one of the two targets it ships.
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: windows-latest
     # Installer build, packaged budget measurement, and silent install/uninstall check (walk & long-use run in build-windows-weak-pc).
     timeout-minutes: 60
@@ -1038,7 +1044,7 @@ jobs:
           path: |
             intelligence/dist
             intelligence/.dist-build-hash
-          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: ocr-core-win-cache
         with:
@@ -1097,9 +1103,11 @@ jobs:
     name: Windows AppX package
     needs: [static-checks, quality, security]
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 45
     steps:
@@ -1173,7 +1181,7 @@ jobs:
           path: |
             intelligence/dist
             intelligence/.dist-build-hash
-          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: ocr-core-win-cache
         with:
@@ -1203,9 +1211,11 @@ jobs:
     name: Windows weak-PC proof
     needs: [static-checks, quality, security]
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -1279,7 +1289,7 @@ jobs:
           path: |
             intelligence/dist
             intelligence/.dist-build-hash
-          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: ocr-core-win-cache
         with:

@@ -82,8 +82,9 @@ const vitestConfig = defineConfig({
     environment: 'node',
     // Keep Vitest's default `forks` pool (worker_threads break MQA-348 os.homedir(), TZ= tests,
     // and native addon isolation). In CI, use all available cores instead of `cpus - 1` so 3-core
-    // macOS runners jump from 2 -> 3 workers (+50%) and 4-core Linux/Windows jump from 3 -> 4 (+33%).
-    ...(process.env.CI ? { maxWorkers: availableParallelism() } : {}),
+    // macOS runners jump from 2 -> 3 workers (+50%) and 4-core Linux jumps from 3 -> 4 (+33%). Windows keeps one core
+    // free: with a worker on every core, three tests with a time limit failed by chance in three runs.
+    ...(process.env.CI && process.platform !== 'win32' ? { maxWorkers: availableParallelism() } : {}),
     // Persist transformed modules across runs (Vitest 4.0.11+). Disabled automatically for nested
     // child Vitest fixtures via hermeticHomeEnv so concurrent invocations never race the cache.
     ...(fsModuleCacheEnabled

@@ -422,6 +422,14 @@ describe('the Windows package job', () => {
     expect(macTest.slice(0, macTest.indexOf('steps:'))).toContain(
       "!(github.event_name == 'workflow_dispatch' && inputs.without_mac)"
     )
+    // A Mac that was left out must not leave out the packages as well: each job asks for the results it needs by name.
+    for (const name of ['build-macos', 'build-windows', 'build-windows-appx', 'build-windows-weak-pc']) {
+      const packaging = yml.slice(yml.indexOf(`\n  ${name}:\n`))
+      const condition = packaging.slice(packaging.indexOf('    if: '), packaging.indexOf('    steps:'))
+      expect(condition, name).toContain('!cancelled()')
+      for (const need of ['static-checks', 'quality', 'security'])
+        expect(condition, name).toContain(`needs.${need}.result == 'success'`)
+    }
     // The other two Mac jobs ask the same input, and only behind a start by hand.
     expect(yml).toMatch(/workflow_dispatch' && !inputs\.without_mac\)/)
     expect(yml.match(/!inputs\.without_mac/g)).toHaveLength(2)
