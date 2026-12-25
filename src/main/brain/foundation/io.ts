@@ -408,6 +408,22 @@ async function lockPid(dir: string): Promise<number> {
   return Number(raw.trim())
 }
 
+const LOCK_RM_HELD_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'])
+const LOCK_RM_WAITS_MS = [25, 50, 100, 200, 400]
+
+async function removeTreeWhenFree(path: string): Promise<void> {
+  for (let attempt = 0; attempt <= LOCK_RM_WAITS_MS.length; attempt++) {
+    try {
+      await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 25 })
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? ''
+      if (attempt >= LOCK_RM_WAITS_MS.length || !LOCK_RM_HELD_CODES.has(code)) throw err
+      await new Promise((resolve) => setTimeout(resolve, LOCK_RM_WAITS_MS[attempt]))
+    }
+  }
+}
+
 async function removeLockDir(dir: string): Promise<void> {
   await guardBoundary(dir)
   const info = await lstat(dir).catch((err: NodeJS.ErrnoException) => {
@@ -416,7 +432,7 @@ async function removeLockDir(dir: string): Promise<void> {
   })
   if (!info) return
   if (info.isSymbolicLink()) throw new VaultEscape()
-  await rm(dir, { recursive: true, force: true })
+  await removeTreeWhenFree(dir)
 }
 
 /** A holder touches its pid file while it works. Windows gives a dead process number to an unrelated program. */
@@ -480,7 +496,7 @@ async function discardTree(path: string): Promise<void> {
   if (!info) return
   if (info.isSymbolicLink()) throw new VaultEscape()
   await guardBoundary(path)
-  await rm(path, { recursive: true, force: true }).catch(() => undefined)
+  await removeTreeWhenFree(path).catch(() => undefined)
 }
 
 function sameLockClaim(observed: number | null, moved: number): boolean {
@@ -529,10 +545,18 @@ async function replaceLockDir(dir: string, observed: number | null): Promise<boo
     const moved = await lockPid(aside)
     const liveOther = moved !== process.pid && (await holderAlive(aside, moved))
     if (liveOther || !sameLockClaim(observed, moved)) {
-      try {
-        await rename(aside, dir)
-      } catch {
-        // A failed put-back leaves that directory where it is, including when its pid is alive.
+      for (let attempt = 0; attempt <= LOCK_RM_WAITS_MS.length; attempt++) {
+        try {
+          await rename(aside, dir)
+          break
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code ?? ''
+          if (attempt >= LOCK_RM_WAITS_MS.length || !LOCK_RM_HELD_CODES.has(code) || (await exists(dir))) {
+            // A failed put-back leaves that directory where it is, including when its pid is alive.
+            break
+          }
+          await new Promise((resolve) => setTimeout(resolve, LOCK_RM_WAITS_MS[attempt]))
+        }
       }
       return false
     }
