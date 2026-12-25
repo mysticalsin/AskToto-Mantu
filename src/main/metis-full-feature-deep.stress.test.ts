@@ -109,7 +109,7 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
 
     const winSwitches: Array<[string, string | undefined]> = []
     applyLowSpecChromiumSwitches({ appendSwitch: (k, v) => winSwitches.push([k, v]) }, 2, 4 * 1024 ** 3, 'win32')
-    expect(winSwitches).toContainEqual(['js-flags', '--max-old-space-size=384'])
+    expect(winSwitches).toContainEqual(['js-flags', '--max-old-space-size=384 --single-threaded-gc'])
     expect(winSwitches).toContainEqual(['renderer-process-limit', '2'])
     expect(winSwitches).not.toContainEqual(['disable-gpu-shader-disk-cache', undefined])
 

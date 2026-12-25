@@ -1,6 +1,7 @@
 // Windows side of the packaged measurements: process table with CPU and memory, window appearance, start and stop.
 // Ownership stays structural (main, its descendants, residents of the install root), never by process name.
 import { execFileSync, spawn } from 'node:child_process'
+import os from 'node:os'
 import path from 'node:path'
 import { classifyProcess } from '../census/lib.mjs'
 import { launchVerdict } from '../../launch-window-verdict.mjs'
@@ -203,8 +204,17 @@ export async function quitApp({ pid, exited, remaining, ask, kill, politeMs, wai
   throw new Error('processes from the install folder are still running after 10 kill attempts')
 }
 
+/**
+ * GitHub runs its steps below normal priority and every child inherits that, so any other busy program would hold the
+ * app up. A click starts it at normal priority: call this before a start, so that the app gets the same.
+ */
+export function useNormalPriority() {
+  if (process.platform === 'win32') os.setPriority(os.constants.priority.PRIORITY_NORMAL)
+}
+
 /** Start the app. `stop` ends the whole tree and waits until nothing is left under the install root. */
 export function startApp(exe, { profile, args = [], env = {} }) {
+  useNormalPriority()
   const child = spawn(exe, args, { stdio: 'ignore', env: { ...throwawayEnv(profile), ...env } })
   let exited = false
   // Null until the process ends by itself, and for one that never started.
