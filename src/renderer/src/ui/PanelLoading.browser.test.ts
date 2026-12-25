@@ -262,21 +262,39 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
   })
 
   it('cross-fades the loader out where it stood while the content fades in, then removes it', async () => {
+    // Hold the JS clock across the 150 ms handoff so a loaded runner cannot unmount the loader first.
+    await openPage({ pauseClock: true })
     await page.evaluate(() => {
       window.__h.mount('panel', true)
       window.__h.open()
     })
-    await loader().waitFor()
-    await page.waitForTimeout(260) // the loader's own fade-in has finished
-    const before = await box('.lazy-panel__loader')
+    const delay = await page.evaluate(() => window.__h.delay)
+    await page.clock.runFor(delay)
+    await expect.poll(() => loader().count(), { interval: 10, timeout: 1000 }).toBe(1)
+    const before = await page.evaluate(() => {
+      const r = document.querySelector('.lazy-panel__loader')?.getBoundingClientRect()
+      return r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null
+    })
+    expect(before).not.toBeNull()
     await page.evaluate(() => window.__h.resolveNow())
-    await page.locator('[data-content]').waitFor()
-    expect(await loader().getAttribute('data-state')).toBe('out')
-    const during = await box('.lazy-panel__loader')
-    expect(Math.abs(during.y - before.y)).toBeLessThanOrEqual(1)
-    expect(Math.abs(during.height - before.height)).toBeLessThanOrEqual(1)
-    expect(await page.locator('.lazy-panel__content').getAttribute('data-content-enter')).toBe('')
-    await loader().waitFor({ state: 'detached', timeout: 1000 })
+    await expect.poll(() => page.locator('[data-content]').count(), { interval: 10, timeout: 5000 }).toBe(1)
+    const handoff = await page.evaluate(() => {
+      const loaderEl = document.querySelector('.lazy-panel__loader')
+      const contentEl = document.querySelector('.lazy-panel__content')
+      const r = loaderEl?.getBoundingClientRect()
+      return {
+        loaderState: loaderEl?.getAttribute('data-state') ?? null,
+        during: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null,
+        contentEnter: contentEl?.getAttribute('data-content-enter') ?? null
+      }
+    })
+    expect(handoff.loaderState).toBe('out')
+    expect(handoff.during).not.toBeNull()
+    expect(Math.abs(handoff.during!.y - before!.y)).toBeLessThanOrEqual(1)
+    expect(Math.abs(handoff.during!.height - before!.height)).toBeLessThanOrEqual(1)
+    expect(handoff.contentEnter).toBe('')
+    await page.clock.resume()
+    await loader().waitFor({ state: 'detached', timeout: 2000 })
     await expect
       .poll(() => page.locator('.lazy-panel__content').evaluate((el) => getComputedStyle(el).opacity))
       .toBe('1')
