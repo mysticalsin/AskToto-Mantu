@@ -91,6 +91,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   let status: BackupStatus = { state: 'waiting', bytesDone: 0, bytesTotal: ports.bytesTotal, nextAttemptAt: null }
 
   const setStatus = (next: Partial<BackupStatus> & { state: BackupState }): void => {
+    if (stopped) return
     status = { bytesDone: status.bytesDone, bytesTotal: ports.bytesTotal, nextAttemptAt: null, ...next }
     try {
       if (deferred || holding) ports.onDeferred?.(holding)

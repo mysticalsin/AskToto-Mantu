@@ -7,7 +7,7 @@ A frameless, transparent, always-on-top glass overlay for macOS and Windows.
 
 <img src="docs/media/asktoto-hero.png" alt="Métis overlay — Ask anything bar with a syntax-highlighted answer on frosted purple glass" width="760">
 
-`18 AI providers (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
+`your AI provider (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
 
 Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
@@ -19,14 +19,15 @@ Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
 Métis is an **on-device AI meeting copilot**: a frameless, transparent, always-on-top glass overlay
 that floats over every app on macOS and Windows. Look and feel modeled on Cluely, rebuilt from scratch
-with Mantu branding and wired to 18 AI providers (Claude, GPT, Gemini, an on-device model, and more),
+with Mantu branding and wired to the AI provider you choose (Claude, GPT, Gemini and others),
 including Dust for your own agents (used for asks pinned to it, or when chosen as the active provider).
 
 Three core actions:
 - **Ask** — type a question, get a streamed answer (rich markdown, code, tables).
 - **Capture** — the text on your screen is read on the computer and only that text is sent.
-- **Listen** — live mic + system-audio transcription, fully on-device (Whisper / Parakeet), real-time
-  suggestions. Listen is started manually (hotkey or button) — there is no OS-level meeting detection.
+- **Listen** — live mic + system-audio transcription, on-device by default (Whisper / Cohere / Parakeet), real-time
+  suggestions. You start Listen with the hotkey or button. Two settings, both off by default, add help: call
+  detection offers to start Listen, and calendar auto-record starts it for a meeting.
 
 Plus one-click **Fact-check**, **Hide from screen capture**, a visible recording indicator, a
 **knowledge graph** of your notes (graphify + the `brain` subsystem, surfaced in-app and in the
@@ -55,16 +56,14 @@ consent tied to the bundle id) and the electron-updater continuity for existing 
 Grab the installer for your OS from the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases):
 
 - **macOS Electron** — `Metis-<version>.dmg` (cross-platform overlay).
-- **Windows x64** — `Metis-Setup-<version>.exe` (installer) or `Metis-Portable-<version>.exe`
-  (no-install; the portable build never auto-updates because electron-updater has no portable-EXE
-  support).
+- **Windows x64** — `Metis-Setup-<version>.exe` (installer). The portable `.exe` is a QA-only build and is not
+  published.
 
 Tagged public releases are published only after the notarized macOS Electron and signed Windows builds
-pass their integrity gates. The SwiftUI native prototype is local-only until it has an independent
-Developer ID signing and notarization pipeline. If no current release is listed, do not substitute an
+pass their integrity gates. If no current release is listed, do not substitute an
 unsigned local build for customer distribution.
 
-All transcription runs on-device; models are bundled (no first-run download).
+Speech becomes text on this computer unless cloud speech is set up ([`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)). Métis picks the one speech model this computer can run ([the table](docs/design/SPEECH-MODEL-CHOICE.md)). The installers of a tagged release carry speech models; the lean installers (the Azure pipelines and `npm run installers`) carry none and download that one.
 
 Full install instructions: [`docs/INSTALL.md`](docs/INSTALL.md).
 
@@ -73,10 +72,10 @@ Full install instructions: [`docs/INSTALL.md`](docs/INSTALL.md).
 Requires **Node 22.22.3 LTS**, pinned consistently in `.nvmrc`, `.node-version`, `package.json`, and CI.
 
 Repository tests and the app itself run in CI, not on the maintainer's Mac (see [`AGENTS.md`](AGENTS.md) section 3); the
-commands below are the ones CI and contributors' own machines use. `scripts/docs/verify-commands.mjs` resolves every one of them
-against the release commit, so a script named here exists there.
+commands below are the ones CI and contributors' own machines use. `scripts/docs/docs-links.test.ts` checks on every push that
+each script and file named here exists.
 
-```bash verify-dry
+```bash
 npm install
 npm run dev          # launch the overlay (dev)
 npm run typecheck    # tsc, both projects (main + web)
@@ -99,13 +98,12 @@ Electron `safeStorage`). Or connect **Dust** (your own agents) with one click fr
 Two things `npm install` at the repo root does **not** cover:
 
 - **Mantu Intelligence dashboard** (`intelligence/`) is a separate Vite/React workspace with its own
-  `package.json`. `npm run dev` still works without it — `openIntelligenceWindow()` returns gracefully
-  if `intelligence/dist` is missing — but to open the dashboard itself, run
-  `npm run build:intelligence` first (this does `cd intelligence && npm ci && npm run build`).
+  `package.json`. `npm run dev` and `npm run build` build it when it is missing or out of date
+  (`scripts/ensure-intelligence-bundle.mjs`). `npm run build:intelligence` rebuilds it by hand.
 
 ## Script reference
 
-Every script in `package.json`, one line each:
+The main scripts in `package.json`, one line each:
 
 | Script | What it does |
 |---|---|
@@ -166,11 +164,10 @@ AskToto/
 │   │   └── lib/whisper*      on-device Whisper STT (Web Worker)
 │   └── shared/               cross-process contract
 │       ├── ipc.ts            IPC channels + zod schemas + settings schema
-│       ├── providers.ts      18-provider + custom-endpoint registry + model-tier routing
+│       ├── providers.ts      provider registry (custom endpoint included) + model-tier routing
 │       ├── routing.ts        thinking-mode router (base / think / deep tiers)
 │       └── prompts.ts        default mode prompts
-├── operator/                 Operator: Cloudflare Worker + D1 fleet control plane (docs/operator/RUNBOOKS.md)
-├── native/                   native macOS helper (docs/PLATFORM-MAP.md)
+├── native/                   native helpers: macOS, Windows (win-helper), on-device OCR and more (docs/PLATFORM-MAP.md)
 ├── scripts/                  build, packaging, release, QA and gate scripts
 ├── intelligence/             Mantu Intelligence dashboard — separate Vite/React app (its own
 │                             package.json/deps), packaged via electron-builder extraResources,
@@ -203,14 +200,13 @@ native-binary provisioning (sherpa-onnx), and the roadmap: **[`docs/asktoto-arch
 
 ## Features
 
-- **17 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
+- **AI providers.** A connected Claude Code or Codex command line is asked first, then the provider you chose: Claude, GPT,
+  Gemini, NVIDIA, DeepSeek, MiniMax, Kimi, OpenRouter,
   Groq, Mistral, Grok, custom OpenAI-compatible, keyless Claude Code / Codex CLI backends,
-  **Métis Local** (Qwen3.5 0.8B on this machine, no key and no cloud call),
   and **Dust** (your own agents; used for asks pinned to it, such as recaps and Spotlight Ref, or when chosen as the
   active provider; never as a general-chat failover). Keys auto-detected from prefix; each stored encrypted.
-- **Thinking mode.** `auto` routes simple questions to a fast model, heavier analytical questions to a
-  mid-tier model, and coding/engineering/deep reasoning to the deepest model; the Bar toggle forces the
-  deep tier. For Dust: a base agent + a thinking agent.
+- **Thinking mode.** `auto` starts every question on the cheapest model and goes one step up when you ask for depth, or when
+  that model hands the question over; the Bar toggle forces the deep model. For Dust: a base agent + a thinking agent.
 - **Knowledge graph.** graphify turns the notes folder into a connected graph; per-note "Related"
   panel + an interactive graph. Reuses your Claude Code (no extra key).
 - **Multilingual.** Transcribes any spoken language, assists in the speaker's language, writes the
@@ -254,25 +250,21 @@ The other rows come from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts` and can be r
 
 ## Test / verify
 
-```bash verify-dry
-npm test              # vitest run — src/shared, src/main, src/renderer/src/lib, intelligence/src —
-                      # then test:proxy, the Cloudflare Worker's own suite (separate root + config,
-                      # so the main run's globs can never reach it)
+```bash
+npm test              # mode-skill lock check, then vitest run over src, intelligence/src, scripts and eval
 npm run typecheck     # tsc --noEmit, node + web tsconfigs
 npm run check:bugs    # every FIXED row in docs/qa/BUG-LEDGER.md names a test that cites its MQA id
 npm run test:smoke:import   # packaged-app smoke test for audio import (builds first)
 ```
 
 Coverage is concentrated in `src/shared/**` (pure logic) and `src/main/**` (store, auth, transcripts,
-recall, graphify, brain, mcp, license). Renderer UI coverage is thin — most `components/*.tsx` have no
-unit tests.
+recall, graphify, brain, mcp, license). Many renderer components have unit tests too, but not all.
 
-What covers the app as a whole instead is the **physical QA suite**, `scripts/qa/e2e-workflows.mjs`:
-it drives a real running build over CDP (`playwright-core`) through the actual workflows — ask,
-capture, listen, recall, provider failover, the Cloudflare gateway failure matrix — against real IPC,
-real settings on disk and real streaming. It is not part of `npm test` because it needs a launched app;
-run it against a build with `--remote-debugging-port` (the header of that file has the exact command).
-Every defect it finds becomes a row in [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md), and `check:bugs`
+The packaged app is checked by the `Windows package` job in `.github/workflows/build.yml`: size and speed budgets
+(`scripts/qa/measure-packaged.mjs` with `packaged-budgets.json`), an install check
+(`scripts/qa/windows-install-check.mjs`) and a weak-PC measure (`scripts/qa/measure-weak-pc.mjs`). A run started by
+hand also runs `scripts/qa/windows-walk.mjs` and `scripts/qa/windows-long-use.mjs`.
+Defects are recorded in [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md), and `check:bugs`
 fails the build if a row marked `FIXED` has no regression test naming its id.
 
 ## Docs
@@ -303,15 +295,14 @@ superseded. The operating procedures are the runbooks — [QA](docs/runbooks/qa.
   provisioning profiles, and GitHub release secrets. Tagged releases fail closed before publish when
   either platform's signing inputs are missing; Windows also requires an exact expected certificate
   subject for identity verification. The portable Windows build never auto-updates by design.
-- ASR weights (Whisper base + Parakeet) are bundled into the installer by `npm run fetch-models`
-  (run automatically by `predist`) and load offline via the `asr-model://` protocol — no download on
-  first Listen. `fetch-models` also downloads the large-v3-turbo WebGPU tier to disk, but
+- In full-profile builds, ASR weights (Whisper base + Parakeet) are bundled into the installer by
+  `npm run fetch-models` and load offline via the `asr-model://` protocol. Lean builds carry none and download them. `fetch-models` also downloads the large-v3-turbo WebGPU tier to disk, but
   `electron-builder.yml` deliberately excludes it from the packaged installer (opt-in dev/benchmark
   asset — Parakeet is the primary on-device engine). Dev builds without fetched models fall back to a
   one-time CDN download.
 - Git repo with a GitHub remote (mysticalsin/AskToto-Mantu) and CI on every push (typecheck, vitest,
-  npm audit, SBOM, secret scan — `.github/workflows/build.yml`); branch protection on `main` is not
-  yet configured.
+  npm audit, SBOM, secret scan — `.github/workflows/build.yml`); `main` requires a pull request and the Quality
+  (Ubuntu and Windows) and Security & supply chain checks.
 
 ## Provenance
 

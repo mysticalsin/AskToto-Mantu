@@ -8,6 +8,7 @@ import { createQuitTrace } from './lifecycle/quit-trace'
 import { PARAKEET_TDT_V3_INT8 } from './features/components/speech-pack/manifest'
 import { componentManifestIdentity } from './features/components/speech-pack/resolver'
 import { registerOptionalModelProvisioningIpc, startSpeechPackDesktop } from './speech-pack-bootstrap'
+import { publishSpeechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { asrModelDownloadState, isHighTierAsrModelReady } from './asr-model-download'
 
 const mocks = vi.hoisted(() => {
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => {
     configurePackageRuntimeContractProvider: vi.fn(),
     registerSpeechPackIpc: vi.fn(() => unregister),
     getPackageRuntimeContract: vi.fn(),
+    onPackageDamaged: vi.fn((_listener: () => void) => {}),
     readSettingsAtAuthorityBoundary: vi.fn(),
     getSpeechPolicyAuthorityStatus: vi.fn(),
     netRequest: vi.fn((_options: unknown) => ({ on: vi.fn(), end: vi.fn(), abort: vi.fn() })),
@@ -71,7 +73,8 @@ vi.mock('./features/components', () => ({
 }))
 vi.mock('./ipc/speech-pack-ipc', () => ({ registerSpeechPackIpc: mocks.registerSpeechPackIpc }))
 vi.mock('./features/components/speech-pack/package-runtime-state', () => ({
-  getPackageRuntimeContract: mocks.getPackageRuntimeContract
+  getPackageRuntimeContract: mocks.getPackageRuntimeContract,
+  onPackageDamaged: mocks.onPackageDamaged
 }))
 vi.mock('./store', () => ({
   configureFreshLeanSpeechDefaults: vi.fn(),
@@ -490,6 +493,16 @@ describe('speech-pack desktop lifecycle', () => {
       )
       expect(backup.action).toHaveBeenCalledTimes(3)
       await desktop.shutdown()
+    })
+
+    it('takes the backup back when the files of the package turn out to be damaged', () => {
+      const backup = fakeBackup()
+      startSpeechPackDesktop({ ...options(), autoBackup: () => backup as never })
+      publishSpeechBackupStatus({ state: 'ready', bytesDone: 1, bytesTotal: 1, nextAttemptAt: null })
+      expect(speechBackupUsable()).toBe(true)
+      mocks.onPackageDamaged.mock.calls.at(-1)?.[0]()
+      expect(backup.stop).toHaveBeenCalledOnce()
+      expect(speechBackupUsable()).toBe(false)
     })
 
     it('stops the backup (timer and state) before the service shuts down', async () => {

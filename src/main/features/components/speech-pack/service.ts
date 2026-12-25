@@ -94,7 +94,6 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   const resumeScope = randomUUID()
   let backupResumeScope: string | undefined
   const installPlans = new Map<string, InstallPlanRecord>()
-  let packageContractPromise: Promise<PackageRuntimeContract> | null = null
 
   const currentPolicyIdentity = (): string | null => {
     try {
@@ -342,27 +341,20 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     })
   }
 
+  /** Asked every time: the provider keeps the answer, and its check of the files can still change it. */
   async function currentPackageContract(): Promise<PackageRuntimeContract> {
-    if (packageContractPromise === null) {
-      packageContractPromise = (async (): Promise<PackageRuntimeContract> => {
-        if (options.packageRuntimeContract) return options.packageRuntimeContract()
-        if (!options.packaged) return { status: 'development', profile: 'development', inventory: null }
-        return {
-          status: 'invalid',
-          reason: 'inventory-invalid',
-          profile: null,
-          inventory: null
-        }
-      })().catch(
-        (): PackageRuntimeContract => ({
-          status: 'invalid',
-          reason: 'inventory-invalid',
-          profile: null,
-          inventory: null
-        })
-      )
+    const invalid: PackageRuntimeContract = {
+      status: 'invalid',
+      reason: 'inventory-invalid',
+      profile: null,
+      inventory: null
     }
-    return packageContractPromise
+    try {
+      if (options.packageRuntimeContract) return await options.packageRuntimeContract()
+      return options.packaged ? invalid : { status: 'development', profile: 'development', inventory: null }
+    } catch {
+      return invalid
+    }
   }
 
   const planPreview = async (value: unknown): Promise<SpeechPackPlanPreviewResult> => {
