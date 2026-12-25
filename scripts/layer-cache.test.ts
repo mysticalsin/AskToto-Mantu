@@ -108,4 +108,27 @@ describe('Mac and Windows build layer caching', () => {
     expect(electronDist).toContain('sha256Of(dest) === expected')
     expect(intel).toContain("join(intelligenceRoot, '.deps-lock-hash')")
   })
+
+  it('caches mac-helper stamp, Playwright shell, win-helper, and reuses ensure-intelligence-bundle', () => {
+    const build = readFileSync(join(REPO, '.github/workflows/build.yml'), 'utf8')
+    const release = readFileSync(join(REPO, '.github/workflows/release.yml'), 'utf8')
+    const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')) as { scripts: Record<string, string> }
+
+    for (const wf of [build, release]) {
+      expect(wf).toContain('build/.mac-helper.sha256')
+      expect(wf).toContain('key: playwright-chromium-shell-v1-')
+      expect(wf).toContain('key: win-helper-v1-')
+      expect(wf).toContain('key: managed-node-v1-')
+      expect(wf).toContain('key: electron-dist-darwin-v1-')
+      expect(wf).toContain('key: electron-builder-tools-v1-')
+    }
+    for (const script of ['predist', 'dist:win', 'dist:win:appx']) {
+      expect(pkg.scripts[script], `${script} should reuse ensure-intelligence-bundle.mjs`).toContain(
+        'node scripts/ensure-intelligence-bundle.mjs'
+      )
+      expect(pkg.scripts[script], `${script} must not bypass Intelligence cache`).not.toContain(
+        'npm run build:intelligence'
+      )
+    }
+  })
 })
