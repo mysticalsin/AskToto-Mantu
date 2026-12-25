@@ -7,6 +7,7 @@
 // The call side is a recording handed to the page, because a hosted runner has no sound device. The AI is a local
 // stand-in. Every name is invented; the pictures are published with the build.
 // On a Mac, for work on this script: give the Electron binary, and `--pre <arg>` for each argument before the app's.
+import { TRANSCRIPT as LINES } from './lib/walk-session.mjs'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve, win32 } from 'node:path'
@@ -27,8 +28,8 @@ import {
 export { nothingLeft }
 
 /** The step has 12 minutes: rows not begun by then are reported as not run, and the report is still written. */
-const BUDGET_MS = 10.5 * 60_000
-const ROW_MS = 150_000
+const BUDGET_MS = 36 * 60_000
+const ROW_MS = 6 * 60_000
 
 const USER = 'Alex Morgan'
 const RENAMED = 'Zoé Lambert'
@@ -39,11 +40,14 @@ const RECAP = `## Summary\n\n${SUMMARY_MARK}: the team agreed the plan for the w
 
 export const ROWS = {
   start: 'First start and onboarding',
+  hunt: 'Stop pressed as lines come in, 25 times',
+  import: 'Voices in an import before the first meeting',
   listen: 'Listen with played audio',
   lines: 'Live lines',
   stop: 'Stop',
   summary: 'Summary (stand-in AI)',
   names: 'Names',
+  voices: 'Voices of the other side after Stop',
   rename: 'Rename a speaker',
   search: 'History search with accents',
   export: 'Export',
@@ -200,10 +204,65 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       await close().catch(() => {})
     }
 
+    await row('import', async () => {
+      const model = join(profile, 'models', 'speaker', 'embedding.onnx')
+      await waitFor(async () => existsSync(model), 150_000, 'the voice model did not arrive in 150 s')
+      const had = (await meetings()).map((one) => one.file)
+      answer({ open: session.importPath })
+      const picked = await api('importAudioPick()')
+      answer({})
+      const token = picked?.token ?? picked?.files?.[0]?.token
+      check(token, `the recording was not taken: ${JSON.stringify(picked)?.slice(0, 160)}`)
+      await api(`importAudioStart(${JSON.stringify(token)})`)
+      const file = await waitFor(
+        async () => (await meetings()).map((one) => one.file).find((name) => !had.includes(name)),
+        180_000,
+        'no imported meeting after 180 s'
+      )
+      const labels = (await read(file)).lines.map((line) => line.name ?? line.speaker)
+      const found = new Set(labels.filter((name) => /^Speaker \d+$/.test(name)))
+      check(found.size >= 2, `three people speak in the recording, the lines say: ${labels.join(', ')}`)
+      return `three people speak in the recording, the lines say: ${labels.join(', ')}`
+    })
+
     let live = null
     let startedAt = 0
     // Meeting files already there before the first meeting; a draft of it may be written while it runs.
     let earlier = []
+    // Throwaway count: Stop is pressed once, at the moment the lines change, and the page says where the click landed.
+    await row(
+      'hunt',
+      async () => {
+        const { point, click } = session
+        const place = () =>
+          evaluate(
+            `(() => { const e = document.querySelector('[aria-label="Stop meeting"]'); return e ? [Math.round(e.getBoundingClientRect().y), innerHeight, Math.round(document.scrollingElement.scrollTop)] : null })()`
+          )
+        const seen = []
+        await home()
+        for (let i = 1; i <= 25; i++) {
+          await startListening()
+          await showLive()
+          await hear(3, 0, 60_000)
+          const before = await evaluate(LINES)
+          for (let n = 0; n < 500 && (await evaluate(LINES)) === before; n++) await sleep(15)
+          const was = await place()
+          await click(await point('Stop meeting'))
+          const landed = await evaluate('window.__landed')
+          const stopped = !!(await waitFor(async () => !(await sees('Stop meeting')), 5_000, 'late').catch(() => false))
+          seen.push({ i, landed, stopped, was, now: stopped ? null : await place() })
+          console.log(`[hunt] ${JSON.stringify(seen.at(-1))}`)
+          if (!stopped) await press('Stop meeting')
+          await waitFor(() => sees('Start listening'), 60_000, `no "Start listening" after meeting ${i}`)
+        }
+        const count = (one) => seen.filter(one).length
+        const said = `${seen.length} presses: ${count((s) => s.landed === true && s.stopped)} landed and stopped, ${count((s) => s.landed === true && !s.stopped)} landed and did nothing, ${count((s) => s.landed === false)} landed beside, ${count((s) => typeof s.landed !== 'boolean')} unknown. Not stopped: ${JSON.stringify(seen.filter((s) => !s.stopped))}`
+        check(!count((s) => s.landed !== false && !s.stopped), said)
+        return said
+      },
+      16 * 60_000
+    )
+
     await row('listen', async () => {
       await home()
       earlier = transcripts(await folder())
@@ -224,6 +283,8 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     })
 
     let meeting = null
+    // Two people speak on the other side; the second one starts after 29 seconds.
+    await sleep(Math.max(0, 54_000 - (Date.now() - startedAt)))
     await row('stop', async () => {
       const where = await folder()
       await press('Stop meeting')
@@ -269,6 +330,24 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       ]
       check(!invented.length, `a speaker was given a name nobody said: ${invented.join(', ')}`)
       return `my lines carry "${USER}", nobody else was given a name`
+    })
+
+    const voices = async (file, everyLine) => {
+      const lines = (await read(file)).lines
+      return lines.filter((line) => everyLine || line.speaker === 'them').map((line) => line.name ?? line.speaker)
+    }
+    await row('voices', async () => {
+      check(meeting, 'no saved meeting to look at')
+      let labels = []
+      await waitFor(
+        async () => (labels = await voices(meeting.file)).some((name) => /^Speaker \d+$/.test(name)),
+        150_000,
+        'late'
+      ).catch(() => {
+        throw new Error(`no voice told apart 150 s after Stop: ${labels.join(', ')}`)
+      })
+      await sleep(3_000)
+      return `lines of the other side: ${(await voices(meeting.file)).join(', ')}`
     })
 
     await row('rename', async () => {

@@ -107,6 +107,36 @@ const PRESSABLE =
 export const NAME = `(e) => (e.getAttribute('aria-label') || e.innerText || e.placeholder || e.title || '').trim()`
 const shown = (label) =>
   `[...document.querySelectorAll('${PRESSABLE}')].filter((e) => e.getClientRects().length && !e.disabled && (${NAME})(e).toLowerCase().startsWith(${JSON.stringify(label.toLowerCase())}))`
+/**
+ * What the page runs to find a button and to note where the next click lands. The bar moves down as lines come in, so
+ * the button can be gone from the place measured here by the time the click arrives.
+ */
+export const aimAt = (label, nth = 0) => `(() => {
+  const el = ${shown(label)}[${nth}]
+  if (!el) return null
+  window.__landed = null
+  addEventListener('click', ({ target }) => {
+    window.__landed = el.contains(target) || !!${shown(label)}[${nth}]?.contains(target)
+  }, { capture: true, once: true })
+  el.scrollIntoView({ block: 'center' })
+  const r = el.getBoundingClientRect()
+  return [r.x + r.width / 2, r.y + r.height / 2]
+})()`
+
+/**
+ * Presses again, at most twice, when the click landed beside the button, and gives how many did. A click that landed is
+ * never repeated: when the button then does nothing, that is the app's fault and must show.
+ */
+export async function pressUntilOnIt(pressOnce, landed) {
+  let beside = 0
+  while (beside < 3) {
+    await pressOnce()
+    if ((await landed()) !== false) break
+    beside++
+  }
+  return beside
+}
+
 const SCREEN = 'document.body.innerText'
 export const TRANSCRIPT = `document.body.innerText.split('TRANSCRIPT')[1]?.split('Capture screen')[0] ?? ''`
 
@@ -138,7 +168,12 @@ export function walkSession({
   const wavPath = join(base, 'microphone.wav')
   writeFileSync(wavPath, wavFromClips(['fr-fr-clean', 'en-us-clean'].map((id) => readPcm(repoRoot, id))))
   // The other side of the call starts after ten seconds, so both sides are heard apart at first.
-  const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates')], { leadSeconds: 10 }).toString('base64')
+  const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates'), readPcm(repoRoot, 'en-au-clean')], { leadSeconds: 10, gapSeconds: 2 }).toString('base64')
+  const importPath = join(base, 'recording to import.wav')
+  writeFileSync(
+    importPath,
+    wavFromClips(['en-us-clean', 'en-uk-clean', 'en-au-clean'].map((id) => readPcm(repoRoot, id)), { gapSeconds: 2 })
+  )
   const mine = new Set([...referenceWords(repoRoot, 'fr-fr-clean'), ...referenceWords(repoRoot, 'en-us-clean')])
   // Without the words both sides say: the microphone alone must not count as the other side.
   const theirs = new Set([...referenceWords(repoRoot, 'en-uk-dates')].filter((word) => !mine.has(word)))
@@ -174,14 +209,7 @@ export function walkSession({
 
   /** Where on the page a person would press it, once it is there. */
   async function point(label, { nth = 0, timeoutMs = 15_000 } = {}) {
-    return waitFor(
-      () =>
-        evaluate(
-          `(() => { const el = ${shown(label)}[${nth}]; if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`
-        ),
-      timeoutMs,
-      `there was no "${label}" to press`
-    )
+    return waitFor(() => evaluate(aimAt(label, nth)), timeoutMs, `there was no "${label}" to press`)
   }
 
   async function click([x, y], target = page) {
@@ -191,8 +219,15 @@ export function walkSession({
     }
   }
 
+  /** Presses of the current row that landed beside their button and were repeated. */
+  let beside = 0
+
   async function press(label, options) {
-    await click(await point(label, options))
+    beside += await pressUntilOnIt(
+      async () => click(await point(label, options)),
+      // A press can end the page, which then has no answer.
+      () => evaluate('window.__landed').catch(() => null)
+    )
     await sleep(600)
   }
 
@@ -342,6 +377,7 @@ export function walkSession({
   async function row(id, run, limitMs = rowMs) {
     const startedAt = Date.now()
     const result = { id, name: names[id], pass: false, seconds: 0, detail: '', pictures: [] }
+    beside = 0
     let timer
     try {
       const left = budgetMs - (Date.now() - began)
@@ -366,6 +402,7 @@ export function walkSession({
       result.detail = String(error?.message ?? error).slice(0, 400)
     }
     clearTimeout(timer)
+    if (beside) result.detail += ` (presses that landed beside their button: ${beside})`
     result.seconds = Math.round((Date.now() - startedAt) / 100) / 10
     try {
       if (page && !app.exited()) result.pictures.push(await picture(id))
@@ -417,6 +454,7 @@ export function walkSession({
 
   return {
     base,
+    importPath,
     profile,
     answers,
     moved,
