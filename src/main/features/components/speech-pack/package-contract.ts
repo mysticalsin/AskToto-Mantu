@@ -365,8 +365,8 @@ export interface PackageRuntimeContractProvider {
 
 /**
  * Create an explicit startup-boundary loader. The facts are read once and at once, because the first window waits for
- * them. The about 2,000 listed files are read by `checkFiles` after the first picture: read before it, they added more
- * than two seconds to a start on Windows. No speech program is among them; those lie in `app.asar.unpacked`.
+ * them. The about 2,000 listed files are read later, by `checkFiles`: read before the window, they added more than two
+ * seconds to a start on Windows. No speech program is among them; those lie in `app.asar.unpacked`.
  */
 export function createPackageRuntimeContractProvider(
   options: PackageRuntimeContractOptions

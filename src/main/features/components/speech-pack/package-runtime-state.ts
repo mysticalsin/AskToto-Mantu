@@ -24,9 +24,18 @@ export async function getPackageRuntimeContract(): Promise<PackageRuntimeContrac
   }
 }
 
-/** Reads every file the package lists, once per launch and after the first picture; a damaged one closes speech. */
+const damagedListeners = new Set<() => void>()
+
+/** For what is started on the first answer: called when the check of the files then finds the package damaged. */
+export function onPackageDamaged(listener: () => void): void {
+  damagedListeners.add(listener)
+}
+
+/** Reads every file the package lists. Started once per launch, from the boot-work queue; damage closes speech. */
 export async function checkPackageFiles(mayGoOn: () => Promise<void>): Promise<void> {
-  if (loadContract && 'checkFiles' in loadContract) await loadContract.checkFiles(mayGoOn)
+  if (!loadContract || !('checkFiles' in loadContract)) return
+  await loadContract.checkFiles(mayGoOn)
+  if ((await loadContract()).status === 'invalid') for (const listener of damagedListeners) listener()
 }
 
 export async function legacyRuntimeClosureAvailable(): Promise<boolean> {
