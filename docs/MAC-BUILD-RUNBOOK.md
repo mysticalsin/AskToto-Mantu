@@ -106,6 +106,7 @@ node scripts/provision-electron-dist.mjs
 node scripts/fetch-llama-server.mjs mac && node scripts/check-llama-sidecar.mjs mac
 node scripts/build-mac-helper.mjs      && node scripts/check-mac-helper.mjs mac
 node scripts/fetch-local-model.mjs     && node scripts/check-local-model.mjs
+node scripts/fetch-managed-node.mjs mac
 node scripts/fetch-speaker-model.mjs && node scripts/fetch-models.mjs
 npm run build:intelligence && npm run build
 
@@ -133,6 +134,7 @@ provision-mac-natives                    fetch
 provision-electron-dist                  fetch
 fetch-llama-server mac  → check-llama-sidecar mac
 build-mac-helper        → check-mac-helper mac      ← the Swift compile
+fetch-managed-node mac                   fetch
 fetch-local-model       → check-local-model
 fetch-speaker-model     fetch-models                build:intelligence
 ```
@@ -239,5 +241,5 @@ gh workflow run "Build & Test" --ref main
 gh run download <run-id> -n metis-macos
 ```
 
-`scripts/ci-cost-gates.contract.test.ts` keeps the packaging jobs off every feature-branch push so the
+The `if:` on each packaging job in `build.yml` keeps packaging off feature-branch pushes so the
 allowance is not drained again; `workflow_dispatch` above is deliberately still allowed.

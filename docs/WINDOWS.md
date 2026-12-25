@@ -84,7 +84,7 @@ node scripts/fetch-local-model.mjs
 node scripts/check-local-model.mjs
 ```
 
-The bundled Qwen3.5 0.8b GGUF chat model plus its vision projector.
+The Superwhisper S1-mini model file of the full package. Local AI for answers is removed; nothing routes to it.
 
 **4. ASR models:**
 

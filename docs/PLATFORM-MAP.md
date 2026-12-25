@@ -43,8 +43,7 @@ compiled helpers that ship inside the Electron app, among them `mac-helper` (mac
 
 `src/main` (the trust boundary), `src/preload`, `src/renderer`, `src/shared`. Platform differences are
 runtime checks, never separate source trees. Orthogonal services that are **not** part of any app build:
-`intelligence/` (dashboard bundle) and `cloudflare-proxy/` (the Worker). Operator seat licences stay in
-`operator/`.
+`intelligence/` (dashboard bundle). The Operator backend is not in this repository.
 
 ---
 
@@ -57,7 +56,7 @@ flowchart LR
   bump["Bump package.json version"] --> tag["Tag v&lt;version&gt;"]
   tag --> ci[".github/workflows/release.yml: build + sign mac and win"]
   ci --> verify["check-update-metadata.mjs: asset set + latest*.yml SHA/size parity"]
-  verify --> publish["Publish to mysticalsin/Metis-Releases (mirrored to Forgejo via scripts/push-both.sh)"]
+  verify --> publish["Publish to mysticalsin/Metis-Releases"]
   publish --> feed["Installed apps poll latest.yml / latest-mac.yml"]
 ```
 

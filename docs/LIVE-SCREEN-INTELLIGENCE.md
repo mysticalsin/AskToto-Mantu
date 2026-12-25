@@ -41,7 +41,7 @@ New unified subsystem (`src/main/features/screen-intelligence/`):
 
 ## 5. Reproducible Benchmarks
 
-Run `node scripts/bench-live-screen-intelligence.mjs` (via `_relay/goal-loop/isolate.sh`) to reproduce exact host measurements.
+The script that produced these figures, `scripts/bench-live-screen-intelligence.mjs`, was removed from this repository on 2026-12-16.
 
 Recorded run (`darwin-arm64`, Node `v22.22.3`):
 - Change detection (64x36 luma diff): `0.010 ms` mean / `0.047 ms` p95 (target `< 100 ms`)

@@ -16,13 +16,13 @@ Métis ships as normal desktop installers:
    - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
      rights, drag it into your own `~/Applications` folder instead (create it in your home folder if missing).
    - Windows: run `Metis-Setup-*.exe`. It installs for the current user only and needs no admin rights.
-     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights).
+     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights). It comes from the Azure
+     pipeline (`pipelines/windows-installer.yml`), not from the releases page.
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.
 
-The SwiftUI native prototype is a local QA artifact, not a public download, until it has a separate
-Developer ID signing and notarization pipeline. Each platform's tagged public release fails closed on
+Each platform's tagged public release fails closed on
 that platform's own production signing and identity-verification gates, so a held or failing lane never
 blocks the other platform's signed release.
 
@@ -42,15 +42,16 @@ npm run installers
 ```
 
 That builds the installer for your current OS and prints the files created in `release/`.
-On macOS, this runs `npm run check:xcode` first and verifies the selected Xcode toolchain,
-macOS SDK, `codesign`, `productbuild`, `notarytool`, and `stapler`.
+By default this builds the lean profile: no speech or local AI model is inside, and the app downloads them.
+`npm run installers -- --full` builds the legacy installer with the models inside; on macOS it first runs
+`check:xcode`.
 
 Local macOS installer builds use a complete ad-hoc signature by default, avoiding keychain prompts while
 still supporting packaged-runtime launch checks. They are private QA artifacts, not customer downloads.
 To use an available Developer ID identity instead:
 
 ```bash
-ASKTOTO_SIGN_INSTALLER=1 npm run installers:mac
+ASKTOTO_SIGN_INSTALLER=1 npm run installers:mac -- --full
 ```
 
 Use that only when the signing identity is already available locally. Customer releases should use `npm run release`.
@@ -60,8 +61,9 @@ Explicit targets:
 ```bash
 npm run installers:mac
 npm run installers:win
-npm run installers:all
 ```
+
+Each target builds only on its own operating system.
 
 Use GitHub Actions for the cleanest two-platform build: macOS runners build the `.dmg`/`.zip`; Windows
 runners build the setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage. Actions billing was reported blocked

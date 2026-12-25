@@ -74,7 +74,7 @@ Consent line (the existing record-consent copy) sits HERE, as the last gate befo
   this build”), brain-init status. Every row must reflect reality — the honesty rule. Continue
   on this act never waits on the Parakeet + Whisper-floor files: while they are missing it shows
   "still finishing in the background" and stays live; they finish in Settings. Ready’s Get started
-  needs only recording consent (`canMarkOnboardingDone` ignores `asrReady`); while files are missing Ready shows the ASR hint and Retry instead of blocking. `asrBundled` remains a
+  needs recording consent and a typed name (`canMarkOnboardingDone` ignores `asrReady`); while files are missing Ready shows the ASR hint and Retry instead of blocking. `asrBundled` remains a
   resources-manifest probe for Listen, not a setup skip.
 - Sign-in (Microsoft/local) stays BEFORE the experience (it gates data), but restyle to match.
 - All copy through the i18n path like the rest of the renderer.
@@ -91,7 +91,7 @@ The narrative grew a sixth, terminal act closing out the flow the teardown's own
 uses (welcome→demo→config→vibe→license→ready):
 
 ```
-hero -> problem -> reveal -> appearance -> setup -> personalize -> [license, only if licenseGateEnabled] -> ready -> finish
+hero -> problem -> reveal -> coach -> appearance -> setup -> personalize -> [interview, signed in] -> [license, only if licenseGateEnabled] -> ready -> finish
 ```
 
 - **Scene 6 — Ready.** A tasteful, Apple-grade closing beat: the Métis mark gets a one-shot conic
@@ -111,8 +111,7 @@ hero -> problem -> reveal -> appearance -> setup -> personalize -> [license, onl
   `Onboarding.tsx` component entered at its provider/API-key step (`initialStep={5}`) — forcing a
   config screen for something already configured on every fresh install. That hop is gone: the
   experience now finishes itself at Ready. `OnboardingV2`'s `phase` state dropped its `'provider'`
-  member (`'experience' | 'legacy-full'` only); the legacy component is only ever entered now via the
-  "Skip the tour" escape hatch, at its own slide 1, consent gate included.
+  member. The legacy component and the "Skip the tour" link have since been removed: Ready is the only finish.
 - **Where it lives.** Appearance ("Where should Métis live?") sits right after the demo, then
   Your setup, then personalize. License (when on) still sits after personalize. See
   `docs/design/ONBOARDING-FLOW.md`.

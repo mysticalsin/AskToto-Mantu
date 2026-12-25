@@ -51,7 +51,7 @@ Reports sent through the Operator carry the tail-cut logs only (at most 256 KB);
 The audit log's chain is verified offline. Point the tool at a bundle's logs folder (or run it with no argument on the
 machine itself):
 
-```bash verify-dry
+```bash
 node scripts/verify-audit-log.mjs
 node scripts/verify-audit-log.mjs <logs-dir>
 ```
@@ -65,8 +65,7 @@ A packaged-app problem is reproduced through the hosted lanes in the [QA runbook
 fresh profile and upload a content-free report. Tests and the app are never run on the owner's Mac (decision D-28).
 The resource census writes only process names, counts and timings:
 
-```bash verify-dry
-node scripts/qa/packaged-smoke.mjs
+```bash
 node scripts/qa/census/run.mjs
 ```
 

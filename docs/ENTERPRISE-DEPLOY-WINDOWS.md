@@ -6,8 +6,9 @@ The machine policy file is
 
 ## What the release packages contain
 
-The released installers carry no AI model and no speech model. Speech models are optional downloads that the app offers;
-`localSpeechPack: blocked` stops them. Local AI was removed from the product.
+Local AI was removed from the product. The installers that `release.yml` builds use the full package profile: they still
+carry a local model file, the llama runtime and speech models. The lean installers built by `pipelines/` carry none of
+these; speech models are then optional downloads that the app offers, and `localSpeechPack: blocked` stops them.
 
 The device licence check is compiled off (`LICENSE_ENFORCEMENT` is false). Do not advertise activation, seats or
 revocation as features.

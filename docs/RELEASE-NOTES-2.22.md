@@ -1,0 +1,65 @@
+# Métis 2.22 release notes (draft)
+
+Status: not released. This page describes what is on `main` since 2.21.3: pull requests 699 to 768, December 17 to 24,
+2026. The figures come from the packaged Windows app; how they are measured is in
+[ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
+
+## Meetings
+- The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
+  transcript. What is said during a pause is not.
+- Names come from what is said and shown. A calendar invitation is only a hint, and a meeting without one works the same.
+- The transcript shows one paragraph for each speaker turn, and it follows the talk only while you are at its end.
+- The "Métis is listening" notice has a button "Don't show again". Settings, Privacy brings it back. A company rule wins.
+- When somebody objects to being recorded, recording stops at once and Métis asks whether to delete or keep the recording.
+- A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
+- If the window dies, the meeting is in History at once with what was said, without a restart.
+- A summary always ends in the file of its meeting, whatever you press meanwhile. A question asked right before Stop keeps
+  its answer.
+- "Email recap" opens a ready email in your mail app. Follow-up emails are never cut.
+- Ticked action items stay ticked. Imported transcripts and Zoom recordings are in History like any other meeting, and the
+  import says which files were empty or could not be read.
+
+## Answers
+- Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
+  by your company always wins.
+- The answer to a general question is kept on this computer, encrypted, for seven days. A question about a person, or about
+  "my" or "our" work, is asked again each time.
+- Text on the screen is read on this computer. AI answers through Cloudflare and remote screen reading are gone.
+- An error says whether the fault is the provider's or the connection's, and offers Retry.
+- The live coach speaks only when what was said supports the hint.
+
+## Mantu Intelligence
+- Every statement needs a meeting behind it. A guess is shown as a guess.
+- Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
+- Names, merges, outcomes and accepted suggestions last through later meetings and restarts. A merge can be undone.
+- With 2,000 saved meetings the first page shows at once and the full dashboard opens in about 2.4 seconds.
+
+## Weak PCs and Windows
+- Métis picks the speech model this computer can run and downloads only that one. The others stay available in Settings.
+- On 2 processors and 4 GB the first words appear about 4 seconds after Start, the whole app needs about 1.3 GB while it
+  listens, and no passage was lost in the measured speech.
+- At rest the app uses about 3 % of one processor core. It was more than 50 % on the same weak PC before.
+- One small program replaces five PowerShell scripts. It answers in 5 to 8 ms instead of 224 to 285 ms. PowerShell stays as
+  the second way where a company blocks the program.
+- A disk or a folder that does not answer no longer stops the app. A meetings folder that cannot be reached is said to be
+  unreachable, never shown as empty.
+- History, search and Mantu Intelligence answer completely with thousands of meetings.
+
+## Settings, accounts and administration
+- Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
+  Settings, About.
+- Each account on a computer keeps its own meetings, settings and keys.
+- A damaged settings file is said on screen, kept, and replaced by working defaults.
+- There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
+  [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
+
+## Security updates
+Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
+app, and a [threat model](security/THREAT-MODEL.md).
+
+## Known limits
+- Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
+  Intune, a proxy with sign-in, endpoint protection), and a signed installer.
+- A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"
+  button for them.
+- The first search after a start waits until every meeting was read once.
