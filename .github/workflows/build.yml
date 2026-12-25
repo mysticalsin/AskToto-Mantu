@@ -124,12 +124,11 @@ jobs:
       # job below merges all shards per OS and runs the authoritative check:skips and diagnostic gates.
       - name: Run sharded test pipeline
         id: complete_tests
-        shell: bash
         env:
           METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-${{ matrix.os }}-${{ matrix.shard }}.json
           SHARD_TOTAL: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
         run: |
-          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test -- --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
       - name: Upload shard test report
         if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
