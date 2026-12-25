@@ -2,18 +2,15 @@
 
 Last verified against primary docs on 2026-07-06.
 
-**External-state check required:** GitHub Actions billing was reported blocked on 2026-07-10, with
-runs ending before their first step. Re-check the current run before naming that as today's cause;
-repository code cannot prove mutable GitHub billing or secret state. See `docs/MANTU-IT-REQUEST.md`
-for the recorded ask and `docs/ENTERPRISE_RELEASE.md` for the operator checklist.
+Which signing secrets GitHub holds cannot be read from the code: `gh secret list` shows their names. `release.yml` stops
+before it builds when one is missing.
 
-Métis has three desktop distribution lanes:
+Métis has two desktop distribution lanes:
 
 - Direct enterprise distribution: signed installers from GitHub Releases, with Métis-controlled updates through `electron-updater`.
 - Store distribution: Mac App Store and Microsoft Store packages, with updates handled by the store.
-- Owner-channel QA prereleases: the exact tested bytes of one build-once candidate, published as a prerelease that no installed app updates to (see Owner-Channel QA Prereleases below).
 
-The repo can enforce build gates and package shapes. It cannot create Tony's
+The repo can enforce build gates and package shapes. It cannot create the owner's
 certificates, App Store Connect account access, or Microsoft Partner Center access.
 
 ## Current Release Gates
@@ -31,35 +28,14 @@ exception, and gates and publishes each platform on its own. Missing Apple `CSC_
 secrets fail the macOS build before it produces an artifact; a missing or mismatched `WIN_CSC_*`
 identity fails the Windows build the same way; neither failure stops the other platform from
 publishing. The tag workflow publishes only Developer ID-signed, notarized macOS artifacts and
-Authenticode-signed Windows installers. Local ad-hoc packages never reach the release feed. The only
-unsigned bytes on it are owner-channel prereleases (next section).
+Authenticode-signed Windows installers. Local ad-hoc packages never reach the release feed.
 
-## Owner-Channel QA Prereleases (unsigned)
+## What publishes a release
 
-Owner decision D-13 (2026-09-27) publishes 1.9.7 and the owner-channel trains before public signing exists,
-under the same conditions as the 1.9.6 exception of 2026-09-23. These are the only unsigned or ad-hoc-signed
-installers allowed on `mysticalsin/Metis-Releases`, and they arrive only through this lane.
-
-Note: the workflow files named `qa-candidate.yml` and `promote-candidate.yml` are not present in this
-repository. The only files in `.github/workflows/` are `build.yml`, `release.yml`, `ocr-core.yml` and
-`windows-signing-identity-preflight.yml` (plus the `codeql.yml` and `dependency-review.yml` checks); the
-Azure DevOps lanes live under `pipelines/` (`mac-installer.yml`, `windows-installer.yml`). The two
-bullets below are the contract that whichever job performs the owner-channel lane must meet, not a
-description of files you can open here:
-
-- The candidate job (`qa-candidate`) builds each candidate once from main's current commit, records its
-  provenance (the sha256 of every installer), and installs and launches those exact bytes on hosted macOS and
-  Windows runners. macOS candidates are ad-hoc signed or signed with a stable QA identity, never Developer ID,
-  and are not notarized. Windows candidates are unsigned.
-- The promotion job (`promote-candidate`) publishes the bytes of one fully successful candidate run, and only
-  with a PASS evidence record for every promoted installer. The release is a prerelease, never Latest, carries
-  no `latest*.yml` and no blockmaps, and attaches `SHA256SUMS.txt` and `provenance.json`. GitHub's sha256 digest
-  of every uploaded asset is checked before publication. A version is never reused.
-- Installed apps never update to these builds: the updater reads only the Latest release and never a prerelease
-  (`src/main/updater.ts`), and a prerelease carries no update metadata. People install them by hand; Gatekeeper
-  and SmartScreen warn or block on first open because the bytes are not notarized or not signed.
-- `release.yml` never publishes over an owner-channel prerelease: a tag whose version is already a prerelease on
-  the feed fails each platform's first step.
+`release.yml` is the only workflow here that publishes. On a pushed `v*` tag that points at current main, it computes a
+release decision, builds and signs each platform, and publishes each platform on its own. A run started by hand is a dry
+run or does nothing: it publishes nothing. No workflow in this repository builds or promotes unsigned candidates.
+`release.yml` refuses to publish over a version that is already a prerelease on the feed.
 
 Every command above first runs `scripts/check-sherpa-platform.mjs` (the Parakeet on-device ASR addon for the
 target platform), which hard-fails the build if the addon is missing and can't be auto-provisioned.
@@ -202,12 +178,10 @@ The shipped binary has the inspector fused off, so the variable never opens the 
 
 ## What Remains Owner-Side
 
-- Fix GitHub Actions billing so CI/release runners execute at all (current hard blocker, see top of this doc).
 - Enroll in Apple Developer Program.
 - Create direct and MAS certificates.
 - Create MAS provisioning profile.
 - Create App Store Connect listing.
 - Create Microsoft Partner Center listing if using Microsoft Store.
 - Buy or provision Windows signing.
-- Deploy the license server at a public HTTPS URL.
 - Put release secrets in GitHub Actions.

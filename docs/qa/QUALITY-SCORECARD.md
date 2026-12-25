@@ -30,9 +30,8 @@ Sources of truth for live numbers: `src/main/metrics.ts` (`aggregateMetrics`), S
 ## How to refresh
 
 ```bash
-npm test -- scripts/qa/asr-fixtures
-npm test -- src/main/metrics
-# Physical: scripts/qa/e2e-workflows.mjs against a signed/dev build
+# Tests run only in GitHub Actions (AGENTS.md, D-28). The Build & Test workflow runs the unit tests,
+# including src/shared/transcript-quality.test.ts, which reads scripts/qa/asr-fixtures/manifest.json.
 ```
 
 Record deltas in the PR that closes a wave. Do not edit targets without Product sign-off.

@@ -65,18 +65,19 @@ function invalid(reason: Extract<PackageRuntimeContract, { status: 'invalid' }>[
   return { status: 'invalid', reason, profile: null, inventory: null }
 }
 
-async function readBoundedFile(path: string, maxBytes: number, bundleUid: number): Promise<Buffer | null> {
+async function readBoundedFile(path: string, maxBytes: number, bundleUid: bigint): Promise<Buffer | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
-    const before = await lstat(path)
+    const maxSize = BigInt(maxBytes)
+    const before = await lstat(path, { bigint: true })
     // A codesign pass may add another name for the same inode. A symlink is still rejected.
     // A file owned by someone other than the bundle is not the staged file.
-    if (!before.isFile() || before.isSymbolicLink() || before.size > maxBytes || before.uid !== bundleUid) return null
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxSize || before.uid !== bundleUid) return null
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-    const opened = await handle.stat()
+    const opened = await handle.stat({ bigint: true })
     if (
       !opened.isFile() ||
-      opened.size > maxBytes ||
+      opened.size > maxSize ||
       opened.uid !== bundleUid ||
       opened.dev !== before.dev ||
       opened.ino !== before.ino
@@ -90,8 +91,8 @@ async function readBoundedFile(path: string, maxBytes: number, bundleUid: number
       offset += bytesRead
     }
     if (offset > maxBytes) return null
-    const after = await handle.stat()
-    const pathAfter = await lstat(path)
+    const after = await handle.stat({ bigint: true })
+    const pathAfter = await lstat(path, { bigint: true })
     if (
       after.dev !== opened.dev ||
       after.ino !== opened.ino ||
@@ -170,7 +171,7 @@ function isInventory(value: unknown): value is PackageInventoryV1 {
 async function inventoriedFileMatches(
   resourcesRoot: string,
   entry: PackageInventoryCoreFile,
-  bundleUid: number
+  bundleUid: bigint
 ): Promise<boolean> {
   if (isAbsolute(entry.path) || entry.path.includes('\\') || entry.path.split('/').some((part) => part === '..'))
     return false
@@ -212,7 +213,7 @@ async function hasUnlistedStagedFile(
   const allowed = new Set<string>()
   const remember = async (path: string): Promise<void> => {
     try {
-      const stat = await lstat(path)
+      const stat = await lstat(path, { bigint: true })
       allowed.add(`${stat.dev}:${stat.ino}`)
     } catch {
       /* a missing listed file is reported by the per-entry check */
@@ -233,7 +234,7 @@ async function hasUnlistedStagedFile(
       if (!entry.isFile()) return true
       const rel = relative(resourcesRoot, full).split(sep).join('/')
       if (rel === INVENTORY_FILE || listed.has(rel) || isPackagerOwned(rel, owned)) continue
-      const stat = await lstat(full)
+      const stat = await lstat(full, { bigint: true })
       if (!allowed.has(`${stat.dev}:${stat.ino}`)) return true
     }
     return false
@@ -255,17 +256,12 @@ function inventoryIdentity(inventory: PackageInventoryV1): string {
   return createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
 }
 
-/**
- * Bind runtime admission to the compile-time package choice and the checked package-owned resources.
- * An old full package with neither profile file remains compatible; lean never gets that fallback.
- */
-export async function readPackageRuntimeContract(
-  options: PackageRuntimeContractOptions
-): Promise<PackageRuntimeContract> {
+/** Which package this is and whether it fits this computer: the marker and the inventory, not the listed files. */
+async function readPackageFacts(options: PackageRuntimeContractOptions): Promise<PackageRuntimeContract> {
   if (options.compiledProfile === 'development') {
     return { status: 'development', profile: 'development', inventory: null }
   }
-  const bundleUid = (await lstat(options.resourcesRoot)).uid
+  const bundleUid = (await lstat(options.resourcesRoot, { bigint: true })).uid
   const profilePath = join(options.resourcesRoot, PROFILE_FILE)
   const inventoryPath = join(options.resourcesRoot, INVENTORY_FILE)
   let profileExists = false
@@ -336,25 +332,52 @@ export async function readPackageRuntimeContract(
     return invalid('target-mismatch')
   }
   if (inventory.arch === 'universal' && inventory.profile !== 'full') return invalid('target-mismatch')
+  return { status: 'verified', profile: profileRead.profile, inventory }
+}
+
+/**
+ * Bind runtime admission to the compile-time package choice and the checked package-owned resources.
+ * An old full package with neither profile file remains compatible; lean never gets that fallback.
+ */
+export async function readPackageRuntimeContract(
+  options: PackageRuntimeContractOptions,
+  mayGoOn?: () => Promise<void>
+): Promise<PackageRuntimeContract> {
+  const facts = await readPackageFacts(options)
+  if (facts.status !== 'verified') return facts
+  const { inventory } = facts
+  const bundleUid = (await lstat(options.resourcesRoot, { bigint: true })).uid
   for (const entry of inventory.coreFiles) {
+    await mayGoOn?.()
     if (!(await inventoriedFileMatches(options.resourcesRoot, entry, bundleUid))) return invalid('inventory-invalid')
   }
   const listedPaths = new Set(inventory.coreFiles.map((entry) => entry.path))
   const owned = packagerOwnedResources(inventory.platform, inventory.arch)
   if (await hasUnlistedStagedFile(options.resourcesRoot, listedPaths, owned)) return invalid('inventory-invalid')
-  return { status: 'verified', profile: profileRead.profile, inventory }
+  return facts
+}
+
+export interface PackageRuntimeContractProvider {
+  /** What is known now, without waiting for `checkFiles`. */
+  (): Promise<PackageRuntimeContract>
+  /** Reads every listed file once; `mayGoOn` is awaited before each. A damaged package is invalid from then on. */
+  checkFiles(mayGoOn?: () => Promise<void>): Promise<void>
 }
 
 /**
- * Create an explicit startup-boundary loader. Calling it performs the read once; later status and
- * authorization checks reuse the same immutable package facts without filesystem or network work.
+ * Create an explicit startup-boundary loader. The facts are read once and at once, because the first window waits for
+ * them. The about 2,000 listed files are read later, by `checkFiles`: read before the window, they added more than two
+ * seconds to a start on Windows. No speech program is among them; those lie in `app.asar.unpacked`.
  */
 export function createPackageRuntimeContractProvider(
   options: PackageRuntimeContractOptions
-): () => Promise<PackageRuntimeContract> {
-  let loaded: Promise<PackageRuntimeContract> | null = null
-  return () => {
-    loaded ??= readPackageRuntimeContract(options).catch(() => invalid('inventory-invalid'))
-    return loaded
+): PackageRuntimeContractProvider {
+  const damaged = (): PackageRuntimeContract => invalid('inventory-invalid')
+  let known: Promise<PackageRuntimeContract> | null = null
+  const provider = (): Promise<PackageRuntimeContract> => (known ??= readPackageFacts(options).catch(damaged))
+  const checkFiles = async (mayGoOn?: () => Promise<void>): Promise<void> => {
+    const whole = await readPackageRuntimeContract(options, mayGoOn).catch(damaged)
+    if (whole.status === 'invalid') known = Promise.resolve(whole)
   }
+  return Object.assign(provider, { checkFiles })
 }

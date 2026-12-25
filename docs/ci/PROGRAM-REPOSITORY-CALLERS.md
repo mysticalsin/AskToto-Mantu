@@ -1,5 +1,7 @@
 # Program Repository Callers (M2-0510)
 
+Historical: the reusable workflows `ledger.yml` and `program-audit.yml` were removed from this repository on 2026-12-16. The callers below no longer work.
+
 This public repository owns the reusable workflows. The program repository owns the
 caller workflows below and its runtime variables. Keep the caller content here as the
 public, non-test source of truth for the lead to install in that repository.

@@ -1,6 +1,6 @@
-import { defineConfig } from 'vitest/config'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join, resolve } from 'path'
+import { defineConfig } from 'vitest/config'
 import { createHermeticSandbox, hermeticEnv } from './scripts/hermetic/sandbox-env.mjs'
 
 // W0-HERMETIC / MQA-348 — every test worker gets a fresh, empty home directory. Production code derives
@@ -33,7 +33,11 @@ function playwrightBrowsersPath(realHome: string): string {
 // true rather than merely documented.
 const sandbox = createHermeticSandbox()
 const hermeticHomeEnv = hermeticEnv(sandbox, {
-  PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(homedir())
+  PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(homedir()),
+  // Nested child Vitest invocations spawned by tests must never read/invalidate the root run's
+  // persistent fsModuleCache (prevents concurrent ENOENT cache races in Vitest 4.x).
+  METIS_VITEST_FS_CACHE_DISABLE: '1',
+  METIS_VITEST_FS_CACHE_PATH: ''
 })
 
 // Quality CI supplies a unique runner-temp destination for the root suite only. Configuring custom
@@ -42,12 +46,13 @@ const hermeticHomeEnv = hermeticEnv(sandbox, {
 const ciRootReportPath = process.env.METIS_CI_ROOT_REPORT?.trim()
 const ciRootReporterOptions = ciRootReportPath
   ? {
-      reporters: process.env.GITHUB_ACTIONS
-        ? ['default', 'json', 'github-actions']
-        : ['default', 'json'],
+      reporters: process.env.GITHUB_ACTIONS ? ['default', 'json', 'github-actions'] : ['default', 'json'],
       outputFile: { json: ciRootReportPath }
     }
   : {}
+
+const fsModuleCacheEnabled = process.env.METIS_VITEST_FS_CACHE_DISABLE !== '1'
+const fsModuleCachePath = process.env.METIS_VITEST_FS_CACHE_PATH?.trim()
 
 // A `#!/usr/bin/env node` shebang is valid in a file Node's own loader reads directly, but esbuild's
 // transform (which Vitest runs on served modules) PRESERVES it, and Vitest then evaluates the
@@ -75,6 +80,21 @@ const vitestConfig = defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // Keep Vitest's default `forks` pool (worker_threads break MQA-348 os.homedir(), TZ= tests,
+    // and native addon isolation). In CI, use all available cores instead of `cpus - 1` so 3-core
+    // macOS runners jump from 2 -> 3 workers (+50%) and 4-core Linux jumps from 3 -> 4 (+33%). Windows keeps one core
+    // free: with a worker on every core, three tests with a time limit failed by chance in three runs.
+    ...(process.env.CI && process.platform !== 'win32' ? { maxWorkers: availableParallelism() } : {}),
+    // Persist transformed modules across runs (Vitest 4.0.11+). Disabled automatically for nested
+    // child Vitest fixtures via hermeticHomeEnv so concurrent invocations never race the cache.
+    ...(fsModuleCacheEnabled
+      ? {
+          experimental: {
+            fsModuleCache: true,
+            ...(fsModuleCachePath ? { fsModuleCachePath } : {})
+          }
+        }
+      : {}),
     // Also covers intelligence/ (the standalone dashboard sub-project) — its lib/ files are pure TS
     // with no DOM dependency at module-load time, so the shared node environment above is fine for them.
     include: [

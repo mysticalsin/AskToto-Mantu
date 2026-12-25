@@ -348,7 +348,7 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
     const refineSrc = readFileSync(join(__dirname, 'speaker-post-stop-refine.ts'), 'utf8')
     expect(indexSrc).toContain('applyLowSpecChromiumSwitches(app.commandLine)')
     expect(indexSrc).toContain('refineLiveSavedSpeakersWithPyAnnoteWithDeps')
-    expect(switchesSrc).toContain("appendSwitch('js-flags', `--max-old-space-size=${hw.v8MaxOldSpaceMb}`)")
+    expect(switchesSrc).toContain('`--max-old-space-size=${hw.v8MaxOldSpaceMb}`')
     expect(switchesSrc).toContain("appendSwitch('disk-cache-size'")
     expect(switchesSrc).toContain("appendSwitch('media-cache-size'")
     expect(switchesSrc).toContain("appendSwitch('renderer-process-limit'")

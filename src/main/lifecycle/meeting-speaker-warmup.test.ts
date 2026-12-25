@@ -2,14 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const ensure = vi.hoisted(() => vi.fn(async () => true))
 const restScreenReader = vi.hoisted(() => vi.fn())
+const voices = vi.hoisted(() => ({ delegate: {}, register: vi.fn() }))
 vi.mock('electron')
 vi.mock('../infra/process/ocr-frame-parent', () => ({ ocrFrames: () => ({ rest: restScreenReader }) }))
 vi.mock('../speaker-model-ensure', () => ({ ensureSpeakerEmbeddingModel: ensure }))
 vi.mock('../features/speaker-attribution/meeting-attendees-context', () => ({
   refreshActiveMeetingAttendees: async () => undefined
 }))
-vi.mock('../parakeet', () => ({ parakeetSpeakerEmbeddingDelegate: {} }))
-vi.mock('../speaker-embedding-client', () => ({ setLeanSpeakerEmbeddingDelegate: () => undefined }))
+vi.mock('../parakeet', () => ({ parakeetSpeakerEmbeddingDelegate: voices.delegate }))
+vi.mock('../speaker-embedding-client', () => ({ setLeanSpeakerEmbeddingDelegate: voices.register }))
 vi.mock('../teams-meeting-notice', () => ({ stopTeamsObjectionWatch: () => undefined }))
 
 import { configureMeetingQuiet, resetMeetingQuietForTests } from '../infra/scheduler/meeting-quiet'
@@ -57,6 +58,17 @@ describe('speaker warm-up when a meeting starts', () => {
     await stop()
     expect(ensure).toHaveBeenCalledTimes(1)
     expect(available).not.toHaveBeenCalled()
+  })
+
+  it('an import can tell voices apart in the small installer before any meeting', () => {
+    voices.register.mockClear()
+    createMeetingPhaseLifecycleCallbacks({
+      noteMeetingListening: () => undefined,
+      speakerIdProcessingEnabled: () => true,
+      getSpeakerId: () => ({ available: async () => true }),
+      onTeamsMeetingStop: async () => undefined
+    })
+    expect(voices.register).toHaveBeenCalledExactlyOnceWith(voices.delegate)
   })
 
   it.each([true, false])('releases the resting screen reader at the start only on the lowest tier (%s)', (lowest) => {

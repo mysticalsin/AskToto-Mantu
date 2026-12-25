@@ -39,6 +39,9 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 - **MEETINGS-FR-6**: When retention is set, the sweep MUST delete only regular, non-symlink files that Métis wrote
   (Métis frontmatter), aged by the date in the filename; a user's own note with a matching name is kept.
 - **MEETINGS-FR-7**: Main MUST only read or write meeting files by a single `.md` basename inside the meetings folder.
+- **MEETINGS-FR-27**: A live meeting MUST save on its own when it stops, with no click. Once it is saved, the Review row
+  MUST show a quiet "Saved" mark (titled "Saved automatically to your meetings folder.") instead of a Save button; Save
+  MUST show only while the meeting is not saved yet, so it stays a retry and never looks like a required step.
 
 **Recap and review**
 
@@ -127,6 +130,7 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-28 | A fragmented MP4, WebM or unknown file | Main opens it for import | No stream is returned, so the whole-file decoder is used | test `src/main/import-demux.test.ts` |
 | MEETINGS-AC-29 | 48 kHz stereo audio arriving in uneven pieces | The decoder window resamples and chunks it | Output is 16 kHz mono, matches a one-shot resample, chunks are 12 s, and chunks before the resume point are not sent | test `src/renderer/src/lib/import-stream-decode.test.ts` |
 | MEETINGS-AC-30 | The streaming decoder window sends a chunk before it knows the chunk count | Main validates it | The chunk is accepted with a count of 0, and a negative or oversized count is refused | test `src/shared/ipc.test.ts` |
+| MEETINGS-AC-31 | A meeting already saved (at Stop or by Save) | Review shows its action row | A "Saved" mark with the "Saved automatically" title, no Save button; an unsaved meeting still shows Save | test `src/renderer/src/components/review/empty-meeting.test.tsx`, `src/renderer/src/components/Review.empty-listen.test.tsx` |
 
 ## Out of scope
 
