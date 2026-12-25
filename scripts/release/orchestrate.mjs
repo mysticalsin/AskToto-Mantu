@@ -80,7 +80,7 @@ function releasePrerequisites(platform) {
     npmRun('check:release', { name: 'Check release metadata' }),
     nodeScript('scripts/fetch-speaker-model.mjs', [], { name: 'Fetch speaker model' }),
     nodeScript('scripts/fetch-models.mjs', [], { name: 'Fetch ASR models' }),
-    npmRun('build:intelligence', { name: 'Build Intelligence bundle' })
+    nodeScript('scripts/ensure-intelligence-bundle.mjs', [], { name: 'Ensure Intelligence bundle' })
   ]
 }
 
@@ -156,7 +156,7 @@ const releasePlans = {
     }),
     nodeScript('scripts/fetch-speaker-model.mjs', [], { name: 'Fetch speaker model' }),
     nodeScript('scripts/fetch-models.mjs', [], { name: 'Fetch ASR models' }),
-    npmRun('build:intelligence', { name: 'Build Intelligence bundle' }),
+    nodeScript('scripts/ensure-intelligence-bundle.mjs', [], { name: 'Ensure Intelligence bundle' }),
     npmRun('build', { name: 'Build desktop app' }),
     buildTool(
       [
@@ -187,7 +187,7 @@ const releasePlans = {
     }),
     nodeScript('scripts/fetch-speaker-model.mjs', [], { name: 'Fetch speaker model' }),
     nodeScript('scripts/fetch-models.mjs', [], { name: 'Fetch ASR models' }),
-    npmRun('build:intelligence', { name: 'Build Intelligence bundle' }),
+    nodeScript('scripts/ensure-intelligence-bundle.mjs', [], { name: 'Ensure Intelligence bundle' }),
     npmRun('build', { name: 'Build desktop app' }),
     buildTool(
       [
