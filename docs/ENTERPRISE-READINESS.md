@@ -51,7 +51,9 @@ meetings, is). A version over a limit fails the build.
 | First word of an answer about a past meeting | 2 s | 10 s | 0.13 s with a stand-in AI |
 
 The rows on the Mantu Intelligence tab when complete and on the full dashboard give the range of four later runs
-(51778950729, 51810078012, 51812745868 and 51819909310, December 24 and 25), not of the one named at the top.
+(51778950729, 51810078012, 51812745868 and 51819909310, December 24 and 25), not of the one named at the top. In the two
+runs after them (51829519016 and 51834726650) the Relationships page places its dots in steps: the longest freeze of the
+full dashboard was 109 and 156 ms, and the tab was complete after 2.0 and 4.6 s.
 
 ## 4. Right answers
 

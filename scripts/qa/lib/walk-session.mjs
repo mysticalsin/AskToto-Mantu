@@ -108,15 +108,17 @@ export const NAME = `(e) => (e.getAttribute('aria-label') || e.innerText || e.pl
 const shown = (label) =>
   `[...document.querySelectorAll('${PRESSABLE}')].filter((e) => e.getClientRects().length && !e.disabled && (${NAME})(e).toLowerCase().startsWith(${JSON.stringify(label.toLowerCase())}))`
 /**
- * What the page runs to find a button and to note where the next click lands. The bar moves down as lines come in, so
- * the button can be gone from the place measured here by the time the click arrives.
+ * What the page runs to find a button, and to note whether it has moved by the time the next click arrives: the bar moves
+ * down as lines come in.
  */
 export const aimAt = (label, nth = 0) => `(() => {
-  const el = ${shown(label)}[${nth}]
+  const find = () => ${shown(label)}[${nth}]
+  const el = find()
   if (!el) return null
-  window.__landed = null
-  addEventListener('click', ({ target }) => {
-    window.__landed = el.contains(target) || !!${shown(label)}[${nth}]?.contains(target)
+  window.__moved = null
+  addEventListener('click', ({ clientX, clientY }) => {
+    const now = (el.isConnected ? el : find())?.getBoundingClientRect()
+    window.__moved = !!now && (clientX < now.left || clientX > now.right || clientY < now.top || clientY > now.bottom)
   }, { capture: true, once: true })
   el.scrollIntoView({ block: 'center' })
   const r = el.getBoundingClientRect()
@@ -124,17 +126,16 @@ export const aimAt = (label, nth = 0) => `(() => {
 })()`
 
 /**
- * Presses again, at most twice, when the click landed beside the button, and gives how many did. A click that landed is
- * never repeated: when the button then does nothing, that is the app's fault and must show.
+ * Presses, and presses again when the button had moved away before the click arrived, as a person would. Gives how often
+ * it had. When the button still stood there, the press is never repeated: if the app does nothing then, or something
+ * lies over the button, that is the app's fault and must show.
  */
-export async function pressUntilOnIt(pressOnce, landed) {
-  let beside = 0
-  while (beside < 3) {
+export async function pressWhereItIs(label, pressOnce, moved) {
+  for (let misses = 0; misses < 3; misses++) {
     await pressOnce()
-    if ((await landed()) !== false) break
-    beside++
+    if ((await moved()) !== true) return misses
   }
-  return beside
+  throw new Error(`"${label}" had moved away before each of three presses`)
 }
 
 const SCREEN = 'document.body.innerText'
@@ -214,14 +215,15 @@ export function walkSession({
     }
   }
 
-  /** Presses of the current row that landed beside their button and were repeated. */
-  let beside = 0
+  /** How often a button of the current row had moved away before the click arrived. */
+  let misses = 0
 
   async function press(label, options) {
-    beside += await pressUntilOnIt(
+    misses += await pressWhereItIs(
+      label,
       async () => click(await point(label, options)),
       // A press can end the page, which then has no answer.
-      () => evaluate('window.__landed').catch(() => null)
+      () => evaluate('window.__moved').catch(() => null)
     )
     await sleep(600)
   }
@@ -372,7 +374,7 @@ export function walkSession({
   async function row(id, run, limitMs = rowMs) {
     const startedAt = Date.now()
     const result = { id, name: names[id], pass: false, seconds: 0, detail: '', pictures: [] }
-    beside = 0
+    misses = 0
     let timer
     try {
       const left = budgetMs - (Date.now() - began)
@@ -397,7 +399,7 @@ export function walkSession({
       result.detail = String(error?.message ?? error).slice(0, 400)
     }
     clearTimeout(timer)
-    if (beside) result.detail += ` (presses that landed beside their button: ${beside})`
+    if (misses) result.detail += ` (a button had moved before the click came, and was pressed again: ${misses})`
     result.seconds = Math.round((Date.now() - startedAt) / 100) / 10
     try {
       if (page && !app.exited()) result.pictures.push(await picture(id))

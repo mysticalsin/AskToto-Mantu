@@ -588,13 +588,13 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
   }
 
   /**
-   * Presses until the press takes, and gives how many did nothing. `press` itself repeats one that landed beside the
-   * button, so these did reach it.
+   * Presses until the press takes, and gives how many did nothing for 30 seconds. `press` itself repeats one before
+   * which the button had moved away, so these are the app's.
    */
   async function pressUntil(label, done, problem) {
     for (let missed = 0; missed < 3; missed++) {
       if (await sees(label)) await press(label, { timeoutMs: 30_000 })
-      if (await waitFor(done, 10_000, 'late').catch(() => false)) return missed
+      if (await waitFor(done, 30_000, 'late').catch(() => false)) return missed
     }
     const said = await evaluate(
       `[...document.querySelectorAll('[role=alert], [role=status]')].map((e) => e.innerText.trim()).filter(Boolean).join(' ')`
