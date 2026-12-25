@@ -2,14 +2,18 @@ import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import type { TranscriptLine } from '@shared/ipc'
 import { matchCandidateToRoster } from '@shared/multilingual-speaker-patterns'
-import { isReservedSpeakerName } from '@shared/speaker-names'
+import { isOverlapSpeakerLabel, isReservedSpeakerName } from '@shared/speaker-names'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { retiredSpeakerLabels } from './features/meetings/recap-speaker-renames'
 import { whenMeetingOver } from './infra/scheduler/meeting-quiet'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import { realignSavedLinesWithDiarization, type SpooledRemote } from './live-speaker-spool'
+import { SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
+import type { SpeakerId } from './speaker-id'
 import { screenNamesAfterStop } from './features/speaker-from-screen/session'
+
+type PassageVoices = Pick<SpeakerId, 'createSession' | 'labelSessionWindow' | 'finalizeSessionByKey' | 'disposeSession'>
 
 export interface SpeakerPostStopDeps {
   speakerIdProcessingEnabled: () => boolean
@@ -20,7 +24,7 @@ export interface SpeakerPostStopDeps {
       pcm: Float32Array,
       opts?: { owner?: 'live' | 'import'; vbx?: { maxSpeakers?: number } }
     ) => Promise<{ segments: DiarizationSegment[]; speakerCount: number } | null>
-  }
+  } & PassageVoices
   recallRead: (file: string) => Promise<{ ok: boolean; lines?: TranscriptLine[] }>
   getActiveMeetingContext: () => {
     attendees?: readonly string[]
@@ -35,6 +39,25 @@ export interface SpeakerPostStopDeps {
   resolveMeetingsFolder: (settings: any) => string
   releaseSpeakerEmbedding: (owner: 'live' | 'import') => Promise<unknown>
   lowResourceProfile?: ReturnType<typeof computeLowResourceProfile>
+}
+
+/** Each kept passage gets its voice by itself, the way a stronger PC does it during the meeting. */
+async function voicesByPassage(id: PassageVoices, kept: SpooledRemote, file: string): Promise<DiarizationSegment[]> {
+  const key = `after-stop:${file}`
+  if (kept.timeline.length === 0 || !id.createSession(key)) return []
+  try {
+    const segments: DiarizationSegment[] = []
+    const at = (sec: number): number => Math.round(sec * SPEAKER_SAMPLE_RATE)
+    for (const { startSec, endSec } of kept.timeline) {
+      const voice = await id.labelSessionWindow(key, kept.pcm.subarray(at(startSec), at(endSec)), 'live')
+      if (!voice || voice.echo || isOverlapSpeakerLabel(voice.name)) continue
+      segments.push({ startSec, endSec, speaker: voice.name, overlap: false })
+    }
+    const merged = id.finalizeSessionByKey(key)
+    return segments.map((segment) => ({ ...segment, speaker: merged.get(segment.speaker) ?? segment.speaker }))
+  } finally {
+    id.disposeSession(key)
+  }
 }
 
 /**
@@ -65,16 +88,19 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
       settings = deps.getSettings()
     }
     // No cap from the invite: guests and several people in one room would be merged. The diarizer's own bound holds.
-    const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
+    const speakerId = deps.getSpeakerId()
+    const whole = await speakerId.diarizeAudio(spooled.pcm, { owner: 'live' })
+    // The small installer has no pass over the whole recording, and the lowest tier named no voice in the meeting.
+    const segments = whole?.segments ?? (hw.ultraLowSpec ? await voicesByPassage(speakerId, spooled, safeName) : [])
     // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,
     // before transcript read/write and brain re-ingest run.
     spooled.pcm = new Float32Array(0)
-    if (!diarized || diarized.segments.length === 0 || !deps.speakerIdProcessingEnabled()) return 0
+    if (segments.length === 0 || !deps.speakerIdProcessingEnabled()) return 0
     const read = await deps.recallRead(safeName)
     if (!read.ok || !read.lines || read.lines.length === 0) return 0
 
     const retired = retiredSpeakerLabels(safeName)
-    const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments, retired)
+    const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, segments, retired)
     const ctx = deps.getActiveMeetingContext()
     const operatorName = ctx.operatorName ?? (deps.requireAuth() ? deps.authStatus().name : null)
     // Lowest tier: no voice had a number during the meeting, so the names the screen showed are bound here.
@@ -119,7 +145,7 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
       deps.auditLog('transcript.speakers_backfilled', {
         named: changed,
         source: 'live-vbx-diarize',
-        speakers: diarized.speakerCount,
+        speakers: whole?.speakerCount ?? new Set(segments.map((segment) => segment.speaker)).size,
         clusters: resolved.mapping.size
       })
       shouldReingest = true

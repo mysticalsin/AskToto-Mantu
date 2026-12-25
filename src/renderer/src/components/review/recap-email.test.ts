@@ -203,7 +203,7 @@ describe('buildRecapEmail', () => {
   it('a heading followed by a long run of blanks does not hold the window up', () => {
     const start = performance.now()
     const blanks = ' '.repeat(4000)
-    expect(buildRecapEmail(`##${blanks}\u2028`, META).body).toContain('Weekly sync')
+    expect(buildRecapEmail(`##${blanks}\u2028Risks`, META).body).toContain('##')
     expect(buildRecapEmail(`##${blanks}Risks${blanks}##${blanks}\n- One`, META).body).toBe(
       buildRecapEmail('## Risks\n- One', META).body
     )

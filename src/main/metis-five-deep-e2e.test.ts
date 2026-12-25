@@ -520,7 +520,11 @@ describe('Métis 5 Deep End-to-End Feature Verifications (Hindsight 72-Lang, Cra
                 { startSec: 4, endSec: 6, speaker: 'Speaker 1', overlap: false }
               ]
             }
-          }
+          },
+          createSession: () => false,
+          labelSessionWindow: async () => null,
+          finalizeSessionByKey: () => new Map(),
+          disposeSession: () => false
         }),
         recallRead: async () => ({
           ok: true,

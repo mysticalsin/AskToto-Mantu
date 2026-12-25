@@ -19,7 +19,7 @@ interface Section {
 
 // A closing run of # counts only after a space, so "Learn C#" keeps its #. The words start at the first character
 // that is not a blank: a long run of blanks is read once. Blanks alone make a heading without words.
-const HEADING_RE = /^(#{1,3})(?:[ \t]+([^ \t].*?)(?:[ \t]+#+)?[ \t]*|[ \t]{2,})$/
+const HEADING_RE = /^(#{1,3})(?:[ \t]+((?![ \t]).+?)(?:[ \t]+#+)?[ \t]*|[ \t]{2,})$/
 const FENCE_RE = /^\s*(```|~~~)/
 const RULE_RE = /^\s*([-*_])(?:\s*\1){2,}\s*$/
 const TABLE_SEPARATOR_CELL_RE = /^:?-{2,}:?$/

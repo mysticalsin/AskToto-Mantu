@@ -20,7 +20,8 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
   to paste it.
 - Speech recognition that gets stuck on one word, and long runs of blanks in a summary or a translation, no longer hold
   the app up.
-- An imported recording gets its speakers right after the first launch too, not only once a meeting was recorded.
+- The small installer tells voices apart in an imported recording, also when no meeting was recorded since the app was
+  started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
 
