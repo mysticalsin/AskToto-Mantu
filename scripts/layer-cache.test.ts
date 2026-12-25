@@ -47,11 +47,11 @@ describe('Mac and Windows build layer caching', () => {
     const shared = join(repo, 'src', 'shared')
     for (const dir of [join(root, 'dist'), shared]) mkdirSync(dir, { recursive: true })
     writeFileSync(join(root, 'dist', 'index.html'), '<html>built</html>')
-    writeFileSync(join(shared, 'labels.ts'), "export const LABEL = 'old'")
+    writeFileSync(join(shared, 'labels.json'), '"old"')
     writeFileSync(join(root, '.dist-build-hash'), computeIntelligenceInputHash(root))
     expect(intelligenceBundleUpToDate(root).upToDate).toBe(true)
 
-    writeFileSync(join(shared, 'labels.ts'), "export const LABEL = 'new'")
+    writeFileSync(join(shared, 'labels.json'), '"new"')
     expect(intelligenceBundleUpToDate(root).upToDate).toBe(false)
   })
 
