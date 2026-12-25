@@ -1,8 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, utimesSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createPrivateKey, sign } from 'node:crypto'
+import { createHash, createPrivateKey, sign } from 'node:crypto'
 import { app } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { tagAsDemo } from '@shared/demo-guard'
@@ -247,6 +256,72 @@ describe('license.ts — phone-home activation', () => {
         expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
         expect(existsSync(lockPath)).toBe(false)
         expect(existsSync(gate)).toBe(false)
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
+    it('MQA-344: advances past a crashed reclaim slot and cleans up dead slots after reclaiming', () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      const rawLock = JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 })
+      const targetHash = createHash('sha256').update(rawLock).digest('hex').slice(0, 16)
+      const crashedSlot0 = `${lockPath}.reclaim-${targetHash}.0`
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, rawLock)
+      writeFileSync(crashedSlot0, JSON.stringify({ pid: 987654322, createdAt: Date.now() - 10_000, nonce: 'dead-0' }))
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321 || pid === 987654322) {
+          throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        }
+        return true
+      })
+      try {
+        const id = getDurableMachineId()
+        expect(id).toBeTruthy()
+        expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
+        expect(existsSync(lockPath)).toBe(false)
+        expect(existsSync(crashedSlot0)).toBe(false)
+        expect(readdirSync(ud)).toEqual(['machine-id.txt'])
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
+    it('MQA-344: never steals an aged reclaim slot owned by a live survivor', () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      const rawLock = JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 })
+      const targetHash = createHash('sha256').update(rawLock).digest('hex').slice(0, 16)
+      const liveSlot0 = `${lockPath}.reclaim-${targetHash}.0`
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, rawLock)
+      writeFileSync(liveSlot0, JSON.stringify({ pid: process.pid, createdAt: Date.now() - 10 * 60_000, nonce: 'live' }))
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        return true
+      })
+      try {
+        expect(getDurableMachineId()).toBeNull()
+        expect(existsSync(liveSlot0)).toBe(true)
+        expect(existsSync(lockPath)).toBe(true)
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
+    it('MQA-344: fails closed on a fresh empty legacy recovery gate', () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      const gate = `${lockPath}.recover`
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
+      writeFileSync(gate, '')
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        return true
+      })
+      try {
+        expect(getDurableMachineId()).toBeNull()
+        expect(existsSync(gate)).toBe(true)
+        expect(existsSync(lockPath)).toBe(true)
       } finally {
         kill.mockRestore()
       }

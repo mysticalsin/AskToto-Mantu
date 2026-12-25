@@ -103,7 +103,7 @@
     "src/main/infra/storage/paths.ts": 13,
     "src/main/intelligence.ts": 1,
     "src/main/license-lease-key.ts": 2,
-    "src/main/license.ts": 16,
+    "src/main/license.ts": 6,
     "src/main/license/airgap.ts": 3,
     "src/main/license/device.ts": 2,
     "src/main/license/install.ts": 5,
