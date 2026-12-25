@@ -75,6 +75,17 @@ const vitestConfig = defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // Worker threads avoid child-process fork + IPC overhead across 2,400+ test files (verified 0
+    // process.chdir() calls in the suite) while keeping default `isolate: true` per-file isolation.
+    pool: 'threads',
+    // Persist transformed modules across runs (Vitest 4.0.11+, cached in CI at node_modules/.vitest-cache).
+    // Isolate via METIS_VITEST_FS_CACHE_PATH in CI so child fixture Vitest invocations never race the root cache.
+    experimental: {
+      fsModuleCache: true,
+      ...(process.env.METIS_VITEST_FS_CACHE_PATH?.trim()
+        ? { fsModuleCachePath: process.env.METIS_VITEST_FS_CACHE_PATH.trim() }
+        : {})
+    },
     // Also covers intelligence/ (the standalone dashboard sub-project) — its lib/ files are pure TS
     // with no DOM dependency at module-load time, so the shared node environment above is fine for them.
     include: [
