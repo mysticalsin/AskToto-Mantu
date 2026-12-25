@@ -1,5 +1,10 @@
 # Install Métis
 
+## What you need
+
+- macOS 14.4 or later, or Windows 10 version 1809 or later (64-bit).
+- 2 processor cores and 4 GB of memory are enough: Métis then picks a small speech model.
+
 Métis ships as normal desktop installers:
 
 - macOS (Electron): `.dmg` — the cross-platform overlay app
@@ -9,8 +14,8 @@ Métis ships as normal desktop installers:
 
 1. Open the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases). That is the
    PUBLIC feed the app itself updates from (`electron-builder.yml` → `publish`, `src/main/updater.ts`).
-   The `AskToto-Mantu` source repo is private, so a link to its releases page 404s for everyone who
-   is not a collaborator.
+   In December 2026 the newest builds there (2.12.0 and 2.12.1) are unsigned pre-releases for manual installation. The
+   source repository `AskToto-Mantu` has unsigned builds too; installed apps never update from it.
 2. Download the latest file for your OS.
 3. Install:
    - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
@@ -42,7 +47,7 @@ npm run installers
 ```
 
 That builds the installer for your current OS and prints the files created in `release/`.
-By default this builds the lean profile: no speech or local AI model is inside, and the app downloads them.
+By default this builds the lean profile: no speech model is inside, and the app downloads the one this computer can run.
 `npm run installers -- --full` builds the legacy installer with the models inside; on macOS it first runs
 `check:xcode`.
 
@@ -65,17 +70,15 @@ npm run installers:win
 
 Each target builds only on its own operating system.
 
-Use GitHub Actions for the cleanest two-platform build: macOS runners build the `.dmg`/`.zip`; Windows
-runners build the setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage. Actions billing was reported blocked
-on 2026-07-10; verify the current run before treating that mutable external state as today's blocker
-(see `docs/ENTERPRISE_RELEASE.md`).
+GitHub Actions gives the cleanest two-platform build: macOS runners build the `.dmg` and `.zip`; Windows runners build the
+setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage.
 
 ## Publish For Auto-Update
 
 After signing secrets are configured, bump `package.json`'s `version` first, then tag and push
 `v<that version>` exactly — the release workflow's first step rejects any tag that doesn't match
-`package.json` exactly. See `docs/ENTERPRISE_RELEASE.md`'s Operator Setup (step 9) for the full
-release checklist and current CI blockers.
+`package.json` exactly. See [the update runbook](runbooks/update.md) for the
+release path, its gates and a rollback, and [signing](SIGNING.md) for the secrets it needs.
 
 In the same bump, set `$required` in `deploy/intune/Detect.ps1` to the new version: a repository test fails when the two
 differ, and the Intune packaging step stamps the published script from `package.json`.
@@ -83,6 +86,5 @@ differ, and the Intune packaging step stamps the published script from `package.
 The Release workflow publishes signed installers to `mysticalsin/Metis-Releases`, not to this source
 repo. `release.yml` derives the publish target by reading `owner:`/`repo:` out of
 `electron-builder.yml`'s `publish` block, which names `mysticalsin/Metis-Releases` — the same public
-feed `src/main/updater.ts` polls. `AskToto-Mantu` is private, so nothing installed could ever have
-updated from it. Installed direct-release apps update from that public feed. The Windows portable exe
+feed `src/main/updater.ts` polls. Installed direct-release apps update from that public feed only. The Windows portable exe
 has no update mechanism and is not a customer release asset.

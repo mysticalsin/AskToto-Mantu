@@ -40,9 +40,13 @@ meetings, is). A version over a limit fails the build.
 |---|---|---|---|
 | Start to a usable bar | 6 s | 30 s | 1.26 s |
 | History: first rows, whole list | 1 s, 3 s | 5 s, 15 s | 0.34 s, 1.08 s |
-| Search for a rare word | 1 s | 5 s | 0.39 s |
+| Search for a rare word: the first, the next | 1 s, 0.3 s | 5 s, 1.5 s | 0.39 s, 0.37 s, **target not met** |
 | Open a meeting of one hour | 1 s | 5 s | 0.54 s |
-| Mantu Intelligence, full dashboard | 1 s | 5 s | 2.39 s, **target not met** |
+| Mantu Intelligence tab: first figures | 1 s | 5 s | 0.06 s |
+| Mantu Intelligence tab: complete | 1 s | 5 s | 2.39 s, **target not met** |
+| Full dashboard, slowest of seven pages | 1 s | 5 s | 0.61 s |
+| Longest freeze: History, search, a meeting | 200 ms | 1,000 ms | 78 ms |
+| Longest freeze: full dashboard | 200 ms | 1,000 ms | 234 ms, **target not met** |
 | A letter typed during a meeting | 50 ms | 250 ms | 11.8 ms, worst 19 ms |
 | First word of an answer about a past meeting | 2 s | 10 s | 0.13 s with a stand-in AI |
 
@@ -51,10 +55,10 @@ meetings, is). A version over a limit fails the build.
 | Must be true | Checked by |
 |---|---|
 | Nobody gets a name that was not said, shown or known, also without an invitation | the walk, row "Names" |
-| A question starts on the cheapest model and goes up only when needed | `src/shared/step-up-signal.test.ts`, `src/main/live-completion.test.ts` |
+| A question starts on the cheapest model and goes up only when needed | `src/shared/routing.test.ts`, `src/shared/step-up-signal.test.ts`, `src/main/live-completion.test.ts` |
 | A saved answer never answers a different question | `src/shared/general-answer-cache.test.ts` |
-| History, search and Mantu Intelligence are complete with thousands of meetings | `src/main/infra/storage/meetings-storage.test.ts` |
-| A folder or a file that does not answer is "unknown", never "empty" | the same, and `src/main/brain/retract-meeting.test.ts` |
+| History, search and Mantu Intelligence are complete with thousands of meetings | the long use, part A; `src/main/infra/storage/meetings-storage.test.ts` |
+| A folder or a file that does not answer is "unknown", never "empty" | the long use, row "meetings folder moved away"; `src/main/brain/retract-meeting.test.ts` |
 
 ## 5. Protected data
 
@@ -63,8 +67,8 @@ meetings, is). A version over a limit fails the build.
 | Every channel between window and app checks who is asking | `src/main/ipc/sender-auth.invariants.test.ts` |
 | Windows are isolated and open links only from a list | `scripts/window-isolation.contract.test.ts` |
 | Meetings are encrypted on disk by default, and a company can lock that | `src/main/transcripts.test.ts`, `src/main/infra/security/content-key-wrap.test.ts` |
-| Only the hosts in [NETWORK-EGRESS.md](NETWORK-EGRESS.md) are contacted | `scripts/egress-docs.test.ts` |
-| The audit log holds no content, and a change to it is seen | `src/main/audit-log-chain.test.ts`, `scripts/verify-audit-log.mjs` |
+| Every web address in the code is listed in [NETWORK-EGRESS.md](NETWORK-EGRESS.md), and a company can allow only some hosts | `scripts/egress-docs.test.ts`, `src/main/net/egress-guard.test.ts` |
+| The audit log holds no meeting title, and a change to it is seen | `src/main/audit-meeting-ref.test.ts`, `src/main/audit-log-chain.test.ts`, `scripts/verify-audit-log.mjs` |
 | Deleting a meeting and forgetting a person take out everything taken from them | `src/main/brain/retract-meeting.test.ts`, `src/main/brain/forget-person.test.ts`, `src/main/lifecycle/removal-completeness.test.ts` |
 | Each account on a computer sees only its own data | `src/main/memory-partition/memory-access.test.ts` |
 | No secret in the code, no known serious weakness in what ships | secret scan, `npm audit` and the parts list in `build.yml`; `codeql.yml` |
@@ -77,10 +81,10 @@ The risks and what answers them are in the [threat model](security/THREAT-MODEL.
 |---|---|
 | Silent install, start and silent uninstall; the person's data stays | `scripts/qa/windows-install-check.mjs`, every Windows package |
 | Every policy key is documented with its default and effect | `src/main/policy-keys-doc.test.ts`, [POLICY-KEYS.md](POLICY-KEYS.md) |
-| A company policy applies without slowing the app | `scripts/qa/measure-packaged.mjs` with a policy file |
+| A company policy file does not slow the app: with one in place its main process never stopped for more than 6 ms, limit 100 ms | `scripts/qa/measure-packaged.mjs`, every Windows package |
 | Updates can be pinned or switched off, and no older version installs itself | `src/main/updater.test.ts` |
 | The support file holds no personal data | `src/main/features/export/diagnostics-redaction.test.ts` |
-| Licences of all libraries and models are named | `scripts/third-party-notices.test.ts` |
+| The models that come with the app or are downloaded are named with their licences | `scripts/third-party-notices.test.ts` |
 
 Start with the [administrator guide](ADMIN-GUIDE.md) and the [Windows deployment guide](ENTERPRISE-DEPLOY-WINDOWS.md).
 

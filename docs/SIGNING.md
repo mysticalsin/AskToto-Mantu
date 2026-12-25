@@ -2,17 +2,15 @@
 
 Last verified against primary docs on 2026-07-06.
 
-**External-state check required:** GitHub Actions billing was reported blocked on 2026-07-10, with
-runs ending before their first step. Re-check the current run before naming that as today's cause;
-repository code cannot prove mutable GitHub billing or secret state. See `docs/MANTU-IT-REQUEST.md`
-for the recorded ask and `docs/ENTERPRISE_RELEASE.md` for the operator checklist.
+Which signing secrets GitHub holds cannot be read from the code: `gh secret list` shows their names. `release.yml` stops
+before it builds when one is missing.
 
 Métis has two desktop distribution lanes:
 
 - Direct enterprise distribution: signed installers from GitHub Releases, with Métis-controlled updates through `electron-updater`.
 - Store distribution: Mac App Store and Microsoft Store packages, with updates handled by the store.
 
-The repo can enforce build gates and package shapes. It cannot create Tony's
+The repo can enforce build gates and package shapes. It cannot create the owner's
 certificates, App Store Connect account access, or Microsoft Partner Center access.
 
 ## Current Release Gates
@@ -180,7 +178,6 @@ The shipped binary has the inspector fused off, so the variable never opens the 
 
 ## What Remains Owner-Side
 
-- Fix GitHub Actions billing so CI/release runners execute at all (current hard blocker, see top of this doc).
 - Enroll in Apple Developer Program.
 - Create direct and MAS certificates.
 - Create MAS provisioning profile.

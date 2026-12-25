@@ -231,10 +231,8 @@ Windows assets for 1.6.0 — `Metis-Setup-1.6.0.exe`, `Metis-Portable-1.6.0.exe`
 ## If CI is meant to do this instead
 
 `.github/workflows/build.yml` has a `build-macos` job on `macos-latest` that uploads the DMG as the
-`metis-macos` artifact, and `release.yml` builds and publishes on a `v*` tag. Both were blocked as of
-2026-08-18 by an account-level Actions spending limit — GitHub refuses to start any job with *"The job
-was not started because an Actions budget is preventing further use."* Lift the limit at
-**github.com/settings/billing**, then either push the tag again or:
+`metis-macos` artifact, and `release.yml` builds and publishes on a `v*` tag. Both run on GitHub's own machines. To build
+without a tag:
 
 ```bash
 gh workflow run "Build & Test" --ref main

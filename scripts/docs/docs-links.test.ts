@@ -3,7 +3,7 @@
  *
  * A page that names a deleted file, script or page sends the reader to nothing. Every relative link and picture of the
  * public pages is checked. In the pages people work from, every `npm run …`, every script started with node or vitest and
- * every file path in backticks is too.
+ * every file path in backticks (in src, scripts, docs, intelligence, resources, build and native) is too.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'

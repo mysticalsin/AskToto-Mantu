@@ -219,8 +219,8 @@ workspace.
 
 ## 7. Packaging / release quick reference
 
-Full runbook, signing setup, and the enterprise/customer checklist: **`docs/ENTERPRISE_RELEASE.md`**
-and **`docs/SIGNING.md`**. This section is only the map of what exists.
+How a release is made, checked and rolled back: **`docs/runbooks/update.md`**. Build requirements:
+**`docs/ENTERPRISE_RELEASE.md`**. Signing: **`docs/SIGNING.md`**. This section is only the map of what exists.
 
 ```bash
 npm run installers        # build the installer for this OS, print the installable files
@@ -252,9 +252,5 @@ native addons cannot load from inside an asar.
   if OneDrive sync is causing you build flakiness.
 - **Bytecode-compiled main process — dynamic `import()` fails only in built/packaged builds.** See §3.
   This is the single most common "works in dev, breaks in the build" bug in this codebase.
-- **GitHub Actions billing was reported blocked on 2026-07-10.** That is mutable external state, so
-  verify the current run before treating billing as the active cause of a failure. If a run still ends
-  before its first step, the repository gates have not executed; use the local verification commands
-  above and see `docs/MANTU-IT-REQUEST.md` for the recorded billing ask.
 - **Node is pinned exactly.** `.nvmrc`, `.node-version`, `package.json#engines`, and both workflows use
   Node 22.22.3 (§1). Run `nvm use` before dependency or native-package work.

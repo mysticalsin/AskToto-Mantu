@@ -233,7 +233,7 @@ The Assist card in Copilot is calm by design. Three controls govern when it fire
 
 **Trigger.** `onQuestionRef.current` fires on each `TranscriptLine` from `useListen`. Only `speaker === 'them'` lines trigger auto-suggest (the debounce is on the listener call site — the "other person said something" event). The prompt is `ASSIST_PROMPT` + last 4,000 chars of transcript + injection guard. If the provider is vision-capable, a screen capture is appended first.
 
-**Stay until click or a new question.** Ambient auto-answer has no TTL and no max-age. The card stays until Tony clicks it (dismiss/read via `clearAnswer`, never send-to-chat) or a new question is asked (typed ask, or a new ambient suggestion replacing it).
+**Stay until click or a new question.** Ambient auto-answer has no TTL and no max-age. The card stays until the person clicks it (dismiss/read via `clearAnswer`, never send-to-chat) or a new question is asked (typed ask, or a new ambient suggestion replacing it).
 
 **Non-interruption guard.** If the user is in Settings, Review, History, or Agenda, the auto-suggest fires and completes behind the scenes, but `setView('copilot')` is not called (App.tsx:298-302). The suggestion is queued on the copilot surface ready when they return. The user's active panel is never yanked away.
 
@@ -261,7 +261,7 @@ Every failure state in Métis has three elements: what it shows, the exact copy,
 | **No audio yet (not listening)** | Copilot footer | "not listening" | AudioLines icon in the Bar toolbar is the affordance |
 | **Save to OneDrive failed** | Review surface, `saveError` | `saveError` raw string + retry up to 5×. After max retries: "Couldn't save automatically. Use the Save button to try again." | Manual Save button in Review footer |
 | **Low confidence / unverifiable** | Fact-check UNVERIFIABLE badge | "Unverifiable" (neutral badge) + bullets explaining why | No recovery needed — verdict is final |
-| **Copilot suggestion streaming stuck** | Stays on screen until click or a new question | Card remains until Tony acts | User can press Assist again or ask something new |
+| **Copilot suggestion streaming stuck** | Stays on screen until click or a new question | Card remains until the person acts | User can press Assist again or ask something new |
 | **Sign-in failed (SSO)** | Onboarding Step 1 error | "Sign-in failed. Use a Mantu Microsoft account." | Same screen; retry both buttons remain active |
 | **No permission at onboarding** | Onboarding Step 2 checklist | "grant access when you first press Listen" / "needed for the other side of calls + screen capture" | Row stays amber until granted; no block on "Get started" |
 
@@ -1331,7 +1331,7 @@ The `sherpa-onnx-node` row above is about the native-module loading model, not p
 
 macOS-native is doubly wrong because it eliminates Windows entirely and breaks the cross-platform distribution already working via `electron-builder`.
 
-Stay current on Electron (the pinned version is in `package.json`; minimum macOS 12). Keep bumping to new stable majors to track Chromium security patches. Adopt `electron-vite`'s native ESM output (already configured) and never deviate from the Chromium + Node version the Electron team ships.
+Stay current on Electron (the pinned version is in `package.json`; the oldest supported systems are in `src/shared/platform-support.ts`). Keep bumping to new stable majors to track Chromium security patches. Adopt `electron-vite`'s native ESM output (already configured) and never deviate from the Chromium + Node version the Electron team ships.
 
 ---
 
@@ -1693,7 +1693,7 @@ Complete before any public / general-availability release.
 - [ ] `npm run typecheck` clean on both `tsconfig.node.json` and `tsconfig.web.json`
 - [ ] `npm test` (vitest) — all suites green, coverage ≥70% on `shared/` and `main/`
 - [ ] Playwright E2E smoke test: cold start → onboarding → first question → answer received → transcript saved
-- [ ] Manual test matrix: macOS 13/14/15, Windows 10/11; mic-only mode, system-audio mode, both mode
+- [ ] Manual test matrix: macOS 14.4 and later, Windows 10/11; mic-only mode, system-audio mode, both mode
 
 ---
 

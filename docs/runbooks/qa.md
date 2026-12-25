@@ -27,7 +27,7 @@ names needs it too: `src/main/live-completion.test.ts` and `src/main/recap-statu
 
 ## 2. The packaged Windows app
 
-The job "Windows package" builds the installer and then uses it. It runs for ready pull requests, on `main`, and by hand.
+The job "Windows package" builds the installer and then uses it. It runs for pull requests into `main`, on `main`, and by hand.
 
 | Step | Script | What it does | Fails the job |
 |---|---|---|---|

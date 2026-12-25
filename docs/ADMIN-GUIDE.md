@@ -2,6 +2,9 @@
 
 For the people who install Métis on company computers and support it. Users: [QUICK-START.md](QUICK-START.md).
 
+Métis needs Windows 10 version 1809 or later (64-bit), or macOS 14.4 or later. 2 processor cores and 4 GB of memory are
+enough: the app then picks a small speech model.
+
 ## Install and uninstall without a window
 
 | Package | For | Install | Uninstall | Updates itself |
