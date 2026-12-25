@@ -7,6 +7,7 @@ import {
   NOTHING_TO_SAVE,
   NOTHING_TO_SAVE_OR_GENERATE,
   ReviewSaveButton,
+  SAVED_TITLE,
   WAIT_FOR_SUMMARY,
   coachingCanGenerate,
   confirmEmptyDisregard,
@@ -80,9 +81,10 @@ describe('Empty meeting (PE-8)', () => {
     )
     expect(saved).not.toContain('<button')
     expect(saved).toContain('role="status"')
-    expect(saved).toContain('title="Saved automatically to your meetings folder."')
+    expect(saved).toContain(`title="${SAVED_TITLE}"`)
     // The visible label, not the title attribute (which also contains the word).
     expect(saved).toContain('Saved</span>')
+    expect(SAVED_TITLE).toBe('Saved automatically to your meetings folder.')
   })
 
   it('MEETINGS-AC-31: keeps Save as a button while the meeting is not saved yet', () => {
