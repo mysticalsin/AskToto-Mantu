@@ -16,9 +16,13 @@ export function applyLowSpecChromiumSwitches(
   platform = process.platform
 ): void {
   const hw = computeLowResourceProfile(cpuCount, marketedRamGB(totalRamBytes), platform)
-  if (hw.v8MaxOldSpaceMb) {
-    commandLine.appendSwitch('js-flags', `--max-old-space-size=${hw.v8MaxOldSpaceMb}`)
-  }
+  const engineFlags: string[] = []
+  if (hw.v8MaxOldSpaceMb) engineFlags.push(`--max-old-space-size=${hw.v8MaxOldSpaceMb}`)
+  // The window hears each side of a meeting on a time-critical thread. V8 tidies such a thread's memory together with
+  // helper threads of normal priority. With fewer than four processors the helpers can be left without one, and then the
+  // app stands still for seconds. The flag keeps the helpers out of the big clean-up, where that wait was.
+  if (cpuCount < 4) engineFlags.push('--single-threaded-gc')
+  if (engineFlags.length > 0) commandLine.appendSwitch('js-flags', engineFlags.join(' '))
   if (hw.chromiumDiskCacheBytes) {
     commandLine.appendSwitch('disk-cache-size', String(hw.chromiumDiskCacheBytes))
   }
