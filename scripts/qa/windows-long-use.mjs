@@ -199,7 +199,7 @@ export const freezeProbe = (call) => `(() => {
   if (window.__freeze) window.__freeze.on = false
   const w = (window.__freeze = { frame: 0, call: 0, since: null, on: true })
   let last = performance.now()
-  const tick = (t) => { if (!w.on) return; w.frame = Math.max(w.frame, t - last); last = t; requestAnimationFrame(tick) }
+  const tick = (t) => { if (!w.on) return; if (t - last > 250) (w.gaps ??= []).push([Math.round(performance.timeOrigin + last), Math.round(t - last)]); w.frame = Math.max(w.frame, t - last); last = t; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
   ;(async () => {
     while (w.on) {
@@ -815,7 +815,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
 
       // The Intelligence tab reads the whole brain (BrainView.tsx); its "Open the full Mantu Intelligence dashboard"
       // button then opens a window of its own that reads .brain again.
-      await row(
+      for (let pass = 0; pass < 25; pass++) await row(
         'dashboard',
         async (result) => {
           await atBar()
@@ -870,8 +870,20 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
             const shownAt = await dash.evaluate('performance.timeOrigin + performance.now()')
             const firstTook = (shownAt - (await evaluate('window.__pressedAt'))) / 1000
             figure(result, late ? 'Today, at most' : 'Today', firstTook, 's', 1)
+            const trail = []
+            const mark = (step) => trail.push([Date.now(), step])
+            const shot = async (name) => {
+              mark(`picture of ${name}`)
+              const made = await picture(name, dash)
+              mark(`after the picture of ${name}`)
+              return made
+            }
+            mark('Today is shown')
             await dash.evaluate(freezeProbe('Promise.resolve()'))
-            result.pictures.push(await picture('dashboard today', dash))
+            await dash.evaluate(
+              `window.__long = []; new PerformanceObserver((l) => l.getEntries().forEach((e) => window.__long.push([Math.round(performance.timeOrigin + e.startTime), Math.round(e.duration)]))).observe({ type: 'longtask', buffered: true }), 1`
+            )
+            result.pictures.push(await shot('dashboard today'))
             const link = (label) =>
               `[...document.querySelectorAll('nav[aria-label="Views"] a, nav[aria-label="Views"] summary')].find((a) => a.innerText.trim() === '${label}')`
             const pressIn = async (label) => {
@@ -882,17 +894,29 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
             }
             const pages = { Deals: 'deals', Accounts: 'accounts', Meetings: 'meetings', Coaching: 'coaching' }
             for (const [label, path] of Object.entries({ ...pages, Relationships: 'graph', Numbers: 'stats' })) {
+              mark(`press ${label}`)
               if (path === 'graph' || path === 'stats') await pressIn('More')
               const seen = `location.hash.startsWith('#/${path}') && ${content(path)}`
               figure(result, label, await timed(label, seen, () => pressIn(label), { page: dash }), 's', 1)
+              mark(`${label} is shown`)
               await sleep(500)
+              mark(`text of ${label}`)
               const text = await dash.evaluate(`document.body.innerText`)
+              mark(`after the text of ${label}`)
               check(!/Something went wrong/i.test(text), `the page ${label} shows "Something went wrong"`)
-              result.pictures.push(await picture(`dashboard ${label}`, dash))
+              result.pictures.push(await shot(`dashboard ${label}`))
             }
             figure(result, 'longest freeze on the dashboard', (await dash.evaluate(FROZEN)) ?? NaN, 'ms', 200)
             figure(result, 'longest stop of the main process with it', (await evaluate(MAIN_FROZEN)) ?? NaN, 'ms', 200)
-            return 'the tab showed its counts and its button, and every page showed what the store holds'
+            const gaps = (await dash.evaluate('window.__freeze.gaps ?? []')) ?? []
+            const long = (await dash.evaluate('window.__long ?? []')) ?? []
+            const told = gaps.map(([at, ms]) => {
+              const before = trail.filter(([t]) => t <= at + 5).at(-1)
+              const next = trail.find(([t]) => t >= at + ms - 5)
+              const busy = long.filter(([a, d]) => a < at + ms && a + d > at).map(([a, d]) => [a - at, d])
+              return `${ms} ms, ${before ? `${at - before[0]} ms after "${before[1]}"` : 'before the first step'}, next "${next ? next[1] : 'the end'}", long tasks ${JSON.stringify(busy)}`
+            })
+            return `HUNT ${told.join(' | ')}`
           } finally {
             await dash.evaluate('setTimeout(() => window.close(), 50), 1').catch(() => {})
             dash.close()
