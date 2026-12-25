@@ -414,10 +414,13 @@ describe('the Windows package job', () => {
   it('waits for every platform of its run; only a run started by hand can leave the Mac out', () => {
     const job = yml.slice(yml.indexOf('\n  build-windows:'))
     expect(job.slice(0, job.indexOf('steps:'))).toContain('needs: [static-checks, quality, security]')
-    expect(yml).toContain(
-      `inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]'`
+    const fanIn = yml.slice(yml.indexOf('\n  quality:'))
+    expect(fanIn.slice(0, fanIn.indexOf('steps:'))).toContain('needs: [quality-ubuntu, quality-windows, quality-macos]')
+    const macTest = yml.slice(yml.indexOf('\n  quality-macos-test:'))
+    expect(macTest.slice(0, macTest.indexOf('steps:'))).toContain(
+      "!(github.event_name == 'workflow_dispatch' && inputs.without_mac)"
     )
-    // The two Mac jobs ask the same input, and only behind a start by hand.
+    // The other two Mac jobs ask the same input, and only behind a start by hand.
     expect(yml).toMatch(/workflow_dispatch' && !inputs\.without_mac\)/)
     expect(yml.match(/!inputs\.without_mac/g)).toHaveLength(2)
   })

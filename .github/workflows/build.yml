@@ -112,26 +112,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run check:colors
 
-  quality-test:
+  quality-ubuntu-test:
     needs: changes
     if: needs.changes.outputs.should_run == 'true'
-    # Matrix over all three host platforms is LOAD-BEARING: cross-platform runtime cases and Darwin-only
-    # supervision cases must execute on the platforms they target, while Windows-only test branches stay
-    # covered on Windows. Sharding cuts per-OS Vitest wall-clock time by ~3-4x (4 Linux, 4 Windows, and
-    # 3 macOS shards to stay within GitHub's 5-macOS concurrency cap on public repositories).
-    name: Quality tests (${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.os == 'macos-latest' && 3 || 4 }})
-    runs-on: ${{ matrix.os }}
+    name: Quality tests (ubuntu-latest ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # A hosted Mac can be missing for hours. A run started by hand can leave it out; a push, a pull request and
-        # main always ask for all three, and the packages still wait for every platform of their run.
-        os: ${{ fromJSON(inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
         shard: [1, 2, 3, 4]
-        exclude:
-          - os: macos-latest
-            shard: 4
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -143,10 +133,139 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      # The small Windows program (native/win-helper). Restored from cache on every Windows shard so
-      # win-helper.contract.test.ts runs whichever shard owns it; Rust tests & measurement run on shard 1.
+      - name: Cache Rust ontology engine
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/ontology-engine
+            native/ontology-engine/target/release/ontology-engine
+            build/.ontology-engine-*.sha256
+          key: ontology-engine-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ontology-engine/Cargo.toml', 'native/ontology-engine/Cargo.lock', 'native/ontology-engine/src/**', 'scripts/build-ontology-engine.mjs') }}
+      - name: Build Rust ontology engine
+        run: node scripts/build-ontology-engine.mjs
+      - name: QA fault-hook deterministic repeat
+        if: matrix.shard == 1
+        shell: bash
+        run: |
+          for run in 1 2 3; do
+            npx vitest run scripts/lib/qa-fault-hook.test.ts
+          done
+      - name: Resolve Playwright Chromium cache
+        id: playwright_cache
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||p.join(process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache'),'ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+      - name: Cache Playwright Chromium
+        id: playwright_chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.playwright_cache.outputs.path }}
+          key: playwright-chromium-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_cache.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright_chromium.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Ensure Playwright Linux system dependencies
+        if: steps.playwright_chromium.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          browser=$(find "${{ steps.playwright_cache.outputs.path }}" \( -name chrome-headless-shell -o -name headless_shell \) -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep -q '=> not found'; then
+            npx playwright install-deps chromium
+          fi
+      - name: Restore Vitest module cache
+        id: vitest_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
+            vitest-fs-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+      - name: Run sharded test pipeline
+        id: complete_tests
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-ubuntu-latest-${{ matrix.shard }}.json
+          METIS_VITEST_FS_CACHE_PATH: node_modules/.vitest-ci-cache
+        run: |
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/4
+      - name: Save Vitest module cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.vitest_cache.outputs.cache-hit != 'true' && steps.complete_tests.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+      - name: Upload shard test report
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-ubuntu-latest-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+
+  quality-ubuntu:
+    name: Quality checks (ubuntu-latest)
+    needs: quality-ubuntu-test
+    if: ${{ !cancelled() && (needs.quality-ubuntu-test.result == 'success' || needs.quality-ubuntu-test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Download shard test reports (ubuntu-latest)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: true
+      - name: Merge shard reports, audit declared skips, and log diagnostics
+        shell: bash
+        env:
+          MATRIX_OS: ubuntu-latest
+          PLATFORM: linux
+          EXPECTED_SHARDS: '4'
+          PIPELINE_OUTCOME: ${{ needs.quality-ubuntu-test.result }}
+          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
+          METIS_CI_WORKSPACE: ${{ github.workspace }}
+          METIS_CI_RUN_ID: ${{ github.run_id }}
+          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/ci/finalize-os-quality.sh
+      - name: Retain merged root test report (ubuntu-latest)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest.json
+          if-no-files-found: warn
+          retention-days: 1
+          overwrite: false
+
+  quality-windows-test:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    name: Quality tests (windows-latest ${{ matrix.shard }}/4)
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - run: npm run build
       - name: Cache Windows helper
-        if: runner.os == 'Windows'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -154,24 +273,20 @@ jobs:
             build/.win-helper.sha256
           key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
       - name: Build the Windows helper
-        if: runner.os == 'Windows'
         run: node scripts/build-win-helper.mjs
       - name: Test the Windows helper
-        if: runner.os == 'Windows' && matrix.shard == 1
+        if: matrix.shard == 1
         working-directory: native/win-helper
         run: cargo test --locked
       - name: Compare the Windows helper with PowerShell
-        if: runner.os == 'Windows' && matrix.shard == 1
+        if: matrix.shard == 1
         timeout-minutes: 8
         run: node scripts/qa/win-helper-measure.mjs
-      # 004-US5-AS1: build the Rust ontology engine so ontology-engine.test.ts and hindsight-memory.test.ts
-      # exercise the native engine and its Rust/TS parity on whichever shard owns them.
       - name: Cache Rust ontology engine
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/ontology-engine
-            native/ontology-engine/target/release/ontology-engine
             native/ontology-engine/target/release/ontology-engine.exe
             build/.ontology-engine-*.sha256
           key: ontology-engine-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ontology-engine/Cargo.toml', 'native/ontology-engine/Cargo.lock', 'native/ontology-engine/src/**', 'scripts/build-ontology-engine.mjs') }}
@@ -184,12 +299,9 @@ jobs:
           for run in 1 2 3; do
             npx vitest run scripts/lib/qa-fault-hook.test.ts
           done
-      # Browser tests launch headless Chromium (`chromium_headless_shell`). Cache the exact Playwright
-      # version's browser directory (matching vitest.config.ts) and install `--only-shell chromium` on
-      # miss; on Linux hits, check `ldd` and only invoke `install-deps` when a shared library is missing.
       - name: Resolve Playwright Chromium cache
         id: playwright_cache
-        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||(process.platform==='darwin'?p.join(os.homedir(),'Library','Caches','ms-playwright'):process.platform==='win32'?p.join(process.env.LOCALAPPDATA||p.join(os.homedir(),'AppData','Local'),'ms-playwright'):p.join(process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache'),'ms-playwright'));fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||p.join(process.env.LOCALAPPDATA||p.join(os.homedir(),'AppData','Local'),'ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
       - name: Cache Playwright Chromium
         id: playwright_chromium
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -198,18 +310,7 @@ jobs:
           key: playwright-chromium-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_cache.outputs.version }}
       - name: Install Playwright Chromium
         if: steps.playwright_chromium.outputs.cache-hit != 'true'
-        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} --only-shell chromium
-      - name: Ensure Playwright Linux system dependencies
-        if: runner.os == 'Linux' && steps.playwright_chromium.outputs.cache-hit == 'true'
-        shell: bash
-        run: |
-          browser=$(find "${{ steps.playwright_cache.outputs.path }}" \( -name chrome-headless-shell -o -name headless_shell \) -type f -print -quit)
-          test -n "$browser"
-          if ldd "$browser" | grep -q '=> not found'; then
-            npx playwright install-deps chromium
-          fi
-      # Restore Vitest's persistent transform cache per OS/shard (falling back to main's OS cache).
-      # Only pushes to main/master save it so PR and feature branches never evict main's warm cache.
+        run: npx playwright install --only-shell chromium
       - name: Restore Vitest module cache
         id: vitest_cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -219,16 +320,13 @@ jobs:
           restore-keys: |
             vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
             vitest-fs-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
-      # Each shard runs its Vitest slice and writes a shard JSON report to runner.temp. The `quality`
-      # job below merges all shards per OS and runs the authoritative check:skips and diagnostic gates.
       - name: Run sharded test pipeline
         id: complete_tests
         env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-${{ matrix.os }}-${{ matrix.shard }}.json
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-windows-latest-${{ matrix.shard }}.json
           METIS_VITEST_FS_CACHE_PATH: node_modules/.vitest-ci-cache
-          SHARD_TOTAL: ${{ matrix.os == 'macos-latest' && 3 || 4 }}
         run: |
-          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/${{ env.SHARD_TOTAL }}
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/4
       - name: Save Vitest module cache
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.vitest_cache.outputs.cache-hit != 'true' && steps.complete_tests.outcome == 'success'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -239,25 +337,17 @@ jobs:
         if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/metis-ci-shard-${{ matrix.os }}-${{ matrix.shard }}.json
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-windows-latest-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 1
           overwrite: false
 
-  quality:
-    # Authoritative per-OS quality aggregator: merges each OS's shard reports on a fast Ubuntu runner,
-    # enforces MQA-252 per-OS skip baselines and bounded diagnostics, and retains the merged report.
-    # Preserves job id `quality` and check names `Quality checks (<os>)` so packaging (`needs: [static-checks, quality, security]`)
-    # and repository required status checks work with zero ruleset changes.
-    name: Quality checks (${{ matrix.os }})
-    needs: quality-test
-    if: ${{ !cancelled() && (needs.quality-test.result == 'success' || needs.quality-test.result == 'failure') }}
+  quality-windows:
+    name: Quality checks (windows-latest)
+    needs: quality-windows-test
+    if: ${{ !cancelled() && (needs.quality-windows-test.result == 'success' || needs.quality-windows-test.result == 'failure') }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -266,69 +356,190 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
-      - name: Download shard test reports (${{ matrix.os }})
+      - name: Download shard test reports (windows-latest)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         continue-on-error: true
         with:
-          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}-*
+          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest-*
           path: ${{ runner.temp }}/shard-reports
           merge-multiple: true
       - name: Merge shard reports, audit declared skips, and log diagnostics
-        id: merge_and_audit
         shell: bash
         env:
-          MATRIX_OS: ${{ matrix.os }}
-          PIPELINE_OUTCOME: ${{ needs.quality-test.result }}
+          MATRIX_OS: windows-latest
+          PLATFORM: win32
+          EXPECTED_SHARDS: '4'
+          PIPELINE_OUTCOME: ${{ needs.quality-windows-test.result }}
           METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
           METIS_CI_WORKSPACE: ${{ github.workspace }}
           METIS_CI_RUN_ID: ${{ github.run_id }}
           METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
-        run: |
-          set -uo pipefail
-          shopt -s nullglob
-          overall_fail=0
-          case "$MATRIX_OS" in
-            ubuntu-latest) platform="linux"; shards="4" ;;
-            windows-latest) platform="win32"; shards="4" ;;
-            macos-latest) platform="darwin"; shards="3" ;;
-            *) echo "::error::Unknown matrix.os: $MATRIX_OS"; exit 1 ;;
-          esac
-          merged="$RUNNER_TEMP/metis-ci-root-report-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${MATRIX_OS}.json"
-          shard_files=("$RUNNER_TEMP/shard-reports/metis-ci-shard-${MATRIX_OS}-"*.json)
-          echo "=== Merging ${MATRIX_OS} (${#shard_files[@]}/${shards} shards) ==="
-          if ! node scripts/ci/merge-vitest-reports.mjs --expected "$shards" --workspace "$GITHUB_WORKSPACE" --out "$merged" "${shard_files[@]}"; then
-            overall_fail=1
-          fi
-          audit_outcome="skipped"
-          if [ -f "$merged" ]; then
-            if node scripts/check-skipped-tests.mjs --platform="$platform" "$merged"; then
-              audit_outcome="success"
-            else
-              audit_outcome="failure"
-              overall_fail=1
-            fi
-          else
-            audit_outcome="failure"
-          fi
-          METIS_CI_ROOT_REPORT="$merged" \
-          METIS_CI_MATRIX_OS="$MATRIX_OS" \
-          METIS_CI_PIPELINE_OUTCOME="$PIPELINE_OUTCOME" \
-          METIS_CI_AUDIT_OUTCOME="$audit_outcome" \
-            node scripts/ci/root-report-diagnostic.mjs || overall_fail=1
-          if [ "$PIPELINE_OUTCOME" != "success" ]; then
-            echo "::error::quality-test ended with result=${PIPELINE_OUTCOME}"
-            overall_fail=1
-          fi
-          exit "$overall_fail"
-      - name: Retain merged root test report (${{ matrix.os }})
+        run: bash scripts/ci/finalize-os-quality.sh
+      - name: Retain merged root test report (windows-latest)
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest.json
           if-no-files-found: warn
           retention-days: 1
           overwrite: false
+
+  quality-macos-test:
+    # A hosted Mac can be missing for hours. Only a manual dispatch with `without_mac: true` leaves it out;
+    # every push, PR and main run executes all 3 macOS shards (kept at 3 to fit GitHub's 5-macOS concurrency cap).
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.without_mac)
+    name: Quality tests (macos-latest ${{ matrix.shard }}/3)
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Cache Rust ontology engine
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/ontology-engine
+            native/ontology-engine/target/release/ontology-engine
+            build/.ontology-engine-*.sha256
+          key: ontology-engine-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ontology-engine/Cargo.toml', 'native/ontology-engine/Cargo.lock', 'native/ontology-engine/src/**', 'scripts/build-ontology-engine.mjs') }}
+      - name: Build Rust ontology engine
+        run: node scripts/build-ontology-engine.mjs
+      - name: QA fault-hook deterministic repeat
+        if: matrix.shard == 1
+        shell: bash
+        run: |
+          for run in 1 2 3; do
+            npx vitest run scripts/lib/qa-fault-hook.test.ts
+          done
+      - name: Resolve Playwright Chromium cache
+        id: playwright_cache
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||p.join(os.homedir(),'Library','Caches','ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+      - name: Cache Playwright Chromium
+        id: playwright_chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.playwright_cache.outputs.path }}
+          key: playwright-chromium-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_cache.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright_chromium.outputs.cache-hit != 'true'
+        run: npx playwright install --only-shell chromium
+      - name: Restore Vitest module cache
+        id: vitest_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
+            vitest-fs-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+      - name: Run sharded test pipeline
+        id: complete_tests
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-macos-latest-${{ matrix.shard }}.json
+          METIS_VITEST_FS_CACHE_PATH: node_modules/.vitest-ci-cache
+        run: |
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/3
+      - name: Save Vitest module cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.vitest_cache.outputs.cache-hit != 'true' && steps.complete_tests.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+      - name: Upload shard test report
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-macos-latest-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+
+  quality-macos:
+    name: Quality checks (macos-latest)
+    needs: quality-macos-test
+    if: ${{ !cancelled() && (needs.quality-macos-test.result == 'success' || needs.quality-macos-test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Download shard test reports (macos-latest)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: true
+      - name: Merge shard reports, audit declared skips, and log diagnostics
+        shell: bash
+        env:
+          MATRIX_OS: macos-latest
+          PLATFORM: darwin
+          EXPECTED_SHARDS: '3'
+          PIPELINE_OUTCOME: ${{ needs.quality-macos-test.result }}
+          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
+          METIS_CI_WORKSPACE: ${{ github.workspace }}
+          METIS_CI_RUN_ID: ${{ github.run_id }}
+          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/ci/finalize-os-quality.sh
+      - name: Retain merged root test report (macos-latest)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest.json
+          if-no-files-found: warn
+          retention-days: 1
+          overwrite: false
+
+  quality:
+    # Fan-in packaging gate: waits for every platform of this run so packaging (`needs: [static-checks, quality, security]`)
+    # stays gated on Linux, Windows, and macOS (only manual `without_mac: true` dispatch skips macOS).
+    name: Quality gate (all platforms)
+    needs: [quality-ubuntu, quality-windows, quality-macos]
+    if: >-
+      ${{ !cancelled() && (
+        needs.quality-ubuntu.result == 'success' || needs.quality-ubuntu.result == 'failure' ||
+        needs.quality-windows.result == 'success' || needs.quality-windows.result == 'failure' ||
+        needs.quality-macos.result == 'success' || needs.quality-macos.result == 'failure'
+      ) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every required OS quality gate passed
+        shell: bash
+        env:
+          UBUNTU: ${{ needs.quality-ubuntu.result }}
+          WINDOWS: ${{ needs.quality-windows.result }}
+          MACOS: ${{ needs.quality-macos.result }}
+          ALLOW_SKIP_MAC: ${{ github.event_name == 'workflow_dispatch' && inputs.without_mac && 'true' || 'false' }}
+        run: |
+          echo "ubuntu=${UBUNTU} windows=${WINDOWS} macos=${MACOS} allow_skip_mac=${ALLOW_SKIP_MAC}"
+          [ "$UBUNTU" = "success" ] || { echo "::error::quality-ubuntu=${UBUNTU}"; exit 1; }
+          [ "$WINDOWS" = "success" ] || { echo "::error::quality-windows=${WINDOWS}"; exit 1; }
+          if [ "$ALLOW_SKIP_MAC" = "true" ]; then
+            [ "$MACOS" = "success" ] || [ "$MACOS" = "skipped" ] || { echo "::error::quality-macos=${MACOS}"; exit 1; }
+          else
+            [ "$MACOS" = "success" ] || { echo "::error::quality-macos=${MACOS}"; exit 1; }
+          fi
 
   native:
     needs: changes
