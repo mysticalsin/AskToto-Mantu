@@ -76,6 +76,8 @@ jobs:
   # Packaging jobs depend directly on [static-checks, quality, security] so security scanning still
   # runs in parallel even when a static gate fails.
   static-checks:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
     name: Static checks (typecheck & architecture)
     runs-on: ubuntu-latest
     timeout-minutes: 15
