@@ -21,8 +21,8 @@
  * trial above.
  */
 import { app } from 'electron'
-import { randomUUID } from 'node:crypto'
-import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -49,6 +49,11 @@ function machineIdPath(): string {
 let cachedMachineId: { path: string; id: string; durable: boolean } | null = null
 
 const readText = (path: string): string => readFileSync(path, 'utf8')
+const writeExclusive = (path: string, text: string): void => writeFileSync(path, text, { mode: 0o600, flag: 'wx' })
+const linkExclusive = (src: string, dst: string): void => linkSync(src, dst)
+const renameAtomic = (src: string, dst: string): void => renameSync(src, dst)
+const statMtime = (path: string): number => statSync(path).mtimeMs
+const unlinkFile = (path: string, force = false): void => rmSync(path, { force })
 
 function readMachineId(path: string): string | null {
   try {
@@ -59,24 +64,10 @@ function readMachineId(path: string): string | null {
 }
 
 const STALE_REPAIR_LOCK_MS = 5_000
-/** The recovery gate is held for a few file calls; one this old was left by a process that stopped inside it. */
+/** Legacy empty `.recover` files from older versions have no owner record; treat one this old as abandoned. */
 const ABANDONED_GATE_MS = 60_000
-
-function openRecoveryGate(path: string): number | null {
-  for (const mayClear of [true, false]) {
-    try {
-      return openSync(path, 'wx', 0o600)
-    } catch {
-      try {
-        if (!mayClear || Date.now() - statSync(path).mtimeMs < ABANDONED_GATE_MS) return null
-        rmSync(path)
-      } catch {
-        return null
-      }
-    }
-  }
-  return null
-}
+/** Upper bound on sequential crashed reclaimers for the same stale lock before failing closed. */
+const MAX_RECLAIM_ATTEMPTS = 16
 
 function ownerIsGone(pid: number): boolean {
   try {
@@ -88,67 +79,157 @@ function ownerIsGone(pid: number): boolean {
   }
 }
 
-function reclaimStaleRepairLock(lockPath: string): boolean {
-  // A separate exclusive recovery gate prevents two survivors from removing the same stale owner and
-  // then accidentally removing one another's new lock. An unidentifiable/active owner stays locked.
-  const recoveryPath = `${lockPath}.recover`
-  const recovery = openRecoveryGate(recoveryPath)
-  if (recovery === null) return false
+function parseOwnerRecord(raw: string): { pid: number; createdAt: number } | null {
   try {
-    const raw = readText(lockPath)
     const owner: unknown = JSON.parse(raw)
-    if (!owner || typeof owner !== 'object') return false
+    if (!owner || typeof owner !== 'object') return null
     const { pid, createdAt } = owner as { pid?: unknown; createdAt?: unknown }
-    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
-    if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return false
-    if (Date.now() - createdAt < STALE_REPAIR_LOCK_MS || !ownerIsGone(pid)) return false
-    if (readText(lockPath) !== raw || !ownerIsGone(pid)) return false
-    rmSync(lockPath)
-    return true
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null
+    if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null
+    return { pid, createdAt }
   } catch {
-    return false
+    return null
+  }
+}
+
+function isStaleDeadOwner(raw: string): boolean {
+  const owner = parseOwnerRecord(raw)
+  if (!owner) return false
+  return Date.now() - owner.createdAt >= STALE_REPAIR_LOCK_MS && ownerIsGone(owner.pid)
+}
+
+function makeOwnerRecord(): string {
+  return JSON.stringify({ pid: process.pid, createdAt: Date.now(), nonce: randomUUID() })
+}
+
+/** Publishes `body` atomically at `target` via temp file + hard-link, with EEXIST on contention. */
+function publishExclusive(target: string, body: string): 'acquired' | 'exists' | 'error' {
+  const staged = `${target}.${randomUUID()}.tmp`
+  try {
+    writeExclusive(staged, body)
+    linkExclusive(staged, target)
+    return 'acquired'
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'error'
   } finally {
     try {
-      closeSync(recovery)
+      unlinkFile(staged, true)
     } catch {
       /* best effort */
-    }
-    try {
-      rmSync(recoveryPath, { force: true })
-    } catch {
-      /* fail closed on a stale recovery gate */
     }
   }
 }
 
-function acquireRepairLock(lockPath: string): (() => void) | null {
-  const owner = JSON.stringify({ pid: process.pid, createdAt: Date.now() })
-  const staged = `${lockPath}.${randomUUID()}.tmp`
+function unlinkOwned(path: string, expectedBody: string): void {
   try {
-    writeFileSync(staged, owner, { mode: 0o600, flag: 'wx' })
-    try {
-      // Hard-link publishes the fully-written owner record atomically, with EEXIST on contention.
-      linkSync(staged, lockPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !reclaimStaleRepairLock(lockPath)) return null
-      linkSync(staged, lockPath)
-    }
-    return () => {
-      try {
-        if (readText(lockPath) === owner) rmSync(lockPath)
-      } catch {
-        /* fail closed if ownership changed */
-      }
-    }
+    if (readText(path) === expectedBody) unlinkFile(path)
   } catch {
-    return null
-  } finally {
+    /* fail closed if ownership changed or file is already gone */
+  }
+}
+
+/**
+ * Checks a legacy `${lockPath}.recover` gate if present:
+ *  - absent: unblocked
+ *  - live owner, fresh empty legacy file, or unreadable/corrupt non-empty file: fail closed
+ *  - confirmed dead owner (ESRCH + aged) or abandoned empty legacy file (>= ABANDONED_GATE_MS): unblocked
+ */
+function inspectLegacyRecoveryGate(legacyPath: string): { blocked: boolean; removableRaw: string | null } {
+  let raw: string
+  try {
+    raw = readText(legacyPath)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { blocked: false, removableRaw: null }
+      : { blocked: true, removableRaw: null }
+  }
+  if (raw === '') {
     try {
-      rmSync(staged, { force: true })
+      if (Date.now() - statMtime(legacyPath) < ABANDONED_GATE_MS) {
+        return { blocked: true, removableRaw: null }
+      }
+      return { blocked: false, removableRaw: '' }
     } catch {
-      /* best effort */
+      return { blocked: true, removableRaw: null }
     }
   }
+  return isStaleDeadOwner(raw) ? { blocked: false, removableRaw: raw } : { blocked: true, removableRaw: null }
+}
+
+function acquireReclaimSlot(
+  lockPath: string,
+  targetHash: string
+): { slotPath: string; slotBody: string; priorDeadSlots: Array<{ path: string; raw: string }> } | null {
+  const priorDeadSlots: Array<{ path: string; raw: string }> = []
+  for (let attempt = 0; attempt < MAX_RECLAIM_ATTEMPTS; attempt++) {
+    const slotPath = `${lockPath}.reclaim-${targetHash}.${attempt}`
+    const slotBody = makeOwnerRecord()
+    const outcome = publishExclusive(slotPath, slotBody)
+    if (outcome === 'acquired') return { slotPath, slotBody, priorDeadSlots }
+    if (outcome !== 'exists') return null
+    let existingRaw: string
+    try {
+      existingRaw = readText(slotPath)
+    } catch {
+      return null
+    }
+    if (!isStaleDeadOwner(existingRaw)) return null
+    priorDeadSlots.push({ path: slotPath, raw: existingRaw })
+  }
+  return null
+}
+
+/**
+ * MQA-344: Race-safe stale lock reclamation bound to the exact stale lock bytes.
+ *
+ * Each reclaim publishes a PID+nonce owner record into `${lockPath}.reclaim-<sha256(raw)>.<attempt>` via
+ * atomic `linkSync`. A live survivor in slot `k` blocks every other process; if slot `k`'s owner is
+ * confirmed dead (ESRCH + aged), survivors race atomically for slot `k + 1` while prior slots remain on
+ * disk until the stale lock itself is removed.
+ */
+function reclaimStaleRepairLock(lockPath: string): boolean {
+  let raw: string
+  try {
+    raw = readText(lockPath)
+  } catch {
+    return false
+  }
+  if (!isStaleDeadOwner(raw)) return false
+
+  const legacyPath = `${lockPath}.recover`
+  const legacy = inspectLegacyRecoveryGate(legacyPath)
+  if (legacy.blocked) return false
+
+  const targetHash = createHash('sha256').update(raw).digest('hex').slice(0, 16)
+  const claim = acquireReclaimSlot(lockPath, targetHash)
+  if (!claim) return false
+
+  let removedLock = false
+  try {
+    if (readText(lockPath) !== raw || !isStaleDeadOwner(raw)) return false
+    unlinkFile(lockPath)
+    removedLock = true
+    return true
+  } catch {
+    return false
+  } finally {
+    if (removedLock) {
+      for (const dead of claim.priorDeadSlots) unlinkOwned(dead.path, dead.raw)
+      if (legacy.removableRaw !== null) unlinkOwned(legacyPath, legacy.removableRaw)
+    }
+    unlinkOwned(claim.slotPath, claim.slotBody)
+  }
+}
+
+function acquireRepairLock(lockPath: string): (() => void) | null {
+  const owner = makeOwnerRecord()
+  const first = publishExclusive(lockPath, owner)
+  if (first === 'error') return null
+  if (first === 'exists') {
+    if (!reclaimStaleRepairLock(lockPath)) return null
+    if (publishExclusive(lockPath, owner) !== 'acquired') return null
+  }
+  return () => unlinkOwned(lockPath, owner)
 }
 
 function repairEmptyMachineId(path: string, id: string): void {
@@ -157,14 +238,14 @@ function repairEmptyMachineId(path: string, id: string): void {
   const tempPath = `${path}.${randomUUID()}.tmp`
   try {
     if (readText(path).trim()) return
-    writeFileSync(tempPath, id, { mode: 0o600, flag: 'wx' })
+    writeExclusive(tempPath, id)
     // A concurrent writer that established a valid ID wins; rename is atomic for other readers.
-    if (!readText(path).trim()) renameSync(tempPath, path)
+    if (!readText(path).trim()) renameAtomic(tempPath, path)
   } catch {
     // A missing/unwritable file is not durable. Retry on the next call without using this ID online.
   } finally {
     try {
-      rmSync(tempPath, { force: true })
+      unlinkFile(tempPath, true)
     } catch {
       /* best effort */
     }
@@ -184,7 +265,7 @@ function machineIdentity(): { id: string; durable: boolean } {
   // memory, and retry persisting it if the data folder becomes writable later in this process.
   const id = cachedMachineId?.path === path ? cachedMachineId.id : randomUUID()
   try {
-    writeFileSync(path, id, { mode: 0o600, flag: 'wx' })
+    writeExclusive(path, id)
   } catch (error) {
     // Another process may have created the file. Its persisted identity wins over our temporary one;
     // a zero-byte file can be repaired only while holding a cross-process exclusive lock.
