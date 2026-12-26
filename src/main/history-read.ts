@@ -167,6 +167,9 @@ export type HistoryRow = MeetingSummary
 
 interface Read {
   sum: HistoryRow
+  /** Pre-folded title and participants when served from the cache. */
+  foldedTitle?: string
+  foldedParticipants?: string
   /** Absent when the answer came from the cache and the caller did not ask for the body. */
   text?: string
   words?: WordCounts
@@ -323,8 +326,16 @@ async function readMeeting(
       const count = (): WordCounts => wordsOf({ sum, text })
       cacheMeeting(path, { ...cacheStamp(), session }, fileClass.version, sum, text, count)
     }
-    if (need === 'page' || need === 'row' || text !== undefined || (need === 'words' && hit.words))
-      return { sum, text, words: cachedMeeting(path, fileClass.version)?.words }
+    if (need === 'page' || need === 'row' || text !== undefined || (need === 'words' && hit.words)) {
+      const current = cachedMeeting(path, fileClass.version)
+      return {
+        sum,
+        foldedTitle: current?.foldedTitle ?? hit.foldedTitle,
+        foldedParticipants: current?.foldedParticipants ?? hit.foldedParticipants,
+        text,
+        words: current?.words
+      }
+    }
   }
   // The session of the whole listing: files it reads after a sign-out belong to the owner who asked for it.
   const startedAt = { ...cacheStamp(), session }
@@ -570,8 +581,8 @@ interface Scored {
 const byScore = (a: Scored, b: Scored): number => b.score - a.score || a.index - b.index
 
 function scoreMeeting(read: Read, terms: readonly string[]): number {
-  const title = foldSearchText(read.sum.title)
-  const names = foldSearchText(read.sum.participants.join(' '))
+  const title = read.foldedTitle ?? foldSearchText(read.sum.title)
+  const names = read.foldedParticipants ?? foldSearchText(read.sum.participants.join(' '))
   const words = wordsOf(read)
   let score = 0
   for (const t of terms) score += (title.includes(t) ? 3 : 0) + (names.includes(t) ? 1 : 0) + countTerm(words, t)
@@ -608,12 +619,14 @@ export async function searchMeetings(query: string, signal?: AbortSignal): Promi
   const top = best.sort(byScore).slice(0, RECALL_SEARCH_RESULT_CAP)
   // The bodies the scan did not hold, fetched together: one classify for all of them.
   const unheld = top.filter((found) => found.text === undefined)
-  const fetched = await readMeetings(
-    folder,
-    unheld.map((found) => found.file),
-    signal
-  )
-  unheld.forEach((found, i) => (found.text = fetched[i]?.text))
+  if (unheld.length > 0) {
+    const fetched = await readMeetings(
+      folder,
+      unheld.map((found) => found.file),
+      signal
+    )
+    unheld.forEach((found, i) => (found.text = fetched[i]?.text))
+  }
   const hits: RecallHit[] = []
   for (const found of top) {
     await breathe()

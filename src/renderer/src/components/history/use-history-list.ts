@@ -13,6 +13,9 @@ import { beginHistoryRequest, type HistoryRequest } from '../../lib/history-trac
 import { fetchHistory, fetchNewestMeetings, type HistoryItem } from './list-fetch'
 import { armSlowNotice, nextListPhase, type ListPhase } from './list-status'
 
+/** Debounce before firing a typed search: coalesces rapid typing while leaving headroom for the 300ms target. */
+export const SEARCH_DEBOUNCE_MS = 100
+
 /** A first page, the whole list, or the hits of a search. */
 type Shown = 'page' | 'list' | 'hits'
 
@@ -26,9 +29,9 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
   const answeredSeqRef = useRef(0)
   // The traced list request whose response is waiting to be painted.
   const unpaintedRequestRef = useRef<HistoryRequest | null>(null)
-  // The value actually sent to the IPC search and used for grouping. It updates 250ms after `q` settles (same
-  // delay the search IPC call itself already waited for below), so every keystroke's re-render groups
-  // against this stable value instead of re-running groupByLocalDate synchronously on each keystroke.
+  // The value actually sent to the IPC search and used for grouping. It updates SEARCH_DEBOUNCE_MS after `q`
+  // settles (same delay the search IPC call waits for below), so every keystroke's re-render groups against
+  // this stable value instead of re-running groupByLocalDate synchronously on each keystroke.
   const [debouncedQ, setDebouncedQ] = useState('')
   const [items, setItems] = useState<HistoryItem[]>([])
   /** How many meetings the current search matched in all (main returns at most the top few). */
@@ -192,7 +195,7 @@ export function useHistoryList(q: string, qRef: MutableRefObject<string>) {
         cancelSlow()
       }
     }
-    const t = setTimeout(run, 250)
+    const t = setTimeout(run, SEARCH_DEBOUNCE_MS)
     return () => {
       stale = true
       clearTimeout(t)
