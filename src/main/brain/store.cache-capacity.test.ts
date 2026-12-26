@@ -20,6 +20,7 @@ describe('brain jsonCache capacity for 2,000+ meeting libraries', () => {
   })
 
   afterEach(() => {
+    useStorageForTests()
     rmSync(folder, { recursive: true, force: true })
   })
 

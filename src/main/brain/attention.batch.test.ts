@@ -23,6 +23,7 @@ describe('computeAttention batched entity loading', () => {
   })
 
   afterEach(async () => {
+    useStorageForTests()
     await settleBrainWritesForTests()
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
@@ -37,7 +38,23 @@ describe('computeAttention batched entity loading', () => {
       await writeAccount(
         s,
         `account-${i}`,
-        AccountEntitySchema.parse({ id: `account-${i}`, name: `Account ${i}`, sector: 'technology' })
+        AccountEntitySchema.parse({
+          id: `account-${i}`,
+          name: `Account ${i}`,
+          sector: 'technology',
+          ...(i === 0
+            ? {
+                sector_provenance: {
+                  value: 'technology',
+                  source_file: 'm1.md',
+                  date: '2026-06-01',
+                  confidence: 'AMBIGUOUS',
+                  state: 'extracted',
+                  superseded: []
+                }
+              }
+            : {})
+        })
       )
       await writeDeal(
         s,
@@ -52,19 +69,27 @@ describe('computeAttention batched entity loading', () => {
       )
     }
 
-    let classifyCalls = 0
+    const batches: number[] = []
     useStorageForTests({
       detector: {
         classify: async (files) => {
-          classifyCalls += 1
+          batches.push(files.length)
           return new Map(files.map((file): [string, ContentPresence] => [file.path, 'local']))
         }
       }
     })
 
-    const items = await computeAttention(s)
-    expect(items).toEqual([])
-    // One batched classify for all entities + at most one for index.json (not 12+ per-entity spawns).
-    expect(classifyCalls).toBeLessThanOrEqual(2)
+    const coldItems = await computeAttention(s)
+    expect(coldItems).toEqual(
+      expect.arrayContaining([expect.objectContaining({ kind: 'ambiguous', entityKind: 'account', id: 'account-0' })])
+    )
+    // Cold pass classifies all 12 entities in a single batched classify call instead of 12 per-entity calls.
+    expect(Math.max(...batches)).toBeGreaterThanOrEqual(12)
+
+    batches.length = 0
+    const warmItems = await computeAttention(s)
+    expect(warmItems).toEqual(coldItems)
+    // Warm pass hits jsonCache: one batched classify for all entities + at most one for index.json.
+    expect(batches.length).toBeLessThanOrEqual(2)
   })
 })

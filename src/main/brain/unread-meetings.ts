@@ -6,6 +6,7 @@ import { basename, join } from 'node:path'
 import type { BrainIndex } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
+import { getMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { cachedMeeting, cachedText } from '../history-cache'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
@@ -77,11 +78,25 @@ export async function unreadMeetings(
     if (file?.status === 'missing' || file?.status === 'dataless') return undefined
     // The disk, or the check whether the note is on this device, gave no answer: null, so it stays counted.
     if (file?.status !== 'ok') return null
+    if (file.isSymlink || !file.isRegular) return null
+    const maxBytes = getMeetingSpeechReadLimitBytes()
+    if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) return null
     const fullPath = join(folder, key)
-    const historyText = 'version' in file && cachedMeeting(fullPath, file.version) ? cachedText(fullPath) : undefined
-    // Ask documents cache stripped search text without frontmatter; only reuse intact frontmatter.
+    const hit = cachedMeeting(fullPath, file.version)
+    if (hit?.flagged === true || hit?.sum?.confidential) return undefined
+    const historyText =
+      hit?.sum &&
+      file.version.size <= maxBytes &&
+      hit.sum.mode !== 'ask' &&
+      !hit.sum.locked &&
+      !hit.sum.unavailable &&
+      !hit.sum.notDownloaded
+        ? cachedText(fullPath)
+        : undefined
+    // Only reuse stat-validated History text when it carries intact non-ask frontmatter (non-ask transcripts
+    // already passed through publicMeetingTextAsync); otherwise fall back to readSourceText.
     let text: string
-    if (historyText?.startsWith('---')) {
+    if (historyText && parse(historyText) !== null && readMeetingFields(historyText).type !== 'ask') {
       text = historyText
     } else {
       const source = await readSourceText(fullPath)
