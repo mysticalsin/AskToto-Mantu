@@ -280,6 +280,48 @@ mod tests {
     }
 
     #[test]
+    fn idle_modifier_watch_skips_non_modifier_scan_after_rest() {
+        let mut watch = ModifierWatch::new();
+        for _ in 0..20 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        let mut calls = 0;
+        let out = watch.look(|_| {
+            calls += 1;
+            0
+        });
+        assert_eq!(out, None);
+        assert_eq!(calls, MODIFIERS.len());
+    }
+
+    #[test]
+    fn waking_from_rest_ignores_stale_idle_taps_but_catches_held_keys() {
+        let mut watch = ModifierWatch::new();
+        for _ in 0..20 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        // A key tapped earlier while resting leaves the Windows low bit set; pressing a modifier
+        // cleanly must not falsely count that stale tap.
+        assert_eq!(
+            watch.look(keys(&[RIGHT_CONTROL], &[LETTER_A])),
+            line("m 2 0")
+        );
+        // Once active, a key tapped during the hold still bumps the counter.
+        assert_eq!(
+            watch.look(keys(&[RIGHT_CONTROL], &[LETTER_A])),
+            line("m 2 1")
+        );
+        // Return to rest, then press a modifier while another key is simultaneously held.
+        for _ in 0..20 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        assert_eq!(
+            watch.look(keys(&[RIGHT_CONTROL, LETTER_A], &[])),
+            line("m 2 2")
+        );
+    }
+
+    #[test]
     fn a_window_is_printed_when_the_pair_changes() {
         let mut watch = FrontmostWatch::default();
         assert!(watch.changed(0, 0));
