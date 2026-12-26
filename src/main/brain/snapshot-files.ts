@@ -6,6 +6,7 @@
  */
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { hasCachedMeeting } from '../history-cache'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { resolveMeetingsFolder } from '../transcripts'
 import { brainDir, brainRelDir } from './brain-root'
@@ -18,16 +19,21 @@ export function forgetSnapshotFileQuestions(): void {
 }
 
 async function ask(s: Settings): Promise<void> {
-  const gateway = storageAt(resolveMeetingsFolder(s))
+  const folder = resolveMeetingsFolder(s)
+  const gateway = storageAt(folder)
   const root = brainRelDir()
   const namesIn = async (dir: string, ext: string): Promise<string[]> => {
     const listing = await gateway.list(dir)
     return listing.status === 'ok' ? listing.names.filter((n) => n.endsWith(ext)).map((n) => join(dir, n)) : []
   }
-  // The meetings themselves too: the dashboard reads each one to leave the confidential ones out.
-  const lists = await Promise.all([namesIn('.', '.md'), ...BRAIN_DIRS.map((dir) => namesIn(join(root, dir), '.json'))])
+  // Meetings History already decoded are answered via readByHistory; uncached ones still join this single check.
+  const [meetingFiles, ...brainLists] = await Promise.all([
+    namesIn('.', '.md'),
+    ...BRAIN_DIRS.map((dir) => namesIn(join(root, dir), '.json'))
+  ])
+  const uncachedMeetings = meetingFiles.filter((rel) => !hasCachedMeeting(join(folder, rel)))
   const singles = ['index.json', 'graph.json', 'agenda-memory.json'].map((n) => join(root, n))
-  await classifyAll(gateway, [...singles, ...lists.flat()])
+  await classifyAll(gateway, [...singles, ...brainLists.flat(), ...uncachedMeetings])
 }
 
 /** Callers that arrive while the question is on the way share it. A failure is left to the readers. */

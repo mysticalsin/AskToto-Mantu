@@ -41,6 +41,11 @@ export class ByteBudgetCache<V> {
     return true
   }
 
+  /** Whether `key` is currently cached, without altering recency order. */
+  has(key: string): boolean {
+    return this.entries.has(key)
+  }
+
   /** The cached value, now the warmest entry. */
   get(key: string): V | undefined {
     const entry = this.entries.get(key)

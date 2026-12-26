@@ -10,11 +10,15 @@ import { unreadMeetings } from './unread-meetings'
 export async function withDashboardExtras<T extends Pick<BrainRead, 'index' | 'accounts'>>(s: Settings, brain: T) {
   // The set the brain was built without; asked for here only when that answer has none.
   const confidential = dashboardConfidentialSet(brain) ?? (await readConfidentialMeetingsMemo(s))
+  const [unread, company_suggestions] = await Promise.all([
+    unreadMeetings(s, brain.index.ingested, confidential),
+    // Only companies the dashboard already shows.
+    listSuggestions(s, new Set(brain.accounts.map((a) => a.id)))
+  ])
   return {
     ...brain,
-    ...(await unreadMeetings(s, brain.index.ingested, confidential)),
+    ...unread,
     ai_ready: hasUsableProvider(s),
-    // Only companies the dashboard already shows.
-    company_suggestions: await listSuggestions(s, new Set(brain.accounts.map((a) => a.id)))
+    company_suggestions
   }
 }
