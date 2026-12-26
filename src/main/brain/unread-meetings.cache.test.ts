@@ -1,0 +1,83 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BrainIndex } from '@shared/brain'
+import type { Settings } from '@shared/ipc'
+
+let testSettings: Settings
+vi.mock('electron')
+vi.mock('../store', () => ({ getSettings: () => testSettings }))
+
+import { clearHistoryReadCache, listMeetings } from '../history-read'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { unreadMeetings } from './unread-meetings'
+
+const FILE = '2026-06-01_100000-cached-unread.md'
+const NOTE = [
+  '---',
+  'type: meeting-transcript',
+  'title: "Cached Unread Sync"',
+  'date: "2026-06-01T10:00:00.000Z"',
+  'attendees:',
+  '  - Alice Smith <alice@example.com>',
+  '  - Bob Jones',
+  '---',
+  '',
+  '## Full transcript',
+  '',
+  '**[10:00:00] Them:** Hello.',
+  ''
+].join('\n')
+
+describe('unreadMeetings history-cache reuse', () => {
+  let folder: string
+
+  beforeEach(() => {
+    useStorageForTests()
+    clearHistoryReadCache()
+    folder = mkdtempSync(join(tmpdir(), 'metis-unread-cache-'))
+    testSettings = { meetingsFolder: folder, encryptTranscripts: false } as Settings
+  })
+
+  afterEach(() => {
+    clearHistoryReadCache()
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  it('reuses stat-validated History cached text instead of re-reading unread meetings', async () => {
+    writeFileSync(join(folder, FILE), NOTE)
+    await listMeetings()
+
+    const reads: string[] = []
+    const read = async (path: string): Promise<Buffer> => {
+      reads.push(path)
+      return readFile(path)
+    }
+    useStorageForTests({
+      fs: {
+        readdir: (path) => readdir(path),
+        readFile: read,
+        readFileBounded: read,
+        realpath: (path) => realpath(path),
+        stat: (path) => stat(path),
+        lstat: (path) => lstat(path)
+      }
+    })
+
+    const ledger: BrainIndex['ingested'] = { [FILE]: { at: 1, ok: false, sourceVersion: '1' } }
+    const result = await unreadMeetings(testSettings, ledger, new Set())
+
+    expect(result.unread).toEqual([
+      {
+        file: FILE,
+        title: 'Cached Unread Sync',
+        date: '2026-06-01',
+        attendees: ['Alice Smith', 'Bob Jones'],
+        state: 'failed'
+      }
+    ])
+    expect(reads).toEqual([])
+  })
+})
