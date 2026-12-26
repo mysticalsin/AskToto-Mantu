@@ -276,6 +276,9 @@ describe('actual declared speech persistence resource measurements', () => {
         eventLoopMaxMs: delay.max / 1e6,
         eventLoopP99Ms: delay.percentile(99) / 1e6
       }
+      // G07 budget. The measured max on the baseline run is about 1.5s; this fails until the
+      // codec, draft save, decode and recall leave the event loop. Codec bytes must stay identical.
+      expect(metrics.eventLoopMaxMs).toBeLessThanOrEqual(15)
       expect(
         Object.values(metrics)
           .filter((value) => typeof value === 'number')
