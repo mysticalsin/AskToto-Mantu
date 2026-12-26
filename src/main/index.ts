@@ -2650,16 +2650,17 @@ function commitParkedOverlayBounds(park: { x: number; y: number; width: number; 
   const display = screen.getDisplayMatching(park)
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
     applyRightEdgeBounds('rest', display)
-    return
+  } else {
+    win.setBounds(park, false)
+    if (process.platform === 'win32') win.setBounds(park, false)
+    try {
+      const after = win.getBounds()
+      if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
+    } catch {
+      /* headless */
+    }
   }
-  win.setBounds(park, false)
-  if (process.platform === 'win32') win.setBounds(park, false)
-  try {
-    const after = win.getBounds()
-    if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
-  } catch {
-    /* headless */
-  }
+  if (appHiddenAtRest()) ocrCapture.rest()
 }
 
 function stopExclusiveBoundsWatch(): void {
@@ -3127,6 +3128,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
       hardStopInputSession('window-hidden')
       revokePendingMeetingMicCaptureGrants('window-hidden')
     }
+    if (appHiddenAtRest()) ocrCapture.rest()
     commandControl.onWindowHidden(win === self)
   })
   const revalidateInputSessionAfterShow = (): void => {
@@ -3965,7 +3967,6 @@ function parkOverlayAfterHideSpring(force = false): boolean {
     /* headless */
   }
   setCoachOverlayVisible(false)
-  if (layout === 'hide' && !isMeetingListening()) ocrCapture.rest()
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') notifyOverlayCursorHover(false, false, true)
   if (before.width !== park.width || before.height !== park.height || before.y !== park.y) {
     mainLog.info(
@@ -4015,7 +4016,6 @@ function parkOverlayForLayoutChange(): void {
   currentWidth = park.width
   applyOverlayChrome({ type: 'layout-park' })
   commitParkedOverlayBounds(park)
-  if (liveOverlayLayout() === 'hide' && !isMeetingListening()) ocrCapture.rest()
   notifyOverlayCursorHover(false, false, resolvedOverlayPlacementForDisplay(display) === 'right-edge')
 }
 
@@ -4655,6 +4655,15 @@ function askVisionForScreenCheck(_backend: 'local' | 'api', image: string): Prom
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
 const liveScreenIntel = () => getLiveScreenIntelligence({ store: { dbPath: ':memory:', maxEvents: 500 } })
+const localSpeechActive = () => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()
+const appHiddenAtRest = createAppHiddenAtRestCheck({
+  getWindows: () => BrowserWindow.getAllWindows(),
+  getOverlay: () => win,
+  islandResting,
+  layout: (o) =>
+    o ? parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(o.getBounds())) : liveOverlayLayout(),
+  listening: isMeetingListening
+})
 
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
@@ -4671,16 +4680,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   runtime: screenPreprocessRuntime(localRuntime),
   startWatcher: (onChange) =>
     startForegroundWatcher(onChange, { onError: (m) => mainLog.warn(`[screen-preprocess] watcher: ${m}`) }),
-  ...ocrCapture.preprocessDeps(
-    () => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live(),
-    createAppHiddenAtRestCheck({
-      getWindows: () => BrowserWindow.getAllWindows(),
-      getOverlay: () => win,
-      islandResting,
-      layout: liveOverlayLayout,
-      listening: isMeetingListening
-    })
-  ),
+  ...ocrCapture.preprocessDeps(localSpeechActive, appHiddenAtRest),
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.

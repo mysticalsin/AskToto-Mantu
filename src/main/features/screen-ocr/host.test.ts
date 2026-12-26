@@ -53,6 +53,7 @@ vi.mock('../../infra/process/ocr-frame-parent', () => ({
     lastEngine: () => mocks.engineReport().active,
     engineReport: () => mocks.engineReport(),
     canEncode: () => mocks.canEncode(),
+    rest: vi.fn(),
     stop: vi.fn()
   })
 }))

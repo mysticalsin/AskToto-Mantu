@@ -2,6 +2,7 @@ import type { OverlayLayout } from '@shared/overlay-chrome'
 
 export interface OverlayHiddenWindow {
   isVisible?: () => boolean
+  isDestroyed?: () => boolean
 }
 
 export interface AppHiddenAtRestInput {
@@ -23,21 +24,24 @@ export function isAppHiddenAtRest(input: AppHiddenAtRestInput): boolean {
   return input.windows.every((win) => win === input.overlay || win.isVisible?.() === false)
 }
 
-export function createAppHiddenAtRestCheck(deps: {
+export function createAppHiddenAtRestCheck<W extends OverlayHiddenWindow>(deps: {
   getWindows: () => readonly OverlayHiddenWindow[]
-  getOverlay: () => OverlayHiddenWindow | null
+  getOverlay: () => W | null
   islandResting: () => boolean
-  layout: () => OverlayLayout
+  layout: (overlay: W | null) => OverlayLayout
   listening: () => boolean
 }): () => boolean {
-  return () =>
-    isAppHiddenAtRest({
+  return () => {
+    const raw = deps.getOverlay()
+    const overlay = raw && !raw.isDestroyed?.() ? raw : null
+    return isAppHiddenAtRest({
       windows: deps.getWindows(),
-      overlay: deps.getOverlay(),
+      overlay,
       islandResting: deps.islandResting(),
-      layout: deps.layout(),
+      layout: deps.layout(overlay),
       listening: deps.listening()
     })
+  }
 }
 
 export function screenPreprocessRuntime<

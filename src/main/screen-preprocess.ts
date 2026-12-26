@@ -434,7 +434,11 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       return
     }
     if (appIsHidden(deps)) {
-      deps.onPausedHidden?.()
+      try {
+        deps.onPausedHidden?.()
+      } catch {
+        /* best-effort helper release */
+      }
       return
     }
     const frontInfo = watcher?.current()

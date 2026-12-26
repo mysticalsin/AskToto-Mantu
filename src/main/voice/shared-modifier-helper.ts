@@ -1,3 +1,4 @@
+import { parseModifierLine } from '@shared/voice/modifier-mask'
 import type { LineHelperHandle, LineHelperHandlers, LineHelperSpec } from '../infra/process/line-helper-host'
 
 type SpawnLineHelperFn = (spec: LineHelperSpec, handlers: LineHelperHandlers) => LineHelperHandle
@@ -5,7 +6,8 @@ type SpawnLineHelperFn = (spec: LineHelperSpec, handlers: LineHelperHandlers) =>
 interface SharedEntry {
   child: LineHelperHandle
   subscribers: Set<LineHelperHandlers>
-  lastLine: string | null
+  receivedLive: WeakSet<LineHelperHandlers>
+  lastValidLine: string | null
   closed: boolean
 }
 
@@ -16,8 +18,9 @@ function specKey(spec: LineHelperSpec): string {
 /**
  * Reference-counted multiplexer for identical read-only line helpers (such as `watch-modifiers`,
  * shared by both voice-actions and dictation wirings). Spawns one underlying child per distinct
- * command/args spec, replays the latest line to late joiners so their startup check settles at once,
- * and kills the child only when the last subscriber stops.
+ * command/args spec, isolates subscriber callback failures so one throwing consumer can never drop
+ * key events or exit notifications for another, replays the latest valid line to late joiners so
+ * their startup check settles at once, and kills the child only when the last subscriber stops.
  */
 export function createSharedLineHelperSpawner(spawnUnderlying: SpawnLineHelperFn): SpawnLineHelperFn {
   const active = new Map<string, SharedEntry>()
@@ -32,7 +35,8 @@ export function createSharedLineHelperSpawner(spawnUnderlying: SpawnLineHelperFn
       const created: SharedEntry = {
         child: { kill: () => undefined },
         subscribers,
-        lastLine: null,
+        receivedLive: new WeakSet<LineHelperHandlers>(),
+        lastValidLine: null,
         closed: false
       }
       active.set(key, created)
@@ -40,9 +44,15 @@ export function createSharedLineHelperSpawner(spawnUnderlying: SpawnLineHelperFn
         created.child = spawnUnderlying(spec, {
           onLine: (line) => {
             if (created.closed) return
-            created.lastLine = line
+            if (parseModifierLine(line)) created.lastValidLine = line
             for (const sub of [...created.subscribers]) {
-              if (created.subscribers.has(sub)) sub.onLine(line)
+              if (!created.subscribers.has(sub)) continue
+              created.receivedLive.add(sub)
+              try {
+                sub.onLine(line)
+              } catch {
+                /* isolate subscriber failure so sibling watchers still receive every key transition */
+              }
             }
           },
           onExit: (info) => {
@@ -51,7 +61,13 @@ export function createSharedLineHelperSpawner(spawnUnderlying: SpawnLineHelperFn
             if (active.get(key) === created) active.delete(key)
             const subs = [...created.subscribers]
             created.subscribers.clear()
-            for (const sub of subs) sub.onExit(info)
+            for (const sub of subs) {
+              try {
+                sub.onExit(info)
+              } catch {
+                /* isolate subscriber failure so sibling watchers still revoke open turns and restart */
+              }
+            }
           }
         })
       } catch (error) {
@@ -66,10 +82,15 @@ export function createSharedLineHelperSpawner(spawnUnderlying: SpawnLineHelperFn
     }
 
     const current = entry
-    if (lateJoiner && current.lastLine !== null) {
-      const replayed = current.lastLine
+    if (lateJoiner && current.lastValidLine !== null) {
+      const replayed = current.lastValidLine
       queueMicrotask(() => {
-        if (!current.closed && current.subscribers.has(handlers)) handlers.onLine(replayed)
+        if (current.closed || !current.subscribers.has(handlers) || current.receivedLive.has(handlers)) return
+        try {
+          handlers.onLine(replayed)
+        } catch {
+          /* isolate replay failure */
+        }
       })
     }
 

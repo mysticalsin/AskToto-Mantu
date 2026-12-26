@@ -77,6 +77,7 @@ describe('shared watch-modifiers helper across voice and dictation wirings', () 
     expect(firstPending).toEqual(['start'])
     expect(secondPending).toEqual([])
 
+    hoisted.spawned[0]!.handlers.onLine('m 0 0')
     hoisted.spawned[0]!.handlers.onLine(`m ${B.rightAlt} 0`)
     expect(secondPending).toEqual(['start'])
 
@@ -85,5 +86,47 @@ describe('shared watch-modifiers helper across voice and dictation wirings', () 
 
     dictation.stop()
     expect(hoisted.spawned[0]!.killed).toBe(true)
+  })
+
+  it('isolates subscriber throws on onLine and onExit and replays only valid modifier lines', async () => {
+    const { createSharedLineHelperSpawner } = await import('./shared-modifier-helper')
+    const children: Array<{ handlers: LineHelperHandlers; killed: boolean }> = []
+    const shared = createSharedLineHelperSpawner((_spec, handlers) => {
+      const child = { handlers, killed: false }
+      children.push(child)
+      return {
+        kill: () => {
+          child.killed = true
+        }
+      }
+    })
+    const spec = { command: 'metis-win-helper.exe', args: ['watch-modifiers', '40', '1'] }
+    const received2: string[] = []
+    const exits2: Array<number | null> = []
+
+    shared(spec, {
+      onLine: () => {
+        throw new Error('boom-line')
+      },
+      onExit: () => {
+        throw new Error('boom-exit')
+      }
+    })
+    shared(spec, {
+      onLine: (line) => received2.push(line),
+      onExit: (info) => exits2.push(info.code)
+    })
+
+    children[0]!.handlers.onLine('garbage-not-modifier')
+    children[0]!.handlers.onLine('m 0 0')
+    expect(received2).toEqual(['garbage-not-modifier', 'm 0 0'])
+
+    const late: string[] = []
+    shared(spec, { onLine: (line) => late.push(line), onExit: () => undefined })
+    await Promise.resolve()
+    expect(late).toEqual(['m 0 0'])
+
+    children[0]!.handlers.onExit({ code: 1, signal: null })
+    expect(exits2).toEqual([1])
   })
 })
