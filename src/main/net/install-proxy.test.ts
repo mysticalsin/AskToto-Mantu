@@ -52,8 +52,10 @@ vi.mock('undici', () => ({
 }))
 
 const installTrust = vi.hoisted(() => vi.fn(() => ({ status: 'installed' })))
+const installTrustOffThread = vi.hoisted(() => vi.fn(async () => ({ status: 'installed' })))
 vi.mock('./system-ca', () => ({
   installSystemCaTrust: installTrust,
+  installSystemCaTrustOffThread: installTrustOffThread,
   isSystemCaTrustSettled: () => false,
   systemCaTrustGeneration: () => 0
 }))
@@ -134,6 +136,29 @@ describe('MQA-190 — the OS proxy probe must never hold boot open', () => {
     expect((setGlobalDispatcher.mock.calls[0][0] as InstanceType<typeof FakeProxyAgent>).uri).toBe(
       'http://fast-proxy.corp:3128'
     )
+  })
+
+  it('does not wait for a timer when resolveProxy is pending: installs direct right away and hot-swaps when it resolves', async () => {
+    let land: (v: string) => void = () => {}
+    resolveProxy.mockReturnValue(
+      new Promise<string>((r) => {
+        land = r
+      })
+    )
+
+    // Resolves on microtasks alone with zero timer advance so createWindow() is never blocked.
+    await installProxyAwareFetch()
+    expect(setGlobalDispatcher).toHaveBeenCalledTimes(1)
+    expect(setGlobalDispatcher.mock.calls[0][0]).toBeInstanceOf(FakeAgent)
+
+    land('PROXY bg-proxy.corp:8080')
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(setGlobalDispatcher).toHaveBeenCalledTimes(2)
+    const swapped = setGlobalDispatcher.mock.calls[1][0] as InstanceType<typeof FakeProxyAgent>
+    expect(swapped).toBeInstanceOf(FakeProxyAgent)
+    expect(swapped.uri).toBe('http://bg-proxy.corp:8080')
   })
 })
 
@@ -289,19 +314,22 @@ describe('CA-DEFER — the OS trust is off the boot path', () => {
   beforeEach(() => {
     resolveProxy.mockResolvedValue('DIRECT')
     installTrust.mockClear()
+    installTrustOffThread.mockClear()
   })
 
   it('installProxyAwareFetch does no system-CA work itself', async () => {
     await installProxyAwareFetch()
     expect(installTrust).not.toHaveBeenCalled()
+    expect(installTrustOffThread).not.toHaveBeenCalled()
   })
 
-  it('queues the install on the deferred boot work instead of running it, and the job installs it', async () => {
+  it('queues the install on the deferred boot work, and the job reads the store in the second thread', async () => {
     const jobs: Array<{ name: string; job: () => unknown }> = []
     await installProxyAwareFetch({ run: (name, job) => jobs.push({ name, job }) })
-    expect(installTrust).not.toHaveBeenCalled()
+    expect(installTrustOffThread).not.toHaveBeenCalled()
     expect(jobs.map((j) => j.name)).toEqual(['installSystemCaTrust'])
-    jobs[0].job()
-    expect(installTrust).toHaveBeenCalledTimes(1)
+    await jobs[0].job()
+    expect(installTrustOffThread).toHaveBeenCalledTimes(1)
+    expect(installTrust).not.toHaveBeenCalled()
   })
 })

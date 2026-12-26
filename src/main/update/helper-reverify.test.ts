@@ -49,11 +49,15 @@ describe('G86 reverifyHelpers — helpers are re-checked after an update', () =>
 
   it('quarantines a helper whose team differs from the signed app', async () => {
     const getCodeIdentity = vi.fn(async (path: string) => ({
-      teamId: path.includes('ffmpeg') ? 'OTHER' : TEAM,
+      teamId: path.includes('managed-node') ? 'OTHER' : TEAM,
       adhoc: false
     }))
     const verdicts = await reverifyHelpers(deps({ getCodeIdentity }))
-    expect(verdicts.find((v) => v.id === 'ffmpeg')).toEqual({ id: 'ffmpeg', result: 'fail', reason: 'team-mismatch' })
+    expect(verdicts.find((v) => v.id === 'managed-node')).toEqual({
+      id: 'managed-node',
+      result: 'fail',
+      reason: 'team-mismatch'
+    })
     expect(isHelperQuarantined()).toBe(true)
   })
 
@@ -75,6 +79,20 @@ describe('G86 reverifyHelpers — helpers are re-checked after an update', () =>
     expect(isHelperQuarantined()).toBe(true)
     // mac-helper itself failed, so it is not trusted to read any identity.
     expect(getCodeIdentity).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['codesign of a helper', { codesignVerify: async (p: string) => (p.includes('mac-helper') ? 'timeout' : true) }],
+    ['the identity of the app', { getCodeIdentity: async (p: string) => (p.endsWith('.app') ? 'timeout' : null) }],
+    [
+      'the identity of a helper',
+      { getCodeIdentity: async (p: string) => (p.endsWith('.app') ? { teamId: TEAM, adhoc: false } : 'timeout') }
+    ]
+  ])('%s not answering in time is not known: helpers held, nothing failed', async (_name, over) => {
+    const verdicts = await reverifyHelpers(deps(over as Partial<HelperReverifyDeps>))
+    expect(verdicts.filter((v) => v.result === 'fail')).toEqual([])
+    expect(verdicts).toContainEqual(expect.objectContaining({ result: 'skipped', reason: 'timeout' }))
+    expect(isHelperQuarantined()).toBe(true)
   })
 
   it('a core-file hash mismatch quarantines on every platform', async () => {

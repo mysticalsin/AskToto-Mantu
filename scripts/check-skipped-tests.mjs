@@ -47,10 +47,6 @@ const REASONS = [
     why: 'Spawns the real macOS speech subcommand end to end (spawn -> temp wav -> cleanup). No Windows equivalent exists.'
   },
   {
-    match: 'check-ffmpeg-sidecar.test.ts',
-    why: 'Reads the LGPL/GPL banner out of a real mac ffmpeg build. The licence check is the assertion, so a stubbed banner would assert nothing.'
-  },
-  {
     match: 'local-runtime.test.ts',
     why: 'Spawns a real mac llama-server against real weights. Its spawn-ARGUMENT contract is covered cross-platform by buildSpawnArgs tests in the same file, which is the part that regressed as `-c undefined`.'
   },
@@ -81,10 +77,6 @@ const REASONS = [
     why: 'Drives cmd.exe argument quoting on Windows only. Empty-arg delivery through cmd.exe has no equivalent on posix shells.'
   },
   {
-    match: 'ffmpeg-decoder.test.ts',
-    why: "Needs the packaged ffmpeg sidecar binary for this OS. CI linux images without the sidecar skip the live decode; contract tests cover window sizing without spawning ffmpeg. The cancel test's SIGTERM-immune stand-in and (Q12, D9-9) the canned-stderr ffmpeg stand-in are POSIX shell scripts with no Windows shebang equivalent, so they run on linux and darwin only; the stderr-to-plain-copy mapping itself is unit-tested on every platform."
-  },
-  {
     match: 'win-security.test.ts',
     why: 'Probes Windows ACL owner SIDs and admin-managed policy files. No-op / skipped on non-Windows hosts by design.'
   },
@@ -98,7 +90,7 @@ const REASONS = [
   },
   {
     match: 'transcripts.test.ts',
-    why: 'Plants a real file symlink with a draft-shaped name to prove recovery never follows it. File symlinks need elevation or Developer Mode on Windows; the gateway isSymlink classification itself runs on every platform in gateway.test.ts.'
+    why: 'Plants a real file symlink with a draft-shaped name to prove recovery never follows it. It runs on hosted Windows runners; only a Windows account without the right to create file symlinks (no elevation, no Developer Mode) skips it.'
   },
   {
     match: 'meetings-storage.test.ts',
@@ -106,7 +98,7 @@ const REASONS = [
   },
   {
     match: 'history-actions.test.ts',
-    why: 'Opens and exports a meeting file that is a real FIFO, the kernel-blocking stand-in for a cloud-only read, to prove History settles within the read deadline with the event loop free; and (Q06) asserts the decrypted Open copy is mode 0o444, a POSIX permission bit Windows does not have. Windows has no FIFOs or POSIX modes; the Open and Export copy decoding, missing-file and cloud-only paths run on every platform in the same file.'
+    why: 'Opens and exports a meeting file that is a real FIFO, the kernel-blocking stand-in for a cloud-only read, to prove History settles within the read deadline with the event loop free. Windows has no FIFOs; the Open and Export copy decoding, missing-file and cloud-only paths run on every platform in the same file.'
   },
   {
     match: 'OnboardingExperience.browser.test.ts',
@@ -129,6 +121,10 @@ const REASONS = [
     why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) to parse resources/win-ax/metis-win-ax.ps1 and to start it with an invalid command word, a request without a process start time, and a request that matches no focused field (G24). Only a Windows host has that binary; hosted windows-latest runs all four cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly four.'
   },
   {
+    match: 'screen-ocr/win-ocr.script.test.ts',
+    why: 'Runs the real Windows PowerShell 5.1 (pinned System32 powershell.exe) and the OCR engine built into Windows against resources/win-ocr/metis-win-ocr.ps1: one case reads two images through the line protocol, one sends malformed requests. Only a Windows host has that binary and engine; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The reader, reply parser and layout are covered on every platform by win-ocr.test.ts and screen-layout.test.ts.'
+  },
+  {
     match: 'custom-mcp/win-spawn.win32.test.ts',
     why: 'CAP-30 Windows scenarios: spawns a real .exe and a temporary .cmd through the cmd shim, kills the process tree, and checks 8.3 short names, long paths, stream names and device paths against the real Win32 filesystem. Only a Windows host has those semantics; hosted windows-latest runs all eight cases on every push, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight.'
   },
@@ -139,6 +135,10 @@ const REASONS = [
   {
     match: 'lib/inspectable-copy.test.ts',
     why: 'Proves the inspectable test copy never alters the shipped app: one case copies a real macOS bundle with the system ditto (macOS only), the other copies through a real hard link and is guarded off Windows by its own skipIf. macOS runs both and Linux runs the hard-link case on every push; the fake-copier cases run everywhere. win32 is raised by exactly two and linux by exactly one.'
+  },
+  {
+    match: 'sandbox-acceptance/session.test.ts',
+    why: 'Direct-spawns a fake macOS bundle executable (an extension-less bash script at Contents/MacOS/<name>) to exercise the sandbox launch path. Windows cannot execute that script and the harness launches only the macOS QA bundle; the guard, layout, environment and dry-run logic in the same directory run on every platform.'
   },
   {
     match: 'install-proxy.test.ts',
@@ -174,6 +174,66 @@ const REASONS = [
   {
     match: 'main/qa-voice-hooks.test.ts',
     why: 'V08 QA chord source on a real named pipe (mkfifo): Windows has no POSIX FIFOs, so the three real-FIFO cases (open/close/kill, symlink-out-of-profile and regular-file refusals) run on macOS and Linux only. The FIFO path decision, the desktop sink and the QA-identity gating run on every platform.'
+  },
+  {
+    match: 'asr-fixture-wer.contract.test.ts',
+    why:
+      'Live Parakeet word error rate. Off unless ASKTOTO_ASR_EVAL=1 and a model directory with the four ' +
+      'model files is present (ASKTOTO_ASR_MODEL_DIR or METIS_PERF_MODEL_DIR). CI has no model. A long ' +
+      'hypothesis still has to match the clip text. The stub-recognizer cases in the same file always run.'
+  },
+  {
+    match: 'voice-latency.perf.test.ts',
+    why:
+      'Hold-to-talk latency on the real recognizer. Off unless METIS_PERF_MODEL_DIR and METIS_PERF_WAV are ' +
+      'set. It measures timing and does not run in ordinary CI.'
+  },
+  {
+    match: 'release-latency.perf.test.ts',
+    why:
+      'Dictation release latency on the real recognizer. Off unless METIS_PERF_MODEL_DIR and METIS_PERF_WAV ' +
+      'are set. It measures timing and does not run in ordinary CI.'
+  },
+  {
+    match: 'main/stress-and-adaptive.test.ts',
+    why: 'Stress-tests the native macOS arm64 zero-copy CGImage OCR helper. Only runs on darwin/arm64 hosts.'
+  },
+  {
+    match: 'speech/hop-harness.perf.test.ts',
+    why: 'Speech hop-latency benchmark against local Parakeet model and WAV fixtures (opt-in via METIS_PERF_MODEL_DIR and METIS_PERF_FIXTURES).'
+  },
+  {
+    match: 'speech/worklet-replay.test.ts',
+    why: 'Speech worklet replay benchmark against local Parakeet model and WAV fixtures (opt-in via METIS_PERF_MODEL_DIR and METIS_PERF_FIXTURES).'
+  },
+  {
+    match: 'dictation-capture/pre-decode.parity.perf.test.ts',
+    why: 'Dictation pre-decode parity benchmark against local Parakeet model and WAV fixtures (opt-in via METIS_PERF_MODEL_DIR and METIS_PERF_FIXTURES).'
+  },
+  {
+    match: 'process/reaper-windows-list.test.ts',
+    why: 'Exercises the real Windows process-table listing via PowerShell/Win32 APIs. Runs on win32 hosts only.'
+  },
+  {
+    match: 'main/store.durable-write.test.ts',
+    why: 'Tests POSIX directory fsync error recovery after atomic rename; Windows does not support directory fsync semantics.'
+  },
+  {
+    match: 'intune-detect.contract.test.ts',
+    why: 'Runs the real Windows PowerShell against deploy/intune/Detect.ps1: the version table through its function, and the whole script against a per-user and a per-machine exe. Only a Windows host has PowerShell 5.1 and exe version resources; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The same table runs on every platform in the same file.'
+  },
+  {
+    match: 'process/win-helper.contract.test.ts',
+    why: 'Runs the built metis-win-helper.exe beside the real Windows PowerShell. The program compiles and runs on Windows only; hosted windows-latest builds it first and runs all eight cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly eight. The start, refusal and PowerShell second way run on every platform in win-helper.test.ts and beside each caller.'
+  },
+  {
+    match: 'main/history-read.listing.test.ts :: takes a Mac volume that is away for unanswered, not for empty',
+    exact: true,
+    why: 'Asks about a folder under /Volumes, which only a Mac has. The same rule for a Windows drive or share that is away runs on every platform in the same file. win32 is raised by exactly one.'
+  },
+  {
+    match: 'main/win-security.machine-policy.test.ts :: ',
+    why: 'Three cases of the company policy file off Windows: only root may write it (owner and mode bits) and a symbolic link is not followed. Windows has neither; there the owner and the permissions decide, and those cases run on every platform in the same file. win32 is raised by exactly three.'
   }
 ]
 
@@ -186,30 +246,31 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // listed in REASONS. A provisioned local Mac keeps the stricter 6.
 // Q09 (2.12) added three cases to the declared opt-in OnboardingExperience browser check (focus on scene change,
 // short-window scroll, managed-lock toggle): +3 on every platform.
-// Q06 added the POSIX read-only Open-copy case to history-actions.test.ts: +1 on win32 only.
 // Q12 added the POSIX-only canned-stderr ffmpeg stand-in case: +1 on win32 only.
 // V08 added three real-FIFO cases to qa-voice-hooks.test.ts (POSIX named pipes): +3 on win32 only.
 // G24 added four win32-only powershell.exe script cases (win-ax-helper.script.test.ts): +4 on darwin and linux.
 // CAP-30 added eleven win32-only custom-mcp spawn/transport cases (win-spawn, stdio-transport .win32 tests): +11 on
 // darwin and linux.
-// G56 (2.12.1) added the role-interview case to the declared opt-in OnboardingExperience browser check: +1 on every
-// platform.
-// G09 removed six win32-only launchApp skips with the acceptance session suite.
-const BASELINE = { win32: 46, darwin: hostedCi ? 50 : 25, linux: hostedCi ? 46 : 49 }
+// The Windows screen OCR helper added two win32-only powershell.exe script cases (win-ocr.script.test.ts): +2 on
+// darwin and linux.
+// G2 adds one opt-in live Parakeet case (asr-fixture-wer.contract.test.ts): +1 on every platform.
+// Lowered to the hosted counts measured on PR 698 (run 49891027192): win32 39, darwin 45, linux 49. Every test
+// passed; the old values carried slack that would have hidden new skips.
+// The Intune detection script added two win32-only powershell.exe cases (intune-detect.contract.test.ts): +2 on
+// darwin and linux.
+// The read-only Open copy, the planted draft symlink and the two locked-page cases now run on Windows (with its own
+// rules and real access denials): win32 is 37.
+// One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
+// The Windows helper program added eight win32-only cases (win-helper.contract.test.ts): +8 on darwin and linux.
+// History added one case about a Mac volume that is away (history-read.listing.test.ts): +1 on win32 only.
+// The policy file off Windows added three POSIX-only cases (win-security.machine-policy.test.ts): +3 on win32 only.
+const BASELINE = { win32: 41, darwin: hostedCi ? 56 : 46, linux: hostedCi ? 60 : 71 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4
 const pwshMissing =
   !hostedCi && spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], { timeout: 30_000 }).status !== 0
 const reasonFor = (id) => REASONS.find((reason) => (reason.exact ? id === reason.match : id.includes(reason.match)))
-
-const platform = process.platform
-const allowed =
-  BASELINE[platform] === undefined ? undefined : BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
-if (allowed === undefined) {
-  console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
-  process.exit(1)
-}
 
 const REQUIRED_SUMMARY_COUNTS = [
   'numTotalTestSuites',
@@ -296,8 +357,34 @@ function validateSuppliedReport(report) {
   if (assertions !== report.numTotalTests) failReport('[report:incomplete]')
 }
 
-const reportArgs = process.argv.slice(2)
+const cliArgs = process.argv.slice(2)
+let platformOverride = null
+const reportArgs = []
+for (let i = 0; i < cliArgs.length; i += 1) {
+  const arg = cliArgs[i]
+  if (arg === '--platform') {
+    if (platformOverride !== null || i + 1 >= cliArgs.length) failReport('[report:arguments]')
+    platformOverride = cliArgs[++i]
+  } else if (arg.startsWith('--platform=')) {
+    if (platformOverride !== null) failReport('[report:arguments]')
+    platformOverride = arg.slice('--platform='.length)
+  } else if (arg.startsWith('--')) {
+    failReport('[report:arguments]')
+  } else {
+    reportArgs.push(arg)
+  }
+}
 if (reportArgs.length > 1) failReport('[report:arguments]')
+if (platformOverride !== null && reportArgs.length !== 1) failReport('[report:arguments]')
+
+const platform = platformOverride ?? process.platform
+const allowed = Object.hasOwn(BASELINE, platform)
+  ? BASELINE[platform] + (pwshMissing ? PWSH_BASELINE_SKIPS : 0)
+  : undefined
+if (allowed === undefined) {
+  console.error(`[check:skips] FAIL — no declared skip baseline for platform ${platform}.`)
+  process.exit(1)
+}
 
 const suppliedReport = reportArgs.length === 1
 let reportPath

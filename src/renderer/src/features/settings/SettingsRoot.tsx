@@ -1,102 +1,99 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type ReactNode
-} from 'react'
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
-import { TapControlCard } from '../../components/TapCalibration'
-import { PersonalizeModes } from './PersonalizeModes'
-import { IntelligenceTab } from './IntelligenceTab'
-import { OperatorLicenseCard } from './OperatorLicenseCard'
-import { SupportBundleSection } from './SupportBundleSection'
-import { Shortcuts } from './Shortcuts'
-import { ProfileEditor } from './ProfileEditor'
-import { LicenseSection } from './LicenseSection'
+import { isWindows } from '../../lib/keys'
+import { ShowOnDisplay } from './ShowOnDisplay'
 import {
-  AlignLeft,
   Camera,
-  Cpu,
   Eye,
   FileSearch,
-  FolderOpen,
-  IdCard,
+  LogOut,
   MessageSquare,
-  Mic,
+  Power,
   RotateCcw,
+  Search,
   Settings2,
   ShieldCheck,
   Sparkles,
   User,
   Wand2,
-  X,
-  Search,
-  type LucideIcon
+  X
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
-import type { OverlayPlacement } from '@shared/overlay-placement'
+import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
+import { CHAT_PLACEMENT } from '@shared/overlay-placement'
+import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
-import { OverlayPlacementPicker } from '../../components/OverlayPlacementPicker'
-import { persistOverlayPlacement } from '../../lib/overlay-placement-save'
+import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
+import { StealthThemePicker } from '../../components/StealthThemePicker'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
-import { formatResetPhrase } from '@shared/reset-time'
-import {
-  type PublicSettings,
-  type TestKeyResponse,
-  type ProfileRecoveryResult,
-  type ConversationMode
-} from '@shared/ipc'
-import {
-  PROVIDERS,
-  PROVIDER_IDS,
-  requiresUserBaseUrl,
-  detectProvider,
-  resolveModelTier,
-  applyInteractiveGuardrail,
-  isDustReady,
-  type ProviderId
-} from '@shared/providers'
-import { LANGUAGE_OPTIONS } from '@shared/lang-id'
-import { MantuMark } from '../../components/MantuMark'
+import type { PublicSettings, TestKeyResponse, ProfileRecoveryResult } from '@shared/ipc'
+import type { ProviderId } from '@shared/providers'
+import type { QuickKind } from '../../components/QuickActions'
 import { MetisMark } from '../../components/MetisMark'
-import { ExpandableSection, Section, TabIconContext } from '../../ui/Section'
+import { Section, TabIconContext } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-import { LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
-import { ctl } from '../../ui/ctl'
-import { DustSetup } from './DustSetup'
-import { PrivacyObservationSections } from './PrivacyObservationSections'
-import { SensitiveDataSection } from './SensitiveDataSection'
-import { UserMemorySection } from './UserMemorySection'
-import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
-import { CalendarTab } from './CalendarTab'
-import { AboutTab } from './AboutTab'
-import { MeetingsTab } from './MeetingsTab'
+import { SettingsReportHeaderButton } from './SettingsReportModal'
+import { SettingsSidebar } from './SettingsSidebar'
+import { LanguageSettings } from './LanguageSettings'
+import { AdminSettingsToggle } from './AdminSettingsToggle'
+import { CustomInstructionsSection } from './CustomInstructionsSection'
+import {
+  ADVANCED_OPEN_KEY,
+  AdminSettingsContext,
+  SHOW_ADMIN_SETTINGS_KEY,
+  adminSettingsVisible,
+  readSettingsFlag,
+  writeSettingsFlag
+} from './settings-visibility'
+import { useReporterOpen } from '../feedback/ReporterForm'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
-import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
-import { AudioTab } from './AudioTab'
-import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
-import { AiSection } from './AiSection'
-import { isProfileUnlockError } from './credential-store'
+import {
+  DEFAULT_SETTINGS_TAB,
+  SAVED_PANE_IDS,
+  TABS,
+  resolveSettingsTab,
+  searchSettingsTabs,
+  type TabId
+} from './settings-tabs'
 import { pickReadyProvider } from './provider-readiness'
+import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
+import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
+import {
+  AboutTab,
+  AiSection,
+  AudioTab,
+  CoachTab,
+  CommandsSection,
+  IntelligenceTab,
+  MeetingAudioSection,
+  MeetingsTab,
+  MicrosoftAccountSection,
+  OperatorLicenseCard,
+  OperatorReportingSection,
+  OperatorSourceLine,
+  PermissionsSection,
+  PersonalizeModes,
+  PrivacyObservationSections,
+  ProfileEditor,
+  SensitiveDataSection,
+  SettingsReportModal,
+  Shortcuts,
+  SupportBundleSection,
+  UserMemorySection,
+  preloadSettingsReportModal,
+  preloadSettingsTab
+} from '@settings-tabs'
 
-// Kept importable from here: its focused tests and callers predate the move to features/settings.
-export { pickReadyProvider, screenRecordingJustGranted }
-export {
-  AppleEngineNotice,
-  LocalAiSection,
-  asrImportModelDescription,
-  detectHint,
-  WhisperQualityRow
-} from './AiSection'
+// Kept importable from here via tiny leaf modules so heavy tab bundles stay code-split.
+export { pickReadyProvider, searchSettingsTabs }
+export { screenRecordingJustGranted } from './screen-recording-just-granted'
+export { asrImportModelDescription, WhisperQualityRow } from './WhisperQualityRow'
+export { detectHint } from './detect-hint'
 export {
   CoreAsrAssetsRow,
   OFFICIAL_METIS_INSTALLER_URL,
@@ -104,260 +101,20 @@ export {
   readCoreAsrAssetsStatus,
   retryCoreAsrAssets
 } from './CoreAsrAssetsRow'
-export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from './AudioTab'
+export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
+export { METIS_FEEDBACK_EMAIL } from './feedback-email'
 
-export { licenseErrorMessage } from './LicenseSection'
-export { METIS_FEEDBACK_EMAIL } from './AboutTab'
-
-/**
- * Settings tabpanel scroll classes. Vertical scroll only — overflow-x must stay hidden/clip.
- * overflow-y-auto alone computes overflow-x: auto (CSS overflow pairing), which is the Win
- * Settings sideways-pan bug on Audio / AI.
- */
 export const SETTINGS_CONTENT_SCROLL_CLASS = 'cl-content scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden'
-
 const OVERFLOW_X_CLIP = new Set(['overflow-x-hidden', 'overflow-x-clip'])
 const OVERFLOW_X_ALLOW = new Set(['overflow-x-auto', 'overflow-x-scroll', 'overflow-x-visible'])
 const OVERFLOW_Y_SCROLL = new Set(['overflow-y-auto', 'overflow-y-scroll'])
-
-/** True when a Settings scroll-root class allows Y scroll and clips X (no sideways bar/pan). */
 export function settingsScrollClipsOverflowX(className: string): boolean {
   const tokens = className.trim().split(/\s+/)
-  const allowsY = tokens.some((t) => OVERFLOW_Y_SCROLL.has(t))
-  const clipsX = tokens.some((t) => OVERFLOW_X_CLIP.has(t))
-  const allowsX = tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
-  return allowsY && clipsX && !allowsX
-}
-
-// Phase 1: license activation is OFF. The LicenseSection component + main-process license code stay in
-// source (nothing enforces a license today — licenseGateEnabled defaults off), so this only hides the
-// Profile section until we ship licensing. Flip to true to bring the UI back with zero other changes.
-const LICENSE_UI_ENABLED: boolean = false
-
-export const SETTINGS_TAB_IDS = ['personalize', 'ai', 'audio', 'meetings', 'profile'] as const
-export type SettingsTabId = (typeof SETTINGS_TAB_IDS)[number]
-
-/** Deep links and saved panes that still open one of the five visible tabs. */
-const LEGACY_SETTINGS_TAB = {
-  calendar: 'meetings',
-  intelligence: 'meetings',
-  privacy: 'profile',
-  about: 'profile'
-} as const satisfies Record<string, SettingsTabId>
-
-export type SettingsTabRequest = SettingsTabId | keyof typeof LEGACY_SETTINGS_TAB
-
-const LAST_PANE_IDS = [...SETTINGS_TAB_IDS, ...Object.keys(LEGACY_SETTINGS_TAB)] as readonly string[]
-
-export function resolveSettingsTab(id: string | null | undefined): SettingsTabId {
-  if (!id) return 'personalize'
-  if (Object.prototype.hasOwnProperty.call(LEGACY_SETTINGS_TAB, id)) {
-    return LEGACY_SETTINGS_TAB[id as keyof typeof LEGACY_SETTINGS_TAB]
-  }
-  return (SETTINGS_TAB_IDS as readonly string[]).includes(id) ? (id as SettingsTabId) : 'personalize'
-}
-
-// Icons are Lucide components. `keywords` seed search — each list is the real card titles on that
-// tab, so a search never promises a match that isn't there.
-//
-// INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
-// substring — so a Section's exact title is only findable if some keyword in its tab's list is at
-// least that long and contains it verbatim. Whenever a `<Section title="...">` is added or renamed
-// under a tab, add that exact title text to this tab's `keywords` too (case/diacritic-insensitive —
-// no need to match punctuation exactly, but don't rely on a shorter substring standing in for it).
-const TABS: {
-  id: SettingsTabId
-  label: string
-  icon: LucideIcon | ComponentType<{ size?: number }>
-  keywords: string[]
-}[] = [
-  {
-    id: 'personalize',
-    label: 'Display',
-    icon: Wand2,
-    keywords: [
-      'appearance',
-      'transparency',
-      'opacity',
-      'glass',
-      'modes',
-      'language',
-      'custom instructions',
-      'prompt',
-      'operator skill',
-      'overlay position',
-      'overlay chrome'
-    ]
-  },
-  {
-    id: 'ai',
-    label: 'AI',
-    icon: Cpu,
-    keywords: [
-      'provider',
-      'api key',
-      'anthropic',
-      'openai',
-      'dust',
-      'claude code',
-      'codex',
-      'local ai',
-      'thinking mode',
-      'model',
-      'other providers',
-      'model provider',
-      'cli integration',
-      'fallback',
-      'indexing fallback',
-      'offline indexing',
-      'backups & limits',
-      'nvidia',
-      'nim',
-      'race a backup provider',
-      'hedge',
-      'cloudflare',
-      'worker',
-      'ai gateway',
-      'workers ai',
-      'metis_proxy_key',
-      'oauth',
-      'connect',
-      'cloudflare account id',
-      'cf ai gateway id',
-      'routing mode',
-      'routing',
-      'local',
-      'api',
-      'auto'
-    ]
-  },
-  {
-    // Tab id stays 'audio' so persisted deep-links and every `tab === 'audio'` guard keep working.
-    id: 'audio',
-    label: 'Speech',
-    icon: Mic,
-    keywords: AUDIO_TAB_KEYWORDS
-  },
-  {
-    // Meetings holds the old Calendar and Brain tabs. Ids `calendar` and `intelligence` resolve here.
-    id: 'meetings',
-    label: 'Meetings',
-    icon: FolderOpen,
-    keywords: [
-      'meetings & transcripts',
-      'folder',
-      'retention',
-      'danger zone',
-      'your data',
-      'delete',
-      'ingest',
-      'notifications',
-      'microsoft',
-      'outlook',
-      'microsoft / outlook',
-      "today's agenda",
-      'calendar',
-      'sign in',
-      'mantu intelligence',
-      'intelligence',
-      'brain',
-      'meetings & follow-up',
-      'published wiki',
-      'polo pre-sales',
-      'crm',
-      'integrations',
-      'knowledge graph',
-      'plane',
-      'clickup',
-      'task management',
-      'book next steps',
-      'action items',
-      'time saved',
-      'estimate',
-      'consolidation',
-      'token',
-      'batch index',
-      'brain consolidation',
-      'batch index (1–2× / day)',
-      'prefer on-device model for consolidation',
-      '06:00',
-      '12:00',
-      '18:00',
-      'America/Toronto',
-      'intelligence index'
-    ]
-  },
-  {
-    // Account holds Identity, Privacy, and About. Ids `privacy` and `about` resolve here.
-    id: 'profile',
-    label: 'Account',
-    icon: IdCard,
-    keywords: [
-      'identity',
-      'member pass',
-      'member number',
-      'serial',
-      'install date',
-      'about you',
-      'license',
-      'keyboard shortcuts',
-      'hotkeys',
-      'tap control',
-      'screen capture',
-      'screen access',
-      'conversation memory',
-      'follow-up',
-      'memory',
-      'recording consent',
-      'sensitive data',
-      'redact',
-      'permissions',
-      'usage',
-      'organisation reporting',
-      'Organisation reporting',
-      'operator',
-      'Operator',
-      'operator url',
-      'skill improvement',
-      'ingest secret',
-      'privacy',
-      'why métis',
-      'thanks',
-      'version',
-      'credits',
-      'updates',
-      'about'
-    ]
-  }
-]
-
-export function settingsTabBar(): { id: SettingsTabId; label: string }[] {
-  return TABS.map(({ id, label }) => ({ id, label }))
-}
-
-/** Case/diacritic-insensitive substring test — lets "metis" match "Métis" in search. */
-function fuzzyIncludes(haystack: string, needle: string): boolean {
-  const norm = (s: string): string =>
-    s
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-  return norm(haystack).includes(norm(needle))
-}
-
-/**
- * Pure search over TABS, extracted out of the component so it is unit-testable without a render
- * harness (Settings.tsx has none — see Settings.contract.test.ts header note). Matches a tab's
- * label plus its keywords (see the INVARIANT comment above TABS): every real Section title in a
- * tab must appear in that tab's keywords, so a search for it here is a real proof, not a hope.
- */
-export function searchSettingsTabs(query: string): ((typeof TABS)[number] & { matchedKeyword?: string })[] {
-  const q = query.trim()
-  if (!q) return []
-  return TABS.filter((t) => fuzzyIncludes(t.label, q) || t.keywords.some((k) => fuzzyIncludes(k, q))).map((t) => ({
-    ...t,
-    matchedKeyword: t.keywords.find((k) => fuzzyIncludes(k, q))
-  }))
+  return (
+    tokens.some((t) => OVERFLOW_Y_SCROLL.has(t)) &&
+    tokens.some((t) => OVERFLOW_X_CLIP.has(t)) &&
+    !tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
+  )
 }
 
 export function Settings({
@@ -370,6 +127,7 @@ export function Settings({
   testKey,
   onClose,
   initialTab,
+  initialTabSeq,
   notice,
   onQuit,
   onLogout,
@@ -377,7 +135,13 @@ export function Settings({
   navigationGuard,
   onOpenIntelligence,
   onOpenHistory,
-  onOpenMeeting
+  onOpenMeeting,
+  onToggleListen,
+  onCapture,
+  onQuickAction,
+  onToggleStealth,
+  onOpenCoachTool,
+  onReset
 }: {
   settings: PublicSettings
   refreshSettings: () => Promise<void>
@@ -387,28 +151,37 @@ export function Settings({
   clearKey: (provider: ProviderId) => Promise<void>
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
   onClose?: () => void
-  initialTab?: SettingsTabRequest
-  // Mantu Intelligence tab navigation — routed through the parent because the dashboard (BrainView),
-  // meeting History, and a past meeting's Review are top-level views, not children of Settings.
+  initialTab?: TabId
+  initialTabSeq?: number
   onOpenIntelligence?: () => void
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
+  onToggleListen?: () => void
+  onCapture?: () => void
+  onQuickAction?: (kind: QuickKind) => void
+  onToggleStealth?: () => void
+  onOpenCoachTool?: (tool: 'prep' | 'demo', company?: string) => void
+  onReset?: () => void
   navigationGuard: NavigationGuardService
-  // Shown as a small banner under the header — e.g. why the user got redirected here (no provider
-  // ready). Without this, a silent tab-open reads as broken rather than as a guided fix.
   notice?: string
-  // Quit / Log out routed through the parent so any in-flight meeting is flushed to disk first.
-  // Fall back to the raw IPC if a parent doesn't supply them (keeps the component standalone).
   onQuit?: () => void
   onLogout?: () => void
-  // True while Listen is live: Replay onboarding would swap the window and end the capture, so it is dimmed.
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
-  const [tab, setTab] = useState<SettingsTabId>(() =>
-    resolveSettingsTab(initialTab ?? readLastSettingsPane(LAST_PANE_IDS))
+  // A moved tab id (the old 'calendar') is mapped before the saved pane is validated, so it never falls back.
+  const initialTarget = resolveSettingsTab(initialTab)
+  const [tab, setTab] = useState<TabId>(
+    () => initialTarget ?? resolveSettingsTab(readLastSettingsPane(SAVED_PANE_IDS)) ?? DEFAULT_SETTINGS_TAB
   )
-  // Search jumps to the tab that holds the match. Keywords are the real card titles on that tab.
+  // Basics first (specs/006-settings-focus): the Advanced group and the administrator settings are remembered here.
+  const [advancedOpen, setAdvancedOpen] = useState(() => readSettingsFlag(ADVANCED_OPEN_KEY))
+  const [adminOptIn, setAdminOptIn] = useState(() => readSettingsFlag(SHOW_ADMIN_SETTINGS_KEY))
+  const devBuild = import.meta.env.DEV === true
+  const showAdmin = adminSettingsVisible({ devBuild, optIn: adminOptIn })
+  const keyEntry = showAdmin ? 'always' : 'on-request'
+  // Guided search: matches the tab label plus its real card keywords (see TABS above) and opens the tab
+  // as soon as exactly one matches.
   const [query, setQuery] = useState('')
   // Tabs get `reportedPatch`; fields that explain a failure themselves use the raw `patch`.
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -416,102 +189,112 @@ export function Settings({
   const replayHintId = useId()
   const opacityStatus = overlayOpacityStatus(settings.overlayOpacity)
   const [replayState, setReplayState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
-  const [overlayPlacementSave, setOverlayPlacementSave] = useState<{ busy: boolean; error: string | null }>({
-    busy: false,
-    error: null
-  })
-  const overlayPlacementSaveInFlight = useRef(false)
+  const [quickReportKind, setQuickReportKind] = useReporterOpen()
+  const [localNotice, setLocalNotice] = useState<{ tab: TabId; text: string } | null>(null)
+  const mountedRef = useRef(true)
+  const listeningRef = useRef(listening)
+  listeningRef.current = listening
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
-  const jumpTo = (id: SettingsTabId): void => {
+  const jumpTo = (id: TabId, nextNotice?: string): void => {
     setTab(id)
     setQuery('')
+    setLocalNotice(nextNotice ? { tab: id, text: nextNotice } : null)
+  }
+  const openQuickReporter = (): void => {
+    preloadSettingsReportModal()
+    setQuickReportKind('bug')
   }
   const replayOnboarding = async (): Promise<void> => {
-    if (replayState.busy || listening) return
-    // A deliberately chosen, reversible action: two buttons (Cancel, Replay), Replay is the default.
+    if (replayState.busy || listeningRef.current) return
     const replay = await confirmAction(navigationGuard, REPLAY_ONBOARDING_CONFIRMATION)
-    if (!replay) return
+    if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
       const saved = await patch({ onboardingDone: false })
-      // Auth/managed policy can return a valid snapshot while refusing this mutation. Never replace the
-      // current Settings window unless the reply proves the gate is actually re-armed.
+      if (!mountedRef.current) return
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
       unlockOnboardingAudio()
+      try {
+        clearOnboardingResumeSetup(window.localStorage)
+      } catch {
+        /* storage unavailable */
+      }
       window.toto.onboardingEnter()
     } catch {
-      setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
+      if (mountedRef.current) {
+        setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
+      }
       return
     }
-    setReplayState({ busy: false, error: null })
+    if (mountedRef.current) setReplayState({ busy: false, error: null })
   }
-  const saveOverlayPlacement = async (id: OverlayPlacement): Promise<void> => {
-    if (overlayPlacementSaveInFlight.current || settings.managedKeys.includes('overlayPlacement')) return
-    overlayPlacementSaveInFlight.current = true
-    setOverlayPlacementSave({ busy: true, error: null })
-    try {
-      const saved = await persistOverlayPlacement(id, settings.overlayLayout, patch)
-      // Managed policy can return an unchanged snapshot without throwing. Do not pretend a click took
-      // effect until the durable main-process reply confirms the requested position.
-      if (!saved) throw new Error('overlay placement was not saved')
-    } catch {
-      setOverlayPlacementSave({ busy: false, error: "Métis couldn't save this position. Try again." })
-      return
-    } finally {
-      overlayPlacementSaveInFlight.current = false
-    }
-    setOverlayPlacementSave({ busy: false, error: null })
-  }
-  // App reuses the same Settings instance across opens (no remount), so a later requireProvider redirect
-  // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
-  // before — re-sync whenever the caller hands us a fresh target tab.
+  // Re-sync whenever the caller deep-links to a tab (including repeated jumps to the same tab via initialTabSeq).
   useEffect(() => {
-    if (initialTab) setTab(resolveSettingsTab(initialTab))
-  }, [initialTab])
+    if (initialTarget) {
+      setTab(initialTarget)
+      setLocalNotice(null)
+    }
+  }, [initialTarget, initialTabSeq])
+  const activeNotice =
+    localNotice && localNotice.tab === tab
+      ? localNotice.text
+      : notice && tab === (initialTarget ?? DEFAULT_SETTINGS_TAB)
+        ? notice
+        : null
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
   // runs before the browser paints the new tab, avoiding a one-frame flash at the old scroll offset.
   const contentRef = useRef<HTMLElement>(null)
-  const scrolledEntry = useRef<string | null>(null)
+  const prevTabIdxRef = useRef(TABS.findIndex((t) => t.id === tab))
+  const curTabIdx = TABS.findIndex((t) => t.id === tab)
+  const navDir =
+    curTabIdx === prevTabIdxRef.current ? undefined : curTabIdx > prevTabIdxRef.current ? 'forward' : 'backward'
   useLayoutEffect(() => {
-    const root = contentRef.current
-    if (root) root.scrollTop = 0
+    prevTabIdxRef.current = curTabIdx
+    if (contentRef.current) contentRef.current.scrollTop = 0
     writeLastSettingsPane(tab)
-    const entry = initialTab ?? ''
-    if (scrolledEntry.current === entry) return
-    scrolledEntry.current = entry
-    if (entry === 'calendar' && tab === 'meetings' && root) {
-      const anchor = document.getElementById('settings-calendar')
-      if (anchor) {
-        root.scrollTop = anchor.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop
-      }
-    }
-  }, [tab, initialTab])
+  }, [tab, curTabIdx])
 
   return (
-    <div className="cl-root flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl shadow-[var(--shadow-panel)] text-[color:var(--cl-foreground)]">
+    <div className={SETTINGS_SHEET_FRAME_CLASS}>
       {/* Draggable header — sits directly under the always-visible Métis bar */}
       <header className="cl-header drag flex h-11 shrink-0 items-center gap-2 rounded-t-2xl px-3.5">
         <MetisMark size={18} />
-        <span className="font-ui text-[14px] font-semibold tracking-tight">Settings</span>
+        <span className="font-ui text-[15px] font-semibold tracking-tight">Settings</span>
         {managed && (
-          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--cl-primary)]">
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
             Managed by your organization
           </span>
         )}
-        <div className="relative ml-auto w-[168px]">
+        <SettingsReportHeaderButton onClick={openQuickReporter} />
+        <div className="relative w-[168px]">
           <Search
             size={12}
             className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[color:var(--cl-muted-foreground)]"
           />
           <input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = searchInput(e.target.value, searchSettingsTabs(e.target.value))
+              setQuery(next.query)
+              if (next.tab) setTab(next.tab)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
-              if (e.key === 'Escape') setQuery('')
+              if (e.key === 'Escape' && query) {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+                e.currentTarget.blur()
+              }
             }}
             placeholder="Search settings…"
             aria-label="Search settings"
@@ -531,381 +314,484 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === resolveSettingsTab(initialTab) && (
+      {activeNotice && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
-          {notice}
+          {activeNotice}
         </div>
       )}
 
-      <nav
-        role="tablist"
-        aria-label="Settings sections"
-        className="cl-tabbar no-drag flex shrink-0 items-stretch gap-1 overflow-x-hidden border-b border-[var(--cl-border)] px-2 py-1.5"
-      >
-        {TABS.map((t, i) => {
-          const active = t.id === tab
-          const matched = query.trim() !== '' && searchMatches.some((m) => m.id === t.id)
-          // Roving tabindex per the APG tabs pattern: only the active tab is Tab-reachable; arrow keys
-          // move focus and activation between the rest.
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              id={`settings-tab-${t.id}`}
-              aria-selected={active}
-              aria-controls="settings-panel"
-              tabIndex={active ? 0 : -1}
-              onClick={() => jumpTo(t.id)}
-              onKeyDown={(e) => {
-                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-                e.preventDefault()
-                const dir = e.key === 'ArrowRight' ? 1 : -1
-                const next = TABS[(i + dir + TABS.length) % TABS.length]
-                setTab(next.id)
-                document.getElementById(`settings-tab-${next.id}`)?.focus()
-              }}
-              className={[
-                'cl-focus flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-1.5 text-[12px] font-medium transition-colors',
-                active
-                  ? 'bg-[var(--cl-primary)] text-white'
-                  : matched
-                    ? 'text-[color:var(--cl-foreground)] ring-1 ring-inset ring-[var(--cl-primary)]/60'
-                    : query.trim() !== ''
-                      ? 'text-[color:var(--cl-muted-foreground)] opacity-40'
-                      : 'text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)]'
-              ].join(' ')}
-            >
-              <t.icon size={14} />
-              {t.label}
-            </button>
-          )
-        })}
-      </nav>
+      {/* Left sidebar rail beside the scrollable right content pane: the basics, then the Advanced group. */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <SettingsSidebar
+          tab={tab}
+          query={query}
+          matchIds={searchMatches.map((m) => m.id)}
+          advancedOpen={advancedOpen}
+          onToggleAdvanced={() => {
+            writeSettingsFlag(ADVANCED_OPEN_KEY, !advancedOpen)
+            setAdvancedOpen(!advancedOpen)
+          }}
+          onSelect={(id, via) => (via === 'click' ? jumpTo(id) : setTab(id))}
+          onReport={openQuickReporter}
+        />
 
-      {query.trim() !== '' && (
-        <div className="flex shrink-0 flex-col gap-0.5 border-b border-[var(--cl-border)] px-2 py-1.5">
-          {searchMatches.length === 0 ? (
-            <p className="m-0 px-1.5 py-1 text-[11px] text-[color:var(--cl-muted-foreground)]">No matching settings.</p>
-          ) : (
-            searchMatches.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => jumpTo(m.id)}
-                className="no-drag cl-focus flex items-center gap-2 rounded-[8px] px-1.5 py-1 text-left text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
-              >
-                <m.icon size={12} className="shrink-0 text-[color:var(--cl-primary)]" />
-                <span className="font-medium">{m.label}</span>
-              </button>
-            ))
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {/* Search results replace nothing: with no query the panel starts immediately at the top. */}
+          {query.trim() !== '' && (
+            <div className="flex shrink-0 flex-col gap-0.5 border-b border-[var(--cl-border)] px-3 py-1.5">
+              {searchMatches.length === 0 ? (
+                <p className="m-0 px-1.5 py-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
+                  No matching settings.
+                </p>
+              ) : (
+                searchMatches.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onPointerEnter={() => preloadSettingsTab(m.id)}
+                    onFocus={() => preloadSettingsTab(m.id)}
+                    onClick={() => jumpTo(m.id)}
+                    className="no-drag cl-focus flex items-center gap-2 rounded-[8px] px-1.5 py-1 text-left text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
+                  >
+                    <m.icon size={12} className="shrink-0 text-[color:var(--color-accent-text)]" />
+                    <span className="font-medium">{m.label}</span>
+                    {m.matchedKeyword && (
+                      <span className="truncate text-[color:var(--cl-muted-foreground)]">· {m.matchedKeyword}</span>
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
           )}
+
+          {saveError ? <SaveErrorLine message={saveError} /> : null}
+
+          <main
+            ref={contentRef}
+            role="tabpanel"
+            id="settings-panel"
+            aria-labelledby={`settings-tab-${tab}`}
+            className={SETTINGS_CONTENT_SCROLL_CLASS}
+          >
+            <AdminSettingsContext.Provider value={showAdmin}>
+              <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
+                <div key={tab} data-nav-dir={navDir} className="flex min-w-0 max-w-full flex-col gap-4 px-5 pt-4 pb-6">
+                  {tab === 'personalize' && (
+                    <div className="flex flex-col gap-4">
+                      <Section title="Appearance" icon={Sparkles}>
+                        <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+                          <span className="flex items-center gap-2">
+                            {opacityStatus}
+                            <ManagedChip keys={settings.managedKeys} k="overlayOpacity" />
+                          </span>
+                          <input
+                            type="range"
+                            aria-label="Overlay transparency"
+                            aria-valuetext={opacityStatus}
+                            min={0.3}
+                            max={1.5}
+                            step={0.05}
+                            value={settings.overlayOpacity}
+                            disabled={settings.managedKeys.includes('overlayOpacity')}
+                            onChange={(e) => reportedPatch({ overlayOpacity: Number(e.target.value) })}
+                            className={[
+                              'no-drag accent-[var(--cl-primary)]',
+                              settings.managedKeys.includes('overlayOpacity') ? 'opacity-60' : ''
+                            ].join(' ')}
+                          />
+                        </label>
+                        <div className="glass mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
+                          <MetisMark size={16} />
+                          <span className="text-[12px] text-[color:var(--color-ink)]">
+                            Live bar backdrop preview. Reading panels (History, Summary, Commitments) keep a
+                            high-contrast backing.
+                          </span>
+                        </div>
+                        <div className="settings-appearance-body mt-3 px-1">
+                          <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                            How Métis rests
+                          </p>
+                          <OverlayChromePicker
+                            value={settings.overlayLayout}
+                            placement={CHAT_PLACEMENT}
+                            copy={overlayLayoutCopy(CHAT_PLACEMENT)}
+                            locked={settings.managedKeys.includes('overlayLayout')}
+                            onChange={(id) =>
+                              reportedPatch({
+                                overlayLayout: id,
+                                autoHideOverlay: autoHideOverlayForLayout(id)
+                              })
+                            }
+                          />
+                          <ShowOnDisplay
+                            value={settings.showOnDisplay}
+                            locked={settings.managedKeys.includes('showOnDisplay')}
+                            onChange={(next) => reportedPatch({ showOnDisplay: next })}
+                          />
+                          <ToggleRow
+                            label="Always keep answers open"
+                            desc="An answer stays on screen when the pointer moves away, instead of resting. Esc or Close still closes it."
+                            disabled={settings.managedKeys.includes('keepAnswersOpen')}
+                            on={settings.keepAnswersOpen}
+                            onChange={(v) => reportedPatch({ keepAnswersOpen: v })}
+                          />
+                          {overlayShowsBarRestPicker(
+                            resolveOverlayPresentation({
+                              layout: settings.overlayLayout,
+                              placement: settings.overlayPlacement
+                            }).layout
+                          ) ? (
+                            <>
+                              <p className="mt-3 mb-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                                Minimized bar look
+                              </p>
+                              <OverlayOrbPicker
+                                value={settings.overlayOrbStyle}
+                                locked={settings.managedKeys.includes('overlayOrbStyle')}
+                                onChange={(id) => reportedPatch({ overlayOrbStyle: id })}
+                              />
+                            </>
+                          ) : null}
+                          <StealthThemePicker
+                            value={settings.stealthTheme}
+                            locked={settings.managedKeys.includes('stealthTheme')}
+                            onChange={(id) => reportedPatch({ stealthTheme: id })}
+                          />
+                          {isWindows ? (
+                            <ToggleRow
+                              label="Keep Métis above other windows"
+                              desc="On: Métis floats over every app, like a copilot during calls. Off: an ordinary window you can minimize from the taskbar."
+                              on={settings.keepOnTop === true}
+                              onChange={(v) => reportedPatch({ keepOnTop: v })}
+                              disabled={settings.managedKeys.includes('keepOnTop')}
+                              icon={Sparkles}
+                            />
+                          ) : null}
+                        </div>
+                      </Section>
+                      <Suspense fallback={null}>
+                        <AudioTab
+                          part="effects"
+                          settings={settings}
+                          patch={reportedPatch}
+                          refreshSettings={refreshSettings}
+                        />
+                      </Suspense>
+                    </div>
+                  )}
+
+                  {tab === 'language' && <LanguageSettings settings={settings} patch={reportedPatch} />}
+
+                  <Suspense fallback={null}>
+                    {tab === 'profile' && (
+                      <div className="flex flex-col gap-4">
+                        <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity keyEntry={keyEntry} />
+                        <OperatorSourceLine />
+                        <MicrosoftAccountSection onSignOut={onLogout} />
+                        <Section title="Your name and profile" icon={User}>
+                          <ProfileEditor
+                            profile={settings.profile}
+                            onChange={(p) => reportedPatch({ profile: p })}
+                            disabled={settings.managedKeys.includes('profile')}
+                          />
+                        </Section>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void confirmAction(navigationGuard, LOG_OUT_CONFIRMATION).then((logOut) => {
+                                if (!logOut) return
+                                if (onLogout) onLogout()
+                                else void Promise.resolve(window.toto.signOut()).catch(() => undefined)
+                              })
+                            }}
+                            className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
+                          >
+                            <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                            Sign out of Métis
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onQuit ? onQuit() : void Promise.resolve(window.toto.quit()).catch(() => undefined)
+                            }
+                            className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px] text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15"
+                          >
+                            <Power size={13} className="shrink-0" />
+                            Quit
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {tab === 'modes' && (
+                      <div className="flex flex-col gap-4">
+                        <Section title="Modes" icon={Wand2}>
+                          <PersonalizeModes settings={settings} patch={reportedPatch} />
+                        </Section>
+                        <CoachTab settings={settings} patch={reportedPatch} />
+                      </div>
+                    )}
+
+                    {tab === 'ai' && (
+                      <div className="flex flex-col gap-4">
+                        <AiSection
+                          settings={settings}
+                          patch={reportedPatch}
+                          saveKey={saveKey}
+                          recoverEncryptedProfile={recoverEncryptedProfile}
+                          clearKey={clearKey}
+                          testKey={testKey}
+                          refresh={refreshSettings}
+                          onSignOut={onLogout}
+                        />
+                        <CustomInstructionsSection settings={settings} patch={reportedPatch} />
+                      </div>
+                    )}
+
+                    {tab === 'connections' && (
+                      <div className="flex flex-col gap-4">
+                        <IntelligenceTab
+                          section="connections"
+                          settings={settings}
+                          patch={reportedPatch}
+                          clearKey={clearKey}
+                          refreshSettings={refreshSettings}
+                          onOpenIntelligence={onOpenIntelligence}
+                          onOpenHistory={onOpenHistory}
+                          onOpenMeeting={onOpenMeeting}
+                        />
+                      </div>
+                    )}
+
+                    {tab === 'intelligence' && (
+                      <div className="flex flex-col gap-4">
+                        <IntelligenceTab
+                          section="intelligence"
+                          settings={settings}
+                          patch={reportedPatch}
+                          clearKey={clearKey}
+                          refreshSettings={refreshSettings}
+                          onOpenIntelligence={onOpenIntelligence}
+                          onOpenHistory={onOpenHistory}
+                          onOpenMeeting={onOpenMeeting}
+                        />
+                      </div>
+                    )}
+
+                    {tab === 'audio' && (
+                      <div className="flex flex-col gap-4">
+                        <AudioTab
+                          part="engine"
+                          settings={settings}
+                          patch={reportedPatch}
+                          refreshSettings={refreshSettings}
+                        />
+                      </div>
+                    )}
+
+                    {tab === 'meetings' && (
+                      <div className="flex flex-col gap-4">
+                        <AudioTab
+                          part="capture"
+                          settings={settings}
+                          patch={reportedPatch}
+                          refreshSettings={refreshSettings}
+                        />
+                        <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
+                      </div>
+                    )}
+
+                    {tab === 'shortcuts' && (
+                      <div className="flex flex-col gap-4">
+                        <CommandsSection
+                          settings={settings}
+                          patch={reportedPatch}
+                          listening={listening}
+                          onClose={onClose}
+                          onJumpTab={(target, jumpNotice) => jumpTo(target, jumpNotice)}
+                          onToggleListen={onToggleListen}
+                          onCapture={onCapture}
+                          onQuickAction={onQuickAction}
+                          onOpenIntelligence={onOpenIntelligence}
+                          onOpenHistory={onOpenHistory}
+                          onOpenMeeting={onOpenMeeting}
+                          onToggleStealth={onToggleStealth}
+                          onOpenCoachTool={onOpenCoachTool}
+                          onReset={onReset}
+                        />
+                        <Section title="Keyboard shortcuts" icon={Settings2}>
+                          <Shortcuts settings={settings} patch={reportedPatch} />
+                        </Section>
+                      </div>
+                    )}
+
+                    {tab === 'privacy' && (
+                      <div className="flex flex-col gap-4">
+                        <Section title="Screen capture" icon={Camera}>
+                          <ToggleRow
+                            label="Hide from screen capture"
+                            desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
+                            on={settings.contentProtection}
+                            onChange={(v) => reportedPatch({ contentProtection: v })}
+                            disabled={settings.managedKeys.includes('contentProtection')}
+                            icon={Camera}
+                          />
+                          <ToggleRow
+                            label="Private View"
+                            // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
+                            // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
+                            // the same switch is what made the eye button read as a privacy control.
+                            desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
+                            on={settings.privateView}
+                            onChange={(v) => reportedPatch({ privateView: v })}
+                            disabled={settings.managedKeys.includes('privateView')}
+                          >
+                            <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                              Separate from the eye button on the bar, which only hides Métis in a screen share.
+                            </div>
+                          </ToggleRow>
+                        </Section>
+                        <Section title="Screen access" icon={Eye}>
+                          <ToggleRow
+                            label="Let Métis see your screen on request"
+                            desc="Covers the Capture button, its shortcut, quick actions and Enter on an empty box. Typed questions never capture your screen."
+                            on={settings.screenAsk}
+                            onChange={(v) => reportedPatch({ screenAsk: v })}
+                            disabled={settings.managedKeys.includes('screenAsk')}
+                            icon={Eye}
+                          />
+                        </Section>
+                        <PrivacyObservationSections />
+                        <MeetingAudioSection settings={settings} patch={reportedPatch} />
+                        <Section title="Conversation memory" icon={MessageSquare}>
+                          <ToggleRow
+                            label="Carry context into follow-up questions"
+                            on={settings.askFollowUpMemory}
+                            onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
+                            disabled={settings.managedKeys.includes('askFollowUpMemory')}
+                          >
+                            <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                              On by default. Follow-ups can refer back to the recent answers of this chat and expire
+                              after 10 idle minutes. During a live meeting, the meeting context is always kept.
+                            </div>
+                          </ToggleRow>
+                          <ToggleRow
+                            label="Keep my chats on this computer"
+                            on={settings.askSaveConversations}
+                            onChange={(v) => reportedPatch({ askSaveConversations: v })}
+                            disabled={settings.managedKeys.includes('askSaveConversations')}
+                          >
+                            <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                              Off by default. When on, your questions and answers are saved on this computer and come
+                              back after you restart. When off, nothing from your chats is saved. Needs the follow-up
+                              setting above to be on.
+                            </div>
+                          </ToggleRow>
+                          <ToggleRow
+                            label="Remember answers (0 LLM tokens)"
+                            on={settings.generalAnswerCache}
+                            onChange={(v) => reportedPatch({ generalAnswerCache: v })}
+                            disabled={settings.managedKeys.includes('generalAnswerCache')}
+                          >
+                            <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                              <span>
+                                On by default. A question asked again is answered from an encrypted copy on this
+                                computer, for up to 7 days, with its date. Answers built on meetings are reused only
+                                while those meetings are unchanged.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void Promise.resolve(window.toto.answerCacheClear?.()).catch(() => undefined)
+                                }
+                                className="focus-ring rounded-md border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]"
+                              >
+                                Clear cache
+                              </button>
+                            </div>
+                          </ToggleRow>
+                          <UserMemorySection />
+                        </Section>
+                        <Section
+                          title="Recording consent"
+                          desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                          notice="consent"
+                          icon={ShieldCheck}
+                        >
+                          <ToggleRow
+                            label="I will inform participants before recording"
+                            desc="Your acknowledgement that you follow company policy and the law when recording."
+                            on={settings.recordingConsent}
+                            onChange={(v) => reportedPatch({ recordingConsent: v })}
+                            disabled={settings.managedKeys.includes('recordingConsent')}
+                          />
+                          <ToggleRow
+                            label="Show the listening reminder"
+                            desc='"Métis is listening. Make sure everyone has consented." comes up every time Listen starts. Off, it comes up only once after somebody objected to a recording.'
+                            on={settings.requireConsentIndicator}
+                            onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
+                            disabled={settings.managedKeys.includes('requireConsentIndicator')}
+                          >
+                            <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                              Sensitive topics (health, legal, financial) are not flagged. Everything spoken is
+                              transcribed the same way.
+                            </div>
+                          </ToggleRow>
+                        </Section>
+                        <SensitiveDataSection settings={settings} patch={reportedPatch} />
+                        <Section title="Permissions" icon={ShieldCheck}>
+                          <PermissionsSection />
+                        </Section>
+                        <Section
+                          title="Usage"
+                          desc="On-device performance and quality. Never leaves this device."
+                          notice="privacy"
+                          icon={FileSearch}
+                        >
+                          <SupportBundleSection />
+                        </Section>
+                        <Section
+                          title="Organisation reporting"
+                          desc="What this device reports to your organisation."
+                          notice="privacy"
+                          icon={Settings2}
+                        >
+                          <OperatorReportingSection
+                            settings={settings}
+                            patch={patch}
+                            reportedPatch={reportedPatch}
+                            refreshSettings={refreshSettings}
+                          />
+                        </Section>
+                      </div>
+                    )}
+
+                    {tab === 'about' && (
+                      <div className="flex flex-col gap-4">
+                        <AboutTab onOpenReport={openQuickReporter} />
+                        <AdminSettingsToggle
+                          on={adminOptIn}
+                          devBuild={devBuild}
+                          onChange={(on) => {
+                            writeSettingsFlag(SHOW_ADMIN_SETTINGS_KEY, on)
+                            setAdminOptIn(on)
+                          }}
+                        />
+                      </div>
+                    )}
+                  </Suspense>
+                </div>
+              </TabIconContext.Provider>
+            </AdminSettingsContext.Provider>
+          </main>
+          {quickReportKind ? (
+            <Suspense fallback={null}>
+              <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
+            </Suspense>
+          ) : null}
         </div>
-      )}
-
-      {saveError ? <SaveErrorLine message={saveError} /> : null}
-
-      <main
-        ref={contentRef}
-        role="tabpanel"
-        id="settings-panel"
-        aria-labelledby={`settings-tab-${tab}`}
-        className={SETTINGS_CONTENT_SCROLL_CLASS}
-      >
-        <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
-          <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
-            {tab === 'ai' && (
-              <AiSection
-                settings={settings}
-                patch={reportedPatch}
-                saveKey={saveKey}
-                recoverEncryptedProfile={recoverEncryptedProfile}
-                clearKey={clearKey}
-                testKey={testKey}
-              />
-            )}
-
-            {tab === 'personalize' && (
-              <div className="flex flex-col gap-6">
-                <Section title="Modes" icon={Wand2}>
-                  <PersonalizeModes settings={settings} patch={reportedPatch} />
-                </Section>
-                <Section title="Appearance" icon={Sparkles}>
-                  <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-foreground)]">
-                    <span className="flex items-center gap-2">
-                      {opacityStatus}
-                      <ManagedChip keys={settings.managedKeys} k="overlayOpacity" />
-                    </span>
-                    <input
-                      type="range"
-                      aria-label="Overlay transparency"
-                      aria-valuetext={opacityStatus}
-                      min={0.3}
-                      max={1.5}
-                      step={0.05}
-                      value={settings.overlayOpacity}
-                      disabled={settings.managedKeys.includes('overlayOpacity')}
-                      onChange={(e) => reportedPatch({ overlayOpacity: Number(e.target.value) })}
-                      className={[
-                        'no-drag accent-[var(--cl-primary)]',
-                        settings.managedKeys.includes('overlayOpacity') ? 'opacity-60' : ''
-                      ].join(' ')}
-                    />
-                  </label>
-                  {/* Live preview: --overlay-opacity-scale is set on <html> by App.tsx the instant patch()
-                      round-trips, and .glass-strong already reads that var. */}
-                  <div
-                    className="glass-strong mt-1 flex h-11 items-center rounded-[12px] px-3"
-                    aria-label="Overlay preview"
-                  >
-                    <MetisMark size={16} />
-                  </div>
-                  <div className="mt-4 grid gap-4">
-                    <div>
-                      <p className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                        Overlay position <ManagedChip keys={settings.managedKeys} k="overlayPlacement" />
-                      </p>
-                      <OverlayPlacementPicker
-                        captions={false}
-                        value={settings.overlayPlacement}
-                        locked={settings.managedKeys.includes('overlayPlacement') || overlayPlacementSave.busy}
-                        onChange={saveOverlayPlacement}
-                      />
-                      {overlayPlacementSave.busy ? (
-                        <p className="mt-2 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]" aria-live="polite">
-                          Saving position…
-                        </p>
-                      ) : null}
-                      {overlayPlacementSave.error ? (
-                        <p role="alert" className="mt-2 mb-0 text-[11px] text-[color:var(--cl-destructive)]">
-                          {overlayPlacementSave.error}
-                        </p>
-                      ) : null}
-                    </div>
-                    <div>
-                      <p className="mb-2 text-[12px] font-medium text-[color:var(--cl-foreground)]">Overlay shape</p>
-                      <OverlayChromePicker
-                        captions={false}
-                        value={settings.overlayLayout}
-                        placement={settings.overlayPlacement}
-                        copy={overlayLayoutCopy(settings.overlayPlacement)}
-                        locked={settings.managedKeys.includes('overlayLayout')}
-                        onChange={(id) =>
-                          reportedPatch({
-                            overlayLayout: id,
-                            autoHideOverlay: autoHideOverlayForLayout(id)
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
-                </Section>
-                <Section title="Language" icon={MessageSquare}>
-                  <label className="mb-1 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                    Answers & live assist
-                  </label>
-                  <select
-                    value={settings.outputLanguage}
-                    onChange={(e) => reportedPatch({ outputLanguage: e.target.value })}
-                    disabled={settings.managedKeys.includes('outputLanguage')}
-                    aria-label="Answers and live assist language"
-                    className={'w-full ' + ctl}
-                  >
-                    <option value="auto">Auto · match the conversation</option>
-                    {LANGUAGE_OPTIONS.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="mb-1 mt-3 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                    Summary &amp; recap
-                  </label>
-                  <select
-                    value={settings.summaryLanguage}
-                    onChange={(e) => reportedPatch({ summaryLanguage: e.target.value })}
-                    disabled={settings.managedKeys.includes('summaryLanguage')}
-                    aria-label="Summary and recap language"
-                    className={'w-full ' + ctl}
-                  >
-                    <option value="auto">Same as answers</option>
-                    {LANGUAGE_OPTIONS.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                </Section>
-                <Section title="Custom instructions" icon={AlignLeft}>
-                  <LazyTextarea
-                    value={settings.systemPrompt}
-                    onCommit={(v) => reportedPatch({ systemPrompt: v })}
-                    disabled={settings.managedKeys.includes('systemPrompt')}
-                    rows={3}
-                    spellCheck={false}
-                    placeholder="e.g. Always answer in British English. Keep answers concise."
-                    className={'w-full resize-y ' + ctl}
-                  />
-                </Section>
-                {/* ProfileEditor moved to the Profile tab */}
-              </div>
-            )}
-
-            {tab === 'audio' && (
-              <AudioTab
-                settings={settings}
-                patch={reportedPatch}
-                refreshSettings={refreshSettings}
-                tapControl={<TapControlCard settings={settings} patch={reportedPatch} />}
-              />
-            )}
-
-            {tab === 'profile' && (
-              <div className="flex flex-col gap-6">
-                <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
-                <OperatorSourceLine />
-                <Section title="About you" icon={User}>
-                  <ProfileEditor
-                    profile={settings.profile}
-                    onChange={(p) => reportedPatch({ profile: p })}
-                    disabled={settings.managedKeys.includes('profile')}
-                  />
-                </Section>
-                {/* License activation follows the profile. OFF for phase 1 (LICENSE_UI_ENABLED). */}
-                {LICENSE_UI_ENABLED && (
-                  <Section title="License" icon={ShieldCheck}>
-                    <LicenseSection settings={settings} patch={reportedPatch} />
-                  </Section>
-                )}
-                <Section title="Keyboard shortcuts" icon={Settings2}>
-                  <Shortcuts settings={settings} patch={reportedPatch} />
-                </Section>
-                <Section
-                  title="Screen capture"
-                  desc="Two separate switches: what others can see of Métis, and what Métis can see of your screen."
-                  icon={Camera}
-                >
-                  <ToggleRow
-                    label="Hide from screen capture"
-                    desc="Hide the Métis window from screen capture & sharing, so people you share with never see it. Doesn't affect screen questions."
-                    on={settings.contentProtection}
-                    onChange={(v) => reportedPatch({ contentProtection: v })}
-                    disabled={settings.managedKeys.includes('contentProtection')}
-                    icon={Camera}
-                  />
-                  <ToggleRow
-                    label="Private View"
-                    // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
-                    // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
-                    // the same switch is what made the eye button read as a privacy control.
-                    desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only. Separate from the bar's eye button, which controls whether the Métis overlay is visible in a screen share."
-                    on={settings.privateView}
-                    onChange={(v) => reportedPatch({ privateView: v })}
-                    disabled={settings.managedKeys.includes('privateView')}
-                  />
-                </Section>
-                <Section
-                  title="Screen access"
-                  desc="Whether Métis can see your own screen to answer what's in front of you."
-                  icon={Eye}
-                >
-                  <ToggleRow
-                    label="Let Métis see your screen on request"
-                    desc="Governs the explicit screen asks: the Capture button, its shortcut, quick actions, and pressing Enter with an empty box. Typed questions never capture your screen."
-                    on={settings.screenAsk}
-                    onChange={(v) => reportedPatch({ screenAsk: v })}
-                    disabled={settings.managedKeys.includes('screenAsk')}
-                    icon={Eye}
-                  />
-                </Section>
-                <PrivacyObservationSections />
-                <Section
-                  title="Conversation memory"
-                  desc="Whether a new question you type remembers the previous questions and answers."
-                  icon={MessageSquare}
-                >
-                  <ToggleRow
-                    label="Carry context into follow-up questions"
-                    desc="When on, the next question can refer back to the last few answers (expires after 10 idle minutes). When off (default), every question outside a meeting starts completely fresh. Nothing from the previous question leaks into the next answer. During a live meeting, Copilot always keeps the meeting's context either way."
-                    on={settings.askFollowUpMemory}
-                    onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
-                    disabled={settings.managedKeys.includes('askFollowUpMemory')}
-                  />
-                  <UserMemorySection />
-                </Section>
-                <Section
-                  title="Recording consent"
-                  desc="This reminder is shown to YOU, the operator. It does not notify or ask the other participants. Métis has no way to show anything to the other people on the call; getting their consent is on you, by whatever means your company policy or local law requires (verbal notice, a calendar invite disclosure, etc.)."
-                  icon={ShieldCheck}
-                >
-                  <ToggleRow
-                    label="I will inform participants before recording"
-                    desc="Your acknowledgement that you follow your company's policy and the law when recording. Revocable here."
-                    on={settings.recordingConsent}
-                    onChange={(v) => reportedPatch({ recordingConsent: v })}
-                    disabled={settings.managedKeys.includes('recordingConsent')}
-                  />
-                  <ToggleRow
-                    label="Require consent reminder"
-                    desc='Show the "other participants are being recorded" reminder every time Listen starts, instead of a one-time-per-day toast. On by default.'
-                    on={settings.requireConsentIndicator}
-                    onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
-                    disabled={settings.managedKeys.includes('requireConsentIndicator')}
-                  >
-                    <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Useful for regulated environments or when local law requires explicit notice. Note: this also does
-                      not distinguish or flag sensitive topics (health, legal, financial) that come up in a recorded
-                      call; everything spoken is transcribed and treated the same way.
-                    </div>
-                  </ToggleRow>
-                </Section>
-                <SensitiveDataSection settings={settings} patch={reportedPatch} />
-                <Section title="Permissions" desc="Status of the OS permissions Métis needs." icon={ShieldCheck}>
-                  <PermissionsSection />
-                </Section>
-                <Section
-                  title="Usage"
-                  desc="On-device performance and quality from your local audit log. Never leaves this device."
-                  icon={FileSearch}
-                >
-                  <SupportBundleSection />
-                </Section>
-                <Section
-                  title="Organisation reporting"
-                  desc="What this device reports to your organisation."
-                  icon={Settings2}
-                >
-                  <OperatorReportingSection
-                    settings={settings}
-                    patch={patch}
-                    reportedPatch={reportedPatch}
-                    refreshSettings={refreshSettings}
-                  />
-                </Section>
-                <div id="settings-about">
-                  <AboutTab operatorUrl={settings.operatorUrl} />
-                </div>
-              </div>
-            )}
-
-            {tab === 'meetings' && (
-              <div className="flex flex-col gap-6">
-                <MeetingsTab settings={settings} patch={reportedPatch} />
-                <div id="settings-calendar">
-                  <CalendarTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
-                </div>
-                <IntelligenceTab
-                  settings={settings}
-                  patch={reportedPatch}
-                  onOpenIntelligence={onOpenIntelligence}
-                  onOpenHistory={onOpenHistory}
-                  onOpenMeeting={onOpenMeeting}
-                />
-              </div>
-            )}
-          </div>
-        </TabIconContext.Provider>
-      </main>
+      </div>
 
       {/* Footer — secondary actions left, Done right */}
       <footer className="cl-footer flex h-14 shrink-0 items-center gap-2 rounded-b-2xl px-4">
@@ -932,28 +818,6 @@ export function Settings({
         >
           <RotateCcw size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
           {replayState.busy ? 'Starting setup…' : 'Replay onboarding'}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            void (async () => {
-              // Deliberately chosen: Log Out is the default (Return), Cancel leads; no destructive styling.
-              const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
-              if (logOut) onLogout ? onLogout() : void window.toto.signOut()
-            })()
-          }}
-          className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
-        >
-          <X size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-          Log out
-        </button>
-        <button
-          type="button"
-          onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
-          className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px] text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15"
-        >
-          <X size={13} className="shrink-0" />
-          Quit
         </button>
         <button
           type="button"

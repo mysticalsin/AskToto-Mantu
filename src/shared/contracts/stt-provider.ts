@@ -11,7 +11,7 @@
 import { z } from 'zod'
 
 /** Route A is Deepgram Nova-3 and Route B is Cloudflare Workers AI Nova-3; their ids stay distinct. */
-export const STT_CLOUD_PROVIDER_IDS = ['deepgram-nova3', 'cloudflare-nova3', 'soniox'] as const
+export const STT_CLOUD_PROVIDER_IDS = ['deepgram-nova3', 'cloudflare-nova3'] as const
 export type SttCloudProviderId = (typeof STT_CLOUD_PROVIDER_IDS)[number]
 
 /** Providers the licensed speech broker serves with server-held credentials (transport `broker-v1`). */
@@ -21,18 +21,23 @@ export const BROKERED_STT_PROVIDER_IDS = [
 ] as const satisfies readonly SttCloudProviderId[]
 
 /** Providers the legacy path can open with a credential held on this device (transport `direct-token`). */
-export const DIRECT_STT_PROVIDER_IDS = ['cloudflare-nova3', 'soniox'] as const satisfies readonly SttCloudProviderId[]
+export const DIRECT_STT_PROVIDER_IDS = ['cloudflare-nova3'] as const satisfies readonly SttCloudProviderId[]
+
+/**
+ * Values an older settings file may still store. They are not providers: nothing starts them, and load
+ * rewrites an exact match to `unconfigured`. The literal stays out of the settings `z.enum` call site.
+ */
+export const RETIRED_STT_PROVIDER_IDS = ['soniox'] as const
 
 export const SttCloudProviderSchema = z.enum(STT_CLOUD_PROVIDER_IDS)
 
 export const STT_TRANSPORTS = ['broker-v1', 'direct-token'] as const
 export type SttTransport = (typeof STT_TRANSPORTS)[number]
 
-/** Model ids by provider. Soniox publishes no model id in this app, so none is invented for it. */
+/** Model ids by provider. Each id here is one this build can start. */
 const STT_MODEL_BY_PROVIDER: Record<SttCloudProviderId, string | null> = {
   'deepgram-nova3': 'nova-3',
-  'cloudflare-nova3': '@cf/deepgram/nova-3',
-  soniox: null
+  'cloudflare-nova3': '@cf/deepgram/nova-3'
 }
 
 /**

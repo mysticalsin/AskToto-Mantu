@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { clearCredentialReadRefusal, noteCredentialReadDenied } from '../credential-read-denial'
-import { decryptSecret, encryptSecret, useFileBackend } from '../secrets'
+import { decryptSecret, encryptSecret, usesMasterKeyBackend } from '../secrets'
 import type { LicenseEdition, LicenseSource } from '@shared/license-types'
 
 const CacheSchema = z.object({
@@ -33,7 +33,7 @@ export function licenseCachePath(userData?: string): string {
 
 function wrap(plain: string): Buffer {
   try {
-    if (!useFileBackend() && safeStorage.isEncryptionAvailable()) {
+    if (!usesMasterKeyBackend() && safeStorage.isEncryptionAvailable()) {
       return safeStorage.encryptString(plain)
     }
   } catch {
@@ -44,7 +44,7 @@ function wrap(plain: string): Buffer {
 
 function unwrap(buf: Buffer): string | null {
   try {
-    if (!useFileBackend() && safeStorage.isEncryptionAvailable()) {
+    if (!usesMasterKeyBackend() && safeStorage.isEncryptionAvailable()) {
       const plain = safeStorage.decryptString(buf)
       clearCredentialReadRefusal('member-licence-cache')
       return plain

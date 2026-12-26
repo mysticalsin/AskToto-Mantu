@@ -10,6 +10,7 @@ import {
   windowsSignatureProblem,
   windowsPowerShell
 } from './lib/signing-policy.mjs'
+import { windowsExecutables } from './verify-signing.mjs'
 
 const temporaryDirectories: string[] = []
 afterEach(() => {
@@ -60,18 +61,25 @@ describe('MQA-300 release signature verification', () => {
     )
   })
 
-  it.runIf(process.platform === 'win32')('loads the built-in signature module despite an inherited incompatible module path', () => {
-    const executable = windowsPowerShell()
-    const result = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-Command', windowsSignatureCommand(executable)], {
-      encoding: 'utf8',
-      timeout: 30_000,
-      env: { ...process.env, PSModulePath: 'Z:\\metis-nonexistent-modules' }
-    })
-    expect(result.status, result.stderr).toBe(0)
-    const signature = JSON.parse(result.stdout.trim())
-    expect(signature.Status).toBe('Valid')
-    expect(signature.Subject).toBeTruthy()
-  })
+  it.runIf(process.platform === 'win32')(
+    'loads the built-in signature module despite an inherited incompatible module path',
+    () => {
+      const executable = windowsPowerShell()
+      const result = spawnSync(
+        executable,
+        ['-NoProfile', '-NonInteractive', '-Command', windowsSignatureCommand(executable)],
+        {
+          encoding: 'utf8',
+          timeout: 30_000,
+          env: { ...process.env, PSModulePath: 'Z:\\metis-nonexistent-modules' }
+        }
+      )
+      expect(result.status, result.stderr).toBe(0)
+      const signature = JSON.parse(result.stdout.trim())
+      expect(signature.Status).toBe('Valid')
+      expect(signature.Subject).toBeTruthy()
+    }
+  )
 
   it('quotes installer filenames as literals for PowerShell', () => {
     const command = windowsSignatureCommand("C:\\Build's\\Metis-Setup.exe")
@@ -98,5 +106,17 @@ describe('MQA-300 release signature verification', () => {
     for (const signature of [undefined, null, {}, { Status: 'Valid' }]) {
       expect(windowsSignatureProblem(signature, valid.CommonName)).not.toBeNull()
     }
+  })
+  const installers = [join('out', 'Metis-Setup.exe')]
+
+  it('checks the helper inside win-unpacked, present or not, beside what the shallow walk found', () => {
+    expect(windowsExecutables('out', installers, (path) => path === join('out', 'win-unpacked'))).toEqual([
+      ...installers,
+      join('out', 'win-unpacked', 'resources', 'win-helper', 'metis-win-helper.exe')
+    ])
+  })
+
+  it('expects no helper where there is no win-unpacked folder', () => {
+    expect(windowsExecutables('out', installers, () => false)).toEqual(installers)
   })
 })

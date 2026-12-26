@@ -18,15 +18,17 @@
  * Pure and Electron free.
  */
 
+import { SETTINGS_STORES } from './data-store-settings-rows'
+
 export type DataStoreId =
   | 'meetings'
-  | 'participant-notes'
   | 'meeting-drafts'
   | 'meeting-journal'
+  | 'meeting-audio'
   | 'save-receipts'
   | 'import-jobs'
-  | 'meeting-send-consent'
   | 'dictation-memory'
+  | 'dictation-assist'
   | 'brain'
   | 'brain-backup'
   | 'brain-preserved'
@@ -34,22 +36,22 @@ export type DataStoreId =
   | 'graph'
   | 'assistants'
   | 'user-memory'
+  | 'live-coach-consent'
+  | 'live-coach-brief'
+  | 'general-answer-cache'
   | 'onboarding-interview'
-  | 'suggestions'
-  | 'routines'
   | 'conversations'
   | 'conversation-workspace'
   | 'context-snapshots'
   | 'connector-accounts'
   | 'custom-mcp'
-  | 'm365-research'
   | 'desktop-tasks'
   | 'desktop-task-acks'
-  | 'computer-control-receipts'
   | 'voiceprints'
   | 'artifacts-registry'
-  | 'task-browser-profile'
   | 'operator-outbox'
+  | 'feedback-outbox'
+  | 'feedback-tickets'
   | 'mcp-push-queue'
   | 'history-cache'
   | 'crash-logs'
@@ -65,9 +67,15 @@ export type DataStoreId =
   | 'erasure-receipts'
   | 'identity'
   | 'settings'
+  | 'settings-damaged'
   | 'memory-server'
   | 'operator-records'
   | 'cloud-sync-copies'
+  | 'teams-notice-told'
+  | 'teams-presence-active'
+  | 'teams-transcripts-synced'
+  | 'coach-dreaming'
+  | 'metis-workflows'
 
 export type DataClass =
   | 'meeting-content'
@@ -152,16 +160,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     recreatedBy: ['cloud sync', 'save receipt replay', 'journal recovery', 'legacy folder copy-forward']
   }),
   row({
-    id: 'participant-notes',
-    label: 'Notes delivered by the Métis meeting participant',
-    dataClass: 'meeting-content',
-    location: 'meetings-folder',
-    encryptedAtRest: 'setting',
-    scope: 'owner-partition',
-    phase: 2,
-    recreatedBy: ['participant package pull', 'cloud sync']
-  }),
-  row({
     id: 'meeting-drafts',
     label: 'Unsaved meeting drafts',
     dataClass: 'meeting-content',
@@ -183,6 +181,20 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['meeting-journal'],
     owner: 'infra/storage/meeting-journal-purge.ts',
     paths: ['meeting-journal']
+  }),
+  row({
+    id: 'meeting-audio',
+    label: 'Temporary meeting audio',
+    dataClass: 'meeting-content',
+    location: 'user-data',
+    phase: 2,
+    encryptedAtRest: 'always',
+    scope: 'device',
+    recreatedBy: ['Listen with the temporary audio setting on'],
+    onMeetingDelete: 'scrub-or-delete',
+    names: ['meeting-audio'],
+    owner: 'features/meetings/meeting-audio-spool.ts',
+    paths: ['meeting-audio']
   }),
   row({
     id: 'save-receipts',
@@ -211,21 +223,8 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     paths: ['import-jobs']
   }),
   row({
-    id: 'meeting-send-consent',
-    label: 'Meeting send choices',
-    dataClass: 'meeting-content',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    scope: 'device',
-    phase: 2,
-    recreatedBy: ['agreeing to send a meeting'],
-    names: ['meeting-send-consent.json'],
-    owner: 'index.ts',
-    paths: ['meeting-send-consent.json']
-  }),
-  row({
     id: 'dictation-memory',
-    label: 'Dictation journal and personal dictionary',
+    label: 'Dictation journal, personal dictionary and history',
     dataClass: 'dictation',
     location: 'user-data',
     encryptedAtRest: 'always',
@@ -236,7 +235,21 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['dictation-memory'],
     owner: 'lifecycle/dictation-memory-wiring.ts',
     paths: ['dictation-memory/journal'],
-    partitionPaths: ['dictation-memory/dictionary/{pid}.dd1']
+    partitionPaths: ['dictation-memory/dictionary/{pid}.dd1', 'dictation-memory/history/{pid}.dh1']
+  }),
+  row({
+    id: 'dictation-assist',
+    label: 'Interrupted dictation clip recovery and local voice insights',
+    dataClass: 'dictation',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    exportable: false,
+    phase: 2,
+    recreatedBy: ['dictation recovery', 'voice insights'],
+    names: ['dictation-recovery', 'dictation-insights'],
+    owner: 'lifecycle/dictation-assist-wiring.ts',
+    paths: ['dictation-recovery', 'dictation-insights']
   }),
   row({
     id: 'brain',
@@ -322,34 +335,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     partitionPaths: ['onboarding/{pid}.bin']
   }),
   row({
-    id: 'suggestions',
-    label: 'Your suggestions and their feedback',
-    dataClass: 'derived-knowledge',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'owner-partition',
-    exportable: false,
-    phase: 3,
-    recreatedBy: ['suggestion research run'],
-    names: ['suggestions'],
-    owner: 'lifecycle/suggestions-wiring.ts',
-    partitionPaths: ['suggestions/{pid}.bin']
-  }),
-  row({
-    id: 'routines',
-    label: 'Your routines and their run history',
-    dataClass: 'task',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'owner-partition',
-    exportable: false,
-    phase: 3,
-    recreatedBy: ['routine engine write'],
-    names: ['routines'],
-    owner: 'lifecycle/routines-wiring.ts',
-    partitionPaths: ['routines/{pid}.bin']
-  }),
-  row({
     id: 'conversations',
     label: 'Your conversations, threads and drafts',
     dataClass: 'meeting-content',
@@ -361,6 +346,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     recreatedBy: ['conversation append', 'draft save'],
     names: ['conversations'],
     owner: 'lifecycle/conversations-wiring.ts',
+    paths: ['conversations/ask-attachment-names.json'],
     partitionPaths: ['conversations/{pid}.bin', 'conversations/{pid}']
   }),
   row({
@@ -406,6 +392,45 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     partitionPaths: ['user-memory/{pid}.um1']
   }),
   row({
+    id: 'live-coach-consent',
+    label: 'Live coach consent decisions',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['live coach consent answer'],
+    names: ['live-coach'],
+    owner: 'features/live-coach/consent-store.ts',
+    partitionPaths: ['live-coach/{pid}.bin']
+  }),
+  row({
+    id: 'live-coach-brief',
+    label: 'Live coach pre-call briefs',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 3,
+    recreatedBy: ['live coach pre-call brief'],
+    names: ['live-coach-brief'],
+    owner: 'features/live-coach/brief-cache-store.ts',
+    partitionPaths: ['live-coach-brief/{pid}.bin']
+  }),
+  row({
+    id: 'general-answer-cache',
+    label: 'Remembered answers (zero-token reuse)',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'owner-partition',
+    phase: 4,
+    recreatedBy: ['general question answer cache'],
+    names: ['general-answer-cache'],
+    owner: 'features/answer-cache/general-answer-cache-store.ts',
+    partitionPaths: ['general-answer-cache/{pid}.bin']
+  }),
+  row({
     id: 'context-snapshots',
     label: 'Context snapshots',
     dataClass: 'cache',
@@ -447,20 +472,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     paths: ['custom-mcp']
   }),
   row({
-    id: 'm365-research',
-    label: 'Microsoft 365 research state',
-    dataClass: 'connector',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    // Only {connected, grantedScopes, updatedAt}: allowlisted scope names, never a token. Tokens live in msal-cache.bin.
-    scope: 'device',
-    phase: 3,
-    recreatedBy: ['Microsoft 365 connect'],
-    names: ['m365-research.json', 'm365-research.json.tmp'],
-    owner: 'features/m365/m365-state-store.ts',
-    paths: ['m365-research.json', 'm365-research.json.tmp']
-  }),
-  row({
     id: 'desktop-tasks',
     label: 'Desktop action tasks',
     dataClass: 'task',
@@ -487,19 +498,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     paths: ['desktop-action-acks.json']
   }),
   row({
-    id: 'computer-control-receipts',
-    label: 'Computer control receipt log',
-    dataClass: 'receipt',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    scope: 'owner-partition',
-    phase: 3,
-    recreatedBy: ['computer control act'],
-    names: ['computer-control-receipts'],
-    owner: 'computer-control/computer-control-runtime.ts',
-    partitionPaths: ['computer-control-receipts/{pid}.json']
-  }),
-  row({
     id: 'voiceprints',
     label: 'Speaker voiceprints',
     dataClass: 'biometric',
@@ -524,16 +522,6 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     recreatedBy: ['export and tool producers']
   }),
   row({
-    id: 'task-browser-profile',
-    label: 'Task browser profile',
-    dataClass: 'cache',
-    location: 'user-data',
-    encryptedAtRest: 'never',
-    scope: 'device',
-    phase: 3,
-    recreatedBy: ['task browser use']
-  }),
-  row({
     id: 'operator-outbox',
     label: 'Queued organisation reports',
     dataClass: 'outbox',
@@ -546,8 +534,34 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'operator-queue.ts'
   }),
   row({
+    id: 'feedback-outbox',
+    label: 'Queued feedback reports',
+    dataClass: 'outbox',
+    location: 'user-data',
+    encryptedAtRest: 'always',
+    scope: 'device',
+    phase: 1,
+    recreatedBy: ['a feedback report waiting to send'],
+    names: ['feedback-outbox'],
+    owner: 'features/feedback/outbox.ts',
+    paths: ['feedback-outbox']
+  }),
+  row({
+    id: 'feedback-tickets',
+    label: 'Local feedback tickets',
+    dataClass: 'outbox',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 1,
+    recreatedBy: ['a feedback ticket materialized for approval'],
+    names: ['feedback-tickets'],
+    owner: 'features/feedback/ticket-email-dispatch.ts',
+    paths: ['feedback-tickets']
+  }),
+  row({
     id: 'mcp-push-queue',
-    label: 'Queued tool pushes',
+    label: 'Tool push queue from older versions',
     dataClass: 'outbox',
     location: 'user-data',
     encryptedAtRest: 'never',
@@ -555,7 +569,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     phase: 1,
     recreatedBy: ['tool push'],
     names: ['mcp-push-queue.json'],
-    owner: 'mcp/pushQueue.ts',
+    owner: 'lifecycle/mcp-push-queue-runtime.ts',
     paths: ['mcp-push-queue.json']
   }),
   row({
@@ -716,18 +730,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['identity'],
     owner: 'memory-partition/partition-ledger.ts'
   }),
-  row({
-    id: 'settings',
-    label: 'Settings',
-    dataClass: 'receipt',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'device',
-    erase: 'retain',
-    reason: 'reset-is-profile-recovery',
-    names: ['settings.json'],
-    owner: 'store.ts'
-  }),
+  ...SETTINGS_STORES,
   row({
     id: 'memory-server',
     onMeetingDelete: 'external',
@@ -762,6 +765,82 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     scope: 'remote-tenant',
     erase: 'external',
     reason: 'cloud-sync-recycle-bin'
+  }),
+  row({
+    id: 'teams-notice-told',
+    label: 'Teams notice dedupe',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a Teams notice post'],
+    names: ['teams-notice-told.json'],
+    owner: 'teams-meeting-notice.ts',
+    paths: ['teams-notice-told.json']
+  }),
+  row({
+    id: 'teams-presence-active',
+    label: 'Teams presence session',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a Teams presence join'],
+    names: ['teams-presence-active.json'],
+    owner: 'teams-meeting-presence.ts',
+    paths: ['teams-presence-active.json']
+  }),
+  row({
+    id: 'teams-transcripts-synced',
+    label: 'Teams transcript sync dedupe',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a Teams transcript sync'],
+    names: ['teams-transcripts-synced.json'],
+    owner: 'teams-transcript-sync.ts',
+    paths: ['teams-transcripts-synced.json']
+  }),
+  row({
+    id: 'coach-dreaming',
+    label: 'Coach dreaming consolidation state',
+    dataClass: 'derived-knowledge',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 2,
+    recreatedBy: ['nightly coach dreaming pass'],
+    names: ['coach-dreaming.json'],
+    owner: 'features/live-coach/coach-dreaming.ts',
+    paths: ['coach-dreaming.json']
+  }),
+  row({
+    id: 'metis-workflows',
+    label: 'Local workflow rules, templates, webhooks, and voice memos',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 2,
+    recreatedBy: ['saving a workflow rule, template, webhook, or voice memo'],
+    names: [
+      'metis-workflows',
+      'webhooks.json',
+      'webhook-secrets.json',
+      'voice-routes.json',
+      'meeting-detection.json',
+      'imported-hashes.json',
+      'webhook-outbox.json',
+      'recap-templates.json',
+      'auto-filing-rules.json',
+      'voice-memos.json'
+    ],
+    owner: 'lifecycle/next-wave-wiring.ts',
+    paths: ['metis-workflows']
   })
 ]
 

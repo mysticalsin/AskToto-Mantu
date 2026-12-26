@@ -1,6 +1,11 @@
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { OnboardingDemoScene } from './OnboardingDemoScene'
+
+const demoSource = readModuleSource(dirname(fileURLToPath(import.meta.url)), './OnboardingDemoScene').text
 
 /**
  * The demo's Pause/Resume/Replay/Previous orchestration now resolves through
@@ -20,44 +25,66 @@ function stubReducedMotion(matches: boolean): () => void {
   }
 }
 
-function renderDemo(): string {
-  return renderToStaticMarkup(<OnboardingDemoScene mode="general" onSetMode={() => {}} onContinue={() => {}} />)
+const SHARED = ['Previous', 'Replay the step', 'Next']
+
+function renderPart(part: number): string {
+  return renderToStaticMarkup(
+    <OnboardingDemoScene mode="general" onSetMode={() => {}} onContinue={() => {}} part={part} />
+  )
+}
+
+function buttonLabels(html: string): string[] {
+  return [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)].map((match) =>
+    match[1]
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 function playbackControls(html: string): string {
-  const start = html.indexOf('aria-label="Demo playback"')
-  const end = html.indexOf('aria-label="Continue onboarding"')
+  const start = html.indexOf('data-onboard-footer="scenario"')
   expect(start).toBeGreaterThan(-1)
-  expect(end).toBeGreaterThan(start)
-  return html.slice(start, end)
+  return html.slice(start)
 }
 
-describe('OnboardingDemoScene — initial controls before any effect has run', () => {
+describe('OnboardingDemoScene — the same three bottom options on every part', () => {
   const restoreWindow: Array<() => void> = []
   afterEach(() => {
     while (restoreWindow.length) restoreWindow.pop()?.()
   })
 
-  it('opens on step 1 of 4 with Previous disabled and Pause ready but not pressed', () => {
-    const html = renderDemo()
+  it('enables Previous on the first part when that part can go back a step', () => {
+    const html = renderToStaticMarkup(
+      <OnboardingDemoScene mode="general" onSetMode={() => {}} onContinue={() => {}} onBack={() => {}} />
+    )
     expect(html).toContain('Step 1 of 4')
     const controls = playbackControls(html)
-    expect(controls).toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
-    expect(controls).toMatch(
-      /<button[^>]*aria-pressed="false"[^>]*aria-controls="[^"]+"[^>]*>\s*Pause demo\s*<\/button>/
-    )
+    const previous = controls.match(/<button\b[^>]*>\s*Previous\s*<\/button>/)?.[0] ?? ''
+    expect(previous).not.toBe('')
+    expect(previous).not.toContain('disabled')
+    expect(demoSource).not.toMatch(/disabled=\{beat === 0\}/)
   })
 
-  it('hides the Pause control entirely under reduced motion', () => {
-    restoreWindow.push(stubReducedMotion(true))
-    const html = renderDemo()
+  it.each([0, 1, 2, 3])('part %s shows Previous, Replay the step, and Next', (part) => {
+    const html = renderPart(part)
     const controls = playbackControls(html)
-    expect(controls).not.toContain('Pause demo')
-    expect(controls).not.toContain('Resume demo')
+    expect(html).toContain(`Step ${part + 1} of 4`)
+    expect(buttonLabels(controls)).toEqual(SHARED)
+    expect(controls).not.toMatch(/Pause demo|Resume demo|Set me up|CoachingSection/)
+    if (part === 0) expect(controls).toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
+    else expect(controls).not.toMatch(/<button[^>]*disabled=""[^>]*>\s*Previous\s*<\/button>/)
+  })
+
+  it('reduced motion keeps those same three controls', () => {
+    restoreWindow.push(stubReducedMotion(true))
+    const controls = playbackControls(renderPart(2))
+    expect(buttonLabels(controls)).toEqual(SHARED)
+    expect(controls).not.toMatch(/Pause demo|Resume demo/)
   })
 
   it('the illustrative Bar preview is inert', () => {
-    const html = renderDemo()
+    const html = renderPart(0)
     const open = html.match(/<div id="[^"]+"[^>]*>/g)?.find((tag) => /inert=""/.test(tag))
     expect(open, 'the preview wrapper carries inert').toBeDefined()
     // The wrapper is the one the playback buttons control, and it holds the real Bar.

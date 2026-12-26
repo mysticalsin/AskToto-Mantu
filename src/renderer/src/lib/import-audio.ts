@@ -1,7 +1,7 @@
 /**
  * Import-audio decode/chunk helpers. Decoding any target format (wav/mp3/m4a/aac/ogg/flac) and
  * resampling/mixing it down to 16kHz mono only works in the renderer — Chromium's AudioContext handles
- * every format main would otherwise need ffmpeg for (see src/main/import-audio.ts). chunkAudio is plain
+ * the containers main cannot stream (see src/main/import-demux.ts). chunkAudio is plain
  * array math and is unit-tested directly; decodeAndResampleToMono16k depends on the DOM's
  * OfflineAudioContext, so there's nothing meaningful to fake for it in a Node test.
  *
@@ -13,16 +13,16 @@
 
 import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 
-// Same window main's ffmpeg sidecar decodes at (shared/ipc.ts's IMPORT_CHUNK_SECONDS) — kept as its own
+// Same window the streaming decoder chunks at (shared/ipc.ts's IMPORT_CHUNK_SECONDS) — kept as its own
 // export here (rather than importing the shared constant by its main-process name at every call site)
 // since this file predates the shared constant and other modules already import IMPORT_CHUNK_SEC from it.
 export const IMPORT_CHUNK_SEC = IMPORT_CHUNK_SECONDS
 export const IMPORT_SAMPLE_RATE = 16000
 
-// This fallback decoder (used only when the bundled ffmpeg sidecar in src/main/ffmpeg-decoder.ts is
-// unavailable) cannot stream: decodeAudioData yields the whole recording's PCM in one buffer, and the
-// mixdown render pass below produces a second full-length buffer. Unlike the ffmpeg path — which never
-// holds more than one IMPORT_CHUNK_SEC chunk regardless of source length — this path's peak memory scales
+// This fallback decoder (used only when main/import-demux.ts cannot stream the container, MEETINGS-FR-26)
+// cannot stream: decodeAudioData yields the whole recording's PCM in one buffer, and the mixdown render
+// pass below produces a second full-length buffer. Unlike the streaming WebCodecs path — which never
+// holds more than one packet batch and one IMPORT_CHUNK_SEC chunk — this path's peak memory scales
 // with the entire recording. Bound it to the same order of magnitude as the compressed-source cap
 // (MAX_SOURCE_BYTES in src/main/import-audio.ts) so a long/high-bitrate import is rejected instead of
 // OOMing the renderer.
@@ -34,7 +34,7 @@ export function assertDecodedSizeWithinBound(frameCount: number, channelCount: n
   if (bytes > MAX_DECODED_BYTES) {
     const gotMb = Math.round(bytes / (1024 * 1024))
     const capMb = Math.round(MAX_DECODED_BYTES / (1024 * 1024))
-    throw new Error(`Recording too large to import without ffmpeg (${gotMb}MB decoded PCM exceeds the ${capMb}MB fallback-decoder bound)`)
+    throw new Error(`Recording too large to import (${gotMb}MB decoded PCM exceeds the ${capMb}MB fallback-decoder bound)`)
   }
 }
 

@@ -1,10 +1,13 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import {
   CUSTOM_MCP_IPC,
+  CustomMcpDraftFromCatalogPayloadSchema,
   CustomMcpDraftPayloadSchema,
   CustomMcpIdPayloadSchema,
   CustomMcpRequestEnablePayloadSchema,
-  CustomMcpSetResearchToolsPayloadSchema
+  CustomMcpSetResearchToolsPayloadSchema,
+  type CustomMcpCatalogEntry,
+  type CustomMcpDraftFromCatalogPayload
 } from '@shared/custom-mcp'
 import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
 import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
@@ -19,6 +22,13 @@ export interface CustomMcpIpcDeps {
   service: Pick<CustomMcpService, 'list' | 'draft' | 'refresh' | 'disable' | 'remove' | 'requestEnable'>
   /** Only the opt-in of research tools: main re-validates class and shape; nothing here can call a tool. */
   registry: Pick<CustomMcpRegistry, 'setResearchTools'>
+  /**
+   * Admitted servers and draft-from-catalog. Missing means nothing is admitted, so older callers stay closed.
+   */
+  catalog?: {
+    list(): CustomMcpCatalogEntry[]
+    draft(input: CustomMcpDraftFromCatalogPayload): Promise<unknown>
+  }
 }
 
 const AUTH = { ok: false, error: 'auth_required' } as const
@@ -75,4 +85,11 @@ export function registerCustomMcpIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: Cus
         r.error === 'not_found' ? 'not_found' : r.error === 'not_researchable' ? 'invalid_input' : 'tool_not_allowed'
     }
   })
+  const catalog = deps.catalog
+  handle(CUSTOM_MCP_IPC.catalog, null, async () =>
+    catalog ? { ok: true, entries: catalog.list() } : { ok: true, entries: [] }
+  )
+  handle(CUSTOM_MCP_IPC.draftFromCatalog, CustomMcpDraftFromCatalogPayloadSchema, (input) =>
+    catalog ? catalog.draft(input) : Promise.resolve({ ok: false, error: 'not_found' })
+  )
 }

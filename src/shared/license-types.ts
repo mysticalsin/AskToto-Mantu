@@ -1,8 +1,8 @@
 /**
  * Métis member-pass + offline-first license types.
  *
- * Extends the existing phone-home product (`src/main/license.ts`, `license-server/`).
- * This is not a second license system. Binding contract: docs/design/IDENTITY-CARD.md
+ * Extends the license client in `src/main/license.ts`. The self-hosted server tree is removed.
+ * Operator licences stay. This is not a second license system. Binding contract: docs/design/IDENTITY-CARD.md
  * and docs/license-v1.openapi.yaml.
  *
  * LICENSE_ACTIVATION_OPEN is the selling switch. It ships false. Flipping it is a

@@ -6,8 +6,9 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path'
 vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
 vi.mock('../../mac-helper', () => ({ macStatFlagsSpawnSpec: vi.fn(() => null) }))
 
+import { createAdmission, type Admission } from './admission'
 import type { ContentPresence, DatalessDetector, FileVersion } from './dataless'
-import { createStorageGateway, HYDRATE_DEADLINE_MS, threadpoolSize, type StorageFs } from './gateway'
+import { createStorageGateway, HYDRATE_DEADLINE_MS, isClosedFile, threadpoolSize, type StorageFs } from './gateway'
 
 const ROOT = join(sep, 'meetings')
 const ROOT2 = join(sep, 'meetings2')
@@ -183,6 +184,24 @@ async function flush(times = 30): Promise<void> {
 // ---------------------------------------------------------------------------------------------------
 // T1 — threadpoolSize
 // ---------------------------------------------------------------------------------------------------
+
+// Readers pass over a closed file and wait for a silent one, so a wrong side here stalls them or loses a record.
+describe('isClosedFile', () => {
+  it.each(['EACCES', 'EPERM', 'OUTSIDE_ROOT', 'NOT_REGULAR', 'SIZE_LIMIT'])('passes over %s', (code) => {
+    expect(isClosedFile({ status: 'unavailable', code })).toBe(true)
+  })
+
+  it.each([
+    { status: 'unavailable', code: 'EIO' },
+    { status: 'unavailable', code: 'EBUSY' },
+    { status: 'missing' },
+    { status: 'timeout' },
+    { status: 'degraded' },
+    { status: 'dataless' }
+  ])('does not call $status $code closed', (answer) => {
+    expect(isClosedFile(answer)).toBe(false)
+  })
+})
 
 describe('threadpoolSize', () => {
   const table: Array<[string | undefined, number]> = [
@@ -378,9 +397,131 @@ describe('listener fan-out (classify)', () => {
   })
 })
 
+describe('a classify keeps only a few files in the shared queue', () => {
+  const names = (count: number): string[] => Array.from({ length: count }, (_, i) => `f${i}.md`)
+  const folderOf = (files: string[]): TestFs => memoryFs(Object.fromEntries(files.map((name) => [name, 'x'])))
+
+  /** The admission of a 2-permit pool, counting the requests that have no answer yet. */
+  function countingAdmission(): { admission: Admission; waiting: () => number; peak: () => number } {
+    const inner = createAdmission(2)
+    let waiting = 0
+    let peak = 0
+    return {
+      admission: {
+        run: inner.run,
+        release: inner.release,
+        acquire(lane, signal) {
+          peak = Math.max(peak, ++waiting)
+          return inner.acquire(lane, signal).finally(() => waiting--)
+        }
+      },
+      waiting: () => waiting,
+      peak: () => peak
+    }
+  }
+
+  it('three listings of 2,000 files at once are all answered ok, with one probe per listing at most', async () => {
+    const files = names(2_000)
+    const counted = countingAdmission()
+    const detector = fakeDetector()
+    const gateway = createStorageGateway({
+      root: () => ROOT,
+      detector,
+      fs: folderOf(files),
+      admission: counted.admission
+    })
+
+    const passes = await Promise.all([gateway.classify(files), gateway.classify(files), gateway.classify(files)])
+
+    for (const pass of passes) {
+      expect([...pass.keys()]).toEqual(files)
+      expect([...pass.values()].filter((fileClass) => fileClass.status !== 'ok')).toEqual([])
+    }
+    expect(counted.peak()).toBeLessThanOrEqual(400)
+    expect(detector.classify.mock.calls.length).toBeLessThanOrEqual(3)
+  })
+
+  it('an aborted listing leaves no request waiting and never touches the files it had not started', async () => {
+    const files = names(500)
+    const counted = countingAdmission()
+    const fs = folderOf(files)
+    const gateway = createStorageGateway({
+      root: () => ROOT,
+      detector: fakeDetector(),
+      fs,
+      admission: counted.admission
+    })
+    // One held file for each of the two permits.
+    const held = [fs.hold('lstat', 'f0.md'), fs.hold('lstat', 'f1.md')]
+
+    const controller = new AbortController()
+    const classified = gateway.classify(files, { signal: controller.signal })
+    await flush()
+    expect(counted.peak()).toBeLessThanOrEqual(130)
+
+    controller.abort()
+    const result = await classified
+    await flush()
+
+    expect(counted.waiting()).toBe(0)
+    expect(result.size).toBe(500)
+    expect(result.get('f499.md')).toEqual({ status: 'aborted' })
+    expect(fs.calls.filter((call) => call.endsWith(' f499.md'))).toEqual([])
+
+    for (const call of held) call.release()
+    await flush()
+  })
+
+  it('a folder that hangs still answers the whole listing at the 2 s deadline', async () => {
+    const files = names(500)
+    const fs = folderOf(files)
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+    const held = [fs.hold('stat', 'f0.md'), fs.hold('lstat', 'f0.md')]
+
+    let result: Awaited<ReturnType<typeof gateway.classify>> | undefined
+    void gateway.classify(files).then((classes) => (result = classes))
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(result).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    await flush()
+
+    expect(result?.size).toBe(500)
+    expect([...(result?.values() ?? [])].filter((fileClass) => fileClass.status === 'ok')).toEqual([])
+    for (const call of held) call.release()
+    await flush()
+  })
+})
+
 // ---------------------------------------------------------------------------------------------------
 // D — classification before any read
 // ---------------------------------------------------------------------------------------------------
+
+describe('a link is not asked about twice once its request ended', () => {
+  const cases: Array<['aborted' | 'timeout', 'a link' | 'a failed lstat']> = [
+    ['aborted', 'a link'],
+    ['aborted', 'a failed lstat'],
+    ['timeout', 'a link']
+  ]
+
+  it.each(cases)('%s, %s: no stat is sent after the lstat settles', async (status, entry) => {
+    const fs = memoryFs({ 'linked.md': 'x' })
+    if (entry === 'a link') fs.markSymlink('linked.md')
+    const held = fs.hold('lstat', 'linked.md')
+    const gateway = createStorageGateway({ root: () => ROOT, fs, detector: localDetector() })
+    const controller = new AbortController()
+
+    const classes = gateway.classify(['linked.md'], { signal: controller.signal })
+    await vi.advanceTimersByTimeAsync(0)
+    if (status === 'aborted') controller.abort()
+    else await vi.advanceTimersByTimeAsync(2_000)
+    expect((await classes).get('linked.md')).toEqual({ status })
+
+    if (entry === 'a link') held.release()
+    else held.fail('EIO')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fs.calls).toEqual(['lstat linked.md'])
+  })
+})
 
 describe('classify-before-read (D1-D6)', () => {
   it('classify stats every path, probes once for the batch and classes each path', async () => {
@@ -412,6 +553,22 @@ describe('classify-before-read (D1-D6)', () => {
     expect(result.get('a.md')).toMatchObject({ status: 'ok', isSymlink: false })
     expect(result.get('linked.md')).toMatchObject({ status: 'ok', isSymlink: true })
     expect(fs.calls).toContain('lstat linked.md')
+  })
+
+  it('classify asks once about a plain file, and about a link and the file behind it', async () => {
+    const fs = memoryFs({ 'a.md': 'A', 'linked.md': 'A' })
+    fs.markSymlink('linked.md')
+    const own = fs.lstat
+    // As the real file system answers: the entry's own record comes with it.
+    fs.lstat = async (path) => ({ ...(await own(path)), stats: { mtimeMs: 1_000, ctimeMs: 1_000, size: 1 } })
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+
+    const result = await gateway.classify(['a.md', 'linked.md'])
+
+    const version = { mtimeMs: 1_000, ctimeMs: 1_000, size: 1 }
+    expect(result.get('a.md')).toEqual({ status: 'ok', version, isSymlink: false, isRegular: true })
+    expect(result.get('linked.md')).toEqual({ status: 'ok', version, isSymlink: true, isRegular: true })
+    expect(fs.calls).toEqual(['lstat a.md', 'lstat linked.md', 'stat linked.md'])
   })
 
   it('read never opens a file the detector calls dataless or unknown', async () => {
@@ -703,6 +860,16 @@ describe('failure memory (F2-F3)', () => {
     const third = await gateway.read('a.md') // the gate only failed the first stat: this one succeeds
     expect(third).toMatchObject({ status: 'ok' })
     expect(fs.calls.filter((call) => call === 'stat a.md')).toHaveLength(2)
+  })
+
+  it('a read that is told to ask again passes over the remembered failure, and its success ends it', async () => {
+    const fs = memoryFs({ 'a.md': 'A' })
+    fs.fail('stat', 'a.md', 'EPERM') // the first one only
+    const gateway = createStorageGateway({ root: () => ROOT, detector: fakeDetector(), fs, poolSize: 4 })
+    expect(await gateway.read('a.md')).toEqual({ status: 'unavailable', code: 'EPERM' })
+
+    expect(await gateway.read('a.md', { again: true })).toMatchObject({ status: 'ok' })
+    expect(await gateway.read('a.md')).toMatchObject({ status: 'ok' })
   })
 
   it('a read that times out is answered from memory for 60 s, then tried again', async () => {

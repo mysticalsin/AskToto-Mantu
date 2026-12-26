@@ -73,15 +73,16 @@ describe('runScreenCaptureCheck — second check calls local or API', () => {
     expect(result.failedOver).toBe(false)
   })
 
-  it('asks the configured API first when he is on Dust', async () => {
+  it('reads the frame on device when he is on Dust, and does not ask the API', async () => {
     const d = deps({ context: apiCtx })
     const result = await runScreenCaptureCheck('vision', d)
-    expect(d.askVision).toHaveBeenCalledWith('api', 'dGVzdA==')
-    expect(result.backend).toBe('api')
-    expect(result.message).toMatch(/Dust/)
+    expect(d.askVision).toHaveBeenCalledTimes(1)
+    expect(d.askVision).toHaveBeenCalledWith('local', 'dGVzdA==')
+    expect(result.ok).toBe(true)
+    expect(result.backend).toBe('local')
   })
 
-  it('fails loud when no vision backend is ready — still not a probe', async () => {
+  it('still reads the frame when no model backend is configured', async () => {
     const d = deps({
       context: {
         localWeightsReady: false,
@@ -91,12 +92,11 @@ describe('runScreenCaptureCheck — second check calls local or API', () => {
       }
     })
     const result = await runScreenCaptureCheck('vision', d)
-    expect(result.ok).toBe(false)
     expect(result.pass).toBe('vision')
-    expect(result.message).toMatch(/No vision-capable/)
+    expect(result.ok).toBe(true)
     expect(d.probe).not.toHaveBeenCalled()
-    expect(d.capture).not.toHaveBeenCalled()
-    expect(d.askVision).not.toHaveBeenCalled()
+    expect(d.capture).toHaveBeenCalledOnce()
+    expect(d.askVision).toHaveBeenCalledOnce()
   })
 
   it('fails loud when the model cannot see the shot and there is no failover', async () => {
@@ -111,46 +111,35 @@ describe('runScreenCaptureCheck — second check calls local or API', () => {
   })
 })
 
-describe('runScreenCaptureCheck — failover once', () => {
-  it('falls over to API once when local cannot see the shot', async () => {
-    const askVision = vi.fn(async (backend: 'local' | 'api') => {
-      if (backend === 'local') return { text: 'VISION_FAIL', label: 'Métis Local · on-device' }
-      return { text: 'VISION_OK a dark overlay bar', label: 'Dust' }
-    })
+describe('runScreenCaptureCheck — one on-device read', () => {
+  it('does not ask a second backend when the read finds no text', async () => {
+    const askVision = vi.fn(async () => ({ text: 'VISION_FAIL', label: 'On-device OCR' }))
     const d = deps({ askVision })
     const result = await runScreenCaptureCheck('vision', d)
-    expect(askVision).toHaveBeenCalledTimes(2)
-    expect(askVision.mock.calls[0][0]).toBe('local')
-    expect(askVision.mock.calls[1][0]).toBe('api')
-    expect(result.ok).toBe(true)
-    expect(result.backend).toBe('api')
-    expect(result.failedOver).toBe(true)
-    expect(result.message).toMatch(/Dust/)
-    expect(result.message).toMatch(/after the other backend failed/)
+    expect(askVision).toHaveBeenCalledTimes(1)
+    expect(result.ok).toBe(false)
+    expect(result.failedOver).toBe(false)
+    expect(result.message).toMatch(/could not see/)
   })
 
-  it('falls over to local once when he is on API and local is enabled', async () => {
-    const askVision = vi.fn(async (backend: 'local' | 'api') => {
-      if (backend === 'api') throw new Error('Dust agent rejected the image')
-      return { text: 'VISION_OK the Permissions card', label: 'Métis Local · on-device' }
+  it('does not fail over to an API when the on-device read throws', async () => {
+    const askVision = vi.fn(async () => {
+      throw new Error('reader unavailable')
     })
     const d = deps({ context: apiCtx, askVision })
     const result = await runScreenCaptureCheck('vision', d)
-    expect(askVision).toHaveBeenCalledTimes(2)
-    expect(askVision.mock.calls[0][0]).toBe('api')
-    expect(askVision.mock.calls[1][0]).toBe('local')
-    expect(result.ok).toBe(true)
-    expect(result.backend).toBe('local')
-    expect(result.failedOver).toBe(true)
+    expect(askVision).toHaveBeenCalledTimes(1)
+    expect(result.ok).toBe(false)
+    expect(result.failedOver).toBe(false)
   })
 
-  it('does not try a third backend after one failover', async () => {
-    const askVision = vi.fn(async () => ({ text: 'VISION_FAIL', label: 'nope' }))
+  it('reports a failed read once', async () => {
+    const askVision = vi.fn(async () => ({ text: 'VISION_FAIL', label: 'On-device OCR' }))
     const d = deps({ askVision })
     const result = await runScreenCaptureCheck('vision', d)
-    expect(askVision).toHaveBeenCalledTimes(2)
+    expect(askVision).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(false)
-    expect(result.failedOver).toBe(true)
+    expect(result.failedOver).toBe(false)
     expect(result.message).toMatch(/could not see/)
   })
 

@@ -6,8 +6,8 @@ export function indexUnavailableMessage(cause: IndexUnavailableCause): string {
     case 'undecryptable':
       return (
         "Mantu Intelligence can't read its index on this device: it was encrypted with a key this " +
-        "device doesn't have (another device, or a keychain that is unavailable). Nothing was changed " +
-        'or deleted. Indexing is paused on this device.'
+        "device doesn't have (another device, a different build profile, or a Keychain change). " +
+        'Your saved meetings were not changed or deleted. Preserve and rebuild the index to resume.'
       )
     case 'io':
       return (

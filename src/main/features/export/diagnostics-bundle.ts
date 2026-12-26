@@ -16,6 +16,9 @@ import {
 } from './diagnostics-redaction'
 import { UPGRADE_RECEIPTS_FILE } from '../../infra/observability/upgrade-receipts'
 
+/** The generated manifest entry. Consumers that re-package the collected files (the zip) drop it and write their own. */
+export const DIAGNOSTICS_MANIFEST_NAME = 'MANIFEST.txt'
+
 export interface DiagnosticsBundleInfo {
   userData: string
   version: string
@@ -35,9 +38,12 @@ export interface DiagnosticsBundle {
 export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Promise<DiagnosticsBundle> {
   const entries: { name: string; bytes: Buffer }[] = []
   const redactions: Record<string, RedactionCounts> = {}
+  const seenNames = new Set<string>()
   const take = async (src: string, name: string): Promise<void> => {
+    if (seenNames.has(name)) return
     try {
       const redacted = redactDiagnosticsText((await readFile(src)).toString('utf8'))
+      seenNames.add(name)
       entries.push({ name, bytes: Buffer.from(redacted.text, 'utf8') })
       redactions[name] = redacted.counts
     } catch {
@@ -46,10 +52,33 @@ export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Pro
   }
   const logsDir = join(info.userData, 'logs')
   for (const f of await readdir(logsDir).catch(() => [] as string[])) {
-    if (/\.log$|^responsiveness-report\.json$/.test(f)) await take(join(logsDir, f), f)
+    if (/\.log$|^responsiveness-report\.json$|^crash-state\.json$|^renderer-error.*\.(?:log|json)$/.test(f)) {
+      await take(join(logsDir, f), f)
+    }
   }
   for (const f of await readdir(info.userData)) {
-    if (/^crash-.*\.log$/.test(f)) await take(join(info.userData, f), f)
+    if (/^crash-.*\.log$|^crash-state\.json$|^responsiveness-report\.json$|^renderer-error.*\.(?:log|json)$/.test(f)) {
+      await take(join(info.userData, f), f)
+    }
+  }
+  const stallRawDir = join(info.userData, 'diagnostics', 'stalls', 'raw')
+  const stallFiles = (await readdir(stallRawDir).catch(() => [] as string[]))
+    .filter((f) => /\.(?:sample|txt|log|json)$/i.test(f))
+    .sort()
+    .slice(-2)
+  for (let i = 0; i < stallFiles.length; i += 1) {
+    const src = join(stallRawDir, stallFiles[i])
+    const alias = `stall-sample-${i + 1}.log`
+    if (seenNames.has(alias)) continue
+    try {
+      const raw = (await readFile(src, 'utf8')).slice(0, 32 * 1024)
+      const redacted = redactDiagnosticsText(raw)
+      seenNames.add(alias)
+      entries.push({ name: alias, bytes: Buffer.from(redacted.text, 'utf8') })
+      redactions[alias] = redacted.counts
+    } catch {
+      /* skip unreadable stall sample */
+    }
   }
   const sentinel = join(info.userData, 'boot-incomplete.json')
   await take(sentinel, 'boot-incomplete.json')
@@ -73,7 +102,7 @@ export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Pro
     `Deliberately NOT included: meeting transcripts, the .brain/ knowledge store, the wiki mirror,`,
     `and settings.json — this bundle is for diagnosing the app, never for moving content.`
   ].join('\n')
-  entries.push({ name: 'MANIFEST.txt', bytes: Buffer.from(manifest, 'utf8') })
+  entries.push({ name: DIAGNOSTICS_MANIFEST_NAME, bytes: Buffer.from(manifest, 'utf8') })
   return { entries, files: copied.length, redactions }
 }
 

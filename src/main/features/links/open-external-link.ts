@@ -8,6 +8,20 @@ export interface OpenExternalLinkDeps {
 
 const OPENABLE = /^(https:|mailto:)/i
 
+/**
+ * http(s) authority credentials (`user:pass@host`, a username alone, or a password alone).
+ * `mailto:a@b` has no authority, so the address is not userinfo. An unparseable http(s) URL fails closed.
+ */
+function hasBlockedUserinfo(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    return parsed.username !== '' || parsed.password !== ''
+  } catch {
+    return /^https?:/i.test(url)
+  }
+}
+
 /** Header fields a model-written mailto: link may not prefill (S-21): the message text and hidden recipients. */
 const BLOCKED_MAILTO_FIELDS = new Set(['body', 'cc', 'bcc'])
 
@@ -36,12 +50,12 @@ export function stripMailtoPrefill(url: string): string {
 
 /**
  * The one safe path for a model- or user-content link to leave the app (G55): scheme allow-list (https and mailto
- * only; javascript:, file:, data:, custom schemes and plain http never reach the OS), and a failed open is reported to
- * the user instead of being a dropped promise. Resolves true only when the OS accepted the link.
+ * only; javascript:, file:, data:, custom schemes and plain http never reach the OS). http(s) userinfo is refused.
+ * A failed open is reported to the user instead of being a dropped promise. Resolves true only when the OS accepted it.
  */
 export async function openExternalLink(url: string, deps: OpenExternalLinkDeps): Promise<boolean> {
   const safe = safeHref(url)
-  const ok = safe !== null && OPENABLE.test(safe)
+  const ok = safe !== null && OPENABLE.test(safe) && !hasBlockedUserinfo(safe)
   if (ok) {
     try {
       await deps.openExternal(stripMailtoPrefill(safe))

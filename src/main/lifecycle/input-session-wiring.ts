@@ -1,4 +1,4 @@
-/** Main-process composition for input-session lifecycle hooks shared by voice capture and G27 playback. */
+/** Main-process composition for input-session lifecycle hooks shared by voice capture. */
 import { IPC } from '@shared/ipc'
 import type { InputSessionStopReason } from '@shared/input-session'
 import type { InputSessionLease, TrustedInputOwner } from '@shared/input-session'
@@ -13,7 +13,7 @@ interface OwnerWindowLike {
 }
 
 export interface MainInputSessionWiringDeps {
-  voiceActions(): Pick<VoiceActionsRuntime, 'onHardStop' | 'onMeetingReserved'> | null | undefined
+  voiceActions(): Pick<VoiceActionsRuntime, 'onHardStop' | 'onMeetingReserved' | 'onMeetingReleased'> | null | undefined
   conversation?():
     | {
         onHardStop(reason: InputSessionStopReason): void
@@ -22,7 +22,6 @@ export interface MainInputSessionWiringDeps {
       }
     | null
     | undefined
-  revokeSpokenReplies(): void
   commandMicActivationLeaseId(): string | null
   clearCommandMicActivationLeaseId(): void
   commandSpeechCapture(): Pick<CommandSpeechCapture, 'cancelForLease'> | null | undefined
@@ -31,7 +30,7 @@ export interface MainInputSessionWiringDeps {
 
 /**
  * Creates the command-mic lease timer before its authority, as index.ts did inline. Getters stay live because the
- * authority can be constructed before voice actions and spoken replies are assigned.
+ * authority can be constructed before voice actions are assigned.
  */
 export function createMainInputSessionWiring(deps: MainInputSessionWiringDeps) {
   let authority!: InputSessionAuthority
@@ -48,16 +47,12 @@ export function createMainInputSessionWiring(deps: MainInputSessionWiringDeps) {
       deps.voiceActions()?.onMeetingReserved()
       deps.conversation?.()?.onMeetingReserved()
     },
+    onMeetingReleased: () => deps.voiceActions()?.onMeetingReleased(),
     onRevoked: (owner, lease, reason) => {
       try {
         deps.conversation?.()?.onInputLeaseRevoked(owner, lease, reason)
       } catch {
         // Conversation state is best effort after lease authority has been revoked.
-      }
-      try {
-        deps.revokeSpokenReplies()
-      } catch {
-        // The input lease stays revoked if playback cleanup fails.
       }
       if (deps.commandMicActivationLeaseId() === lease.sessionId) {
         leaseTimer.clear(lease.sessionId)

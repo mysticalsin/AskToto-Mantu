@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The dictation HUD: bundled script and styles only, no network, no images. The worklet is a Blob (script-src blob:). -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; frame-src 'none'; img-src 'none'; media-src 'none'; connect-src 'none'; script-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'none'; worker-src 'self' blob:;"
+    />
+    <title>Métis</title>
+  </head>
+  <body>
+    <div id="hud" class="hud" data-state="hidden" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/dictation-hud/main.ts"></script>
+  </body>
+</html>

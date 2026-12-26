@@ -4,7 +4,7 @@ import type { AccountEntity, Confidence, DealEntity, PersonEntity, ProvenantFiel
 //
 // A v1 entity file has role/org/sector/stage/win_likelihood_band/velocity as plain values with zero
 // per-field provenance. Rather than replacing those fields in place (see the ProvenantField doc comment
-// in shared/brain.ts for why that would break buildBrainContext/mars.ts/BrainView.tsx), v2 keeps them
+// in shared/brain.ts for why that would break buildBrainContext/BrainView.tsx), v2 keeps them
 // exactly as they are and adds a `<field>_provenance` sidecar the first time each file is read. The
 // sidecar is synthesized HONESTLY, never fabricated:
 //   - source_file: '' — we genuinely don't know which meeting first asserted the value; inventing one

@@ -8,8 +8,13 @@
  * 5. CLI kind stays `cli`. Tokens stay on the seat. Not vault rows.
  * 6. Seats never store raw LLM keys. Heartbeat fundedProviders are IDs only.
  */
+import { PROVIDERS, PROVIDER_IDS, type ProviderId } from './providers'
 
-export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli'] as const
+/**
+ * The CLIs Ask can run, in pick order: Claude Code, Codex, Gemini CLI. (Cursor agent has no reliable stdin one-shot,
+ * so it is detect-only.)
+ */
+export const CLI_PROVIDER_IDS = ['claude-cli', 'codex-cli', 'gemini-cli'] as const
 export type CliProviderId = (typeof CLI_PROVIDER_IDS)[number]
 
 /** Provider IDs Operator may host. IDs only — never a raw key, CLI token, Dust, or local. */
@@ -18,42 +23,15 @@ export const OPERATOR_HOSTED_PROVIDER_IDS = [
   'openai',
   'nvidia',
   'deepseek',
-  'qwen',
   'minimax',
   'kimi',
   'openrouter',
   'groq',
   'mistral',
   'grok',
-  'gemini',
-  'cloudflare'
+  'gemini'
 ] as const
 
-/** Portal-funded CF path (FRAME G8). Bare `@cf/…` only — never `workers-ai/`. */
-export const PORTAL_CF_DEEPSEEK_FLASH = '@cf/deepseek-ai/deepseek-v4-flash-0731'
-export const PORTAL_CF_DEEPSEEK_PRO = '@cf/deepseek-ai/deepseek-v4-pro-0813'
-
-/**
- * Portal-funded CF model (Ultron/Tony G8 lock):
- * 1. Everyday Ask default = Flash (`@cf/deepseek-ai/deepseek-v4-flash-0731`).
- * 2. Optional deep path only (never default) = Pro (`@cf/deepseek-ai/deepseek-v4-pro-0813`).
- * portal-direct `deepseek` / api.deepseek.com is cost-compare only — not this default.
- */
-export function portalFundedCloudflareModel(tier?: string): string {
-  if (tier === 'deep') return PORTAL_CF_DEEPSEEK_PRO
-  return PORTAL_CF_DEEPSEEK_FLASH
-}
-
-/**
- * Pin Portal-funded CF onto the locked catalogue.
- * Everyday / think / base → Flash. Deep tier may keep Pro. Everything else → Flash.
- */
-export function resolvePortalCloudflareModel(requested: string, tier = 'base'): string {
-  const model = requested.trim()
-  if (tier === 'deep' && model === PORTAL_CF_DEEPSEEK_PRO) return PORTAL_CF_DEEPSEEK_PRO
-  if (model === PORTAL_CF_DEEPSEEK_FLASH) return PORTAL_CF_DEEPSEEK_FLASH
-  return portalFundedCloudflareModel(tier)
-}
 export type OperatorHostedProviderId = (typeof OPERATOR_HOSTED_PROVIDER_IDS)[number]
 
 export const DUST_RETRIEVAL_ONLY = true
@@ -66,14 +44,14 @@ export type AskRoute = {
 }
 
 export function isCliProviderId(id: string): id is CliProviderId {
-  return id === 'claude-cli' || id === 'codex-cli'
+  return (CLI_PROVIDER_IDS as readonly string[]).includes(id)
 }
 
 export function isDustChatForbidden(provider: string, pinnedDust: boolean): boolean {
   return provider === 'dust' && !pinnedDust
 }
 
-/** IDs heartbeat may advertise as Operator-hosted. Never CLI tokens, Dust, local, or a Cloudflare account. */
+/** IDs heartbeat may advertise as Operator-hosted. Never CLI tokens, Dust or local. */
 export function isOperatorHostedProviderId(id: string): id is OperatorHostedProviderId {
   return (OPERATOR_HOSTED_PROVIDER_IDS as readonly string[]).includes(id)
 }
@@ -140,13 +118,57 @@ export function nextAskRoute(input: {
   }
   const funded = filterFundedProviders(input.fundedProviders ?? [])
   const allowedFunded = input.allowed ? funded.filter((p) => input.allowed!.includes(p)) : funded
-  // Everyday Operator Ask prefers portal-cf. portal-direct DeepSeek is cost-compare only.
-  const everyday =
-    allowedFunded.includes('cloudflare')
-      ? ['cloudflare', ...allowedFunded.filter((p) => p !== 'cloudflare' && p !== 'deepseek')]
-      : allowedFunded
-  if (everyday[0]) return { provider: everyday[0], tier: 'operator' }
+  if (allowedFunded[0]) return { provider: allowedFunded[0], tier: 'operator' }
   return { provider: '', tier: 'fail' }
+}
+
+/**
+ * The provider of a profile that never chose one: a connected CLI, then a stored API key, the person's fallback
+ * order first. Undefined when nothing is ready. Dust is retrieval only, so it is never picked here, and the
+ * on-device model is not named because Ask already floors to it after every other route.
+ */
+export function firstReadyProvider(input: {
+  cliConnected: Record<string, boolean | undefined>
+  lastClickedCli?: string | null
+  allowed?: string[] | null
+  hasKey: (id: ProviderId) => boolean
+  customBaseUrl: string
+  providerFallbackOrder?: readonly ProviderId[]
+  providerModels: Partial<Record<string, string>>
+}): ProviderId | undefined {
+  const cli = nextAskRoute(input)
+  if (cli.tier === 'cli') return cli.provider as ProviderId
+  const usable = (id: ProviderId): boolean => (!input.allowed || input.allowed.includes(id)) && input.hasKey(id)
+  return [...(input.providerFallbackOrder ?? []), ...PROVIDER_IDS].find((id) => {
+    const { kind } = PROVIDERS[id]
+    if (kind === 'cli' || kind === 'local' || kind === 'dust' || !usable(id)) return false
+    return id !== 'custom' || (/^https:\/\//i.test(input.customBaseUrl) && !!input.providerModels.custom)
+  })
+}
+
+/** Shown instead of a provider-specific error when the person has connected nothing at all. */
+export const CONNECT_AI_NOTICE = 'Connect an AI: sign in to an AI CLI or add an API key in Settings → AI.'
+
+export const COMPANY_AI_REMOVED_NOTICE = 'Company AI was removed. Connect an AI'
+export const ORG_ALLOWS_NO_AI_NOTICE = 'Your organization allows no AI. Ask your IT team.'
+export const SETTINGS_UNREADABLE_NOTICE =
+  'Métis cannot read your saved settings right now, so nothing was sent. Close any backup or antivirus tool holding them, then ask again.'
+
+/** What to tell someone whose provider the organization does not allow. An empty list leaves nothing to pick. */
+export const orgBlockedNotice = (allowed: readonly string[]): string =>
+  allowed.length
+    ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+    : ORG_ALLOWS_NO_AI_NOTICE
+
+/** No saved provider key and no connected CLI. Neither the speech token nor an unchosen Dust can answer. */
+export function nothingConnected(s: {
+  hasKeys?: Partial<Record<string, boolean>>
+  cliConnected?: Partial<Record<string, boolean>>
+  provider?: string
+}): boolean {
+  return !PROVIDER_IDS.some(
+    (id) => (id !== 'dust' || s.provider === 'dust') && (s.hasKeys?.[id] || s.cliConnected?.[id])
+  )
 }
 
 export function dustIsGeneralChat(): false {

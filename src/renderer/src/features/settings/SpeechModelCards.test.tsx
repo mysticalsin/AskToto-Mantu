@@ -1,0 +1,39 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { describe, expect, it } from 'vitest'
+import type { SpeechModelCard } from '@shared/speech-model-cards'
+import { SpeechModelCardList } from './SpeechModelCards'
+
+const card = (over: Partial<SpeechModelCard>): SpeechModelCard => ({
+  id: 'whisper-base',
+  label: 'Whisper Base',
+  downloadBytes: 161_000_000,
+  languages: 'all',
+  state: 'not-downloaded',
+  progress: 0,
+  picked: false,
+  ...over
+})
+
+const render = (over: Partial<SpeechModelCard>): string =>
+  renderToStaticMarkup(<SpeechModelCardList cards={[card(over)]} onAction={() => {}} />)
+
+describe('the speech model cards', () => {
+  it('offers the download with its size, and says which model was picked', () => {
+    const html = render({ picked: true })
+    expect(html).toContain('Download')
+    expect(html).toContain('161 MB')
+    expect(html).toContain('Picked for this computer')
+  })
+
+  it.each([
+    [{ state: 'downloading', progress: 0.42 }, ['Downloading, 42 %', 'Cancel']],
+    [{ state: 'ready' }, ['Ready to use', 'Use', 'Remove']],
+    [{ state: 'in-use' }, ['In use', 'Remove']],
+    [{ state: 'selected' }, ['Selected', 'Remove']],
+    [{ state: 'failed', error: 'HTTP 404' }, ['Download failed: HTTP 404', 'Try again']],
+    [{ problem: 'slow' }, ['Too slow here for live meetings']],
+    [{ state: 'blocked' }, ['Your organization manages this']]
+  ] as const)('shows %j', (over, texts) => {
+    for (const text of texts) expect(render(over)).toContain(text)
+  })
+})

@@ -2,13 +2,10 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { ENTITLEMENT_IPC } from '@shared/entitlement-ipc'
 import { IPC } from '@shared/ipc'
 import type { OperatorPlan } from '@shared/operator-plan'
-import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
-import { registerMeetingParticipantIpc } from './meeting-participant-ipc'
-
 interface OperatorReportingIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
   assertMainWindow: (event: IpcMainInvokeEvent) => void
-  snapshot: () => { status: string; origin: string | null; state: string }
+  snapshot: () => { status: string; origin: string | null; state: string; operatorAddressCleared?: boolean }
   requireAuth: () => boolean
   planSnapshot: () => OperatorPlan
 }
@@ -38,13 +35,12 @@ export const OPERATOR_STATUS_SIGNED_OUT = {
 export function registerOperatorReportingIpc(deps: OperatorReportingIpcDependencies): void {
   deps.ipcMain.handle(IPC.operatorReportingStatus, (event) => {
     deps.assertMainWindow(event)
-    return deps.snapshot()
+    const { status, origin, state } = deps.snapshot()
+    return { status, origin, state }
   })
   // Read-only plan for Settings (G79): checking / licensed / stale plus server-defined meters. No credential.
   deps.ipcMain.handle(ENTITLEMENT_IPC.planGet, (event) => {
     deps.assertMainWindow(event)
     return deps.requireAuth() ? deps.planSnapshot() : SIGNED_OUT_PLAN
   })
-  // CAP-41: the meeting-participant read model rides the same organisation-reporting seam (no index.ts growth).
-  registerMeetingParticipantIpc({ ...deps, service: getMeetingParticipantService() })
 }

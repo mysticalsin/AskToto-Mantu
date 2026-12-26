@@ -38,6 +38,17 @@ beforeEach(() => {
 })
 
 describe('setMeetingCallType', () => {
+  it('writes the mode the label maps to, and leaves a matching mode in place', async () => {
+    expect(await setMeetingCallType(s, 'a.md', 'recruiting/screening')).toEqual({ ok: true })
+    expect(readMeetingFields(m.writes[0].text).mode).toBe('interview')
+    expect(readMeetingFields(m.writes[0].text).call_type).toBe('recruiting/screening')
+    m.writes = []
+    m.text = DOC
+    expect(await setMeetingCallType(s, 'a.md', 'sales/negotiation')).toEqual({ ok: true })
+    expect(readMeetingFields(m.writes[0].text).mode).toBe('sales')
+    expect(m.writes[0].text.replace(/call_type: .*\n/, '')).toBe(DOC)
+  })
+
   it('writes a call_type frontmatter line and leaves the rest of the file alone', async () => {
     expect(await setMeetingCallType(s, '2026-10-01_1000-call.md', 'Sales/Negotiation')).toEqual({ ok: true })
     const { text, path } = m.writes[0]

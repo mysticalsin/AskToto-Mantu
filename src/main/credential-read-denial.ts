@@ -23,7 +23,7 @@ import {
   type CredentialReadRefusalCode
 } from '@shared/credential-inventory'
 import { auditLog, mainLog } from './logger'
-import { KeychainKeyRecoveryError, ProfileKeyMissingError } from './secrets'
+import { FileKeystoreRefusedError, KeychainKeyRecoveryError, ProfileKeyMissingError } from './secrets'
 
 /** Where the failure surfaced: `keychain` means the OS keystore (safeStorage) was asked to open the value. */
 export type CredentialReadVia = 'keychain'
@@ -45,6 +45,7 @@ const keyOf = (credential: CredentialId, scope?: string): string => (scope ? `${
 export function classifyCredentialReadError(error: unknown, via?: CredentialReadVia): CredentialReadRefusalCode {
   if (error instanceof KeychainKeyRecoveryError) return 'keychain-locked'
   if (error instanceof ProfileKeyMissingError) return 'profile-key-missing'
+  if (error instanceof FileKeystoreRefusedError) return 'encryption-unavailable'
   return via === 'keychain' ? 'keychain-locked' : 'unreadable'
 }
 

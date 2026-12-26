@@ -10,7 +10,7 @@ export function OtherModeNote({ modeId }: { modeId: string | undefined }): JSX.E
   return (
     <div
       data-testid="other-mode-note"
-      className="mb-1.5 w-fit rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]"
+      className="mb-1.5 w-fit rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]"
     >
       Asked in {label} mode
     </div>

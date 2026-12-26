@@ -8,6 +8,9 @@ import {
   type ProvenantField,
   type EntityKind
 } from '@shared/brain'
+import { EMPTY_VELOCITY, isDismissedSuggestion, mirrorProvenant } from '@shared/provenance-dismiss'
+import { dismissFingerprinter, type DismissFp } from './field-dismiss-fp'
+import { settleDismissals } from './field-dismiss-settle'
 import {
   slugify,
   commitmentKey,
@@ -25,10 +28,13 @@ import {
   writeAccount,
   readDeal,
   writeDeal,
-  cloneEntity
+  cloneEntity,
+  listEntities
 } from './store'
-import { resolveEntitySlug } from './corrections'
-import { verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
+import { ownPromiseOwners, isUser, namesPerson, speakerLines, spokenBy } from './who-said'
+import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
+import { resolveAccountSlug, sameCompany } from './company-name'
+import { groundedQuote, verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
 
 /** The user's own ledger (MQA-244). Deliberately one of the role labels extraction filters out, so it can never
  *  mint a competing person entity with this slug — those names are filtered out before they reach the
@@ -79,7 +85,7 @@ type ProvenantIncoming<T> = {
 // machine-extracted candidates by the same order and cannot import from this module. Its
 // date-comparison caveat and totality note moved with it.
 
-function mergeProvenant<T>(
+function mergeProvenantRaw<T>(
   current: ProvenantField<T> | undefined,
   incoming: ProvenantIncoming<T>,
   valuesEqual: (a: T, b: T) => boolean
@@ -139,7 +145,8 @@ function mergeProvenant<T>(
         { value: current.value, date: current.date, source_file: current.source_file, confidence: current.confidence },
         incoming.value,
         valuesEqual
-      )
+      ),
+      ...(current.dismissed ? { dismissed: current.dismissed } : {})
     }
   }
   return {
@@ -158,10 +165,22 @@ function mergeProvenant<T>(
   }
 }
 
+/** One sighting merged like any other, then the dismissals applied (FRI-02): a dismissed value is recorded, never
+ *  suggested, and never hides a different value that is pending, whatever order the sightings arrived in. */
+function mergeProvenant<T>(
+  current: ProvenantField<T> | undefined,
+  incoming: ProvenantIncoming<T>,
+  valuesEqual: (a: T, b: T) => boolean,
+  fp: DismissFp
+): ProvenantField<T> {
+  const merged = mergeProvenantRaw(current, incoming, valuesEqual)
+  return merged.dismissed || current?.dismissed ? settleDismissals(merged, fp) : merged
+}
+
 /** Merge one meeting's extraction into the entity + graph files. Pure data transforms — no LLM here. */
 export async function mergeExtraction(
   s: Settings,
-  x: MeetingExtraction,
+  extraction: MeetingExtraction,
   ref: MeetingRef,
   // Optional (Task MI-2): when supplied, entity file routing resolves through it FIRST (an old alias
   // OR the entity's own current name — see readAliasMap's doc comment for why the current name is
@@ -179,7 +198,14 @@ export async function mergeExtraction(
   // 'EXTRACTED' default in that case, and amount/close_date simply never populate (their raw
   // extraction fields don't exist on any pre-MI-4 test fixture either).
   preparedText?: string
-): Promise<void> {
+): Promise<{ x: MeetingExtraction; aliasMap: typeof aliasMap }> {
+  let x = extraction
+  const fp = await dismissFingerprinter(s)
+  const mergeProv = <T>(
+    current: ProvenantField<T> | undefined,
+    incoming: ProvenantIncoming<T>,
+    valuesEqual: (a: T, b: T) => boolean
+  ): ProvenantField<T> => mergeProvenant(current, incoming, valuesEqual, fp)
   // Every read below clones before it mutates (see cloneEntity): readJson hands back the cached instance
   // for an unchanged file, so mutating it in place would leave the cache serving this meeting's facts to
   // every other reader even when one of the awaited writes here fails and the merge aborts unpersisted.
@@ -196,7 +222,15 @@ export async function mergeExtraction(
   const meetingId = `meeting:${slugify(ref.file)}`
   addNode(meetingId, 'meeting', ref.title || ref.file)
 
-  const accountSlug = x.account && x.account.name.trim() ? resolveEntitySlug(aliasMap, 'account', x.account.name) : null
+  const accountSlug =
+    x.account && x.account.name.trim()
+      ? resolveAccountSlug(aliasMap, x.account.name, {
+          ids: () => listEntities(s, 'account'),
+          read: (id) => readAccount(s, id)
+        })
+      : null
+  // Publishing resolves names through this map, so the name chosen here leads to the account written here.
+  let published = aliasMap
   if (x.account && accountSlug) {
     const acc = cloneEntity(readAccount(s, accountSlug)) ?? {
       schema_version: BRAIN_SCHEMA_VERSION,
@@ -215,13 +249,34 @@ export async function mergeExtraction(
     // A1/B3: latest-MEETING-DATE-wins (not latest-ingested-wins), never downgrade EXTRACTED to INFERRED,
     // and a human pin/edit is never overwritten — all generalized in mergeProvenant (defect D1 for the
     // three deal fields below; sector's own "never downgrade" rule folds into the same implementation).
-    acc.sector_provenance = mergeProvenant(
+    acc.sector_provenance = mergeProv(
       acc.sector_provenance,
       { value: x.account.sector, source_file: ref.file, date: ref.date, confidence: x.account.sector_confidence },
       eqStrict
     )
-    acc.sector = acc.sector_provenance.value
+    acc.sector = mirrorProvenant(acc.sector_provenance, 'other')
     acc.sector_confidence = acc.sector_provenance.confidence
+    // Another spelling of this company: keep it as an alias, and show the longest one unless a human named it.
+    const seen = x.account.name.trim()
+    if (seen !== acc.name && sameCompany(seen, acc.name)) {
+      pushUnique(acc.aliases, seen, (a) => a)
+      const renamed = readCorrectionsJournal(s).some(
+        (e) => e.kind === 'entity_rename' && e.payload.kind === 'account' && e.payload.id === accountSlug
+      )
+      if (!renamed && seen.length > acc.name.length) {
+        pushUnique(acc.aliases, acc.name, (a) => a)
+        acc.name = seen
+        const node = graph.nodes.find((n) => n.id === `account:${accountSlug}`)
+        if (node) node.label = seen
+      }
+    }
+    // The rest of this meeting uses the account's one name, whatever it was called in the room.
+    const oneName = (value: string | null): string | null => (value && sameCompany(value, acc.name) ? acc.name : value)
+    x = {
+      ...x,
+      account: { ...x.account, name: acc.name },
+      people: x.people.map((p) => ({ ...p, org: oneName(p.org) }))
+    }
     pushUnique(acc.meetings, ref, (m) => m.file)
     for (const sig of x.signals) {
       const bucket = sig.kind === 'positive' ? acc.win_reasons : sig.kind === 'objection' ? acc.loss_reasons : null
@@ -234,15 +289,31 @@ export async function mergeExtraction(
     }
     addNode(`account:${accountSlug}`, 'account', acc.name)
     addNode(`sector:${acc.sector}`, 'sector', acc.sector)
-    addEdge(`account:${accountSlug}`, `sector:${acc.sector}`, 'in-sector', x.account.sector_confidence)
-    addEdge(`account:${accountSlug}`, meetingId, 'discussed-in', x.account.confidence)
+    addEdge(`account:${accountSlug}`, `sector:${acc.sector}`, 'in-sector', x.account!.sector_confidence)
+    addEdge(`account:${accountSlug}`, meetingId, 'discussed-in', x.account!.confidence)
     await writeAccount(s, accountSlug, acc)
+    published = new Map(aliasMap).set(slugify(acc.name), { kind: 'account', id: accountSlug, displayName: acc.name })
   }
 
   // MQA-244: every commitment must reach a ledger that is actually rendered, or it is silently lost.
   // Keys of the ones that did — the person loop matches on `by` == a person's name, the deal branch
   // takes all of them, and whatever neither claimed is routed to the user's own ledger below.
   const routedCommitments = new Set<string>()
+
+  // Who spoke is read from the transcript's labels. The user is not one of their own contacts.
+  const userName = s.profile?.name ?? ''
+  // In a teammate's file the user can only be on the other side: their own name there is no namesake.
+  const team = x.source_team
+  const ownName = userName.trim().toLowerCase()
+  const lines = speakerLines(preparedText ?? '').filter((l) => !team || l.name.toLowerCase() !== ownName)
+  x = {
+    ...x,
+    people: x.people.filter((p) => !isUser(p.name, userName, lines)),
+    // A promise under the user's own name is theirs: never "Alex still owes you" to Alex.
+    commitments: ownPromiseOwners(x.commitments, userName, lines, team)
+  }
+  const everyone = x.people.map((p) => p.name)
+  const quoted = x.signals.map((sig) => ({ sig, by: spokenBy(sig.quote, lines) })).filter((q) => q.by)
 
   for (const p of x.people) {
     if (!p.name.trim()) continue
@@ -263,31 +334,35 @@ export async function mergeExtraction(
     // same as the deal fields), with the full history in org_provenance.superseded — this is what makes
     // lintBrain's multi-account detection below possible at all; the old "first-write-wins, never
     // overwrite" rule meant a person's account froze at whichever meeting mentioned them first.
-    const org = p.org || x.account?.name || null
+    // Only what the meeting says: whose meeting it was is not who someone works for.
+    const named = p.org || null
+    // A spelling variant of the organisation already on file is not a move to another one.
+    const held = person.org_provenance?.value
+    const org = named && held && sameCompany(named, held) ? held : named
     if (org) {
-      person.org_provenance = mergeProvenant(
+      person.org_provenance = mergeProv(
         person.org_provenance,
         { value: org, source_file: ref.file, date: ref.date, confidence: p.confidence },
         eqStrict
       )
-      person.account = person.org_provenance.value
+      person.account = mirrorProvenant<string | null>(person.org_provenance, null)
     }
     if (p.role) {
-      person.role_provenance = mergeProvenant(
+      person.role_provenance = mergeProv(
         person.role_provenance,
         { value: p.role, source_file: ref.file, date: ref.date, confidence: p.confidence },
         eqStrict
       )
-      person.role = person.role_provenance.value
+      person.role = mirrorProvenant<string | null>(person.role_provenance, null)
     }
     pushUnique(person.meetings, ref, (m) => m.file)
-    for (const sig of x.signals) {
-      if (sig.quote)
-        pushUnique(
-          person.stance_trail,
-          { meeting: ref.file, kind: sig.kind, statement: sig.statement },
-          (t) => t.meeting + t.statement
-        )
+    // A namesake of the user spoke on the other side: this entry is a real contact.
+    if (!team && userName && isUser(p.name, userName)) person.namesake = true
+    for (const { sig, by } of quoted) {
+      if (!namesPerson(by, p.name, everyone) && resolveEntitySlug(aliasMap, 'person', by) !== pslug) continue
+      const row = person.stance_trail.find((t) => t.meeting === ref.file && t.statement === sig.statement)
+      if (row) row.said = true
+      else person.stance_trail.push({ meeting: ref.file, kind: sig.kind, statement: sig.statement, said: true })
     }
     // Commitments spoken BY this person (matched by name) join their personal ledger — over time this
     // yields a kept-promise read per counterpart, a signal no transcript-only tool can compute.
@@ -305,8 +380,8 @@ export async function mergeExtraction(
     }
     addNode(`person:${pslug}`, 'person', p.name)
     addEdge(`person:${pslug}`, meetingId, 'attends', p.confidence)
-    if (accountSlug) {
-      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', p.org ? 'EXTRACTED' : 'INFERRED')
+    if (accountSlug && p.org && sameCompany(p.org, x.account!.name)) {
+      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', 'EXTRACTED')
       const acc = cloneEntity(readAccount(s, accountSlug))
       if (acc) {
         pushUnique(acc.people, p.name, (n) => n)
@@ -337,12 +412,12 @@ export async function mergeExtraction(
     }
     // A1 fix (D1): latest-MEETING-DATE-wins, not latest-ingested-wins — see mergeProvenant above.
     if (x.deal.stage) {
-      deal.stage_provenance = mergeProvenant(
+      deal.stage_provenance = mergeProv(
         deal.stage_provenance,
         { value: x.deal.stage, source_file: ref.file, date: ref.date, confidence: 'EXTRACTED' },
         eqStrict
       )
-      deal.stage = deal.stage_provenance.value
+      deal.stage = mirrorProvenant(deal.stage_provenance, '')
     }
     if (x.deal.win_likelihood_band) {
       // MI-4: band_evidence is only ever real evidence when it verbatim aligns to the transcript the
@@ -355,19 +430,20 @@ export async function mergeExtraction(
           : verifyBandEvidence(x.deal.band_evidence, preparedText)
             ? 'EXTRACTED'
             : 'AMBIGUOUS'
-      deal.win_likelihood_band_provenance = mergeProvenant(
+      deal.win_likelihood_band_provenance = mergeProv(
         deal.win_likelihood_band_provenance,
         {
           value: x.deal.win_likelihood_band,
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.band_evidence,
+          quote: bandConfidence === 'EXTRACTED' ? x.deal.band_evidence : '',
           confidence: bandConfidence
         },
         eqStrict
       )
-      deal.win_likelihood_band = deal.win_likelihood_band_provenance.value
-      deal.band_evidence = deal.win_likelihood_band_provenance.quote ?? ''
+      const bandDismissed = isDismissedSuggestion(deal.win_likelihood_band_provenance)
+      deal.win_likelihood_band = bandDismissed ? null : deal.win_likelihood_band_provenance.value
+      deal.band_evidence = bandDismissed ? '' : (deal.win_likelihood_band_provenance.quote ?? '')
     }
     // 'no-hard-date-found' is the ABSENCE of information, not a competing fact: it never enters the
     // provenance merge at all. Merging it would let a bland report clobber a real calendar signal
@@ -376,29 +452,29 @@ export async function mergeExtraction(
     // breaking the order-independence guarantee. Deals whose meetings never surface a real signal
     // simply keep the bland default `velocity` with no provenance, exactly like a v1 file.
     if (x.deal.velocity.signal !== 'no-hard-date-found') {
-      deal.velocity_provenance = mergeProvenant(
+      deal.velocity_provenance = mergeProv(
         deal.velocity_provenance,
         { value: x.deal.velocity, source_file: ref.file, date: ref.date, confidence: 'EXTRACTED' },
         eqVelocity
       )
-      deal.velocity = deal.velocity_provenance.value
+      deal.velocity = mirrorProvenant(deal.velocity_provenance, { ...EMPTY_VELOCITY })
     }
     // MI-4 — the verified numbers lane. Only ever merged when the raw extraction actually carries an
     // amount/close_date (the model is instructed to omit rather than guess); verified against
     // `preparedText ?? ''` — an omitted preparedText fails closed to AMBIGUOUS/'extracted' rather than
     // silently trusting an unverified figure. state 'verified' + confidence EXTRACTED only when the
     // grounding check actually passes; otherwise state stays 'extracted' + confidence AMBIGUOUS — the
-    // money-card render gate (BrainRecordPage's moneyFieldMode / Mars's pipeline-value line /
-    // context.ts's formatDeal) never shows a bare figure for that latter case.
+    // money-card render gate (BrainRecordPage's moneyFieldMode / context.ts's formatDeal) never shows a
+    // bare figure for that latter case.
     if (x.deal.amount) {
       const verified = verifyDealAmount(x.deal.amount, preparedText ?? '')
-      deal.amount = mergeProvenant(
+      deal.amount = mergeProv(
         deal.amount,
         {
           value: { value: x.deal.amount.value, currency: x.deal.amount.currency },
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.amount.quote,
+          quote: groundedQuote(x.deal.amount.quote, preparedText),
           confidence: verified ? 'EXTRACTED' : 'AMBIGUOUS',
           state: verified ? 'verified' : 'extracted'
         },
@@ -407,13 +483,13 @@ export async function mergeExtraction(
     }
     if (x.deal.close_date) {
       const verified = verifyDealCloseDate(x.deal.close_date, preparedText ?? '')
-      deal.close_date = mergeProvenant(
+      deal.close_date = mergeProv(
         deal.close_date,
         {
           value: x.deal.close_date.value,
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.close_date.quote,
+          quote: groundedQuote(x.deal.close_date.quote, preparedText),
           confidence: verified ? 'EXTRACTED' : 'AMBIGUOUS',
           state: verified ? 'verified' : 'extracted'
         },
@@ -489,4 +565,5 @@ export async function mergeExtraction(
   }
 
   await writeGraph(s, graph)
+  return { x, aliasMap: published }
 }

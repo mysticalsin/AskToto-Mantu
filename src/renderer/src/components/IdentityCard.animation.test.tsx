@@ -98,8 +98,15 @@ function mount(reducedMotion = false) {
   let props: CardProps
   const render = (): void => {
     hooks.begin()
-    const tree = IdentityCard({ snapshot: SNAPSHOT, reducedMotion }) as ReactElement<{ children: ReactElement<CardProps> }>
-    const element = tree.props.children as ReactElement<CardProps> & { ref: { current: unknown } }
+    const tree = IdentityCard({ snapshot: SNAPSHOT, reducedMotion }) as ReactElement<{
+      children: ReactElement<CardProps> | ReactElement<CardProps>[]
+    }>
+    const children = tree.props.children
+    const list = (Array.isArray(children) ? children : [children]) as Array<
+      ReactElement<CardProps> & { ref: { current: unknown } }
+    >
+    const element = list.find((child) => child?.props != null && 'aria-pressed' in child.props)
+    if (!element) throw new Error('identity pass surface missing')
     props = element.props
     element.ref.current = card
     hooks.commit()

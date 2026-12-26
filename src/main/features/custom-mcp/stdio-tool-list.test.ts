@@ -5,7 +5,6 @@ import { createCustomMcpService, type CustomMcpWire } from './custom-mcp-service
 import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { createStdioLauncher } from './stdio-launch'
-import { permissiveFs } from './__fixtures__/stdio-test-fs'
 
 const key = (c: string) => c.repeat(64)
 const scope = { ownerKey: key('a'), tenantKey: key('b') }
@@ -24,7 +23,7 @@ const adminWith = (entry: Record<string, unknown>): string =>
     customMcp: {
       allowStdio: true,
       stdioExecutables: [{ path: SERVER, sha256: HASH }],
-      servers: [{ command: { path: SERVER, sha256: HASH, args: [] }, ...entry }]
+      servers: [{ command: { path: SERVER, sha256: HASH }, ...entry }]
     }
   })
 
@@ -63,13 +62,7 @@ function setup(initialAdmin: string) {
     policy: () => readCustomMcpPolicy(adminJson, null, false, 'darwin'),
     secrets: { set: () => undefined, get: () => '', has: () => false },
     wire,
-    stdio: createStdioLauncher({
-      platform: 'darwin',
-      realpath: (p) => p,
-      hashFile: async () => HASH,
-      baseEnv: {},
-      ...permissiveFs([SERVER])
-    }),
+    stdio: createStdioLauncher({ platform: 'darwin', realpath: (p) => p, hashFile: async () => HASH, baseEnv: {} }),
     scope: () => scope,
     now: () => clock
   })

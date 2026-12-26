@@ -1,17 +1,25 @@
+import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import type { SpeechModelCard } from '@shared/speech-model-cards'
+import { resolveSpeechSlot } from '@shared/speech-slot'
 import { Info } from 'lucide-react'
 import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
-import { WhisperQualityRow } from './AiSection'
+import { ActiveSpeechEngine } from './ActiveSpeechEngine'
+import { WhisperQualityRow } from './WhisperQualityRow'
 import { CoreAsrAssetsRow } from './CoreAsrAssetsRow'
 import { OptionalComponentsSection, type OptionalComponentsBridge } from './OptionalComponentsSection'
 import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
-import { parakeetOptionLabel } from './speech-backup-copy'
+import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
+import { SpeechModelCards } from './SpeechModelCards'
+import { SpeechModelCatalog } from './SpeechModelCatalog'
+import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
-type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'>
+type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
+  Partial<Pick<PublicSettings, 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
 
 /** The full set of local-engine controls, hidden by an organization cloud-only profile. */
 export function OnDeviceSpeechSettings({
@@ -26,9 +34,16 @@ export function OnDeviceSpeechSettings({
   bundled: boolean
 }): JSX.Element {
   const speech = useSpeechBackup(bridge)
+  const [models, setModels] = useState<readonly SpeechModelCard[]>([])
+  // Main's answer: a package of any kind can be without Parakeet.
+  const parakeetReady = models.some(
+    (model) => model.id === 'parakeet-v3' && ['in-use', 'selected', 'ready', 'included'].includes(model.state)
+  )
   return (
     <>
-      <CoreAsrAssetsRow />
+      <ActiveSpeechEngine settings={settings} />
+      <SpeechModelCatalog settings={settings} patch={patch} models={models} parakeetReady={parakeetReady} />
+      <CoreAsrAssetsRow backup={speech.backup} />
       {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}
       {speech.lean === true ? (
         <SpeechBackupStatus
@@ -37,15 +52,32 @@ export function OnDeviceSpeechSettings({
           parakeet={speech.parakeet}
           refresh={speech.refresh}
         />
-      ) : speech.lean === false ? (
+      ) : speech.lean === false && settings.asrEngine !== 'cohere' ? (
         <SpeechPackSection bridge={bridge} selectedEngine={settings.asrEngine} />
       ) : null}
       <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
+      <VoxtralAudioModelCard />
+      <SpeechModelCards
+        onUse={(asrEngine) => patch({ asrEngine })}
+        onCards={setModels}
+        choice={[settings.asrEngine, settings.asrLanguage, resolveSpeechSlot(settings)].join()}
+      />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine
-          <FieldHint text="For fresh setup, 8 GB or less selects Parakeet; more than 8 GB selects Whisper. Unknown memory uses Parakeet. Existing choices and organization policy are preserved. Parakeet supports European languages; Whisper supports a wider range of languages. Apple Speech uses the macOS on-device recognizer for live meetings; imports use Whisper. Managed cloud profiles hide these on-device engines and use Cloudflare Nova-3 or Soniox instead.">
+          <FieldHint
+            text={[
+              'Métis picks the speech model for this computer: Parakeet from 6 cores and 16 GB, Cohere Transcribe 2',
+              'from 4 cores and 8 GB for English or French, otherwise Whisper. You can choose another. Parakeet',
+              'follows language changes mid-sentence and supports 25 European languages; a pinned language it lacks',
+              'switches to Whisper automatically. Cohere Transcribe 2 supports 14 languages and downloads when it is',
+              'chosen, for live meetings, Speak to Text, and imports. A choice already made, and organization policy,',
+              'are kept. Apple Speech uses',
+              'the macOS on-device recognizer for live meetings; imports use Whisper. Managed cloud profiles hide',
+              'these on-device engines and use Cloudflare Nova-3 instead.'
+            ].join(' ')}
+          >
             <Info
               size={12}
               className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
@@ -55,14 +87,17 @@ export function OnDeviceSpeechSettings({
         </label>
         <select
           value={settings.asrEngine}
-          onChange={(e) => patch({ asrEngine: e.target.value as 'parakeet' | 'whisper' | 'apple' })}
+          onChange={(e) => patch({ asrEngine: e.target.value as 'parakeet' | 'whisper' | 'apple' | 'cohere' })}
           disabled={settings.managedKeys.includes('asrEngine')}
           aria-label="Transcription engine"
           className={'w-full ' + ctl}
         >
           <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
-          <option value="apple">Apple Speech · on-device{isWindows ? ' (macOS only)' : ''}</option>
+          <option value="cohere">Cohere Transcribe 2 · 14 languages</option>
+          <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
+            {appleSpeechOption(isWindows).label}
+          </option>
         </select>
       </div>
     </>

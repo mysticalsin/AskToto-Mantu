@@ -61,6 +61,12 @@ vi.mock('../llm/local-models', async (importOriginal) => ({
   verifyIntegrity: verifyIntegrityMock
 }))
 
+const pinMock = vi.hoisted(() => vi.fn((_s: unknown, _cap: string, _provider: string, current: string) => current))
+vi.mock('../model-policy-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../model-policy-client')>()),
+  resolveManagedModel: pinMock
+}))
+
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
@@ -143,11 +149,13 @@ describe('brain ingest — provider-degradation paths', () => {
     }
     setSettings({
       meetingsFolder,
+      // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+      providerModels: { anthropic: 'claude-sonnet-4-6' },
       cliConnected: {},
       localLlm: {
         enabled: true,
         modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: false, vision: true }, // summary OFF: the cloud-waterfall branch
+        useFor: { suggest: true, summary: false }, // summary OFF: the cloud-waterfall branch
         fallback: true
       }
     })
@@ -190,10 +198,11 @@ describe('brain ingest — provider-degradation paths', () => {
 
   // ── MQA-022 ────────────────────────────────────────────────────────────────
 
-  it('MQA-022: fails over to local when a provider rejects the credential with no HTTP status in the message', async () => {
+  it('MQA-022: fails over to the next provider when one rejects the credential with no HTTP status in the message', async () => {
     writeFileSync(join(meetingsFolder, 'expired-token.md'), '---\ndate: 2026-02-01\n---\nAcme renewal call.', 'utf8')
-    allowProviders(['anthropic', 'local'])
+    allowProviders(['anthropic', 'openai'])
     setApiKey('anthropic', 'fake-anthropic-key')
+    setApiKey('openai', 'fake-openai-key')
     // Verbatim Dust phrasing (pinned in llm/dust.test.ts): an expired OAuth token surfaces as prose with
     // no status code, because dust.ts passes only `.message` and the 401 is discarded before ingest sees
     // it. The old digit-shaped gate read this as PERMANENT and threw instead of hopping.
@@ -207,7 +216,7 @@ describe('brain ingest — provider-degradation paths', () => {
     await waitForIdle()
 
     expect(readIndex(getSettings()).ingested['expired-token.md']?.ok).toBe(true)
-    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['anthropic', 'local'])
+    expect(createStreamMock.mock.calls.map((c) => c[0].providerId)).toEqual(['anthropic', 'openai'])
   })
 
   it('MQA-022: still refuses to fail over on a deliberate cancel', async () => {
@@ -232,7 +241,7 @@ describe('brain ingest — provider-degradation paths', () => {
   it('MQA-029: indexes through a connected CLI provider that has no configured model id', async () => {
     writeFileSync(join(meetingsFolder, 'codex-only.md'), '---\ndate: 2026-02-03\n---\nAcme pricing call.', 'utf8')
     // The Codex-only install: no API keys, Local AI excluded by policy, so codex-cli is the ONLY thing
-    // that can index this meeting. PROVIDERS['codex-cli'] ships models: [] — resolveModelTier returns ''.
+    // that can index this meeting.
     allowProviders(['codex-cli'])
     setSettings({ cliConnected: { 'codex-cli': true } })
     createStreamMock.mockImplementation(respondJson())
@@ -243,90 +252,26 @@ describe('brain ingest — provider-degradation paths', () => {
     expect(readIndex(getSettings()).ingested['codex-only.md']?.ok).toBe(true)
     expect(createStreamMock).toHaveBeenCalledTimes(1)
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('codex-cli')
-    // Passed through empty exactly as resolved: cli.ts omits -m entirely and lets Codex use its default.
-    expect(createStreamMock.mock.calls[0][0].model).toBe('')
+    // The ladder's model, never the CLI's own (possibly premium) default.
+    expect(createStreamMock.mock.calls[0][0].model).toBe('gpt-6.1-terra')
+  })
+
+  it('tells the transport when a policy pinned the extraction model', async () => {
+    writeFileSync(join(meetingsFolder, 'pinned.md'), '---\ndate: 2026-02-04\n---\nAcme pricing call.', 'utf8')
+    allowProviders(['anthropic'])
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation(respondJson())
+    pinMock.mockImplementation((_s, _cap, _provider, current) => current || 'synthetic-policy-model')
+    try {
+      expect(await startBackfill()).toEqual({ queued: 1 })
+      await waitForIdle()
+    } finally {
+      pinMock.mockImplementation((_s, _cap, _provider, current) => current)
+    }
+    expect(createStreamMock.mock.calls[0][0].modelPinned).toBe(true)
   })
 
   // ── MQA-018 ────────────────────────────────────────────────────────────────
-
-  it('MQA-018: refuses to purge the brain when the only candidate is a local runtime that cannot run', async () => {
-    writeFileSync(join(meetingsFolder, 'indexed.md'), '---\ndate: 2026-02-04\n---\nAcme renewal call.', 'utf8')
-    allowProviders(['local']) // zero cloud candidates: a single-provider install with its one key removed
-    createStreamMock.mockImplementation(respondJson())
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-    expect(listMeetingExtractions(getSettings())).toHaveLength(1)
-
-    // llama-server exhausted its restart budget (or never had the RAM): a session-long lockout that
-    // localBaseReady cannot see, because it only checks provisioning.
-    localRuntimeStateMock.mockReturnValue('unavailable')
-    createStreamMock.mockClear()
-    createStreamMock.mockImplementation(respondError('local runtime unavailable for this session'))
-
-    const result = await startRebuild(getSettings())
-
-    expect(result.error).toContain('Connect an AI provider')
-    expect(result.queued).toBe(0)
-    // The derived store survived: an automatic source-refresh rebuild must never wipe entities/extractions
-    // it is about to discover nothing can recreate.
-    expect(listMeetingExtractions(getSettings())).toHaveLength(1)
-    expect(readIndex(getSettings()).ingested['indexed.md']?.ok).toBe(true)
-    expect(createStreamMock).not.toHaveBeenCalled()
-  })
-
-  it('MQA-018: still rebuilds on local alone while the runtime is healthy', async () => {
-    writeFileSync(join(meetingsFolder, 'healthy-local.md'), '---\ndate: 2026-02-05\n---\nAcme call.', 'utf8')
-    allowProviders(['local'])
-    createStreamMock.mockImplementation(respondJson())
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    // 'stopped' is the normal idle state (the sidecar stops after 15 idle minutes) — it is not a lockout,
-    // so the last-resort fallback must keep authorizing the rebuild that indexes an on-device-only install.
-    const result = await startRebuild(getSettings())
-    await waitForIdle()
-
-    expect(result.error).toBeUndefined()
-    expect(result.queued).toBe(1)
-    expect(readIndex(getSettings()).ingested['healthy-local.md']?.ok).toBe(true)
-  })
-
-  /** The two variants the runtime-state gate above cannot see, because neither ever reaches the sidecar:
-   *  a machine under the model's declared RAM floor (assertRamOk) and a model file whose bytes match the
-   *  manifest's size but not its sha256 (a half-synced or corrupted download). Both throw on EVERY cold
-   *  start, so a purge authorized on "local is configured" deletes a brain that nothing can then recreate. */
-  for (const variant of [
-    {
-      label: 'the machine is under the model RAM floor',
-      error: 'Local model "qwen3.5-0.8b" needs 8 GB of RAM; this machine has 4 GB.'
-    },
-    { label: 'the model file is corrupt', error: 'Local model "qwen3.5-0.8b" (gguf) failed its checksum check.' }
-  ]) {
-    it(`MQA-018: refuses to purge when local is the only candidate and ${variant.label}`, async () => {
-      writeFileSync(join(meetingsFolder, 'precious.md'), '---\ndate: 2026-02-07\n---\nAcme renewal call.', 'utf8')
-      allowProviders(['local'])
-      createStreamMock.mockImplementation(respondJson())
-      expect(await startBackfill()).toEqual({ queued: 1 })
-      await waitForIdle()
-      expect(listMeetingExtractions(getSettings())).toHaveLength(1)
-
-      // 'stopped' is the healthy idle state — the restart-budget lockout is NOT what fails here. The model
-      // simply cannot be loaded, and only the integrity/RAM precheck can tell.
-      localRuntimeStateMock.mockReturnValue('stopped')
-      verifyIntegrityMock.mockRejectedValue(new Error(variant.error))
-      createStreamMock.mockClear()
-
-      const result = await startRebuild(getSettings())
-
-      expect(result.queued).toBe(0)
-      expect(result.error).toContain('cannot load its model')
-      expect(result.error).toContain(variant.error)
-      // The whole point: the derived store is still there, and no re-extraction was ever attempted.
-      expect(listMeetingExtractions(getSettings())).toHaveLength(1)
-      expect(readIndex(getSettings()).ingested['precious.md']?.ok).toBe(true)
-      expect(createStreamMock).not.toHaveBeenCalled()
-    })
-  }
 
   it('MQA-018: a keyed cloud provider rebuilds without paying for the local model precheck', async () => {
     writeFileSync(join(meetingsFolder, 'cloud.md'), '---\ndate: 2026-02-08\n---\nAcme call.', 'utf8')
@@ -412,19 +357,6 @@ describe('brain ingest — provider-degradation paths', () => {
   // fallback, "usually valid JSON" is not good enough: llama-server compiles response_format into a GBNF
   // grammar and masks any token that would break the syntax, making truncation impossible.
   describe('on-device extraction asks for constrained JSON decoding (MQA-100)', () => {
-    it('sends response_format for a LOCAL extraction, so invalid JSON becomes unrepresentable', async () => {
-      writeFileSync(join(meetingsFolder, 'grammar-local.md'), '---\ndate: 2026-01-10\n---\nAcme call.', 'utf8')
-      writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['local'] }), 'utf8')
-      createStreamMock.mockImplementation(respondJson())
-
-      expect(await startBackfill()).toEqual({ queued: 1 })
-      await waitForIdle()
-
-      const localCall = createStreamMock.mock.calls.find((c) => c[0].providerId === 'local')
-      expect(localCall, 'expected a local extraction call').toBeTruthy()
-      expect(localCall![0].responseFormat).toEqual({ type: 'json_object' })
-    })
-
     it('does NOT send it to a cloud provider — never risk a working path to fix one that is not broken', async () => {
       writeFileSync(join(meetingsFolder, 'grammar-cloud.md'), '---\ndate: 2026-01-11\n---\nAcme call.', 'utf8')
       setApiKey('anthropic', 'fake-anthropic-key')

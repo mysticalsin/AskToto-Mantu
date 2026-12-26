@@ -28,7 +28,7 @@ export const WORKSPACE_IPC = {
   search: 'workspace:search'
 } as const
 
-/** PROPOSED bounds. */
+/** Bounds (owner-confirmed 2026-11-12). */
 export const WORKSPACE_PIN_MAX = 12
 export const WORKSPACE_SEARCH_QUERY_MIN = 2
 export const WORKSPACE_SEARCH_QUERY_MAX = 100

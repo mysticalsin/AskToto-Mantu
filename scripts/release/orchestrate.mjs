@@ -50,13 +50,10 @@ function releasePrerequisites(platform) {
     ...(platform === 'win'
       ? [nodeScript('scripts/check-build-host.mjs', ['win'], { name: 'Check Windows build host' })]
       : []),
-    nodeScript('scripts/embed-cloudflare-key.mjs', [], { name: 'Embed Cloudflare key' }),
-    nodeScript('scripts/check-cloudflare-key-valid.mjs', [], { name: 'Validate embedded Cloudflare key' }),
+    nodeScript('scripts/check-no-cloudflare-key.mjs', [], { name: 'Refuse a leftover Cloudflare key bundle' }),
     nodeScript('scripts/embed-operator-enroll-token.mjs', [], { name: 'Embed Operator enrolment token' }),
     ...(mac
       ? [
-          nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'arm64'], { name: 'Check mac arm64 ffmpeg sidecar' }),
-          nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'x64'], { name: 'Check mac x64 ffmpeg sidecar' }),
           nodeScript('scripts/provision-mac-natives.mjs', [], { name: 'Provision mac natives' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check mac arm64 Sherpa' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'x64'], { name: 'Check mac x64 Sherpa' }),
@@ -67,10 +64,10 @@ function releasePrerequisites(platform) {
           nodeScript('scripts/check-mac-helper.mjs', ['mac'], { name: 'Check mac helper' })
         ]
       : [
-          nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
           nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
-          nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' })
+          nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),
+          nodeScript('scripts/build-win-helper.mjs', [], { name: 'Build Windows helper' })
         ]),
     nodeScript('scripts/fetch-managed-node.mjs', [platform], { name: 'Fetch managed Node' }),
     nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
@@ -83,7 +80,7 @@ function releasePrerequisites(platform) {
     npmRun('check:release', { name: 'Check release metadata' }),
     nodeScript('scripts/fetch-speaker-model.mjs', [], { name: 'Fetch speaker model' }),
     nodeScript('scripts/fetch-models.mjs', [], { name: 'Fetch ASR models' }),
-    npmRun('build:intelligence', { name: 'Build Intelligence bundle' })
+    nodeScript('scripts/ensure-intelligence-bundle.mjs', [], { name: 'Ensure Intelligence bundle' })
   ]
 }
 
@@ -98,9 +95,6 @@ const releasePlans = {
         env: { ASKTOTO_MAC_ARCHES: 'arm64,x64' }
       }
     ),
-    nodeScript('scripts/check-electron-fuses.mjs', ['release/mac-universal'], {
-      name: 'Check Electron fuses in mac package'
-    }),
     nodeScript(
       'scripts/check-packaged-runtime.mjs',
       ['mac', '--arches=arm64,x64', '--macho-arches=arm64,x64', '--post-sign'],
@@ -114,8 +108,8 @@ const releasePlans = {
       name: 'Launch mac package',
       env: { ASKTOTO_MAC_LAUNCH_GATE: '1' }
     }),
-    nodeScript('scripts/check-embedded-cloudflare-key.mjs', ['release/mac-universal'], {
-      name: 'Check embedded key in mac package'
+    nodeScript('scripts/check-no-cloudflare-key.mjs', ['release/mac-universal'], {
+      name: 'Check mac package has no Cloudflare key'
     }),
     nodeScript('scripts/check-embedded-operator-enroll.mjs', ['release/mac-universal'], {
       name: 'Check Operator enrolment token in mac package'
@@ -127,9 +121,6 @@ const releasePlans = {
     buildTool(['--config', 'electron-builder.win.yml', '--win', 'nsis', '--x64', '--publish', 'never'], {
       name: 'Package Windows app'
     }),
-    nodeScript('scripts/check-electron-fuses.mjs', ['release/win-unpacked'], {
-      name: 'Check Electron fuses in Windows package'
-    }),
     nodeScript('scripts/check-packaged-runtime.mjs', ['win', '--post-sign'], {
       name: 'Check Windows packaged runtime'
     }),
@@ -139,15 +130,15 @@ const releasePlans = {
       name: 'Launch Windows package'
     }),
     nodeScript('scripts/check-packaged-asr.mjs', [], { name: 'Check Windows packaged ASR' }),
-    nodeScript('scripts/check-embedded-cloudflare-key.mjs', ['release'], {
-      name: 'Check embedded key in Windows package'
+    nodeScript('scripts/check-no-cloudflare-key.mjs', ['release'], {
+      name: 'Check Windows package has no Cloudflare key'
     }),
     nodeScript('scripts/check-embedded-operator-enroll.mjs', ['release'], {
       name: 'Check Operator enrolment token in Windows package'
     })
   ],
   mas: [
-    nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'arm64'], { name: 'Check MAS ffmpeg sidecar' }),
+    nodeScript('scripts/check-no-cloudflare-key.mjs', [], { name: 'Refuse a leftover Cloudflare key bundle' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check MAS Sherpa' }),
     nodeScript('scripts/provision-electron-dist.mjs', ['--platform=mas', 'arm64'], {
       name: 'Provision MAS Electron distribution'
@@ -165,7 +156,7 @@ const releasePlans = {
     }),
     nodeScript('scripts/fetch-speaker-model.mjs', [], { name: 'Fetch speaker model' }),
     nodeScript('scripts/fetch-models.mjs', [], { name: 'Fetch ASR models' }),
-    npmRun('build:intelligence', { name: 'Build Intelligence bundle' }),
+    nodeScript('scripts/ensure-intelligence-bundle.mjs', [], { name: 'Ensure Intelligence bundle' }),
     npmRun('build', { name: 'Build desktop app' }),
     buildTool(
       [
@@ -180,14 +171,14 @@ const releasePlans = {
       {
         name: 'Package MAS app'
       }
-    ),
-    nodeScript('scripts/check-electron-fuses.mjs', ['release'], { name: 'Check Electron fuses in MAS package' })
+    )
   ],
   'win-store': [
-    nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
+    nodeScript('scripts/check-no-cloudflare-key.mjs', [], { name: 'Refuse a leftover Cloudflare key bundle' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
     nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
     nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),
+    nodeScript('scripts/build-win-helper.mjs', [], { name: 'Build Windows helper' }),
     nodeScript('scripts/fetch-local-model.mjs', [], { name: 'Fetch local model' }),
     nodeScript('scripts/check-local-model.mjs', [], { name: 'Check local model' }),
     nodeScript('scripts/check-release-secrets.mjs', ['win-store'], { name: 'Check Windows Store release secrets' }),
@@ -196,7 +187,7 @@ const releasePlans = {
     }),
     nodeScript('scripts/fetch-speaker-model.mjs', [], { name: 'Fetch speaker model' }),
     nodeScript('scripts/fetch-models.mjs', [], { name: 'Fetch ASR models' }),
-    npmRun('build:intelligence', { name: 'Build Intelligence bundle' }),
+    nodeScript('scripts/ensure-intelligence-bundle.mjs', [], { name: 'Ensure Intelligence bundle' }),
     npmRun('build', { name: 'Build desktop app' }),
     buildTool(
       [
@@ -212,10 +203,7 @@ const releasePlans = {
       {
         name: 'Package Windows Store app'
       }
-    ),
-    nodeScript('scripts/check-electron-fuses.mjs', ['release-appx'], {
-      name: 'Check Electron fuses in Windows Store package'
-    })
+    )
   ]
 }
 

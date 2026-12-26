@@ -39,7 +39,7 @@
  *        (defaults: --platform=darwin, arches arm64 x64)
  */
 import { createHash } from 'node:crypto'
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { get as httpsGet } from 'node:https'
 import { pipeline } from 'node:stream/promises'
@@ -129,14 +129,42 @@ function parseShasums(text) {
   return map
 }
 
+async function fetchTextWithRetry(url, attempts = 3) {
+  let lastErr
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      return await fetchText(url)
+    } catch (err) {
+      lastErr = err
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 800 * (i + 1)))
+    }
+  }
+  throw lastErr
+}
+
 async function main() {
   const version = electronVersion()
   const base = `https://github.com/electron/electron/releases/download/v${version}/`
   console.log(`=== provision-electron-dist: electron ${version} (${PLATFORM}) -> ./resources/electron-dist ===`)
 
-  const shasums = parseShasums(await fetchText(`${base}SHASUMS256.txt`))
+  // Layer cache for SHASUMS256.txt (outside resources/electron-dist/): avoids redundant network calls
+  // and GitHub CDN 5xx/618 flakes while STILL verifying every staged zip's actual SHA-256 on disk.
+  const shasumsCacheFile = join(REPO_ROOT, 'build', `.electron-shasums-v${version}.txt`)
+  let shasumsText = ''
+  if (existsSync(shasumsCacheFile)) {
+    shasumsText = readFileSync(shasumsCacheFile, 'utf8')
+  }
+  let shasums = shasumsText ? parseShasums(shasumsText) : new Map()
   if (shasums.size === 0) {
-    throw new Error(`SHASUMS256.txt for v${version} parsed to zero entries — refusing to stage unverified zips.`)
+    shasumsText = await fetchTextWithRetry(`${base}SHASUMS256.txt`, 3)
+    shasums = parseShasums(shasumsText)
+    if (shasums.size === 0) {
+      throw new Error(`SHASUMS256.txt for v${version} parsed to zero entries — refusing to stage unverified zips.`)
+    }
+    mkdirSync(dirname(shasumsCacheFile), { recursive: true })
+    const tmpShasums = `${shasumsCacheFile}.partial`
+    writeFileSync(tmpShasums, shasumsText, 'utf8')
+    renameSync(tmpShasums, shasumsCacheFile)
   }
 
   mkdirSync(OUT_DIR, { recursive: true })

@@ -1,539 +1,270 @@
-import { useMemo } from 'react'
-import { motion } from 'framer-motion'
-import { Link } from 'react-router-dom'
-import type { Commitment, DashboardData, GoingColdRow } from '../types/data'
-import { bandDistribution, ledgerTotals, agingBuckets, type AgeBucketLabel } from '../lib/ledgerstats'
-import { COOLING_DAYS } from '../lib/goingCold'
-import { StatTile } from '../components/charts'
+import { memo, useMemo, useState, type ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import type { DashboardData } from '../types/data'
 import { EmptyState } from '../components/EmptyState'
-import { buildStandLayers, type StandFact } from '../lib/stand-snapshot'
 import { PreCallBrief } from '../components/opportunity/PreCallBrief'
+import { PrepareCall } from '../components/PrepareCall'
+import { Source } from '../components/Source'
+import { unreadCounts, UnreadMeetings } from '../components/UnreadMeetings'
+import { briefInput } from '../lib/briefTarget'
+import { dueText, shortDate } from '../lib/dates'
+import { newMeetings, olderPromises, openPromises, todoRows, type PromiseRow, type Target, type TodoRow } from '../lib/today'
+import { localDay } from '../../../src/shared/brain-decision-labels'
 
-// framer-motion wrapper around the router Link, so the attention rows animate in like every other
-// list on this page while still navigating through HashRouter (raw hash anchors are reserved for
-// the cross-frame embed case).
-const MotionLink = motion.create(Link)
+const PROMISES_SHOWN = 4
+const PAGE = 50
+const panel = 'rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-3'
+const heading = 'text-sm font-semibold uppercase tracking-wide text-white/80'
+const row = 'block rounded-lg border border-white/5 bg-black/20 px-3 py-1.5'
+const more = 'mt-2 text-xs font-semibold text-mantu-light hover:underline'
 
-interface Props {
-  data: DashboardData
+const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+
+function facts(owner: string, label: 'open' | 'quiet', days: number | null, said: string, met: string, today: string, promise: string): string {
+  const when = dueText(said, met, today, promise)
+  return [owner, days !== null && `${label} ${count(days, 'day')}`, when].filter(Boolean).join(' · ')
 }
 
-/**
- * Morning Briefing — the "what do I look at first" landing view. Every number and every reason string
- * on this page is read straight off an existing field (win_likelihood_band, commitment status/date,
- * going-cold freshness, single-threaded flag, velocity signal). Nothing here is an LLM-invented
- * explanation — the "Needs attention" score is just a fixed-weight sum over those real facts, used only
- * to order the list, never displayed as a fabricated metric itself.
- */
-
-const AGING_ORDER: AgeBucketLabel[] = ['>90d', '30-90d']
-const AGING_AGE_LABEL: Record<string, string> = { '>90d': '90+ days open', '30-90d': '30-90 days open' }
-
-interface AttentionItem {
-  bidId: string
-  label: string
-  account: string
-  score: number
-  reasons: string[]
-}
-
-/** Scores each OPEN deal on real, cited signals only. Closed deals don't need morning attention. */
-function buildAttention(data: DashboardData, now: number): AttentionItem[] {
-  const nodesById = new Map(data.account_graph.nodes.map((n) => [n.id, n]))
-  const items: AttentionItem[] = []
-
-  for (const deal of data.deals) {
-    if (deal.outcome !== 'open') continue
-    // Defensive: commitments/velocity are type-required but a real brain record can still omit them
-    // (same guard DealView.tsx already applies) — read unguarded and one absent field would crash here.
-    const commitments = deal.commitments ?? []
-    const broken = commitments.filter((c) => c.status === 'broken').length
-    const veryOld = agingBuckets(commitments, now).buckets.find((b) => b.label === '>90d')?.items.length ?? 0
-    const node = nodesById.get(`deal:${deal.bid_id}`)
-
-    let score = 0
-    const reasons: string[] = []
-
-    if (deal.win_likelihood_band === 'concerning') {
-      score += 3
-      reasons.push('Concerning win likelihood')
-    }
-    if (broken > 0) {
-      score += broken * 2
-      reasons.push(`${broken} broken commitment${broken === 1 ? '' : 's'}`)
-    }
-    if (veryOld > 0) {
-      score += veryOld
-      reasons.push(`${veryOld} commitment${veryOld === 1 ? '' : 's'} open 90+ days`)
-    }
-    if (node?.single_threaded) {
-      score += 2
-      reasons.push('Single-threaded account')
-    }
-    // freshness/days_quiet on a deal node are computed from THAT DEAL's own meeting list
-    // (goingCold.ts) — label it as deal staleness, not account staleness.
-    if (node?.freshness === 'cold') {
-      score += 2
-      reasons.push(`Deal cold · ${node.days_quiet}d quiet`)
-    } else if (node?.freshness === 'cooling') {
-      score += 1
-      reasons.push(`Deal cooling · ${node.days_quiet}d quiet`)
-    }
-    if (deal.velocity?.signal === 'no-hard-date-found') {
-      score += 1
-      reasons.push('No hard date on calendar')
-    }
-
-    if (score > 0) items.push({ bidId: deal.bid_id, label: deal.display_name, account: deal.account, score, reasons })
-  }
-
-  return items.sort((a, b) => b.score - a.score)
-}
-
-interface OwnedCommitment {
-  commitment: Commitment
-  ownerLabel: string
-  /** Hash-link href, or null when the owner doesn't resolve to a real node (rendered as plain text then). */
-  ownerHref: string | null
-}
-
-/** Flattens deal + person commitment ledgers into one list. The same promise can be echoed in both a
- *  deal's ledger and a person's ledger (see StatsView.tsx's dedupeCommitments) — dedupe on
- *  text+by+meeting+date, first occurrence wins, deals checked before people. */
-function flattenCommitments(data: DashboardData, nodeIds: Set<string>): OwnedCommitment[] {
-  const seen = new Set<string>()
-  const out: OwnedCommitment[] = []
-
-  for (const d of data.deals) {
-    for (const c of d.commitments ?? []) {
-      const key = `${c.text}||${c.by}||${c.meeting}||${c.date}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push({ commitment: c, ownerLabel: d.display_name, ownerHref: `/deals?bid=${d.bid_id}` })
-    }
-  }
-  for (const p of data.people) {
-    for (const c of p.commitments ?? []) {
-      const key = `${c.text}||${c.by}||${c.meeting}||${c.date}`
-      if (seen.has(key)) continue
-      seen.add(key)
-      const nodeId = `person:${p.slug}`
-      out.push({ commitment: c, ownerLabel: p.name, ownerHref: nodeIds.has(nodeId) ? `/graph?focus=${nodeId}` : null })
-    }
-  }
-  return out
-}
-
-function StandSection({ data, now }: { data: DashboardData; now: number }) {
-  const stand = useMemo(() => {
-    try {
-      return buildStandLayers(data, now)
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      return {
-        deterministic: {
-          generatedAt: now,
-          answers: [],
-          evidencePayload: {},
-          deterministicHint: 'insufficient' as const
-        },
-        jev: { available: false, label: null, confidence: null, error: msg },
-        explanation: { source: 'none' as const, text: null, citesDeterministic: true },
-        suggestedActionPreviewRequired: true as const
-      }
-    }
-  }, [data, now])
-
+function Todo({ item }: { item: TodoRow }) {
   return (
-    <section
-      className="mb-8 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5"
-      data-metis-stand="1"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-white/95">Where do we stand?</h2>
-          <p className="mt-1 text-sm text-white/50">
-            Deterministic facts from your brain. Jev classifies only - never invents counts.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2 text-[11px] font-semibold uppercase tracking-wide">
-          <span className="rounded-full bg-white/10 px-2.5 py-1 text-white/70">
-            Deterministic · {stand.deterministic.deterministicHint}
-          </span>
-          <span
-            className={`rounded-full px-2.5 py-1 ${
-              stand.jev.available ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-200'
-            }`}
-          >
-            Jev ·{' '}
-            {stand.jev.available && stand.jev.label ? stand.jev.label : 'decision assist unavailable'}
-          </span>
-          <span className="rounded-full bg-white/5 px-2.5 py-1 text-white/50">
-            Explanation · {stand.explanation.source === 'approved_llm' ? 'approved LLM' : 'pending'}
-          </span>
-        </div>
+    <li>
+      <div className={row}>
+        <Link to={`/deals?bid=${item.bid}`} className="block hover:underline">
+          <span className="block text-sm font-medium text-white/95 [overflow-wrap:anywhere]">{item.text}</span>
+          <span className="block text-xs text-white/80">{facts(item.account, item.kind === 'quiet' ? 'quiet' : 'open', item.days, item.said, item.date, localDay(), item.text)}</span>
+        </Link>
+        <Source file={item.meeting} date={item.date} quote={item.quote} said={item.words} />
       </div>
-      <p className="mt-2 text-[11px] text-white/40">Suggested actions require preview before run.</p>
-      {stand.deterministic.answers.length === 0 ? (
-        <p className="mt-3 text-sm text-rose-300" data-metis-stand-error="1">
-          Stand snapshot failed{stand.jev.error ? `: ${stand.jev.error}` : '.'}
+    </li>
+  )
+}
+
+function PromiseLine({ item }: { item: PromiseRow }) {
+  return (
+    <li className={row}>
+      <span className="block text-sm text-white/95 [overflow-wrap:anywhere]">{item.text}</span>
+      <span className="block text-xs text-white/80">{facts([item.who, item.owner].filter(Boolean).join(' · '), 'open', item.days, item.said, item.date, localDay(), item.text)}</span>
+      <Source file={item.meeting} date={item.date} quote={item.quote} said={item.text} />
+    </li>
+  )
+}
+
+/** A list of promises, fifty at a time: two hundred and fifty at once is a wall nobody reads. */
+export function PromiseList({ items }: { items: PromiseRow[] }) {
+  const [limit, setLimit] = useState(PAGE)
+  return (
+    <>
+      <ul className="mt-2 space-y-1.5">
+        {items.slice(0, limit).map((item) => (
+          <PromiseLine key={item.key} item={item} />
+        ))}
+      </ul>
+      {items.length > limit && (
+        <button type="button" onClick={() => setLimit(limit + PAGE)} className={more}>
+          Show {Math.min(PAGE, items.length - limit)} more
+        </button>
+      )}
+    </>
+  )
+}
+
+function TodoList({ first, rest, older }: { first: TodoRow[]; rest: TodoRow[]; older: PromiseRow[] }) {
+  const [all, setAll] = useState(false)
+  const [showOlder, setShowOlder] = useState(false)
+  const total = first.length + rest.length
+  return (
+    <section className={panel} aria-label="To deal with">
+      <h2 className={heading}>To deal with ({total})</h2>
+      {total === 0 ? (
+        <p className="mt-2 text-sm text-white/80">Nothing recent from your meetings needs action.</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5">
+          {(all ? [...first, ...rest] : first).map((item) => (
+            <Todo key={item.bid} item={item} />
+          ))}
+        </ul>
+      )}
+      {rest.length > 0 && (
+        <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={`${more} mr-3`}>
+          {all ? 'Show fewer' : `All (${total})`}
+        </button>
+      )}
+      {older.length > 0 && (
+        <>
+          <button type="button" aria-expanded={showOlder} onClick={() => setShowOlder((v) => !v)} className={`${more} block`}>
+            {count(older.length, 'older promise')}, oldest {count(older[0].days ?? 0, 'day')}
+          </button>
+          {showOlder && <PromiseList items={older} />}
+        </>
+      )}
+      <p className="mt-2 text-xs text-white/60">Dated promises first, then what stands on accounts met in the last 30 days, then the rest.</p>
+    </section>
+  )
+}
+
+function Promises({ yours, theirs, listed }: { yours: PromiseRow[]; theirs: PromiseRow[]; listed: ReadonlySet<string> }) {
+  const [side, setSide] = useState<'yours' | 'theirs'>('yours')
+  const [all, setAll] = useState(false)
+  const items = side === 'yours' ? yours : theirs
+  // The first lines never repeat what the list beside them already says.
+  const fresh = items.filter((p) => !p.old && !listed.has(p.key))
+  const shown = all ? [...fresh, ...items.filter((p) => !fresh.includes(p))] : fresh.slice(0, PROMISES_SHOWN)
+  const tab = (id: 'yours' | 'theirs', label: string): ReactNode => (
+    <button
+      type="button"
+      aria-pressed={side === id}
+      onClick={() => {
+        setSide(id)
+        setAll(false)
+      }}
+      className={`rounded-md px-2.5 py-0.5 text-xs font-semibold ${side === id ? 'bg-mantu text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'}`}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <section className={panel} aria-label="Promises">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className={heading}>Promises</h2>
+        <span className="ml-auto flex gap-1">
+          {tab('yours', `Yours (${yours.length})`)}
+          {tab('theirs', `Theirs (${theirs.length})`)}
+        </span>
+      </div>
+      {shown.length === 0 ? (
+        <p className="mt-2 text-sm text-white/80">
+          {items.length > 0 ? 'No other recent promise.' : side === 'yours' ? 'No open promise from you.' : 'No open promise from them.'}
         </p>
       ) : (
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
-          {stand.deterministic.answers.map((a) => (
-            <div key={a.question} className="rounded-lg border border-white/10 bg-black/20 p-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">
-                {a.question}
-              </div>
-              <p className="mt-1 text-sm text-white/85">{a.summary}</p>
-              <ul className="mt-2 space-y-1 text-xs text-white/55">
-                {a.facts.map((f: StandFact) => (
-                  <li key={f.key + f.kind}>
-                    {f.kind === 'missing' ? (
-                      <span className="text-amber-200/90">
-                        {f.label}: insufficient ({f.reason}) - not 0
-                      </span>
-                    ) : f.kind === 'count' ? (
-                      <span>
-                        {f.label}: <strong className="text-white/80">{f.value}</strong>
-                      </span>
-                    ) : (
-                      <span>
-                        {f.label}: {f.items.join(', ')}
-                        {f.truncated ? ` (+${f.truncated})` : ''}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {a.evidenceLinks.map((l) => (
-                  <Link
-                    key={l.href + l.label}
-                    to={l.href}
-                    className="text-[11px] text-mantu-light underline-offset-2 hover:underline"
-                  >
-                    {l.label}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
+        <PromiseList key={side} items={shown} />
+      )}
+      {items.length > Math.min(fresh.length, PROMISES_SHOWN) && (
+        <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={more}>
+          {all ? 'Show fewer' : `All promises (${items.length})`}
+        </button>
       )}
     </section>
   )
 }
 
-export function BriefingView({ data }: Props) {
-  const now = Date.now()
+function UpdateNow() {
+  if (typeof window === 'undefined' || !window.intelligence?.backfill) return null
+  return (
+    <button
+      type="button"
+      onClick={() => void window.intelligence?.backfill()}
+      className="rounded-md bg-mantu px-3 py-1.5 text-xs font-semibold text-white hover:bg-mantu/90"
+    >
+      Update Intelligence
+    </button>
+  )
+}
 
+/**
+ * Today: what to read two minutes before a call. One box to prepare a call, what needs action in a fixed order,
+ * the open promises, and what the last seven days added. Every line names its meeting and date.
+ */
+export const BriefingView = memo(function BriefingView({ data }: { data: DashboardData }) {
+  const [params, setParams] = useSearchParams()
+  const today = localDay()
+  const todo = useMemo(() => todoRows(data, today), [data, today])
+  const promised = useMemo(() => openPromises(data, today), [data, today])
+  const fresh = useMemo(() => newMeetings(data, today), [data, today])
+  const older = useMemo(() => olderPromises(promised), [promised])
+  const listed = useMemo(() => new Set(todo.first.map((r) => r.key)), [todo])
 
-  const openDeals = useMemo(() => data.deals.filter((d) => d.outcome === 'open'), [data.deals])
-  // Open deals only — every other number on this page is scoped to open work, and a lost deal's
-  // concerning band is not a "this morning" signal.
-  const bands = useMemo(() => bandDistribution(openDeals), [openDeals])
-  const goingCold: GoingColdRow[] = data.going_cold ?? []
+  const picked = params.get('for')
+  const target = useMemo(() => {
+    const [kind, id] = (picked ?? '').split(/:(.*)/s)
+    if (!id) return null
+    const list = kind === 'deal' ? data.deals.map((d) => [d.bid_id, d.display_name]) : (kind === 'person' ? data.people : data.accounts).map((e) => [e.slug, e.name])
+    const label = list.find(([key]) => key === id)?.[1]
+    return label ? ({ kind: kind as Target['kind'], id, label } satisfies Target) : null
+  }, [picked, data])
+  const input = useMemo(() => (target ? briefInput(data, target) : null), [data, target])
+  const open = (next: string | null): void => setParams(next ? { for: next } : {}, { replace: true })
 
-  const attention = useMemo(() => buildAttention(data, now), [data, now])
-
-  const nodeIds = useMemo(() => new Set(data.account_graph.nodes.map((n) => n.id)), [data.account_graph.nodes])
-  const owned = useMemo(() => flattenCommitments(data, nodeIds), [data, nodeIds])
-  // One DEDUPED list feeds both the tiles and the cards below. ingest.ts writes the same promise onto
-  // the deal ledger AND the person ledger whenever `by` matches a named attendee, so a raw concat of
-  // the two counts every such promise twice. That is what the tiles used to do while the cards beneath
-  // them used flattenCommitments (which dedupes on text|by|meeting|date) — so this page printed two
-  // different numbers for the same set, "Broken commitments" disagreeing with "Broken (N)" directly
-  // below it, and its kept rate disagreeing with Stats for identical data.
-  const ledger = useMemo(() => ledgerTotals(owned.map((o) => o.commitment)), [owned])
-  const broken = useMemo(() => owned.filter((o) => o.commitment.status === 'broken'), [owned])
-  const aging = useMemo(() => {
-    const open = owned.filter((o) => o.commitment.status === 'open')
-    // agingBuckets returns the SAME commitment object references it was given, so a reference-keyed
-    // map recovers each bucket item's owner without a second pass or a fragile equality re-derivation.
-    const ownedByCommitment = new Map(open.map((o) => [o.commitment, o]))
-    const bucketed = agingBuckets(open.map((o) => o.commitment), now)
-    const bucketItems = new Map(bucketed.buckets.map((b) => [b.label, b.items]))
-
-    const rows: (OwnedCommitment & { ageLabel: string })[] = []
-    for (const label of AGING_ORDER) {
-      for (const c of bucketItems.get(label) ?? []) {
-        const match = ownedByCommitment.get(c)
-        if (match) rows.push({ ...match, ageLabel: AGING_AGE_LABEL[label] })
-      }
+  if (data.people.length === 0 && data.deals.length === 0 && data.accounts.length === 0) {
+    if (data.ingest_errors.length > 0 || data.unread_meetings?.length) {
+      return (
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <h1 className="mb-6 text-2xl font-semibold text-white/95">Today</h1>
+          <UnreadMeetings data={data} />
+        </div>
+      )
     }
-    // Open commitments whose date can't be parsed never age into a bucket — surface their count so
-    // "No open commitments 30+ days old" can't read as an all-clear while undated promises sit open.
-    return { rows, undated: bucketed.undated.length }
-  }, [owned, now])
-
-  const brainLooksEmpty =
-    (data.people?.length ?? 0) === 0 &&
-    (data.deals?.length ?? 0) === 0 &&
-    (data.accounts?.length ?? 0) === 0
-  if (brainLooksEmpty) {
-    const meetingCount = data.meetings_feed?.length ?? data.status?.meetings ?? 0
-    const meetingHint =
-      meetingCount > 0
-        ? 'Meetings are on disk, but people/accounts/deals were not extracted yet. Click Update Intelligence, then check provider readiness.'
-        : 'Connect your organizational OneDrive/meetings brain and capture or import meetings. Then click Update Intelligence.'
-    // MI-2: the stand must still render on an empty brain (missing is not 0), so it is not hidden
-    // behind the EmptyState.
+    const meetings = data.meetings_feed.length || data.status.meetings
     return (
-      <div className="mx-auto max-w-7xl px-6 py-8">
-        <StandSection data={data} now={now} />
-        <EmptyState
-          title="Today"
-          standfirst="What needs your attention this morning, ranked by real signals already sitting in your data."
-          headline="No people, deals, or accounts in Mantu Intelligence yet."
-          body={meetingHint}
-        />
-      </div>
+      <EmptyState
+        title="Today"
+        standfirst="What to read before a call."
+        headline="No people, deals, or accounts in Mantu Intelligence yet."
+        body={meetings > 0 ? 'Your meetings are saved, but nothing has been read from them yet.' : 'Record or import a meeting first.'}
+        action={<UpdateNow />}
+      />
     )
   }
 
+  const unread = unreadCounts(data)
+  const readUpTo = shortDate(data.meetings_feed.map((m) => m.date).sort().pop(), today)
+  const waiting = unread.failed + unread.waiting
+
   return (
-    <div className="mx-auto max-w-7xl px-6 py-8">
-      {data.ingest_errors.length > 0 && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-6">
-          <Link
-            to="/stats"
-            role="status"
-            className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 transition-colors hover:bg-amber-500/15"
-          >
-            <span aria-hidden="true">⚠</span>
-            <span>
-              {data.ingest_errors.length} meeting{data.ingest_errors.length === 1 ? '' : 's'} failed to index —
-              see details
-            </span>
-          </Link>
-        </motion.div>
+    <div className="mx-auto max-w-7xl px-6 py-3">
+      <h1 className="sr-only">Today</h1>
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-1">
+        <PrepareCall data={data} onPick={(t) => open(`${t.kind}:${t.id}`)} />
+        <p className="py-1.5 text-xs text-white/80">
+          {readUpTo && `Read up to ${readUpTo}`}
+          {waiting > 0 && (
+            <>
+              {readUpTo && ' · '}
+              <Link to="/meetings" className="text-amber-200 underline">
+                {count(waiting, 'meeting')} not read yet
+              </Link>
+            </>
+          )}
+        </p>
+      </div>
+
+      {input ? (
+        <div className="mt-2">
+          <PreCallBrief input={input} onDeal={(bid) => open(`deal:${bid}`)} onClose={() => open(null)} />
+        </div>
+      ) : (
+        <div className="mt-2 grid grid-cols-1 items-start gap-3 lg:grid-cols-5">
+          <div className="lg:col-span-3">
+            <TodoList first={todo.first} rest={todo.rest} older={older} />
+          </div>
+          <div className="lg:col-span-2">
+            <Promises yours={promised.yours} theirs={promised.theirs} listed={listed} />
+          </div>
+        </div>
       )}
 
-      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-6">
-        <h1 className="text-2xl font-semibold text-white/95">Today</h1>
-        <p className="mt-1 text-sm text-white/50">
-          What needs your attention this morning, ranked by real signals already sitting in your data.
-        </p>
-      </motion.div>
-
-      <PreCallBrief data={data} />
-
-      <StandSection data={data} now={now} />
-
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
-        <StatTile label="Open deals" value={openDeals.length} />
-        <StatTile label="Needs attention" value={attention.length} />
-        <StatTile label="Concerning band" value={bands.concerning} />
-        <StatTile label="Going cold" value={goingCold.length} />
-        <StatTile label="Broken commitments" value={ledger.broken} />
-        <StatTile
-          label="Kept rate"
-          value={ledger.keptRate === null ? null : Math.round(ledger.keptRate * 100)}
-          suffix={ledger.keptRate === null ? '' : '%'}
-          hint={ledger.keptRate === null ? 'nothing settled yet' : undefined}
-        />
-      </div>
-
-      <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <div className="space-y-8 lg:col-span-2">
-          <Section title="Needs attention">
-            <Card>
-              {attention.length === 0 ? (
-                <Empty
-                  text={
-                    openDeals.length === 0
-                      ? 'No open deals tracked yet.'
-                      : 'Nothing needs attention right now. Every open deal looks healthy.'
-                  }
-                />
-              ) : (
-                <div className="space-y-2">
-                  {attention.slice(0, 8).map((item, i) => (
-                    <MotionLink
-                      key={item.bidId}
-                      to={`/deals?bid=${item.bidId}`}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: i * 0.04 }}
-                      className="block rounded-lg border border-white/5 bg-black/20 p-3 transition-colors hover:border-mantu/40 hover:bg-white/5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-white/90">{item.label}</span>
-                        <span className="truncate text-[11px] text-white/35">{item.account}</span>
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {item.reasons.map((r) => (
-                          <span
-                            key={r}
-                            className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-white/50"
-                          >
-                            {r}
-                          </span>
-                        ))}
-                      </div>
-                    </MotionLink>
-                  ))}
-                  {attention.length > 8 && (
-                    <p className="pt-1 text-[11px] text-white/30">
-                      +{attention.length - 8} more deal{attention.length - 8 === 1 ? '' : 's'} need attention. See
-                      the Deals view for the full list.
-                    </p>
-                  )}
-                </div>
-              )}
-            </Card>
-          </Section>
-
-          <Section title="Broken &amp; aging commitments">
-            <div className="grid gap-4 md:grid-cols-2">
-              <Card>
-                <CardLabel>Broken ({broken.length})</CardLabel>
-                {broken.length === 0 ? (
-                  <Empty text="No broken commitments." />
-                ) : (
-                  <div className="space-y-2">
-                    {broken.slice(0, 6).map((o, i) => (
-                      <CommitmentRow key={i} owned={o} tone="broken" />
-                    ))}
-                    {broken.length > 6 && (
-                      <p className="pt-0.5 text-[11px] text-white/30">+{broken.length - 6} more broken.</p>
-                    )}
-                  </div>
-                )}
-              </Card>
-              <Card>
-                <CardLabel>Aging open ({aging.rows.length})</CardLabel>
-                {aging.rows.length === 0 ? (
-                  <Empty text="No open commitments 30+ days old." />
-                ) : (
-                  <div className="space-y-2">
-                    {aging.rows.slice(0, 6).map((o, i) => (
-                      <CommitmentRow key={i} owned={o} tone="aging" ageLabel={o.ageLabel} />
-                    ))}
-                    {aging.rows.length > 6 && (
-                      <p className="pt-0.5 text-[11px] text-white/30">+{aging.rows.length - 6} more aging.</p>
-                    )}
-                  </div>
-                )}
-                {aging.undated > 0 && (
-                  <p className="pt-1.5 text-[11px] text-white/30">
-                    +{aging.undated} open commitment{aging.undated === 1 ? '' : 's'} with no parseable date, not
-                    aged above.
-                  </p>
-                )}
-              </Card>
-            </div>
-          </Section>
-        </div>
-
-        <div className="lg:col-span-1">
-          <Section title="Going cold">
-            <Card>
-              {goingCold.length === 0 ? (
-                <Empty text="Nothing going cold. Every mapped relationship has been touched recently." />
-              ) : (
-                <div className="space-y-1.5">
-                  {goingCold.slice(0, 8).map((r) => {
-                    const href = nodeIds.has(r.nodeId) ? `/graph?focus=${r.nodeId}` : null
-                    const body = (
-                      <>
-                        <div className="flex items-center gap-2 text-xs">
-                          <span className="truncate font-medium text-white/85">{r.label}</span>
-                          {r.account && <span className="truncate text-[10px] text-white/35">{r.account}</span>}
-                          <span
-                            className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
-                            style={{ color: r.daysQuiet > COOLING_DAYS ? '#f7768e' : '#e0af68', background: 'rgba(255,255,255,0.06)' }}
-                          >
-                            {r.daysQuiet}d quiet
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-[11px] leading-snug text-white/50">{r.hook}</div>
-                      </>
-                    )
-                    return href ? (
-                      <Link
-                        key={r.nodeId}
-                        to={href}
-                        className="block rounded-md bg-black/20 px-2 py-1.5 hover:bg-white/5"
-                      >
-                        {body}
-                      </Link>
-                    ) : (
-                      <div key={r.nodeId} className="rounded-md bg-black/20 px-2 py-1.5">
-                        {body}
-                      </div>
-                    )
-                  })}
-                  {goingCold.length > 8 && (
-                    <p className="pt-1 text-[11px] text-white/30">
-                      +{goingCold.length - 8} more. See the Relationships view for the full rail.
-                    </p>
-                  )}
-                </div>
-              )}
-            </Card>
-          </Section>
-        </div>
-      </div>
+      <section aria-label="New meetings" className="mt-3 text-xs text-white/80">
+        <h2 className="inline font-semibold uppercase tracking-wide">
+          New since {shortDate(fresh.since, today)} ({count(fresh.rows.length, 'meeting')})
+        </h2>
+        {fresh.rows.slice(0, 3).map((m) => (
+          <span key={m.slug}>
+            {' · '}
+            <Link to={`/meetings?highlight=${m.slug}`} className="text-mantu-light hover:underline">
+              {m.title}, {shortDate(m.date, today)}
+            </Link>
+            {(m.promises > 0 || m.objections > 0) &&
+              `: ${[m.promises > 0 && count(m.promises, 'promise'), m.objections > 0 && count(m.objections, 'objection')].filter(Boolean).join(', ')}`}
+          </span>
+        ))}
+        {fresh.rows.length > 3 && (
+          <span>
+            {' · '}
+            <Link to="/meetings" className="text-mantu-light hover:underline">
+              {fresh.rows.length - 3} more
+            </Link>
+          </span>
+        )}
+      </section>
     </div>
   )
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">{title}</h2>
-      {children}
-    </div>
-  )
-}
-
-function Card({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-      {children}
-    </div>
-  )
-}
-
-function CardLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-3 text-xs font-medium text-white/50">{children}</div>
-}
-
-function Empty({ text }: { text: string }) {
-  return <div className="text-xs text-white/30">{text}</div>
-}
-
-function CommitmentRow({
-  owned,
-  tone,
-  ageLabel,
-}: {
-  owned: OwnedCommitment
-  tone: 'broken' | 'aging'
-  ageLabel?: string
-}) {
-  const { commitment: c, ownerLabel, ownerHref } = owned
-  const badge = tone === 'broken' ? 'Broken' : ageLabel ?? 'Aging'
-  const badgeStyle = tone === 'broken' ? 'bg-rose-500/15 text-rose-300' : 'bg-amber-500/15 text-amber-300'
-  const content = (
-    <div className="rounded-lg border border-white/5 bg-black/20 p-2.5" title={c.quote || undefined}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeStyle}`}>{badge}</span>
-        {c.date && <span className="text-[10px] text-white/35">{c.date}</span>}
-      </div>
-      <p className="mt-1 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-      <div className="mt-1 text-[10px] text-white/40">
-        {ownerLabel} · by {c.by}
-      </div>
-    </div>
-  )
-  return ownerHref ? (
-    <Link to={ownerHref} className="block transition-colors hover:brightness-110">
-      {content}
-    </Link>
-  ) : (
-    content
-  )
-}
+})

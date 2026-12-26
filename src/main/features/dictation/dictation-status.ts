@@ -24,6 +24,7 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   reconcile_required: "The text changed while you spoke, so Métis didn't type.",
   not_ready: 'Dictation is not ready yet. Try again in a moment.',
   microphone_unavailable: 'The microphone is not available.',
+  microphone_denied: 'Allow Métis to use the microphone, then hold the keys again.',
   device_missing: 'No microphone was found.',
   device_lost: 'The microphone was disconnected.',
   device_busy: 'The microphone is in use by another app.',
@@ -31,20 +32,41 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   recognition_unavailable: "Métis couldn't recognize that. Try again.",
   meeting_started: 'A meeting started, so dictation stopped.',
   screen_locked: 'The screen locked, so dictation stopped.',
-  system_suspend: 'The Mac went to sleep, so dictation stopped.',
+  system_suspend: 'The computer went to sleep, so dictation stopped.',
   renderer_reset: 'Métis restarted its window, so dictation stopped.',
   timeout: 'Dictation ran too long and stopped.',
   insertion_unsupported: "Métis can't type into this field, so your words were kept.",
-  insertion_failed: "Métis couldn't type that, so your words were kept."
+  insertion_failed: "Métis couldn't type that, so your words were kept.",
+  copied_instead: "Métis couldn't type here, so your words are copied. Paste them where you want them."
+}
+
+/** Build a bounded, safe refusal sentence when macOS Secure Event Input attributes a blocking app. */
+export function formatSecureInputMessage(appName: string): string | null {
+  const cleaned = appName
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2014\u2013]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48)
+  if (!cleaned) return null
+  if (cleaned.toLowerCase().includes('loginwindow')) {
+    return 'Secure input is locked by loginwindow. Lock and unlock your screen to clear it.'
+  }
+  const msg = `Secure input is active in ${cleaned}, so Métis didn't type.`
+  return msg.length <= DICTATION_STATUS_MESSAGE_MAX ? msg : null
 }
 
 /** The renderer-facing status for a session snapshot. The turn id and the raw reason stay in main. */
 export function toDictationStatus(snapshot: DictationSnapshot): DictationStatus {
-  const copy = snapshot.reason === null ? null : (DICTATION_REASON_COPY[snapshot.reason] ?? null)
+  const secureCopy =
+    snapshot.reason === 'secure_field' && snapshot.secureInputApp
+      ? formatSecureInputMessage(snapshot.secureInputApp)
+      : null
+  const copy = secureCopy ?? (snapshot.reason === null ? null : (DICTATION_REASON_COPY[snapshot.reason] ?? null))
   return {
     revision: snapshot.revision,
     state: snapshot.state,
     message: copy !== null && copy.length <= DICTATION_STATUS_MESSAGE_MAX ? copy : null,
-    enabled: snapshot.enabled
+    enabled: snapshot.enabled,
+    shortcut: snapshot.shortcut
   }
 }

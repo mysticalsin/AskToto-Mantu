@@ -56,6 +56,30 @@ describe('Settings overlay chrome cards', () => {
     expect(css).toMatch(/\.overlay-chrome-diagram--right-edge\.overlay-chrome-diagram--island \.overlay-chrome-diagram__mark/)
   })
 
+  // T1131-013: the Appearance body must not keep a blank band under the preview or under the chrome cards.
+  it('closes the Appearance body gap above the first group and when the chrome note is idle', () => {
+    const appearance = settings.slice(settings.indexOf('title="Appearance"'), settings.indexOf('title="Language"'))
+    expect(appearance).toMatch(/className="settings-appearance-body mt-3 px-1"/)
+    expect(css).toMatch(/\.settings-appearance-body > :first-child \{\n  margin-top: 0;/)
+
+    const politeOpen = (markup: string): string => {
+      const tag = markup.match(/<p\b[^>]*>/g)?.find((candidate) => candidate.includes('aria-live="polite"'))
+      expect(tag).toBeDefined()
+      return tag ?? ''
+    }
+    const top = renderToStaticMarkup(createElement(OverlayChromePicker, {
+      value: 'hide', placement: 'top-center', locked: false, onChange: () => {}
+    }))
+    expect(politeOpen(top)).toMatch(/\shidden(?:=""|='')?(?=[\s>])/)
+    expect(top).not.toContain('Bar is available only at Top center.')
+
+    const edge = renderToStaticMarkup(createElement(OverlayChromePicker, {
+      value: 'island', placement: 'right-edge', locked: false, onChange: () => {}
+    }))
+    expect(edge).toContain('Bar is available only at Top center.')
+    expect(politeOpen(edge)).not.toMatch(/\shidden(?:=""|='')?(?=[\s>])/)
+  })
+
   it('switching overlayLayout patches settings immediately', () => {
     expect(settings).toMatch(/<OverlayChromePicker/)
     expect(settings).toMatch(/overlayLayout: id/)

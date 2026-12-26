@@ -20,7 +20,13 @@ function setup() {
     })),
     report: vi.fn(() => ({ ok: true })),
     setChordRecorderActive: vi.fn(() => ({ ok: true })),
-    dictationStatus: vi.fn(() => ({ revision: 4, state: 'idle' as const, message: null, enabled: true }))
+    dictationStatus: vi.fn(() => ({
+      revision: 4,
+      state: 'idle' as const,
+      message: null,
+      enabled: true,
+      shortcut: 'running' as const
+    }))
   }
   registerVoiceActionsIpc(
     {
@@ -66,7 +72,13 @@ describe('voice actions IPC', () => {
     const { call, runtime } = setup()
     expect(() => call(DICTATION_STATUS_IPC.getState, undefined, false)).toThrow('untrusted sender')
     expect(runtime.dictationStatus).not.toHaveBeenCalled()
-    expect(call(DICTATION_STATUS_IPC.getState)).toEqual({ revision: 4, state: 'idle', message: null, enabled: true })
+    expect(call(DICTATION_STATUS_IPC.getState)).toEqual({
+      revision: 4,
+      state: 'idle',
+      message: null,
+      enabled: true,
+      shortcut: 'running'
+    })
   })
 
   it('the recorder flag forwards the raw payload for the runtime to validate', () => {

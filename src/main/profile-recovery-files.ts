@@ -26,6 +26,7 @@ export function isProfileRecoveryFileName(name: string): boolean {
   return (
     PROFILE_RECOVERY_FIXED_FILES.has(name) ||
     /^key-.+\.bin(?:\.tmp)?$/.test(name) ||
+    name.startsWith('settings.json.damaged-') ||
     ARCHIVED_CREDENTIAL_FILES.some((pattern) => pattern.test(name) || pattern.test(base))
   )
 }
@@ -33,7 +34,7 @@ export function isProfileRecoveryFileName(name: string): boolean {
 /**
  * Whether a profile-root entry is encrypted under this profile's file key, so a freshly minted key could
  * never open it. A plaintext settings.json is deliberately not one: it proves a profile exists, not that
- * secrets would be orphaned.
+ * secrets would be orphaned. A `plain:` key file shares this name; the mint path skips it after reading the prefix.
  */
 export function isEncryptedProfileFileName(name: string): boolean {
   return name === 'auth-session.bin' || /^key-.+\.bin$/.test(name)

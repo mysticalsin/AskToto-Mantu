@@ -57,8 +57,11 @@ export function cloudTrackListeners<T extends CloudTrackNoteSlots>(
   isCurrent: () => boolean,
   themDegraded: { current: CaptureDegraded | null },
   setState: (update: (state: T) => T) => void,
-  /** Main spent its reconnect budget for this track (the lost note is showing); the caller may continue elsewhere. */
-  onLost?: (channel: 'you' | 'them') => void
+  /**
+   * `true` while main is still reconnecting that track, `false` once the budget is spent, and
+   * `undefined` when the track is open again.
+   */
+  onTrack?: (channel: 'you' | 'them', recovering: boolean | undefined) => void
 ): {
   onError: (message: string, info?: { channel: 'you' | 'them'; recovering: boolean }) => void
   onRecovered: (channel: 'you' | 'them') => void
@@ -70,13 +73,14 @@ export function cloudTrackListeners<T extends CloudTrackNoteSlots>(
       const note = cloudTrackErrorNote(info.channel, info.recovering)
       if (info.channel === 'them') themDegraded.current = note
       setState((s) => ({ ...s, error: note.note, captureDegraded: note }))
-      if (!info.recovering) onLost?.(info.channel)
+      onTrack?.(info.channel, info.recovering)
     },
     onRecovered: (channel) => {
       if (!isCurrent()) return
       if (channel === 'them' && themDegraded.current?.note === cloudTrackErrorNote('them', true).note)
         themDegraded.current = null
       setState((s) => afterCloudTrackRecovered(s, channel))
+      onTrack?.(channel, undefined)
     }
   }
 }

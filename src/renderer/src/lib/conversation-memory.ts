@@ -1,3 +1,4 @@
+import { heldQuestion } from './ask-context'
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import type { ChatTurn } from '@shared/ipc'
 import type { AnswerState } from '../state'
@@ -18,10 +19,8 @@ export interface ConversationMemoryRefs {
   lastTurnAt: MutableRefObject<number>
   /** The Ask turn waiting for its answer, keyed by run id. */
   pendingUser: MutableRefObject<{ id: string; q: string } | null>
-  /** Set when the user explicitly stops an answer, so a truncated turn is never recorded. */
-  cancelled: MutableRefObject<boolean>
   /** G49: the conversation mode (one persisted thread each) and the composer the thread is bound to. */
-  persist: { mode: string; input: string; setInput: (text: string) => void }
+  persist: { mode: string; input: string; setInput: (text: string) => void; owner?: string | null }
 }
 
 export interface ConversationMemory {
@@ -42,9 +41,10 @@ export function useConversationMemory(
   askAnswer: AnswerState | null,
   suggest: { answer: AnswerState | null; clear: () => void },
   askFollowUpMemory: boolean | undefined,
+  askSaveConversations: boolean | undefined,
   refs: ConversationMemoryRefs
 ): ConversationMemory {
-  const { history, copilotHistory, lastTurnAt, pendingUser, cancelled, persist } = refs
+  const { history, copilotHistory, lastTurnAt, pendingUser, persist } = refs
   const assistantId = assistantIdForMode(persist.mode)
   useLayoutEffect(() => setActiveMode(persist.mode), [persist.mode])
   const persistence = useConversationPersistence({
@@ -53,8 +53,17 @@ export function useConversationMemory(
     setInput: persist.setInput,
     history,
     lastTurnAt,
-    memoryEnabled: askFollowUpMemory === true
+    memoryEnabled: askFollowUpMemory === true,
+    persistEnabled: askSaveConversations === true,
+    owner: persist.owner
   })
+  useEffect(() => {
+    if (persist.owner === undefined) return
+    history.current = []
+    copilotHistory.current = []
+    lastTurnAt.current = 0
+    pendingUser.current = null
+  }, [persist.owner])
   const suggestAnswer = suggest.answer
   // The latest card and dismiss handler, read when a report arrives; the subscription itself is made once.
   const latest = useRef(suggest)
@@ -69,7 +78,7 @@ export function useConversationMemory(
     const p = pendingUser.current
     if (!p || p.id !== a.id) return
     pendingUser.current = null
-    if (cancelled.current) return // user cancelled — don't record a truncated turn into memory
+    if (a.completion === 'incomplete') return // user cancelled (no error) — don't record a truncated turn
     if (staleRuns.current.includes(a.id)) return
     // The request belongs to the mode it was SENT in. If the mode changed while it ran, it is filed in that mode's own
     // thread and never enters the current mode's follow-up context.
@@ -101,7 +110,7 @@ export function useConversationMemory(
     if (!a || a.streaming || a.error || !a.prompt || staleRuns.current.includes(a.id)) return
     // A suggestion requested in another mode finishing after a switch is not context for the current mode.
     if (!answerThread(a.modeId, assistantId).current) return
-    const question: ChatTurn = { role: 'user', content: a.prompt }
+    const question: ChatTurn = { role: 'user', content: heldQuestion(a.prompt) }
     rememberTurn(question, a.id)
     const next: ChatTurn[] = [...copilotHistory.current, question, { role: 'assistant', content: a.text }]
     copilotHistory.current = next.slice(-12)

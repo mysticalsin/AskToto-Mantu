@@ -1,0 +1,98 @@
+import type { ComponentProps } from 'react'
+import { Radio } from 'lucide-react'
+import type { PublicSettings } from '@shared/ipc'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { COACH_INTENSITIES } from '@shared/live-coach/types'
+import { GATE_BUTTON } from '../../components/live-coach/CoachConsentGate'
+import { ManagedChip } from '../../ui/ManagedChip'
+import { Section } from '../../ui/Section'
+import { ToggleRow } from '../../ui/Toggle'
+
+export function LiveCoachSection({
+  settings,
+  patch,
+  orgCoachingOff,
+  asking = false,
+  onAsk,
+  onAnswer
+}: {
+  settings: PublicSettings
+  patch(p: Partial<PublicSettings>): void
+  orgCoachingOff: boolean
+  /** Turning the coach on asks first: while true the gate shows, the switch stays off, and nothing runs. */
+  asking?: boolean
+  onAsk?(): void
+  onAnswer?(accepted: boolean): void
+}): JSX.Element {
+  const copy = LIVE_COACH_COPY.settings
+  const gate = LIVE_COACH_COPY.consent
+  const section = {
+    title: copy.title,
+    desc: copy.description,
+    chip: settings.liveCoach ? copy.descriptionOn : undefined,
+    icon: Radio,
+    notice: 'consent' as const
+  }
+  const intensityLocked =
+    orgCoachingOff || !settings.liveCoach || asking || settings.managedKeys.includes('liveCoachIntensity')
+  const showConsent =
+    asking && !settings.liveCoach && !orgCoachingOff && !settings.managedKeys.includes('liveCoach')
+  return (
+    <Section {...(section as unknown as ComponentProps<typeof Section>)}>
+      {orgCoachingOff && (
+        <p className="px-1 pb-2 text-[12px] text-[color:var(--cl-muted-foreground)]">{LIVE_COACH_COPY.orgOff}</p>
+      )}
+      <ToggleRow
+        label={copy.toggle}
+        on={settings.liveCoach}
+        onChange={(on) => {
+          // A second click while the question is open stays there. Off cancels it. Accept is what turns it on.
+          if (on) {
+            if (asking) return
+            if (onAsk) onAsk()
+            else patch({ liveCoach: true })
+            return
+          }
+          onAnswer?.(false)
+          if (settings.liveCoach) patch({ liveCoach: false })
+        }}
+        disabled={orgCoachingOff || settings.managedKeys.includes('liveCoach')}
+      />
+      {showConsent && (
+        <div role="group" aria-label={copy.title} data-coach-consent className="flex flex-col gap-2 px-1 py-2">
+          <p className="m-0 text-[13px] text-[color:var(--cl-foreground)]">{gate.settingsText}</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => onAnswer?.(true)} className={GATE_BUTTON}>
+              {gate.accept}
+            </button>
+            <button type="button" onClick={() => onAnswer?.(false)} className={GATE_BUTTON}>
+              {gate.refuse}
+            </button>
+          </div>
+        </div>
+      )}
+      <fieldset disabled={intensityLocked} className="m-0 flex flex-col gap-1 border-0 px-1 py-2">
+        <legend className="flex items-center gap-2 p-0 text-[13px] text-[color:var(--cl-foreground)]">
+          {copy.intensityLabel} <ManagedChip keys={settings.managedKeys} k="liveCoachIntensity" />
+        </legend>
+        {COACH_INTENSITIES.map((level) => (
+          <label
+            key={level}
+            className="no-drag flex items-start gap-2 py-1 text-[13px] text-[color:var(--cl-foreground)]"
+          >
+            <input
+              type="radio"
+              name="live-coach-intensity"
+              value={level}
+              checked={settings.liveCoachIntensity === level}
+              disabled={intensityLocked}
+              onChange={() => patch({ liveCoachIntensity: level })}
+              className="no-drag cl-focus mt-0.5"
+            />
+            <span>{copy[level]}</span>
+          </label>
+        ))}
+      </fieldset>
+    </Section>
+  )
+}

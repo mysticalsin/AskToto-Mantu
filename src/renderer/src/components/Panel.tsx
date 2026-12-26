@@ -61,7 +61,7 @@ export function Panel({ children }: { children: ReactNode }): JSX.Element {
       data-panel-scroll
       {...exitTarget}
       data-surface-exiting={exiting ? '' : undefined}
-      className="glass-strong scroll-thin panel-enter min-h-0 overflow-y-auto overscroll-y-contain rounded-[var(--radius-outer)] px-4 py-3.5"
+      className="glass-strong panel-surface scroll-thin panel-enter min-h-0 overflow-y-auto overscroll-y-contain rounded-[var(--radius-outer)] px-4 py-3.5"
       style={{ maxHeight }}
     >
       {children}

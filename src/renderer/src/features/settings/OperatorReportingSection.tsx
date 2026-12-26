@@ -4,7 +4,8 @@
  *
  * Apple HIG (Settings, Privacy): one plain sentence says what is shared, a detail line names every field, and the
  * status line says what is happening now. Nothing here asks the user to configure anything. The licence card, the
- * Operator address and a legacy secret stay available to IT under a collapsed "Advanced" disclosure.
+ * Operator address and a legacy secret stay available to IT under a collapsed "Advanced" disclosure, shown only with
+ * administrator settings on (specs/006-settings-focus, D-5), as is "Open Operator".
  */
 import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
@@ -14,6 +15,7 @@ import { ctl } from '../../ui/ctl'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { OperatorUrlField } from './OperatorUrlField'
 import { primaryBtnStyle } from './ProductConnections'
+import { useAdminSettings } from './settings-visibility'
 
 export type OperatorReportingState = NonNullable<PublicSettings['operatorReporting']>
 export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
@@ -22,6 +24,7 @@ export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
 export function operatorReportingStatusLine(status: PublicSettings['operatorReporting']): string {
   if (status === 'enrolled') return 'Connected'
   if (status === 'off-by-policy') return 'Turned off by your IT administrator'
+  if (status === 'not-configured') return 'No Operator connected'
   if (status === 'revoked') return 'This device was removed by your administrator'
   return 'Connects automatically when online'
 }
@@ -37,12 +40,17 @@ export function operatorSourceLine(origin: OperatorReportingOrigin): string | nu
 /** Onboarding caption (scene `setup`): informational only, no checkbox, because reporting has no opt-out. */
 export function OperatorReportingCaption({
   settings,
-  visible
+  visible,
+  inline = false
 }: {
   settings: PublicSettings | null | undefined
   visible: boolean
+  /** Just the sentence, to sit inside another line (onboarding's one short note under the rows). */
+  inline?: boolean
 }): JSX.Element | null {
-  if (!visible || settings?.operatorReporting === 'off-by-policy') return null
+  if (!visible || settings?.operatorReporting === 'off-by-policy' || settings?.operatorReporting === 'not-configured')
+    return null
+  if (inline) return <> {OPERATOR_REPORTING_DISCLOSURE}</>
   return (
     <p className="fade-up m-0 max-w-[360px] text-[11px] leading-snug text-[color:var(--color-ink-3)]">
       {OPERATOR_REPORTING_DISCLOSURE}
@@ -79,6 +87,7 @@ export function OperatorReportingSection({
   reportedPatch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
   refreshSettings: () => Promise<void>
 }): JSX.Element {
+  const admin = useAdminSettings()
   const [secretDraft, setSecretDraft] = useState('')
   const [secretSaving, setSecretSaving] = useState(false)
   const [secretError, setSecretError] = useState<string | null>(null)
@@ -96,21 +105,25 @@ export function OperatorReportingSection({
     }
   }
   const off = settings.operatorReporting === 'off-by-policy'
+  // No address is in use, so the reporting disclosure would be untrue. This is not the IT-cleared sentence.
+  const none = settings.operatorReporting === 'not-configured'
 
   return (
     <div className="flex flex-col gap-1">
-      <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">
-        {OPERATOR_REPORTING_DISCLOSURE}
-      </p>
+      {!none && (
+        <p className="m-0 px-1 text-[12px] leading-relaxed text-[color:var(--cl-foreground)]">
+          {OPERATOR_REPORTING_DISCLOSURE}
+        </p>
+      )}
       <p role="status" className="m-0 px-1 text-[12px] font-medium text-[color:var(--cl-foreground)]">
         {operatorReportingStatusLine(settings.operatorReporting)}
       </p>
-      {!off && (
+      {!off && !none && (
         <p className="m-0 px-1 text-[11px] leading-relaxed text-[color:var(--cl-muted-foreground)]">
           {OPERATOR_REPORTING_DETAIL}
         </p>
       )}
-      {settings.operatorConfigured && (
+      {admin && settings.operatorConfigured && (
         <button
           type="button"
           onClick={() => void window.toto.operatorOpen()}
@@ -119,51 +132,54 @@ export function OperatorReportingSection({
           <ExternalLink size={12} /> Open Operator
         </button>
       )}
-      <details className="mt-1 px-1 py-1">
-        <summary className="cl-focus text-[11px] text-[color:var(--cl-muted-foreground)]">
-          Advanced: use a licence from IT
-        </summary>
-        <OperatorLicenseCard refreshSettings={refreshSettings} />
-        <div className="mt-2">
-          <OperatorUrlField
-            value={settings.operatorUrl || ''}
-            disabled={settings.managedKeys.includes('operatorUrl')}
-            patch={reportedPatch}
-          />
-        </div>
-        {settings.operatorLegacyCredentialConfigured && (
+      {admin && (
+        <details className="mt-1 px-1 py-1">
+          <summary className="cl-focus text-[11px] text-[color:var(--cl-muted-foreground)]">
+            Advanced: use a licence from IT
+          </summary>
+          <OperatorLicenseCard refreshSettings={refreshSettings} />
           <div className="mt-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                Legacy ingest secret
-              </span>
-              <input
-                type="password"
-                value={secretDraft}
-                spellCheck={false}
-                autoComplete="off"
-                placeholder="Connection saved. Enter a replacement to change it."
-                disabled={secretSaving || secretLocked}
-                onChange={(e) => setSecretDraft(e.target.value)}
-                className={`${ctl} w-full`}
-              />
-            </label>
-            <button
-              type="button"
-              className={`${primaryBtnStyle} mt-2`}
-              disabled={!secretDraft.trim() || secretSaving || secretLocked}
-              onClick={() => void saveOperatorSecret()}
-            >
-              {secretSaving ? 'Saving…' : 'Save connection'}
-            </button>
-            {secretError && (
-              <p role="alert" className="mt-1 text-[11px] text-[color:var(--cl-destructive)]">
-                {secretError}
-              </p>
-            )}
+            <OperatorUrlField
+              value={settings.operatorUrl || ''}
+              disabled={settings.managedKeys.includes('operatorUrl')}
+              notConfigured={settings.operatorAddressCleared === true}
+              patch={reportedPatch}
+            />
           </div>
-        )}
-      </details>
+          {settings.operatorLegacyCredentialConfigured && (
+            <div className="mt-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                  Legacy ingest secret
+                </span>
+                <input
+                  type="password"
+                  value={secretDraft}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="Connection saved. Enter a replacement to change it."
+                  disabled={secretSaving || secretLocked}
+                  onChange={(e) => setSecretDraft(e.target.value)}
+                  className={`${ctl} w-full`}
+                />
+              </label>
+              <button
+                type="button"
+                className={`${primaryBtnStyle} mt-2`}
+                disabled={!secretDraft.trim() || secretSaving || secretLocked}
+                onClick={() => void saveOperatorSecret()}
+              >
+                {secretSaving ? 'Saving…' : 'Save connection'}
+              </button>
+              {secretError && (
+                <p role="alert" className="mt-1 text-[11px] text-[color:var(--cl-destructive)]">
+                  {secretError}
+                </p>
+              )}
+            </div>
+          )}
+        </details>
+      )}
     </div>
   )
 }

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { net } from 'electron'
@@ -14,6 +13,8 @@ import {
   type LocalModelDownloadState,
   type LocalModelFile
 } from './local-models'
+import { renameWhenFree } from '../infra/storage/durable-write'
+import { sha256OfFile } from '../infra/storage/file-digest'
 
 /**
  * Provisioning for optional Métis Local models. The installed compact model is verified in place and
@@ -77,16 +78,6 @@ export function shouldFetchWeights(modelId: string): boolean {
   return true
 }
 
-function sha256Of(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
-}
-
 /** True when `path` already exists with the pinned size AND hash. */
 async function alreadyValid(path: string, spec: LocalModelFile): Promise<boolean> {
   try {
@@ -94,7 +85,7 @@ async function alreadyValid(path: string, spec: LocalModelFile): Promise<boolean
   } catch {
     return false
   }
-  return (await sha256Of(path)) === spec.sha256
+  return (await sha256OfFile(path)) === spec.sha256
 }
 
 /**
@@ -212,14 +203,15 @@ async function downloadOne(
 
     const size = statSync(partial).size
     if (size !== spec.bytes) throw new Error(`${file}: got ${size} bytes, expected ${spec.bytes}`)
-    const digest = await sha256Of(partial)
+    const digest = await sha256OfFile(partial)
     if (digest !== spec.sha256) {
       throw new Error(`${file}: sha256 ${digest.slice(0, 12)}… does not match the pinned ${spec.sha256.slice(0, 12)}…`)
     }
     // Only now is the file allowed to exist under its real name.
     if (authorize && !(await authorize())) throw new Error('local model authority changed before activation')
-    if (validateCurrent && !validateCurrent()) throw new Error('local model authority changed before activation')
-    renameSync(partial, dest)
+    await renameWhenFree(partial, dest, () => {
+      if (validateCurrent && !validateCurrent()) throw new Error('local model authority changed before activation')
+    })
   } catch (err) {
     ctrl.abort()
     if (output && outputClosed) {

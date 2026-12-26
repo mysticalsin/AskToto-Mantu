@@ -3,8 +3,7 @@
  * Only narrow per-user read scopes are ever requested. Sites.Read.All,
  * Files.Read.All, any *.All, any ReadWrite and .default are refused.
  *
- * Lives in src/shared so the m365 feature and the custom-MCP admin policy validate scopes against ONE allowlist
- * without importing each other's internals (m365/scopes.ts re-exports this module).
+ * Lives in src/shared so the custom-MCP admin policy can validate scopes against this allowlist.
  */
 
 export const M365_BASE_SCOPES = ['openid', 'profile', 'offline_access', 'User.Read'] as const

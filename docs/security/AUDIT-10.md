@@ -174,7 +174,7 @@ This is a single-user desktop app. "RLS on every table" does not apply. Claiming
 
 | Handler | Why it matters |
 |---|---|
-| `listeningState` | Resets Dust conversation, can `prewarmDustConversation` with the Dust key, resets speaker session. No `requireAuth`. |
+| `listeningState` | Resets Dust conversation, resets speaker session. No `requireAuth`. |
 | `askResetContext` | Resets Dust conversation + idle clock. No `requireAuth`. |
 | `askCancel` | Aborts in-flight streams. Lower privilege; still ungated. |
 | `licenseActivate` / `licenseGate` | Intentional (license vs SSO deadlock). Acceptable. Must be rate-limited (item 1). |
@@ -286,7 +286,7 @@ This is below the 8/10 gate. Shipping 1.8.1 on this score would be a process fai
 1. **Unauthenticated `/deactivate` with no rate limit** — seat griefing with a stolen or guessed key + machine ids.
 2. **Cloudflare Worker has no request cap** — leaked proxy key equals unbounded spend.
 3. **Generic license webhooks emit full keys** — one mis-aimed Slack/Zapier URL dumps activatable credentials.
-4. **`listeningState` / `askResetContext` skip `requireAuth`** — SSO wall is not the real gate for Dust prewarm / conversation reset.
+4. **`listeningState` / `askResetContext` skip `requireAuth`**: the SSO wall is not the real gate for Dust conversation reset.
 5. **`askStart` and `/admin/restore` leak `Error.message`** — internals to UI / HTTP client.
 6. **Public `/health.licenseCount`** — free reconnaissance.
 7. **Rate-limit and IPC-deny events are not recorded** — you cannot investigate the attacks item 1 describes.
@@ -344,7 +344,7 @@ Capture / ASR still never call `denyIfLimited`. Overflow on the live path is `ta
 | Admin bearer in `localStorage` | `POST/GET/DELETE /admin/session` sets `metis_admin_session` httpOnly, SameSite=strict, Secure on HTTPS, 12h. `requireAdmin` accepts cookie **or** Bearer. Admin UI uses `credentials: 'same-origin'` only | `license-server/server.test.mjs` |
 | Worker limiter per-isolate | Best-effort Cache API (`caches.default`) with in-memory fallback; injectable cache for Node tests | `cloudflare-proxy/src/index.test.ts` |
 | Raw IPs in attack logs | License-server stderr uses `ip_hash=` (SHA-256 prefix). No tokens / serials / keys | `license-server/server.test.mjs` |
-| asar-embedded product keys | Still residual, not a FAIL. One-command rotation: `npm run rotate:embedded-keys` | `scripts/rotate-embedded-keys.test.ts`, `docs/security/EMBEDDED-KEY-ROTATION.md` |
+| asar-embedded product keys | Still residual, not a FAIL. One-command rotation: `npm run rotate:embedded-keys` (removed in December 2026 with the embedded key) | `scripts/rotate-embedded-keys.test.ts`, `docs/security/EMBEDDED-KEY-ROTATION.md` |
 
 Packaged DevTools remain off (`devEnv` returns undefined when packaged). No change to overlay / onboarding / identity / Intelligence / latency / ASR engines.
 

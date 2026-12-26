@@ -47,7 +47,8 @@ export const METIS_COMMAND_NOTICE_CODES = [
   'app_missing',
   'automation_denied',
   'accessibility_needed',
-  'check_failed'
+  'check_failed',
+  'teams_notice'
 ] as const
 export type MetisCommandNoticeCode = (typeof METIS_COMMAND_NOTICE_CODES)[number]
 export const METIS_COMMAND_SETTINGS_KINDS = ['automation', 'accessibility'] as const
@@ -56,7 +57,13 @@ export const MetisCommandNoticeSchema = z
   .object({
     code: z.enum(METIS_COMMAND_NOTICE_CODES),
     copy: z.string().min(1).max(400),
-    settingsKind: z.enum(METIS_COMMAND_SETTINGS_KINDS).optional()
+    settingsKind: z.enum(METIS_COMMAND_SETTINGS_KINDS).optional(),
+    /** The line stays until dismissed. */
+    sticky: z.boolean().optional(),
+    /** Takes back the waiting line with this code: what it asked for is over. */
+    withdrawn: z.boolean().optional(),
+    /** Meetings whose Teams chat the person may choose to tell; a button each. */
+    offers: z.array(z.string().min(1).max(80)).max(3).optional()
   })
   .strict()
 export type MetisCommandNotice = z.infer<typeof MetisCommandNoticeSchema>
@@ -69,7 +76,8 @@ export type MetisCommandRecoveryNotice = z.infer<typeof MetisCommandRecoveryNoti
 /** Channels for the confirmation card's extras. They live here, not in the shared ipc.ts, which is at its size cap. */
 export const COMMAND_CONFIRM_IPC = {
   notice: 'metis-command:notice',
-  recoveryNotices: 'metis-command:recovery-notices'
+  recoveryNotices: 'metis-command:recovery-notices',
+  postTeamsNotice: 'metis-command:post-teams-notice'
 } as const
 
 export const MetisCommandConfirmationSchema = z

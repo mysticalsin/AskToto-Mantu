@@ -15,7 +15,10 @@ describe('pinWindowOnAllWorkspaces', () => {
     pinWindowOnAllWorkspaces(overlay, 'darwin')
 
     expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
-    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: true })
+    expect(overlay.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
   })
 
   it('pins a replacement window independently', () => {

@@ -1,32 +1,26 @@
 /**
  * engine.ts — the on-device speech-pack engine (M2-0475).
- *
  * Layout under `rootDir` (userData/speech-packs):
- *
  *   .staging/<id>/<version>/   files land here, each verified before it gets its real name
  *   .staging/<id>/work/        archive download and extraction scratch (removed before activation)
  *   <id>/<version>/            the activated pack — appears by ONE rename of the staging directory
  *   <id>/active.json           written last, via a temporary file and a rename
- *
  * ACTIVATION ORDER, AND WHY IT IS SAFE TO KILL THE PROCESS BETWEEN ANY TWO STEPS
- *
  *   1. every file in staging re-verified (length + sha256)
  *   2. the injected self-test decodes the pinned fixture to non-empty text
  *   3. an existing <id>/<version> is renamed aside to <version>.old-<ts>   (never deleted first)
  *   4. rename staging -> <id>/<version>      (atomic: the directory is whole or absent)
  *   5. write active.json.tmp, rename to active.json, and retain the aside until a verified later startup
- *
  * A marker exists only after step 4 completed, and step 4 only runs on a fully verified, self-tested set,
  * so no crash can leave a marker without a complete directory or a half-filled directory behind a marker.
  * A crash between 4 and 5 leaves a complete but unmarked directory; startup never activates it. An explicit
  * repair/resume plan must verify and self-test it again before promotion.
  * Cancel is checked before the self-test, before activation, after the marker switch and before 'ready'.
- *
  * State and events carry component ids, byte counts and error kinds only — no path, transcript, audio or
  * user text ever enters a state, an event or a log line.
  */
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { constants } from 'node:fs'
+import { constants, lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { renameWhenFree } from '../../../infra/storage/durable-write'
 import { dirname, join } from 'node:path'
 import { adoptExtracted, createArchiveSink, type ExtractArchive } from './archive'
 import {
@@ -36,7 +30,6 @@ import {
   nearestExistingPath,
   pathExists as exists,
   reuseVerifiedFiles,
-  sha256File,
   sizeOf,
   type DownloadDeps,
   type DownloadTiming
@@ -69,6 +62,7 @@ import { createSpeechPackStateEvents, type SpeechPackState, type SpeechPackState
 import { SpeechPackOperationQueue } from './operation-queue'
 import { evictGuarded, type SpeechPackEvictResult } from '../offload/evict-pack'
 import { removeTreeSettling, sweepAside } from '../offload/fs-evict'
+import { sha256OfFile } from '../../../infra/storage/file-digest'
 
 export const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
 export const EMIT_INTERVAL_MS = 250
@@ -204,7 +198,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     for (const file of c.files) {
       const path = fileAt(dir, file.path)
       if (!(await filePathIsRegular(dir, file.path))) return false
-      if ((await sizeOf(path)) !== file.bytes || (await sha256File(path)) !== file.sha256) return false
+      if ((await sizeOf(path)) !== file.bytes || (await sha256OfFile(path)) !== file.sha256) return false
     }
     return true
   }
@@ -241,7 +235,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     await activationStep('marker-tmp-written')
     await assertActivationAuthorized(c, signal)
     assertAuthorized(c, signal)
-    await rename(`${markerPath(c)}.tmp`, markerPath(c))
+    await renameWhenFree(`${markerPath(c)}.tmp`, markerPath(c))
     await activationStep('marker-written')
   }
 
@@ -524,7 +518,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     for (const f of c.files) {
       const path = fileAt(staging, f.path)
       if (!(await filePathIsRegular(staging, f.path))) throw new SpeechPackError('tamper', 'staged path is unsafe')
-      if ((await sizeOf(path)) !== f.bytes || (await sha256File(path)) !== f.sha256) missing.push(f)
+      if ((await sizeOf(path)) !== f.bytes || (await sha256OfFile(path)) !== f.sha256) missing.push(f)
     }
 
     // Everything below the disk check writes to disk; nothing above it does.
@@ -544,7 +538,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
         let archiveVerified = false
         if (archiveSize === source.archive.bytes) {
           try {
-            archiveVerified = (await sha256File(archiveDest)) === source.archive.sha256
+            archiveVerified = (await sha256OfFile(archiveDest)) === source.archive.sha256
           } catch {
             // A failed read cannot count as trusted space already held for the pinned archive.
           }
@@ -585,7 +579,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
         const path = fileAt(staging, file.path)
         if (!(await filePathIsRegular(staging, file.path)))
           throw new SpeechPackError('tamper', 'reused staged path is unsafe')
-        if ((await sizeOf(path)) !== file.bytes || (await sha256File(path)) !== file.sha256) missing.push(file)
+        if ((await sizeOf(path)) !== file.bytes || (await sha256OfFile(path)) !== file.sha256) missing.push(file)
       }
     }
 
@@ -643,17 +637,17 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
     for (const file of c.files) {
       const path = fileAt(staging, file.path)
       if (!(await filePathIsRegular(staging, file.path))) throw new SpeechPackError('tamper', 'staged path is unsafe')
-      if ((await sizeOf(path)) !== file.bytes || (await sha256File(path)) !== file.sha256) {
+      if ((await sizeOf(path)) !== file.bytes || (await sha256OfFile(path)) !== file.sha256) {
         await rm(path, { force: true })
         throw new SpeechPackError('tamper', 'staged file does not match its pin')
       }
     }
     await activationStep('staged-verified')
-
     // Cancel wins at every step: it is checked again before the self-test and before the activation rename.
     assertAuthorized(c, signal)
     set(c.id, { status: 'self-testing' })
     let decoded = ''
+    let failure = 'self-test decoded no text'
     try {
       decoded = (
         await runPinnedSpeechPackSelfTest({
@@ -665,12 +659,12 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
           selfTest: options.selfTest
         })
       ).trim()
-    } catch {
-      decoded = ''
+    } catch (error) {
+      failure = `self-test failed: ${error instanceof Error ? error.message : 'unknown'}`.slice(0, 160)
     }
     assertAuthorized(c, signal)
-    // A verified set that cannot decode the fixture is not a usable pack.
-    if (decoded.trim() === '') throw new SpeechPackError('tamper', 'self-test decoded no text')
+    // A verified set that cannot decode the fixture is not usable; the reason is content-free and audited.
+    if (decoded === '') throw new SpeechPackError('tamper', failure)
     await activationStep('self-tested')
 
     await assertActivationAuthorized(c, signal)
@@ -686,14 +680,14 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
       if (await exists(dest)) {
         await assertActivationAuthorized(c, signal)
         assertAuthorized(c, signal)
-        await rename(dest, aside)
+        await renameWhenFree(dest, aside)
         movedAside = true
         await activationStep('old-moved-aside')
         await assertActivationAuthorized(c, signal)
       }
       await assertActivationAuthorized(c, signal)
       assertAuthorized(c, signal)
-      await rename(staging, dest)
+      await renameWhenFree(staging, dest)
       promoted = true
       await activationStep('renamed')
       await writeMarker(c, signal)
@@ -731,7 +725,13 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
           set(id, { status: 'paused' })
         }
       } else if (err instanceof SpeechPackError) {
-        set(id, { status: 'error', kind: err.kind, requiredBytes: err.requiredBytes, freeBytes: err.freeBytes })
+        set(id, {
+          status: 'error',
+          kind: err.kind,
+          detail: err.detail ?? err.message,
+          requiredBytes: err.requiredBytes,
+          freeBytes: err.freeBytes
+        })
       } else {
         set(id, { status: 'error', kind: 'http' })
       }

@@ -1,0 +1,1 @@
+"```python\ndef reverse_string(s: str) -> str:\n    return s[::-1]\n```"

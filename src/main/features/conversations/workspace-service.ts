@@ -57,8 +57,8 @@ export interface WorkspaceServiceDeps {
   now(): number
   /** The owner's assistants with their archive flag and name (system assistants included). Throws when unreadable. */
   assistants(): Promise<ReadonlyArray<{ id: string; archived: boolean; name?: string }>>
-  /** The saved meetings' own file names. Throws when they cannot be read. */
-  meetings(): Promise<readonly string[]>
+  /** The saved meetings' own file names, null while their folder does not answer. Throws when they cannot be read. */
+  meetings(): Promise<readonly string[] | null>
   remote(): { epoch: number; active: boolean; ttlMs: number }
   /** Phase tokens and counts only: never a query, a snippet, a turn, an id or an assistant name. */
   audit?(phase: WorkspaceAuditPhase, detail: { reason?: string; count?: number }): void

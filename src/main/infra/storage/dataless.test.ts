@@ -6,10 +6,13 @@ import { join } from 'node:path'
 
 vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
 vi.mock('../../mac-helper', () => ({ macStatFlagsSpawnSpec: vi.fn() }))
+// On GitHub's Windows machine the program is really there: every test here has none unless it says otherwise.
+vi.mock('../process/win-helper', () => ({ winHelperSpec: vi.fn(() => null), refuseWinHelper: vi.fn() }))
 
 import { auditLog, mainLog } from '../../logger'
 import { macStatFlagsSpawnSpec } from '../../mac-helper'
 import { WINDOWS_POWERSHELL } from '../../win-security'
+import { refuseWinHelper, winHelperSpec } from '../process/win-helper'
 import {
   presenceFromStFlags,
   presenceFromWinAttributes,
@@ -45,7 +48,10 @@ describe('presenceFromStFlags', () => {
     { hex: '0x40000020', flags: 0x40000020, expected: 'dataless' } // SF_DATALESS + UF_COMPRESSED
   ]
 
-  it.each(table)('flags $hex decodes to $expected (SF_DATALESS marks cloud-only, UF_COMPRESSED alone is local)', ({ flags, expected }) => {
+  it.each(table)('flags $hex decodes to $expected (SF_DATALESS marks cloud-only, UF_COMPRESSED alone is local)', ({
+    flags,
+    expected
+  }) => {
     expect(presenceFromStFlags(flags)).toBe(expected)
   })
 
@@ -121,10 +127,36 @@ describe('createDatalessDetector', () => {
   })
 
   const versionChanges: Array<[string, Partial<Omit<FileVersion, 'path'>>]> = [
-    ['mtimeMs', { mtimeMs: 2_000 }],
+    ['mtimeMs (moved backwards)', { mtimeMs: 1 }],
     ['ctimeMs', { ctimeMs: 2_000 }],
     ['size', { size: 20 }]
   ]
+
+  // Mantu laptop (2026-11-18): the meetings folder itself and files Métis writes were re-probed after every write,
+  // each a PowerShell spawn of 0.5-4.6 s. Eviction to cloud-only changes attributes and ctime, never mtime, so a file
+  // already known local whose content was just rewritten (mtime moved forward) is still local.
+  it('keeps a locally rewritten file (cached local, newer mtime) local without probing', async () => {
+    const probe = vi.fn<PresenceProbe>(async (paths) => paths.map(byName))
+    const detector = createDatalessDetector(probe)
+    const f = fileVersion('/a/local.md')
+    await detector.classify([f])
+    const rewritten = { ...f, mtimeMs: f.mtimeMs + 5_000, ctimeMs: f.ctimeMs + 5_000, size: f.size + 7 }
+    const result = await detector.classify([rewritten])
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(result.get('/a/local.md')).toBe('local')
+    // The new version is what is cached now.
+    await detector.classify([rewritten])
+    expect(probe).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-probes a cloud-only file even when its mtime moved forward', async () => {
+    const probe = vi.fn<PresenceProbe>(async (paths) => paths.map(byName))
+    const detector = createDatalessDetector(probe)
+    const f = fileVersion('/a/dataless.md')
+    await detector.classify([f])
+    await detector.classify([{ ...f, mtimeMs: f.mtimeMs + 5_000 }])
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
 
   it.each(versionChanges)('re-probes a file whose %s changed', async (_label, change) => {
     const probe = vi.fn<PresenceProbe>(async (paths) => paths.map(byName))
@@ -250,7 +282,11 @@ describe('createDatalessDetector', () => {
     const okProbe = vi.fn<PresenceProbe>(async (paths) => paths.map((): ContentPresence => 'local'))
     await createDatalessDetector(okProbe).classify([fileVersion(secretPath)])
 
-    const allCalls = [...vi.mocked(auditLog).mock.calls, ...vi.mocked(mainLog.warn).mock.calls, ...vi.mocked(mainLog.info).mock.calls]
+    const allCalls = [
+      ...vi.mocked(auditLog).mock.calls,
+      ...vi.mocked(mainLog.warn).mock.calls,
+      ...vi.mocked(mainLog.info).mock.calls
+    ]
     expect(allCalls.length).toBeGreaterThan(0)
     for (const call of allCalls) {
       expect(JSON.stringify(call)).not.toContain('SECRET-MEETING-TITLE')
@@ -321,20 +357,16 @@ describe('darwin wire protocol (stand-in helper)', () => {
     expect([...result.values()]).toEqual(['unknown', 'unknown'])
   })
 
-  it(
-    'a helper that never answers is abandoned at the deadline and classify settles with unknown',
-    async () => {
-      vi.mocked(macStatFlagsSpawnSpec).mockReturnValue({
-        command: process.execPath,
-        args: ['-e', "require('node:fs').readFileSync(0); setInterval(() => {}, 1000)"]
-      })
+  it('a helper that never answers is abandoned at the deadline and classify settles with unknown', async () => {
+    vi.mocked(macStatFlagsSpawnSpec).mockReturnValue({
+      command: process.execPath,
+      args: ['-e', "require('node:fs').readFileSync(0); setInterval(() => {}, 1000)"]
+    })
 
-      const result = await classifyWithDarwinProbe(['/x/a.md'])
+    const result = await classifyWithDarwinProbe(['/x/a.md'])
 
-      expect([...result.values()]).toEqual(['unknown'])
-    },
-    15_000
-  )
+    expect([...result.values()]).toEqual(['unknown'])
+  }, 15_000)
 
   it('a helper that exits without reading a large stdin raises no unhandled EPIPE', async () => {
     vi.mocked(macStatFlagsSpawnSpec).mockReturnValue({ command: process.execPath, args: ['-e', 'process.exit(0)'] })
@@ -381,7 +413,10 @@ const WIN_STAND_IN =
   `const out = paths.map((p) => { const w = words[require('node:path').basename(p)]; return w === undefined ? 'null' : String(w) })\n` +
   `process.stdout.write('[' + out.join(',') + ']')`
 
-async function classifyWithWinProbe(paths: string[], spawnSpec = { command: process.execPath, args: ['-e', WIN_STAND_IN] }) {
+async function classifyWithWinProbe(
+  paths: string[],
+  spawnSpec = { command: process.execPath, args: ['-e', WIN_STAND_IN] }
+) {
   return createDatalessDetector(presenceProbeFor('win32', { spawnSpec })).classify(paths.map((p) => fileVersion(p)))
 }
 
@@ -399,9 +434,60 @@ describe('win32 wire protocol (stand-in helper)', () => {
   ]
 
   it.each(brokenHelpers)('a helper that %s leaves every file unknown', async (_label, script) => {
-    const result = await classifyWithWinProbe(['/x/a.md', '/x/b.md'], { command: process.execPath, args: ['-e', script] })
+    const result = await classifyWithWinProbe(['/x/a.md', '/x/b.md'], {
+      command: process.execPath,
+      args: ['-e', script]
+    })
 
     expect([...result.values()]).toEqual(['unknown', 'unknown'])
+  })
+})
+
+describe("win32: Métis's own program first, PowerShell in the same call", () => {
+  const node = (script: string) => ({ command: process.execPath, args: ['-e', script] })
+  const answers = (words: string) => node(`require('node:fs').readFileSync(0); process.stdout.write('${words}')`)
+  /** The program says cloud-only and PowerShell says local, so the verdicts name who answered. */
+  const classify = (timeoutMs?: number) =>
+    createDatalessDetector(presenceProbeFor('win32', { spawnSpec: answers('[128,128]'), timeoutMs })).classify(
+      ['/x/a.md', '/x/b.md'].map((p) => fileVersion(p))
+    )
+
+  afterEach(() => {
+    vi.mocked(winHelperSpec).mockReset().mockReturnValue(null)
+  })
+
+  it('takes the answer of the program and does not ask PowerShell', async () => {
+    vi.mocked(winHelperSpec).mockReturnValue(answers('[4096,4096]'))
+
+    const result = await classify()
+
+    expect([...result.values()]).toEqual(['dataless', 'dataless'])
+    expect(winHelperSpec).toHaveBeenCalledWith('stat-attributes')
+    expect(refuseWinHelper).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['cannot start', { command: join(tmpdir(), 'metis-no-such-program.exe'), args: [] }],
+    ['cannot do the job (exit 3)', node("require('node:fs').readFileSync(0); process.exit(3)")],
+    ['prints garbage', answers('not json')],
+    ['answers the wrong count', answers('[0]')]
+  ])('a program that %s is refused and PowerShell answers', async (_label, program) => {
+    vi.mocked(winHelperSpec).mockReturnValue(program)
+
+    const result = await classify()
+
+    expect([...result.values()]).toEqual(['local', 'local'])
+    expect(refuseWinHelper).toHaveBeenCalledWith('stat-attributes', expect.any(String))
+    expect(auditLog).not.toHaveBeenCalled()
+  })
+
+  it('a program over the time limit is refused, and the caller does not wait a second time', async () => {
+    vi.mocked(winHelperSpec).mockReturnValue(node('setInterval(() => {}, 1000)'))
+
+    const result = await classify(500)
+
+    expect([...result.values()]).toEqual(['unknown', 'unknown'])
+    expect(refuseWinHelper).toHaveBeenCalledWith('stat-attributes', expect.any(String))
   })
 })
 
@@ -453,7 +539,12 @@ it.runIf(process.platform === 'win32')(
       } catch {
         execFileSync(
           WINDOWS_POWERSHELL,
-          ['-NoProfile', '-NonInteractive', '-Command', '[IO.File]::SetAttributes($env:FIXTURE, [IO.FileAttributes]::Offline)'],
+          [
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            '[IO.File]::SetAttributes($env:FIXTURE, [IO.FileAttributes]::Offline)'
+          ],
           { env: { ...process.env, FIXTURE: offlineFile } }
         )
       }
@@ -468,7 +559,9 @@ it.runIf(process.platform === 'win32')(
       }
       const files = [localFile, offlineFile, unicodeFile, missingFile].map(versionOf)
 
-      const detector = createDatalessDetector(presenceProbeFor('win32', { timeoutMs: WIN_COLD_RUNNER_PROBE_TIMEOUT_MS }))
+      const detector = createDatalessDetector(
+        presenceProbeFor('win32', { timeoutMs: WIN_COLD_RUNNER_PROBE_TIMEOUT_MS })
+      )
       const result = await detector.classify(files)
 
       expect(result.get(localFile)).toBe('local')

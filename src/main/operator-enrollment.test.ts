@@ -309,6 +309,20 @@ describe('after a heartbeat', () => {
 })
 
 describe('operatorReportingStatusFor', () => {
+  it('reports not-configured when no https Operator address is set', () => {
+    const prior = process.env.METIS_OPERATOR_URL
+    try {
+      process.env.METIS_OPERATOR_URL = ''
+      expect(operatorReportingStatusFor({})).toBe('not-configured')
+      expect(operatorReportingStatusFor({ operatorReportingToken: LICENSE })).toBe('not-configured')
+      delete process.env.METIS_OPERATOR_URL
+      expect(operatorReportingStatusFor({})).toBe('not-configured')
+    } finally {
+      if (prior === undefined) delete process.env.METIS_OPERATOR_URL
+      else process.env.METIS_OPERATOR_URL = prior
+    }
+  })
+
   it('maps the four UI states', () => {
     expect(operatorReportingStatusFor({ operatorUrl: BASE })).toBe('pending')
     expect(operatorReportingStatusFor({ operatorUrl: BASE, operatorReportingToken: LICENSE })).toBe('enrolled')

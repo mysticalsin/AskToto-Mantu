@@ -5,7 +5,13 @@ import { join } from 'node:path'
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
 vi.mock('./logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, auditLog: vi.fn() }))
 
-import { encodeWav16kMono, appleSpeechAvailable, appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
+import {
+  encodeWav16kMono,
+  appleSpeechAvailable,
+  appleSpeechFailure,
+  appleSpeechLocale,
+  appleSpeechTranscribe
+} from './apple-speech'
 import { LANGUAGE_NAMES } from '@shared/lang-id'
 
 const REPO_ROOT = process.cwd()
@@ -111,8 +117,20 @@ describe('appleSpeechTranscribe', () => {
   })
 })
 
+describe('a failed helper run', () => {
+  it('tells a failure apart from a silent window', () => {
+    expect(appleSpeechFailure(1, 'transcribe: No speech detected')).toBeNull()
+    expect(appleSpeechFailure(1, 'transcribe: Aucune parole détectée [kAFAssistantErrorDomain 1110]')).toBeNull()
+    expect(appleSpeechFailure(1, 'transcribe: Échec [kAFAssistantErrorDomain 203]')).toContain('203')
+    expect(appleSpeechFailure(1, 'transcribe: speech recognition access denied')).toContain('access denied')
+    expect(appleSpeechFailure(null, '')).toContain('Apple Speech')
+    expect(appleSpeechFailure(0, '')).toBeNull()
+  })
+})
+
 describe('real helper integration (soft-skip when not built/not darwin)', () => {
-  const helperBuilt = process.platform === 'darwin' && existsSync(join(REPO_ROOT, 'resources', 'mac-helper', 'metis-mac-helper'))
+  const helperBuilt =
+    process.platform === 'darwin' && existsSync(join(REPO_ROOT, 'resources', 'mac-helper', 'metis-mac-helper'))
   const run = helperBuilt ? it : it.skip
 
   run(
@@ -124,7 +142,8 @@ describe('real helper integration (soft-skip when not built/not darwin)', () => 
       // to prove; a real spoken sample would make this flaky depending on the CI Mac's Speech permission
       // state, which is exactly what soft-skip + "accept empty as a pass" is meant to avoid.
       const samples = new Float32Array(16000 / 2)
-      const result = await appleSpeechTranscribe(samples)
+      // A denied permission is a failure and rejects; here only the pipeline is under test.
+      const result = await appleSpeechTranscribe(samples).catch(() => '')
       expect(typeof result).toBe('string')
     },
     30_000

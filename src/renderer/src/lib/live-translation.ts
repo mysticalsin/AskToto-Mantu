@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
 
 /** What the live view keeps per line: the translation and the revision of the line it was made from. */
@@ -91,13 +91,50 @@ export function translationFor(
   return entry && entry.revision === (line.revision ?? 1) ? entry : null
 }
 
+/** What the preload bridge offers: one subscription that delivers every push until its returned stop is called. */
+export type LiveTranslationBridge = (listen: (event: LiveTranslationAction) => void) => () => void
+
+export interface LiveTranslationStore {
+  subscribe(listener: () => void): () => void
+  getSnapshot(): LiveTranslationState
+}
+
+/**
+ * The live translation state and its bridge subscription; both live for the window, across every mount of the live
+ * view. `bridge` is read lazily so a host without the bridge (a test shell, the onboarding preview) simply has no
+ * translation.
+ */
+export function createLiveTranslationStore(bridge: () => LiveTranslationBridge | undefined): LiveTranslationStore {
+  let state = EMPTY_LIVE_TRANSLATION
+  let stop: (() => void) | null = null
+  const listeners = new Set<() => void>()
+  const apply = (event: LiveTranslationAction): void => {
+    const next = reduceLiveTranslation(state, event)
+    if (next === state) return
+    state = next
+    for (const listener of listeners) listener()
+  }
+  return {
+    subscribe(listener) {
+      listeners.add(listener)
+      // Attached once and kept: main pushes each translation once and never resends, so the entries must outlive the
+      // live view the way App keeps the transcript lines. A host that had no bridge yet is retried on the next mount.
+      if (!stop) stop = bridge()?.(apply) ?? null
+      return () => void listeners.delete(listener)
+    },
+    getSnapshot: () => state
+  }
+}
+
+const liveTranslationStore = createLiveTranslationStore(() =>
+  typeof window.toto?.onTranslation === 'function' ? (listen) => window.toto.onTranslation(listen) : undefined
+)
+
 /** Subscribes to the live translation channel. Renders nothing until the user picks a language in Settings. */
 export function useLiveTranslation(): LiveTranslationState {
-  const [state, dispatch] = useReducer(reduceLiveTranslation, EMPTY_LIVE_TRANSLATION)
-  useEffect(() => {
-    // A host without the bridge (a test shell, the onboarding preview) simply has no translation.
-    if (typeof window.toto?.onTranslation !== 'function') return undefined
-    return window.toto.onTranslation((event) => dispatch(event))
-  }, [])
-  return state
+  return useSyncExternalStore(
+    liveTranslationStore.subscribe,
+    liveTranslationStore.getSnapshot,
+    liveTranslationStore.getSnapshot
+  )
 }

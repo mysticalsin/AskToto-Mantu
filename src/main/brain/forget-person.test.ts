@@ -1,20 +1,60 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import {
+  DealEntitySchema,
+  MeetingExtractionSchema,
+  PersonEntitySchema,
+  type MeetingExtraction,
+  type MeetingRef
+} from '@shared/brain'
 
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
-const wiki = vi.hoisted(() => ({ fail: false }))
+const wiki = vi.hoisted(() => ({ fail: false, refuse: false }))
+const copies = vi.hoisted(() => ({ unreadable: 0 }))
+const silentReads = vi.hoisted(() => new Set<string>())
+vi.mock('../transcripts', async (orig) => {
+  const real = await orig<typeof import('../transcripts')>()
+  return {
+    ...real,
+    readSavedFile: (path: string): string => {
+      if (silentReads.has(path)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
+      return real.readSavedFile(path)
+    }
+  }
+})
+vi.mock('./retract-copies', async (orig) => {
+  const real = await orig<typeof import('./retract-copies')>()
+  return {
+    ...real,
+    scrubCopies: async (...args: Parameters<typeof real.scrubCopies>) => {
+      const out = await real.scrubCopies(...args)
+      return { ...out, unverifiable: out.unverifiable + copies.unreadable }
+    }
+  }
+})
 vi.mock('./publish', async (orig) => {
   const real = await orig<typeof import('./publish')>()
   return {
     ...real,
     removeFromWiki: (...args: Parameters<typeof real.removeFromWiki>) => {
       if (wiki.fail) throw new Error('synthetic wiki failure')
+      if (wiki.refuse) return Promise.resolve(false)
       return real.removeFromWiki(...args)
     }
   }
@@ -23,8 +63,10 @@ vi.mock('./publish', async (orig) => {
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { mergeEntities, readCorrectionsJournal, rejectCommitment, replayCorrections } from './corrections'
 import { recordCommitmentMark, readHumanMarks } from './human-marks'
+import { readDealDecisions, recordDealDecision } from './deal-decisions'
+import type { DealDecision } from '@shared/brain-decision'
 import { mergeExtraction } from './merge-extraction'
-import { publishAll } from './publish'
+import { publishAll, publishEntity, wikiDir } from './publish'
 import {
   brainDir,
   listEntities,
@@ -33,14 +75,18 @@ import {
   readGraph,
   readIndex,
   readMeetingExtraction,
+  purgeBrain,
   readPerson,
   slugify,
+  writeDeal,
   writeIndex,
-  writeMeetingExtraction
+  writeMeetingExtraction,
+  writePerson
 } from './store'
 import { forgetPerson, personIdHash, scrubExtractionOf } from './forget-person'
 import { makeMatcher } from './forget-scrub'
 import { isSuppressed, suppressForgotten } from './forget-suppress'
+import { retainExtraction } from './retention-stage'
 import { brainPreservedRelDir } from './brain-root'
 import { commitmentKey } from './entity-values'
 
@@ -54,6 +100,22 @@ const A = '2026-06-01_100000-alpha-call.md'
 const B = '2026-06-02_100000-bravo-call.md'
 const R = '2026-06-03_100000-interview.md'
 const NAME = 'Quentin Vale'
+
+const METRICS = {
+  talk_ratio_you: 0.5,
+  words_you: 40,
+  words_others: 60,
+  unattributed_share: 0,
+  questions_you: 3,
+  open_questions_you: 1,
+  longest_monologue_you_words: 20,
+  longest_monologue_you_seconds: 20,
+  interruptions_by_you: null,
+  interruptions_of_you: null,
+  next_step_agreed: true,
+  next_step_dated: true,
+  next_step_source: 'none'
+}
 
 let folder: string
 let s: Settings
@@ -249,7 +311,10 @@ function filesContaining(...needles: string[]): string[] {
 
 beforeEach(async () => {
   audit.mockClear()
+  wiki.refuse = false
+  copies.unreadable = 0
   wiki.fail = false
+  silentReads.clear()
   useStorageForTests()
   folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
   s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true } as Settings
@@ -278,6 +343,20 @@ describe('forgetPerson', () => {
     expect(second.ok && second.found && second.complete).toBe(true)
     expect(readPerson(s, 'quentin-vale')).toBeNull()
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('does not count a page it could not remove as removed', async () => {
+    // Publishing off: every page step is then a removal, so each one is refused. A rewritten page would be a real one.
+    s.publishBrainPages = false
+    wiki.refuse = true
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r).toMatchObject({ complete: false, counts: { wiki_pages: 0 } })
+  })
+
+  it('reports how many saved copies it could not read', async () => {
+    copies.unreadable = 2
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r).toMatchObject({ complete: true, counts: { unverifiable: 2 } })
   })
 
   it('leaves no trace of the person in any store, while everyone else survives', async () => {
@@ -315,25 +394,38 @@ describe('forgetPerson', () => {
   it('drops the call metrics of a call that had the person as its only counterpart', () => {
     const x = MeetingExtractionSchema.parse({
       people: [{ name: NAME, role: null, org: null }],
-      call_metrics: {
-        talk_ratio_you: 0.5,
-        words_you: 40,
-        words_others: 60,
-        unattributed_share: 0,
-        questions_you: 3,
-        open_questions_you: 1,
-        longest_monologue_you_words: 20,
-        longest_monologue_you_seconds: 20,
-        interruptions_by_you: null,
-        interruptions_of_you: null,
-        next_step_agreed: true,
-        next_step_dated: true,
-        next_step_source: 'none'
-      }
+      call_metrics: METRICS
     })
     const r = scrubExtractionOf(x, makeMatcher([NAME]))
     expect(r.x.call_metrics).toBeUndefined()
     expect(r.x.people).toEqual([])
+  })
+
+  it('reads the transcript to drop the metrics of a call that had the person as its only counterpart when the model named nobody', async () => {
+    const S = '2026-06-04_100000-solo-call.md'
+    const D = '2026-06-05_100000-duo-call.md'
+    const turn = (t: string, who: string, text: string): string => `**[${t}] ${who}:** ${text}`
+    const opening = [
+      turn('10:00:00', 'You', 'What does your approval process look like?'),
+      turn('10:00:20', `Them (${NAME})`, 'The price is too high.')
+    ]
+    writeFileSync(join(folder, S), [meetingMd('solo', '2026-06-04'), ...opening].join('\n'))
+    writeFileSync(
+      join(folder, D),
+      [meetingMd('duo', '2026-06-05'), ...opening, turn('10:00:30', 'Them (Dana Roe)', 'Dana here.')].join('\n')
+    )
+    for (const [f, d] of [
+      [S, '2026-06-04'],
+      [D, '2026-06-05']
+    ] as const)
+      await writeMeetingExtraction(
+        s,
+        slugify(f),
+        MeetingExtractionSchema.parse({ source_file: f, date: d, call_metrics: METRICS })
+      )
+    expect((await forgetPerson(s, 'quentin-vale')).ok).toBe(true)
+    expect(readMeetingExtraction(s, slugify(S))!.call_metrics).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(D))!.call_metrics).toBeDefined()
   })
 
   it('scrubs the correction journal into content-free tombstones, the marks, and every copy', async () => {
@@ -352,6 +444,49 @@ describe('forgetPerson', () => {
     expect(Object.keys(marks.commitmentStatus)).toEqual([`acme-core::${commitmentKey('Schedule the review')}`])
     expect(existsSync(`${brainDir(s)}.backup-v1`)).toBe(false)
     expect(filesContaining('quentin')).toEqual([])
+  })
+
+  it('drops a deal decision whose reason names the person and keeps the others, copies included', async () => {
+    const base: DealDecision = {
+      result: 'lost',
+      decided_on: '2026-06-10',
+      reason_category: 'authority',
+      reason: 'Quentin Vale left the company.',
+      evidence: [A],
+      at: '2026-06-10T10:00:00.000Z'
+    }
+    const other: DealDecision = { ...base, reason: 'Budget was frozen.' }
+    await recordDealDecision(s, 'acme-core', base)
+    await recordDealDecision(s, 'other-deal', other)
+    const copy = join(brainDir(s), 'deal-decisions.corrupt-9.json')
+    writeFileSync(copy, JSON.stringify({ v: 1, decisions: { 'acme-core': base, 'other-deal': other } }))
+    await forgetPerson(s, 'quentin-vale')
+    expect(Object.keys((await readDealDecisions(s)).decisions)).toEqual(['other-deal'])
+    expect(Object.keys(JSON.parse(readFileSync(copy, 'utf8')).decisions)).toEqual(['other-deal'])
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('takes the notes that name the person out of the index, and leaves the others', async () => {
+    const idx = readIndex(s)
+    const others = 'Person "Dana Roe" is linked to multiple accounts: Acme, Bolt'
+    await writeIndex(s, {
+      ...idx,
+      warnings: ['Person "Quentin Vale" is linked to multiple accounts: Acme, Bolt', others]
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+
+    expect(readIndex(s).warnings).toEqual([others])
+  })
+
+  it('finishes, and says a copy could not be read, when this version cannot read the index at all', async () => {
+    const newer = '{"schema_version":999,"warnings":["Person \\"Quentin Vale\\" is linked to multiple accounts"]}'
+    writeFileSync(join(brainDir(s), 'index.json'), newer)
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true, counts: { unverifiable: 1 } })
+
+    expect(readPerson(s, 'quentin-vale')).toBeNull()
+    expect(readFileSync(join(brainDir(s), 'index.json'), 'utf8')).toBe(newer)
   })
 
   it('keeps the receipt content-free: counts and a short id hash, never the name', async () => {
@@ -375,6 +510,164 @@ describe('forgetPerson', () => {
 
   it('refuses an empty request', async () => {
     expect((await forgetPerson(s, '  ')).ok).toBe(false)
+  })
+})
+
+describe('forgetPerson while the disk does not answer', () => {
+  function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY'): void {
+    const ask = (path: string): string => {
+      if (silent(path)) throw Object.assign(new Error('no answer'), { code })
+      return path
+    }
+    useStorageForTests({
+      fs: {
+        readdir: async (path) => readdir(ask(path)),
+        readFile: async (path) => readFile(ask(path)),
+        readFileBounded: async (path) => readFile(ask(path)),
+        realpath: async (path) => realpath(path),
+        stat: async (path) => stat(ask(path)),
+        lstat: async (path) => {
+          const stats = await lstat(ask(path))
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
+      }
+    })
+  }
+
+  /** An entity that has nothing to do with the person, and whose file stays silent. */
+  async function silentBystander(): Promise<void> {
+    await writePerson(s, 'bo-larsen', PersonEntitySchema.parse({ id: 'bo-larsen', name: 'Bo Larsen' }))
+    noAnswer((path) => basename(path) === 'bo-larsen.json', 'EIO')
+  }
+
+  it('is not finished while the index is silent: a note in it may name him', async () => {
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: false })
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ found: true, complete: true })
+  })
+
+  /** What still names him, apart from the person files a retry needs. */
+  const stillNamed = (): string[] => {
+    const entities = join(brainDir(s), 'entities', 'person').replace(folder, '')
+    return filesContaining('quentin', 'vale').filter((path) => !path.startsWith(entities))
+  }
+
+  it('erases him everywhere it can when an unrelated file is silent, and a later run completes', async () => {
+    await silentBystander()
+
+    const first = await forgetPerson(s, 'quentin-vale')
+
+    expect(first).toMatchObject({ ok: true, found: true, complete: false })
+    expect(stillNamed()).toEqual([])
+    expect(readPerson(s, 'quentin-vale')).not.toBeNull() // still names the forms, for the next run
+
+    useStorageForTests()
+    await publishAll(s) // his record is still there: neither his page nor his index line comes back
+    expect(stillNamed()).toEqual([])
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('removes the page of a silent record that names him, and keeps the pages of others', async () => {
+    const deal = DealEntitySchema.parse({
+      id: 'side-deal',
+      name: 'Side Deal',
+      account: 'Acme',
+      stage: '',
+      commitments: [{ text: 'Call back', by: NAME, meeting: B }]
+    })
+    await writeDeal(s, 'side-deal', deal)
+    await publishEntity(s, 'deal', 'side-deal')
+    const page = join(wikiDir(s), 'deals', 'side-deal.md')
+    expect(readFileSync(page, 'utf8')).toContain(NAME)
+    // Neither the gateway nor a direct read gets an answer. The old time makes the record be read, not remembered.
+    const record = join(brainDir(s), 'entities', 'deal', 'side-deal.json')
+    utimesSync(record, new Date(0), new Date(0))
+    silentReads.add(record)
+    noAnswer((path) => path === record, 'EIO')
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: false })
+
+    expect(existsSync(page)).toBe(false)
+    expect(existsSync(join(wikiDir(s), 'people', 'dana-roe.md'))).toBe(true)
+
+    // The disk answers again and the pages are written before the erasure is run again: the record still names him.
+    silentReads.clear()
+    useStorageForTests()
+    await publishAll(s)
+    expect(readFileSync(page, 'utf8')).toContain('Side Deal')
+    expect(readFileSync(page, 'utf8')).not.toMatch(/quentin|vale/i)
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('is not complete while a stored reading gives no answer, and no card names him from then on', async () => {
+    const reading = join(brainDir(s), 'meetings', `${slugify(A)}.json`)
+    utimesSync(reading, new Date(0), new Date(0)) // so that it is read, not remembered
+    silentReads.add(reading)
+    noAnswer((path) => path === reading, 'EIO')
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: false })
+
+    silentReads.clear()
+    useStorageForTests()
+    await publishAll(s)
+    expect(stillNamed()).toEqual([reading.replace(folder, '')])
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('is complete when a stored reading is damaged and nothing can tell where the files are', async () => {
+    writeFileSync(join(brainDir(s), 'meetings', `${slugify(A)}.json`), '{"people"')
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'unknown'])) }
+    })
+
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ ok: true, found: true, complete: true })
+
+    useStorageForTests()
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('leaves someone whose name is one of his aliases on the pages', async () => {
+    const his = readPerson(s, 'quentin-vale')
+    if (!his) throw new Error('not seeded')
+    await writePerson(s, 'quentin-vale', { ...his, aliases: [...his.aliases, 'Robin'] })
+    const robin = { id: 'robin', name: 'Robin', meetings: [ref(B, '2026-06-02')] }
+    await writePerson(s, 'robin', PersonEntitySchema.parse(robin))
+    const listed = (): boolean => readFileSync(join(wikiDir(s), 'index.md'), 'utf8').includes('people/robin.md')
+
+    await silentBystander()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: false })
+    expect(listed()).toBe(true)
+
+    useStorageForTests()
+    expect(await forgetPerson(s, 'quentin-vale')).toMatchObject({ complete: true })
+    await publishAll(s)
+    expect(listed()).toBe(true)
+    expect(existsSync(join(wikiDir(s), 'people', 'robin.md'))).toBe(true)
+  })
+
+  it('does not call a name unknown while a silent file may be theirs', async () => {
+    await silentBystander()
+    expect((await forgetPerson(s, 'nobody-here')).ok).toBe(false)
+  })
+
+  it('removes his own page when the confidential check gets no answer', async () => {
+    const page = join(wikiDir(s), 'people', 'quentin-vale.md')
+    expect(existsSync(page)).toBe(true)
+    // The meetings folder cannot be listed, so no page can be written again.
+    noAnswer((path) => path === folder, 'EBUSY')
+
+    const result = await forgetPerson(s, 'quentin-vale')
+
+    expect(result).toMatchObject({ ok: true, found: true, complete: false })
+    expect(existsSync(page)).toBe(false)
+    // The index cannot be written again either, and the old one lists him.
+    expect(existsSync(join(wikiDir(s), 'index.md'))).toBe(false)
+    expect(stillNamed()).toEqual([])
   })
 })
 
@@ -403,6 +696,7 @@ describe('no resurrection after the erasure', () => {
     await forgetPerson(s, 'quentin-vale')
     const text = readFileSync(join(brainDir(s), 'forgotten.json'), 'utf8')
     expect(text).not.toMatch(/quentin|vale/i)
+    expect(JSON.parse(text).unfinished).toEqual([]) // pages are written without a second look again
     expect(isSuppressed(s, 'Dana Roe')).toBe(false)
     const clean = MeetingExtractionSchema.parse({ people: [{ name: 'Dana Roe', role: null, org: null }] })
     expect(suppressForgotten(s, clean)).toEqual({ extraction: clean, changed: 0 })
@@ -414,5 +708,74 @@ describe('no resurrection after the erasure', () => {
     expect(listEntities(s, 'person')).not.toContain('quentin-vale')
     expect(listEntities(s, 'person')).not.toContain('q-vale')
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('a rebuild of the brain keeps the person suppressed', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    expect(isSuppressed(s, NAME)).toBe(true)
+    expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    expect(isSuppressed(s, NAME)).toBe(true)
+    const again = MeetingExtractionSchema.parse({
+      people: [
+        { name: NAME, role: 'COO', org: 'Acme' },
+        { name: 'Dana Roe', role: 'CFO', org: 'Acme' }
+      ],
+      commitments: [{ text: 'Quentin Vale will call back', by: NAME, quote: '', confidence: 'EXTRACTED' }],
+      signals: [{ kind: 'positive', statement: 'good', quote: 'Quentin Vale agreed', confidence: 'EXTRACTED' }]
+    })
+    const { extraction, changed } = suppressForgotten(s, again)
+    expect(changed).toBeGreaterThan(0)
+    await mergeExtraction(s, extraction, ref(B, '2026-06-02'))
+    expect(listEntities(s, 'person')).not.toContain('quentin-vale')
+  })
+
+  it('a re-extracted call that had the person as its only counterpart or candidate keeps no metrics and no recruiting evidence', async () => {
+    await forgetPerson(s, 'quentin-vale')
+    const again = MeetingExtractionSchema.parse({
+      people: [{ name: NAME, role: 'COO', org: 'Acme' }],
+      call_type: { category: 'recruiting', source: 'mode', confidence: 1 },
+      call_metrics: METRICS,
+      recruiting: { candidate: NAME, role: 'COO', evidence: [], questions: [] },
+      retain_until: '2027-01-01'
+    })
+    const { extraction, changed } = suppressForgotten(s, again)
+    expect(changed).toBeGreaterThan(0)
+    expect(extraction.people).toEqual([])
+    expect(extraction.call_metrics).toBeUndefined()
+    expect(extraction.recruiting).toBeUndefined()
+    expect(extraction.retain_until).toBeUndefined()
+    expect(extraction.call_type?.category).toBe('recruiting')
+  })
+
+  it("the ingest gate reads the transcript's counterparts when the model named nobody", async () => {
+    await forgetPerson(s, 'quentin-vale')
+    const solo = [
+      '---',
+      'type: meeting-transcript',
+      'mode: "sales"',
+      'date: 2026-06-04',
+      '---',
+      '',
+      '**[10:00:00] You:** What does your approval process look like?',
+      '**[10:00:20] Them (Quentin Vale):** The price is too high.',
+      '**[10:00:40] You:** I will send the proposal by Friday.'
+    ].join('\n')
+    const fresh = MeetingExtractionSchema.parse({ source_file: '2026-06-04_100000-solo.md', date: '2026-06-04' })
+    const out = retainExtraction(s, fresh, solo, solo)
+    expect(out.retention_skipped).toBeUndefined()
+    expect(out.call_metrics).toBeUndefined()
+    const pair = solo.replace('**[10:00:40] You:**', '**[10:00:30] Them (Dana Roe):** Dana here.\n**[10:00:40] You:**')
+    expect(retainExtraction(s, fresh, pair, pair).call_metrics).toBeDefined()
+  })
+})
+
+describe("the user's own ledger", () => {
+  it("cannot be forgotten: 'you' is a word every record holds", async () => {
+    await writePerson(s, 'you', PersonEntitySchema.parse({ id: 'you', name: 'You' }))
+    const before = filesContaining('you').length
+    const result = await forgetPerson(s, 'you')
+    expect(result.ok).toBe(false)
+    expect(readPerson(s, 'you')).not.toBeNull()
+    expect(filesContaining('you').length).toBe(before)
   })
 })

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { audioSourceForTracks, createListenCaptureState, listenSpeechEngine } from './listen-capture-state'
+import { THEM_LOST_MSG } from './listen-notes'
+import {
+  audioSourceForTracks,
+  createListenCaptureState,
+  degradedAfterMicRecovery,
+  listenSpeechEngine,
+  micRecoveredState,
+  systemAudioWanted
+} from './listen-capture-state'
 
 describe('Listen capture contract state', () => {
   it.each([
@@ -50,7 +58,7 @@ describe('Listen capture contract state', () => {
 
   it('maps actual cloud providers distinctly and refuses unknown or unconfigured engines', () => {
     expect(listenSpeechEngine('cloud', 'cloudflare-nova3')).toBe('cloudflare-nova3')
-    expect(listenSpeechEngine('cloud', 'soniox')).toBe('soniox')
+    expect(listenSpeechEngine('cloud', 'soniox')).toBeNull()
     expect(listenSpeechEngine('cloud', 'deepgram-nova3')).toBe('deepgram-nova3')
     expect(listenSpeechEngine('cloud', 'unconfigured')).toBeNull()
     expect(listenSpeechEngine('cloud', 'future-provider')).toBeNull()
@@ -92,11 +100,44 @@ describe('Listen capture contract state', () => {
   })
 })
 
+describe('a mic recovery while the far side is lost too', () => {
+  const MIC_LOST = 'Microphone input stopped'
+  const mic = { side: 'you', note: MIC_LOST, permission: false } as const
+  const slots = { error: MIC_LOST, captureDegraded: mic }
+
+  it('records the far side as lost when the mic comes back and system audio is wanted but not captured', () => {
+    // The failed system retry was a no-op while the mic note held the slot, so no them cause was remembered.
+    expect(degradedAfterMicRecovery(mic, null, true, false)).toMatchObject({ side: 'them', permission: false })
+    expect(micRecoveredState(slots, [MIC_LOST], null, true, false).captureDegraded).toMatchObject({ side: 'them' })
+  })
+
+  it('keeps the more specific remembered cause, and clears when nothing is lost', () => {
+    const remembered = { side: 'them', note: 'Needs Screen Recording permission', permission: true } as const
+    expect(degradedAfterMicRecovery(mic, remembered, true, false)).toEqual(remembered)
+    expect(degradedAfterMicRecovery(mic, null, true, true)).toBeNull()
+    expect(degradedAfterMicRecovery(mic, null, false, false)).toBeNull()
+  })
+})
+
 describe('audioSourceForTracks', () => {
   it('maps requested tracks back to the source, assuming both when unknown', () => {
     expect(audioSourceForTracks(['microphone', 'system'])).toBe('both')
     expect(audioSourceForTracks(['microphone'])).toBe('mic')
     expect(audioSourceForTracks(['system'])).toBe('system')
     expect(audioSourceForTracks([])).toBe('both')
+  })
+})
+
+describe('systemAudioWanted: mic-only never reconnects system audio', () => {
+  const missing = { side: 'them', note: 'Screen Recording is off. Listening to your microphone only.', permission: true } as const
+  it('is false when the far side never opened (the mic-only note holds the slot)', () => {
+    expect(systemAudioWanted(true, missing)).toBe(false)
+  })
+  it('is true when the far side was captured and then lost, or nothing is wrong', () => {
+    expect(systemAudioWanted(true, { side: 'them', note: THEM_LOST_MSG, permission: false })).toBe(true)
+    expect(systemAudioWanted(true, null)).toBe(true)
+  })
+  it('is false when system audio was never asked for', () => {
+    expect(systemAudioWanted(false, null)).toBe(false)
   })
 })

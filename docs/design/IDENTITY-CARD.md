@@ -231,8 +231,8 @@ accent. Do not invent a light pass in this change.
 
 # Architecture (locked)
 
-One license product. This extends `src/main/license.ts` and
-`license-server/`. It does not create a second license system.
+One license product. This extends `src/main/license.ts`. The self-hosted
+server tree is removed. Operator licences stay. This is not a second system.
 
 ## Offline-first signed license
 
@@ -284,7 +284,7 @@ When the flag later flips to true, the same interface POSTs
 ## Server contract
 
 Documented in `docs/license-v1.openapi.yaml` and
-`src/shared/license-types.ts`. Reserved on `license-server/` now.
+`src/shared/license-types.ts`. The self-hosted server tree is removed.
 
 `POST /v1/licenses/activate`
 
@@ -300,10 +300,9 @@ Documented in `docs/license-v1.openapi.yaml` and
 → { "memberNumber": 1284 }
 ```
 
-This change does not deploy a live license server. Existing
-`/activate` `/heartbeat` `/deactivate` phone-home routes stay as they
-are. Enforcement stays compiled off (`LICENSE_ENFORCEMENT=false`,
-`LICENSE_UI_ENABLED=false`, MQA-068).
+This change does not deploy a live license server. The self-hosted
+server tree and the Settings license section are removed. Enforcement
+stays compiled off (`LICENSE_ENFORCEMENT` is false, MQA-068).
 
 ## Device identity (local)
 

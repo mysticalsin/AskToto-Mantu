@@ -15,8 +15,13 @@ const DOMAIN = /^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/
  */
 export function deriveOwnDomains(source: OwnDomainSource): string[] {
   const out = new Set<string>()
-  const configured = (source.domain ?? '').trim().replace(/^@/, '').toLowerCase()
-  if (DOMAIN.test(configured)) out.add(configured)
+  const rawConfigured = source.domain ?? ''
+  // Handles single domain ("mantu.com"), comma-separated list ("mantu.com, amaris.com"),
+  // and authStatus()'s display label ("mantu.com or @amaris.com").
+  for (const part of rawConfigured.split(/,|\s+or\s+/i)) {
+    const candidate = part.trim().replace(/^@/, '').toLowerCase()
+    if (DOMAIN.test(candidate)) out.add(candidate)
+  }
   const fromAccount = source.email ? emailDomain(source.email) : null
   if (fromAccount) out.add(fromAccount)
   return [...out]

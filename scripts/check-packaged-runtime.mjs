@@ -11,7 +11,16 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { extractFile, getRawHeader, listPackage } from '@electron/asar'
-import { closeSync, createReadStream, lstatSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs'
+import {
+  closeSync,
+  createReadStream,
+  existsSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync
+} from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { REPO_ROOT } from './local-model-assets.mjs'
 import { verifyLocalModelPayload } from './lib/local-model-inventory.mjs'
@@ -26,7 +35,7 @@ let resourcesArgument
 let postSign = false
 let executableName
 // Two independent expectations, which are NOT the same during a universal build:
-//   --arches       which per-arch payloads (FFmpeg sidecar, Sherpa addon) must be present. A universal
+//   --arches       which per-arch payloads (Sherpa addon) must be present. A universal
 //                  package carries BOTH in every sub-build, because @electron/universal refuses to
 //                  merge two bundles whose Mach-O file sets differ.
 //   --macho-arches which slices the app's own executable must have. Still THIN in each sub-build, and
@@ -444,7 +453,7 @@ for (const [root, files] of runtimeByRoot) {
   requireExactInventory(join(resourcesRoot, root), inventoryFromFiles(files), `${root} runtime`)
 }
 
-// Compact Qwen is a self-contained offline default. Exact inventory rejects extra models/caches;
+// Compact local model is a self-contained offline default. Exact inventory rejects extra models/caches;
 // immutable weights and license must match their pinned sizes and hashes even after native signing.
 await verifyLocalModelPayload(join(resourcesRoot, 'local-llm'))
 
@@ -469,10 +478,8 @@ const platformConfig =
   target === 'mac'
     ? {
         llamaName: 'mac',
-        // Per-arch: after-pack prunes the foreign FFmpeg arch, and electron-builder's files
-        // allowlist admits only the packaging arch's Sherpa addon (see electron-builder.yml). The
+        // Per-arch: electron-builder's files allowlist admits only the packaging arch's Sherpa addon (see electron-builder.yml). The
         // merged universal app is the union of both sub-builds, so it carries both of each.
-        ffmpegKeys: macArches.map((a) => `darwin-${a}/ffmpeg`),
         sherpaPackages: macArches.map((a) => `sherpa-onnx-darwin-${a}`),
         sherpaNative: [
           'libonnxruntime.1.24.4.dylib',
@@ -484,7 +491,6 @@ const platformConfig =
       }
     : {
         llamaName: 'win',
-        ffmpegKeys: ['win32-x64/ffmpeg.exe'],
         sherpaPackages: ['sherpa-onnx-win-x64'],
         sherpaNative: [
           'onnxruntime.dll',
@@ -517,25 +523,8 @@ for (const [marker, pin] of Object.entries(LLAMA_ARCHIVE_PINS[platformConfig.lla
   }
 }
 
-const ffmpegSourceRoot = join(REPO_ROOT, 'resources', 'ffmpeg')
-const ffmpegPackagedRoot = join(resourcesRoot, 'ffmpeg')
-const ffmpegManifestSource = join(ffmpegSourceRoot, 'manifest.json')
-const ffmpegLicenseSource = join(ffmpegSourceRoot, 'LICENSE.LGPL-2.1.txt')
-await requireSameFile(ffmpegManifestSource, join(ffmpegPackagedRoot, 'manifest.json'))
-await requireSameFile(ffmpegLicenseSource, join(ffmpegPackagedRoot, 'LICENSE.LGPL-2.1.txt'))
-const ffmpegManifest = JSON.parse(readFileSync(ffmpegManifestSource, 'utf8'))
-requireExactInventory(
-  ffmpegPackagedRoot,
-  inventoryFromFiles(['manifest.json', 'LICENSE.LGPL-2.1.txt', ...platformConfig.ffmpegKeys]),
-  'FFmpeg runtime'
-)
-for (const ffmpegKey of platformConfig.ffmpegKeys) {
-  const ffmpegExpected = ffmpegManifest.binaries?.[ffmpegKey]
-  if (!ffmpegExpected?.sha256) throw new Error(`No reviewed FFmpeg manifest entry for ${ffmpegKey}`)
-  await requireAsset(join(ffmpegPackagedRoot, ffmpegKey), ffmpegExpected, {
-    verifyHash: !postSign
-  })
-}
+// MEETINGS-FR-26: imports decode with Chromium's own decoders; no decoder binary ships.
+if (existsSync(join(resourcesRoot, 'ffmpeg'))) throw new Error('The package must not contain an ffmpeg directory')
 
 const unpackedModules = join(resourcesRoot, 'app.asar.unpacked', 'node_modules')
 const genericSherpa = 'sherpa-onnx-node'
@@ -658,6 +647,12 @@ if (target === 'mac') {
   }
 } else {
   verifyPeX64(join(resourcesRoot, '..', executableName || 'Metis.exe'))
+  // The small Windows program: present, x64, and the built bytes unless signtool has rewritten them.
+  const winHelper = join('win-helper', 'metis-win-helper.exe')
+  await requireSameFile(join(REPO_ROOT, 'resources', winHelper), join(resourcesRoot, winHelper), {
+    verifyHash: !postSign
+  })
+  verifyPeX64(join(resourcesRoot, winHelper))
 }
 
 const { qaIdentity } = assertQaFaultHookMatchesIdentity(join(resourcesRoot, 'app.asar'))
@@ -667,5 +662,5 @@ console.log(
 
 console.log(
   `[check:packaged-runtime] OK ${target} (${postSign ? 'post-sign' : 'pre-sign'}) — exact reviewed ` +
-    'Qwen, ASR/ORT, llama-server, FFmpeg, Sherpa, and executable architecture'
+    'Local model, ASR/ORT, llama-server, Sherpa, and executable architecture'
 )

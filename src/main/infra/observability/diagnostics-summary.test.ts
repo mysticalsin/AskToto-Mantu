@@ -535,4 +535,41 @@ describe('diagnostics summary schema 2', () => {
     const summary = summarizeAuditTrail([], identity, generatedAt) as unknown as { capabilities: unknown }
     expect(summary.capabilities).toEqual({ ocr: null })
   })
+
+  it('emits the active OCR engine beside capabilities.ocr and keeps it out of app', () => {
+    const ocrEngine = {
+      target: 'darwin-x64',
+      addon: 'ocr-core.darwin-x64.node',
+      supported: true,
+      active: 'system' as const,
+      reason: 'load' as const
+    }
+    const summary = summarizeAuditTrail([], { ...identity, ocrEngine }, generatedAt) as unknown as {
+      app: { version: string; platform: string; arch: string }
+      capabilities: { ocr: unknown; ocrEngine?: unknown }
+    }
+    expect(summary.capabilities.ocr).toBeNull()
+    expect(summary.capabilities.ocrEngine).toEqual(ocrEngine)
+    expect(summary.app).toEqual({ version: '2.0.15', platform: 'darwin', arch: 'arm64' })
+    expect(JSON.stringify(summary)).not.toContain('http://')
+    expect(JSON.stringify(summary.app)).not.toContain('ocr')
+  })
+
+  it('emits a Windows system fallback without copying a free-form reason into the summary', () => {
+    const ocrEngine = {
+      target: 'win32-x64',
+      addon: 'ocr-core.win32-x64.node',
+      supported: true,
+      active: 'system' as const,
+      reason: 'load' as const
+    }
+    const summary = summarizeAuditTrail(
+      [],
+      { ...identity, platform: 'win32', arch: 'x64', ocrEngine },
+      generatedAt
+    ) as {
+      capabilities: { ocrEngine?: { target: string; active: string; reason: string } }
+    }
+    expect(summary.capabilities.ocrEngine).toEqual(ocrEngine)
+  })
 })

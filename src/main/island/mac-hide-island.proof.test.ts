@@ -6,8 +6,11 @@
 import { describe, expect, it } from 'vitest'
 import { OVERLAY_LEAVE_PARK_MS, decideCursorWatch, overlayWatchStep, pointInRect } from './cursor-watch'
 import {
+  HOVER_ISLAND_WIDTH_MAX_PX,
   MANTU_BRAND_PURPLE,
   OVERLAY_HIDE_PARK,
+  OVERLAY_ISLAND_PEEK,
+  OVERLAY_PEEK_WIDTH_PAD,
   OVERLAY_TRANSPARENT_BACKGROUND,
   TEAMS_MEETING_CHROME_Y,
   ULTRON_PURPLE_HAIRLINE,
@@ -65,35 +68,45 @@ describe('Mac-test Hide 8×2 after a display move', () => {
 })
 
 describe('Mac-test Island hover', () => {
-  it('pointer in the hardware island (Y=12) reveals hide and island on Totos-Mac metrics', () => {
-    for (const layout of ['hide', 'island'] as const) {
-      const rest = hoverWatchRestRect(layout, TOTOS_MAC)
-      expect(rest.y).toBe(0)
-      expect(pointInRect({ x: 900, y: 12 }, rest)).toBe(true)
-      expect(
-        decideCursorWatch({
-          cursor: { x: 900, y: 12 },
-          restRect: rest,
-          revealedRect: { x: 460, y: 39, width: 880, height: 84 },
-          revealed: false
-        })
-      ).toBe('reveal')
-      expect(pointInRect({ x: 900, y: TEAMS_MEETING_CHROME_Y }, rest)).toBe(false)
-      expect(
-        decideCursorWatch({
-          cursor: { x: 900, y: TEAMS_MEETING_CHROME_Y },
-          restRect: rest,
-          revealedRect: { x: 460, y: 39, width: 880, height: 84 },
-          revealed: false
-        })
-      ).toBe('stay')
-    }
+  it('pointer in the hardware island (Y=12) reveals hide, and pointer on the visible island pill reveals island', () => {
+    const hideRest = hoverWatchRestRect('hide', TOTOS_MAC)
+    expect(hideRest.y).toBe(0)
+    expect(pointInRect({ x: 900, y: 12 }, hideRest)).toBe(true)
+    expect(
+      decideCursorWatch({
+        cursor: { x: 900, y: 12 },
+        restRect: hideRest,
+        revealedRect: { x: 460, y: 39, width: 880, height: 84 },
+        revealed: false
+      })
+    ).toBe('reveal')
+    expect(pointInRect({ x: 900, y: TEAMS_MEETING_CHROME_Y }, hideRest)).toBe(false)
+    expect(
+      decideCursorWatch({
+        cursor: { x: 900, y: TEAMS_MEETING_CHROME_Y },
+        restRect: hideRest,
+        revealedRect: { x: 460, y: 39, width: 880, height: 84 },
+        revealed: false
+      })
+    ).toBe('stay')
+
+    const islandRest = hoverWatchRestRect('island', TOTOS_MAC)
+    expect(islandRest.y).toBe(0)
+    expect(pointInRect({ x: 900, y: 12 }, islandRest)).toBe(true)
+    expect(
+      decideCursorWatch({
+        cursor: { x: 900, y: 12 },
+        restRect: islandRest,
+        revealedRect: { x: 460, y: 39, width: 880, height: 84 },
+        revealed: false
+      })
+    ).toBe('reveal')
   })
 
-  it('after a display move, island hover at Y=12 still reveals and does not flatten to workArea.y', () => {
+  it('after a display move, island stays visibly below the notch/menu bar and notch hover reveals it', () => {
     const island = parkedHoverReanchor('island', true, SECOND, 8)
     expect(island).not.toBeNull()
-    expect(island!.y).toBe(SECOND.bounds.y)
+    expect(island!.y).toBe(SECOND.workArea.y + 4)
     expect(island!.height).toBeLessThan(44)
     const rest = hoverWatchRestRect('island', SECOND)
     expect(rest.y).toBe(SECOND.bounds.y)
@@ -115,7 +128,14 @@ describe('Mac-test Hide hover reveal + leave park (Ultron top-edge re-check)', (
 
   it('listwins 8x2@(896,0): cursor at the camera strip reveals; revealed bar sits in the work area', () => {
     expect(park).toEqual({ x: 896, y: 0, width: 8, height: 2 })
-    const s = overlayWatchStep({ cursor: { x: 900, y: 12 }, restRect: rest, revealedRect: park, islandResting: true, windowVisible: true, osHoverSeen: false })
+    const s = overlayWatchStep({
+      cursor: { x: 900, y: 12 },
+      restRect: rest,
+      revealedRect: park,
+      islandResting: true,
+      windowVisible: true,
+      osHoverSeen: false
+    })
     expect(s).toEqual({ action: 'restore', osHoverSeen: true })
     expect(ask.y).toBe(TOTOS_MAC.workArea.y)
     expect(ask.x).toBeGreaterThanOrEqual(TOTOS_MAC.workArea.x)
@@ -123,14 +143,28 @@ describe('Mac-test Hide hover reveal + leave park (Ultron top-edge re-check)', (
   })
 
   it('mouse away to (900,600) parks within OVERLAY_LEAVE_PARK_MS and the park is the 8x2 hairline', () => {
-    const s = overlayWatchStep({ cursor: { x: 900, y: 600 }, restRect: rest, revealedRect: ask, islandResting: false, windowVisible: true, osHoverSeen: true })
+    const s = overlayWatchStep({
+      cursor: { x: 900, y: 600 },
+      restRect: rest,
+      revealedRect: ask,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: true
+    })
     expect(s).toEqual({ action: 'park', osHoverSeen: false })
     expect(OVERLAY_LEAVE_PARK_MS).toBeLessThanOrEqual(2000)
     expect(isVisibleHideSlab(park)).toBe(false)
   })
 
   it('a reveal main never hovered (forced toast / synthetic pointer) is left to the renderer', () => {
-    const s = overlayWatchStep({ cursor: { x: 900, y: 600 }, restRect: rest, revealedRect: ask, islandResting: false, windowVisible: true, osHoverSeen: false })
+    const s = overlayWatchStep({
+      cursor: { x: 900, y: 600 },
+      restRect: rest,
+      revealedRect: ask,
+      islandResting: false,
+      windowVisible: true,
+      osHoverSeen: false
+    })
     expect(s.action).toBe('leave-ignored')
   })
 })
@@ -221,8 +255,9 @@ describe('MQA-289 — leftover 880×133 at Y=39 is a fat trigger; park stays Y=0
     expect(hide.height).toBe(2)
     expect(isFatHoverTrigger(hide, TOTOS_MAC.workArea.y)).toBe(false)
     const island = parkAfterExclusiveOnboarding('island', TOTOS_MAC, 8)
-    expect(island.y).toBe(0)
-    expect(island.width).toBeLessThan(200)
+    expect(island.y).toBe(TOTOS_MAC.workArea.y + 4)
+    expect(island.width).toBe(OVERLAY_ISLAND_PEEK.width + OVERLAY_PEEK_WIDTH_PAD)
+    expect(island.width).toBeLessThanOrEqual(HOVER_ISLAND_WIDTH_MAX_PX)
     const rest = hoverWatchRestRect('hide', TOTOS_MAC)
     expect(rest.y).toBe(0)
     // Owner decision OD-23 (M2-0431): the notch area only, not the whole menu bar.

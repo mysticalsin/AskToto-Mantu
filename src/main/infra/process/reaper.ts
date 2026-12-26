@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { realpath, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, join, posix, resolve, win32 } from 'node:path'
+import { basename, join, posix, win32 } from 'node:path'
 import type * as childProcess from 'node:child_process'
 import type { ExecFileOptions } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -14,7 +14,8 @@ import {
   argsFingerprint,
   getProcessIdentity,
   sidecarRegistryFile,
-  type SidecarRecord
+  type SidecarRecord,
+  WINDOWS_PROCESS_QUERY_TIMEOUT_MS
 } from './registry'
 
 const require = createRequire(import.meta.url)
@@ -344,12 +345,38 @@ export function readRegistryRecords(runDir: string): SidecarRecord[] {
   return records
 }
 
-export async function runBootSidecarReaper(userData = app.getPath('userData')): Promise<void> {
+/** Dependencies of the boot reaper entry point; production defaults, injectable for tests. */
+export interface BootReaperDeps {
+  readonly llamaRealpath: () => string | null
+  readonly readRegistryRecords: (runDir: string) => SidecarRecord[]
+  readonly processInfo: (pid: number) => Promise<ProcessIdentity | null>
+  readonly reap: (options: ReaperOptions) => Promise<void>
+  readonly platform: NodeJS.Platform
+}
+
+export async function runBootSidecarReaper(
+  userData = app.getPath('userData'),
+  deps: Partial<BootReaperDeps> = {}
+): Promise<void> {
+  const d: BootReaperDeps = {
+    llamaRealpath: productionLlamaRealpath,
+    readRegistryRecords,
+    processInfo: getProductionProcessInfo,
+    reap: reapBootSidecars,
+    platform: process.platform,
+    ...deps
+  }
   try {
-    const currentMain = await getProductionProcessInfo(process.pid)
-    const llama = productionLlamaRealpath()
-    if (!currentMain || !llama) return
-    await reapBootSidecars({
+    // Cheap checks first: the process-identity query is a PowerShell spawn with a C# compile on Windows (FR-013).
+    const llama = d.llamaRealpath()
+    if (!llama) return
+    // An empty registry leaves only the legacy-orphan scan, which matches llama-server processes reparented to
+    // ppid 1. Windows never reparents and never issues pid 1 (pids are multiples of 4), so there it finds nothing;
+    // macOS and Linux still need it after an upgrade from a build without the registry.
+    if (d.platform === 'win32' && d.readRegistryRecords(join(userData, 'run')).length === 0) return
+    const currentMain = await d.processInfo(process.pid)
+    if (!currentMain) return
+    await d.reap({
       userData,
       currentMain,
       llamaServerRealpath: llama,
@@ -409,7 +436,7 @@ function psCandidateFilter(pids?: readonly number[]): (exe: string) => boolean {
 }
 
 /** Executable names of the sidecars Métis spawns; a full `ps` listing resolves realpaths only for these. */
-const OWNED_PROCESS_NAMES = new Set(['llama-server', 'fm-serve', 'ffmpeg', 'metis-mac-helper'])
+const OWNED_PROCESS_NAMES = new Set(['llama-server', 'fm-serve', 'metis-mac-helper'])
 /** Candidate lines resolved between yields, so a long listing never holds the main loop in one task. */
 const PS_YIELD_EVERY = 50
 
@@ -466,24 +493,45 @@ function parsePosixPsLine(line: string): (Omit<ProcessIdentity, 'exeRealpath'> &
   }
 }
 
+/** The PowerShell that lists every process with its parent, start time, path and arguments (exported for tests). */
+export const WINDOWS_PROCESS_LIST_SCRIPT = [
+  "Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static" +
+    ' class MetisProcNative { [DllImport("kernel32.dll", SetLastError=true)] public static extern' +
+    ' bool GetProcessTimes(IntPtr hProcess, out long creation, out long exit, out long kernel, out' +
+    ' long user); [DllImport("shell32.dll", SetLastError=true)] public static extern IntPtr' +
+    ' CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string commandLine, out int argc);' +
+    ' [DllImport("kernel32.dll")] public static extern IntPtr LocalFree(IntPtr handle); public' +
+    ' static string[] SplitCommandLine(string commandLine) { if' +
+    ' (String.IsNullOrWhiteSpace(commandLine)) return new string[0]; int argc = 0; IntPtr argv =' +
+    ' CommandLineToArgvW(commandLine, out argc); if (argv == IntPtr.Zero) return new string[] {' +
+    ' commandLine }; try { string[] args = new string[argc]; for (int i = 0; i < argc; i++) args[i]' +
+    ' = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? ""; return args; }' +
+    " finally { LocalFree(argv); } } }'",
+  '$items = @()',
+  // One CIM query for every process (~0.2 s), indexed by pid; a per-process query took ~58 s on a busy PC.
+  '$cimById = @{}',
+  'foreach ($c in Get-CimInstance Win32_Process) { $cimById[[int]$c.ProcessId] = $c }',
+  'foreach ($p in Get-Process) {',
+  '  try {',
+  '    $cim = $cimById[[int]$p.Id]',
+  '    if ($null -eq $cim) { continue }',
+  '    [long]$creation = 0; [long]$exit = 0; [long]$kernel = 0; [long]$user = 0',
+  '    if (-not [MetisProcNative]::GetProcessTimes($p.Handle, [ref]$creation, [ref]$exit,' +
+    ' [ref]$kernel, [ref]$user)) { continue }',
+  '    if ([string]::IsNullOrWhiteSpace($p.Path)) { continue }',
+  '    $items += @{ pid = [int]$p.Id; ppid = [int]$cim.ParentProcessId; pgid = [int]$p.Id;' +
+    ' osStartTime = [DateTime]::FromFileTimeUtc($creation).ToString("o"); exeRealpath = $p.Path;' +
+    ' args = @([MetisProcNative]::SplitCommandLine($cim.CommandLine)) }',
+  '  } catch { }',
+  '}',
+  '$items | ConvertTo-Json -Compress'
+].join('; ')
+
 async function listWindowsProcesses(): Promise<ProcessIdentity[]> {
-  const script = [
-    'Add-Type -TypeDefinition \'using System; using System.Runtime.InteropServices; public static class MetisProcNative { [DllImport("kernel32.dll", SetLastError=true)] public static extern bool GetProcessTimes(IntPtr hProcess, out long creation, out long exit, out long kernel, out long user); [DllImport("shell32.dll", SetLastError=true)] public static extern IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string commandLine, out int argc); [DllImport("kernel32.dll")] public static extern IntPtr LocalFree(IntPtr handle); public static string[] SplitCommandLine(string commandLine) { if (String.IsNullOrWhiteSpace(commandLine)) return new string[0]; int argc = 0; IntPtr argv = CommandLineToArgvW(commandLine, out argc); if (argv == IntPtr.Zero) return new string[] { commandLine }; try { string[] args = new string[argc]; for (int i = 0; i < argc; i++) args[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, i * IntPtr.Size)) ?? ""; return args; } finally { LocalFree(argv); } } }\'',
-    '$items = @()',
-    'foreach ($p in Get-Process) {',
-    '  try {',
-    '    $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)"',
-    '    [long]$creation = 0; [long]$exit = 0; [long]$kernel = 0; [long]$user = 0',
-    '    if (-not [MetisProcNative]::GetProcessTimes($p.Handle, [ref]$creation, [ref]$exit, [ref]$kernel, [ref]$user)) { continue }',
-    '    if ([string]::IsNullOrWhiteSpace($p.Path)) { continue }',
-    '    $items += @{ pid = [int]$p.Id; ppid = [int]$cim.ParentProcessId; pgid = [int]$p.Id; osStartTime = [DateTime]::FromFileTimeUtc($creation).ToString("o"); exeRealpath = $p.Path; args = @([MetisProcNative]::SplitCommandLine($cim.CommandLine)) }',
-    '  } catch { }',
-    '}',
-    '$items | ConvertTo-Json -Compress'
-  ].join('; ')
+  const script = WINDOWS_PROCESS_LIST_SCRIPT
   const { stdout } = await execFileAsync(WINDOWS_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
-    timeout: 10_000,
+    timeout: WINDOWS_PROCESS_QUERY_TIMEOUT_MS,
     windowsHide: true
   })
   const body = stdout.trim()

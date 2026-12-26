@@ -1,5 +1,5 @@
 /**
- * Float32 (-1..1) mono PCM @ 16 kHz → little-endian Int16 for Nova-3 / Soniox linear16 streams.
+ * Float32 (-1..1) mono PCM @ 16 kHz → little-endian Int16 for Nova-3 linear16 streams.
  */
 export function float32ToPcm16le(samples: Float32Array): Buffer {
   const out = Buffer.allocUnsafe(samples.length * 2)

@@ -7,8 +7,7 @@ import { slug } from './slug.ts'
  * Every relationship node (person / account / deal) gets a freshness read from its own meeting
  * history: when it was last touched, how many days quiet, and a fresh / cooling / cold tier. The
  * graph fades what's going cold so entropy is VISIBLE, the rail names the coldest relationships
- * worth saving, and each row carries an honest re-engagement hook — an open commitment when one
- * exists (the strongest possible reopener: something already owed), otherwise the last real topic.
+ * worth saving, and each row says what is still owed, or the last meeting when nothing is.
  *
  * Structural risk reads from the same graph: single-threaded deals (every deal at an account where
  * only one human is mapped hangs on one thread) and unmapped accounts (zero humans known — the
@@ -30,7 +29,7 @@ export interface ColdRailRow {
   type: 'person' | 'account'
   account?: string
   daysQuiet: number
-  hook: string // the drafted re-engagement move, grounded in ledger/topics — never invented
+  hook: string // what is still owed, or the last meeting; never advice
 }
 
 export interface GoingCold {
@@ -83,100 +82,119 @@ function touchOf(meetings: Array<{ date: string; title?: string }> | undefined, 
 
 type Commitment = { text: string; by: string; status: string }
 
-/** The strongest honest reopener: an open promise (owed either way) beats any invented icebreaker.
- *  `by` is a freeform LLM-written string (no enum — see brain.ts's LedgerCommitmentSchema), so the
- *  sentinel comparison against 'you'/'them' must be case-insensitive or a casing drift like "You"/"Them"
- *  either misses the yours-branch entirely or renders backwards grammar. Compare lowercased; display
- *  the ORIGINAL casing for a genuine named third party (never for the you/them sentinels themselves). */
+/** What is still owed, or the last meeting when nothing is. Facts only: no advice, and nobody is lent
+ *  another person's promise (the caller passes only this entity's own open commitments).
+ *  `by` is a freeform string, so the 'you'/'them' sentinels are compared case-insensitively. */
 function hookFor(openCommitments: Commitment[], lastTitle: string): string {
   const yours = openCommitments.find((c) => c.by.toLowerCase() === 'you')
-  if (yours) return `You still owe them: ${yours.text}. Deliver it as the reopener.`
+  if (yours) return `You still owe them: ${yours.text}.`
   const theirs = openCommitments[0]
   if (theirs) {
     const theirsIsThem = theirs.by.toLowerCase() === 'them'
     const who = theirsIsThem ? 'They' : theirs.by
-    return `${who} still owe${theirsIsThem ? '' : 's'} you: ${theirs.text}. Chase it.`
+    return `${who} still owe${theirsIsThem ? '' : 's'} you: ${theirs.text}.`
   }
-  return lastTitle ? `No open thread. Reopen with a value note on "${lastTitle}".` : 'No open thread. Reopen with a value note.'
+  return lastTitle ? `No open promise. Last meeting: "${lastTitle}".` : 'No open promise.'
 }
 
 export function buildGoingCold(b: BrainRead, now: number): GoingCold {
   const touch = new Map<string, TouchInfo>()
   const rail: ColdRailRow[] = []
+  const deals = b.deals ?? []
+  const accounts = b.accounts ?? []
+  const people = b.people ?? []
 
-  // Open commitments grouped by account (via that account's deals) — fuel for re-engagement hooks.
+  // Canonical account id lookup: maps stable id, current name slug, and any historical alias slug
+  // to the account's stable entity id so renames never orphan deals/people/hooks/structural risks.
+  const accountIdByAlias = new Map<string, string>()
+  for (const a of accounts) {
+    const accId = a.id || slug(a.name)
+    if (!accId) continue
+    accountIdByAlias.set(accId, accId)
+    const nameSlug = slug(a.name)
+    if (nameSlug && !accountIdByAlias.has(nameSlug)) accountIdByAlias.set(nameSlug, accId)
+  }
+  for (const a of accounts) {
+    const accId = a.id || slug(a.name)
+    if (!accId) continue
+    for (const al of a.aliases ?? []) {
+      const alSlug = slug(al)
+      if (alSlug && !accountIdByAlias.has(alSlug)) accountIdByAlias.set(alSlug, accId)
+    }
+  }
+  const resolveAccountKey = (name: string): string => {
+    const s = slug(name)
+    return accountIdByAlias.get(s) ?? accountIdByAlias.get(name) ?? s
+  }
+
+  // Open commitments grouped by canonical account id (via that account's deals) — fuel for re-engagement hooks.
   const openByAccount = new Map<string, Commitment[]>()
-  for (const d of b.deals) {
+  for (const d of deals) {
     // Legacy shape: a commitment written before `status` existed has no key at all — the schema
     // itself defaults a missing status to 'open' (LedgerCommitmentSchema, brain.ts), so mirror that
     // here rather than silently treating undefined as "not open".
     const open = (d.commitments ?? []).filter((c) => (c.status ?? 'open') === 'open')
     if (!open.length || !d.account) continue
-    const key = slug(d.account)
+    const key = resolveAccountKey(d.account)
     openByAccount.set(key, [...(openByAccount.get(key) ?? []), ...open])
   }
 
-  for (const a of b.accounts) {
+  for (const a of accounts) {
     const t = touchOf(a.meetings, now)
     if (!t) continue
-    const id = `account:${slug(a.name)}`
+    const accId = a.id || slug(a.name)
+    const id = `account:${accId}`
     touch.set(id, t)
     if (t.freshness !== 'fresh') {
-      const lastTitle = [...a.meetings].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
+      const lastTitle = [...(a.meetings ?? [])].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
       rail.push({
         nodeId: id,
         label: a.name,
         type: 'account',
         daysQuiet: t.daysQuiet,
-        hook: hookFor(openByAccount.get(slug(a.name)) ?? [], lastTitle)
+        hook: hookFor(openByAccount.get(accId) ?? [], lastTitle)
       })
     }
   }
 
-  for (const p of b.people) {
+  for (const p of people) {
     const t = touchOf(p.meetings, now)
     if (!t) continue
-    const id = `person:${slug(p.name)}`
+    const personId = p.id || slug(p.name)
+    const id = `person:${personId}`
     touch.set(id, t)
     if (t.freshness !== 'fresh') {
-      // A person's own open commitments beat the account-level pool as a reopener. Same legacy-status
-      // fallback as the deal-level pool above.
+      // Same legacy-status fallback as the deal-level pool above.
       const own = (p.commitments ?? []).filter((c) => (c.status ?? 'open') === 'open')
-      const pool = own.length ? own : p.account ? (openByAccount.get(slug(p.account)) ?? []) : []
       const lastTitle = [...(p.meetings ?? [])].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
-      rail.push({ nodeId: id, label: p.name, type: 'person', account: p.account ?? undefined, daysQuiet: t.daysQuiet, hook: hookFor(pool, lastTitle) })
+      rail.push({ nodeId: id, label: p.name, type: 'person', account: p.account ?? undefined, daysQuiet: t.daysQuiet, hook: hookFor(own, lastTitle) })
     }
   }
 
-  for (const d of b.deals) {
+  for (const d of deals) {
     const t = touchOf(d.meetings, now)
-    if (t) touch.set(`deal:${slug(d.name)}`, t)
+    if (t) touch.set(`deal:${d.id || slug(d.name)}`, t)
   }
 
   rail.sort((a, b2) => b2.daysQuiet - a.daysQuiet)
 
-  // Structural risk: how many humans are mapped at each account? Keyed by slug, never by raw name.
-  // `a.name`, `d.account` and `p.account` are three display strings frozen independently, at different
-  // first-creation timestamps in ingest.ts, so casing and punctuation drift between two extractions of
-  // the same company must still resolve to one account — the convention brainAdapter's accountSummaries
-  // and AccountsView's dealsHere/peopleHere already follow. Joining on the raw lowercased string meant
-  // "Acme Corp." and "Acme Corp" counted as two accounts, and this rail then reported the real one as
-  // having nobody mapped: a false "unmapped" badge and a false "single-threaded" risk on a healthy
-  // account, on the panel a user reads to decide who to call.
+  // Structural risk: how many humans are mapped at each account? Keyed by canonical account id,
+  // resolving current name and aliases so casing/punctuation drift or renames never orphan counts.
   const peopleAtAccount = new Map<string, number>()
-  for (const p of b.people) {
+  for (const p of people) {
     if (!p.account) continue
-    const k = slug(p.account)
+    const k = resolveAccountKey(p.account)
     peopleAtAccount.set(k, (peopleAtAccount.get(k) ?? 0) + 1)
   }
   const singleThreaded = new Set<string>()
-  for (const d of b.deals) {
+  for (const d of deals) {
     if (d.outcome !== 'open' || !d.account) continue
-    if ((peopleAtAccount.get(slug(d.account)) ?? 0) <= 1) singleThreaded.add(`deal:${slug(d.name)}`)
+    if ((peopleAtAccount.get(resolveAccountKey(d.account)) ?? 0) <= 1) singleThreaded.add(`deal:${d.id || slug(d.name)}`)
   }
   const unmapped = new Set<string>()
-  for (const a of b.accounts) {
-    if ((peopleAtAccount.get(slug(a.name)) ?? 0) === 0) unmapped.add(`account:${slug(a.name)}`)
+  for (const a of accounts) {
+    const accId = a.id || slug(a.name)
+    if ((peopleAtAccount.get(accId) ?? 0) === 0) unmapped.add(`account:${accId}`)
   }
 
   return { touch, rail, singleThreaded, unmapped }

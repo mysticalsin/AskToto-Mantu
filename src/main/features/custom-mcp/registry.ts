@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
 import {
+  CUSTOM_MCP_CATALOG_ID,
   CUSTOM_MCP_ID,
   CUSTOM_MCP_MAX_PER_SCOPE,
   CUSTOM_MCP_REFUSALS,
@@ -26,6 +27,8 @@ const ValidatedToolSchema = z.object({
 export const RegistrationSchema = z.object({
   id: z.string().regex(CUSTOM_MCP_ID),
   label: z.string().max(60),
+  /** Set when this registration was drafted from an admin catalog entry. Absent on older files. */
+  catalogId: z.string().regex(CUSTOM_MCP_CATALOG_ID).optional(),
   transport: CustomMcpTransportSchema,
   auth: CustomMcpAuthSchema,
   state: z.enum(CUSTOM_MCP_STATES),
@@ -205,6 +208,30 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         all[index] = { ...reg, researchTools: unique, updatedAt: now() }
         await save(key, all)
         return { ok: true, registration: all[index] } as const
+      }),
+
+    /** Binds a registration to the admin catalog id it was drafted from. An invalid id is not stored. */
+    setCatalogId: (id: string, catalogId: string): Promise<Registration | null> =>
+      serialized(async () => {
+        if (!CUSTOM_MCP_CATALOG_ID.test(catalogId)) return null
+        const key = currentKey()
+        if (!key) return null
+        const all = await load(key)
+        const index = all.findIndex((row) => row.id === id)
+        if (index < 0) return null
+        const current = all[index]
+        if (!current) return null
+        // A catalog id is chosen once, when the registration is drafted. It is not retargeted.
+        if (current.catalogId) return current
+        let next: Registration
+        try {
+          next = RegistrationSchema.parse({ ...current, catalogId, updatedAt: now() })
+        } catch {
+          return null
+        }
+        all[index] = next
+        await save(key, all)
+        return next
       }),
 
     /** Removes the registration and its stored secret. Another scope's id is simply not found. */

@@ -2,7 +2,7 @@
 project: Métis
 type: operator-control-plane-contract
 owns: Cloudflare-hosted Operator console, license generate, seat approval, keys vault, Cloudflare AI Gateway OAuth connect
-does-not-own: overlay chrome, installer pack, Fly license-server, Metis-Releases Latest, Goldberg Aria
+does-not-own: overlay chrome, installer pack, a separate license host, Metis-Releases Latest, Goldberg Aria
 ready-to-merge: no
 this-slice: thin-operator-license-generate
 audience: owner only. Two emails. Nobody else.

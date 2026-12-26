@@ -1,3 +1,5 @@
+import { totalmem } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { AppleEngineStatus, AskMode } from '@shared/ipc'
 import { mainLog } from '../logger'
 import { modelPaths as resolveLocalModelPaths, verifyIntegrity } from './local-models'
@@ -36,8 +38,15 @@ export function localSlotTokens(modelId: string): number {
 // meanwhile fails the same way before any engine work. Background callers wait for
 // whenLocalInteractiveIdle() and resend; they never retry on their own schedule.
 export const LOCAL_PREEMPTED_MESSAGE = 'Background on-device work paused for a meeting recap.'
+/** Quiet window (ms) held after an interactive local turn on <=16 GiB hosts so background Brain extraction does not evict the warm KV prompt cache between back-to-back turns. */
+export const CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS = 20_000
+const CONSTRAINED_LOCAL_RAM_CEILING_BYTES = 16 * 1024 * 1024 * 1024
 let interactiveSummaries = 0
+let summariesHoldingSlot = 0 // meeting summaries on the engine, which may run on into the next meeting
+let activeInteractiveLocal = 0
+let lastInteractiveLocalAtMs = 0
 let idleWaiters: Array<() => void> = []
+let foregroundWaiters: Array<() => void> = []
 const backgroundPreemptions = new Set<() => void>()
 
 export function isLocalPreemption(error: unknown): boolean {
@@ -45,10 +54,54 @@ export function isLocalPreemption(error: unknown): boolean {
   return message === LOCAL_PREEMPTED_MESSAGE
 }
 
+/** Remaining ms in the foreground KV-cache quiet window (0 on >16 GiB machines or once elapsed). */
+export function localForegroundQuietRemainingMs(
+  now = performance.now(),
+  totalMemoryBytes = totalmem(),
+  quietMs = CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS
+): number {
+  if (lastInteractiveLocalAtMs <= 0 || quietMs <= 0) return 0
+  if (totalMemoryBytes > CONSTRAINED_LOCAL_RAM_CEILING_BYTES) return 0
+  return Math.max(0, quietMs - Math.max(0, now - lastInteractiveLocalAtMs))
+}
+
+/** Test seam: clears the recorded foreground quiet timestamp. */
+export function resetLocalInteractiveQuietForTests(): void {
+  lastInteractiveLocalAtMs = 0
+  activeInteractiveLocal = 0
+}
+
 /** Resolves once no user-facing local summary is in flight (immediately when none is). */
 export function whenLocalInteractiveIdle(): Promise<void> {
   if (interactiveSummaries === 0) return Promise.resolve()
   return new Promise((resolve) => idleWaiters.push(resolve))
+}
+
+function whenNoInteractiveLocalActive(): Promise<void> {
+  if (activeInteractiveLocal === 0) return Promise.resolve()
+  return new Promise((resolve) => foregroundWaiters.push(resolve))
+}
+
+/** Resolves once no interactive local turn is in flight AND the constrained-RAM KV-cache quiet hold has elapsed. */
+export async function whenLocalBackgroundReady(opts?: {
+  quietMs?: number
+  totalMemoryBytes?: number
+  signal?: AbortSignal
+}): Promise<void> {
+  for (;;) {
+    if (opts?.signal?.aborted) return
+    await whenLocalInteractiveIdle()
+    if (opts?.signal?.aborted) return
+    await whenNoInteractiveLocalActive()
+    if (opts?.signal?.aborted) return
+    const remaining = localForegroundQuietRemainingMs(performance.now(), opts?.totalMemoryBytes, opts?.quietMs)
+    if (remaining <= 0) return
+    try {
+      await delay(remaining, undefined, { ref: false, signal: opts?.signal })
+    } catch {
+      return
+    }
+  }
 }
 
 function beginInteractiveSummary(): () => void {
@@ -107,7 +160,6 @@ function boundedLocalSystem(system: string): string {
  */
 export async function ensureLocalRuntimeStarted(
   modelId: string,
-  vision = false,
   canStartSpeculatively?: () => boolean,
   // M2-0460: only the HK-M hook's model start holds this token; it marks that start and lifts nothing (qa-hk-m.ts).
   ramFloorOverride?: HkMRamFloorOverride
@@ -122,34 +174,26 @@ export async function ensureLocalRuntimeStarted(
     await (ramFloorOverride ? verifyIntegrity(modelId, ramFloorOverride) : verifyIntegrity(modelId))
   }
   if (canStartSpeculatively?.() === false) return
-  // MQA-270 (B1): the multimodal projector loads at server START, never lazily, and costs 1.03 GB
-  // whether or not vision is ever used — so text-only starts spawn with --no-mmproj. A vision request
-  // against a text-only runtime fails samePaths (vision is one-way sticky there) and takes start()'s
-  // existing switch path, which drains in-flight streams before the restart. Callers pass true only
-  // when the request actually carries an image.
+  // The multimodal projector is never loaded. Screen asks are on-device OCR text.
   await localRuntime.start({
-      gguf: paths.gguf,
-      mmproj: paths.mmproj,
-      vision,
-      ctxSize: paths.ctxSize,
-      parallel: paths.parallel,
-      gpuLayers: paths.gpuLayers
-    })
+    gguf: paths.gguf,
+    mmproj: paths.mmproj,
+    ctxSize: paths.ctxSize,
+    parallel: paths.parallel,
+    gpuLayers: paths.gpuLayers
+  })
 }
 
 export type LocalEngine = 'llama' | 'apple'
 
 /**
  * Which engine serves THIS local request. The Apple Foundation Models engine (fm-runtime.ts, macOS 27+)
- * takes text modes (suggest/summary) whenever Apple Intelligence is live on the machine — better model
- * than the bundled Qwen, zero extra RAM, no weights to load. Vision stays on llama-server's mmproj until
- * `fm serve` image input is verified end-to-end (fm respond documents --image; the serve surface is
- * unproven — flip vision over only behind that proof). Every "no" answer — wrong platform, no binary,
- * Apple Intelligence off, crash budget exhausted, METIS_DISABLE_APPLE_FM=1 — lands on 'llama', so
- * Windows and macOS 26 behavior is byte-identical to before this engine existed.
+ * takes text whenever Apple Intelligence is live on the machine — faster on-device model,
+ * zero extra RAM, no weights to load. There is no local vision model. Every "no" answer — wrong
+ * platform, no binary, Apple Intelligence off, crash budget exhausted, METIS_DISABLE_APPLE_FM=1 — lands
+ * on 'llama', so Windows and macOS 26 behavior is byte-identical to before this engine existed.
  */
-export async function pickLocalEngine(mode: AskMode, promptChars = 0, outputTokens = 0): Promise<LocalEngine> {
-  if (mode === 'vision') return 'llama'
+export async function pickLocalEngine(_mode: AskMode, promptChars = 0, outputTokens = 0): Promise<LocalEngine> {
   // Qualification: a request Apple's window cannot hold goes to llama-server rather than failing there.
   if (Math.ceil(promptChars / LOCAL_CHARS_PER_TOKEN) + outputTokens > FM_CONTEXT_TOKENS) return 'llama'
   if (fmRuntime.disabledByEnv() || !fmRuntime.supported()) return 'llama'
@@ -181,9 +225,14 @@ export async function prewarmLocal(
 ): Promise<void> {
   // A summary warm must land on the engine and slot the recap itself will use, so it is qualified with
   // the same prompt size and answer budget the recap request carries.
-  const engine = purpose === 'summary'
-    ? await pickLocalEngine('summary', messages.reduce((n, m) => n + m.content.length, 0), LOCAL_OUTPUT_TOKEN_BUDGETS.summary)
-    : await pickLocalEngine('suggest')
+  const engine =
+    purpose === 'summary'
+      ? await pickLocalEngine(
+          'summary',
+          messages.reduce((n, m) => n + m.content.length, 0),
+          LOCAL_OUTPUT_TOKEN_BUDGETS.summary
+        )
+      : await pickLocalEngine('suggest')
   if (engine === 'apple') {
     // Engine selection is async. Recheck after it, directly before loading fm serve, so a concurrent
     // import can defer this best-effort warm without affecting the later user-initiated request.
@@ -196,7 +245,7 @@ export async function prewarmLocal(
   }
   if (canStartSpeculatively?.() === false) return
   localRuntime.markActivity()
-  await ensureLocalRuntimeStarted(modelId, false, canStartSpeculatively)
+  await ensureLocalRuntimeStarted(modelId, canStartSpeculatively)
   if (canStartSpeculatively?.() === false) return
   if (purpose === 'summary') localRuntime.prewarm(messages, 1)
   else localRuntime.prewarm(messages)
@@ -211,20 +260,29 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
       if (aborted) return
       opts.handlers.onError(
         'This transcript is too long to summarize locally without omitting earlier discussion. ' +
-        'Use a shorter transcript, or explicitly choose a cloud provider in Settings → AI. ' +
-        'Métis will not send this local request to the cloud automatically.'
+          'Use a shorter transcript, or explicitly choose a cloud provider in Settings → AI. ' +
+          'Métis will not send this local request to the cloud automatically.'
       )
     })
-    return { abort: () => { aborted = true } }
+    return {
+      abort: () => {
+        aborted = true
+      }
+    }
   }
   const background = opts.background === true
   if (background && interactiveSummaries > 0) {
     queueMicrotask(() => {
       if (!aborted) opts.handlers.onError(LOCAL_PREEMPTED_MESSAGE)
     })
-    return { abort: () => { aborted = true } }
+    return {
+      abort: () => {
+        aborted = true
+      }
+    }
   }
   const releaseInteractive = !background && opts.req.mode === 'summary' ? beginInteractiveSummary() : () => {}
+  if (!background) activeInteractiveLocal += 1
   let inner: StreamHandle | null = null
   // Engine-owned release for the beginStream()/endStream() pairing (switch-kill hardening on llama;
   // idle/teardown accounting on fm). Set by whichever engine actually attaches a stream, fired exactly
@@ -238,11 +296,25 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
     r()
   }
   // Terminal release of everything this request holds: its engine stream, its interactive-summary hold
-  // and its pre-emption registration. Fired by onDone/onError/abort/start failure.
+  // and its pre-emption registration. Fired at most once by onDone/onError/abort/start failure.
   let preempt: (() => void) | null = null
+  let settled = false
+  let holdsSlot = false
   const settle = (): void => {
+    if (settled) return
+    settled = true
     releaseStream()
     releaseInteractive()
+    if (holdsSlot) summariesHoldingSlot--
+    if (!background) {
+      lastInteractiveLocalAtMs = performance.now()
+      activeInteractiveLocal = Math.max(0, activeInteractiveLocal - 1)
+      if (activeInteractiveLocal === 0 && foregroundWaiters.length > 0) {
+        const waiters = foregroundWaiters
+        foregroundWaiters = []
+        for (const w of waiters) w()
+      }
+    }
     if (preempt) backgroundPreemptions.delete(preempt)
   }
   if (background) {
@@ -290,20 +362,24 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
   })
 
   const runLlama = async (): Promise<void> => {
-    await ensureLocalRuntimeStarted(opts.model, opts.req.mode === 'vision')
+    await ensureLocalRuntimeStarted(opts.model)
     if (aborted) return // caller aborted while the sidecar was still starting — never start a stream
     localRuntime.markActivity()
     // Suggest and summary pin the SAME slots the pre-warm path (Rock 5) targets, so cache_prompt
-    // actually hits on the real request. Vision (and any other in-scope mode) still asks for
-    // cache_prompt without pinning a slot — a screenshot turn has no reusable transcript prefix.
+    // actually hits on the real request. Mid-meeting answer/vision requests (carrying a live transcript)
+    // pin slot 1 so they never evict slot 0's live copilot KV cache.
     const llamaSlotOptions =
       opts.req.mode === 'suggest'
         ? { id_slot: 0, cache_prompt: true }
-        : opts.req.mode === 'summary'
+        : opts.req.mode === 'summary' || (Boolean(opts.req.transcript) && summariesHoldingSlot === 0)
           ? { id_slot: 1, cache_prompt: true }
-          : { cache_prompt: true }
-    localRuntime.beginStream()
-    release = () => localRuntime.endStream()
+          : { cache_prompt: true } // any free slot: a question never waits behind a summary for slot 1
+    if (!background && (opts.req.mode === 'summary' || opts.req.mode === 'recap')) {
+      summariesHoldingSlot++
+      holdsSlot = true
+    }
+    const streamGeneration = localRuntime.beginStream()
+    release = () => localRuntime.endStream(streamGeneration)
     inner = streamOpenAI({
       ...opts,
       baseURL: localRuntime.baseURL(),
@@ -344,7 +420,11 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
       // Only a summary is qualified against Apple's window: it is the request that can outgrow it, and
       // suggest keeps its established engine choice.
       const summary = opts.req.mode === 'summary'
-      const promptChars = summary ? localSystem.length + (localReq.transcript?.length ?? 0) : 0
+      const promptChars = summary
+        ? localSystem.length + (localReq.transcript?.length ?? 0)
+        : localReq.prompt.length > 2000
+          ? localSystem.length + localReq.prompt.length
+          : 0
       if ((await pickLocalEngine(opts.req.mode, promptChars, summary ? maxOutputTokens : 0)) === 'apple') {
         try {
           await runApple()

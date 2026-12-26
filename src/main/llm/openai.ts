@@ -1,19 +1,40 @@
+import { createHash } from 'node:crypto'
 import OpenAI from 'openai'
 import type { AskStart } from '@shared/ipc'
 import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } from '@shared/operator'
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
-import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText, imageMime, VISION_GUARD } from './shared'
+import { wireParams, withModelFallback } from '@shared/model-ladder'
+import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
+import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
+
+/** Naming the library is what loads it: see LAZY_SDK_IMPORTS in electron.vite.config.ts. */
+export const loadOpenAILibrary = (): unknown => 'mock' in OpenAI
 
 /** Endpoints that 400'd on prompt-cache fields. Retry without them and stay stripped. */
 const cacheUnsupported = new Set<string>()
 
-export function resetOpenAICacheSupportForTests(): void {
-  cacheUnsupported.clear()
-}
+/** Bounded LRU SDK client cache keyed by (baseURL, sha256(apiKey)) so repeat asks reuse SDK setup and keep-alive pools. */
+const MAX_CACHED_CLIENTS = 16
+const openaiClientCache = new Map<string, OpenAI>()
 
-export function markOpenAICacheUnsupportedForTests(endpoint: string): void {
-  cacheUnsupported.add(endpoint)
+function getOpenAIClient(apiKey: string, baseURL?: string): OpenAI {
+  if ('mock' in OpenAI) return new OpenAI({ apiKey, baseURL: baseURL || undefined })
+  const keyHash = createHash('sha256').update(apiKey).digest('hex')
+  const cacheKey = `${baseURL || ''}\0${keyHash}`
+  const cached = openaiClientCache.get(cacheKey)
+  if (cached) {
+    openaiClientCache.delete(cacheKey)
+    openaiClientCache.set(cacheKey, cached)
+    return cached
+  }
+  const client = new OpenAI({ apiKey, baseURL: baseURL || undefined, maxRetries: 0 })
+  if (openaiClientCache.size >= MAX_CACHED_CLIENTS) {
+    const oldest = openaiClientCache.keys().next().value
+    if (oldest !== undefined) openaiClientCache.delete(oldest)
+  }
+  openaiClientCache.set(cacheKey, client)
+  return client
 }
 
 function cacheEndpointKey(opts: StreamOptions): string {
@@ -21,7 +42,14 @@ function cacheEndpointKey(opts: StreamOptions): string {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function openaiMessages(req: AskStart, system: string, breakpoint = false, cachedPrefix?: string, volatile?: string): any[] {
+function openaiMessages(
+  req: AskStart,
+  system: string,
+  breakpoint = false,
+  cachedPrefix?: string,
+  volatile?: string,
+  includeVisionImage = false
+): any[] {
   const systemContent =
     breakpoint && cachedPrefix !== undefined
       ? [
@@ -31,17 +59,16 @@ function openaiMessages(req: AskStart, system: string, breakpoint = false, cache
       : system
   const msgs: any[] = [{ role: 'system', content: systemContent }]
   for (const t of req.history) msgs.push({ role: t.role, content: t.content })
-  const text = userText(req)
-  if (req.mode === 'vision' && req.image) {
+  if (includeVisionImage && req.visionImage) {
     msgs.push({
       role: 'user',
       content: [
-        { type: 'text', text: text + VISION_GUARD },
-        { type: 'image_url', image_url: { url: `data:${imageMime(req.image)};base64,${req.image}` } }
+        { type: 'text', text: userText(req) },
+        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${req.visionImage}`, detail: 'auto' } }
       ]
     })
   } else {
-    msgs.push({ role: 'user', content: text })
+    msgs.push({ role: 'user', content: userText(req) })
   }
   return msgs
 }
@@ -63,7 +90,7 @@ function isStreamOptionsRejection(e: unknown): boolean {
 }
 function isReasoningEffortRejection(e: unknown): boolean {
   const body = rejectionBody(e)
-  return !!body && body.includes('reasoning_effort')
+  return !!body && /reasoning|thinking|chat_template_kwargs/.test(body)
 }
 /** MQA-100: `response_format` is only ever set for on-device extraction (llama-server supports it and
  *  converts it to a GBNF grammar). It joins the same drop-on-rejection ladder as the two params above so
@@ -85,66 +112,86 @@ function isPromptCacheRejection(e: unknown): boolean {
       body.includes('prompt_cache_breakpoint'))
   )
 }
+function isVisionImageRejection(e: unknown): boolean {
+  const body = rejectionBody(e)
+  return (
+    !!body &&
+    (body.includes('image_url') ||
+      body.includes('multimodal') ||
+      body.includes('does not support image') ||
+      body.includes('vision is not supported') ||
+      body.includes('invalid content type'))
+  )
+}
 
 /** Resolve the completion ceiling without changing established cloud-provider budgets. */
-export function outputTokenBudget(model: string, mode: AskStart['mode'], override?: number): number {
-  if (override !== undefined) return override
+export function outputTokenBudget(model: string, mode: AskStart['mode'], override?: number, thinks = false): number {
+  // gpt-oss always reasons inside the same ceiling, so a small one could end before any answer.
+  if (override !== undefined) return /gpt-oss/i.test(model) ? override + 4096 : override
   const fixedTemperature = /(^|\/)o\d/i.test(model) || /kimi-for-coding/i.test(model)
-  return fixedTemperature || mode === 'recap' ? 8192 : 4096
+  return fixedTemperature || thinks || mode === 'recap' ? 8192 : 4096
+}
+
+/** Answer text of one delta: a string, or the text parts of a chunked list (Mistral reasoning models). */
+function deltaText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((c) => (c?.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('')
 }
 
 /** OpenAI-compatible (GPT, Kimi/Moonshot, custom base URL) — the default for any non-cli/dust/anthropic kind. */
 export function streamOpenAI(opts: StreamOptions): StreamHandle {
+  return withModelFallback(opts, streamOpenAIModel)
+}
+
+function streamOpenAIModel(opts: StreamOptions): StreamHandle {
   // Guard against silently falling through to the SDK's default baseURL (api.openai.com) when a
   // provider whose endpoint the USER supplies has none configured — without this, a misconfigured
-  // 'custom' (or 'cloudflare', whose endpoint is the operator's own Worker) entry would send its key
+  // 'custom' entry would send its key
   // and model to OpenAI's real backend instead of failing loudly.
   if (requiresUserBaseUrl(opts.providerId) && !opts.baseURL) {
     // Fire asynchronously so the caller has already stored the returned handle before onError runs.
     // A synchronous onError re-enters attempt()/failover in index.ts and its streams.set would be
     // clobbered by this dummy handle, leaving Cancel/quit unable to abort the real fallback stream.
     queueMicrotask(() =>
-      opts.handlers.onError(
-        `No endpoint URL set for ${PROVIDERS[opts.providerId].label}. Open Settings and add one.`
-      )
+      opts.handlers.onError(`No endpoint URL set for ${PROVIDERS[opts.providerId].label}. Open Settings and add one.`)
     )
     return { abort: () => {} }
   }
-  const client = new OpenAI({ apiKey: opts.apiKey, baseURL: opts.baseURL || undefined })
+  const client = getOpenAIClient(opts.apiKey, opts.baseURL || undefined)
   const controller = new AbortController()
   const wd = idleWatchdog(() => {
     opts.handlers.onError('Stream timed out — no response from the model.')
     controller.abort()
   }, opts.idleMs)
   void (async () => {
-    // OpenAI o-series reasoning models (o1/o3/o4…) reject `temperature` and `max_tokens`
-    // (they use `max_completion_tokens` and a fixed temperature) — branch the params accordingly.
-    const isOSeries = /(^|\/)o\d/i.test(opts.model)
+    // OpenAI reasoning models (o-series, GPT-5 and later) reject `max_tokens` (they use `max_completion_tokens`)
+    // and a custom `temperature`, so the params branch.
+    const isOSeries = /(^|\/)o\d/i.test(opts.model) || (opts.providerId === 'openai' && /^gpt-[5-9]/i.test(opts.model))
+    const boundedOss = opts.maxOutputTokens !== undefined && /gpt-oss/i.test(opts.model)
+    const wire = wireParams(opts.providerId, opts.model, boundedOss ? 'low' : opts.reasoningEffort)
     // Some reasoning models reject a CUSTOM temperature — only the default (1) is allowed, and sending
     // any other value 400s. OpenAI o-series and Kimi Code's kimi-for-coding both behave this way, so we
     // omit `temperature` entirely for them (and let the provider use its required default).
-    const fixedTemperature = isOSeries || /kimi-for-coding/i.test(opts.model)
-    // Hidden-reasoning models that DO accept a custom temperature (e.g. Grok's grok-4, which is both
-    // the provider default and the think/deep tier model — see shared/providers.ts) still burn a big
-    // chunk of the token budget on reasoning before the visible answer, same as the fixedTemperature
-    // models below. Without the wider headroom these can hit max_tokens mid-reasoning and stream back
-    // an empty/truncated answer with no error.
-    const isHiddenReasoning = fixedTemperature || /(^|\/)grok-4/i.test(opts.model)
+    const fixedTemperature =
+      isOSeries || (wire.sampling === undefined ? /kimi-for-coding/i.test(opts.model) : !wire.sampling)
     // Reasoning-only models (o-series, kimi-for-coding, grok-4) spend a big chunk of the budget on hidden
     // reasoning BEFORE the answer, so give them more headroom or the answer can come back empty
     // (esp. on vision, where describing the image eats tokens). o-series uses max_completion_tokens.
-    const maxTokens = outputTokenBudget(opts.model, opts.req.mode, opts.maxOutputTokens)
+    const maxTokens = outputTokenBudget(opts.model, opts.req.mode, opts.maxOutputTokens, wire.thinks)
 
     // Inner function: build params + run the streaming loop. `includeUsage` controls whether
     // stream_options.include_usage is sent — some providers 400 on it, triggering a retry without it.
     const wantCache =
       isOpenAICloudCacheEligible(opts.providerId, opts.kind, !!opts.llamaSlotOptions) &&
       !cacheUnsupported.has(cacheEndpointKey(opts))
+    const wantVisionImage = Boolean(opts.req.visionImage && modelSupportsVision(opts.providerId, opts.model))
     const doStream = async (
       includeUsage: boolean,
       includeEffort: boolean,
       includeResponseFormat = true,
-      includePromptCache = wantCache
+      includePromptCache = wantCache,
+      includeVisionImage = wantVisionImage
     ): Promise<{
       usage: ReturnType<typeof mapOpenAIUsage>
       sawReasoning: boolean
@@ -156,21 +203,18 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       const params: any = {
         model: opts.model,
         stream: true,
-        messages: openaiMessages(opts.req, opts.system, includePromptCache, cachedPrefix, volatile)
+        messages: openaiMessages(opts.req, opts.system, includePromptCache, cachedPrefix, volatile, includeVisionImage)
       }
       if (includePromptCache) {
         if (opts.promptCacheKey) params.prompt_cache_key = opts.promptCacheKey
         params.prompt_cache_options = { mode: 'explicit', ttl: '30m' }
       }
-      if (opts.promptCacheKey) params.prompt_cache_key = opts.promptCacheKey
       // Ask the provider to include token usage in the final stream chunk (else onDone reports blank).
       // Omitted on retry when the provider rejected it (isStreamOptionsRejection).
       if (includeUsage) params.stream_options = { include_usage: true }
-      // reasoning_effort has its OWN flag (independent of stream_options) so a rejection of one never drops
-      // the other. Only Kimi sets opts.reasoningEffort (see StreamOptions), so every other provider's body
-      // is unchanged. This is how "Kimi = light thinking by default, heavy only when Métis thinking is on"
-      // reaches the wire.
-      if (includeEffort && opts.reasoningEffort) params.reasoning_effort = opts.reasoningEffort
+      // The "how hard to think" fields have their OWN flag (independent of stream_options) so a rejection of one
+      // never drops the other. Which fields, per provider and model, is model-ladder.ts wireParams.
+      if (includeEffort) Object.assign(params, wire.fields)
       // MQA-100: constrained decoding for the on-device extraction path. llama-server compiles this into
       // a GBNF grammar and masks every token that would break JSON syntax, so the output is guaranteed
       // parseable — the 0.8B bundled model otherwise emits an unterminated object often enough to fail a
@@ -193,7 +237,10 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       }
 
       type ChatStream = AsyncIterable<{
-        choices?: { delta?: { content?: string; reasoning_content?: string }; finish_reason?: unknown }[]
+        choices?: {
+          delta?: { content?: unknown; reasoning_content?: string; reasoning?: unknown }
+          finish_reason?: unknown
+        }[]
         usage?: unknown
       }>
       const apiCall = client.chat.completions.create(params, { signal: controller.signal })
@@ -222,11 +269,11 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         // Reasoning-only models (e.g. Kimi Code's kimi-for-coding) stream their thinking as
         // `reasoning_content` BEFORE any answer `content`. Keep the stall-watchdog alive during that phase
         // so it doesn't abort the stream while the model is reasoning; the answer arrives in `content`.
-        if (delta?.reasoning_content) {
+        if (delta?.reasoning_content || delta?.reasoning || Array.isArray(delta?.content)) {
           wd.ping()
           sawReasoning = true
         }
-        const d = delta?.content
+        const d = deltaText(delta?.content)
         if (d) {
           wd.ping()
           sawContent = true
@@ -238,10 +285,12 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
           finishReason = choice.finish_reason
         }
       }
-      const mapped = includePromptCache ? mapOpenAIUsage(usage) : unsupportedCacheUsage(
-        (usage as { prompt_tokens?: number } | undefined)?.prompt_tokens,
-        (usage as { completion_tokens?: number } | undefined)?.completion_tokens
-      )
+      const mapped = includePromptCache
+        ? mapOpenAIUsage(usage)
+        : unsupportedCacheUsage(
+            (usage as { prompt_tokens?: number } | undefined)?.prompt_tokens,
+            (usage as { completion_tokens?: number } | undefined)?.completion_tokens
+          )
       return {
         usage: mapped,
         sawReasoning,
@@ -264,29 +313,38 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       // Prompt-cache fields join the same ladder: a 400 strips them once and marks the endpoint
       // unsupported so later asks do not keep paying the extra round trip.
       try {
-        usageResult = await doStream(true, true, true, wantCache)
+        usageResult = await doStream(true, true, true, wantCache, wantVisionImage)
       } catch (e1) {
         if (controller.signal.aborted) throw e1
         const dropUsage = isStreamOptionsRejection(e1)
         const dropEffort = isReasoningEffortRejection(e1)
         const dropFormat = isResponseFormatRejection(e1)
         const dropCache = isPromptCacheRejection(e1)
-        if (!dropUsage && !dropEffort && !dropFormat && !dropCache) throw e1
+        const dropVision = wantVisionImage && isVisionImageRejection(e1)
+        if (!dropUsage && !dropEffort && !dropFormat && !dropCache && !dropVision) throw e1
         if (dropCache) cacheUnsupported.add(cacheEndpointKey(opts))
         try {
-          usageResult = await doStream(!dropUsage, !dropEffort, !dropFormat, wantCache && !dropCache)
+          usageResult = await doStream(
+            !dropUsage,
+            !dropEffort,
+            !dropFormat,
+            wantCache && !dropCache,
+            wantVisionImage && !dropVision
+          )
         } catch (e2) {
           if (controller.signal.aborted) throw e2
           const dropCache2 = isPromptCacheRejection(e2)
+          const dropVision2 = wantVisionImage && isVisionImageRejection(e2)
           if (dropCache2) cacheUnsupported.add(cacheEndpointKey(opts))
           if (
             !isStreamOptionsRejection(e2) &&
             !isReasoningEffortRejection(e2) &&
             !isResponseFormatRejection(e2) &&
-            !dropCache2
+            !dropCache2 &&
+            !dropVision2
           )
             throw e2
-          usageResult = await doStream(false, false, false, false)
+          usageResult = await doStream(false, false, false, false, false)
         }
       }
       wd.clear()

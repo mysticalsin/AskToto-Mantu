@@ -86,4 +86,19 @@ describe('installGlobalCrashHandlers (D10-8)', () => {
     installGlobalCrashHandlers(win.target as unknown as Target, report, () => true)
     expect(() => win.fire('error', { error: new Error('x') })).not.toThrow()
   })
+
+  it('drops benign SenderRefusal signed-out and ResizeObserver loop rejections instead of writing crash reports', () => {
+    const win = fakeWindow()
+    const report = vi.fn()
+    const off = installGlobalCrashHandlers(win.target as unknown as Target, report, () => true)
+    win.fire('unhandledrejection', {
+      reason: new Error("Error invoking remote method 'coach-edge': SenderRefusal: IPC refused: signed-out")
+    })
+    win.fire('error', { message: 'ResizeObserver loop completed with undelivered notifications.' })
+    const abort = new Error('The user aborted a request')
+    abort.name = 'AbortError'
+    win.fire('unhandledrejection', { reason: abort })
+    off()
+    expect(report).not.toHaveBeenCalled()
+  })
 })

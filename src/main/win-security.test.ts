@@ -33,6 +33,19 @@ vi.mock('node:child_process', async (importOriginal) => {
       managedBytesRace.captureProbe?.(args)
       if (managedBytesRace.aclOutput !== null) return managedBytesRace.aclOutput
       return (actual.execFileSync as (...a: unknown[]) => unknown)(...args)
+    },
+    execFile: (...args: unknown[]) => {
+      probes.count++
+      managedBytesRace.captureProbe?.(args)
+      const cb = args.find((arg) => typeof arg === 'function') as
+        | ((err: Error | null, stdout: string, stderr: string) => void)
+        | undefined
+      if (managedBytesRace.aclOutput !== null && cb) {
+        const out = managedBytesRace.aclOutput
+        queueMicrotask(() => cb(null, out, ''))
+        return { stdin: { on: () => undefined, end: () => undefined } }
+      }
+      return (actual.execFile as (...a: unknown[]) => unknown)(...args)
     }
   }
 })
@@ -72,9 +85,9 @@ import {
   readManagedPolicyAuthorityFile,
   readTrustedAdminManaged,
   readTrustedAdminManagedBytes,
-  trustedAdminManagedPath,
   WINDOWS_POWERSHELL,
   resetAclMemoForTests,
+  settleAclRefreshForTests,
   type AclProbe
 } from './win-security'
 import { getAllowedProviders, getLockedKeys, resetAdminManagedCache, resetAdminManagedCacheForTests } from './store'
@@ -275,10 +288,9 @@ describe('evaluateAclTrust — the Windows managed-config trust decision', () =>
 })
 
 describe('isAdminManagedTrusted / trustedAdminManagedPath — platform gate', () => {
-  it('always trusts off-win32 (root-owned dirs enforce it) and returns the real path', () => {
+  it('does not trust an absent policy file off win32', () => {
     setPlatform('darwin')
-    expect(isAdminManagedTrusted('/Library/Application Support/Métis/managed-config.json')).toBe(true)
-    expect(trustedAdminManagedPath()).toBe('/Library/Application Support/Métis/managed-config.json')
+    expect(isAdminManagedTrusted(join(tmpdir(), `missing-policy-${process.pid}.json`))).toBe(false)
   })
 
   it('does NOT trust an ABSENT win32 policy file (closes the stat→read TOCTOU)', () => {
@@ -301,11 +313,16 @@ describe('readTrustedAdminManaged — content read tied to the trust decision', 
     }
   })
 
-  it('off-win32: reads the real file content straight through (root-owned dir already enforces trust)', () => {
+  it('off-win32: refuses a file that is not a root-owned non-writable policy', () => {
     setPlatform('darwin')
     mkdirSync(tmpDir, { recursive: true })
-    writeFileSync(file, JSON.stringify({ requireAuth: true }))
-    expect(readTrustedAdminManaged(file)).toBe(JSON.stringify({ requireAuth: true }))
+    writeFileSync(file, JSON.stringify({ requireAuth: true }), { mode: 0o644 })
+    const info = statSync(file)
+    if (info.uid === 0 && (info.mode & 0o022) === 0) {
+      expect(readTrustedAdminManaged(file)).toBe(JSON.stringify({ requireAuth: true }))
+    } else {
+      expect(readTrustedAdminManaged(file)).toBeNull()
+    }
   })
 
   it('off-win32: returns null for an absent file', () => {
@@ -336,8 +353,9 @@ describe('readTrustedAdminManagedBytes — bounded raw bytes from one trusted fi
     const invalidUtf8 = Buffer.from([0x7b, 0xff, 0x7d])
     writeFileSync(file, invalidUtf8)
 
-    const bytes = await readTrustedAdminManagedBytes(file)
-    expect(bytes).toEqual(invalidUtf8)
+    const read = await readManagedPolicyAuthorityFile(file, 1_048_576, false)
+    expect(read).toEqual({ status: 'present', bytes: invalidUtf8 })
+    if (statSync(file).uid !== 0) await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
   })
 
   it('refuses a path replaced after inspection, even when the held descriptor remains readable', async () => {
@@ -432,9 +450,14 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     // Only this test-created file receives the broad write ACE; no recursive or inherited ACL edit.
     execFileSync(icacls, [file, '/grant:r', `*${USERS}:(M)`], { stdio: 'pipe', windowsHide: true, timeout: 8000 })
   }
-  function assertUsersWritableFixture(): void {
+  async function assertUsersWritableFixture(): Promise<void> {
     expect(managedBytesRace.aclOutput).toBeNull() // The fixture precondition must use the live probe.
-    const probe = readAclForTest(file)
+    // A loaded runner can fail to start PowerShell within 8s. No answer is not evidence, so ask again.
+    let probe = readAclForTest(file)
+    for (let attempt = 0; probe === null && attempt < 4; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
+      probe = readAclForTest(file)
+    }
     expect(probe).not.toBeNull()
     if (!probe) throw new Error('Live ACL fixture precondition could not be established')
     expect(probe.owner).toMatch(/^S-1-\d+(-\d+)+$/)
@@ -448,17 +471,17 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     }
   })
 
-  it('rejects a policy file with a live-proven BUILTIN Users write ACE', () => {
+  it('rejects a policy file with a live-proven BUILTIN Users write ACE', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
     grantUsersWriteToFixture()
-    assertUsersWritableFixture()
+    await assertUsersWritableFixture()
     // A broad write ACE must prevent trust regardless of whether the runner account is an admin.
     expect(isAdminManagedTrusted(file)).toBe(false)
     // Budget must clear the code's OWN limit: the ACL read spawns System32 powershell.exe with an
     // 8s execFileSync timeout, which already exceeds vitest's 5s per-test default — so on a cold CI
     // runner, where PowerShell start-up is the slow part, this failed as a timeout rather than a verdict.
-  }, 20_000)
+  }, 60_000)
 
   // MQA-008 (docs/qa/BUG-LEDGER.md). The probe built its owner from FileSecurity.Owner, which is a
   // System.String rather than an IdentityReference — .Translate() threw, the fallback read .Value off a
@@ -499,16 +522,36 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     expect(probe?.aces.length).toBeGreaterThan(0)
   }, 45_000) // four 8s probes plus their backoff, worst case
 
-  it('readTrustedAdminManaged never returns content for that same untrusted file', () => {
+  // The file identity includes ctime so that a permission edit in place is probed at once. That rests on
+  // NTFS moving its change time on a DACL write, so it is asserted here against the real filesystem.
+  it('moves ctime on an icacls permission change, and the next read probes again', async () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, '{"requireAuth":true}')
+    const before = statSync(file)
+    isAdminManagedTrusted(file)
+    probes.count = 0
+    isAdminManagedTrusted(file)
+    expect(probes.count).toBe(0) // memoized while nothing changed
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    grantUsersWriteToFixture()
+    const after = statSync(file)
+    expect([after.ino, after.size, after.mtimeMs]).toEqual([before.ino, before.size, before.mtimeMs])
+    expect(after.ctimeMs).not.toBe(before.ctimeMs)
+    probes.count = 0
+    expect(isAdminManagedTrusted(file)).toBe(false)
+    expect(probes.count).toBe(1)
+  }, 30_000)
+
+  it('readTrustedAdminManaged never returns content for that same untrusted file', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
     grantUsersWriteToFixture()
-    assertUsersWritableFixture()
+    await assertUsersWritableFixture()
     // Content must not leak even though the file exists and parses — the ACL is untrusted, so the
     // held-fd read is refused before ever handing the caller a string to JSON.parse.
     expect(readTrustedAdminManaged(file)).toBeNull()
     // Same 8s-PowerShell-vs-5s-budget reason as the case above.
-  }, 20_000)
+  }, 60_000)
 })
 
 // MQA-028 (docs/qa/BUG-LEDGER.md). Every probe is a synchronous powershell.exe spawn, and nothing
@@ -526,6 +569,8 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     mkdirSync(tmpDir, { recursive: true })
     writeFileSync(file, CONTENT)
     setPlatform('win32')
+    // An answered probe by default: a failed one (no PowerShell off Windows) is repeated, which changes the counts.
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
     probes.count = 0
   })
   afterEach(() => {
@@ -535,6 +580,36 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     } catch {
       /* best-effort */
     }
+  })
+
+  it('gives a PC too slow for the first probe a longer look off the main thread, so it still reads its policy', async () => {
+    // A cold PowerShell behind an antivirus scan can pass 8s; without a longer look the policy stays off.
+    vi.useFakeTimers()
+    const base = Date.now()
+    vi.setSystemTime(base)
+    const limits: number[] = []
+    resetAclMemoForTests()
+    managedBytesRace.aclOutput = 'no answer'
+    managedBytesRace.captureProbe = (args) => {
+      limits.push((args[2] as { timeout: number }).timeout)
+      // The second probe is the background one, and it is answered.
+      if (limits.length === 2)
+        managedBytesRace.aclOutput = JSON.stringify({
+          owner: SYSTEM,
+          aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }]
+        })
+    }
+    expect(readTrustedAdminManaged(file)).toBeNull()
+    vi.setSystemTime(base + 6_000)
+    expect(readTrustedAdminManaged(file)).toBeNull()
+
+    await settleAclRefreshForTests()
+    expect(readTrustedAdminManaged(file)).toBe(CONTENT)
+    // Nothing that holds the main thread waits longer than the first probe.
+    expect(limits[0]).toBe(8000)
+    expect(limits[1]).toBeGreaterThanOrEqual(20_000)
+    expect(limits).toHaveLength(2)
+    managedBytesRace.captureProbe = null
   })
 
   it('answers a burst of privileged calls on the same file from a single probe', () => {
@@ -593,20 +668,22 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     expect(probes.count).toBe(2)
   }, 20_000)
 
-  it('expires the verdict within seconds so an in-place DACL edit cannot be trusted forever', () => {
-    // icacls/Set-Acl changes a DACL without touching content, so no file-identity key can see it. Only
-    // the wall-clock bound catches IT hardening (or loosening) a deployed policy mid-session.
+  it('probes again after a minute so a permission change the identity missed cannot be trusted forever', () => {
+    // A DACL edit moves ctime, which the identity includes. The wall-clock bound is the backstop, and its
+    // probe runs in the background (see win-security-async.test.ts); this counts that it starts.
+    // The probe must answer: where PowerShell is missing it fails, and a failed probe is repeated after 5 s.
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
     const base = Date.now()
     vi.useFakeTimers()
     vi.setSystemTime(base)
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(1)
 
-    vi.setSystemTime(base + 4_000)
+    vi.setSystemTime(base + 59_000)
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(1)
 
-    vi.setSystemTime(base + 6_000)
+    vi.setSystemTime(base + 61_000)
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(2)
   }, 20_000)
@@ -632,6 +709,8 @@ describe('policy accessors — the ACL probe is off the per-ask and per-tick pat
     process.env.ProgramData = programData
     setPlatform('win32')
     resetAdminManagedCache()
+    // An answered probe: a failed one is repeated, which changes the counts.
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
     probes.count = 0
   })
   afterEach(() => {
@@ -644,6 +723,13 @@ describe('policy accessors — the ACL probe is off the per-ask and per-tick pat
       /* best-effort */
     }
   })
+
+  it('honours a policy an editor or PowerShell saved with a byte order mark', () => {
+    writeFileSync(policy, '\uFEFF' + JSON.stringify({ allowedProviders: ['dust'], lockedKeys: ['provider'] }))
+    expect(getLockedKeys()).toEqual(['provider'])
+    expect(getAllowedProviders()).toEqual(['dust'])
+    expect(JSON.parse(readTrustedAdminManaged(policy) as string).lockedKeys).toEqual(['provider'])
+  }, 20_000)
 
   it('does not re-probe once per call — five ticks worth of reads cost one spawn', () => {
     const base = Date.now()

@@ -13,6 +13,7 @@ import {
   isCircleRestWrongSlab,
   minimizedCircleRestBounds,
   overlayOrbRestIsCircle,
+  overlayUsesGlassOrb,
   overlayUsesObsidianOrb,
   overlayUsesJarvisOrb,
   overlayUsesThinkingOrb,
@@ -29,14 +30,25 @@ import {
   overlayHugWidthFloor,
   WINDOW_RESIZE_HUG_FLOOR_PX
 } from './overlay-chrome'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 describe('orb selection persist + Bar-only law', () => {
   it('default Circle rest is jakub thinking-orb; garbage parses to jakub', () => {
     expect(DEFAULT_OVERLAY_ORB_STYLE).toBe('jakub')
-    expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian'])
+    expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian', 'glass'])
     expect(parseOverlayOrbStyle(undefined)).toBe('jakub')
     expect(parseOverlayOrbStyle('nope')).toBe('jakub')
     expect(parseOverlayOrbStyle('obsidian')).toBe('obsidian')
+    expect(parseOverlayOrbStyle('glass')).toBe('glass')
     expect(parseOverlayOrbStyle('jakub')).toBe('jakub')
     expect(parseOverlayOrbStyle('bar')).toBe('bar')
   })
@@ -44,22 +56,31 @@ describe('orb selection persist + Bar-only law', () => {
   it('Hide and Island never show a circle even if the orb style is set', () => {
     expect(overlayOrbRestIsCircle('hide', 'jakub')).toBe(false)
     expect(overlayOrbRestIsCircle('island', 'obsidian')).toBe(false)
+    expect(overlayOrbRestIsCircle('hide', 'glass')).toBe(false)
+    expect(overlayOrbRestIsCircle('island', 'glass')).toBe(false)
     expect(overlayOrbRestIsCircle('bar', 'jakub')).toBe(true)
     expect(overlayOrbRestIsCircle('bar', 'obsidian')).toBe(true)
+    expect(overlayOrbRestIsCircle('bar', 'glass')).toBe(true)
     expect(overlayOrbRestIsCircle('bar', 'bar')).toBe(false)
     expect(overlayUsesJarvisOrb('bar', 'obsidian')).toBe(true)
     expect(overlayUsesJarvisOrb('bar', 'jakub')).toBe(false)
+    expect(overlayUsesJarvisOrb('bar', 'glass')).toBe(false)
     expect(overlayUsesJarvisOrb('bar', 'bar')).toBe(false)
     expect(overlayUsesJarvisOrb('hide', 'obsidian')).toBe(false)
+    expect(overlayUsesGlassOrb('bar', 'glass')).toBe(true)
+    expect(overlayUsesGlassOrb('bar', 'jakub')).toBe(false)
+    expect(overlayUsesGlassOrb('hide', 'glass')).toBe(false)
     expect(overlayUsesThinkingOrb('bar', 'jakub')).toBe(true)
     expect(overlayUsesThinkingOrb('bar', 'bar')).toBe(true)
     expect(overlayUsesThinkingOrb('bar', 'obsidian')).toBe(false)
+    expect(overlayUsesThinkingOrb('bar', 'glass')).toBe(false)
     expect(overlayUsesObsidianOrb('bar', 'obsidian')).toBe(true)
     expect(overlayUsesObsidianOrb('bar', 'jakub')).toBe(false)
     expect(overlayUsesObsidianOrb('hide', 'obsidian')).toBe(false)
-    expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian'])
+    expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian', 'glass'])
     expect(overlayOrbPickerSelected('jakub')).toBe('jakub')
     expect(overlayOrbPickerSelected('obsidian')).toBe('obsidian')
+    expect(overlayOrbPickerSelected('glass')).toBe('glass')
     expect(overlayOrbPickerSelected('bar')).toBe('jakub')
     expect(overlayShowsBarRestPicker('bar')).toBe(true)
     expect(overlayShowsBarRestPicker('hide')).toBe(false)
@@ -78,9 +99,9 @@ describe('orb selection persist + Bar-only law', () => {
     expect(all).not.toMatch(/Vibe Island/)
     expect(OVERLAY_ORB_COPY.bar.desc).toMatch(/Ask bar stays on screen/)
     expect(OVERLAY_ORB_COPY.jakub.title).toBe('Circle')
-    expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Jarvis')
-    expect(OVERLAY_ORB_COPY.jakub.desc).toMatch(/thinking orb/)
-    expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/Particle sphere/)
+    expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Sparkle')
+    expect(OVERLAY_ORB_COPY.jakub.desc).toMatch(/glowing circle/)
+    expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/moving dots/)
     expect(all).not.toMatch(/Obsidian/)
     expect(all).not.toMatch(/Jarvis \/ Obsidian/)
   })
@@ -120,7 +141,7 @@ describe('orb selection persist + Bar-only law', () => {
     const index = readFileSync(join(__dirname, '../main/index.ts'), 'utf8')
     expect(index).toMatch(/minimizedCircleRestBounds/)
     expect(index).toMatch(/overlayHugNextWidth/)
-    expect(index).toMatch(/overlayOrbRestIsCircle/)
+    expect(index).toMatch(/circleRestActive/) // overlayOrbRestIsCircle, behind orb-placement
     const setMin = index.slice(
       index.indexOf('function setMinimizedWidth'),
       index.indexOf('function applySettingsSurface')
@@ -155,6 +176,15 @@ describe('orb selection persist + Bar-only law', () => {
         styleChanged: true
       })
     ).toBe('expand')
+    // Clicking the orb to minimize on Full bar (styleChanged: false) must stay minimized, never bounce back!
+    expect(
+      decideCircleRestMinimize({
+        layout: 'bar',
+        style: 'bar',
+        minimized: true,
+        styleChanged: false
+      })
+    ).toBe('stay')
     expect(
       decideCircleRestMinimize({
         layout: 'hide',
@@ -164,7 +194,7 @@ describe('orb selection persist + Bar-only law', () => {
       })
     ).toBe('stay')
 
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const orb = readFileSync(join(__dirname, '../renderer/src/components/ObsidianOrb.tsx'), 'utf8')
     const pill = readFileSync(join(__dirname, '../renderer/src/components/ControlPill.tsx'), 'utf8')
     const settings = readFileSync(join(__dirname, '../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')
@@ -176,11 +206,12 @@ describe('orb selection persist + Bar-only law', () => {
     expect(app).toMatch(/setMinimized\(false\)/)
     expect(app).toMatch(/window\.toto\.minimize\(false\)/)
     expect(app).not.toMatch(/if \(view !== 'settings' && !minimized\)/)
-    expect(settings).not.toMatch(/<OverlayOrbPicker/)
-    expect(settings).toMatch(/<OverlayChromePicker/)
+    expect(settings).toMatch(
+      /overlayShowsBarRestPicker\(\s*resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout\s*\)/
+    )
     expect(settings).toMatch(/onClick=\{onClose\}/)
     expect(settings).toMatch(/>\s*Done\s*</)
-    expect(orb).toMatch(/runOrbPillActivate/)
+    expect(orb).toMatch(/onClick=\{onActivate\}/)
     expect(orb).toMatch(/onActivate/)
     expect(pill).toMatch(/onActivate=\{onExpand\}/)
     expect(pill).toMatch(/ariaLabel="Expand Métis"/)

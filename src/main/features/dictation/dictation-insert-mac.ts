@@ -14,6 +14,7 @@
  * unsupported)`. Only a verified readback may become a guard receipt. Audit metadata never carries text.
  */
 import { createHash } from 'node:crypto'
+import { pasteInsteadForApp } from '@shared/dictation-app-rules'
 import type { DictationInsertRequest, DictationTarget } from '../desktop-contract'
 import {
   macAxHelperClient,
@@ -23,6 +24,8 @@ import {
   type AxRefusalReason
 } from '../../mac-ax-helper'
 import { macHelperPresent } from '../../mac-helper'
+import { createDeliveryStrategyMemory, type DeliveryStrategyMemory } from './delivery-memory'
+import { createSelfDictationPorts, isSelfDictationTarget, type SelfDictationTargetPorts } from './dictation-self-target'
 import type {
   DictationHostPorts,
   DictationInsertionPort,
@@ -61,6 +64,17 @@ export interface MacDictationPortsDeps {
   /** The clock the guard measures target freshness with. */
   now?: () => number
   audit?: (detail: MacInsertAudit) => void
+  /** Read at every insertion: may a paste stand in when the field refuses a direct write? Defaults to yes. */
+  allowPaste?: () => boolean
+  /**
+   * Read at every insertion: the apps (bundle ids or process names) where the words are pasted instead of typed. Empty or
+   * absent means none. The "never paste" choice (`allowPaste` false) wins over this list.
+   */
+  pasteApps?: () => readonly string[]
+  /** Optional per-app delivery strategy LRU cache (V7). Defaults to a fresh instance per ports adapter. */
+  deliveryMemory?: DeliveryStrategyMemory
+  /** Optional in-app self-target adapter (MET-017) so dictating into Métis never needs Accessibility. */
+  selfTarget?: SelfDictationTargetPorts | null
 }
 
 const fnv32 = (text: string): number => {
@@ -109,7 +123,13 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
   if (snapshot.status === 'permission') return { kind: 'unavailable', reason: 'permission' }
   if (snapshot.status === 'no_focus') return { kind: 'unavailable', reason: 'no_focus' }
   // A secure field is never bound, whatever else the snapshot says.
-  if (snapshot.secure) return { kind: 'unavailable', reason: 'secure_field' }
+  if (snapshot.secure) {
+    return {
+      kind: 'unavailable',
+      reason: 'secure_field',
+      ...(snapshot.secureInputApp ? { secureInputApp: snapshot.secureInputApp } : {})
+    }
+  }
   const { pid, bundleId, processStartMs, windowId, token, valueHash, valueLength, selection } = snapshot
   if (
     pid === null ||
@@ -137,13 +157,27 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
     secure: false,
     observedAtMs
   }
-  return { kind: 'target', target }
+  const surrounding =
+    typeof snapshot.beforeCaret === 'string' || typeof snapshot.afterCaret === 'string'
+      ? { before: snapshot.beforeCaret ?? '', after: snapshot.afterCaret ?? '' }
+      : undefined
+  return {
+    kind: 'target',
+    target,
+    ...(snapshot.caretRect ? { caretRect: snapshot.caretRect } : {}),
+    ...(surrounding ? { surrounding } : {}),
+    ...(snapshot.windowTitle ? { windowTitle: snapshot.windowTitle } : {})
+  }
 }
 
 type HelperRequest = Parameters<AxHelperClient['insert']>[0]
 
 /** The helper request that re-states exactly what the target bound, or null when the target is not one of ours. */
-export function helperRequestFor(request: DictationInsertRequest): HelperRequest | null {
+export function helperRequestFor(
+  request: DictationInsertRequest,
+  allowPaste = true,
+  preferPaste = false
+): HelperRequest | null {
   const { target, text } = request.args
   const revision = REVISION.exec(target.documentRevision)
   const instance = PROCESS_INSTANCE.exec(target.processInstanceId)
@@ -162,7 +196,8 @@ export function helperRequestFor(request: DictationInsertRequest): HelperRequest
     selectionLocation: Number(revision[3]),
     selectionLength: Number(revision[4]),
     text,
-    allowPaste: true
+    allowPaste,
+    preferPaste: allowPaste && preferPaste
   }
 }
 
@@ -183,6 +218,11 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
   const platform = deps.platform ?? process.platform
   const now = deps.now ?? Date.now
   const present = deps.helperPresent ?? (() => macHelperPresent(platform))
+  const deliveryMemory = deps.deliveryMemory ?? createDeliveryStrategyMemory()
+  // MET-017: When using the real macOS helper (not a mocked client), check if Métis's own
+  // BrowserWindow is focused first so in-app dictation never requires macOS Accessibility.
+  const selfTarget =
+    deps.selfTarget !== undefined ? deps.selfTarget : deps.client === undefined ? createSelfDictationPorts() : null
   const usable = (): boolean => platform === (deps.expectedPlatform ?? 'darwin') && present()
   const audit = (detail: MacInsertAudit): void => {
     try {
@@ -208,6 +248,10 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
 
   const target: DictationTargetSource = {
     async captureTarget(): Promise<DictationTargetObservation> {
+      if (selfTarget) {
+        const selfObs = await selfTarget.captureTarget(now())
+        if (selfObs !== null) return selfObs
+      }
       if (!usable()) return { kind: 'unavailable', reason: 'unsupported' }
       let snapshot: AxFocusSnapshot | null
       try {
@@ -222,8 +266,22 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
 
   const insertion: DictationInsertionPort = {
     async insert(request: DictationInsertRequest): Promise<DictationInsertionResult> {
+      if (selfTarget && isSelfDictationTarget(request.args.target)) {
+        const selfResult = await selfTarget.insert(request)
+        if (selfResult !== null) return selfResult
+      }
       if (!usable()) return { outcome: 'unsupported' }
-      const helperRequest = helperRequestFor(request)
+      const allowPaste = deps.allowPaste?.() ?? true
+      const targetKey = { appId: request.args.target.appId }
+      let explicitPreferPaste = false
+      try {
+        explicitPreferPaste = allowPaste && pasteInsteadForApp(deps.pasteApps?.() ?? [], request.args.target.appId)
+      } catch {
+        /* an unreadable rule means type */
+      }
+      const memoryPreferPaste = allowPaste && !explicitPreferPaste && deliveryMemory.shouldPreferPaste(targetKey)
+      const preferPaste = explicitPreferPaste || memoryPreferPaste
+      const helperRequest = helperRequestFor(request, allowPaste, preferPaste)
       if (helperRequest === null) {
         auditOnly({ kind: 'refused', reason: 'target_changed' }, request, null)
         return { outcome: 'no_effect', evidenceId: 'ax:refused:target_changed' }
@@ -235,6 +293,7 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
         result = null
       }
       if (result === null) {
+        if (memoryPreferPaste) deliveryMemory.recordOutcome(targetKey, 'paste_failed')
         // The helper died, timed out or answered nonsense after it may have written. Never retried, never verified.
         audit({
           outcome: 'inserted_unverified',
@@ -250,15 +309,22 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
       // A write may have reached the application even though the helper then refused or gave up: that is never a
       // "nothing happened" receipt (a retry would insert twice).
       if (result.attempted && (outcome.kind === 'refused' || result.outcome === 'unsupported')) {
+        if (memoryPreferPaste) deliveryMemory.recordOutcome(targetKey, 'paste_failed')
         return { outcome: 'uncertain', evidenceId: 'ax:attempted' }
       }
       if (outcome.kind === 'refused') {
+        if (memoryPreferPaste) deliveryMemory.recordOutcome(targetKey, 'paste_failed')
         return outcome.reason === 'unsupported'
           ? { outcome: 'unsupported' }
           : { outcome: 'no_effect', evidenceId: `ax:refused:${outcome.reason}` }
       }
-      if (outcome.kind === 'inserted_unverified')
+      if (outcome.kind === 'inserted_unverified') {
+        if (!result.terminal) {
+          if (outcome.method === 'ax') deliveryMemory.recordOutcome(targetKey, 'ax_ignored')
+          else if (outcome.method === 'paste') deliveryMemory.recordOutcome(targetKey, 'paste_failed')
+        }
         return { outcome: 'uncertain', evidenceId: `ax:unverified:${outcome.method}` }
+      }
       // A verified claim must name exactly the text this adapter expects the helper to have written: the dictated text,
       // or, when the helper reports making it inert, that text after the sink's own transform (trailing blanks trimmed for
       // a terminal only). Any other hash is not a verified insertion.
@@ -272,6 +338,13 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
       // against). A terminal sink that rewrote the dictation did not insert the draft verbatim: that is never a verified
       // receipt for the original draft, so it settles uncertain and the session journals nothing.
       if (expected !== request.args.textHash) return { outcome: 'uncertain', evidenceId: 'ax:inert-not-verbatim' }
+      if (!result.terminal) {
+        if (outcome.method === 'ax') {
+          deliveryMemory.recordOutcome(targetKey, 'ax_succeeded')
+        } else if (outcome.method === 'paste') {
+          deliveryMemory.recordOutcome(targetKey, memoryPreferPaste ? 'paste_succeeded' : 'ax_ignored')
+        }
+      }
       return {
         outcome: 'verified',
         receipt: {

@@ -77,4 +77,42 @@ describe('cloud speech IPC capability binding', () => {
     expect(onAllocated).toHaveBeenCalledWith(response.value.sessionId, slot)
     expect(slot).toEqual({ attempted: true, sessionId: response.value.sessionId })
   })
+
+  it('returns the slot to unattempted when the broker proves nothing was allocated, and keeps it for an unknown allocation', async () => {
+    const client = {
+      createSession: vi.fn(async () => ({ ok: false as const, code: 'REFUSED' as const })),
+      cancel: vi.fn(async () => ({ ok: true as const }))
+    } as unknown as SpeechBrokerClient
+    const onAllocated = vi.fn()
+    const slot = { attempted: false, sessionId: null }
+    const beginAttempt = vi.fn(() => slot)
+    const wrapped = bindCreateToCapability(
+      client,
+      {
+        routeId: 'deepgram-via-gateway',
+        modelId: 'nova-3',
+        language: 'en',
+        configVersion: 'config-r1',
+        policyVersion: 'policy-r1'
+      },
+      onAllocated,
+      beginAttempt
+    )
+    await expect(wrapped.createSession({ operation: 'create-session' })).resolves.toEqual({
+      ok: false,
+      code: 'REFUSED'
+    })
+    expect(slot).toEqual({ attempted: false, sessionId: null })
+    expect(onAllocated).not.toHaveBeenCalled()
+
+    client.createSession = vi.fn(async () => ({
+      ok: false as const,
+      code: 'UNKNOWN_ALLOCATION' as const
+    })) as SpeechBrokerClient['createSession']
+    await expect(wrapped.createSession({ operation: 'create-session' })).resolves.toEqual({
+      ok: false,
+      code: 'UNKNOWN_ALLOCATION'
+    })
+    expect(slot).toEqual({ attempted: true, sessionId: null })
+  })
 })

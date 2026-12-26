@@ -92,7 +92,8 @@ export function assignMemberNumber(n: number, userData?: string): InstallIdentit
 export function formatInstalledLabel(iso: string): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return 'Installed'
-  return `Installed ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`
+  // The person's own calendar day, not UTC: an evening install must not read as tomorrow.
+  return `Installed ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`
 }
 
 export function memberNumberLabel(n: number | null): string {

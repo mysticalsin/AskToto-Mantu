@@ -22,7 +22,7 @@
  *
  * Pure and Electron free: shared by main and the renderer's tests.
  */
-import { PROVIDER_IDS } from './providers'
+import { PROVIDER_IDS, SPEECH_TOKEN_ID } from './providers'
 
 export type CredentialId =
   | 'provider-api-key'
@@ -35,7 +35,6 @@ export type CredentialId =
   | 'operator-ingest-secret'
   | 'operator-enrol-token'
   | 'dust-oauth-refresh'
-  | 'dust-cli-seed'
   | 'mcp-api-key'
   | 'custom-mcp-secret'
   | 'mcp-oauth-refresh'
@@ -98,7 +97,7 @@ export interface CredentialEntry {
   readonly note: string
 }
 
-const matchProviderKey = new RegExp(`^key-(${PROVIDER_IDS.join('|')})\\.bin$`)
+const matchProviderKey = new RegExp(`^key-(${[...PROVIDER_IDS, SPEECH_TOKEN_ID].join('|')})\\.bin$`)
 
 const KEEP = 'keep' as const
 const CLEAR = 'clear' as const
@@ -107,7 +106,7 @@ const ARCHIVE = 'archive' as const
 export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
   {
     id: 'provider-api-key',
-    label: 'Provider API keys (including the Cloudflare Worker key and the Dust access token)',
+    label: 'Provider API keys (including the Dust access token and the cloud speech token)',
     holder: {
       kind: 'keystore-file',
       files: [{ name: 'key-<provider>.bin', match: matchProviderKey }]
@@ -128,7 +127,7 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     cleanup: { signOut: KEEP, accountSwitch: CLEAR, reset: ARCHIVE },
     secretSettingsKeys: [],
     companionSettingsKeys: [],
-    note: 'STT only; not a provider id. The Cloudflare speech token is the Cloudflare provider key above.'
+    note: 'STT only; not a provider id. The Cloudflare speech token is held with the provider keys above.'
   },
   {
     id: 'msal-cache',
@@ -236,17 +235,6 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     secretSettingsKeys: [],
     companionSettingsKeys: [],
     note: 'Single-use and rotating; the access token is the dust provider key.'
-  },
-  {
-    id: 'dust-cli-seed',
-    label: 'Dust CLI keychain seed (access token, workspace, region)',
-    holder: { kind: 'os-keychain', service: 'dust-cli', accounts: ['access_token', 'workspace_sid', 'region'] },
-    readers: ['cli-child'],
-    renderer: 'never',
-    cleanup: { signOut: CLEAR, accountSwitch: CLEAR, reset: CLEAR },
-    secretSettingsKeys: [],
-    companionSettingsKeys: [],
-    note: "A copy outside Métis. Removed only while it still equals the token Métis seeded; a session imported from the user's own Dust CLI is never touched. Re-seeded on the next Spotlight chat."
   },
   {
     id: 'mcp-api-key',
@@ -422,8 +410,6 @@ export const INVENTORIED_SETTINGS_KEYS: ReadonlySet<string> = new Set(
  */
 export const REVIEWED_NON_SECRET_SETTINGS_KEYS: Readonly<Record<string, string>> = {
   azureClientId: 'Entra application (client) id: a public identifier, never a secret.',
-  clickupClientId: 'Public OAuth client id of a public (PKCE) client.',
-  planeClientId: 'Public OAuth client id; the client secret lives in key-mcp-plane-client.bin.',
   licenseServerUrl: 'Public licence server address.',
   licenseGateEnabled: 'Feature switch.'
 }

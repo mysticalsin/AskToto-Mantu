@@ -9,6 +9,7 @@
  *   - A late 'slow' never overrides an answer that already arrived.
  */
 import type { MeetingSummary } from '@shared/ipc'
+import { STOP_MEETING_LABEL } from '@shared/meeting-labels'
 
 export const HISTORY_DEGRADED_MS = 2000
 
@@ -34,11 +35,17 @@ export function armSlowNotice(onSlow: () => void, ms = HISTORY_DEGRADED_MS): () 
   return () => clearTimeout(timer)
 }
 
+/** The line shown in place of the list: a search with no hits, or no saved meetings at all. */
+export function emptyHistoryCopy(query: string): string {
+  return query.trim() ? 'No matching meetings.' : `No meetings saved yet. Finish one with ${STOP_MEETING_LABEL}.`
+}
+
 /** What the list area shows: 'blank' leaves it to the banner rather than claim there are no meetings. */
 export type ListBody = 'spinner' | 'rows' | 'empty' | 'blank'
 
-export function listBody(phase: ListPhase, rowCount: number): ListBody {
-  if (phase === 'loading') return 'spinner'
+export function listBody(phase: ListPhase, rowCount: number, firstPage = false): ListBody {
+  // A first page shows its rows while the full list is still loading.
+  if (phase === 'loading' && !(firstPage && rowCount > 0)) return 'spinner'
   if (rowCount > 0) return 'rows'
   return phase === 'ready' ? 'empty' : 'blank'
 }
@@ -50,12 +57,23 @@ export interface DegradedBanner {
   retry: boolean
 }
 
-export function degradedBanner(phase: ListPhase, rows: readonly Pick<MeetingSummary, 'unavailable'>[]): DegradedBanner | null {
+export function degradedBanner(
+  phase: ListPhase,
+  rows: readonly Pick<MeetingSummary, 'unavailable'>[]
+): DegradedBanner | null {
   if (phase === 'slow') {
-    return { kind: 'slow', message: 'OneDrive is slow to answer. Meetings appear here as soon as it does.', retry: false }
+    return {
+      kind: 'slow',
+      message: 'Your meetings folder is slow to answer. Meetings appear here as soon as it does.',
+      retry: false
+    }
   }
   if (phase === 'failed') {
-    return { kind: 'failed', message: 'Could not load your meetings. Check that OneDrive is reachable, then retry.', retry: true }
+    return {
+      kind: 'failed',
+      message: 'Could not load your meetings. Check that your meetings folder is reachable, then retry.',
+      retry: true
+    }
   }
   if (phase !== 'ready') return null
   const unavailable = rows.filter((row) => row.unavailable).length

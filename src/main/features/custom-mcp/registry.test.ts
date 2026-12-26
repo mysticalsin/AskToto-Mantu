@@ -158,4 +158,59 @@ describe('custom MCP registry', () => {
     await store.save(k, { registrations: [...saved.registrations, { id: '../../x', state: 'enabled' }] })
     expect(await registry.list()).toHaveLength(1)
   })
+
+  it('round-trips catalogId and still loads a stored file that omits it', async () => {
+    const { registry, store } = setup()
+    const created = await registry.create(draft())
+    if (!created.ok) throw new Error('create failed')
+    expect(created.registration.catalogId).toBeUndefined()
+    const saved = await registry.setCatalogId(created.registration.id, 'spotlight-ref')
+    expect(saved?.catalogId).toBe('spotlight-ref')
+    const again = createCustomMcpRegistry({
+      currentScope: () => scopeA,
+      store,
+      clearSecret: () => undefined
+    })
+    expect((await again.get(created.registration.id))?.catalogId).toBe('spotlight-ref')
+
+    const bare = await registry.create(draft({ label: 'Bare' }))
+    if (!bare.ok) throw new Error('create failed')
+    const k = registry.scopeKey() as string
+    const raw = (await store.load(k)) as { registrations: Array<Record<string, unknown>> }
+    await store.save(k, {
+      registrations: raw.registrations.map((row) => {
+        const { catalogId: _omit, ...rest } = row
+        return rest
+      })
+    })
+    const loaded = await registry.list()
+    expect(loaded).toHaveLength(2)
+    expect(loaded.every((row) => row.catalogId === undefined)).toBe(true)
+  })
+
+  it('drops only the registration whose stored catalogId is invalid', async () => {
+    const { registry, store } = setup()
+    const good = await registry.create(draft())
+    if (!good.ok) throw new Error('create failed')
+    await registry.setCatalogId(good.registration.id, 'spotlight-ref')
+    const k = registry.scopeKey() as string
+    const raw = (await store.load(k)) as { registrations: Array<Record<string, unknown>> }
+    const clone = { ...raw.registrations[0], id: `cmcp-${'c'.repeat(24)}`, label: 'Bad catalog', catalogId: 'Bad Id' }
+    await store.save(k, { registrations: [...raw.registrations, clone] })
+    const loaded = await registry.list()
+    expect(loaded.map((row) => row.id)).toEqual([good.registration.id])
+    expect(loaded[0]?.catalogId).toBe('spotlight-ref')
+  })
+
+  it('rejects an invalid or unknown catalog id and does not retarget a stored one', async () => {
+    const { registry } = setup()
+    const created = await registry.create(draft())
+    if (!created.ok) throw new Error('create failed')
+    expect(await registry.setCatalogId(created.registration.id, 'Bad Id')).toBeNull()
+    expect(await registry.setCatalogId(`cmcp-${'d'.repeat(24)}`, 'spotlight-ref')).toBeNull()
+    expect((await registry.get(created.registration.id))?.catalogId).toBeUndefined()
+    await registry.setCatalogId(created.registration.id, 'spotlight-ref')
+    const retarget = await registry.setCatalogId(created.registration.id, 'other-slot')
+    expect(retarget?.catalogId).toBe('spotlight-ref')
+  })
 })

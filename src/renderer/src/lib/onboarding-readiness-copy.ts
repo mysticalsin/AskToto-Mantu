@@ -43,7 +43,7 @@ export function providerTileDisabledReason(opts: {
  *  answer to the same org allowlist. */
 export const API_KEY_PROVIDERS: ProviderId[] = ['anthropic', 'openai', 'nvidia', 'minimax']
 
-/** Where step 5's "Something else (DeepSeek, Qwen, Mistral, and more). Pick it in Settings" link lands.
+/** Where step 5's "Something else (DeepSeek, Mistral, and more). Pick it in Settings" link lands.
  *  It used to be the literal 'anthropic', which walked straight past the data-residency allowlist the
  *  tile grid directly above it filters on — under an allowlist that omits Anthropic the link finished
  *  onboarding on a provider main rejects on every ask. `null` = the org approves no API-key provider at
@@ -57,9 +57,8 @@ export function apiPickerFallbackProvider(allowed: string[] | null | undefined):
  *  path never asks for. */
 export function providerReadyCopy(
   provider: ProviderId,
-  /** MQA-263: true when this install already holds a working key it never asked the user for — the
-   *  installer-embedded Cloudflare key. Without it the generic branch below tells someone to "add your
-   *  key" for a key that shipped with the app and that they were never given a copy of. */
+  /** MQA-263: true when this install already holds a working key it never asked the user for, so the
+   *  generic branch below must not tell them to "add your key". */
   opts?: { alreadyConnected?: boolean }
 ): { label: string; hint: string } {
   const p = PROVIDERS[provider]

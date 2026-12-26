@@ -57,8 +57,8 @@ export function sanitizeToolOutput(rawParts: readonly unknown[]): SanitizedOutpu
       truncated = true
       continue
     }
-    // Look at a bounded prefix only: a huge part is never scanned in full.
-    const prefix = raw.length > TOOL_OUTPUT_PART_MAX * 4 ? raw.slice(0, TOOL_OUTPUT_PART_MAX * 4) : raw
+    // Look at a bounded prefix only: a huge part is never scanned in full, and never splits a surrogate pair.
+    const prefix = cut(raw, TOOL_OUTPUT_PART_MAX * 4)
     const cleaned = cleanText(prefix)
     const room = Math.min(TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX - used)
     const kept = cut(cleaned, room)

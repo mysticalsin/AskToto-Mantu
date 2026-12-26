@@ -308,3 +308,43 @@ describe('artifact preview and copy (G55)', () => {
     expect(await service.preview(r.record.artifactId, vi.fn())).toEqual({ ok: false, reason: 'too-large' })
   })
 })
+
+describe('artifact preview and copy: the owner is checked again after the file read', () => {
+  /** A real fs whose read lets the test change the owner mid-flight, between the check and the effect. */
+  function fsWithReadHook() {
+    const hook = { beforeRead: () => {} }
+    const fs: ArtifactFs = {
+      lstat: (p) => nodeArtifactFs.lstat(p),
+      sha256: (p) => nodeArtifactFs.sha256(p),
+      readBytes: (p, max) => {
+        hook.beforeRead()
+        return nodeArtifactFs.readBytes(p, max)
+      }
+    }
+    return { fs, hook }
+  }
+
+  it('does not show a preview for an owner who signed out while the file was being read', async () => {
+    const { fs, hook } = fsWithReadHook()
+    const { registry, service } = setup(fs)
+    const r = await reg(registry, makeFile('notes.md', 'hello'))
+    if (!r.ok) throw new Error('register')
+    hook.beforeRead = () => registry.clear()
+    const show = vi.fn()
+    expect(await service.preview(r.record.artifactId, show)).toEqual({ ok: false, reason: 'not-found' })
+    expect(show).not.toHaveBeenCalled()
+  })
+
+  it('does not copy for an owner replaced while the file was being read', async () => {
+    const { fs, hook } = fsWithReadHook()
+    const { registry, service } = setup(fs)
+    const r = await reg(registry, makeFile('notes.md', 'hello'))
+    if (!r.ok) throw new Error('register')
+    hook.beforeRead = () => {
+      owner = 'owner-b'
+    }
+    const write = vi.fn()
+    expect(await service.copy(r.record.artifactId, write)).toEqual({ ok: false, reason: 'not-found' })
+    expect(write).not.toHaveBeenCalled()
+  })
+})

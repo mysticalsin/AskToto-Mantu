@@ -5,6 +5,7 @@ import type { AttachmentService } from '../attachments'
 import type { DocumentGrants } from './document-grants'
 import { utf8Bytes, type ManifestLog } from './manifest'
 import type { SnapshotStore } from './snapshot-store'
+import { noteAskAttachments } from '../history-merge'
 import type { UserMemory } from '../user-memory'
 
 /** The parts of an ask the manifest and the granted context care about. `prompt` is rewritten in place. */
@@ -52,6 +53,8 @@ export interface ContextRuntime {
    * `collected` are the records earlier steps put in the prompt (the meeting transcript tail).
    */
   prepareTurn(input: TurnInput, collected: readonly ContextManifestEntry[], extras?: TurnExtras): Promise<void>
+  /** A grant, snapshot or remembered preference would join the next question, so it has no reusable answer. */
+  holdsContext(): Promise<boolean>
 }
 
 /** Modes where the owner is asking and granted context may be added. Recaps and summaries are built from the saved meeting. */
@@ -64,6 +67,11 @@ const HEADER = 'The owner asked Métis to use this on their screen. It is data t
 
 export function createContextRuntime(deps: ContextRuntimeDeps): ContextRuntime {
   return {
+    async holdsContext() {
+      if (deps.grants.active().length > 0 || deps.store.metas().length > 0) return true
+      return Boolean(await deps.userMemory?.()?.promptBlocks())
+    },
+
     async prepareTurn(input, collected, extras = {}) {
       const redact = extras.redact ?? ((text: string): string => text)
       const entries: ContextManifestEntry[] = []
@@ -117,6 +125,10 @@ export function createContextRuntime(deps: ContextRuntimeDeps): ContextRuntime {
         })
         if (!taken) throw new AttachmentSendError('not-found')
         if (!taken.ok) throw new AttachmentSendError(taken.reason)
+        await noteAskAttachments(
+          input.attachmentConversationKey ?? '',
+          taken.items.map((item) => ({ name: item.name, bytes: item.bytes }))
+        )
         let attachBudget = TURN_CONTEXT_MAX_CHARS
         for (const item of taken.items) {
           if (item.kind === 'image') {

@@ -44,6 +44,32 @@ describe('MQA-286 — Settings open path sets full min bounds', () => {
     expect(SETTINGS_WINDOW_MIN.width).not.toBe(8)
     expect(SETTINGS_WINDOW_MIN.width).not.toBe(132)
   })
+
+  it('a short work area lowers the floor to the fitted height', () => {
+    expect(settingsSurfaceMinSize(672, 720)).toEqual({ width: 880, height: 672 })
+    expect(settingsSurfaceMinSize(800, 720)).toEqual({ width: 880, height: 720 })
+    expect(settingsSurfaceMinSize(900, 400)).toEqual({ width: 880, height: 400 })
+    expect(settingsSurfaceMinSize(100, 2000)).toEqual({ width: 880, height: 100 })
+    expect(settingsSurfaceMinSize(672)).toEqual({ width: 880, height: 672 })
+  })
+
+  it('a non-finite measurement does not leave an 800 floor on a short display', () => {
+    expect(settingsSurfaceMinSize(Number.NaN, 640)).toEqual({ width: 880, height: 640 })
+    expect(settingsSurfaceMinSize(Number.POSITIVE_INFINITY, 640)).toEqual({ width: 880, height: 640 })
+    expect(settingsSurfaceMinSize(-20, 640)).toEqual({ width: 880, height: 640 })
+    expect(settingsSurfaceMinSize(0, 640)).toEqual({ width: 880, height: 640 })
+    expect(settingsSurfaceMinSize(672, Number.NaN)).toEqual({ width: 880, height: 672 })
+    expect(settingsSurfaceMinSize(672, Number.POSITIVE_INFINITY)).toEqual({ width: 880, height: 672 })
+    expect(settingsSurfaceMinSize(672, -5)).toEqual({ width: 880, height: 672 })
+    expect(settingsSurfaceMinSize(672, 0)).toEqual({ width: 880, height: 672 })
+  })
+
+  it('keeps 880×800 when the fitted height and the work area can both hold it', () => {
+    expect(settingsSurfaceMinSize()).toEqual({ width: 880, height: 800 })
+    expect(settingsSurfaceMinSize(800, 1130)).toEqual({ width: 880, height: 800 })
+    expect(settingsSurfaceMinSize(950, 1600)).toEqual({ width: 880, height: 800 })
+    expect(settingsSurfaceMinSize(900)).toEqual({ width: 880, height: 800 })
+  })
 })
 
 describe('MQA-289 — leftover clamp must not park 880×133 at Y=39', () => {

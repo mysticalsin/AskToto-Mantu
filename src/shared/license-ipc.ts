@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-// ─── Licensing (phone-home activation against a self-hosted license server; see main/license.ts) ──────
+// Licensing client payloads. The self-hosted server tree is removed. See main/license.ts.
 export const LicenseActivatePayloadSchema = z.object({
   serverUrl: z.string().min(1, 'Enter the license server URL.'),
   licenseKey: z.string().min(1, 'Enter a license key.')
@@ -22,8 +22,8 @@ export interface LicenseActivateResult {
   companyName?: string
   seatCap?: number
   expiresAt?: number | null
-  /** Compact signed offline lease (MQA-282), when this server has lease signing configured. Absent on
-   *  an unconfigured/older server — additive-only, see license-server/README.md. */
+  /** Compact signed offline lease (MQA-282), when the server that issued the key signed one.
+   *  Absent on an older response. Additive only. */
   lease?: string
 }
 
@@ -63,7 +63,7 @@ export interface LicenseGateVerdict {
   trialDaysRemaining?: number
 }
 
-/** GET /license/config's declared-intent pair (license-server's lib/license-gate.mjs) — informational
+/** GET /license/config's declared-intent pair. Informational
  *  only, read by the ActLicense onboarding scene. `error` mirrors LicenseActivateResult's client-side
  *  codes ('network' for unreachable/malformed; the server route itself never returns a business error). */
 export interface LicenseConfigResult {

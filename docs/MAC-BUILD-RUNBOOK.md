@@ -12,8 +12,7 @@ every claim below was checked, not assumed.
 
 - Every one of the 17 scripts the mac chains invoke (`predist`, `dist`, `dist:local`,
   `release:build:mac`, `release:mas`) exists and parses (`node --check`). No chain names a script
-  that is missing. **That is not the same as the build being runnable** — see the ffmpeg staging
-  section below, which is a hard prerequisite this file previously denied existed.
+  that is missing.
 - Artifact names below were re-derived from `electron-builder.yml:127` (`artifactName:
   Metis-${version}.${ext}`, targets `dmg` + `zip`), not copied forward.
 - The three entitlements files the mac and MAS configs reference all exist under `build/`.
@@ -48,55 +47,6 @@ fetch-llama-server FAILED
 ```
 
 (Verified on this repo, 2026-08-18.)
-
-## One thing DOES need staging: the ffmpeg sidecars
-
-**Read this before Path A.** An earlier revision of this file said "nothing needs staging, start from
-a clean clone." That was wrong, and it is the single most likely way to lose an afternoon.
-
-`resources/ffmpeg/manifest.json` pins three reviewed LGPL binaries — `darwin-arm64/ffmpeg`,
-`darwin-x64/ffmpeg`, `win32-x64/ffmpeg.exe`. **None of them are in git** (only the manifest and the
-licence are). `predist` *verifies* them; it never *fetches* them. Its first two commands are
-`check-ffmpeg-sidecar.mjs mac arm64` and `... mac x64`, so a clean clone stops there.
-
-They come from this repo's **`ffmpeg-sidecar-v1` GitHub release** (see
-`docs/ENTERPRISE_RELEASE.md` → "ffmpeg Sidecar Provisioning"; CI does exactly this in
-`.github/workflows/build.yml`):
-
-```bash
-mkdir -p resources/ffmpeg/darwin-arm64 resources/ffmpeg/darwin-x64
-gh release download ffmpeg-sidecar-v1 --repo <owner>/<repo> \
-  --pattern 'ffmpeg-darwin-*' --dir resources/ffmpeg --clobber
-mv resources/ffmpeg/ffmpeg-darwin-arm64 resources/ffmpeg/darwin-arm64/ffmpeg
-mv resources/ffmpeg/ffmpeg-darwin-x64   resources/ffmpeg/darwin-x64/ffmpeg
-chmod +x resources/ffmpeg/darwin-*/ffmpeg
-# A freshly downloaded unsigned Mach-O is quarantined, and Gatekeeper kills it on exec.
-# check-ffmpeg-sidecar runs the binary to read its licence banner, so strip the attribute.
-# Trust comes from the sha256 in manifest.json, which is verified before it is ever run.
-xattr -d com.apple.quarantine resources/ffmpeg/darwin-*/ffmpeg 2>/dev/null || true
-```
-
-> ### ⚠️ `ffmpeg-darwin-x64` may not exist in that release yet
->
-> As of 2026-08-19 the `ffmpeg-sidecar-v1` release carries only `ffmpeg-darwin-arm64` and
-> `ffmpeg-win32-x64.exe`. The x64 requirement arrived with the universal (Intel + Apple Silicon)
-> build in `cc9faf5`, which never added a way to obtain the binary — so **`npm run dist` cannot
-> currently succeed on any Mac**, and CI's `build-macos` job would fail the same way.
->
-> **A maintainer must produce it once, on a Mac**, and upload it:
->
-> ```bash
-> ./scripts/build-ffmpeg-sidecar-mac.sh x64     # needs nasm + Rosetta 2
-> cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64
-> gh release upload ffmpeg-sidecar-v1 /tmp/ffmpeg-darwin-x64 --repo <owner>/<repo> --clobber
-> ```
->
-> The script prints a **new** sha256 — that value has to be committed into
-> `resources/ffmpeg/manifest.json`, because the manifest is the reviewed trust anchor and a rebuilt
-> binary will not match the old pin. This is a maintainer step, not a clone-and-run step.
->
-> **Want a DMG before that happens?** Build **arm64-only** — it needs just the arm64 binary that is
-> already in the release. See "Path A-arm64" below. You lose Intel-Mac support, nothing else.
 
 ## Prerequisites
 
@@ -144,24 +94,19 @@ npm run dist                 # predist runs automatically first
 > or create the tag first (below). `package.json` decides the artifact version, not the tag — so a
 > build from `main` is already a 1.6.0 build.
 
-### Path A-arm64 — Apple Silicon only, buildable today
+### Path A-arm64 — Apple Silicon only
 
-Use this while `ffmpeg-darwin-x64` is still missing from the `ffmpeg-sidecar-v1` release. It needs
-only the arm64 sidecar, which the release already carries. The result runs natively on Apple
-Silicon and **not at all** on Intel Macs — that is the whole trade.
-
-Stage only arm64 (the `mkdir`/`mv`/`chmod`/`xattr` block above, dropping the `darwin-x64` lines),
-then:
+The result runs natively on Apple Silicon and **not at all** on Intel Macs — that is the whole trade.
 
 ```bash
 npm run check:main-imports
-node scripts/check-ffmpeg-sidecar.mjs mac arm64
 node scripts/check-sherpa-platform.mjs mac arm64
 node scripts/provision-mac-natives.mjs
 node scripts/provision-electron-dist.mjs
 node scripts/fetch-llama-server.mjs mac && node scripts/check-llama-sidecar.mjs mac
 node scripts/build-mac-helper.mjs      && node scripts/check-mac-helper.mjs mac
 node scripts/fetch-local-model.mjs     && node scripts/check-local-model.mjs
+node scripts/fetch-managed-node.mjs mac
 node scripts/fetch-speaker-model.mjs && node scripts/fetch-models.mjs
 npm run build:intelligence && npm run build
 
@@ -181,15 +126,15 @@ the arch flags are passed on the command line by every chain in `package.json` r
 under the same name as a universal one without saying so in the release notes.
 
 `predist` runs this, in this order, before packaging starts. Note which steps **fetch** and which
-only **verify** — the ffmpeg ones only verify, which is why they need the staging step above:
+only **verify**:
 
 ```
-check-ffmpeg-sidecar mac arm64 / x64     VERIFY ONLY — stage these yourself (see above)
 check-sherpa-platform mac arm64 / x64    verify (provision-mac-natives supplies them)
 provision-mac-natives                    fetch
 provision-electron-dist                  fetch
 fetch-llama-server mac  → check-llama-sidecar mac
 build-mac-helper        → check-mac-helper mac      ← the Swift compile
+fetch-managed-node mac                   fetch
 fetch-local-model       → check-local-model
 fetch-speaker-model     fetch-models                build:intelligence
 ```
@@ -200,7 +145,7 @@ Then `dist` itself runs:
 check:main-imports                    bytecode safety (no dynamic import in src/main)
 build                                 electron-vite → out/ (main compiled to .jsc)
 electron-builder --mac --universal    the package, arm64 + x64
-check-packaged-runtime mac            exact reviewed Qwen/ASR/llama/ffmpeg/sherpa + arch
+check-packaged-runtime mac            exact reviewed Qwen/ASR/llama/sherpa + arch
 check-update-metadata latest-mac.yml  the update feed matches what was built
 ```
 
@@ -286,15 +231,13 @@ Windows assets for 1.6.0 — `Metis-Setup-1.6.0.exe`, `Metis-Portable-1.6.0.exe`
 ## If CI is meant to do this instead
 
 `.github/workflows/build.yml` has a `build-macos` job on `macos-latest` that uploads the DMG as the
-`metis-macos` artifact, and `release.yml` builds and publishes on a `v*` tag. Both were blocked as of
-2026-08-18 by an account-level Actions spending limit — GitHub refuses to start any job with *"The job
-was not started because an Actions budget is preventing further use."* Lift the limit at
-**github.com/settings/billing**, then either push the tag again or:
+`metis-macos` artifact, and `release.yml` builds and publishes on a `v*` tag. Both run on GitHub's own machines. To build
+without a tag:
 
 ```bash
 gh workflow run "Build & Test" --ref main
 gh run download <run-id> -n metis-macos
 ```
 
-`scripts/ci-cost-gates.contract.test.ts` keeps the packaging jobs off every feature-branch push so the
+The `if:` on each packaging job in `build.yml` keeps packaging off feature-branch pushes so the
 allowance is not drained again; `workflow_dispatch` above is deliberately still allowed.

@@ -22,7 +22,7 @@ import {
 import type { SpeechIpcEvent, SpeechIpcMain } from './ipc/cloud-speech-ipc-support'
 import type { SpeechBrokerClient, SpeechBrokerClientOptions } from './cloud-stt/broker-client'
 import type { CloudSpeechStartRequest } from '@shared/cloud-speech'
-import type { CaptureDeadlineScheduler } from './infra/scheduler/capture-deadline'
+import type { DelayScheduler } from './infra/scheduler/timers'
 
 export const SPEECH_DESKTOP_LANGUAGES = ['multi', 'en', 'fr', 'fr-CA', 'pt-BR', 'es'] as const
 
@@ -47,11 +47,13 @@ export type SpeechDesktopRuntimeOptions = {
   grants: SpeechCaptureGrantRegistry
   platform: NodeJS.Platform | string
   enabled: () => boolean
+  /** IT fixed "Listen to"; unknown counts as fixed. */
+  audioSourceLocked?: () => boolean
   readNativePermissions?: () => Pick<PlatformPermissions, 'microphone' | 'screenRecording'>
   readVerifiedPolicy?: () => VerifiedSpeechPolicy | null
   prepareAuthority?: (event: SpeechIpcEvent, request?: CloudSpeechStartRequest) => Promise<void>
   monotonicNow?: () => number
-  scheduleCaptureDeadline?: CaptureDeadlineScheduler
+  scheduleCaptureDeadline?: DelayScheduler
   clientFactory?: (credentials: SpeechBrokerClientOptions) => SpeechBrokerClient
   now?: () => number
   onSegmentDelivered?: CloudSpeechIpcOptions['onSegmentDelivered']
@@ -237,7 +239,14 @@ export function createSpeechDesktopRuntime(options: SpeechDesktopRuntimeOptions)
         state.settings &&
         request.capture.engine === resolution.engine
       ) {
-        const expectedRequestedTracks = tracksForSource(state.settings.audioSource)
+        // "Use microphone only": one meeting may trade a saved "them only" for the microphone, unless IT fixed it.
+        const saved = state.settings.audioSource
+        const micInstead =
+          saved === 'system' &&
+          sameTracks(request.capture.requestedTracks, ['microphone']) &&
+          !(options.audioSourceLocked?.() ?? true)
+        const heard = micInstead ? 'mic' : saved
+        const expectedRequestedTracks = tracksForSource(heard)
         const context = options.readListenContext()
         const accepted = options.grants.getAcceptedListenContext()
         const contextMatchesEvent =
@@ -251,7 +260,7 @@ export function createSpeechDesktopRuntime(options: SpeechDesktopRuntimeOptions)
         ) {
           const admission = options.grants.authorizeCapturedTracks({
             context,
-            audioSource: state.settings.audioSource,
+            audioSource: heard,
             capturedTracks: request.capture.capturedTracks,
             platform: options.platform,
             microphonePermission: native.microphone,

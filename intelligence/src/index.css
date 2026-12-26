@@ -2,7 +2,7 @@
 
 @theme {
   --color-mantu: #6600ae;
-  --color-mantu-light: #9645d6;
+  --color-mantu-light: #b880ea;
   --color-mantu-dark: #4a007d;
   --color-mantu-bg: #16091f;
   --color-mantu-surface: #1f0f2b;
@@ -24,6 +24,7 @@ body,
 
 body {
   margin: 0;
+  font-size: 14px;
   background: var(--color-mantu-bg);
   color: #ece6f2;
   font-family: var(--font-sans);
@@ -66,4 +67,27 @@ body {
 .meeting-row {
   content-visibility: auto;
   contain-intrinsic-size: 0 52px;
+}
+
+summary:focus-visible,
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--color-mantu-light);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+/* Not laid out or painted until it is scrolled near; the height is only a guess for the scroll bar. */
+.below-fold {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
 }

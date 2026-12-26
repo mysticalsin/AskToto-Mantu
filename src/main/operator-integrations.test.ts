@@ -519,7 +519,8 @@ describe('callOperatorMcpTool', () => {
       {},
       'do_thing',
       { a: 1 },
-      customMcp.label
+      customMcp.label,
+      undefined
     )
   })
 })

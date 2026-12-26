@@ -1,14 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { allowedOverlayLayouts } from '@shared/overlay-presentation'
-import { OVERLAY_LAYOUTS } from '@shared/overlay-chrome'
-import {
-  serializeAsrCorrections,
-  parseAsrCorrections,
-  sameAsrCorrections,
-  searchSettingsTabs,
-  resolveSettingsTab,
-  settingsTabBar
-} from './Settings'
+import { serializeAsrCorrections, parseAsrCorrections, sameAsrCorrections, searchSettingsTabs } from './Settings'
+import { splitAsrCorrections, suggestedAsrNames } from '../lib/asr-corrections'
+import { AsrCorrectionPairSchema, BaseSettingsSchema } from '@shared/ipc'
 
 describe('vocabulary-corrections helpers', () => {
   it('serializes one "heard => correct" line per correction, in order', () => {
@@ -68,50 +61,50 @@ describe('vocabulary-corrections helpers', () => {
     ).toBe(false) // order matters
     expect(sameAsrCorrections(a, [{ from: 'a', to: 'b' }])).toBe(false)
   })
-})
 
-describe('settings tab bar', () => {
-  it('shows five tabs', () => {
-    expect(settingsTabBar()).toEqual([
-      { id: 'personalize', label: 'Display' },
-      { id: 'ai', label: 'AI' },
-      { id: 'audio', label: 'Speech' },
-      { id: 'meetings', label: 'Meetings' },
-      { id: 'profile', label: 'Account' }
-    ])
+  it('parse drops a pair over 80 characters on either side so the saved list always passes the settings schema', () => {
+    const raw = ['acme => Acme', `${'x'.repeat(81)} => y`, `a => ${'y'.repeat(81)}`].join('\n')
+    expect(parseAsrCorrections(raw)).toEqual([{ from: 'acme', to: 'Acme' }])
+    expect(BaseSettingsSchema.shape.asrCorrections.safeParse(parseAsrCorrections(raw)).success).toBe(true)
+    // Boundary: 80 on a side is the schema's own limit and is kept.
+    expect(parseAsrCorrections(`${'x'.repeat(80)} => y\na => ${'y'.repeat(80)}`)).toHaveLength(2)
   })
 
-  it('resolves retired panes onto the tab that now holds them', () => {
-    expect(resolveSettingsTab('calendar')).toBe('meetings')
-    expect(resolveSettingsTab('intelligence')).toBe('meetings')
-    expect(resolveSettingsTab('privacy')).toBe('profile')
-    expect(resolveSettingsTab('about')).toBe('profile')
-    expect(resolveSettingsTab('ai')).toBe('ai')
-    expect(resolveSettingsTab('nope')).toBe('personalize')
+  it('names the refused lines by the number the user sees in the textarea', () => {
+    const raw = ['acme => Acme', '', `${'x'.repeat(81)} => y`, 'b => c', `q => ${'z'.repeat(90)}`, 'notyet'].join('\n')
+    expect(splitAsrCorrections(raw)).toEqual({
+      kept: [
+        { from: 'acme', to: 'Acme' },
+        { from: 'b', to: 'c' }
+      ],
+      overLong: [3, 5]
+    })
   })
 
-  it('keeps overlay shapes at two or three', () => {
-    expect(OVERLAY_LAYOUTS).toEqual(['hide', 'island', 'bar'])
-    expect(allowedOverlayLayouts('top-center')).toEqual(['hide', 'island', 'bar'])
-    expect(allowedOverlayLayouts('right-edge')).toEqual(['hide', 'island'])
+  it('suggests only names that fit a correction pair, so every chip can be saved', () => {
+    const long = 'A'.repeat(81)
+    const edge = 'B'.repeat(80)
+    const names = ['Acme', long, edge, 'Mantu']
+    const out = suggestedAsrNames(names, [{ from: 'mantu', to: 'Mantu' }])
+    expect(out).toEqual(['Acme', edge])
+    for (const n of out) expect(AsrCorrectionPairSchema.safeParse({ from: n.toLowerCase(), to: n }).success).toBe(true)
   })
 })
 
 describe('searchSettingsTabs — settings search must find real section titles, not just tab labels', () => {
-  it('finds the Operator section (Account tab) by its exact title', () => {
-    expect(searchSettingsTabs('Operator').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('Operator URL').map((m) => m.id)).toContain('profile')
+  it('finds the Operator section (Privacy tab) by its exact title', () => {
+    expect(searchSettingsTabs('Operator').map((m) => m.id)).toContain('privacy')
+    expect(searchSettingsTabs('Operator URL').map((m) => m.id)).toContain('privacy')
   })
 
-  it('finds the "Conversation memory" section (Account tab) by its exact title', () => {
+  it('finds the "Conversation memory" section (Privacy tab) by its exact title', () => {
     const matches = searchSettingsTabs('Conversation memory')
-    expect(matches.map((m) => m.id)).toContain('profile')
+    expect(matches.map((m) => m.id)).toContain('privacy')
   })
 
   it('finds Conversation memory by its follow-up-question toggle wording too', () => {
-    expect(searchSettingsTabs('follow-up').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('memory').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('privacy').map((m) => m.id)).toContain('profile')
+    expect(searchSettingsTabs('follow-up').map((m) => m.id)).toContain('privacy')
+    expect(searchSettingsTabs('memory').map((m) => m.id)).toContain('privacy')
   })
 
   it('finds the "CLI Integration" section (AI tab) by its exact title', () => {
@@ -119,8 +112,8 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   })
 
   it('is case- and diacritic-insensitive, and empty for no match', () => {
-    expect(searchSettingsTabs('CONVERSATION MEMORY').map((m) => m.id)).toContain('profile')
-    expect(searchSettingsTabs('metis').map((m) => m.id)).toContain('profile') // "why métis" keyword
+    expect(searchSettingsTabs('CONVERSATION MEMORY').map((m) => m.id)).toContain('privacy')
+    expect(searchSettingsTabs('metis').map((m) => m.id)).toContain('about') // "why métis" keyword
     expect(searchSettingsTabs('')).toEqual([])
     expect(searchSettingsTabs('zzz-not-a-real-setting')).toEqual([])
   })
@@ -128,33 +121,27 @@ describe('searchSettingsTabs — settings search must find real section titles, 
   // MQA-131: caught by driving the real app — a `<Section title="…">` added without its title landing
   // in the owning tab's `keywords` is invisible to settings search (the INVARIANT documented above
   // TABS). Both task-manager connectors and the resilience card shipped that way.
-  it('MQA-131: finds every connector section on the Meetings tab by its exact title', () => {
-    for (const title of ['Polo Pre-Sales', 'Plane', 'ClickUp']) {
+  it('MQA-131: finds every Brain connection by its card name, and not the retired ones', () => {
+    for (const title of ['Polo Pre-Sales', 'Odoo', 'HubSpot', 'Spotlight Ref']) {
       expect(
         searchSettingsTabs(title).map((m) => m.id),
         `search "${title}"`
-      ).toContain('meetings')
+      ).toContain('connections')
     }
+    expect(searchSettingsTabs('Plane')).toEqual([])
+    expect(searchSettingsTabs('ClickUp')).toEqual([])
   })
 
-  it('Wave 5 — Speech / Brain labels and routing / consolidation search', () => {
+  it('Wave 5: Speech / Brain labels and consolidation search; routing mode is no longer a setting', () => {
     expect(searchSettingsTabs('Speech').map((m) => m.id)).toContain('audio')
-    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('meetings')
-    expect(searchSettingsTabs('routing mode').map((m) => m.id)).toContain('ai')
-    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('meetings')
-    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('meetings')
+    expect(searchSettingsTabs('Brain').map((m) => m.id)).toContain('intelligence')
+    expect(searchSettingsTabs('routing mode').map((m) => m.id)).not.toContain('ai')
+    expect(searchSettingsTabs('Brain consolidation').map((m) => m.id)).toContain('intelligence')
+    expect(searchSettingsTabs('batch index').map((m) => m.id)).toContain('intelligence')
   })
 
-  it('V06: Voice actions is found on the Speech tab by its title and by the words people use for it', () => {
-    for (const query of [
-      'Voice actions',
-      'hold to talk',
-      'talk shortcut',
-      'Hey Métis',
-      'hey metis',
-      'wake word',
-      'dictation'
-    ]) {
+  it('V06: Voice actions is found on the Speech & Audio tab by its title and by the words people use for it', () => {
+    for (const query of ['Voice actions', 'speech to text', 'hold to talk', 'talk shortcut', 'dictation']) {
       expect(
         searchSettingsTabs(query).map((m) => m.id),
         `search "${query}"`
@@ -162,16 +149,16 @@ describe('searchSettingsTabs — settings search must find real section titles, 
     }
   })
 
-  it('MQA-131: finds "Backups & limits" (AI tab) and the hedge toggle that lives inside it', () => {
+  it('MQA-131: finds "Backups & limits" on the AI Models tab', () => {
     expect(searchSettingsTabs('Backups & limits').map((m) => m.id)).toContain('ai')
-    expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).toContain('ai')
+    expect(searchSettingsTabs('Race a backup provider').map((m) => m.id)).not.toContain('ai')
   })
 
   it('finds the default NVIDIA NIM provider by name', () => {
     expect(searchSettingsTabs('NVIDIA').map((m) => m.id)).toContain('ai')
   })
 
-  it('finds the Identity tab by member pass, serial, and license', () => {
+  it('finds Account (formerly Identity) by member pass, serial, and license', () => {
     expect(searchSettingsTabs('Identity').map((m) => m.id)).toContain('profile')
     expect(searchSettingsTabs('member pass').map((m) => m.id)).toContain('profile')
     expect(searchSettingsTabs('serial').map((m) => m.id)).toContain('profile')

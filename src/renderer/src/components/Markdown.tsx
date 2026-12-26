@@ -1,7 +1,7 @@
-import { isValidElement, cloneElement, useEffect, useRef, type ReactElement } from 'react'
+import { isValidElement, cloneElement, memo, useMemo, type ReactElement } from 'react'
+import { prepareAnswerMarkdown } from '@shared/answer-markdown'
 import { Streamdown } from 'streamdown'
-import 'streamdown/styles.css'
-import { CodeBlock, warmHighlighter } from './CodeBlock'
+import { CodeBlock } from './CodeBlock'
 import { safeHref } from '@shared/safe-url'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -31,28 +31,36 @@ const components: any = {
   }
 }
 
-// A fence can arrive before its closing delimiter while an answer streams, so detect its opener
-// rather than waiting for a fully parseable block. Up to three leading spaces is valid Markdown.
-const FENCED_CODE = /(?:^|\n) {0,3}(?:`{3,}|~{3,})/u
+// One object for the life of the app: a new array each render re-renders every block that reads the theme.
+const SHIKI_THEME: ['catppuccin-mocha', 'catppuccin-mocha'] = ['catppuccin-mocha', 'catppuccin-mocha']
 
-export function shouldWarmHighlighter(warmed: boolean, markdown: string): boolean {
-  return !warmed && FENCED_CODE.test(markdown)
+/** True while the last code fence has no closing line yet. Tells Streamdown which block is still open. */
+function hasOpenFence(markdown: string): boolean {
+  let open = ''
+  for (const [, fence, rest] of markdown.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gmu)) {
+    if (!open) open = fence
+    else if (fence[0] === open[0] && fence.length >= open.length && !rest.trim()) open = ''
+  }
+  return open !== ''
 }
 
-export function Markdown({ children }: { children: string }): JSX.Element {
-  // Plain streamed answers should not schedule Shiki. When a real fence arrives, warm once before the
-  // block renderer's debounce fires so the first code block stays responsive.
-  const warmed = useRef(false)
-  useEffect(() => {
-    if (!shouldWarmHighlighter(warmed.current, children)) return
-    warmed.current = true
-    warmHighlighter()
-  }, [children])
+export const Markdown = memo(function Markdown({
+  children,
+  streaming = false
+}: {
+  children: string
+  /** The answer is still growing. Without it an unclosed fence counts as closed. */
+  streaming?: boolean
+}): JSX.Element {
+  const prepared = useMemo(() => prepareAnswerMarkdown(children), [children])
+  // Once the answer ends (done, stopped or failed) an unclosed fence counts as closed: Streamdown then
+  // gives the table buttons back and the block is highlighted.
+  const openFence = useMemo(() => hasOpenFence(prepared), [prepared])
   return (
     <div className="md">
-      <Streamdown components={components} shikiTheme={['catppuccin-mocha', 'catppuccin-mocha']}>
-        {children}
+      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={streaming && openFence}>
+        {prepared}
       </Streamdown>
     </div>
   )
-}
+})

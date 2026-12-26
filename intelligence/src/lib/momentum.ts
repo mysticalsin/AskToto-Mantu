@@ -10,6 +10,8 @@
  * without dragging in the adapter's brain-shape types.
  */
 
+import { slug } from './slug'
+
 /** The minimal shape every function below needs — a superset of the fields each one actually reads. */
 export interface MeetingLike {
   date?: string
@@ -151,18 +153,22 @@ export interface AccountCadence {
  *  visible" framing as the Going-Cold engine, one level up at the account-momentum layer. Meetings
  *  missing an account or a valid date are excluded (cadence needs both to mean anything). */
 export function accountCadence(meetings: MeetingLike[], now: number): AccountCadence[] {
-  const datesByAccount = new Map<string, number[]>()
+  const datesByAccount = new Map<string, { label: string; dates: number[] }>()
   for (const meeting of meetings) {
     if (!meeting.account || !meeting.date) continue
     const t = parseDateUTC(meeting.date)
     if (t === null) continue
-    const list = datesByAccount.get(meeting.account) ?? []
-    list.push(t)
-    datesByAccount.set(meeting.account, list)
+    const key = slug(meeting.account) || meeting.account.trim().toLowerCase()
+    const bucket = datesByAccount.get(key)
+    if (bucket) {
+      bucket.dates.push(t)
+    } else {
+      datesByAccount.set(key, { label: meeting.account.trim(), dates: [t] })
+    }
   }
 
   const out: AccountCadence[] = []
-  for (const [account, datesRaw] of datesByAccount) {
+  for (const { label: account, dates: datesRaw } of datesByAccount.values()) {
     const dates = [...datesRaw].sort((a, b) => a - b)
     const first = dates[0]
     const last = dates[dates.length - 1]

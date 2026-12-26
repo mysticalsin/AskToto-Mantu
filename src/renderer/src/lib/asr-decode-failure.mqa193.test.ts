@@ -126,7 +126,7 @@ describe('MQA-193 — a decoded window retracts the transient decode note and no
 })
 
 describe('MQA-193 — wiring', () => {
-  const source = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+  const source = readFileSync(join(__dirname, 'listen-worker-host.ts'), 'utf8').replace(/\r\n/g, '\n')
 
   function blockBetween(start: string, end: string): string {
     const from = sourceIndexOf(source, start)
@@ -140,7 +140,7 @@ describe('MQA-193 — wiring', () => {
     const block = blockBetween("} else if (m.type === 'error') {", "} else if (m.type === 'text') {")
     // readyRef true == armNetworkRetry declined it as a per-window failure, not a load failure. A load
     // failure must stay sticky — there is nothing to recover from on the next window.
-    expect(block).toMatch(/readyRef\.current/)
+    expect(block).toMatch(/readyNow\(\)/)
     expect(block).toMatch(/decodeNoteRef\.current = /)
   })
 

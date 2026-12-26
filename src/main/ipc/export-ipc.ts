@@ -12,6 +12,9 @@ import { collectDiagnosticsBundle, previewDiagnosticsBundle } from '../features/
 import { readReceipt } from '../features/export/export-receipts'
 import type { ExportService } from '../features/export/export-service'
 
+// Feedback leaves only after submitFeedbackReport accepts the redacted preview.
+export { submitFeedbackReport } from '../features/export/submit-feedback-report'
+
 export interface ExportIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
   assertMainWindow: (event: IpcMainInvokeEvent) => void

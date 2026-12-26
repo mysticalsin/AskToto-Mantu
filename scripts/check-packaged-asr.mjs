@@ -31,15 +31,14 @@
  * process (electronApp.evaluate) to substitute the picker's return value directly — the same technique
  * smoke-import.mjs already relies on. This keeps the gate fast and deterministic while still exercising
  * every layer that actually matters for THIS gate's purpose: the real IPC handlers
- * (importAudioPick/importAudioStart), the real bundled ffmpeg decode, and both real ASR native
+ * (importAudioPick/importAudioStart), the real streaming import decoder (MEETINGS-FR-26), and both real ASR native
  * addon + model. What it does NOT cover: whether Explorer's Open-File dialog itself still wires up to
  * pickAudioFile() correctly (control ids, filters) — that native-dialog latency/reliability question is
  * reported to the orchestrator separately as its own finding, not silently dropped.
  *
  * The fixture is synthesized at gate-runtime via Windows SAPI (System.Speech), never bundled as repo
- * bytes: PowerShell speaks a fixed sentence to a WAV file in a temp dir. The app's own bundled ffmpeg
- * sidecar resamples whatever SAPI produces to 16kHz mono during import (see ffmpeg-decoder.ts's
- * FFMPEG_SAMPLE_RATE), so the fixture format does not need to match Parakeet's input format up front.
+ * bytes: PowerShell speaks a fixed sentence to a WAV file in a temp dir. The app's import decoder
+ * resamples whatever SAPI produces to 16kHz mono (renderer/src/lib/import-stream-decode.ts), so the fixture format does not need to match Parakeet's input format up front.
  *
  * Usage: node scripts/check-packaged-asr.mjs [path-to-exe] [--timeout-seconds 180]
  * Default target: release/win-unpacked/Metis.exe
@@ -49,6 +48,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { appWindow } from './lib/app-window.mjs'
 import { prepareInspectableCopy } from './lib/inspectable-copy.mjs'
 import { assertPackagedAsrEvidence, installAsrObserver } from './lib/packaged-asr-evidence.mjs'
 import {
@@ -147,6 +147,12 @@ const env = {
   ...process.env,
   ASKTOTO_USERDATA: userData,
   ASKTOTO_LOCAL_KEYSTORE: '1',
+  // A packaged build with no Entra config fails closed (auth-enforcement.ts, F-01): settings:set returns the
+  // settings unchanged, so asrEngine would never stick. This scripted launch on a throwaway profile is the
+  // documented opt-out; the shipped package itself is untouched. A build that embeds the METIS_SSO_* triple
+  // drops it here too, because this copy runs with the inspector live (auth-config.ts harnessIgnoresEmbeddedSso,
+  // PLATFORM-AC-22); the shipped binary, inspector fused off, keeps its wall.
+  ASKTOTO_ALLOW_NO_SSO: '1',
   ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
 }
 for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
@@ -226,8 +232,7 @@ async function main() {
 
   let page
   try {
-    page = await app.firstWindow()
-    await page.waitForFunction(() => !!window.toto, undefined, { timeout: 60_000 })
+    page = await appWindow(app)
   } catch (error) {
     await fail(
       `no renderer window exposing window.toto appeared within 60s: ${error instanceof Error ? error.message : String(error)}`
@@ -236,6 +241,11 @@ async function main() {
   console.log('[check:packaged-asr] attached to the main window.')
   const resourcesPath = await app.evaluate(() => process.resourcesPath)
   const mainLogPath = join(await app.evaluate(({ app: electronApp }) => electronApp.getPath('logs')), 'main.log')
+  // Where the app provisions and digest-verifies its sherpa-onnx Whisper tiers (whisper-device-provisioner.ts).
+  const whisperSherpaRoot = join(
+    await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData')),
+    'whisper-sherpa'
+  )
 
   // ── 3. Substitute only the native picker's RETURN VALUE inside the real main process. ───────────────
   // Runs in Electron's main process (not a Chromium page — this is Playwright's Electron bridge), so this
@@ -255,7 +265,12 @@ async function main() {
   for (const engine of ENGINES) {
     await page.evaluate(
       (args) =>
-        window.toto.setSettings({ asrEngine: args.engine, meetingsFolder: args.folder, encryptTranscripts: false }),
+        window.toto.setSettings({
+          asrEngine: args.engine,
+          asrLanguage: 'English',
+          meetingsFolder: args.folder,
+          encryptTranscripts: false
+        }),
       { engine, folder: meetingsFolder }
     )
     const confirmedEngine = await page.evaluate(async () => (await window.toto.getSettings()).asrEngine)
@@ -319,6 +334,7 @@ async function main() {
       verified = assertPackagedAsrEvidence(engine, {
         ...observed,
         resourcesPath,
+        whisperSherpaRoot,
         afterSequence,
         transcript,
         mainLog: readFileSync(mainLogPath, 'utf8').slice(logOffset)

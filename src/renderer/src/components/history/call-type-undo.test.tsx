@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CallTypeListResult } from '@shared/call-type-ipc'
-import { CallTypeUndoToast } from './CallTypeControl'
+import { CallTypeControl, CallTypeUndoToast } from './CallTypeControl'
 import { changeCallType, dismissCallTypeUndo, getCallTypes, resetCallTypes, undoCallType } from './call-type-store'
 
 const MAP: CallTypeListResult = {
@@ -59,6 +59,19 @@ describe('undo after marking a meeting Personal', () => {
     expect(getCallTypes().undo).toBeNull()
     expect(await undoCallType()).toBeNull()
     expect(set).not.toHaveBeenLastCalledWith('a.md', 'sales/negotiation')
+  })
+
+  it('the offer and the Personal chip survive the re-read that no longer lists the meeting', async () => {
+    const { 'a.md': _dropped, ...without } = MAP
+    list.mockResolvedValue(without)
+    await changeCallType('a.md', 'personal')
+    expect(getCallTypes().undo).toEqual({ file: 'a.md', previous: 'sales/negotiation' })
+    expect(getCallTypes().map['a.md']).toEqual({ category: 'personal', source: 'user' })
+    expect(renderToStaticMarkup(<CallTypeControl file="b.md" />)).toContain('Needs a call type')
+    set.mockClear()
+    expect(await undoCallType()).toBeNull()
+    expect(set).toHaveBeenCalledWith('a.md', 'sales/negotiation')
+    expect(getCallTypes().map['a.md']).toEqual({ category: 'sales', subtype: 'negotiation', source: 'user' })
   })
 
   it('the toast renders nothing for a meeting without an offer', () => {

@@ -40,7 +40,10 @@ describe('Intelligence Update contract', () => {
     const refresh = vi.fn(async () => {})
     const setError = vi.fn()
     const error = 'Could not confirm the Intelligence update. Check its status before trying again.'
-    await expect(startIntelligenceUpdateFromClick({ runPass, refresh, setError })).resolves.toEqual({ queued: 0, error })
+    await expect(startIntelligenceUpdateFromClick({ runPass, refresh, setError })).resolves.toEqual({
+      queued: 0,
+      error
+    })
     expect(setError).toHaveBeenLastCalledWith(error)
     expect(runPass).toHaveBeenCalledTimes(1)
     expect(refresh).not.toHaveBeenCalled()
@@ -50,8 +53,13 @@ describe('Intelligence Update contract', () => {
     const runPass = vi.fn(async () => ({ queued: 2, preparing: true }))
     const refresh = vi.fn().mockRejectedValue(new Error('private/path/status-error'))
     const setError = vi.fn()
-    const error = 'The Intelligence update may still be running. Could not refresh its status; reopen Intelligence to check.'
-    await expect(startIntelligenceUpdateFromClick({ runPass, refresh, setError })).resolves.toEqual({ queued: 2, preparing: true, error })
+    const error =
+      'The Intelligence update may still be running. Could not refresh its status; reopen Intelligence to check.'
+    await expect(startIntelligenceUpdateFromClick({ runPass, refresh, setError })).resolves.toEqual({
+      queued: 2,
+      preparing: true,
+      error
+    })
     expect(setError).toHaveBeenLastCalledWith(error)
     expect(runPass).toHaveBeenCalledTimes(1)
   })
@@ -61,9 +69,22 @@ describe('Intelligence Update contract', () => {
     const refresh = vi.fn(async () => ({ ok: false }))
     const setError = vi.fn()
     const result = await startIntelligenceUpdateFromClick({ runPass, refresh, setError })
-    expect(result.error).toBe('The Intelligence update may still be running. Could not refresh its status; reopen Intelligence to check.')
+    expect(result.error).toBe(
+      'The Intelligence update may still be running. Could not refresh its status; reopen Intelligence to check.'
+    )
     expect(result.queued).toBe(2)
     expect(setError).toHaveBeenLastCalledWith(result.error)
+  })
+
+  it('surfaces clean sign-in guidance when runPass rejects because the user is signed out', async () => {
+    const runPass = vi.fn(async () => {
+      throw new Error("Error invoking remote method 'brain:intelligencePass': Error: Not signed in.")
+    })
+    const refresh = vi.fn(async () => undefined)
+    const setError = vi.fn()
+    const result = await startIntelligenceUpdateFromClick({ runPass, refresh, setError })
+    expect(result.error).toBe('Sign in with your Mantu account first.')
+    expect(setError).toHaveBeenLastCalledWith('Sign in with your Mantu account first.')
   })
 
   it('never auto-sends from this click helper', async () => {

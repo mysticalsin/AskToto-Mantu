@@ -5,7 +5,7 @@
  * profile, an unset/unconfigured value resolves to Cloudflare Nova-3 so Speech
  * settings never imply local-first transcription for that profile.
  *
- * Soniox remains selectable for approved benchmark / procurement use. Live
+ * A stored value this build no longer starts resolves to unconfigured. Live
  * WebSocket transport stays in the main cloud-stt adapter; this module is the
  * shared id + defaulting contract only.
  */
@@ -20,7 +20,7 @@ export type CloudSttProviderId = (typeof CLOUD_STT_PROVIDERS)[number]
 export const DEFAULT_CLOUD_ONLY_STT_PROVIDER: Exclude<CloudSttProviderId, 'unconfigured'> = 'cloudflare-nova3'
 
 export function resolveCloudSttProvider(raw: unknown): CloudSttProviderId {
-  if (raw === 'cloudflare-nova3' || raw === 'soniox') return raw
+  if (raw === 'cloudflare-nova3') return raw
   return 'unconfigured'
 }
 
@@ -66,7 +66,7 @@ export function shouldUseCloudSttEngine(profile: EnterpriseLiveProfile | unknown
 /**
  * A managed profile gets its Cloudflare Nova-3 credentials from the licensed broker. The direct Cloudflare
  * account token a user or admin seated on this device is the legacy path and must not open a managed
- * session. The Soniox key seat is not gated: no brokered Soniox route exists (ASSUMED, G08).
+ * session. Any other id, including one this build no longer starts, is not that token.
  */
 export function directTokenBlockedForManagedProfile(provider: string, managedProfile: boolean): boolean {
   return managedProfile && provider === 'cloudflare-nova3'

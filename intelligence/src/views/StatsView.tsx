@@ -1,10 +1,10 @@
-import { useMemo } from 'react'
-import { motion } from 'framer-motion'
+import { memo, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import type { Category, Commitment, DashboardData, Stance } from '../types/data'
-import { categoryLabel } from '../lib/format'
+import type { Commitment, DashboardData } from '../types/data'
 import { accountCadence, meetingsPerWeek, rollingAverage, sentimentSeries } from '../lib/momentum'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import {
   agingBuckets,
   bandDistribution,
@@ -12,27 +12,12 @@ import {
   ledgerTotals,
   outcomeDistribution,
   reliabilityByOwner,
-  stanceMix,
 } from '../lib/ledgerstats'
-import { winLossThemes } from '../lib/winloss'
-import { BarRow, Sparkline, StackedBar, StatTile, WeeklyBars } from '../components/charts'
+import { BarRow, Sparkline, StatTile, WeeklyBars } from '../components/charts'
+import { unreadCounts } from '../components/UnreadMeetings'
 
 interface Props {
   data: DashboardData
-}
-
-const STANCE_ORDER: (Stance | 'unknown')[] = ['positive-signal', 'neutral-observation', 'objection', 'unknown']
-const stanceLabel: Record<string, string> = {
-  'positive-signal': 'Positive signal',
-  'neutral-observation': 'Neutral',
-  objection: 'Objection',
-  unknown: 'Unknown',
-}
-const stanceColor: Record<string, string> = {
-  'positive-signal': 'var(--color-band-positive)',
-  'neutral-observation': 'var(--color-mantu-light)',
-  objection: 'var(--color-band-negative)',
-  unknown: 'rgba(255,255,255,0.28)',
 }
 
 /** Age buckets carry severity: a fresh promise is routine (brand gradient), a quarter-old one is a
@@ -58,39 +43,13 @@ function dedupeCommitments(commitments: Commitment[]): Commitment[] {
   return Array.from(seen.values())
 }
 
-export function StatsView({ data }: Props) {
-  const now = Date.now()
-
-  const totalClaims = data.deals.reduce((sum, d) => sum + d.claims.length, 0)
-  const recurringInsights = data.coaching_insights.filter((i) => i.n_observations >= 2).length
-
-  const allClaims = useMemo(() => data.deals.flatMap((d) => d.claims), [data.deals])
-
-  const byCategory = useMemo(() => {
-    const counts = new Map<Category, number>()
-    for (const claim of allClaims) counts.set(claim.category, (counts.get(claim.category) ?? 0) + 1)
-    const max = Math.max(1, ...counts.values())
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([category, count]) => ({ category, count, max }))
-  }, [allClaims])
-
-  const winLoss = useMemo(() => winLossThemes(data), [data])
-
-  const stanceByCategory = useMemo(() => stanceMix(allClaims), [allClaims])
+export const StatsView = memo(function StatsView({ data }: Props) {
+  const now = Math.floor(Date.now() / 60_000) * 60_000
 
   const outcomeDist = useMemo(() => outcomeDistribution(data.deals), [data.deals])
   const closedRate = useMemo(() => closingRate(data.deals), [data.deals])
   const bandDist = useMemo(() => bandDistribution(data.deals), [data.deals])
   const pipelineMax = Math.max(1, data.deals.length)
-  // Wave 6 — honest time-saved estimate (same axis as shared/time-saved.ts): ~13 min write-up avoided
-  // per ingested meeting when we lack per-meeting durations in the Intelligence feed. Label as estimate.
-  const timeSavedEstMin = data.status.meetings * 13
-  const timeSavedLabel =
-    timeSavedEstMin >= 60
-      ? `${(timeSavedEstMin / 60).toFixed(timeSavedEstMin % 60 === 0 ? 0 : 1)} h`
-      : `${timeSavedEstMin} min`
-
   // momentum.ts's MeetingLike wants `account?: string`; the feed's account is `string | null` — normalize
   // null to undefined rather than widening the shared lib's type for one caller.
   const momentumMeetings = useMemo(
@@ -105,10 +64,41 @@ export function StatsView({ data }: Props) {
 
   // Deep-link resolution: a mention only becomes a link when a matching node id already exists in the
   // real graph (never fabricated) — 'you'/'them' sentinels never link, they aren't graph entities.
-  const graphNodeIds = useMemo(() => new Set(data.account_graph.nodes.map((n) => n.id)), [data.account_graph.nodes])
+  const { graphNodeIds, accountNodeByKey, personNodeByKey } = useMemo(() => {
+    const ids = new Set(data.account_graph.nodes.map((n) => n.id))
+    const accMap = new Map<string, string>()
+    const pplMap = new Map<string, string>()
+    for (const a of data.accounts) {
+      const id = `account:${a.slug}`
+      accMap.set(a.slug, id)
+      const ns = slug(a.name)
+      if (ns && !accMap.has(ns)) accMap.set(ns, id)
+    }
+    for (const p of data.people) {
+      const id = `person:${p.slug}`
+      pplMap.set(p.slug, id)
+      const ns = slug(p.name)
+      if (ns && !pplMap.has(ns)) pplMap.set(ns, id)
+    }
+    for (const n of data.account_graph.nodes) {
+      if (n.type === 'account') {
+        const bare = n.id.replace(/^account:/, '')
+        if (!accMap.has(bare)) accMap.set(bare, n.id)
+        const ls = slug(n.label)
+        if (ls && !accMap.has(ls)) accMap.set(ls, n.id)
+      } else if (n.type === 'person') {
+        const bare = n.id.replace(/^person:/, '')
+        if (!pplMap.has(bare)) pplMap.set(bare, n.id)
+        const ls = slug(n.label)
+        if (ls && !pplMap.has(ls)) pplMap.set(ls, n.id)
+      }
+    }
+    return { graphNodeIds: ids, accountNodeByKey: accMap, personNodeByKey: pplMap }
+  }, [data.account_graph.nodes, data.accounts, data.people])
   function graphFocusHref(kind: 'account' | 'person', name: string): string | null {
     if (kind === 'person' && (name.toLowerCase() === 'you' || name.toLowerCase() === 'them')) return null
-    const id = `${kind}:${slug(name)}`
+    const key = slug(name)
+    const id = (kind === 'account' ? accountNodeByKey.get(key) : personNodeByKey.get(key)) ?? `${kind}:${key}`
     return graphNodeIds.has(id) ? `/graph?focus=${encodeURIComponent(id)}` : null
   }
 
@@ -123,7 +113,14 @@ export function StatsView({ data }: Props) {
 
   const worstReliability = useMemo(() => {
     const byPerson: Record<string, Commitment[]> = {}
-    for (const c of allCommitments) (byPerson[c.by] ??= []).push(c)
+    const displayLabel: Record<string, string> = {}
+    for (const c of allCommitments) {
+      const raw = (c.by || '').trim()
+      const norm = raw.toLowerCase()
+      if (!norm || norm === 'you' || norm === 'them') continue
+      if (!displayLabel[norm]) displayLabel[norm] = raw
+      ;(byPerson[displayLabel[norm]] ??= []).push(c)
+    }
     // 3+ settled to rank: with the old `> 0` gate a single broken promise (0/1) crowned someone the
     // org's least reliable person off one data point — same class of bug as the cadence caveat below.
     return reliabilityByOwner(byPerson)
@@ -133,57 +130,36 @@ export function StatsView({ data }: Props) {
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      <h1 className="text-2xl font-semibold text-white/95">Tracked statistics</h1>
+      <h1 className="text-2xl font-semibold text-white/95">Numbers</h1>
 
       {/* Small-sample caveat — CONDITIONAL, and keyed on CLOSED deals (won+lost), which is what the
           copy actually claims. It used to render unconditionally with n = ALL deals: a lie both ways —
           shown forever regardless of volume, and counting open deals as if they were closed outcomes. */}
       {outcomeDist.won + outcomeDist.lost < 5 && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
+        <div
           className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300"
         >
-          <strong className="font-semibold">
-            {outcomeDist.won + outcomeDist.lost === 0
-              ? 'No closed deals yet.'
-              : `${outcomeDist.won + outcomeDist.lost} closed deal${outcomeDist.won + outcomeDist.lost === 1 ? '' : 's'}: illustrative until more close.`}
-          </strong>{' '}
-          Outcome-based numbers below describe a handful of closed deals, not a portfolio. Treat them as
-          single-point observations, not trends, until at least 5 deals have closed.
-        </motion.div>
+          {outcomeDist.won + outcomeDist.lost === 0
+            ? 'No closed deal yet, so there is no closing rate.'
+            : `${outcomeDist.won + outcomeDist.lost} closed deal${outcomeDist.won + outcomeDist.lost === 1 ? '' : 's'}. Too few to show a trend before 5.`}
+        </div>
       )}
 
       <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <StatTile label="Meetings ingested" value={data.status.meetings} />
-        <StatTile label="Deals tracked" value={data.deals.length} />
+        <StatTile label="Meetings read" value={data.status.meetings} />
+        <StatTile label="Deals" value={data.deals.length} />
         <StatTile
           label="Closing rate"
           value={
             closedRate
               ? `${Math.round(closedRate.rate * 100)}%`
-              : '—'
+              : '-'
           }
         />
-        <StatTile label="Time saved (est.)" value={data.status.meetings === 0 ? '—' : timeSavedLabel} />
-        <StatTile label="Claims extracted" value={totalClaims} />
         <StatTile label="Coaching insights" value={data.coaching_insights.length} />
-        <StatTile label="Recurring patterns (n≥2)" value={recurringInsights} />
-        <StatTile label="People mapped" value={data.status.people} />
-        <StatTile label="Accounts mapped" value={data.status.accounts} />
-        {/* Counts the same account_graph the Relationships tab renders. */}
-        <StatTile
-          label="Graph nodes · edges"
-          value={`${data.account_graph.nodes.length} · ${data.account_graph.edges.length}`}
-        />
+        <StatTile label="People" value={data.status.people} />
+        <StatTile label="Accounts" value={data.status.accounts} />
       </div>
-      {data.status.meetings > 0 && (
-        <p className="mt-2 text-xs text-white/45">
-          Time saved is an estimate (~13 min of write-up avoided per ingested meeting), not a measured clock.
-          Closing rate uses only human-set won/lost outcomes
-          {closedRate ? ` (n=${closedRate.closed})` : ' — needs ≥5 closed deals before a rate is shown'}.
-        </p>
-      )}
 
       {/* Pipeline */}
       <Section title="Pipeline">
@@ -200,7 +176,7 @@ export function StatsView({ data }: Props) {
               </div>
             </Card>
             <Card>
-              <CardLabel>By win-likelihood band</CardLabel>
+              <CardLabel>By win likelihood</CardLabel>
               <div className="space-y-2">
                 <BarRow label="Good" value={bandDist.good} max={pipelineMax} color="var(--color-band-positive)" />
                 <BarRow label="Mixed" value={bandDist.mixed} max={pipelineMax} color="var(--color-band-stalled)" />
@@ -222,59 +198,6 @@ export function StatsView({ data }: Props) {
         )}
       </Section>
 
-      {/* Win/loss themes: ONLY deals marked won or lost count (see lib/winloss.ts). */}
-      <Section title="Why deals are won or lost">
-        {winLoss.wonDeals + winLoss.lostDeals === 0 ? (
-          <Empty text="No deals marked won or lost yet. Mark outcomes in Métis to see why customers choose you or walk away." />
-        ) : (
-          <>
-            <p className="mb-3 text-xs text-white/45">
-              Only deals marked won or lost count ({winLoss.wonDeals} won, {winLoss.lostDeals} lost). Won deals show
-              their positive signals; lost deals show their objections. These are signals recorded on the deal, not proof
-              of cause.
-            </p>
-            <div className="grid gap-4 md:grid-cols-2">
-              {(
-                [
-                  { title: 'Why customers choose us', themes: winLoss.won, marked: winLoss.wonDeals, color: 'var(--color-band-positive)', none: 'No positive signals recorded on won deals yet.' },
-                  { title: 'Why they walk away', themes: winLoss.lost, marked: winLoss.lostDeals, color: 'var(--color-band-negative)', none: 'No objections recorded on lost deals yet.' },
-                ] as const
-              ).map((col) => {
-                const max = Math.max(1, ...col.themes.map((t) => t.deals))
-                return (
-                  <Card key={col.title}>
-                    <CardLabel>{col.title}</CardLabel>
-                    {col.themes.length === 0 ? (
-                      <Empty text={col.marked === 0 ? 'No deals marked yet.' : col.none} />
-                    ) : (
-                      <div className="space-y-4">
-                        {col.themes.map((t, i) => (
-                          <div key={t.category}>
-                            <BarRow
-                              label={categoryLabel[t.category]}
-                              value={t.deals}
-                              max={max}
-                              color={col.color}
-                              valueLabel={`${t.deals} deal${t.deals === 1 ? '' : 's'} · ${t.accounts} account${t.accounts === 1 ? '' : 's'}`}
-                              delay={i * 0.05}
-                            />
-                            <ul className="mt-1.5 space-y-0.5 pl-[9.5rem] text-[11px] italic text-white/45">
-                              {t.quotes.map((q) => (
-                                <li key={q}>“{q}”</li>
-                              ))}
-                            </ul>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
-                )
-              })}
-            </div>
-          </>
-        )}
-      </Section>
-
       {/* Momentum */}
       <Section title="Momentum">
         <div className="grid gap-4 md:grid-cols-2">
@@ -282,7 +205,7 @@ export function StatsView({ data }: Props) {
             <CardLabel>Meetings per week (last 12 weeks)</CardLabel>
             <WeeklyBars buckets={weekly.buckets} />
             {weekly.undated > 0 && (
-              <p className="mt-2 text-[11px] text-white/50">
+              <p className="mt-2 text-xs text-white/60">
                 +{weekly.undated} meeting{weekly.undated === 1 ? '' : 's'} with no date, not shown above.
               </p>
             )}
@@ -291,9 +214,9 @@ export function StatsView({ data }: Props) {
             <CardLabel>Sentiment trend (with rolling average)</CardLabel>
             <Sparkline series={sentiment} rolling={sentimentRolling} />
             {sentiment.length > 1 && (
-              <div className="mt-1 flex justify-between text-[10px] text-white/50">
-                <span>{sentiment[0].date}</span>
-                <span>{sentiment[sentiment.length - 1].date}</span>
+              <div className="mt-1 flex justify-between text-xs text-white/60">
+                <span>{shortDate(sentiment[0].date)}</span>
+                <span>{shortDate(sentiment[sentiment.length - 1].date)}</span>
               </div>
             )}
           </Card>
@@ -310,14 +233,13 @@ export function StatsView({ data }: Props) {
           ) : (
             <>
               <div className="space-y-3">
-                {cadence.slice(0, 6).map((c, i) => {
+                {cadence.slice(0, 6).map((c) => {
                   const bar = (
                     <BarRow
                       label={c.account}
                       value={c.meetingsPerMonth}
                       max={cadenceMax}
                       valueLabel={`${c.meetingsPerMonth.toFixed(1)}/mo`}
-                      delay={i * 0.05}
                     />
                   )
                   const href = graphFocusHref('account', c.account)
@@ -334,7 +256,7 @@ export function StatsView({ data }: Props) {
                       ) : (
                         bar
                       )}
-                      <div className="mt-1 pl-[9.5rem] text-[11px] text-white/50">
+                      <div className="mt-1 pl-[9.5rem] text-xs text-white/60">
                         last touch {c.daysSinceLast === 0 ? 'today' : `${c.daysSinceLast}d ago`}
                         {c.count < 3 && (
                           <span className="ml-2 text-amber-300/70">
@@ -347,7 +269,7 @@ export function StatsView({ data }: Props) {
                 })}
               </div>
               {cadence.length > 6 && (
-                <p className="mt-2 text-[11px] text-white/50">
+                <p className="mt-2 text-xs text-white/60">
                   +{cadence.length - 6} more account{cadence.length - 6 === 1 ? '' : 's'}, not shown above.
                 </p>
               )}
@@ -372,7 +294,7 @@ export function StatsView({ data }: Props) {
         {/* This dashboard is read-only for the ledger (see src/preload/intelligence.ts) — without this
             line, Kept/Broken sit at 0 forever and read as broken tracking rather than untouched tracking. */}
         {ledger.kept + ledger.broken === 0 && ledger.open > 0 && (
-          <p className="mt-3 text-[11px] text-white/50">
+          <p className="mt-3 text-xs text-white/60">
             Promises settle from the main Métis window: open a meeting there and mark each commitment kept
             or broken. The tiles above update from that.
           </p>
@@ -396,7 +318,7 @@ export function StatsView({ data }: Props) {
                   ))}
                 </div>
                 {aging.undated.length > 0 && (
-                  <p className="mt-2 text-[11px] text-white/50">
+                  <p className="mt-2 text-xs text-white/60">
                     +{aging.undated.length} open commitment{aging.undated.length === 1 ? '' : 's'} with no date, not
                     aged above.
                   </p>
@@ -407,7 +329,7 @@ export function StatsView({ data }: Props) {
           <Card>
             <CardLabel>Least reliable (kept rate, 3+ settled promises)</CardLabel>
             {worstReliability.length === 0 ? (
-              <Empty text="No one has 3+ settled promises yet — a reliability rank needs at least three data points." />
+              <Empty text="No one has 3+ settled promises yet. A reliability rank needs at least three data points." />
             ) : (
               <div className="space-y-2">
                 {worstReliability.map((r) => {
@@ -444,36 +366,8 @@ export function StatsView({ data }: Props) {
         </div>
       </Section>
 
-      {/* Claims by category */}
-      <Section title="Claims by category">
-        <Card>
-          {byCategory.length === 0 ? (
-            <Empty text="No claims recorded yet." />
-          ) : (
-            <div className="space-y-4">
-              {byCategory.map((row, i) => (
-                <div key={row.category}>
-                  <BarRow label={categoryLabel[row.category]} value={row.count} max={row.max} delay={i * 0.05} />
-                  <div className="mt-1.5 pl-[9.5rem]">
-                    <StackedBar
-                      title="Stance mix"
-                      segments={STANCE_ORDER.map((s) => ({
-                        key: s,
-                        label: stanceLabel[s],
-                        value: stanceByCategory[row.category]?.[s] ?? 0,
-                        color: stanceColor[s],
-                      }))}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </Section>
-
-      {/* Brain health */}
-      <Section title="Brain health">
+      {/* Data health */}
+      <Section title="Data health">
         <div className="grid gap-4 md:grid-cols-2">
           <Card>
             <CardLabel>Warnings</CardLabel>
@@ -490,12 +384,13 @@ export function StatsView({ data }: Props) {
           <Card>
             <CardLabel>Ingest errors</CardLabel>
             {data.ingest_errors.length === 0 ? (
-              <Empty text={`All ${data.status.meetings} meeting${data.status.meetings === 1 ? '' : 's'} ingested cleanly.`} />
+              <Empty text={ingestSummary(data)} />
             ) : (
               <ul className="space-y-2 text-xs text-white/60">
                 {data.ingest_errors.map((e, i) => (
                   <li key={i}>
-                    <span className="text-white/80">{e.file}</span>: {e.error}
+                    <Source file={e.file} />
+                    {e.error}
                   </li>
                 ))}
               </ul>
@@ -504,14 +399,21 @@ export function StatsView({ data }: Props) {
         </div>
       </Section>
 
-      <p className="mt-6 text-xs text-white/50">{data.meta.note}</p>
+      <p className="mt-6 text-xs text-white/60">{data.meta.note}</p>
     </div>
   )
+})
+
+function ingestSummary(data: DashboardData): string {
+  const { failed, waiting } = unreadCounts(data)
+  const unread = failed + waiting
+  if (unread > 0) return `${unread} meeting${unread === 1 ? '' : 's'} not read yet.`
+  return `All ${data.status.meetings} meeting${data.status.meetings === 1 ? '' : 's'} read without a problem.`
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="mt-8">
+    <div className="below-fold mt-8">
       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">{title}</h2>
       {children}
     </div>
@@ -527,9 +429,9 @@ function Card({ children }: { children: React.ReactNode }) {
 }
 
 function CardLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-3 text-xs font-medium text-white/50">{children}</div>
+  return <div className="mb-3 text-xs font-medium text-white/60">{children}</div>
 }
 
 function Empty({ text }: { text: string }) {
-  return <div className="text-xs text-white/50">{text}</div>
+  return <div className="text-xs text-white/60">{text}</div>
 }

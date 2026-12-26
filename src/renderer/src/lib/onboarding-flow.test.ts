@@ -1,19 +1,35 @@
 import { describe, it, expect } from 'vitest'
 import {
   canMarkOnboardingDone,
-  canSkipOnboarding,
-  SKIPPABLE_SCENES,
   sceneAfterAppearance,
+  sceneAfterCoach,
   sceneAfterInterview,
   sceneAfterLicense,
   sceneAfterPersonalize,
   sceneAfterReveal,
-  sceneAfterSetup
+  sceneAfterSetup,
+  sceneBeforeReveal,
+  screenAfterLadyNext
 } from './onboarding-flow'
 
+describe('lady Next then Sign-to-Metis', () => {
+  it('keeps the problem scene when Microsoft sign-in is not required', () => {
+    expect(screenAfterLadyNext(false)).toBe('problem')
+  })
+
+  it('shows Sign-to-Metis after Next when Microsoft sign-in is still required', () => {
+    expect(screenAfterLadyNext(true)).toBe('sign-in')
+  })
+})
+
 describe('MQA-283 — Ready stays the terminal act; appearance now sits after the demo', () => {
-  it('reveal continues into appearance', () => {
-    expect(sceneAfterReveal()).toBe('appearance')
+  it('reveal continues into the one Coach screen, which continues into appearance', () => {
+    expect(sceneAfterReveal()).toBe('coach')
+    expect(sceneAfterCoach()).toBe('appearance')
+  })
+
+  it('the demo steps back to the problem scene', () => {
+    expect(sceneBeforeReveal()).toBe('problem')
   })
 
   it('appearance continues into setup', () => {
@@ -50,10 +66,10 @@ describe('MQA-283 — Ready stays the terminal act; appearance now sits after th
 
 describe('canMarkOnboardingDone — Ready is the only finish', () => {
   it('rejects every scene except completed Ready', () => {
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'hero', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'skip', asrReady: true, consent: true })).toBe(false)
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false })).toBe(false)
   })
 })
@@ -71,17 +87,6 @@ describe('G56 role interview and skip (D-27)', () => {
     expect(sceneAfterInterview(true)).toBe('license')
     expect(sceneAfterInterview(false)).toBe('ready')
     expect(sceneAfterInterview(null)).toBe('ready')
-  })
-
-  it('skip is offered only after the permissions step, and only with consent', () => {
-    for (const scene of ['hero', 'problem', 'reveal', 'appearance', 'setup', 'ready'] as const) {
-      expect(canSkipOnboarding({ scene, consent: true })).toBe(false)
-    }
-    for (const scene of ['personalize', 'interview', 'license'] as const) {
-      expect(canSkipOnboarding({ scene, consent: false })).toBe(false)
-      expect(canSkipOnboarding({ scene, consent: true })).toBe(true)
-    }
-    expect(SKIPPABLE_SCENES).toEqual(['personalize', 'interview', 'license'])
   })
 
   it('the interview never marks onboarding done; only Ready does', () => {

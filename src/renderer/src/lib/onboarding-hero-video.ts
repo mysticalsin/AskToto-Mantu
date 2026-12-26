@@ -4,15 +4,24 @@
  * at first paint. Remote URL kept as a documented mirror / future refresh source.
  * Exclusive hero hold (`#05010A`) is last-resort only — poster + local mp4 must show first.
  */
-import localHeroUrl from '../assets/onboarding-hero-lady-planet.mp4'
 import localPosterUrl from '../assets/onboarding-hero-poster.jpg'
 
 /** Documented CloudFront mirror of the same April 29 clip (not the runtime default). */
 export const ONBOARDING_HERO_VIDEO_REMOTE_SRC =
   'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260429_115139_0fc6bd3d-3631-4d26-ab9b-28293887dcc9.mp4'
 
-/** Runtime Act 1 bed — packaged local asset (lady + planet). Vite-relative until resolved. */
-export const ONBOARDING_HERO_VIDEO_SRC = localHeroUrl
+/** Runtime Act 1 bed filename. The mp4 bytes load on first play, not in the startup chunk. */
+export const ONBOARDING_HERO_VIDEO_SRC = 'onboarding-hero-lady-planet.mp4'
+
+let heroUrlPromise: Promise<string> | null = null
+
+/** First use of the Act 1 clip. Startup evaluates only this function, not the mp4. */
+export function loadOnboardingHeroVideoUrl(): Promise<string> {
+  heroUrlPromise ??= import('../assets/onboarding-hero-lady-planet.mp4').then(
+    (mod) => (mod as { default: string }).default
+  )
+  return heroUrlPromise
+}
 
 /** Still frame behind / instead of the video so the lady is visible before decode. */
 export const ONBOARDING_HERO_POSTER_SRC = localPosterUrl
@@ -43,13 +52,13 @@ export function resolveOnboardingHeroVideoSrc(
  * Act-1-mount preload only. Do NOT call from App boot — that contended with WebGL
  * starfield and made exclusive first paint laggy. OnboardingHeroVideo owns the call.
  */
-export function preloadOnboardingHeroVideo(): void {
+export function preloadOnboardingHeroVideo(viteSrc: string): void {
   if (typeof document === 'undefined') return
   if (document.querySelector('link[data-onboarding-hero-preload]')) return
   const link = document.createElement('link')
   link.rel = 'preload'
   link.as = 'video'
-  link.href = resolveOnboardingHeroVideoSrc(ONBOARDING_HERO_VIDEO_SRC)
+  link.href = resolveOnboardingHeroVideoSrc(viteSrc)
   link.setAttribute('data-onboarding-hero-preload', '1')
   document.head.appendChild(link)
 }
@@ -79,10 +88,7 @@ function tryRestartOnboardingMedia(el: HTMLMediaElement | null | undefined): voi
 }
 
 /** Must run inside a user click. Playback never gates the user's Next action. */
-export function playOnboardingVideo(
-  el: HTMLVideoElement | null | undefined,
-  opts: { restart?: boolean } = {}
-): void {
+export function playOnboardingVideo(el: HTMLVideoElement | null | undefined, opts: { restart?: boolean } = {}): void {
   tryPlayOnboardingMedia(el)
   if (opts.restart) tryRestartOnboardingMedia(el)
 }

@@ -71,6 +71,13 @@ export class ImportJobRetentionCoordinator {
     }
   }
 
+  /** A dismissed import leaves no held id and no durable copy that a later resume could revive. */
+  forget(jobId: string): void {
+    this.heldJobIds = this.heldJobIds.filter((id) => id !== jobId)
+    this.policyHeldJobIds = this.policyHeldJobIds.filter((id) => id !== jobId)
+    this.durableJobs.delete(jobId)
+  }
+
   merge(inventory: ImportHoldInventory): void {
     this.heldJobIds = boundedUnion(this.heldJobIds, inventory.jobIds)
     this.policyHeldJobIds = boundedUnion(this.policyHeldJobIds, inventory.policyHeldJobIds)

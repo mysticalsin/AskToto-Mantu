@@ -21,7 +21,7 @@ const HARNESS = `
 import { createElement as h, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { LazyPanel, SettingsSheet, PANEL_LOADING_DELAY_MS } from ${modulePath('ui/PanelLoading.tsx')}
+import { LazyPanel, SettingsSheet, PANEL_HANDOFF_MS, PANEL_LOADING_DELAY_MS } from ${modulePath('ui/PanelLoading.tsx')}
 import { preloadableLazy } from ${modulePath('lib/lazy-views.ts')}
 import { useSurfaceExitView } from ${modulePath('lib/surface-exit.ts')}
 import ${modulePath('styles/overlay-motion.css')}
@@ -76,6 +76,7 @@ function App({ frame, tall }) {
 const root = createRoot(document.getElementById('root'))
 window.__h = {
   delay: PANEL_LOADING_DELAY_MS,
+  handoff: PANEL_HANDOFF_MS,
   record,
   mount(frame, tall = false) { flushSync(() => root.render(h(App, { frame, tall }))) },
   open() { document.getElementById('invoker').focus(); flushSync(() => setOpen()) },
@@ -93,7 +94,14 @@ async function bundleHarness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': rendererSrc, '@shared': resolve(rendererRoot, '../shared') } },
+    worker: { format: 'es' }, // as in electron.vite.config.ts; the code highlighter runs in a worker
+    resolve: {
+      alias: {
+        '@': rendererSrc,
+        '@shared': resolve(rendererRoot, '../shared'),
+        '@settings-tabs': resolve(rendererSrc, 'features/settings/settings-tabs-lazy.tsx')
+      }
+    },
     plugins: [
       react(),
       {
@@ -129,6 +137,7 @@ declare global {
   interface Window {
     __h: {
       delay: number
+      handoff: number
       record: { loaderSeen: boolean; placeholderSeen: boolean; contentAnimated: boolean }
       mount(frame: 'sheet' | 'panel' | 'reader', tall?: boolean): void
       open(): void
@@ -191,13 +200,16 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
   }
 
   it('a fast chunk shows no indicator, only the frame, then the content fades in', async () => {
+    // The test moves the clock: on a busy machine the page itself could stall past the indicator's delay.
+    await openPage({ pauseClock: true })
     await page.evaluate(() => {
       window.__h.mount('sheet')
       window.__h.open()
       window.__h.resolveIn(40)
     })
-    await page.locator('[data-content]').waitFor()
-    await page.waitForTimeout(250)
+    await page.clock.runFor(40)
+    await expect.poll(() => page.locator('[data-content]').count(), { interval: 10, timeout: 5000 }).toBe(1)
+    await page.clock.runFor(250)
     const record = await page.evaluate(() => window.__h.record)
     expect(record.placeholderSeen).toBe(true)
     expect(record.loaderSeen).toBe(false)
@@ -225,6 +237,11 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
       await expect.poll(() => loader().count(), { interval: 10, timeout: 1000 }).toBe(1)
       await page.clock.resume()
       await loader().waitFor({ state: 'visible' })
+      if (frame === 'sheet') {
+        await page
+          .locator('.lazy-panel--sheet')
+          .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))))
+      }
       const placeholder = await box('.lazy-panel__placeholder')
       const orb = center(await box('.lazy-panel__loader .agent-status__orb'))
       expect(Math.abs(orb.x - center(placeholder).x), `${frame} x`).toBeLessThanOrEqual(1)
@@ -247,12 +264,17 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
   })
 
   it('cross-fades the loader out where it stood while the content fades in, then removes it', async () => {
+    // The test moves the clock: on a busy machine the loader was gone before it could be measured.
+    await openPage({ pauseClock: true })
     await page.evaluate(() => {
       window.__h.mount('panel', true)
       window.__h.open()
     })
+    const { delay, handoff } = await page.evaluate(() => ({ delay: window.__h.delay, handoff: window.__h.handoff }))
+    await page.clock.runFor(delay)
     await loader().waitFor()
-    await page.waitForTimeout(260) // the loader's own fade-in has finished
+    // The loader's own fade-in has finished.
+    await loader().evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
     const before = await box('.lazy-panel__loader')
     await page.evaluate(() => window.__h.resolveNow())
     await page.locator('[data-content]').waitFor()
@@ -260,7 +282,10 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
     const during = await box('.lazy-panel__loader')
     expect(Math.abs(during.y - before.y)).toBeLessThanOrEqual(1)
     expect(Math.abs(during.height - before.height)).toBeLessThanOrEqual(1)
-    expect(await page.locator('.lazy-panel__content').getAttribute('data-content-enter')).toBe('')
+    expect(await page.evaluate(() => window.__h.record.contentAnimated)).toBe(true)
+    await page.clock.runFor(handoff - 1)
+    expect(await loader().count()).toBe(1)
+    await page.clock.runFor(1)
     await loader().waitFor({ state: 'detached', timeout: 1000 })
     await expect
       .poll(() => page.locator('.lazy-panel__content').evaluate((el) => getComputedStyle(el).opacity))

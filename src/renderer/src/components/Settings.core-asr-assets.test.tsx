@@ -126,6 +126,8 @@ describe('Settings core transcription assets', () => {
     const html = renderRow(packagedMissing)
     expect(coreAsrAssetsView(packagedMissing).state).toBe('repair')
     expect(html).toContain(BUNDLE_REPAIR)
+    expect(html).toContain('Speech files are damaged. Reinstall Métis from the official installer.')
+    expect(html).not.toMatch(/restart|meeting/i)
     expect(html).toContain('Open official installer')
     expect(html).toContain(`href="${OFFICIAL_METIS_INSTALLER_URL}"`)
     expect(html).not.toContain('Try again')

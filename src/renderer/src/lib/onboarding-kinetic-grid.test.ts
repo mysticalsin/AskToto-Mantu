@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readAppCss } from '../../../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { overlayWindowChrome } from '../../../main/island/geometry'
 import { canMarkOnboardingDone } from './onboarding-flow'
 import { ONBOARDING_HERO_VIDEO_SRC, ONBOARDING_HERO_VIDEO_REMOTE_SRC } from './onboarding-hero-video'
@@ -16,7 +17,6 @@ import {
   shouldMountKineticGrid,
   tileWarp
 } from './onboarding-kinetic-grid'
-import { shouldMountStarfield } from './onboarding-starfield-spec'
 
 const root = join(__dirname, '..')
 const kineticLib = readFileSync(join(__dirname, './onboarding-kinetic-grid.ts'), 'utf8')
@@ -25,11 +25,8 @@ const experience = readFileSync(join(root, 'components/OnboardingExperience.tsx'
 const demo = readFileSync(join(root, 'components/OnboardingDemoScene.tsx'), 'utf8')
 const settings = readFileSync(join(root, 'features/settings/SettingsRoot.tsx'), 'utf8')
 const css = readAppCss()
-const engine = readFileSync(join(__dirname, './onboarding-starfield-engine.ts'), 'utf8')
 const flow = readFileSync(join(__dirname, './onboarding-flow.ts'), 'utf8')
 const live = [experience, demo].join('\n')
-
-const TOUR = ['hero', 'problem', 'reveal', 'setup', 'personalize', 'license', 'appearance', 'ready'] as const
 
 describe('KineticGrid file + Mantu colors + pointer-events none + no stage slide', () => {
   it('ships the canvas host at the contracted path', () => {
@@ -67,8 +64,6 @@ describe('KineticGrid file + Mantu colors + pointer-events none + no stage slide
     expect(kineticPixelRatio(1.5)).toBe(1.5)
     expect(experience).not.toMatch(/transform:\s*`translate/)
     expect(experience).not.toMatch(/ndc\.x \* CONFIG\.parallax/)
-    expect(engine).not.toMatch(/ndc\.x \* CONFIG\.parallax/)
-    expect(engine).toMatch(/camera\.position\.set\(0, 0, 5 - scroll \* CONFIG\.scrollPush\)/)
     const warp = tileWarp({ cx: 220, cy: 200, mx: 200, my: 200, width: 800, height: 600 })
     expect(warp.dx).not.toBe(0)
     expect(edgePinFactor(0, 0, 800, 600)).toBe(0)
@@ -80,24 +75,30 @@ describe('KineticGrid file + Mantu colors + pointer-events none + no stage slide
 describe('starfield is not mounted after the lady beat', () => {
   it('April 29 lady+universe keep-alive through problem/reveal; KineticGrid owns post-lady acts', () => {
     // Runtime bed is the packaged local lady+planet asset; CloudFront id stays on the remote mirror.
-    // FITO-185-P: video stays mounted on hero|problem|reveal (not hero-only).
+    // Lady video is hero-only. After Next, KineticGrid is the only bed.
     expect(ONBOARDING_HERO_VIDEO_SRC).toMatch(/onboarding-hero-lady-planet/)
     expect(ONBOARDING_HERO_VIDEO_SRC).not.toMatch(/hf_20260319_055001/)
     expect(ONBOARDING_HERO_VIDEO_REMOTE_SRC).toMatch(/hf_20260429_115139_0fc6bd3d/)
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
-    expect(KINETIC_GRID_SCENES).toEqual(['problem', 'reveal', 'appearance', 'setup', 'personalize', 'license', 'ready'])
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
+    expect(KINETIC_GRID_SCENES).toEqual([
+      'problem',
+      'reveal',
+      'coach',
+      'appearance',
+      'setup',
+      'personalize',
+      'interview',
+      'license',
+      'ready'
+    ])
     expect(shouldMountKineticGrid('hero')).toBe(false)
-    expect(shouldMountStarfield('hero')).toBe(false)
     for (const scene of KINETIC_GRID_SCENES) {
       expect(shouldMountKineticGrid(scene)).toBe(true)
-      expect(shouldMountStarfield(scene)).toBe(false)
     }
-    for (const scene of TOUR) {
-      expect(shouldMountStarfield(scene)).toBe(false)
-    }
-    expect(shouldMountStarfield('skip')).toBe(false)
+    expect(() => readModuleSource(root, './components/OnboardingStarfield')).toThrow(/did not resolve/)
+    expect(() => readModuleSource(__dirname, './onboarding-starfield-engine')).toThrow(/did not resolve/)
+    expect(() => readModuleSource(__dirname, './onboarding-starfield-spec')).toThrow(/did not resolve/)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
     expect(experience).not.toMatch(/<OnboardingStarfield/)
     expect(experience).not.toMatch(/shouldMountStarfield/)
@@ -119,16 +120,15 @@ describe('Skip exists only after the permissions step (D-27, G56)', () => {
     expect(demo).not.toMatch(/Skip/)
   })
 
-  it('mounts the skip control only through OnboardingSkip, gated by canSkipOnboarding', () => {
-    expect(experience.match(/<OnboardingSkip\b/g)).toHaveLength(1)
-    expect(experience).toMatch(/canSkipOnboarding\(\{ scene, consent \}\) && \(?\s*<OnboardingSkip/)
+  it('never mounts a skip control', () => {
+    expect(experience).not.toMatch(/<OnboardingSkip\b/)
     expect(experience).not.toMatch(/Skip setup/)
   })
 })
 
 describe('onboardingDone cannot become true without completing Ready', () => {
   it('canMarkOnboardingDone is Ready + consent; ASR recovery remains available in Settings', () => {
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'hero', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'problem', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'reveal', asrReady: true, consent: true })).toBe(false)
@@ -137,9 +137,9 @@ describe('onboardingDone cannot become true without completing Ready', () => {
     expect(canMarkOnboardingDone({ scene: 'license', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'appearance', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'skip', asrReady: true, consent: true })).toBe(false)
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false })).toBe(false)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
     const finish = experience.slice(experience.indexOf('const finish = async'))
     expect(finish.indexOf('canMarkOnboardingDone')).toBeGreaterThan(-1)
     expect(finish.indexOf('canMarkOnboardingDone')).toBeLessThan(

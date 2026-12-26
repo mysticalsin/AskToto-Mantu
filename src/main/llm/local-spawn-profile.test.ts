@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LOCAL_MODELS, getModel, spawnProfileFor, GPU_OFFLOAD_MIN_RAM_GB } from './local-models'
 import { buildSpawnArgs } from './local-runtime'
 
-const FOUR_B = getModel('qwen3.5-4b')
+const FOUR_B = getModel('mistral-voxtral-4b')
 
 /**
  * Measured on the packaged build with the 4B, committed private bytes (the figure that competes for RAM
@@ -41,17 +41,25 @@ describe('spawnProfileFor — the sidecar must fit the machine it is on', () => 
     }
   })
 
+  it('keeps the bundled compact model on the CPU profile within its context ceiling on a squeezed 16 GB laptop', () => {
+    const small = getModel('superwhisper-s1-mini')
+    const p = spawnProfileFor(small, 15.7, 3.1)
+    expect(p.gpuLayers).toBe(0)
+    expect(p.ctxSize).toBe(Math.min(small.ctxSize, small.lowRamCtxSize ?? 8192))
+    expect(spawnProfileFor(FOUR_B, 15.7, 3.1).ctxSize).toBe(Math.min(FOUR_B.ctxSize, 8192))
+  })
+
   it('the profile actually reaches the sidecar argv', () => {
     // A profile that is computed but not passed through would be a silent no-op — the whole point is the
     // flags llama-server receives.
     const small = spawnProfileFor(FOUR_B, 8, 8)
-    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', vision: false, ...small })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...small })
     expect(args[args.indexOf('-ngl') + 1]).toBe('0')
     expect(args[args.indexOf('-c') + 1]).toBe(String(small.ctxSize))
     expect(args[args.indexOf('--parallel') + 1]).toBe(String(small.parallel))
 
     const big = spawnProfileFor(FOUR_B, 64, 8)
-    const bigArgs = buildSpawnArgs({ gguf: 'g', mmproj: 'm', vision: false, ...big })
+    const bigArgs = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...big })
     expect(bigArgs[bigArgs.indexOf('-ngl') + 1]).toBe('99')
   })
 })

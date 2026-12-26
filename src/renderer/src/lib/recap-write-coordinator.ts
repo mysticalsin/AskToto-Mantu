@@ -1,12 +1,14 @@
 import type { RecapStatus } from '@shared/recap-status'
+import { claimRecap, dropUnclaimedRecaps, type KeptRecap } from './kept-recap'
 
 export function nextMeetingStart(previous: number, now = Date.now()): number {
   return Math.max(now, previous + 1)
 }
 
-export function beginOwnedMeetingExit<T>(cancel: () => T, persist: (snapshot: T) => void): T {
-  const snapshot = cancel()
+export function beginOwnedMeetingExit<T>(cancel: (by: 'keep') => T, persist: (snapshot: T) => void): T {
+  const snapshot = cancel('keep') // a summary being written runs on; persist claims it before it returns
   persist(snapshot)
+  dropUnclaimedRecaps()
   return snapshot
 }
 
@@ -24,6 +26,22 @@ export function recapFileIdentity(file: string): string {
   return normalized.slice(normalized.lastIndexOf('/') + 1)
 }
 
+/** Told after a summary write lands, so a screen reading that file can read it again. */
+export const recapWritten = new Set<() => void>()
+
+/** Files whose summary is still being written after their meeting was left, and those where it has since landed. */
+const owed = new Set<string>()
+const landed = new Set<string>()
+
+export function recapOwed(file: string | null | undefined): boolean {
+  return !!file && owed.has(recapFileIdentity(file))
+}
+
+/** True once after such a summary ended: a screen showing this meeting from before has to read it again. */
+export function takeLandedRecap(file: string): boolean {
+  return landed.delete(recapFileIdentity(file))
+}
+
 export type RecapWriteOutcome<T> =
   | { status: 'current'; value: T }
   | { status: 'current'; error: unknown }
@@ -38,22 +56,26 @@ export type RecapWriteOutcome<T> =
 export class RecapWriteCoordinator {
   private readonly tails = new Map<string, Promise<void>>()
   private readonly latest = new Map<string, symbol>()
+  private readonly writes = new Map<string, number>()
+
+  /** How many writes this file has been asked for. It tells a late writer that somebody wrote since. */
+  revision(file: string): number {
+    return this.writes.get(recapFileIdentity(file)) ?? 0
+  }
 
   write<T>(file: string, runId: string, operation: () => Promise<T>): Promise<RecapWriteOutcome<T>> {
     const identity = recapFileIdentity(file)
     const token = Symbol(runId)
     this.latest.set(identity, token)
+    this.writes.set(identity, this.revision(identity) + 1)
     const before = this.tails.get(identity) ?? Promise.resolve()
     const result = before.then(async (): Promise<RecapWriteOutcome<T>> => {
       try {
         const value = await operation()
-        return this.latest.get(identity) === token
-          ? { status: 'current', value }
-          : { status: 'superseded' }
+        if ((value as { ok?: boolean } | null)?.ok) for (const listener of recapWritten) listener()
+        return this.latest.get(identity) === token ? { status: 'current', value } : { status: 'superseded' }
       } catch (error) {
-        return this.latest.get(identity) === token
-          ? { status: 'current', error }
-          : { status: 'superseded' }
+        return this.latest.get(identity) === token ? { status: 'current', error } : { status: 'superseded' }
       }
     })
     const tail = result.then(() => undefined)
@@ -131,17 +153,53 @@ export async function persistRecapOnExit<TCreate, TUpdate>(args: {
   | { kind: 'updated'; path: string; outcome: RecapWriteOutcome<TUpdate> }
   | { kind: 'created'; value: TCreate }
 > {
+  // Claimed before the first await: a summary still being written is this meeting's, whatever starts next.
+  const rest = args.action ? claimRecap(args.action.runId) : null
+  // Whole lines only of what this run wrote, so half a title is never taken for the meeting's title. A run that had
+  // written nothing carries the earlier summary instead, which stays whole.
+  const given = args.action?.text ?? ''
+  const text = rest && given === rest.soFar ? given.slice(0, given.lastIndexOf('\n') + 1) : given
   const path = await args.path
   if (!path) {
-    return {
-      kind: 'created',
-      value: await args.create(args.action?.text ?? '', args.action?.recapStatus)
-    }
+    const value = await args.create(text, args.action?.recapStatus)
+    if (rest && typeof value === 'string') void writeWhenFinished(args, value, rest)
+    return { kind: 'created', value }
   }
-  if (!args.action || args.isPersisted()) return { kind: 'unchanged', path }
+  if (!args.action || args.isPersisted()) {
+    if (rest) void writeWhenFinished(args, path, rest)
+    return { kind: 'unchanged', path }
+  }
   args.markPersisted()
-  const outcome = await args.coordinator.write(path, args.action.runId, () =>
-    args.update(path, args.action!.text, args.action!.recapStatus)
+  const written = args.coordinator.write(path, args.action.runId, () =>
+    args.update(path, text, args.action!.recapStatus)
   )
-  return { kind: 'updated', path, outcome }
+  if (rest) void writeWhenFinished(args, path, rest)
+  return { kind: 'updated', path, outcome: await written }
+}
+
+/** The summary that ran on, written into the meeting it belongs to unless that meeting was written since. */
+async function writeWhenFinished<TUpdate>(
+  args: {
+    action: { runId: string } | null
+    update: (path: string, text: string, recapStatus: RecapStatus) => Promise<TUpdate>
+    coordinator: RecapWriteCoordinator
+  },
+  path: string,
+  rest: KeptRecap
+): Promise<void> {
+  const seen = args.coordinator.revision(path)
+  const identity = recapFileIdentity(path)
+  owed.add(identity)
+  for (const listener of recapWritten) listener()
+  try {
+    const { text, complete } = await rest.done
+    if (!text.trim() || args.coordinator.revision(path) !== seen) return
+    await args.coordinator.write(path, args.action!.runId, () =>
+      args.update(path, text, complete ? 'complete' : 'incomplete')
+    )
+  } finally {
+    owed.delete(identity)
+    landed.add(identity)
+    for (const listener of recapWritten) listener()
+  }
 }

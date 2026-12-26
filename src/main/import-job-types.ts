@@ -1,4 +1,5 @@
 import type { SaveMeeting, TranscriptLine } from '@shared/ipc'
+import type { DiarizationSegment } from './speaker-diarization-offline'
 
 export interface ImportHoldInventory {
   jobIds: string[]
@@ -37,7 +38,7 @@ export interface ImportJob {
   cursor: number
   /** 0 while a streaming decoder is still discovering the recording length. */
   totalChunks: number
-  /** Decoder-reported transcription progress. Kept separate from totalChunks because FFmpeg may learn the
+  /** Decoder-reported transcription progress. Kept separate from totalChunks because a streaming decoder may learn the
    * exact duration only after it has started streaming PCM. This value is monotonic and capped at 99 until
    * the import reaches its terminal done state. */
   progressPct?: number
@@ -57,12 +58,17 @@ export interface ImportJob {
    *  windows recorded at two different sizes into one transcript. Absent on jobs checkpointed before this
    *  field existed, which recover() also treats as a mismatch. */
   chunkSec?: number
+  /** Set when the decoder chunks of this job end at pauses. A bounded-path cursor saved on the fixed 12 s clock does
+   *  not line up with these, so such a job restarts. */
+  slabCut?: 'pause'
   /** MQA-235: which transcription pipeline this job's cursor/lines were checkpointed against.
    *  'vad-v2' = the utterance pipeline (cursor counts VAD windows; resume re-decodes+re-segments —
    *  deterministic — and skips windows < cursor). Absent = the legacy fixed-slab pipeline. */
   pipeline?: 'vad-v1' | 'vad-v2'
   /** Recording length measured from decoded PCM, not the start time of its last utterance. */
   durationMs?: number
+  /** Mark of the account that started the job (memory-partition/item-owner.ts); absent for the existing data's owner. */
+  accountMark?: string
   createdAt: number
   updatedAt: number
 }
@@ -117,6 +123,9 @@ export interface ImportJobManagerDeps {
   /** MQA-238: whole-recording speaker-cluster merge, called once after the window loop. Returns the
    *  old->final label mapping applied to every line's `name`; null/absent = no relabel. */
   finalizeSpeakers?: (attempt: ImportSpeakerAttempt) => Map<string, string> | null
+  /** Phase 1+2 PyAnnote 3.0 + overlap-masked CAM++ + SpeakerKit VBx HMM full-audio diarization.
+   *  Optional; falls back cleanly to `finalizeSpeakers` when absent or unavailable. */
+  diarizeFullAudio?: (pcm: Float32Array, attempt: ImportSpeakerAttempt) => Promise<DiarizationSegment[] | null>
   /** Release the exact transient session. Must be synchronous; native/model release is owned elsewhere. */
   disposeSpeakers?: (attempt: ImportSpeakerAttempt) => void
   /** Plaud-style cleanup pass over the finished lines (stutters/punctuation, never a paraphrase).
@@ -136,9 +145,6 @@ export interface ImportJobManagerDeps {
   ) => void | Promise<void>
   /** Returns a persisted-meeting recap or undefined when no provider is configured. */
   generateRecap: (job: ImportJob) => Promise<string | undefined>
-  /** When set, brain ingest of this import waits for Agree. Absent in unit tests, which still enqueue. */
-  meetingSendAgreed?: (id: string) => boolean
-  onMeetingSendNeeded?: (id: string) => void
   updateRecap: (file: string, recap: string, recapStatus: 'complete', beforeReplace?: () => void) => Promise<void>
   /** Credit the durable time-saved counters for one summarized meeting (main/store.ts). Optional so the
    *  import-jobs unit tests need not wire it; the live app always provides it. */

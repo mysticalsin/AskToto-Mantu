@@ -5,6 +5,8 @@
 import { z } from 'zod'
 import { RENDERER_VIEWS } from './renderer-view'
 
+/** How many of the newest meetings History asks for first: as many as it shows before "Show all". */
+export const HISTORY_FIRST_PAGE = 100
 export const HistoryTraceSchema = z.object({ requestId: z.guid(), sentAt: z.number().finite().positive() })
 export type HistoryTrace = z.infer<typeof HistoryTraceSchema>
 export const HistorySettledSchema = z.object({

@@ -70,12 +70,12 @@ class MutationObserverStub {
   readonly observe = vi.fn()
   readonly disconnect = vi.fn()
 
-  constructor(private readonly callback: () => void) {
+  constructor(private readonly callback: (records: MutationRecord[]) => void) {
     MutationObserverStub.instances.push(this)
   }
 
-  fire(): void {
-    this.callback()
+  fire(records: MutationRecord[] = [{ type: 'attributes' } as MutationRecord]): void {
+    this.callback(records)
   }
 }
 
@@ -148,5 +148,154 @@ describe('useAutoResize frame scheduling', () => {
     await Promise.resolve()
     expect(resize).toHaveBeenCalledTimes(1)
     expect(cancelFrame).toHaveBeenCalledWith(1)
+  })
+
+  it('resets lastSentRef immediately on data-surface-view change while keeping same-surface shrink debounced', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let height = 814
+      let surfaceView = 'settings:panel:idle:notx'
+      const el = {
+        getBoundingClientRect: () => ({ top: 0, bottom: height }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getAttribute: (name: string) => (name === 'data-surface-view' ? surfaceView : null)
+      } as unknown as HTMLElement
+
+      const flushFrame = (): void => {
+        const entries = Array.from(frameCallbacks.entries())
+        frameCallbacks.clear()
+        for (const [, cb] of entries) cb(0)
+      }
+
+      const setRoot = useAutoResize()
+      setRoot(el)
+      flushFrame()
+      expect(resize).toHaveBeenLastCalledWith(816, undefined)
+
+      // Same-surface shrink stays debounced behind SHRINK_SETTLE_MS (300ms).
+      height = 500
+      ResizeObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(299)
+      expect(resize).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(1)
+      expect(resize).toHaveBeenCalledTimes(2)
+      expect(resize).toHaveBeenLastCalledWith(504, undefined)
+
+      // Grow back to Settings height on the same surface.
+      height = 814
+      ResizeObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(3)
+      expect(resize).toHaveBeenLastCalledWith(816, undefined)
+
+      // Surface swap (Settings 816px -> live Copilot 262px): pushes immediately on the very first rAF.
+      surfaceView = 'copilot:bar:listen:notx'
+      height = 262
+      ResizeObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(4)
+      expect(resize).toHaveBeenLastCalledWith(264, undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('skips resize IPC while data-settings-surface or data-morphing is active and resumes once cleared', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let height = 800
+      const attrs = new Set<string>(['data-settings-surface'])
+      const el = {
+        getBoundingClientRect: () => ({ top: 0, bottom: height }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getAttribute: () => 'settings:panel:idle:notx',
+        hasAttribute: (name: string) => attrs.has(name)
+      } as unknown as HTMLElement
+
+      const flushFrame = (): void => {
+        const entries = Array.from(frameCallbacks.entries())
+        frameCallbacks.clear()
+        for (const [, cb] of entries) cb(0)
+      }
+
+      const setRoot = useAutoResize()
+      setRoot(el)
+      flushFrame()
+      height = 824
+      ResizeObserverStub.instances[0].fire()
+      MutationObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).not.toHaveBeenCalled()
+
+      // Switch guard to data-morphing (orb expand/collapse): still zero resize IPCs.
+      attrs.delete('data-settings-surface')
+      attrs.add('data-morphing')
+      height = 120
+      ResizeObserverStub.instances[0].fire()
+      MutationObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).not.toHaveBeenCalled()
+
+      // Clearing both guards resumes measurement on the next attribute mutation and frame.
+      attrs.delete('data-morphing')
+      MutationObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(1)
+      expect(resize).toHaveBeenLastCalledWith(144, undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('heals a clipped top bar when window resizes from parked Hide (2px) to an 84px bar without looping', () => {
+    const listeners = new Map<string, () => void>()
+    const win = {
+      innerHeight: 2,
+      toto: { resize },
+      addEventListener: vi.fn((type: string, fn: () => void) => listeners.set(type, fn)),
+      removeEventListener: vi.fn((type: string, fn: () => void) => {
+        if (listeners.get(type) === fn) listeners.delete(type)
+      })
+    }
+    vi.stubGlobal('window', win)
+
+    const el = {
+      getBoundingClientRect: () => ({ top: 0, bottom: 110 }),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as HTMLElement
+
+    const flushFrame = (): void => {
+      const entries = Array.from(frameCallbacks.entries())
+      frameCallbacks.clear()
+      for (const [, cb] of entries) cb(0)
+    }
+
+    const setRoot = useAutoResize()
+    setRoot(el)
+    flushFrame()
+    // Initial push while parked in Hide (110 -> quantized 120)
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(resize).toHaveBeenLastCalledWith(120, undefined)
+
+    // Main restores window to 84px (BAR_HEIGHT), clipping the 110px bar
+    win.innerHeight = 84
+    listeners.get('resize')?.()
+    flushFrame()
+    expect(resize).toHaveBeenCalledTimes(2)
+    expect(resize).toHaveBeenLastCalledWith(120, undefined)
+
+    // Repeated resize at the same clamped 84px viewport does NOT loop
+    listeners.get('resize')?.()
+    flushFrame()
+    expect(resize).toHaveBeenCalledTimes(2)
+
+    // Detaching removes the window resize listener cleanly
+    setRoot(null)
+    expect(listeners.size).toBe(0)
   })
 })

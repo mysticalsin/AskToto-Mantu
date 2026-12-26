@@ -1,7 +1,11 @@
-# Licensing implementation status
+# Licensing
 
-Public technical assessment input; no commercial plan, customer account, hosted-service status or deployment approval.
+The self-hosted license service, the Settings license section, and the 12-hour
+phone-home timer are removed. Operator seat licences stay. The desktop client in
+`src/main/license.ts` stays for the frozen onboarding scene.
 
-MQA-068: `LICENSE_ENFORCEMENT = false` and `LICENSE_UI_ENABLED = false`; the device license gate is compiled off. A setting or separately deployed service does not activate these compiled-out paths. Do not advertise activation, seats or revocation as installed-app controls.
+MQA-068: `LICENSE_ENFORCEMENT` is false in `App.tsx`. A setting does not turn the
+gate on. Do not advertise activation, seats, or revocation as installed-app controls.
 
-Preserve issuer/verifier contracts, signature checks, expiry/revocation checks and negative tests. A separate service capability does not establish desktop enforcement. Do not invent accepted licence lifetimes from unrelated issuance defaults. Keep keys, stores, activation records, logs and backups private. Qualification requires exact-version retained evidence.
+Do not flip `LICENSE_ENFORCEMENT` alone. That would block the app with no
+activation form. A later change has to restore the form and re-verify the gate.

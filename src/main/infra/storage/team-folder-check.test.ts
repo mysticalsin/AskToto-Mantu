@@ -24,6 +24,23 @@ describe('checkTeamFolder (D9-10)', () => {
     expect(await checkTeamFolder(team, { meetingsFolder: meetings, teamFolders: [] })).toBeNull()
   })
 
+  it('treats a verbatim Windows meetings folder as the same folder as its plain form', async () => {
+    const plain = `C:\\acc\\${'d'.repeat(180)}`
+    const prefixed = `\\\\?\\${plain}`
+    const refusal = await checkTeamFolder(plain, {
+      meetingsFolder: prefixed,
+      teamFolders: [],
+      canRead: async () => true
+    })
+    expect(refusal?.reason).toBe('overlaps-meetings')
+    const device = await checkTeamFolder(`\\\\.\\${plain}`, {
+      meetingsFolder: plain,
+      teamFolders: [],
+      canRead: async () => true
+    })
+    expect(device).toBeNull()
+  })
+
   it('refuses a folder equal to the meetings folder', async () => {
     const { meetings } = await tree()
     const refusal = await checkTeamFolder(meetings, { meetingsFolder: meetings, teamFolders: [] })

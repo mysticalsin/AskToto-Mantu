@@ -7,7 +7,6 @@ import { join, parse, resolve } from 'node:path'
 
 /** Electron Builder drops these exact tracked zero-byte directory placeholders from extraResources. */
 const LEAN_PACKAGE_DIRECTORY_PLACEHOLDERS = Object.freeze([
-  'cloudflare-embed',
   'operator-embed',
   'operator',
   'license-lease',
@@ -22,7 +21,7 @@ const LEAN_PACKAGE_DIRECTORY_PLACEHOLDERS = Object.freeze([
 export async function ensureLeanPackageCoreDirectories(resourcesRoot) {
   const root = await lstat(resourcesRoot)
   if (root.isSymbolicLink() || !root.isDirectory()) throw new Error('Lean package resource root is invalid')
-  for (const name of ['operator', 'operator-embed', 'license-lease', 'cloudflare-embed']) {
+  for (const name of ['operator', 'operator-embed', 'license-lease']) {
     const directory = join(resourcesRoot, name)
     try {
       await mkdir(directory, { mode: 0o755 })
@@ -263,11 +262,13 @@ export async function removeElectronDefaultAppTemplate(resourcesRoot, templateOr
       throw new Error('Lean package default_app.asar changed before cleanup')
     }
     if (!sameVersion(template.stat, finalTemplate)) throw new Error('Electron factory template changed before cleanup')
+    await packaged.handle.close()
+    packaged.handle = null
     unlinkSync(packagedPath)
     return true
   } finally {
     await Promise.all(
-      [packaged?.handle.close(), ownsTemplateHandle ? template?.handle.close() : undefined].filter(Boolean)
+      [packaged?.handle?.close(), ownsTemplateHandle ? template?.handle.close() : undefined].filter(Boolean)
     )
   }
 }

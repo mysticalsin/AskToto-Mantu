@@ -26,16 +26,31 @@ export function MeetingOpenErrorToast({ message, onDismiss }: MeetingOpenErrorTo
 
   return (
     <div role="alert" aria-live="assertive" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
-      <div className="flex items-center gap-3">
+      <div className="flex items-start gap-3">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--color-danger-soft)]">
           <AlertCircle size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
-            Couldn’t open this meeting
+          <div className="text-[13px] font-medium text-[color:var(--color-ink)]">Couldn’t open this meeting</div>
+          <div
+            className={
+              'break-words text-[11px] leading-snug text-[color:var(--color-ink-2)] ' + '[overflow-wrap:anywhere]'
+            }
+          >
+            {message}
           </div>
-          <div className="truncate text-[11px] leading-snug text-[color:var(--color-ink-2)]">{message}</div>
         </div>
+        <button
+          type="button"
+          aria-label="Dismiss"
+          onClick={onDismiss}
+          className={
+            'no-drag focus-ring shrink-0 rounded-lg px-1.5 py-1 text-[12px] ' +
+            'text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]'
+          }
+        >
+          Dismiss
+        </button>
       </div>
     </div>
   )

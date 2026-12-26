@@ -2,44 +2,6 @@ import type { ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { AgentStatus } from './AgentStatus'
 
-export function IconButton({
-  children,
-  onClick,
-  title,
-  active = false,
-  danger = false,
-  solid = false
-}: {
-  children: ReactNode
-  onClick?: () => void
-  title?: string
-  active?: boolean
-  danger?: boolean
-  /** Accent-filled primary action (the hero submit pill). */
-  solid?: boolean
-}): JSX.Element {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-      className={[
-        'no-drag focus-ring-strong grid h-[30px] w-[30px] place-items-center rounded-full transition-[transform,background-color,color] duration-[var(--duration-hover)] ease-[var(--ease-spring)] active:scale-[0.9]',
-        solid
-          ? 'bg-[var(--color-accent)] text-white shadow-[0_4px_14px_-4px_rgba(127,0,218,0.45)] hover:brightness-110'
-          : active
-            ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent-text)]'
-            : danger
-              ? 'text-[var(--color-danger)] hover:bg-white/10'
-              : 'text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
-      ].join(' ')}
-    >
-      {children}
-    </button>
-  )
-}
-
 /** Rounded-full action pill — the single source-of-truth for chip geometry across the app.
  *  variant 'neutral': semi-transparent surface, ink-2 label, brightens on hover.
  *  variant 'accent':  solid accent fill, white label, brightens on hover.
@@ -50,7 +12,8 @@ export function Chip({
   onClick,
   variant = 'neutral',
   title,
-  disabled
+  disabled,
+  autoFocus
 }: {
   icon?: LucideIcon
   children: ReactNode
@@ -58,6 +21,7 @@ export function Chip({
   variant?: 'neutral' | 'accent'
   title?: string
   disabled?: boolean
+  autoFocus?: boolean
 }): JSX.Element {
   return (
     <button
@@ -65,6 +29,7 @@ export function Chip({
       title={title}
       onClick={onClick}
       disabled={disabled}
+      autoFocus={autoFocus}
       className={[
         'no-drag focus-ring flex min-w-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors duration-[var(--duration-hover)]',
         'disabled:opacity-60 disabled:pointer-events-none',

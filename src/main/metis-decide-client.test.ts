@@ -16,7 +16,7 @@ describe('Cap2 decide disambiguate client', () => {
       }
     }) as unknown as typeof fetch
     await decideActionDisambiguate({
-      operatorBaseUrl: 'https://metis-operator.tony-walteur.workers.dev',
+      operatorBaseUrl: 'https://operator.example.test',
       authorizationHeader: 'Bearer test',
       transcript: 'x'.repeat(513),
       candidates: ['desktop.open_notes'],
@@ -33,7 +33,7 @@ describe('Cap2 decide disambiguate client', () => {
         })
     ) as unknown as typeof fetch
     const r = await decideActionDisambiguate({
-      operatorBaseUrl: 'https://metis-operator.tony-walteur.workers.dev',
+      operatorBaseUrl: 'https://operator.example.test',
       authorizationHeader: 'Bearer test',
       transcript: 'open the thing',
       candidates: ['desktop.open_notes', 'desktop.open_arc'],
@@ -54,7 +54,7 @@ describe('Cap2 decide disambiguate client', () => {
       })
     })) as unknown as typeof fetch
     const r = await decideActionDisambiguate({
-      operatorBaseUrl: 'https://metis-operator.tony-walteur.workers.dev',
+      operatorBaseUrl: 'https://operator.example.test',
       authorizationHeader: 'Bearer test',
       transcript: 'open it',
       candidates: ['desktop.open_notes'],
@@ -82,7 +82,7 @@ describe('Cap3 decide intel classify client', () => {
       throw new Error('down')
     }) as unknown as typeof fetch
     const r = await decideIntelClassify({
-      operatorBaseUrl: 'https://metis-operator.tony-walteur.workers.dev',
+      operatorBaseUrl: 'https://operator.example.test',
       authorizationHeader: 'Bearer test',
       evidence: { openDeals: 3 },
       fetchImpl
@@ -97,7 +97,7 @@ describe('Cap3 decide intel classify client', () => {
       json: async () => ({ ok: true, result: { label: 'crushing it' }, confidence: 0.99 })
     })) as unknown as typeof fetch
     const r = await decideIntelClassify({
-      operatorBaseUrl: 'https://metis-operator.tony-walteur.workers.dev',
+      operatorBaseUrl: 'https://operator.example.test',
       authorizationHeader: 'Bearer test',
       evidence: { openDeals: 1 },
       fetchImpl

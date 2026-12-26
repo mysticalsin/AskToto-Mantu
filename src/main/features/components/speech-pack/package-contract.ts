@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, open, readdir } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
 import type { SpeechPackBuildProfile } from './profile'
 import { readSpeechPackProfile } from './profile'
 
@@ -45,27 +45,40 @@ export interface PackageRuntimeContractOptions {
 
 const PROFILE_FILE = 'speech-pack-profile.json'
 const INVENTORY_FILE = 'package-inventory.json'
+/**
+ * The lean mac arm64 package at 60f67d0b inventoried 4835 core files, including scoped
+ * npm paths under managed-node (`@npmcli/...`). A 4096-file ceiling rejected that
+ * inventory before any byte was checked, and `@` was not a legal path character.
+ * 8192 covers that package and some growth, and it still refuses an unbounded list.
+ * The packager (scripts/lib/package-inventory.mjs) uses the same ceiling and refuses to emit a
+ * document this verifier cannot read.
+ */
 const MAX_INVENTORY_BYTES = 2 * 1024 * 1024
-const MAX_INVENTORY_FILES = 4096
+const MAX_INVENTORY_FILES = 8192
+export const PACKAGE_INVENTORY_MAX_BYTES = MAX_INVENTORY_BYTES
+export const PACKAGE_INVENTORY_MAX_FILES = MAX_INVENTORY_FILES
 const HASH = /^[0-9a-f]{64}$/
 const SOURCE_COMMIT = /^[0-9a-f]{40}$/
-const SAFE_RESOURCE_PATH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+const SAFE_RESOURCE_PATH = /^[A-Za-z0-9@][A-Za-z0-9@._/+-]*$/
 
 function invalid(reason: Extract<PackageRuntimeContract, { status: 'invalid' }>['reason']): PackageRuntimeContract {
   return { status: 'invalid', reason, profile: null, inventory: null }
 }
 
-async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer | null> {
+async function readBoundedFile(path: string, maxBytes: number, bundleUid: bigint): Promise<Buffer | null> {
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
-    const before = await lstat(path)
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.size > maxBytes) return null
+    const maxSize = BigInt(maxBytes)
+    const before = await lstat(path, { bigint: true })
+    // A codesign pass may add another name for the same inode. A symlink is still rejected.
+    // A file owned by someone other than the bundle is not the staged file.
+    if (!before.isFile() || before.isSymbolicLink() || before.size > maxSize || before.uid !== bundleUid) return null
     handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-    const opened = await handle.stat()
+    const opened = await handle.stat({ bigint: true })
     if (
       !opened.isFile() ||
-      opened.nlink !== 1 ||
-      opened.size > maxBytes ||
+      opened.size > maxSize ||
+      opened.uid !== bundleUid ||
       opened.dev !== before.dev ||
       opened.ino !== before.ino
     )
@@ -78,8 +91,8 @@ async function readBoundedFile(path: string, maxBytes: number): Promise<Buffer |
       offset += bytesRead
     }
     if (offset > maxBytes) return null
-    const after = await handle.stat()
-    const pathAfter = await lstat(path)
+    const after = await handle.stat({ bigint: true })
+    const pathAfter = await lstat(path, { bigint: true })
     if (
       after.dev !== opened.dev ||
       after.ino !== opened.ino ||
@@ -155,6 +168,80 @@ function isInventory(value: unknown): value is PackageInventoryV1 {
   return record.coreFiles.some((item) => (item as PackageInventoryCoreFile).path === PROFILE_FILE)
 }
 
+async function inventoriedFileMatches(
+  resourcesRoot: string,
+  entry: PackageInventoryCoreFile,
+  bundleUid: bigint
+): Promise<boolean> {
+  if (isAbsolute(entry.path) || entry.path.includes('\\') || entry.path.split('/').some((part) => part === '..'))
+    return false
+  const full = join(resourcesRoot, ...entry.path.split('/'))
+  const rel = relative(resourcesRoot, full)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
+  const bytes = await readBoundedFile(full, entry.bytes, bundleUid)
+  if (!bytes || bytes.byteLength !== entry.bytes) return false
+  return createHash('sha256').update(bytes).digest('hex') === entry.sha256
+}
+
+/**
+ * Names the inventory cannot list because the packager adds them after staging. This mirrors the build-time gate
+ * in scripts/check-lean-package.mjs: the asar and its unpacked tree, the files electron-builder generates, and the
+ * executables the installer signer rewrites (scripts/lib/package-inventory.mjs signedPayloadPaths).
+ */
+export function packagerOwnedResources(platform: 'darwin' | 'win32', arch: string): ReadonlySet<string> {
+  const archFolder = `${platform}-${arch}`
+  const win = platform === 'win32'
+  return new Set([
+    'app-update.yml',
+    win ? 'elevate.exe' : 'icon.icns',
+    `managed-node/${win ? 'win-x64' : archFolder}/${win ? 'node.exe' : 'bin/node'}`,
+    win ? 'vcredist/vc_redist.x64.exe' : 'mac-helper/metis-mac-helper',
+    `ocr-core/ocr-core.${archFolder}.node`,
+    ...(win ? ['win-helper/metis-win-helper.exe'] : [])
+  ])
+}
+
+function isPackagerOwned(rel: string, owned: ReadonlySet<string>): boolean {
+  return rel === 'app.asar' || rel.startsWith('app.asar.unpacked/') || owned.has(rel)
+}
+
+async function hasUnlistedStagedFile(
+  resourcesRoot: string,
+  listed: ReadonlySet<string>,
+  owned: ReadonlySet<string>
+): Promise<boolean> {
+  const allowed = new Set<string>()
+  const remember = async (path: string): Promise<void> => {
+    try {
+      const stat = await lstat(path, { bigint: true })
+      allowed.add(`${stat.dev}:${stat.ino}`)
+    } catch {
+      /* a missing listed file is reported by the per-entry check */
+    }
+  }
+  await remember(join(resourcesRoot, INVENTORY_FILE))
+  for (const rel of listed) await remember(join(resourcesRoot, ...rel.split('/')))
+  const walk = async (directory: string): Promise<boolean> => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const full = join(directory, entry.name)
+      if (entry.isSymbolicLink()) return true
+      if (entry.isDirectory()) {
+        // The unpacked asar tree is packager-owned; scripts/check-lean-package.mjs inspects its contents at build time.
+        if (relative(resourcesRoot, full) === 'app.asar.unpacked') continue
+        if (await walk(full)) return true
+        continue
+      }
+      if (!entry.isFile()) return true
+      const rel = relative(resourcesRoot, full).split(sep).join('/')
+      if (rel === INVENTORY_FILE || listed.has(rel) || isPackagerOwned(rel, owned)) continue
+      const stat = await lstat(full, { bigint: true })
+      if (!allowed.has(`${stat.dev}:${stat.ino}`)) return true
+    }
+    return false
+  }
+  return walk(resourcesRoot)
+}
+
 function inventoryIdentity(inventory: PackageInventoryV1): string {
   const payload = {
     schema: inventory.schema,
@@ -169,16 +256,12 @@ function inventoryIdentity(inventory: PackageInventoryV1): string {
   return createHash('sha256').update(JSON.stringify(payload), 'utf8').digest('hex')
 }
 
-/**
- * Bind runtime admission to the compile-time package choice and the checked package-owned resources.
- * An old full package with neither profile file remains compatible; lean never gets that fallback.
- */
-export async function readPackageRuntimeContract(
-  options: PackageRuntimeContractOptions
-): Promise<PackageRuntimeContract> {
+/** Which package this is and whether it fits this computer: the marker and the inventory, not the listed files. */
+async function readPackageFacts(options: PackageRuntimeContractOptions): Promise<PackageRuntimeContract> {
   if (options.compiledProfile === 'development') {
     return { status: 'development', profile: 'development', inventory: null }
   }
+  const bundleUid = (await lstat(options.resourcesRoot, { bigint: true })).uid
   const profilePath = join(options.resourcesRoot, PROFILE_FILE)
   const inventoryPath = join(options.resourcesRoot, INVENTORY_FILE)
   let profileExists = false
@@ -213,7 +296,7 @@ export async function readPackageRuntimeContract(
       : invalid('inventory-missing')
   }
 
-  const bytes = await readBoundedFile(inventoryPath, MAX_INVENTORY_BYTES)
+  const bytes = await readBoundedFile(inventoryPath, MAX_INVENTORY_BYTES, bundleUid)
   if (!bytes) return invalid('inventory-invalid')
   let parsed: unknown
   try {
@@ -233,7 +316,7 @@ export async function readPackageRuntimeContract(
 
   // The inventory is only useful when its authoritative profile marker is the exact recorded file.
   // This keeps a forged or replaced marker from turning a valid package inventory into another profile.
-  const profileBytes = await readBoundedFile(profilePath, 128)
+  const profileBytes = await readBoundedFile(profilePath, 128, bundleUid)
   const profileEntry = inventory.coreFiles.find((item) => item.path === PROFILE_FILE)
   if (
     !profileBytes ||
@@ -243,7 +326,6 @@ export async function readPackageRuntimeContract(
   ) {
     return invalid('inventory-invalid')
   }
-
   const platform = options.platform ?? process.platform
   const arch = options.arch ?? process.arch
   if (inventory.platform !== platform || (inventory.arch !== arch && inventory.arch !== 'universal')) {
@@ -254,15 +336,48 @@ export async function readPackageRuntimeContract(
 }
 
 /**
- * Create an explicit startup-boundary loader. Calling it performs the read once; later status and
- * authorization checks reuse the same immutable package facts without filesystem or network work.
+ * Bind runtime admission to the compile-time package choice and the checked package-owned resources.
+ * An old full package with neither profile file remains compatible; lean never gets that fallback.
+ */
+export async function readPackageRuntimeContract(
+  options: PackageRuntimeContractOptions,
+  mayGoOn?: () => Promise<void>
+): Promise<PackageRuntimeContract> {
+  const facts = await readPackageFacts(options)
+  if (facts.status !== 'verified') return facts
+  const { inventory } = facts
+  const bundleUid = (await lstat(options.resourcesRoot, { bigint: true })).uid
+  for (const entry of inventory.coreFiles) {
+    await mayGoOn?.()
+    if (!(await inventoriedFileMatches(options.resourcesRoot, entry, bundleUid))) return invalid('inventory-invalid')
+  }
+  const listedPaths = new Set(inventory.coreFiles.map((entry) => entry.path))
+  const owned = packagerOwnedResources(inventory.platform, inventory.arch)
+  if (await hasUnlistedStagedFile(options.resourcesRoot, listedPaths, owned)) return invalid('inventory-invalid')
+  return facts
+}
+
+export interface PackageRuntimeContractProvider {
+  /** What is known now, without waiting for `checkFiles`. */
+  (): Promise<PackageRuntimeContract>
+  /** Reads every listed file once; `mayGoOn` is awaited before each. A damaged package is invalid from then on. */
+  checkFiles(mayGoOn?: () => Promise<void>): Promise<void>
+}
+
+/**
+ * Create an explicit startup-boundary loader. The facts are read once and at once, because the first window waits for
+ * them. The about 2,000 listed files are read later, by `checkFiles`: read before the window, they added more than two
+ * seconds to a start on Windows. No speech program is among them; those lie in `app.asar.unpacked`.
  */
 export function createPackageRuntimeContractProvider(
   options: PackageRuntimeContractOptions
-): () => Promise<PackageRuntimeContract> {
-  let loaded: Promise<PackageRuntimeContract> | null = null
-  return () => {
-    loaded ??= readPackageRuntimeContract(options).catch(() => invalid('inventory-invalid'))
-    return loaded
+): PackageRuntimeContractProvider {
+  const damaged = (): PackageRuntimeContract => invalid('inventory-invalid')
+  let known: Promise<PackageRuntimeContract> | null = null
+  const provider = (): Promise<PackageRuntimeContract> => (known ??= readPackageFacts(options).catch(damaged))
+  const checkFiles = async (mayGoOn?: () => Promise<void>): Promise<void> => {
+    const whole = await readPackageRuntimeContract(options, mayGoOn).catch(damaged)
+    if (whole.status === 'invalid') known = Promise.resolve(whole)
   }
+  return Object.assign(provider, { checkFiles })
 }

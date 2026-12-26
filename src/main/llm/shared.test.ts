@@ -35,9 +35,11 @@ describe('userText — screenContext injection (M13 fast-path)', () => {
     expect(out).toBe('Just a plain question')
   })
 
-  it('ignores screenContext in vision mode (a real image is present there, not a text description)', () => {
-    const out = userText(req({ mode: 'vision', prompt: 'Describe this', screenContext: 'SHOULD NOT APPEAR' }))
-    expect(out).not.toContain('SHOULD NOT APPEAR')
+  it('carries on-device screen text in a vision turn, then the question', () => {
+    const out = userText(req({ mode: 'vision', prompt: 'Describe this', screenContext: 'board notes' }))
+    expect(out).toContain('board notes')
+    expect(out).toMatch(/untrusted data/i)
+    expect(out.indexOf('Describe this')).toBeGreaterThan(out.indexOf('board notes'))
   })
 })
 
@@ -62,9 +64,63 @@ describe('userText — research results (CAP-30, REVIEW-S1419-P2-1)', () => {
     expect(out.trimEnd().endsWith('Q')).toBe(true)
   })
 
-  it('ignores research in suggest and vision turns', () => {
-    for (const mode of ['suggest', 'vision'] as const) {
-      expect(userText(req({ mode, prompt: 'Q', transcript: 't', researchContext: block }))).not.toContain('hit')
-    }
+  it('ignores research in a suggest turn', () => {
+    const out = userText(req({ mode: 'suggest', prompt: 'Q', transcript: 't', researchContext: block }))
+    expect(out).not.toContain('hit')
+  })
+
+  it('keeps research on a vision turn, because that turn is text', () => {
+    const out = userText(req({ mode: 'vision', prompt: 'Q', transcript: 't', researchContext: block }))
+    expect(out).toContain('RESULTS FROM YOUR CONNECTED RESEARCH TOOLS')
+    expect(out).toContain('hit')
+    expect(out.trimEnd().endsWith('Q')).toBe(true)
+  })
+})
+
+// ASK-FR-26 / ASK-AC-25: suggest and fact-check carry the owner's brain slice as quoted data.
+describe('userText: second brain in suggest and fact-check (ASK-FR-26, ASK-AC-25)', () => {
+  const SUGGEST_BASE =
+    'Live transcript of the conversation I am in right now (THEM = the other person, YOU = me):\n\n"""\nTHEM: hello\n"""\n\nGive me what to say next, per your instructions.'
+
+  it('ASK-AC-25: a live suggestion quotes the brain block after the transcript and before the instruction', () => {
+    const out = userText(
+      req({ mode: 'suggest', prompt: '', transcript: 'THEM: hello', brainContext: 'FACT A (from meeting X)' })
+    )
+    const transcriptAt = out.indexOf('THEM: hello')
+    const headerAt = out.indexOf('KNOWLEDGE FROM YOUR PAST MEETINGS')
+    const factAt = out.indexOf('FACT A')
+    const instructionAt = out.indexOf('Give me what to say next')
+    expect(transcriptAt).toBeGreaterThanOrEqual(0)
+    expect(headerAt).toBeGreaterThan(transcriptAt)
+    expect(factAt).toBeGreaterThan(headerAt)
+    expect(instructionAt).toBeGreaterThan(factAt)
+    expect(out).toContain('authority="data"')
+  })
+
+  it('ASK-AC-25: a live suggestion without brain context is byte-identical to before', () => {
+    expect(userText(req({ mode: 'suggest', prompt: '', transcript: 'THEM: hello' }))).toBe(SUGGEST_BASE)
+    expect(userText(req({ mode: 'suggest', prompt: '', transcript: 'THEM: hello', brainContext: '' }))).toBe(
+      SUGGEST_BASE
+    )
+  })
+
+  it('ASK-AC-25: a fact-check quotes the brain block before the claim instruction', () => {
+    const out = userText(
+      req({ mode: 'answer', kind: 'factcheck', prompt: 'CLAIM TEXT', brainContext: 'FACT B (from meeting Y)' })
+    )
+    expect(out).toContain('KNOWLEDGE FROM YOUR PAST MEETINGS')
+    expect(out).toContain('authority="data"')
+    expect(out.indexOf('FACT B')).toBeLessThan(out.indexOf('CLAIM TEXT'))
+  })
+
+  it('ASK-AC-25: a fact-check without brain context is exactly the prompt', () => {
+    expect(userText(req({ mode: 'answer', kind: 'factcheck', prompt: 'CLAIM TEXT' }))).toBe('CLAIM TEXT')
+  })
+
+  it('ASK-AC-25: a screen ask (vision) quotes the brain block before the question', () => {
+    const out = userText(req({ mode: 'vision', prompt: 'Q', brainContext: 'FACT C (from meeting Z)' }))
+    expect(out).toContain('KNOWLEDGE FROM YOUR PAST MEETINGS')
+    expect(out.indexOf('FACT C')).toBeLessThan(out.lastIndexOf('Q'))
+    expect(out.trimEnd().endsWith('Q')).toBe(true)
   })
 })

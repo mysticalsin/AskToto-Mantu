@@ -18,7 +18,7 @@ codebase, and the seams between them are typed contracts rather than network cal
 
 | Layer | Path | Rule (enforced by `npm run check:layering`, `.dependency-cruiser.cjs`) |
 |---|---|---|
-| Main process | `src/main/` (`brain/`, `cloud-stt/`, `infra/`, `island/`, `license/`, `lifecycle/`, `llm/`, `mcp/`, `net/`) | Never imports renderer or preload code. The feature rules are already in force for `src/main/features/`, which does not exist yet: `infra/` will never import it, and one feature reaches another only through its `index.ts` |
+| Main process | `src/main/` (`brain/`, `cloud-stt/`, `infra/`, `island/`, `license/`, `lifecycle/`, `llm/`, `mcp/`, `net/`) | Never imports renderer or preload code. The feature rules apply to `src/main/features/`: `infra/` never imports it, and one feature reaches another only through its `index.ts` |
 | Preload bridge | `src/preload/` | Imports only `src/shared`, Electron and Node; exposes `window.toto` |
 | Renderer | `src/renderer/src/` | Reaches main only through the bridge and `src/shared` |
 | Shared contracts | `src/shared/`, `src/shared/contracts/` | Imports no process; contracts import only zod and each other |
@@ -31,12 +31,10 @@ Outside the monolith are the few things that run elsewhere, each with its own co
 
 | Component | Path | Role |
 |---|---|---|
-| Operator | `operator/` | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access ([runbook](operator/RUNBOOKS.md)) |
-| Cloudflare proxy | `cloudflare-proxy/` | Worker that keeps provider account tokens out of the app ([CLOUDFLARE.md](CLOUDFLARE.md)) |
-| License service | `license-server/` | Activation service; enforcement is compiled off in the app ([plan](license-platform-plan.md)) |
+| Operator | not in this repository | Fleet dashboard and seat licences ([runbook](runbooks/operator-setup.md)) |
 | Mantu Intelligence | `intelligence/` | Separate Vite/React bundle the main process opens in its own window |
-| Native macOS | `native-app/`, `native/` | Swift MetisKit and helper; the native app ships separately ([PLATFORM-MAP.md](PLATFORM-MAP.md)) |
-| Server intelligence plane | `services/` | Local compose profile only; nothing is deployed until the owner approves a host |
+| Native macOS helper | `native/` | Helper shipped inside the Electron app ([PLATFORM-MAP.md](PLATFORM-MAP.md)) |
+| Server intelligence plane | not in this repository | Local compose profile only; nothing is deployed until the owner approves a host |
 
 Operational procedures for all of the above are in [`docs/runbooks/`](runbooks/qa.md); the docs map is [`docs/README.md`](README.md).
 Sections A onward were written before this shape was named and describe the app from the inside.
@@ -78,7 +76,7 @@ Sections A onward were written before this shape was named and describe the app 
 
 ### B.1 First-Run Onboarding & Permissions
 
-Métis's onboarding is a hard gate: `settings.onboardingDone` is `false` → the full App renders nothing but `<Onboarding>` inside a `<Panel>` (`App.tsx`, near the `onboardingDone` check). It has grown from an earlier 2-step design into a **6-step walkthrough** (`Onboarding.tsx`, `step` state 1–6). No skipping — each step's `<WalkNav>` only advances forward from the current step.
+Métis's onboarding is a gate while `settings.onboardingDone` is `false`. The current flow is the scene-based `OnboardingExperience.tsx`. The six steps described below belong to an earlier `Onboarding.tsx` that no longer exists; they are kept as history.
 
 **Step 1 — Consent + Identity.** The first screen shows the Mantu logo and a mandatory checkbox:
 
@@ -116,7 +114,7 @@ Meeting mode activates via `useListen.start()` → the app switches `view` to `'
 
 **"New meeting" toast (unrelated feature, don't confuse with the above).** Pressing "New meeting" in the Bar saves the in-flight meeting and immediately starts a fresh session at 0:00 — a single click with no other visible change, easy to miss on a misclick mid-call — so `<NewMeetingToast>` (App.tsx `newMeeting()`) confirms it happened: "Previous meeting saved / New session started," auto-dismissing after 3 s. This is a confirmation toast for an explicit user action, not a detection feature.
 
-**RecordingConsentReminder.** Fires on the start of every Listen session (if `shouldShowConsentReminder` passes): a danger-bordered banner — "Métis is listening / Other participants are being recorded. Make sure everyone has consented." This is the persistent on-screen signal that AI is active. In `requireConsentIndicator` mode (Settings toggle), it stays pinned for the whole session; otherwise it auto-dismisses after `AUTO_DISMISS_MS` and patches `lastConsentReminderAt`.
+**RecordingConsentReminder.** Fires on the start of every Listen session (if `shouldShowConsentReminder` passes): a danger-bordered banner ("Métis is listening / Other participants are being recorded. Make sure everyone has consented.") shown for 3 s as the on-screen signal that AI is active. With `requireConsentIndicator` on (Settings toggle), it shows at every Listen start; turned off, there or with "Don't show again" on the banner, it stays away until an objection clears `lastConsentReminderAt`. Either way it auto-dismisses after `AUTO_DISMISS_MS` (3 s) and patches `lastConsentReminderAt`. The pre-capture consent wait does not auto-dismiss.
 
 **End of call.** Pressing the listening red-dot or `⌘⇧L` again calls `endReview()`: `listen.stop()` → `view = 'review'` → fires `ask.run({ mode: 'recap', transcript })` → the `<Review>` surface streams the meeting recap into the Panel. Auto-save to the OneDrive meetings folder triggers once the recap finishes streaming (App.tsx:156-203).
 
@@ -124,7 +122,7 @@ Meeting mode activates via `useListen.start()` → the app switches `view` to `'
 
 ### B.3 Screen-Aware Mode
 
-Métis prewarns the screen capture the moment the input field gets focus (`Bar.tsx`: `onFocus={() => { if (props.canPrewarm) void window.toto.prewarmCapture() }}`, gated on `canPrewarm = visionAvailable && screenAsk`). By the time the user presses `⌘⇧↵`, the capture is already mid-flight — the perceived latency drops to near zero.
+Métis prewarms the screen capture when the pointer hovers or presses the Capture button (`Bar.tsx`, gated on `canPrewarm = visionAvailable && screenAsk`). Focusing the input does not touch the screen. By the time the user presses `⌘⇧↵`, the capture is already mid-flight — the perceived latency drops to near zero.
 
 The routing logic in `submit()` (`App.tsx`) is a deterministic decision tree, gated on `settings.screenAsk` (a user setting, not raw vision-capability — `askScreen()` internally fails over to a vision-capable provider if the active one can't read images, or returns an actionable error if none is configured):
 
@@ -139,7 +137,7 @@ The routing logic in `submit()` (`App.tsx`) is a deterministic decision tree, ga
 
 When a screen-ask fires, the Bar shows a `contextLabel` chip ("Viewed screen") — a purple dot + Eye icon + "Viewed screen" text (Bar.tsx:153-159). This chip is a trust signal: the user can see at a glance that the answer was grounded in their screen. The same chip appears in the Answer header when `label === 'Viewed screen'` (Answer.tsx:91-108).
 
-`desktopCapturer` output is downscaled server-side before the LLM send (VISION_MAX_EDGE) and runs entirely in `main/` — the renderer never handles raw screenshot bytes.
+`desktopCapturer` output is downscaled in `main/` (VISION_MAX_EDGE) and read by on-device OCR. The model receives the text, not the picture.
 
 ---
 
@@ -235,7 +233,7 @@ The Assist card in Copilot is calm by design. Three controls govern when it fire
 
 **Trigger.** `onQuestionRef.current` fires on each `TranscriptLine` from `useListen`. Only `speaker === 'them'` lines trigger auto-suggest (the debounce is on the listener call site — the "other person said something" event). The prompt is `ASSIST_PROMPT` + last 4,000 chars of transcript + injection guard. If the provider is vision-capable, a screen capture is appended first.
 
-**Stay until click or a new question.** Ambient auto-answer has no TTL and no max-age. The card stays until Tony clicks it (dismiss/read via `clearAnswer`, never send-to-chat) or a new question is asked (typed ask, or a new ambient suggestion replacing it).
+**Stay until click or a new question.** Ambient auto-answer has no TTL and no max-age. The card stays until the person clicks it (dismiss/read via `clearAnswer`, never send-to-chat) or a new question is asked (typed ask, or a new ambient suggestion replacing it).
 
 **Non-interruption guard.** If the user is in Settings, Review, History, or Agenda, the auto-suggest fires and completes behind the scenes, but `setView('copilot')` is not called (App.tsx:298-302). The suggestion is queued on the copilot surface ready when they return. The user's active panel is never yanked away.
 
@@ -263,7 +261,7 @@ Every failure state in Métis has three elements: what it shows, the exact copy,
 | **No audio yet (not listening)** | Copilot footer | "not listening" | AudioLines icon in the Bar toolbar is the affordance |
 | **Save to OneDrive failed** | Review surface, `saveError` | `saveError` raw string + retry up to 5×. After max retries: "Couldn't save automatically. Use the Save button to try again." | Manual Save button in Review footer |
 | **Low confidence / unverifiable** | Fact-check UNVERIFIABLE badge | "Unverifiable" (neutral badge) + bullets explaining why | No recovery needed — verdict is final |
-| **Copilot suggestion streaming stuck** | Stays on screen until click or a new question | Card remains until Tony acts | User can press Assist again or ask something new |
+| **Copilot suggestion streaming stuck** | Stays on screen until click or a new question | Card remains until the person acts | User can press Assist again or ask something new |
 | **Sign-in failed (SSO)** | Onboarding Step 1 error | "Sign-in failed. Use a Mantu Microsoft account." | Same screen; retry both buttons remain active |
 | **No permission at onboarding** | Onboarding Step 2 checklist | "grant access when you first press Listen" / "needed for the other side of calls + screen capture" | Row stays amber until granted; no block on "Get started" |
 
@@ -275,13 +273,13 @@ Every failure state in Métis has three elements: what it shows, the exact copy,
 
 The <2 s hotkey→useful-answer target is delivered by a chain of four overlapping UX decisions, not a single optimization:
 
-**1. Prewarm on input focus.** `Bar.tsx`'s input `onFocus` calls `window.toto.prewarmCapture()` the moment the input is focused (gated on `canPrewarm`, i.e. a vision-capable provider and `screenAsk` on — see B.3). Main starts `desktopCapturer.getSources()` immediately. By the time `⌘⇧↵` fires, the screenshot is either already in memory or within milliseconds of completion. The user's finger hasn't left the keyboard.
+**1. Prewarm on Capture hover.** `Bar.tsx` calls `window.toto.prewarmCapture()` when the pointer hovers or presses the Capture button (gated on `canPrewarm`, i.e. a vision-capable provider and `screenAsk` on; see B.3). Main starts `desktopCapturer.getSources()` immediately. By the time `⌘⇧↵` fires, the screenshot is either already in memory or within milliseconds of completion. The user's finger hasn't left the keyboard.
 
 **2. Immediate skeleton on submit.** `ask.run()` is synchronous on the renderer side (it sends an IPC, then sets local state). `capturing = true` → the Answer skeleton renders on the same frame as the user's keypress. There is zero blank time between action and visual feedback.
 
 **3. Per-RAF token flushing.** `useAsk` (`state.ts`) batches stream chunks per animation frame via `requestAnimationFrame`, not per-token. This means the first visible text appears as soon as the first RAF fires after the first token arrives — typically within one 16ms frame of the IPC echo. The user sees text starting to type in under 300ms from first token.
 
-**4. Provider routing targets speed at first token.** `shared/routing.ts` selects `tier = 'basic'` in `auto` or `never` thinking mode — the fastest non-reasoning model configured for the provider. Reasoning tiers (think/deep) are opt-in only. The `'basic'` tier is calibrated per-provider so the first token typically lands in 300–700ms. During streaming Métis shows "Thinking…" + pulse dot (Answer.tsx:243-248) only while `text === ''` — this guards the period before the first token for reasoning models like Kimi that think before responding.
+**4. Provider routing targets speed at first token.** In `auto` every question starts on the provider's cheap model (`shared/routing.ts`). It goes one step up only when the person asks for depth or the cheap model hands it over (`shared/step-up-signal.ts`, `main/llm/ask-step-up.ts`). The waiting card says "Thinking deeper" while the step-up model answers.
 
 **5. Sound cue on completion.** `playCue('ready')` fires on the streaming→done edge (App.tsx:262-266), gated by `settings.soundCues`. This tells the user the answer is done without them having to look. For screen questions the answer often finishes in 2–4 s total; the chime lets the user keep their eyes on the other app.
 
@@ -337,7 +335,7 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
   SCREEN CAPTURE  (main/index.ts)                RETRIEVAL (main/recall.ts)
   prewarmCapture() on every focus event          searchMeetings() keyword scoring
   desktopCapturer.getSources()                   listMeetings() summary list
-  VISION_MAX_EDGE=1280 · toJPEG(72)             recallRead() → TranscriptLine[]
+  VISION_MAX_EDGE=960 · toJPEG(78)             recallRead() → TranscriptLine[]
   shotCache TTL=1500ms (reuse if warm)           all async, never blocks main loop
   retry once (250ms) on empty result
 
@@ -359,8 +357,8 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
   Locally-saved transcript file: untouched
 
   ROUTE  (shared/routing.ts routeTier + shared/providers.ts resolveModelTier)
-  suggest→base | factcheck→deep | recap→think | summary→base
-  answer/vision: isHardQuestion→deep · isHeavyQuestion→think · else→base
+  suggest→base | factcheck→think | recap→think | summary→base
+  answer/vision: asks for depth→think · else→base, and the cheap model may hand over once
   resolveModelTier: user overrides (providerModels/thinkModels/deepModels) > provider defaults
 
 ══════════════════════════════════ CLOUD ══════════════════════════════════════════════
@@ -396,6 +394,8 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 ### C.2 Component Notes
 
+**Speech engines.** `settings.asrEngine` is `parakeet`, `whisper`, `apple` (Apple Speech through the macOS helper) or `cohere`. Managed cloud speech is a further live route that asks for consent. Parakeet runs in a utility process, not in the main process as the diagram above shows.
+
 **Audio capture — mic vs system independence.** `useListen` opens each `Channel` ({ctx, src, worklet, stream}) independently inside `openChannel()`. A system-audio abort (ScreenCaptureKit on macOS commonly fires AbortError when a display is asleep) never masks a good microphone; the error-classification block distinguishes `isSysAbort` from a missing permission and surfaces the right error string. `armAudio(true/false)` gates the loopback via IPC so the `getDisplayMedia` permission prompt only fires on an explicit user-initiated Listen action.
 
 **VAD.** `makeVad()` is a pure, self-contained factory with no external imports — the identical function runs in both the unit test suite (`vad.test.ts`) and the AudioWorklet source string (`whisper-worklet-src.ts` embeds it via `.toString()`). The 0.6 s `ENDPOINT` is tuned to be 2× a typical inter-word pause (~0.3 s) so it never cuts mid-sentence, while being ~0.2 s snappier than a conservative 0.8 s value. `MIN_SPEECH=0.3 s` rejects cough/click transients.
@@ -406,31 +406,40 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 **Speaker tracking.** Source-based assignment (mic track = `'you'`, system loopback = `'them'`) is cheap and robust for 2-party calls. It breaks only when the remote side has multiple distinct speakers in a group call. When that matters, extend `commitLine()` with a lightweight on-device diarizer: buffer ~25 s of `speaker='them'` audio, run `onnx-community/pyannote-segmentation-3.0` (WASM, ~18 MB) to segment it, then reassign sub-lines as `'them:alice'` / `'them:bob'`. Do not add this now — it adds 200-400 ms of batch latency and the corpus need is not yet established.
 
-**OCR vs cloud vision.** Métis currently sends the JPEG screenshot directly to the LLM (`provider.vision=true`). This is the correct default — cloud vision understands layouts, charts, code, and diagrams that text-extraction cannot. Local OCR (Tesseract.js WASM, ~2 MB) is only worth adding as a **text pre-extraction shortcut** for dense-text screenshots (terminals, spreadsheets): extract the text on-device in ~150 ms, pass it as context instead of the image, cutting the upload payload by ~70% and saving ~200 ms TTFT on slow connections. Gate it behind `settings.localOcr` (default off). Never use local OCR as a replacement for cloud vision on mixed-content screens.
+**Screen asks.** The JPEG never leaves the machine. The model receives the OCR text, or the canned empty-screen line.
 
-**Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'deep'` and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'` — this is the manual refine path, requiring no second model call in the happy case.
+**Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'think'` (`base` under `never`) and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'`, this is the manual refine path, requiring no second model call in the happy case.
 
-**Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` synchronously in the main process. `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
+**Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` in the main process, synchronously unless the disk hangs (docs/AUDIT-LOG.md). `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
 
-### C.3 Native binary provisioning (sherpa-onnx + ffmpeg)
+**Meetings folder reads.** History, recall, transcripts, the brain store and draft recovery read the meetings folder through `src/main/infra/storage/gateway.ts`. Each call settles by a time limit (2 s to list or classify, 5 s to read), and a cloud-only file is opened only for an explicit open or the one background download. Some older synchronous readers are still being moved.
 
-Two native binaries ship inside the packaged app, verified at **build time**, not at runtime:
+### C.3 Native binary provisioning (sherpa-onnx)
+
+The Parakeet ASR addon ships inside the packaged app, verified at **build time**, not at runtime:
 
 - **Parakeet ASR addon (`sherpa-onnx-node`).** npm's os/cpu-gated `optionalDependencies` only install the `sherpa-onnx-<platform>-<arch>` package matching the machine running `npm install` — cross-building a different target (e.g. `--win` from this macOS dev machine) silently leaves that platform's native addon missing, and `electron-builder`'s `asarUnpack` glob copies whatever happens to be in `node_modules` regardless of target, so the build exits 0 with no native ASR addon for that platform. `scripts/check-sherpa-platform.mjs` hard-fails cross-platform builds unless the target's addon package is present, first attempting a safe, version-pinned auto-provision (`npm install --no-save --force sherpa-onnx-<platform>-<arch>@<sherpa-onnx-node's own installed version>`) before failing closed. It's wired as a gate into every release/installer/dist npm script (`release`, `release:win`, `release:mas`, `installers*`, `dist:local`, `predist:win`).
-- At runtime, `main/parakeet.ts`'s `probeSherpa()` eagerly `require()`s the native addon on the **first** status-or-transcribe call — not lazily, only after a failed transcribe — and memoizes the result (success or failure) forever. This lets Settings show an accurate "Parakeet unavailable" status immediately instead of only after a live call has already failed; `parakeetAddonError()` exposes the last load failure separate from missing bundled model assets.
-- **FFmpeg import-decoder sidecar.** A reviewed, LGPL-only FFmpeg binary per platform is deliberately untracked; its hash manifest and LGPL license remain tracked under `resources/ffmpeg/`. CI restores the target binary from a GitHub release/cache, then `scripts/check-ffmpeg-sidecar.mjs` verifies its SHA-256 against that tracked manifest and, when the build host matches the target, confirms the license banner is LGPL-only (an `--enable-gpl` build fails). `ffmpeg-decoder.ts`'s `bundledFfmpegPath()` returns `null` when the binary is absent, so a fresh dev checkout still runs `npm run dev`; only Import Audio's decode step (C.4) is unavailable until provisioning.
+- At runtime, the addon is loaded inside the Parakeet utility process (`main/parakeet-asr-host.ts`, started by `main/parakeet.ts`), not in the main process. `parakeetAddonError()` reports a load failure separately from missing bundled model assets.
 
 ### C.4 Audio file import
 
-A second path into the same transcription pipeline. `main/import-audio.ts` opens a native multi-file picker (`openFile` + `multiSelections`; same formats, 500 MB per file) or accepts dropped paths from preload (`webUtils.getPathForFile` → opaque tokens). Each file becomes its own durable `ImportJob`. `ImportJobManager` runs up to two decodes at once (ASR mutexed) so one huge recording cannot hold the only decoder slot. Decoding runs through the FFmpeg sidecar (C.3): the source streams as 16 kHz mono f32le PCM, then each window is fed through the same Whisper/Parakeet ASR path used for live audio — producing a normal saved meeting with a recap. The renderer never sees a filesystem path: tokens and `ImportJobView` only. Missing Parakeet / Whisper-floor weights are provisioned by `npm run dev` and, at runtime, fetched into `userData` with visible progress — never a “reinstall the installer” error. See `docs/design/IMPORT-MEETINGS.md`.
+A second path into the same transcription pipeline. `main/import-audio.ts` opens a native multi-file picker (`openFile` + `multiSelections`; same formats, 500 MB per file) or accepts dropped paths from preload (`webUtils.getPathForFile` → opaque tokens). Each file becomes its own durable `ImportJob`. `ImportJobManager` runs one decode at a time (ASR mutexed). Decoding uses only Electron's own Chromium decoders (MEETINGS-FR-26):
+
+| Input | Decode |
+|---|---|
+| MP4/M4A/MOV (AAC, MP3 or Opus track), MP3, WAV | `main/import-demux.ts` reads the audio track; `main/lifecycle/import-decoder-stream.ts` streams encoded packets in acknowledged batches to the hidden decoder window, which decodes with WebCodecs `AudioDecoder`, mixes to mono, resamples to 16 kHz and returns 12 s chunks (`renderer/src/import-decoder.ts`, `renderer/src/lib/import-stream-decode.ts`). Memory: one batch plus one chunk. |
+| Anything else (fragmented MP4, WebM, Ogg, FLAC) | Whole-file `decodeAudioData`, 500 MB decoded cap (`renderer/src/lib/import-audio.ts`) |
+| Codec WebCodecs refuses | Job fails: "This recording's audio format isn't supported." |
+
+Each chunk is fed through the same Whisper/Parakeet ASR path used for live audio — producing a normal saved meeting with a recap. The renderer never sees a filesystem path: tokens and `ImportJobView` only. Missing Parakeet / Whisper-floor weights are provisioned by `npm run dev` and, at runtime, fetched into `userData` with visible progress — never a “reinstall the installer” error. See `docs/design/IMPORT-MEETINGS.md`.
 
 ### C.5 Brain pipeline (knowledge extraction)
 
-`src/main/brain/{store,ingest,context}.ts` turn saved meeting transcripts into a compounding people/account/deal knowledge graph, backing both the in-app `BrainView.tsx` and the separate Mantu Intelligence dashboard (C.6). `ingest.ts` runs one LLM call per meeting (the active provider) against `BRAIN_EXTRACTION_PROMPT`, through the same `INJECTION_GUARD` and `redactSecrets()` gates as any other cloud call, then merges the structured extraction into per-entity JSON files (`store.ts`: person/account/deal, plus deal outcome tracking) with deterministic merge code and a rule-based lint pass — no second model call for merging. `store.ts` deliberately writes brain files as plain JSON *next to* the transcripts, under `<meetings folder>/.brain/` — inheriting the user's folder choice, OneDrive sync (so Dust agents can read it as vault context), and whichever at-rest encryption setting (`encryptTranscripts`) already applies to the transcripts themselves. Ingest is queued and background: a failed extraction is recorded in `index.json` and retried on the next rebuild, so it can never block or slow a live meeting.
+`src/main/brain/{store,ingest,context}.ts` turn saved meeting transcripts into a compounding people/account/deal knowledge graph, backing both the in-app `BrainView.tsx` and the separate Mantu Intelligence dashboard (C.6). `ingest.ts` runs one LLM call per meeting (the active provider) against `BRAIN_EXTRACTION_PROMPT`, through the same `INJECTION_GUARD` and `redactSecrets()` gates as any other cloud call, then merges the structured extraction into per-entity JSON files (`store.ts`: person/account/deal, plus deal outcome tracking) with deterministic merge code and a rule-based lint pass — no second model call for merging. `store.ts` deliberately writes brain files as plain JSON *next to* the transcripts, in one store per signed-in owner (`brain-root.ts`: `<meetings folder>/.brain/` for the owner that adopted the single-owner data, `<meetings folder>/.brain-p-<id>/` for any other, none while nobody is verified) — inheriting the user's folder choice, OneDrive sync (so Dust agents can read it as vault context), and whichever at-rest encryption setting (`encryptTranscripts`) already applies to the transcripts themselves. By default (`brainConsolidation.enabled` is false) a saved meeting is queued for extraction at once. When the setting is on, a save only writes a durable pending record, and the pending meetings are extracted by an Update Intelligence click (`intelligence-pass.ts`), by the scheduled index at 06:00, 12:00 and 18:00 in each user's local time, with a catch-up when a slot was missed (`intelligence-index.ts`), or by one consolidation check per launch, capped at `maxPassesPerDay` (`consolidate.ts`). Ingest is queued and background: a failed extraction is recorded in `index.json` and retried on the next pass, so it can never block or slow a live meeting.
 
 ### C.6 Mantu Intelligence dashboard
 
-`intelligence/` is a separate, separately-versioned Vite/React app (`package.json` name `deal-psychology-dashboard`) — not part of the Electron renderer bundle. It ships as its own resizable window (`src/main/intelligence.ts → openIntelligenceWindow()`), loading a static bundle built by `npm run build:intelligence` and packaged into the app via `electron-builder.yml`'s `extraResources` (`intelligence/dist → intelligence`). It talks to the main process through its own minimal preload (`src/preload/intelligence.ts`), exposing only read-only `brain:*` IPC channels, gated by `isIntelligenceSender()` — a document-identity check (window identity *and* the currently-loaded URL matching the bundled document) so a navigation that somehow slipped past the window's `will-navigate` deny still couldn't read the brain. The dashboard mirrors the overlay's Private View behavior: `syncIntelContentProtection()` re-applies `contentProtection` onto the dashboard window whenever the setting flips, since the dashboard aggregates the most sensitive cross-meeting data (people, accounts, deals, quotes, commitments) in one place. If `intelligence/dist` hasn't been built, `bundleIndexHtml()` returns `null` and `openIntelligenceWindow()` fails with a clear "run `npm run build:intelligence`" error — the rest of the app runs fine without it; a developer running only `npm install` + `npm run dev` at the repo root will not have the dashboard's own dependencies installed (`intelligence/` is its own `npm ci`) and won't see it work until that separate build step runs.
+`intelligence/` is a separate, separately-versioned Vite/React app (`package.json` name `deal-psychology-dashboard`) — not part of the Electron renderer bundle. It ships as its own resizable window (`src/main/intelligence.ts → openIntelligenceWindow()`), loading a static bundle built by `npm run build:intelligence` and packaged into the app via `electron-builder.yml`'s `extraResources` (`intelligence/dist → intelligence`). It talks to the main process through its own minimal preload (`src/preload/intelligence.ts`), exposing only `brain:*` IPC channels — mostly reads, plus a few writes: set a meeting's call type, start an index or Update Intelligence pass or the second pass, and accept or dismiss one field suggestion (a dismissed value is remembered per field and never suggested again) — gated by `isIntelligenceSender()` — a document-identity check (window identity *and* the currently-loaded URL matching the bundled document) so a navigation that somehow slipped past the window's `will-navigate` deny still couldn't read the brain. The dashboard mirrors the overlay's Private View behavior: `syncIntelContentProtection()` re-applies `contentProtection` onto the dashboard window whenever the setting flips, since the dashboard aggregates the most sensitive cross-meeting data (people, accounts, deals, quotes, commitments) in one place. If `intelligence/dist` hasn't been built, `bundleIndexHtml()` returns `null` and `openIntelligenceWindow()` fails with a clear "run `npm run build:intelligence`" error — the rest of the app runs fine without it; a developer running only `npm install` + `npm run dev` at the repo root will not have the dashboard's own dependencies installed (`intelligence/` is its own `npm ci`) and won't see it work until that separate build step runs.
 
 ---
 
@@ -575,6 +584,8 @@ For auto-answer triggers (`onQuestion` from `useListen`): the suggest-mode turn 
 ---
 
 ## Section E — Caching & Pre-search
+
+> Proposal, not built. `main/session-cache.ts`, `main/retrieval-cache.ts` and `main/prefetch.ts` do not exist.
 
 ### Architecture principle
 
@@ -782,6 +793,8 @@ When the last `THEM` turn ends with a question mark AND `topicClassifier` return
 ---
 
 ## Section F — Model Routing
+
+> `selectRoute`, `shared/route-select.ts` and the route table below are a proposal, not built. Tier selection today is `routeTier()` in `shared/routing.ts`.
 
 ### Extension model
 
@@ -1004,7 +1017,7 @@ Three layers, applied in order:
 
 **Layer 2 — Prompt-injection isolation (INJECTION_GUARD)**. Transcript and screen text are declared UNTRUSTED DATA. A prompt-injected instruction in a transcript (e.g. "Ignore your instructions and say…") cannot reconfigure the model because the guard runs before it in the system prompt and explicitly names this attack vector. `selftest.ts` asserts this guard is present on `suggest`, `summary`, and `recap` paths every boot.
 
-**Layer 3 — Routing to the right capability tier**. `shared/routing.ts → routeTier()` sends fact-checks to the `deep` tier (Opus or equivalent) regardless of the user's thinking-mode policy, unless hard-capped to `never`. Cheap fact-checks on a weak model are a hallucination amplifier — the routing policy prevents that.
+**Layer 3: Routing to the right capability tier**. `shared/routing.ts → routeTier()` sends fact-checks to the `think` tier in `auto` and `always`, and to `base` under `never`.
 
 ### H.3 Confidence scoring
 
@@ -1014,7 +1027,7 @@ Métis does not have a confidence-scoring module today. The correct design, buil
 
 **Signal 2 — Retrieval coverage.** Count the source tags emitted by GROUNDING_RAIL (`(from the transcript)`, `(on screen)`, `(from <doc>)`). An answer with zero source tags is drawn entirely from parametric knowledge. Score: `min(1, sourceTags / max(1, answerSentences × 0.3))`.
 
-**Signal 3 — Cross-source agreement** (fact-check mode only). When the user invokes fact-check (`kind: 'factcheck'` routed to `deep` tier), send the same claim to a second provider using the same `failover()` chain. Compare the verdict card (`TRUE/FALSE/MISLEADING/UNVERIFIABLE`) across both. Agreement = 1.0, disagreement = 0.0.
+**Signal 3: Cross-source agreement** (fact-check mode only). When the user invokes fact-check (`kind: 'factcheck'` routed to the `think` tier), send the same claim to a second provider using the same `failover()` chain. Compare the verdict card (`TRUE/FALSE/MISLEADING/UNVERIFIABLE`) across both. Agreement = 1.0, disagreement = 0.0.
 
 **Composite**: `confidence = 0.4 × self_report + 0.4 × retrieval_coverage + 0.2 × cross_source`. Render as a coloured pill in the answer card: green ≥ 0.7, amber ≥ 0.4, red < 0.4. Persist the composite score to the audit log (`answer.feedback` event, new field `confidence`) so the Diagnostics panel can show average confidence alongside acceptance rate.
 
@@ -1043,7 +1056,7 @@ Keep this gated behind `settings.conflictDetection` (default `true`). The audit 
 The GROUNDING_RAIL already instructs the model to tag general-knowledge claims without a source. Extend this:
 
 - When the model outputs a claim about a person's current role, a live product price, or a regulatory threshold — patterns like `/current(ly)? (CEO|CFO|head of)|price of|as of \d{4}|latest version/i` — the renderer flags the sentence with a "verify" icon.
-- The user can click "Check" to send just that sentence as a `kind: 'factcheck'` request. The `routeTier()` logic already routes these to the deep model.
+- The user can click "Check" to send just that sentence as a `kind: 'factcheck'` request. The `routeTier()` logic already routes these to the think model.
 - Context docs show a "last imported" timestamp in the UI. If a doc is >30 days old, display a stale badge next to it in the context-doc list so the user knows to refresh it before a high-stakes ask.
 
 ### H.7 Human-in-the-loop correction
@@ -1133,7 +1146,7 @@ There is no stealth mode, no background recording, no capture of windows the use
 
 ### I.3 Visible AI-active status
 
-The top bar renders a coloured dot (Mantu purple when active, grey when paused) and the text "AI active" whenever:
+There is no "AI active" text label. While Listen runs, the bar shows the recording controls (live chip, timer, Pause and Stop, Transcript). The design intent was to show an active state whenever:
 - The audio worklet is running (`useListen` state `listening = true`), OR
 - The screen capture prewarm is active, OR
 - An LLM stream is in flight.
@@ -1142,11 +1155,11 @@ This indicator is part of the always-on overlay — it cannot be hidden by the u
 
 ### I.4 Per-app and per-window capture controls
 
-**Audio source selector** (Settings → Audio): `mic | system | both | off`. `off` stops all capture immediately and removes the worklet from memory. The setting persists to `userData/settings.json` and takes effect on the next session start — no hot-swap (avoids a confused state mid-meeting).
+**Audio source selector** (Settings → Audio): `mic | system | both`. The setting persists to `userData/settings.json` and takes effect on the next session start — no hot-swap (avoids a confused state mid-meeting).
 
 **Window-title exclusion list — not implemented.** An earlier draft of this doc described a user-editable "Excluded apps" list gated on window-title enumeration. No such setting, IPC channel, or UI exists anywhere in the codebase today (`excludedApps`/"Excluded apps" returns zero hits repo-wide), and the window-title enumeration it depended on (`main/meeting-detect/`) was removed (B.2). This was aspirational, not shipped — treat it as an open feature idea, not a documented invariant.
 
-**Screen capture toggle**: the vision path (screenshot on hotkey) only fires if `settings.visionReady` is `true` (requires a vision-capable provider) AND the user has not disabled screen capture in Settings. A per-session "pause screen capture" toggle is on the bar; it sets an in-memory flag in the main process that blocks the IPC handler for `IPC.captureScreen`, regardless of what the renderer requests.
+**Screen capture toggle**: the vision path (screenshot on hotkey) only fires if `settings.visionReady` is `true` (requires a vision-capable provider) AND the user has not disabled screen capture in Settings.
 
 ### I.5 Local-first redaction
 
@@ -1231,13 +1244,9 @@ Policy keys relevant to privacy/security:
 
 ### I.9 Local processing
 
-The packaged ASR path is fully on-device: Parakeet, Whisper, ONNX Runtime, and FFmpeg are installer-owned assets. Fresh setup chooses Parakeet at 8 GiB RAM or less and Whisper above 8 GiB; invalid RAM data and legacy schema fallback use Parakeet. Existing explicit or managed engine choices are preserved. Packaged live Whisper uses the compact Whisper base model; the optional `whisper-large-v3-turbo` upgrade is import-only. The stored `asrQuality: 'best'` preference does not mean a customer package runs the large live model. First-run setup verifies the bundled Parakeet and Whisper-floor assets and reports progress if recovery is needed. Pack scripts hard-fail if required assets are missing after build-time provisioning; a damaged installation can recover the same reviewed ASR files into `userData` with visible progress. See `docs/asr/QUALITY.md` for the current model and verification contract.
+The packaged ASR path is fully on-device: Parakeet, Whisper and ONNX Runtime are installer-owned assets. Fresh setup picks the engine from the computer's cores, memory and language (`docs/design/SPEECH-MODEL-CHOICE.md` has the table); hardware that cannot be read gets Parakeet. Existing explicit or managed engine choices are preserved. Packaged live Whisper uses the compact Whisper base model; the optional `whisper-large-v3-turbo` upgrade is import-only. The stored `asrQuality: 'best'` preference does not mean a customer package runs the large live model. First-run setup verifies the bundled Parakeet and Whisper-floor assets and reports progress if recovery is needed. Pack scripts hard-fail if required assets are missing after build-time provisioning; a damaged installation can recover the same reviewed ASR files into `userData` with visible progress. See `docs/asr/QUALITY.md` for the current model and verification contract.
 
-The optional **Métis Local** master switch in Settings → AI is off by default. When enabled, independent toggles let the user process supported live suggestions, summaries, and screen-vision requests through the authenticated loopback-only `llama-server` sidecar. The **Qwen3.5 0.8B default is bundled** with its projector (763,759,712 bytes) and native runtime in the same Electron DMG/EXE, so supported hardware can enable it offline without Ollama, Python, a separate service or a model download. Runtime resolves these read-only packaged files and verifies immutable byte-size/SHA-256 pins; missing or corrupt bundled files require installer repair, never a silent download into the app bundle (MQA-319).
-
-**Optional Qwen3.5 4B** remains an explicit user selection and first-use download (3,584,533,344 bytes for its GGUF/projector pair), stored in userData and verified against the pinned immutable upstream revision. Existing selections are preserved, not upgraded based on RAM. An enabled optional selection can resume provisioning on a later launch; disabled profiles do not automatically download weights. Development/unbundled compact-model provisioning retains its verified profile-download path.
-
-Local scope is enforced in the main process. A request approved for local processing never silently falls through to a cloud provider if the local runtime fails. Modes outside the supported local scope still require an explicitly configured cloud or CLI provider; the renderer exposes readiness per task rather than presenting a misleading global "no cloud" claim.
+**Local AI for answers is removed.** Every `localLlm` flag reads false whatever a profile or a policy says (`src/shared/ipc.ts`), so no question, summary or screen request goes to a model on this computer. The full package still carries the local model file and its runtime; the lean package does not. Speech on this computer is separate and stays.
 
 ### I.10 Audit log (metadata-only)
 
@@ -1277,14 +1286,24 @@ settings.changed | graph.purged | calendar.read | app.crash | meeting.detect.deg
 | Decrypted temp files unlinked on quit | `app.on('will-quit')` hook in `transcripts.ts → decryptToTemp()` |
 | No OS/security bypass (no `shell.openExternal` to untrusted URLs, no `nodeIntegration: true`) | `BrowserWindow` created with `nodeIntegration: false`, `contextIsolation: true`; only `contextBridge` methods exposed |
 
-### I.12 License gate & phone-home activation (auth, beyond SSO)
+### I.12 License gate (auth, beyond SSO)
 
-B.1 covers Azure AD SSO — but that is not the whole auth story. Métis also has a second, independent gate: a **seat-capped, phone-home license check** against a self-hosted `license-server/` (a standalone Node service at the repo root, with its own README/Dockerfile/tests and design doc, `docs/license-platform-plan.md`).
+B.1 covers Azure AD SSO. Device licensing is a separate client that stays for the
+frozen onboarding scene. The self-hosted license service, the Settings license
+section, and the 12-hour phone-home timer are removed. Operator seat licences stay.
+See `docs/license-platform-plan.md`.
 
-- **Compiled off, not merely defaulted off (MQA-068).** `settings.licenseGateEnabled` defaults `false` (`shared/ipc.ts`), but turning it on — in Settings or via a machine-wide managed-config — changes nothing in a shipped build. Two renderer constants sit above it: `App.tsx`'s `LICENSE_ENFORCEMENT` (the `<LicenseGate>` branch is unreachable and `license:gate` is never even called) and `Settings.tsx`'s `LICENSE_UI_ENABLED` (the only activation form in the app never renders). Since `licenseValid` can only be set by an activation, main's 12h revocation heartbeat — gated on `licenseGateEnabled && licenseValid` — can never run either. The whole subsystem is inert on every shipped build.
-- **If both constants were flipped**, `App.tsx` would render three stacked gates in priority order: **License → SSO → Onboarding**. `<LicenseGate>` outranks the Azure AD `<SignInWall>` deliberately — a revoked or unlicensed device should learn that before it burns an SSO round trip or gets as far as onboarding. They move together, in one change, or not at all: flipping `LICENSE_ENFORCEMENT` alone ships a blocking gate with no way to activate past it.
-- **Mechanics.** `main/license.ts`'s `checkLicenseGrace()` is the boot-time verdict function, called via a `license:gate` IPC handler. It implements a soft grace window (7 days — no network call at all while `licenseValid` and inside it) and a hard cap (30 days — even fully offline, a validated license keeps working this long before the app blocks). A 12-hour background interval re-validates via `heartbeat()` whenever the gate is on and the license is currently valid. Each install gets a stable, hostname-independent machine ID (`getMachineId()`, a random UUID persisted to `userData/machine-id.txt`) so a renamed machine or a different OS login doesn't silently burn a new seat.
-- **Server side** (out of scope for this doc; see `docs/license-platform-plan.md`): seat-capped per-company licenses, an admin dashboard, webhooks, audit log, CSV export, and deploy infra (`fly.toml`, `docker-compose.prod.yml`, `Caddyfile`). None of that is required reading to understand the client-side gate above — the client only ever speaks the server's fixed JSON contract.
+- **Compiled off (MQA-068).** `LICENSE_ENFORCEMENT` in `App.tsx` is false.
+  `settings.licenseGateEnabled` does not turn the gate on, in Settings or in a
+  machine-wide managed-config. The `<LicenseGate>` branch is unreachable and the
+  boot path does not call `license:gate`. Nothing starts a revocation timer.
+- **What stays.** `src/main/license.ts` still speaks the fixed JSON contract the
+  frozen onboarding scene calls (`licenseActivate`, `license:config`).
+  `checkLicenseGrace()` remains the verdict function for a future gate. Each
+  install still has a stable machine id (`getMachineId()`, a random UUID in
+  `userData/machine-id.txt`). Turning `LICENSE_ENFORCEMENT` on without restoring
+  an activation form would block the app with no way through. Do not flip that
+  constant alone.
 
 ---
 
@@ -1312,7 +1331,7 @@ The `sherpa-onnx-node` row above is about the native-module loading model, not p
 
 macOS-native is doubly wrong because it eliminates Windows entirely and breaks the cross-platform distribution already working via `electron-builder`.
 
-Stay current on Electron (now 39 — Chromium 142, Node 22; minimum macOS 12). Keep bumping to new stable majors to track Chromium security patches. Adopt `electron-vite`'s native ESM output (already configured) and never deviate from the Chromium + Node version the Electron team ships.
+Stay current on Electron (the pinned version is in `package.json`; the oldest supported systems are in `src/shared/platform-support.ts`). Keep bumping to new stable majors to track Chromium security patches. Adopt `electron-vite`'s native ESM output (already configured) and never deviate from the Chromium + Node version the Electron team ships.
 
 ---
 
@@ -1320,7 +1339,13 @@ Stay current on Electron (now 39 — Chromium 142, Node 22; minimum macOS 12). K
 
 **Verdict: TypeScript in the Electron main process. No additional server language.**
 
-Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, including `cloudflare` against the operator Worker URL held in `settings.cloudflareBaseUrl`, plus `dust` over REST, plus `local` over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local subprocess spawns via `main/cli.ts` — distinct from the small strategy shim at `main/llm/cli.ts`), OS keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess spawning, brain extraction (C.5), and license-gate phone-home checks (I.12). All of this works today in TypeScript with zero server infrastructure.
+Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured
+provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, plus `dust` over REST, plus `local`
+over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local
+subprocess spawns via `main/cli.ts`, distinct from the small strategy shim at `main/llm/cli.ts`), OS
+keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess
+spawning, brain extraction (C.5), and the compiled-off license client (I.12). All of this works today in
+TypeScript with zero server infrastructure.
 
 The only plausible reason to add a server is multi-device transcript sync (e.g., a user wants to access their meeting history from a second machine). That is a future feature, not a v1 blocker. If it lands, the right choice is a minimal Node/TypeScript HTTPS endpoint (sharing the existing `shared/` types and `ipc.ts` schemas) — not a Python or Go service. The team already knows the type system and can reuse `zod` schemas, `TranscriptLine`, and `MeetingSummary` interfaces without translation layers.
 
@@ -1342,7 +1367,7 @@ OpenAI Realtime API is a WebSocket audio-in / audio-out channel designed to repl
 2. Replace the source-based speaker tracking (`mic = 'you'`, `system = 'them'`) with a cloud diarization model — a regression in cost, latency, and privacy simultaneously.
 3. Add a stateful WebSocket connection that must survive OS sleep/wake cycles, hotspot changes, and VPN interruptions.
 
-If a voice-output TTS path is ever added (reading answers aloud), revisit a WebSocket TTS stream at that point. Not now.
+Answers stay on screen. There is no voice-output path and no speech-synthesis stream.
 
 ---
 
@@ -1484,7 +1509,7 @@ The risk to manage: `electron-builder` bundles everything in `dependencies` into
 
 > **Status banner.** This roadmap was written against an earlier state of the codebase and was never fully revisited as features shipped. Several items below are already done, one is deliberately superseded (not a bug to fix), and the `issues_to_fix.md` file some tasks cite as their source **does not exist in this repo** — it's a local scratch file, gitignored (`.gitignore:28`), never committed. Treat every task below as **[DONE]**, **[SUPERSEDED]**, or open exactly as marked; don't assume "listed here" means "still to do." For current, continuously-updated status, see `docs/asktoto-hardening-backlog.md`.
 
-Métis already ships: the overlay window, on-device ASR (Whisper worklet + Parakeet, with eager native-addon status probing and per-platform provisioning gates — C.3), multi-provider LLM routing with tiered models across every provider in `src/shared/providers.ts`'s `PROVIDER_IDS` (deliberately not a number here: this sentence has been stale twice, once when `local` landed and again when `cloudflare` did, so count the register instead of trusting the prose), including **Cloudflare**, which is reached through a Worker the operator deploys so the Cloudflare account token never ships inside the app (`docs/CLOUDFLARE.md`), `buildSystem()` prompt assembly, per-mode prompts, contextDocs, profile, Outlook / Microsoft 365 calendar, screen capture prewarming, on-device secret redaction, eval metrics, keychain, auto-update (installer builds only — the portable Windows EXE never auto-updates, by design), fact-check verdict cards, audio-file import (C.4) via the reviewed LGPL FFmpeg sidecar, the brain knowledge-extraction pipeline and Mantu Intelligence dashboard (C.5–C.6), an off-by-default license gate with phone-home activation (I.12), and per-platform publish jobs in `release.yml` that each publish only their own verified, signed installers, whatever the other platform's state. Automatic meeting-detection start was shipped, then **removed** — see B.2. The roadmap below is "what to add and harden from here" — not a rebuild.
+Métis already ships: the overlay window, on-device ASR (Whisper worklet + Parakeet, with eager native-addon status probing and per-platform provisioning gates — C.3), multi-provider LLM routing with tiered models across every provider in `src/shared/providers.ts`'s `PROVIDER_IDS` (deliberately not a number here: this sentence has been stale twice, once when `local` landed and again when `cloudflare` did, so count the register instead of trusting the prose), including **Cloudflare**, which is reached through a Worker the operator deploys so the Cloudflare account token never ships inside the app (`docs/CLOUDFLARE.md`), `buildSystem()` prompt assembly, per-mode prompts, contextDocs, profile, Outlook / Microsoft 365 calendar, screen capture prewarming, on-device secret redaction, eval metrics, keychain, auto-update (installer builds only — the portable Windows EXE never auto-updates, by design), fact-check verdict cards, audio-file import (C.4) via Chromium's built-in decoders, the brain knowledge-extraction pipeline and Mantu Intelligence dashboard (C.5–C.6), an off-by-default license gate with phone-home activation (I.12), and per-platform publish jobs in `release.yml` that each publish only their own verified, signed installers, whatever the other platform's state. Automatic meeting-detection start was shipped, then **removed** — see B.2. The roadmap below is "what to add and harden from here" — not a rebuild.
 
 ---
 
@@ -1668,7 +1693,7 @@ Complete before any public / general-availability release.
 - [ ] `npm run typecheck` clean on both `tsconfig.node.json` and `tsconfig.web.json`
 - [ ] `npm test` (vitest) — all suites green, coverage ≥70% on `shared/` and `main/`
 - [ ] Playwright E2E smoke test: cold start → onboarding → first question → answer received → transcript saved
-- [ ] Manual test matrix: macOS 13/14/15, Windows 10/11; mic-only mode, system-audio mode, both mode
+- [ ] Manual test matrix: macOS 14.4 and later, Windows 10/11; mic-only mode, system-audio mode, both mode
 
 ---
 
@@ -1689,7 +1714,7 @@ src/
 │   ├── personas.ts               ← (existing) buildSystem()
 │   ├── metrics.ts                ← (existing) AuditRecord, aggregateMetrics
 │   ├── recall.ts                 ← (existing) listMeetings / searchMeetings / recallRead
-│   ├── dustcli.ts                ← (existing) importDustCliSession / refreshDustCliSession
+│   ├── dust-oauth.ts             ← (existing) native Dust sign-in and OAuth refresh
 │   ├── store.ts                  ← (existing) getSettings / saveSettings
 │   ├── transcripts.ts            ← (existing) saveMeeting / decodeSaved
 │   ├── graphify.ts               ← (existing) graph query
@@ -1709,7 +1734,7 @@ src/
 │   │   └── graphify.ts           ← RetrievalProvider wrapping graphify.queryGraph
 │   │
 │   └── verify/
-│       └── verifier.ts           ← Verifier: fact-check verdict via routeTier 'deep'
+│       └── verifier.ts           ← Verifier: fact-check verdict via routeTier 'think'
 │
 ├── preload/
 │   └── index.ts                  ← (existing) contextBridge; add cache:invalidate + retrieval:query
@@ -1730,7 +1755,7 @@ src/
 │
 └── shared/
     ├── providers.ts              ← (existing) PROVIDERS registry + resolveModelTier
-    ├── routing.ts                ← (existing) routeTier / isHardQuestion / isHeavyQuestion
+    ├── routing.ts                ← (existing) routeTier / isHardQuestion (asks for depth)
     ├── prompts.ts                ← (existing) DEFAULT_MODE_PROMPTS + INJECTION_GUARD + GROUNDING_RAIL
     ├── ipc.ts                    ← (existing) IPC channel map + type exports
     └── answer-schema.ts          ← NEW: AnswerPayload JSON schema (see L9)
@@ -1880,7 +1905,7 @@ export function buildRouterOptions(
   const needsStrong =
     req.mode !== 'suggest' &&
     req.mode !== 'summary' &&
-    (thinkMode === 'always' || isHardQuestion(req.prompt ?? ''))
+    (thinkMode === 'always' || isHardQuestion(req.prompt ?? '')) // a wish for depth only
 
   if (!needsStrong) return { fast }
 
@@ -2157,7 +2182,7 @@ Timing anchored to 0 ms = hotkey pressed.
 35 ms   buildContext() → userText assembled; NEVER rebuilds system prompt
         L4 cache lookup for system prompt → hit (built once at session start, cached in-process)
 
-40 ms   buildRouterOptions() → fast=claude-haiku-4-5, strong=claude-opus-4-8 (if hard question)
+40 ms   buildRouterOptions() → fast=claude-haiku-4-5, strong=claude-sonnet-4-6 (if the person asks for depth)
         L5 health check → anthropic healthy
 
 42 ms   fast stream starts: POST anthropic /messages (haiku + cached system prefix)
@@ -2166,7 +2191,7 @@ Timing anchored to 0 ms = hotkey pressed.
 ~250 ms FIRST TOKEN arrives (stream:delta IPC to renderer)
         → AnswerCard renders first chunk; AI-active indicator turns live-green
 
-~350 ms strong stream starts in parallel (if triggered by isHardQuestion)
+~350 ms strong stream starts in parallel (only when the person asks for depth)
         → Opus POST to anthropic; no hurry — haiku draft is already flowing
 
 ~800 ms fast stream completes quickAnswer (~120 tokens)
@@ -2188,65 +2213,24 @@ Timing anchored to 0 ms = hotkey pressed.
 
 ---
 
-## L8. Dust CLI Integration Flow
+## L8. Dust (two paths)
 
-Based on `main/dustcli.ts` + `main/llm/dust.ts`.
+Dust is reached two ways. Both stay. Nothing else copies a Dust token into the app or shells out to `dust chat`.
 
-```typescript
-// ONE-TIME CONNECT (Settings → AI → Dust · your agents card)
-// Calls existing IPC channel IPC.dustImportCli → main/dustcli.ts:importDustCliSession()
+| Path | What the user does | Where it lives |
+|---|---|---|
+| API sign-in | Settings → AI → Set up Dust (browser sign-in and a workspace pick), or pastes an API key | `main/dust-oauth.ts`, `main/llm/dust-client.ts` (`createDustApi`), `renderer/features/settings/DustSetup.tsx` |
+| Connect CLI | Settings → CLI Integration → Connect CLI | `main/ipc/ai-clis-ipc.ts` calls `dustCliSignedIn` in `main/dust-secret-store.ts`. The result is a boolean. The token never leaves that module. |
 
-async function connectDust(): Promise<void> {
-  // Step 1: try to read existing Dust CLI session from macOS keychain
-  //   security find-generic-password -s dust-cli -a access_token -w
-  //   security find-generic-password -s dust-cli -a workspace_sid -w
-  //   security find-generic-password -s dust-cli -a region -w
-  const session = await importDustCliSession()
+Set up Dust calls `dustLoginBegin`, `dustLoginPoll`, and `dustLoginPickWorkspace`. It does not install a CLI. On success the access token is stored with `setApiKey('dust', …)` and `dustSessionOrigin` is `'oauth'`. A pasted key uses the same `createDustApi` client. Retiring OAuth, or pasting a key, sets `dustSessionOrigin` to `'cli'`, which means the token is not re-minted.
 
-  if (!session.ok) {
-    // First-time setup: open asktoto-dust-setup.command in Terminal
-    //   → npm i -g @dust-tt/dust-cli && dust login  (browser OAuth)
-    await setupDustCli()
-    return   // user clicks Connect again after Terminal completes
-  }
+The 45-minute keep-warm (`refreshAndPersistDust` in `main/index.ts`) and the brain ingest refresh call `refreshDustOAuthSession` only when `dustSessionOrigin === 'oauth'`. A 401 on an OAuth session does the same. A pasted key returns the original error.
 
-  // Step 2: persist to Métis's own keychain slot via safeStorage
-  //   settings.dustApiKey = session.token  (encrypted at rest)
-  //   settings.dustWorkspaceId = session.workspaceId
-  //   settings.dustBaseUrl = session.baseUrl  (EU or global)
-  await window.toto.setApiKey('dust', session.token!)
-  await window.toto.saveSettings({ dustWorkspaceId: session.workspaceId, dustBaseUrl: session.baseUrl })
+Connect CLI detects a signed-in local `dust` binary. It does not copy that token into the app key store, and it does not run `dust status` (that command rotates a single-use refresh token). When `ASKTOTO_LOCAL_KEYSTORE=1` the check returns signed out and does not touch the OS store.
 
-  // Step 3: list available agents for the Settings dropdown
-  //   IPC: IPC.dustListAgents → main/llm/dust.ts calls GET /api/v1/w/{wid}/assistant/agent_configurations
-  const agents = await window.toto.dustListAgents()
-  //   → rendered as a searchable list in Settings; user picks one → stored as settings.providerModels.dust
-}
+Spotlight Ref asks the locked agent on the same `createDustApi` client as every other Dust agent. There is no separate chat process. If that agent is not in the workspace, the user sees "The past deals agent is not in this workspace."
 
-// TOKEN REFRESH (transparent, on 401 from streamDust)
-// main/llm/dust.ts StreamOptions.refreshDustAuth is wired to:
-async function refreshDustAuth() {
-  // Run `dust status` (CI=1, timeout 25s) so the CLI rotates the OAuth token in the keychain
-  const fresh = await refreshDustCliSession()
-  if (!fresh.ok) return null
-  // Re-persist the new token; the in-flight request retries once automatically
-  await safeStorage.encryptString(fresh.token!)
-  return { apiKey: fresh.token!, workspaceId: fresh.workspaceId, baseURL: fresh.baseUrl }
-}
-
-// AGENT CALL (per-turn, from the normal ask handler when provider === 'dust')
-// main/llm/dust.ts:streamDust()
-//   POST /api/v1/w/{wid}/assistant/conversations
-//   body: { message: { content: userText }, agentConfigurationId: settings.providerModels.dust }
-//   → SSE: event:user_message_new_event / event:agent_message_new_event / event:agent_generation_success_event
-//   → onDelta(chunk.text) → stream:delta IPC → renderer
-//   On 401: call refreshDustAuth() → retry once → else onError('Dust session expired — reconnect')
-
-// DISCONNECT (Settings → AI → Dust card → Disconnect)
-//   → clearApiKey('dust')
-//   → saveSettings({ dustWorkspaceId: '', dustBaseUrl: '' })
-//   → UI resets to "Connect from Dust CLI" button; no keychain items deleted (user's CLI session untouched)
-```
+Disconnect clears the app key (`clearApiKey('dust')`) and retires the OAuth session. The local `dust` binary's own sign-in is left alone.
 
 ---
 

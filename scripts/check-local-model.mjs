@@ -17,4 +17,4 @@ for (const asset of assets) {
   console.log(`[check:local-model] OK ${asset.path} (${asset.bytes} bytes, ${asset.sha256})`)
 }
 
-console.log('[check:local-model] OK exactly one bundled model: qwen3.5-0.8b')
+console.log('[check:local-model] OK exactly one bundled model: superwhisper-s1-mini')

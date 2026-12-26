@@ -20,3 +20,27 @@ export const SCREEN_REPAIR_MANUAL_GUIDANCE =
 export function needsAppRelaunchForScreenCapture(message: string): boolean {
   return /granted screen recording just now|quit and reopen m[eé]tis/i.test(message)
 }
+
+/** How long one Capture click may wait on the OS (a pending Screen Recording prompt never answers on its own). */
+export const CAPTURE_TIMEOUT_MS = 20_000
+
+/** One sentence, matched by isScreenCapturePermissionError, so the renderer shows it verbatim and stops. */
+export const CAPTURE_TIMEOUT_MESSAGE =
+  'Métis could not reach your screen in time, so check that Screen Recording is on for Métis in System Settings, then quit and reopen Métis.'
+
+/** Bound a capture so a click always ends in a shot or a visible error, never a spinner that never resolves. */
+export function withCaptureTimeout<T>(capture: Promise<T>, ms: number = CAPTURE_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(CAPTURE_TIMEOUT_MESSAGE)), ms)
+    capture.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}

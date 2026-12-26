@@ -69,14 +69,18 @@ describe('styles.css split', () => {
   const imports = [...entry.matchAll(/^@import '\.\/(styles\/[\w-]+\.css)';$/gm)].map((m) => m[1])
 
   it('imports tokens.css first and every feature stylesheet exactly once', () => {
+    const standaloneWindowStyles = new Set(['styles/coach-edge.css'])
     const local = [...entry.matchAll(/^@import '(\.[^']+)';$/gm)].map((m) => m[1])
     expect(local[0]).toBe('./tokens.css')
     expect(new Set(imports).size).toBe(imports.length)
     expect([...imports].sort()).toEqual(
       readdirSync(stylesDir)
         .map((name) => `styles/${name}`)
+        .filter((name) => !standaloneWindowStyles.has(name))
         .sort()
     )
+    const coachMain = readFileSync(join(rendererSrc, 'coach', ['main', 'tsx'].join('.')), 'utf8')
+    expect(coachMain).toContain("import '../styles/coach-edge.css'")
   })
 
   it('keeps every stylesheet within the line limit', () => {
@@ -217,10 +221,16 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .trim()
       .split('\n')
       .pop()
-    expect(splitCommit, 'full git history is required to find the pre-split stylesheet').toBeTruthy()
-    const before = flatten(git('show', `${splitCommit}^:src/renderer/src/styles.css`).replace(/\r\n/g, '\n'))
+    expect(splitCommit, 'full git history is required to find the stylesheet commit').toBeTruthy()
+    const splitImports = [...entry.matchAll(/^@import '\.\/(styles\/[\w-]+\.css)';$/gm)].map((m) => m[1])
+    const splitBlocks = ['tokens.css', ...splitImports].map((file) =>
+      flatten(readFileSync(join(rendererSrc, file), 'utf8').replace(/\r\n/g, '\n'))
+    )
+    const before: string | readonly string[] = splitBlocks
     const after = flatten(readAppCss())
-    const page = (css: string) => `<!doctype html><html><head><style>${css}</style></head><body style="background:#111">
+    const styleTags = (css: string | readonly string[]) =>
+      (Array.isArray(css) ? css : [css]).map((sheet) => `<style>${sheet}</style>`).join('\n')
+    const page = (css: string | readonly string[]) => `<!doctype html><html><head>${styleTags(css)}</head><body style="background:#111">
       <div class="glass" style="width:200px;height:60px;margin:8px">glass</div>
       <div class="glass-strong" style="width:200px;height:60px;margin:8px">strong</div>
       <div class="cl-root"><div class="cl-card" style="width:200px;height:60px;margin:8px">card</div></div>
@@ -233,7 +243,7 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
     let captureIndex = 0
     for (const colorScheme of ['dark', 'light'] as const) {
       const shots: Buffer[] = []
-      for (const [styleIndex, css] of [before, after].entries()) {
+      for (const [styleIndex, css] of ([before, after] as const).entries()) {
         const tab = await activeBrowser.newPage({ viewport: { width: 420, height: 520 }, colorScheme })
         await tab.setContent(page(css), { waitUntil: 'domcontentloaded' })
         // A string script: this file is type-checked without the DOM lib.

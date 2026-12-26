@@ -1,19 +1,14 @@
 /** SEC M4: the stores "Delete all my data" used to leave behind, erased by their inventory rows and by the one-button flow. */
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DATA_STORES, dataStoresFor } from '@shared/data-store-inventory'
-import {
-  DELETE_ALL_ERASED_STORE_IDS,
-  createProductionErasers,
-  eraseDeleteAllResidue,
-  type ErasureHost
-} from './erasers'
-import { readModuleSource } from '../../../test-helpers/module-source'
+import { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
+import { askLater, onceDiskAnswers } from '../../infra/storage/disk-answers'
+import { appendTimeSavedEvent } from '../../time-saved-log'
 
-const here = dirname(fileURLToPath(import.meta.url))
+vi.mock('electron')
 
 const roots: string[] = []
 afterEach(() => {
@@ -73,6 +68,33 @@ describe.each(Object.keys(STORE_FILES))('production eraser: %s', (id) => {
   })
 })
 
+describe('time-saved log erasure while the disk hangs', () => {
+  it('does not let an event that was waiting for the disk bring the log back', async () => {
+    const l = layout()
+    const log = join(l.user, 'time-saved.jsonl')
+    put(log)
+    // One slow answer, then a question that stays open: the event has to wait.
+    const clock = vi.spyOn(performance, 'now').mockReturnValueOnce(0).mockReturnValueOnce(1_000)
+    await askLater(async () => undefined)
+    clock.mockRestore()
+    let answer = (): void => undefined
+    const hung = askLater(() => new Promise<void>((resolve) => (answer = resolve)))
+    expect(appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: 5 }, log).ok).toBe(true)
+    expect(readFileSync(log, 'utf8')).toBe('synthetic') // it waits, nothing written yet
+
+    const eraser = createProductionErasers(hostFor(l))['time-saved-log']
+    expect((await eraser?.erase())?.outcome).toBe('erased')
+
+    // The disk answers again: this runs after everything that was still waiting.
+    await new Promise<void>((resolve) => {
+      onceDiskAnswers(l.user, resolve)
+      answer()
+    })
+    await hung
+    expect(existsSync(log)).toBe(false)
+  })
+})
+
 describe('brain backup erasure in the meetings folder', () => {
   it('removes the .backup-v1 copy and its temp, and nothing of the user', async () => {
     const l = layout()
@@ -90,68 +112,45 @@ describe('brain backup erasure in the meetings folder', () => {
   })
 })
 
-describe('SEC-212 NEW-7: delete-all also erases conversations, memory, participant notes and crash dumps', () => {
-  const NOTE = `participant-notes-${'a'.repeat(32)}.md`
-  const seed = (l: { user: string; meetings: string }): string[] => {
-    const files = [
-      join(l.user, 'conversations', 'legacy.bin'),
-      join(l.user, 'conversations', 'legacy', 'thread.bin'),
-      join(l.user, 'conversation-workspace', 'legacy.bin'),
-      join(l.user, 'user-memory', 'legacy.um1'),
-      join(l.user, 'dictation-memory', 'journal', 'j.bin'),
-      join(l.user, 'suggestions', 'legacy.bin'),
-      join(l.user, 'routines', 'legacy.bin'),
-      join(l.user, 'assistants', 'legacy.bin'),
-      join(l.user, 'onboarding', 'legacy.bin'),
-      join(l.user, 'context-snapshots', 's.bin'),
-      join(l.user, 'crash-1.log'),
-      join(l.user, 'Crashpad', 'completed', 'dump.dmp'),
-      join(l.meetings, 'Inbox', NOTE),
-      join(l.meetings, '.autosave-draft-x.md')
-    ]
-    for (const f of files) put(f)
-    return files
-  }
-  const full = (l: { user: string; meetings: string; brain: string }): ErasureHost =>
-    ({ ...hostFor(l), meetingsFolder: () => l.meetings }) as unknown as ErasureHost
-
-  it('removes every one of them and leaves the user own files and other owners', async () => {
-    const l = layout()
-    const files = seed(l)
-    put(join(l.meetings, 'Inbox', 'my-own-note.md'))
-    put(join(l.user, 'conversations', 'b'.repeat(24) + '.bin')) // another owner's partition file
-    const result = await eraseDeleteAllResidue(full(l))
-    expect(result).toEqual({ ok: true, failed: [] })
-    for (const f of files) expect(existsSync(f), f).toBe(false)
-    expect(existsSync(join(l.meetings, 'Inbox', 'my-own-note.md'))).toBe(true)
-    expect(existsSync(join(l.user, 'conversations', 'b'.repeat(24) + '.bin'))).toBe(true)
-  })
-})
-
 describe('eraseDeleteAllResidue reports honestly', () => {
   it('is ok with nothing to remove', async () => {
     expect(await eraseDeleteAllResidue(hostFor(layout()))).toEqual({ ok: true, failed: [] })
   })
 
-  it('N4: with no verified partition, device-wide stores are erased and partition-bound stores are reported failed, never silently skipped', async () => {
+  it('erases device-wide stores even when no partition is verified (none of them is partition-bound)', async () => {
     const l = layout()
     put(join(l.user, 'voiceprints.bin'))
-    put(join(l.user, 'conversations', `${'c'.repeat(24)}.bin`))
-    const bound = DELETE_ALL_ERASED_STORE_IDS.filter(
-      (id) => DATA_STORES.find((e) => e.id === id)?.partitionPaths?.length
-    )
-    expect(bound.length).toBeGreaterThan(0)
-    const result = await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })
-    expect(result.ok).toBe(false)
-    expect([...result.failed].sort()).toEqual([...bound].sort())
+    expect((await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })).ok).toBe(true)
     expect(existsSync(join(l.user, 'voiceprints.bin'))).toBe(false)
-    // Nothing is guessed: with no partition the bound files are left alone rather than swept blindly.
-    expect(existsSync(join(l.user, 'conversations', `${'c'.repeat(24)}.bin`))).toBe(true)
+  })
+})
+
+describe('delete all removes conversations, memory and assistants', () => {
+  const files = [
+    'conversations/legacy.bin',
+    'conversations/legacy/turns.bin',
+    'conversations/ask-attachment-names.json',
+    'conversation-workspace/legacy.bin',
+    'assistants/legacy.bin',
+    'user-memory/legacy.um1'
+  ]
+
+  it('erases them, with the memory notes Metis wrote, and keeps files the person made', async () => {
+    const l = layout()
+    for (const f of files) put(join(l.user, f))
+    const note = join(l.meetings, `memory-${'a'.repeat(32)}.md`)
+    put(note)
+    put(join(l.meetings, 'memory-of-the-offsite.md'))
+    expect(await eraseDeleteAllResidue(hostFor(l))).toEqual({ ok: true, failed: [] })
+    for (const f of files) expect(existsSync(join(l.user, f))).toBe(false)
+    expect(existsSync(note)).toBe(false)
+    expect(existsSync(join(l.meetings, 'memory-of-the-offsite.md'))).toBe(true)
   })
 
-  it('N4: delete-all resolves the partition asynchronously, not from the synchronous memoryAccess()', () => {
-    const { text } = readModuleSource(here, '../../ipc/recall-ipc')
-    expect(text.includes('await resolveMemoryAccess()')).toBe(true)
-    expect(/(^|[^A-Za-z])memoryAccess\(\)/.test(text)).toBe(false)
+  it('does not report success when it cannot tell whose files are there', async () => {
+    const l = layout()
+    put(join(l.user, 'assistants', 'legacy.bin'))
+    const result = await eraseDeleteAllResidue({ ...hostFor(l), partitionId: () => null })
+    expect(result).toEqual({ ok: false, failed: ['assistants'] })
   })
 })

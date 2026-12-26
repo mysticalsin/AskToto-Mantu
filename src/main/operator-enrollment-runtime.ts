@@ -6,6 +6,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, powerMonitor } from 'electron'
+import { operatorAddressCleared } from '@shared/operator'
 import { authStatus } from './auth'
 import { getEnrollmentIdToken } from './auth-enrollment-token'
 import { primeEmbeddedOperatorEnroll, readEmbeddedOperatorEnrollToken } from './embedded-operator-enroll'
@@ -106,9 +107,15 @@ export function operatorReportingSnapshot(): {
   status: ReturnType<typeof operatorReportingStatusFor>
   origin: 'admin' | 'sso' | 'token' | null
   state: 'unenrolled' | 'enrolled' | 'revoked'
+  operatorAddressCleared: boolean
 } {
   const s = getSettings()
-  return { status: operatorReportingStatusFor(s), origin: s.operatorLicenseOrigin, state: s.operatorEnrollState }
+  return {
+    status: operatorReportingStatusFor(s),
+    origin: s.operatorLicenseOrigin,
+    state: s.operatorEnrollState,
+    operatorAddressCleared: operatorAddressCleared(s)
+  }
 }
 
 export { enrollmentOnSignedIn } from './operator-enrollment'

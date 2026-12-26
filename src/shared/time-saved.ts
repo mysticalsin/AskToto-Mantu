@@ -2,7 +2,7 @@
  * time-saved.ts — the honest "time saved with Métis" estimate.
  *
  * This is an ESTIMATE, not a measured fact, and the rest of the app is strict about never presenting a
- * prediction as a fact (see shared/mars.ts's "counted or quoted, never predicted" law). So the model here
+ * prediction as a fact (counted or quoted, never predicted). So the model here
  * is deliberately ONE defensible axis, fully transparent, and driven by numbers the user can see and
  * adjust: the meeting write-up you did NOT do because Métis summarized the conversation for you.
  *
@@ -76,8 +76,9 @@ export function timeSavedFromMeetings(
   let savedMinutes = 0
   let conversationMinutes = 0
   for (const m of meetings) {
-    const dur = Number.isFinite(m.durationMin) && m.durationMin > 0 ? m.durationMin : 0
-    conversationMinutes += dur
+    const dur =
+      Number.isFinite(m.durationMin) && m.durationMin > 0 ? Math.min(m.durationMin, Number.MAX_SAFE_INTEGER) : 0
+    conversationMinutes = Math.min(Number.MAX_SAFE_INTEGER, conversationMinutes + dur)
     savedMinutes += perMeetingSaved(dur, a)
   }
   const meetingsCount = meetings.length
@@ -99,14 +100,21 @@ export function timeSavedFromTotals(
   totals: { meetingsSummarized: number; conversationMinutes: number },
   a: TimeSavedAssumptions = DEFAULT_TIME_SAVED_ASSUMPTIONS
 ): TimeSaved {
-  const meetings = Math.max(0, Math.floor(totals.meetingsSummarized || 0))
-  const conversationMinutes = Math.max(0, totals.conversationMinutes || 0)
+  const meetings =
+    Number.isFinite(totals.meetingsSummarized) && totals.meetingsSummarized > 0
+      ? Math.min(Number.MAX_SAFE_INTEGER, Math.floor(totals.meetingsSummarized))
+      : 0
+  const conversationMinutes =
+    Number.isFinite(totals.conversationMinutes) && totals.conversationMinutes > 0
+      ? Math.min(Number.MAX_SAFE_INTEGER, totals.conversationMinutes)
+      : 0
   if (meetings === 0) {
     return { savedMinutes: 0, meetings: 0, conversationMinutes: 0, perMeetingAvgMin: 0 }
   }
   const avgDuration = conversationMinutes / meetings
   const perMeeting = perMeetingSaved(avgDuration, a)
-  const savedMinutes = perMeeting * meetings
+  const rawSaved = perMeeting * meetings
+  const savedMinutes = Number.isFinite(rawSaved) ? Math.min(Number.MAX_SAFE_INTEGER, rawSaved) : 0
   return {
     savedMinutes: Math.round(savedMinutes),
     meetings,
@@ -118,7 +126,7 @@ export function timeSavedFromTotals(
 /** Human-friendly "5.2 hours" / "45 min" for a minute count. Whole minutes under an hour; one decimal
  *  hour above, trimming a trailing ".0" so a clean 6h reads "6 hours", not "6.0 hours". */
 export function formatSavedTime(savedMinutes: number): string {
-  const mins = Math.max(0, Math.round(savedMinutes))
+  const mins = Number.isFinite(savedMinutes) ? Math.max(0, Math.round(savedMinutes)) : 0
   if (mins < 60) return `${mins} min`
   const hours = mins / 60
   const rounded = Math.round(hours * 10) / 10

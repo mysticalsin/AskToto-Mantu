@@ -3,6 +3,7 @@
  * prefixes: it yields fixed 100 ms frames plus one bounded final remainder when sealed.
  */
 import { PCM_16K_RESAMPLER_SRC } from './pcm-format'
+import { WHISPER_WORKLET_SRC } from './whisper-worklet-src'
 
 export const CLOUD_CAPTURE_WORKLET_SRC = `
 const TARGET_RATE = 16000
@@ -22,8 +23,15 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
     this.sequence = 0
     this.totalSamples = 0
     this.sealed = false
+    this.paused = false
     this.port.onmessage = (event) => {
       const message = event.data
+      // Same two orders as the window worklet: nothing is taken in between Pause and Resume.
+      if (message === 'pause' || message === 'resume') {
+        this.paused = message === 'pause'
+        if (this.paused && !this.sealed && this.fill > 0) this.emit(this.fill)
+        return
+      }
       if (this.sealed || message?.type !== 'seal-and-flush' || typeof message.requestId !== 'string') return
       this.sealed = true
       if (this.fill > 0) this.emit(this.fill)
@@ -49,7 +57,7 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
     this.fill = 0
   }
   process(inputs) {
-    if (this.sealed || !this.resampler.valid) return true
+    if (this.sealed || this.paused || !this.resampler.valid) return true
     const input = inputs[0]
     if (!input || input.length !== 1 || !input[0] || input[0].length === 0) return true
     const written = this.resampler.write(input[0], this.resampled)
@@ -67,3 +75,22 @@ class CloudCaptureWorklet extends AudioWorkletProcessor {
 }
 registerProcessor('cloud-capture-worklet', CloudCaptureWorklet)
 `
+
+let whisperUrl: string | null = null
+let cloudUrl: string | null = null
+
+/** Blob URL for the VAD worklet. One URL is reused for dev and the packaged build. */
+export function whisperWorkletUrl(): string {
+  if (!whisperUrl) {
+    whisperUrl = URL.createObjectURL(new Blob([WHISPER_WORKLET_SRC], { type: 'application/javascript' }))
+  }
+  return whisperUrl
+}
+
+/** Blob URL for the continuous cloud capture worklet. */
+export function cloudCaptureWorkletUrl(): string {
+  if (!cloudUrl) {
+    cloudUrl = URL.createObjectURL(new Blob([CLOUD_CAPTURE_WORKLET_SRC], { type: 'application/javascript' }))
+  }
+  return cloudUrl
+}

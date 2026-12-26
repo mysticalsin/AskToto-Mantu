@@ -86,6 +86,18 @@ describe('partial completion error presentation', () => {
         onOpenFolder={() => {}} onSave={() => {}} />
     )
     expect(html).toContain('>Save</span>')
-    expect(html).not.toContain('disabled=""')
+    const saveAt = html.indexOf('>Save</span>')
+    const saveStart = html.lastIndexOf('<button', saveAt)
+    const saveTag = html.slice(saveStart, html.indexOf('>', saveStart) + 1)
+    // MF-2 moved Export JSON and Export PDF into the menu. With no summary those items are
+    // disabled, so a page-wide "nothing is disabled" check no longer describes Save.
+    const hasDisabledAttr = (tag: string): boolean => /(?:^|\s)disabled(?:=|\s|>)/.test(tag)
+    // The class string includes disabled:opacity-40. Match the attribute, not that utility.
+    expect(hasDisabledAttr(saveTag)).toBe(false)
+    const exportAt = html.indexOf('>Export JSON<')
+    expect(exportAt).toBeGreaterThan(-1)
+    const exportStart = html.lastIndexOf('<button', exportAt)
+    const exportTag = html.slice(exportStart, html.indexOf('>', exportStart) + 1)
+    expect(hasDisabledAttr(exportTag)).toBe(true)
   })
 })

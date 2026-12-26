@@ -2,22 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  CORE_SONIOX_AUTO_HINTS,
   resolveNova3LanguageQuery,
-  resolveNova3LanguageQueryPinned,
-  resolveSonioxLanguageConfig,
-  resolveSonioxLanguageConfigPinned
+  resolveNova3LanguageQueryPinned
 } from './cloud-stt-language'
 
-describe('cloud-stt-language — multilingual + auto (Nova + Soniox)', () => {
-  it('auto → multi + detect_language; Soniox fr+en+es+pt+it (never en-only / never fr-only)', () => {
+describe('cloud-stt-language — multilingual + auto (Nova)', () => {
+  it('auto → multi + detect_language (never an English-only hardcode)', () => {
     expect(resolveNova3LanguageQuery('auto')).toEqual({ language: 'multi', detect_language: true })
-    const s = resolveSonioxLanguageConfig('auto')
-    expect(s.language_hints).toEqual(['fr', 'en', 'es', 'pt', 'it'])
-    expect(s.language_hints).toEqual([...CORE_SONIOX_AUTO_HINTS])
-    expect(s.autoDetect).toBe(true)
-    expect(s.language_hints).not.toEqual(['en'])
-    expect(s.language_hints).not.toEqual(['fr', 'en'])
+    expect(resolveNova3LanguageQuery('auto').language).not.toBe('en')
   })
 
   it('resolves each core locale (FR/EN/ES/PT/IT) + auto', () => {
@@ -32,23 +24,13 @@ describe('cloud-stt-language — multilingual + auto (Nova + Soniox)', () => {
     for (const [input, novaLang] of cases) {
       const nova = resolveNova3LanguageQuery(input)
       expect(nova.language).toBe(novaLang)
-      if (input === 'auto') {
-        expect(nova.detect_language).toBe(true)
-        expect(resolveSonioxLanguageConfig(input).language_hints).toEqual([...CORE_SONIOX_AUTO_HINTS])
-      } else {
-        expect(nova.detect_language).toBe(false)
-        const primary = novaLang.split('-')[0]!
-        expect(resolveSonioxLanguageConfig(input)).toEqual({
-          language_hints: [primary === 'fr' ? 'fr' : primary],
-          autoDetect: false
-        })
-      }
+      if (input === 'auto') expect(nova.detect_language).toBe(true)
+      else expect(nova.detect_language).toBe(false)
     }
   })
 
   it('French → fr-CA; explicit Settings win', () => {
     expect(resolveNova3LanguageQuery('French')).toEqual({ language: 'fr-CA', detect_language: false })
-    expect(resolveSonioxLanguageConfig('French')).toEqual({ language_hints: ['fr'], autoDetect: false })
   })
 
   it('sticky pin on auto follows mid-meeting language; explicit Settings ignore pin', () => {
@@ -56,17 +38,17 @@ describe('cloud-stt-language — multilingual + auto (Nova + Soniox)', () => {
       language: 'es',
       detect_language: false
     })
-    expect(resolveSonioxLanguageConfigPinned('auto', 'Portuguese')).toEqual({
-      language_hints: ['pt'],
-      autoDetect: false
+    expect(resolveNova3LanguageQueryPinned('auto', 'Portuguese')).toEqual({
+      language: 'pt',
+      detect_language: false
     })
     expect(resolveNova3LanguageQueryPinned('French', 'Spanish')).toEqual({
       language: 'fr-CA',
       detect_language: false
     })
-    expect(resolveSonioxLanguageConfigPinned('Italian', 'English')).toEqual({
-      language_hints: ['it'],
-      autoDetect: false
+    expect(resolveNova3LanguageQueryPinned('Italian', 'English')).toEqual({
+      language: 'it',
+      detect_language: false
     })
   })
 

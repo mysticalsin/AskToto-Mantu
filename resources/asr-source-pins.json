@@ -8,7 +8,7 @@
   },
   "parakeet": {
     "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
-    "revision": "876ff91b4ab4b89c328afdb2b27ff879d3e42f87",
+    "revision": "47ae16ffe8296c615b38407145d645adf5f9e8c0",
     "destDir": "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"
   },
   "whisperLargeV3Turbo": {

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import WebSocket from 'ws'
 import { describe, expect, it, vi } from 'vitest'
+import { setActiveEgressPolicy } from '../net/egress-policy'
 import { SpeechBrokerClient, normalizeSpeechOperatorOrigin, type SpeechCreateRequest } from './broker-client'
 
 const fixture = JSON.parse(readFileSync('scripts/qa/fixtures/speech-relay-protocol-v1.json', 'utf8')) as {
@@ -202,6 +203,110 @@ describe('speech broker client', () => {
     expect(cancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000101', 1_000)
   })
 
+  it('reports an unknown allocation when a successful create cannot be read or cancelled', async () => {
+    const unreadable = new SpeechBrokerClient({
+      ...settings,
+      fetchImpl: vi.fn(
+        async () =>
+          new Response('{"ok":true}', {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          })
+      ) as typeof fetch,
+      now: () => 1_893_456_000_000
+    })
+    await expect(unreadable.createSession(fixture.create.request)).resolves.toEqual({
+      ok: false,
+      code: 'UNKNOWN_ALLOCATION'
+    })
+
+    const response = {
+      ...fixture.create.responseTemplate,
+      grants: [
+        { track: 'microphone', streamEpoch: 11, token: 'A'.repeat(43) },
+        { track: 'system', streamEpoch: 11, token: 'B'.repeat(43) }
+      ]
+    }
+    const controller = new AbortController()
+    let resolveFetch!: (response: Response) => void
+    const fetchImpl = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        })
+    )
+    const client = new SpeechBrokerClient({
+      ...settings,
+      fetchImpl: fetchImpl as typeof fetch,
+      now: () => 1_893_456_000_000,
+      monotonicNow: () => 1_000
+    })
+    const cancel = vi.spyOn(client, 'cancel').mockResolvedValue({ ok: false, code: 'TRANSPORT' })
+    const pending = client.createSession(fixture.create.request, {
+      signal: controller.signal,
+      deadlineAt: 2_000
+    })
+    controller.abort()
+    resolveFetch(
+      new Response(JSON.stringify(response), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    )
+    await expect(pending).resolves.toEqual({ ok: false, code: 'UNKNOWN_ALLOCATION' })
+    expect(cancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000101', 1_000)
+  })
+
+  it('cancels a 2xx create it cannot trust and reports SCHEMA once the broker confirms', async () => {
+    const confirmed = {
+      ok: true as const,
+      value: {
+        ok: true as const,
+        protocolVersion: 1 as const,
+        sessionId: '00000000-0000-4000-8000-000000000101',
+        cancelled: true,
+        cancellationRequested: false
+      }
+    }
+    const jsonResponse = (body: string): Response =>
+      new Response(body, { status: 200, headers: { 'content-type': 'application/json' } })
+    const response = {
+      ...fixture.create.responseTemplate,
+      grants: [
+        { track: 'microphone', streamEpoch: 11, token: 'A'.repeat(43) },
+        { track: 'system', streamEpoch: 11, token: 'B'.repeat(43) }
+      ]
+    }
+    const clientFor = (body: string): SpeechBrokerClient =>
+      new SpeechBrokerClient({
+        ...settings,
+        fetchImpl: vi.fn(async () => jsonResponse(body)) as typeof fetch,
+        now: () => 1_893_456_000_000
+      })
+
+    const mismatched = clientFor(JSON.stringify({ ...response, captureGeneration: 8 }))
+    const mismatchedCancel = vi.spyOn(mismatched, 'cancel').mockResolvedValue(confirmed)
+    await expect(mismatched.createSession(fixture.create.request)).resolves.toEqual({ ok: false, code: 'SCHEMA' })
+    expect(mismatchedCancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000101', 1_000)
+
+    const unreadable = clientFor('{"ok":true,"sessionId":"00000000-0000-4000-8000-000000000102"}')
+    const unreadableCancel = vi
+      .spyOn(unreadable, 'cancel')
+      .mockResolvedValue({ ok: true, value: { ...confirmed.value, sessionId: '00000000-0000-4000-8000-000000000102' } })
+    await expect(unreadable.createSession(fixture.create.request)).resolves.toEqual({ ok: false, code: 'SCHEMA' })
+    expect(unreadableCancel).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000102', 1_000)
+
+    const streaming = clientFor(JSON.stringify({ ...response, captureGeneration: 8 }))
+    vi.spyOn(streaming, 'cancel').mockResolvedValue({
+      ok: true,
+      value: { ...confirmed.value, cancelled: false, cancellationRequested: true }
+    })
+    await expect(streaming.createSession(fixture.create.request)).resolves.toEqual({
+      ok: false,
+      code: 'UNKNOWN_ALLOCATION'
+    })
+  })
+
   it('aborts and terminates a pending WebSocket open at the owner deadline', async () => {
     const response = {
       ...fixture.create.responseTemplate,
@@ -317,5 +422,80 @@ describe('speech broker client', () => {
     expect(options.headers['x-metis-speech-grant']).not.toBe(url.searchParams.get('grant'))
     expect(options.followRedirects).toBe(false)
     expect(options.maxPayload).toBe(65_536)
+  })
+
+  it('blocks WebSocket track opening when the active egress allowlist excludes the Operator host', async () => {
+    const blocked = vi.fn()
+    const restore = setActiveEgressPolicy(['allowed.example'], blocked)
+    const wsInstances = MockWebSocket.instances.length
+    try {
+      const response = {
+        ...fixture.create.responseTemplate,
+        grants: [{ track: 'microphone', streamEpoch: 11, token: 'A'.repeat(43) }]
+      }
+      const client = new SpeechBrokerClient({
+        ...settings,
+        fetchImpl: vi.fn(
+          async () =>
+            new Response(JSON.stringify(response), { status: 200, headers: { 'content-type': 'application/json' } })
+        ) as typeof fetch,
+        WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
+        now: () => 1_893_456_000_000
+      })
+      const createRequest = fixture.create.request as SpeechCreateRequest
+      const created = await client.createSession({
+        ...createRequest,
+        tracks: ['microphone'],
+        consent: { ...createRequest.consent, tracks: ['microphone'] }
+      })
+      expect(created.ok).toBe(true)
+      if (!created.ok) return
+
+      const opened = await client.openTrack(created.value, 'microphone')
+      expect(opened).toEqual({
+        ok: false,
+        code: 'WS_CONNECT',
+        error: 'Cloud STT connection is blocked by the managed network policy.'
+      })
+      expect(MockWebSocket.instances).toHaveLength(wsInstances)
+      expect(blocked).toHaveBeenCalledWith('operator.example', 'websocket')
+    } finally {
+      restore()
+    }
+  })
+
+  it('allows WebSocket track opening when the active egress allowlist permits the Operator host or is unset', async () => {
+    const blocked = vi.fn()
+    const restore = setActiveEgressPolicy(['*.example'], blocked)
+    const wsBefore = MockWebSocket.instances.length
+    try {
+      const response = {
+        ...fixture.create.responseTemplate,
+        grants: [{ track: 'microphone', streamEpoch: 11, token: 'A'.repeat(43) }]
+      }
+      const client = new SpeechBrokerClient({
+        ...settings,
+        fetchImpl: vi.fn(
+          async () =>
+            new Response(JSON.stringify(response), { status: 200, headers: { 'content-type': 'application/json' } })
+        ) as typeof fetch,
+        WebSocketImpl: MockWebSocket as unknown as typeof WebSocket,
+        now: () => 1_893_456_000_000
+      })
+      const createRequest = fixture.create.request as SpeechCreateRequest
+      const created = await client.createSession({
+        ...createRequest,
+        tracks: ['microphone'],
+        consent: { ...createRequest.consent, tracks: ['microphone'] }
+      })
+      expect(created.ok).toBe(true)
+      if (!created.ok) return
+
+      await expect(client.openTrack(created.value, 'microphone')).resolves.toMatchObject({ ok: true })
+      expect(MockWebSocket.instances).toHaveLength(wsBefore + 1)
+      expect(blocked).not.toHaveBeenCalled()
+    } finally {
+      restore()
+    }
   })
 })

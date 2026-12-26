@@ -26,6 +26,7 @@ import {
   type InputSessionResult
 } from '../shared/input-session'
 import { IPC } from '../shared/ipc'
+import { createActivationDrop } from '../shared/window-role'
 
 type Unsub = () => void
 type TrustedClick = { isTrusted: boolean; composedPath(): unknown[] }
@@ -48,6 +49,7 @@ function parseResult<T>(schema: ZodType<T>, raw: unknown, fallback: T): T {
 
 export function createConversationPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>, doc?: Doc) {
   let trustedStart: Promise<boolean> | null = null
+  const dropActivation = createActivationDrop(ipc) // the role is read once, at load
   doc?.addEventListener(
     'click',
     (event) => {
@@ -80,8 +82,7 @@ export function createConversationPreloadApi(ipc: Pick<IpcRenderer, 'invoke' | '
         button.getClientRects().length > 0 &&
         doc?.querySelectorAll('[data-metis-conversation-start]').length === 1
       if (!valid) {
-        trustedStart = null
-        void ipc.invoke(CONVERSATION_IPC.startActivationCancel).catch(() => false)
+        trustedStart = dropActivation(trustedStart, 'conversation')
         return
       }
       trustedStart = ipc

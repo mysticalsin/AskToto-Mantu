@@ -1,4 +1,7 @@
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, session } from 'electron'
+import { scheduleFirstShow } from '../lifecycle/first-show'
+
+const ARTIFACT_PREVIEW_PARTITION = 'artifact-preview'
 
 let current: BrowserWindow | null = null
 
@@ -9,11 +12,15 @@ let current: BrowserWindow | null = null
  */
 export function openArtifactPreviewWindow(doc: { title: string; html: string }): void {
   if (current && !current.isDestroyed()) current.destroy()
+  const ses = session.fromPartition(ARTIFACT_PREVIEW_PARTITION)
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
   const win = new BrowserWindow({
     width: 720,
     height: 600,
     title: 'Métis preview',
-    show: true,
+    skipTaskbar: true,
+    show: false, // shown on ready-to-show (or its fallback), so no unpainted frame is ever on screen
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -21,12 +28,19 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
       javascript: false,
       webviewTag: false,
       webSecurity: true,
-      partition: 'artifact-preview',
+      partition: ARTIFACT_PREVIEW_PARTITION,
       devTools: false
     }
   })
   current = win
+  if (process.platform === 'win32') {
+    const keepOffTaskbar = (): void => win.setSkipTaskbar(true)
+    keepOffTaskbar()
+    win.on('show', keepOffTaskbar)
+    win.on('focus', keepOffTaskbar)
+  }
   win.setContentProtection(true)
+  scheduleFirstShow(win, () => win.show())
   win.setTitle(doc.title)
   win.on('page-title-updated', (event) => event.preventDefault())
   win.on('closed', () => {
@@ -37,4 +51,10 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
   contents.on('will-navigate', (event) => event.preventDefault())
   contents.on('will-redirect', (event) => event.preventDefault())
   void contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(doc.html)}`)
+}
+
+/** Ends the preview with the owner it was shown for: the window has no bridge and cannot react to a sign-out itself. */
+export function closeArtifactPreviewWindow(): void {
+  if (current && !current.isDestroyed()) current.destroy()
+  current = null
 }

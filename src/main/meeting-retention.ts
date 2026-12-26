@@ -1,4 +1,4 @@
-import { exciseDeletedMeeting } from './brain/ingest'
+import { exciseDeletedMeeting, requestSourceRefresh } from './brain/ingest'
 import { publishMeetingCard } from './brain/publish'
 import { purgeGraphArtifacts, scheduleRebuild } from './graphify'
 import { meetingFiles, readMeetings } from './history-read'
@@ -68,6 +68,7 @@ export async function sweepExpired(
   deps: SweepDeps = {}
 ): Promise<{ deleted: number }> {
   let deleted = 0
+  let unfinished = false
   for (const file of await expiredMeetingFiles(retentionDays)) {
     const r = await deleteMeeting(file)
     if (r.ok) {
@@ -81,10 +82,16 @@ export async function sweepExpired(
       })
       // MQA-230: same provider-free excise the interactive delete performs — the expired meeting's own
       // extraction JSON + ledger row must not wait for a source refresh that needs a usable provider.
-      await exciseDeletedMeeting(getSettings(), file).catch(() => {
-        /* best-effort — the sweep's caller already requests the source refresh that re-derives */
-      })
+      const removed = await exciseDeletedMeeting(getSettings(), file).catch(() => null)
+      if (!removed?.complete) unfinished = true
     }
+  }
+  // An exact removal leaves nothing to read again; one that could not finish has everything read afresh.
+  if (unfinished) {
+    await requestSourceRefresh(getSettings()).catch((error) => {
+      const detail = error instanceof Error ? error.message : String(error)
+      mainLog.warn(`[retention] source refresh request failed: ${detail}`)
+    })
   }
   if (deleted > 0) {
     // D4-13: graph.json still names the deleted meetings' topics and notes. Drop it and re-derive from what remains.

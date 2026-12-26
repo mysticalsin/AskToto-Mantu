@@ -60,6 +60,7 @@ function rig(options: { memory?: boolean; interviewTurns?: ReturnType<typeof tur
     ids: [] as Array<string | null>
   }
   const controller = createConversationPersistence({
+    persistEnabled: () => true,
     bridge,
     getInput: () => state.input,
     setInput: (text) => (state.input = text),

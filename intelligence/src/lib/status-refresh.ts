@@ -52,12 +52,14 @@ export function startSingleFlightStatusPolling<T>({
   read,
   onStatus,
   onError,
-  intervalMs
+  intervalMs,
+  shouldPoll = () => (typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
 }: {
   read: () => Promise<T>
   onStatus: (status: T) => void
   onError?: (error: unknown) => void
   intervalMs: number
+  shouldPoll?: () => boolean
 }): {
   refresh: () => Promise<T>
   stop: () => void
@@ -73,6 +75,7 @@ export function startSingleFlightStatusPolling<T>({
     }
   })
   const timer = setInterval(() => {
+    if (!shouldPoll()) return
     void reader.poll().catch(() => {
       // onError already observed this failure; the same timer owns the retry.
     })
@@ -82,6 +85,9 @@ export function startSingleFlightStatusPolling<T>({
     stop: () => clearInterval(timer)
   }
 }
+
+/** How long after a failed load the page asks again, while the status goes on answering. */
+export const READ_AGAIN_AFTER_FAILURE_MS = 10_000
 
 /** Full dashboard reads are needed for a persisted change, terminal ingest transition, or clock freshness. */
 export function shouldReloadForBrainStatus({

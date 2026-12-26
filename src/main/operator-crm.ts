@@ -1,13 +1,6 @@
 import { createHash } from 'node:crypto'
 
-export type OperatorCrmStatus =
-  | 'pending'
-  | 'in_progress'
-  | 'in_review'
-  | 'submitted'
-  | 'success'
-  | 'failed'
-  | 'expired'
+export type OperatorCrmStatus = 'pending' | 'in_progress' | 'in_review' | 'submitted' | 'success' | 'failed' | 'expired'
 
 export interface OperatorCrmEvent {
   id: string

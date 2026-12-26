@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings, type TranscriptLine } from '@shared/ipc'
-import { PORTAL_CF_DEEPSEEK_FLASH } from '@shared/ask-routing'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { redactSecrets } from '@shared/redact'
 import type { StreamOptions } from './llm/shared'
-import { IMPORT_RECAP_SYSTEM_PREFIX, pickImportRecapCandidates, runImportedRecap } from './import-recap'
+import {
+  IMPORT_RECAP_SYSTEM_PREFIX,
+  importRecapModel,
+  pickImportRecapCandidates,
+  runImportedRecap
+} from './import-recap'
 import { ImportJobManager } from './import-jobs'
 
 const localReady = vi.hoisted(() => vi.fn(() => false))
@@ -20,12 +24,12 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     getApiKey: () => '',
     providerBaseUrl: () => '',
     getAllowedProviders: (): string[] | null => null,
-    operatorFundedProviders: () => ['cloudflare'],
+    operatorFundedProviders: () => ['deepseek'],
     operatorAskTransport: () => transport
   }
   const settings = (patch: Partial<Settings> = {}): Settings => ({
     ...DEFAULT_SETTINGS,
-    provider: 'cloudflare',
+    provider: 'deepseek',
     ...patch
   })
   const lines: TranscriptLine[] = [
@@ -35,7 +39,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
   beforeEach(() => localReady.mockReturnValue(false))
 
   it('accepts license-funded AI without a device API key or a direct provider endpoint', () => {
-    expect(pickImportRecapCandidates(settings(), gate)).toEqual(['cloudflare'])
+    expect(pickImportRecapCandidates(settings(), gate)).toEqual(['deepseek'])
     expect(pickImportRecapCandidates(settings(), { ...gate, operatorAskTransport: () => null })).toEqual([])
     expect(pickImportRecapCandidates(settings(), { ...gate, getAllowedProviders: () => ['local'] })).toEqual([])
   })
@@ -75,13 +79,18 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     endpoint,
     route
   }) => {
-    const s = settings({ cloudflareBaseUrl: endpoint, redactSensitive: true })
+    const s = settings({
+      provider: 'custom',
+      customBaseUrl: endpoint,
+      providerModels: { ...DEFAULT_SETTINGS.providerModels, custom: 'synthetic-model' },
+      redactSensitive: true
+    })
     const providerBaseUrl = vi.fn(() => endpoint)
     const candidateGate = {
-      getApiKey: (provider: ProviderId) => (provider === 'cloudflare' ? key : ''),
+      getApiKey: (provider: ProviderId) => (provider === 'custom' ? key : ''),
       providerBaseUrl,
-      getAllowedProviders: () => ['cloudflare'],
-      operatorFundedProviders: () => (funded ? ['cloudflare'] : []),
+      getAllowedProviders: () => ['custom'],
+      operatorFundedProviders: () => (funded ? ['custom'] : []),
       operatorAskTransport: () => (connected ? transport : null)
     }
     const createStream = vi.fn((opts: StreamOptions) => {
@@ -90,7 +99,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       return { abort: () => {} }
     })
     const redact = vi.fn((text: string) => text)
-    expect(pickImportRecapCandidates(s, candidateGate)).toEqual(route === 'refused' ? [] : ['cloudflare'])
+    expect(pickImportRecapCandidates(s, candidateGate)).toEqual(route === 'refused' ? [] : ['custom'])
     const recap = await runImportedRecap(
       { jobId: 'endpoint-gate', mode: 'meeting', lines },
       { ...candidateGate, getSettings: () => s, redactSecrets: redact, createStream }
@@ -105,7 +114,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(createStream).toHaveBeenCalledOnce()
     expect(redact).toHaveBeenCalledOnce()
     expect(createStream.mock.calls[0][0]).toMatchObject({
-      providerId: 'cloudflare',
+      providerId: 'custom',
       apiKey: route === 'managed' ? '' : key,
       viaOperator: route === 'managed',
       operatorTransport: route === 'managed' ? transport : undefined,
@@ -120,20 +129,21 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
   ] as const)('MQA-215 excludes an endpointless BYOK candidate from the three real attempts and preserves last eligible %s', async (outcome) => {
     const eligible: ProviderId[] = ['anthropic', 'openai', 'deepseek']
     const s = settings({
-      provider: 'cloudflare',
-      cloudflareBaseUrl: '',
+      provider: 'custom',
+      customBaseUrl: '',
       providerModels: {
         ...DEFAULT_SETTINGS.providerModels,
+        custom: 'synthetic-model',
         anthropic: PROVIDERS.anthropic.defaultModel,
         openai: PROVIDERS.openai.defaultModel,
         deepseek: PROVIDERS.deepseek.defaultModel
       }
     })
     const candidateGate = {
-      getApiKey: (provider: ProviderId) => ([...eligible, 'cloudflare'].includes(provider) ? 'synthetic-key' : ''),
+      getApiKey: (provider: ProviderId) => ([...eligible, 'custom'].includes(provider) ? 'synthetic-key' : ''),
       providerBaseUrl: () => '',
-      getAllowedProviders: () => [...eligible, 'cloudflare'],
-      operatorFundedProviders: () => ['cloudflare'],
+      getAllowedProviders: () => [...eligible, 'custom'],
+      operatorFundedProviders: () => ['custom'],
       operatorAskTransport: () => transport
     }
     const createStream = vi.fn((opts: StreamOptions) => {
@@ -187,11 +197,11 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
     expect(createStream).toHaveBeenCalledTimes(1)
     const sent = createStream.mock.calls[0][0]
     expect(sent).toMatchObject({
-      providerId: 'cloudflare',
+      providerId: 'deepseek',
       apiKey: '',
       viaOperator: true,
       operatorTransport: transport,
-      model: PORTAL_CF_DEEPSEEK_FLASH
+      model: importRecapModel('deepseek', settings())
     })
     expect(sent.req.transcript).toContain('[redacted key]')
     expect(JSON.stringify(sent.req)).not.toContain(secret)
@@ -209,7 +219,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
             localLlm: {
               ...DEFAULT_SETTINGS.localLlm,
               enabled: true,
-              useFor: { suggest: false, summary: true, vision: false }
+              useFor: { suggest: false, summary: true }
             }
           }
     )
@@ -235,7 +245,7 @@ describe('MQA-297 automatic summaries with a Métis license', () => {
       localLlm: {
         ...DEFAULT_SETTINGS.localLlm,
         enabled: true,
-        useFor: { suggest: false, summary: true, vision: false }
+        useFor: { suggest: false, summary: true }
       }
     })
     const createStream = vi.fn((opts: StreamOptions) => {

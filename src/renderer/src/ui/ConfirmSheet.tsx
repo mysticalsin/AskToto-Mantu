@@ -126,7 +126,7 @@ function ConfirmSheetDialog({
             {caution ? <AlertTriangle size={18} aria-hidden="true" /> : <Info size={18} aria-hidden="true" />}
           </div>
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="m-0 text-[14px] font-semibold text-[color:var(--color-ink)]">
+            <h2 id={titleId} className="m-0 text-[15px] font-semibold text-[color:var(--color-ink)]">
               {request.title}
             </h2>
             <p

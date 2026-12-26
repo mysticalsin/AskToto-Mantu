@@ -66,6 +66,7 @@ describe('team-transcript ingest', () => {
         dust: 'DUST_API_KEY',
         'claude-cli': '',
         'codex-cli': '',
+        'gemini-cli': '',
         gemini: 'GEMINI_API_KEY',
         cloudflare: 'CLOUDFLARE_API_KEY',
         local: '',
@@ -184,7 +185,7 @@ describe('team-transcript ingest', () => {
     await expect(startBackfill()).resolves.toMatchObject({ queued: 0 })
   })
 
-  it('MQA-160 — an edited team transcript that already indexed OK is marked for a clean rebuild', async () => {
+  it('MQA-160 — an edited team transcript that already indexed OK is to be read again, alone', async () => {
     const teamFolder = join(sharedRoot, 'alice')
     mkdirSync(teamFolder)
     const file = 'weekly-sync.md'
@@ -193,19 +194,17 @@ describe('team-transcript ingest', () => {
     const key = `team/alice/${file}`
     // Ingested successfully against bytes that no longer match what is on disk — Alice edited her own
     // transcript (a debrief append, a corrected name) and OneDrive synced the change into this brain.
-    // Same shape ingest-backfill.test.ts pins for an own meeting; a team file must drift identically.
+    // Same shape ingest-drift.test.ts pins for an own meeting; a team file must drift identically.
     await writeIndex(getSettings(), {
       ...readIndex(getSettings()),
       ingested: { [key]: { at: Date.now(), ok: true, sourceVersion: 'stale-version' } }
     } as never)
 
-    expect((await startBackfill()).queued).toBe(0)
-    await vi.waitFor(
-      () => {
-        expect(readIndex(getSettings()).sourceRefreshRequested).toBe(true)
-      },
-      { timeout: 10_000 }
-    )
+    // This profile has no AI, so the edit is noticed and waits for one. The rest of the brain is left alone.
+    expect(await startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
+    await settleBrainWritesForTests()
+    expect(readIndex(getSettings()).sourceRefreshRequested).toBeFalsy()
+    expect(readIndex(getSettings()).ingested[key]?.sourceVersion).toBe('stale-version')
   })
 
   it('MQA-160 — an unavailable shared folder is never read as a deleted team transcript', async () => {

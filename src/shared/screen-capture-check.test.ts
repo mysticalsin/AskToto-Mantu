@@ -70,11 +70,19 @@ describe('pickVisionBackends — second check calls local or API', () => {
     expect(isApiVisionCandidate('dust', true, true)).toBe(true)
   })
 
-  it('local-only when weights are present and no API is ready', () => {
-    expect(pickVisionBackends(ctx({ activeProvider: 'local', localWeightsReady: true }))).toEqual({
+  it('local-only when local is enabled, weights are present and no API is ready', () => {
+    expect(pickVisionBackends(ctx({ activeProvider: 'local', localWeightsReady: true, localEnabled: true }))).toEqual({
       primary: 'local',
       failover: null
     })
+  })
+
+  it('never picks local when local is not enabled, even with weights on disk', () => {
+    const backends = pickVisionBackends(
+      ctx({ activeProvider: 'local', localWeightsReady: true, apiVisionReady: false })
+    )
+    expect(backends).toEqual({ primary: null, failover: null })
+    expect(formatVisionMessage({ ok: false, noBackend: true })).not.toMatch(/local/i)
   })
 
   it('API-only when local weights are missing', () => {
@@ -129,9 +137,7 @@ describe('interpretVisionReply — fail loud if the model cannot see the shot', 
   })
 
   it('accepts a concrete visual description that skipped the token', () => {
-    expect(interpretVisionReply('A dark Settings panel with a camera icon is visible on screen.').sawShot).toBe(
-      true
-    )
+    expect(interpretVisionReply('A dark Settings panel with a camera icon is visible on screen.').sawShot).toBe(true)
   })
 })
 
@@ -146,7 +152,9 @@ describe('format messages name the backend on success and stay loud on fail', ()
     expect(formatVisionMessage({ ok: true, backendLabel: 'Métis Local · on-device' })).toBe(
       'Métis Local · on-device can see the screen.'
     )
-    expect(formatVisionMessage({ ok: true, backendLabel: 'Dust', failedOver: true })).toMatch(/after the other backend failed/)
+    expect(formatVisionMessage({ ok: true, backendLabel: 'Dust', failedOver: true })).toMatch(
+      /after the other backend failed/
+    )
   })
 
   it('vision failure is loud and names the gap', () => {

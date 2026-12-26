@@ -5,10 +5,15 @@ import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import { StaleImportJobWriteError } from './import-job-retention-coordinator'
 import { isErasureFenced } from './memory-partition/erasure-fence'
+import { localMark } from './memory-partition/item-owner'
+import { alignTranscriptWithDiarization } from './speaker-vbx'
+import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import type { ImportJob, ImportJobManagerDeps, ImportSpeakerAttempt } from './import-job-types'
 
 const SAMPLE_RATE = 16_000
 const LANGUAGE_VOTE_PROBES = 5
+/** The longest span a VAD window can cover (shared/vad.ts default). */
+const MAX_WINDOW_SEC = 15
 
 export interface ImportJobPipelineAttempt {
   identity: ImportSpeakerAttempt
@@ -70,8 +75,11 @@ export async function reportImportProgress(host: ImportProgressHost, job: Import
 }
 
 export function prepareImportCheckpoint(job: ImportJob): void {
+  // Nothing transcribed yet: every cursor from here on counts chunks cut at pauses, so it can be resumed.
+  if (job.cursor === 0) job.slabCut = 'pause'
   const oldVad = job.pipeline === 'vad-v1'
-  const oldSlabs = !job.pipeline && job.chunkSec !== IMPORT_CHUNK_SECONDS
+  const oldSlabs =
+    !job.pipeline && (job.chunkSec !== IMPORT_CHUNK_SECONDS || (job.cursor > 0 && job.slabCut !== 'pause'))
   if (!oldVad && !oldSlabs) return
   // MQA-309: pause-aware segmentation changes window indices, so never apply a vad-v1 cursor to v2.
   // Already-saved meetings are handled before this boundary and must not be imported twice.
@@ -82,6 +90,7 @@ export function prepareImportCheckpoint(job: ImportJob): void {
   job.progressPct = undefined
   job.durationMs = undefined
   job.chunkSec = IMPORT_CHUNK_SECONDS
+  job.slabCut = 'pause'
 }
 
 export function hasMemoryHeavyImportWork(
@@ -206,17 +215,66 @@ export async function consumeVadPcm(
     await host.fail(job, 'No speech was recognized in this recording.')
     return false
   }
-  if (attempt?.speakerOwned && !attempt.finalized && host.deps.finalizeSpeakers) {
+  if (attempt?.speakerOwned && !attempt.finalized) {
+    let diarizedByPyAnnote = false
+    if (host.deps.diarizeFullAudio) {
+      try {
+        const segments = await host.deps.diarizeFullAudio(pcm, attempt.identity)
+        if (segments && segments.length > 0 && !terminal(job.state) && host.attemptAccepts(attempt)) {
+          attempt.finalized = true
+          diarizedByPyAnnote = true
+          const aligned = alignTranscriptWithDiarization(
+            job.lines.map((line, idx) => {
+              const startSec = Math.max(0, (line.t - job.sourceMtimeMs) / 1000)
+              const nextLine = job.lines[idx + 1]
+              const nextStartSec = nextLine
+                ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000)
+                : startSec + MAX_WINDOW_SEC
+              const endSec = Math.min(
+                pcm.length / SAMPLE_RATE,
+                Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + MAX_WINDOW_SEC))
+              )
+              return { startSec, endSec, text: line.text, speaker: line.name }
+            }),
+            segments,
+            { splitSentences: true }
+          )
+          if (aligned.length > 0) {
+            job.lines = aligned.map((seg) => ({
+              speaker: 'unknown',
+              name: seg.speaker,
+              text: seg.text,
+              t: job.sourceMtimeMs + Math.round(seg.startSec * 1000)
+            }))
+          }
+        }
+      } catch {
+        /* Fall back cleanly to online finalizeSpeakers mergePass below. */
+      }
+    }
+    if (!diarizedByPyAnnote && host.deps.finalizeSpeakers) {
+      try {
+        attempt.finalized = true
+        const mapping = host.deps.finalizeSpeakers(attempt.identity)
+        if (mapping) {
+          for (const line of job.lines) {
+            if (line.name && mapping.has(line.name)) line.name = mapping.get(line.name)
+          }
+        }
+      } catch {
+        /* A fragmented label is preferable to failing the import. */
+      }
+    }
+    // Multi-signal name fusion (self-intros + direct-address handoffs) turns "Speaker N" into real names.
     try {
-      attempt.finalized = true
-      const mapping = host.deps.finalizeSpeakers(attempt.identity)
-      if (mapping) {
+      const resolved = resolveClusterDisplayNames({ turns: job.lines })
+      if (resolved.mapping.size > 0) {
         for (const line of job.lines) {
-          if (line.name && mapping.has(line.name)) line.name = mapping.get(line.name)
+          if (line.name && resolved.mapping.has(line.name)) line.name = resolved.mapping.get(line.name)
         }
       }
     } catch {
-      /* A fragmented label is preferable to failing the import. */
+      /* Keep cluster labels if local name resolution fails. */
     }
   }
   return true
@@ -229,7 +287,8 @@ export async function finalizeImportJob(
 ): Promise<void> {
   // G82: a job enqueued before the owner erased their data must not write its meeting afterwards.
   const writeAllowed = (): void => {
-    if (isErasureFenced(job.createdAt)) throw new StaleImportJobWriteError()
+    // A job of another account never writes its meeting: its checkpoint waits for that account.
+    if (isErasureFenced(job.createdAt) || (job.accountMark ?? '') !== localMark()) throw new StaleImportJobWriteError()
     host.assertJobWriteAllowed(job, attempt)
   }
   try {
@@ -247,6 +306,7 @@ export async function finalizeImportJob(
       },
       writeAllowed
     )
+    if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
     job.file = file
     job.state = 'saving'
@@ -291,12 +351,7 @@ export async function finalizeImportJob(
     }
     if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
-    const consentId = file.split(/[/\\]/).pop() || file
-    if (host.deps.meetingSendAgreed && !host.deps.meetingSendAgreed(consentId)) {
-      host.deps.onMeetingSendNeeded?.(consentId)
-    } else {
-      await host.deps.enqueueIngest(file, undefined, writeAllowed)
-    }
+    await host.deps.enqueueIngest(file, undefined, writeAllowed)
     if (await host.abandonIfCancelled(job, file)) return
     if (await host.stopIfPolicyHeld(job, attempt)) return
 
@@ -311,7 +366,10 @@ export async function finalizeImportJob(
     if (await host.stopIfPolicyHeld(job, attempt)) return
     await host.removeCheckpoint(job.jobId)
   } catch (error) {
-    if (error instanceof StaleImportJobWriteError) return
+    if (error instanceof StaleImportJobWriteError) {
+      if (job.file) await host.abandonIfCancelled(job, job.file)
+      return
+    }
     if (job.state === 'policy-held' || error instanceof ImportRetentionBlockedError) {
       if (job.state !== 'policy-held') await host.holdForPolicy(job)
     } else if (job.state !== 'cancelled') await host.fail(job, message(error))

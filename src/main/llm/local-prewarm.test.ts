@@ -49,24 +49,16 @@ describe('LocalPrewarmPayloadSchema', () => {
 // ─── localPrewarmEligible (local-routing.ts) — the handler's settings gate ────────────────────────────
 import { localPrewarmEligible, PREWARM_MIN_FREE_RAM_GB } from './local-routing'
 
-const settingsFor = (
-  overrides: Partial<Settings['localLlm']> = {},
-  resilience: Partial<Settings['resilience']> = {}
-): Settings => ({
+const settingsFor = (overrides: Partial<Settings['localLlm']> = {}): Settings => ({
   ...DEFAULT_SETTINGS,
-  resilience: { ...DEFAULT_SETTINGS.resilience, ...resilience },
   localLlm: {
     enabled: true,
     modelId: 'qwen3.5-0.8b',
-    useFor: { suggest: true, summary: true, vision: true },
+    useFor: { suggest: true, summary: true },
     fallback: true,
     ...overrides
   }
 })
-// The hedge races an on-device leg on every interactive ask, which alone justifies warming. Tests that
-// probe the OLDER "is local the likely server?" gate must therefore disarm it explicitly, or they are
-// really just re-testing the hedge branch.
-const NO_HEDGE = { hedge: false } as Partial<Settings['resilience']>
 
 describe('localPrewarmEligible', () => {
   it('true when enabled and useFor.suggest is on, with no allowlist restriction', () => {
@@ -77,12 +69,12 @@ describe('localPrewarmEligible', () => {
     expect(localPrewarmEligible(settingsFor({ enabled: false }), null, true, 8)).toBe(false)
   })
 
-  it('false when useFor.suggest is off, cloud is ready, and the hedge is disarmed', () => {
-    // The original gate: never spawn a sidecar for its standing RAM cost when a healthy cloud provider
-    // will serve the next suggest and nothing else would route on-device. Still true with hedge off.
+  it('false when useFor.suggest is off and cloud is ready', () => {
+    // Never spawn a sidecar for its standing RAM cost when a healthy cloud provider will serve the
+    // next suggest and nothing else would route on-device.
     expect(
       localPrewarmEligible(
-        settingsFor({ useFor: { suggest: false, summary: true, vision: true } }, NO_HEDGE),
+        settingsFor({ useFor: { suggest: false, summary: true } }),
         null,
         true,
         8
@@ -90,42 +82,19 @@ describe('localPrewarmEligible', () => {
     ).toBe(false)
   })
 
-  // The hedge (index.ts hedgeDelayMs) starts an on-device leg at t=0 on EVERY interactive ask, so the
-  // "nothing routes here while cloud is healthy" premise no longer holds. Left cold that leg loads
-  // ~730 MB mid-request and loses the race it exists to win, so warming on intent is the whole point.
-  describe('hedge races a local leg on every ask', () => {
-    const noLocalFirst = { useFor: { suggest: false, summary: false, vision: false }, fallback: true }
-
-    it('true even with a healthy cloud provider, when hedge and fallback are both armed', () => {
-      expect(localPrewarmEligible(settingsFor(noLocalFirst), null, true, 8)).toBe(true)
-    })
-
-    it('false once the hedge is disarmed — nothing would race, so nothing to warm', () => {
-      expect(localPrewarmEligible(settingsFor(noLocalFirst, NO_HEDGE), null, true, 8)).toBe(false)
-    })
-
-    it('false when the safety net is disarmed, since the hedge has no local leg to start', () => {
-      expect(localPrewarmEligible(settingsFor({ ...noLocalFirst, fallback: false }), null, true, 8)).toBe(false)
-    })
-
-    it('still respects the org allowlist — data residency beats warm-start latency', () => {
-      expect(localPrewarmEligible(settingsFor(noLocalFirst), ['anthropic'], true, 8)).toBe(false)
-    })
-  })
-
   // MQA-006 (docs/qa/BUG-LEDGER.md): with useFor defaulting OFF, a zero-API-key install never prewarmed,
   // so the fallback always hit a COLD ~730 MB model load and the user's first live suggestion timed out
   // against the 15s suggest budget. Prewarm now also engages when local is the likely server.
   describe('zero-API-key install — local is the likely server (MQA-006)', () => {
-    const fallbackOnly = { useFor: { suggest: false, summary: false, vision: false }, fallback: true }
+    const fallbackOnly = { useFor: { suggest: false, summary: false }, fallback: true }
 
     it('true when the fallback is armed and NO cloud provider is ready', () => {
       expect(localPrewarmEligible(settingsFor(fallbackOnly), null, false, 8)).toBe(true)
     })
 
-    it('still false when a cloud provider IS ready AND the hedge is disarmed', () => {
-      // With the hedge off nothing races on-device, so a healthy cloud provider means no sidecar.
-      expect(localPrewarmEligible(settingsFor(fallbackOnly, NO_HEDGE), null, true, 8)).toBe(false)
+    it('still false when a cloud provider IS ready', () => {
+      // A healthy cloud provider means no sidecar when local is only the fallback.
+      expect(localPrewarmEligible(settingsFor(fallbackOnly), null, true, 8)).toBe(false)
     })
 
     it('false when the fallback is disarmed, even with no cloud provider ready', () => {
@@ -143,9 +112,9 @@ describe('localPrewarmEligible', () => {
     })
   })
 
-  it('is independent of useFor.summary/useFor.vision — only the suggest toggle gates prewarm', () => {
+  it('is independent of useFor.summary — only the suggest toggle gates prewarm', () => {
     expect(
-      localPrewarmEligible(settingsFor({ useFor: { suggest: true, summary: false, vision: false } }), null, true, 8)
+      localPrewarmEligible(settingsFor({ useFor: { suggest: true, summary: false } }), null, true, 8)
     ).toBe(true)
   })
 
@@ -164,7 +133,7 @@ const localRuntimeMock = vi.hoisted(() => ({
   isRunning: vi.fn(() => false),
   getState: vi.fn((): import('./local-runtime').RuntimeState => 'stopped'),
   getActiveModelKey: vi.fn((): string | null => null),
-  start: vi.fn(async () => {}),
+  start: vi.fn(async (_paths: { gguf?: string; mmproj?: string; vision?: boolean }) => {}),
   markActivity: vi.fn(),
   prewarm: vi.fn(),
   baseURL: vi.fn(() => 'http://127.0.0.1:54321/v1'),
@@ -207,11 +176,13 @@ describe('ensureLocalRuntimeStarted', () => {
     await ensureLocalRuntimeStarted('qwen3.5-0.8b')
     expect(localModelsMock.verifyIntegrity).toHaveBeenCalledWith('qwen3.5-0.8b')
     expect(localModelsMock.modelPaths).toHaveBeenCalledWith('qwen3.5-0.8b')
-    expect(localRuntimeMock.start).toHaveBeenCalledWith({
-      gguf: '/models/qwen3.5-0.8b/model.gguf',
-      mmproj: '/models/qwen3.5-0.8b/mmproj.gguf',
-      vision: false
-    })
+    expect(localRuntimeMock.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gguf: '/models/qwen3.5-0.8b/model.gguf',
+        mmproj: '/models/qwen3.5-0.8b/mmproj.gguf'
+      })
+    )
+    expect(localRuntimeMock.start.mock.calls.at(-1)?.[0]).not.toHaveProperty('vision')
     expect(order).toEqual(['verify', 'start'])
   })
 
@@ -221,11 +192,13 @@ describe('ensureLocalRuntimeStarted', () => {
   it('F2: still calls start() (idempotently) when the runtime is already running — the no-op/switch decision belongs to start() now', async () => {
     localRuntimeMock.getState.mockReturnValue('running')
     await ensureLocalRuntimeStarted('qwen3.5-0.8b')
-    expect(localRuntimeMock.start).toHaveBeenCalledWith({
-      gguf: '/models/qwen3.5-0.8b/model.gguf',
-      mmproj: '/models/qwen3.5-0.8b/mmproj.gguf',
-      vision: false
-    })
+    expect(localRuntimeMock.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gguf: '/models/qwen3.5-0.8b/model.gguf',
+        mmproj: '/models/qwen3.5-0.8b/mmproj.gguf'
+      })
+    )
+    expect(localRuntimeMock.start.mock.calls.at(-1)?.[0]).not.toHaveProperty('vision')
   })
 
   // F5 hardening: the integrity re-check only runs once per sidecar spawn (cold start), never on every
@@ -284,7 +257,7 @@ describe('ensureLocalRuntimeStarted', () => {
       allowSpeculativeStart = false
     })
 
-    await ensureLocalRuntimeStarted('qwen3.5-0.8b', false, () => allowSpeculativeStart)
+    await ensureLocalRuntimeStarted('qwen3.5-0.8b', () => allowSpeculativeStart)
 
     expect(localModelsMock.verifyIntegrity).toHaveBeenCalledWith('qwen3.5-0.8b')
     expect(localRuntimeMock.start).not.toHaveBeenCalled()
@@ -323,24 +296,13 @@ describe('local:prewarm handler-gating (composed from the tested primitives abov
     expect(localRuntimeMock.prewarm).not.toHaveBeenCalled()
   })
 
-  it('useFor.suggest off AND hedge disarmed -> no prewarm call, even with localLlm enabled', async () => {
-    // With the hedge armed this DOES warm now (it races an on-device leg on every ask) — the case below
-    // is the one where genuinely nothing would route on-device.
+  it('useFor.suggest off -> no prewarm call, even with localLlm enabled', async () => {
     await runPrewarmHandler(
-      settingsFor({ useFor: { suggest: false, summary: true, vision: true } }, NO_HEDGE),
+      settingsFor({ useFor: { suggest: false, summary: true } }),
       null,
       'THEM: any transcript tail'
     )
     expect(localRuntimeMock.prewarm).not.toHaveBeenCalled()
-  })
-
-  it('useFor.suggest off but hedge armed -> DOES warm, so the raced leg is not cold', async () => {
-    await runPrewarmHandler(
-      settingsFor({ useFor: { suggest: false, summary: true, vision: true }, fallback: true }),
-      null,
-      'THEM: any transcript tail'
-    )
-    expect(localRuntimeMock.prewarm).toHaveBeenCalled()
   })
 
   // F6 hardening: the allowlist gate, end to end through the composed handler.
@@ -407,14 +369,14 @@ describe('M2-0430 — the Stop-time summary warm', () => {
   })
 
   it('is eligible whenever Local summaries serve the recap, even with a ready cloud provider and suggest off', () => {
-    const s = settingsFor({ useFor: { suggest: false, summary: true, vision: false }, fallback: false }, NO_HEDGE)
+    const s = settingsFor({ useFor: { suggest: false, summary: true }, fallback: false })
     expect(localPrewarmEligible(s, null, true, 8, 'summary')).toBe(true)
     // The suggest warm keeps its own gate for the same profile.
     expect(localPrewarmEligible(s, null, true, 8)).toBe(false)
   })
 
   it('still honours the org allowlist and the available-memory floor', () => {
-    const s = settingsFor({ useFor: { suggest: false, summary: true, vision: false } }, NO_HEDGE)
+    const s = settingsFor({ useFor: { suggest: false, summary: true } })
     expect(localPrewarmEligible(s, ['anthropic'], true, 8, 'summary')).toBe(false)
     expect(localPrewarmEligible(s, null, true, PREWARM_MIN_FREE_RAM_GB - 0.1, 'summary')).toBe(false)
   })

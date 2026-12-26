@@ -163,8 +163,8 @@ const REASON_COPY: Readonly<Record<ConversationReason, string>> = {
   meeting_started: 'Conversation stopped. A meeting started.',
   signed_out: 'Sign in to Métis to start a conversation.',
   session_ended: 'Conversation stopped because you signed out.',
-  screen_locked: 'Conversation stopped because your Mac locked.',
-  system_suspend: 'Conversation stopped because your Mac went to sleep.',
+  screen_locked: 'Conversation stopped because the screen locked.',
+  system_suspend: 'Conversation stopped because the computer went to sleep.',
   renderer_reset: 'Conversation stopped because Métis reloaded.',
   window_hidden: 'Show Métis to start a conversation.',
   onboarding_active: 'Finish setting up Métis to start a conversation.',
@@ -201,7 +201,7 @@ export const ConversationSnapshotSchema = z
     idleExpiresAt: z.number().finite().nullable(),
     /** When the hard maximum ends the session. Fixed at start. */
     maxExpiresAt: z.number().finite().nullable(),
-    /** The reply generation: bumps on every new input, so a spoken reply of an older generation is stale. */
+    /** The reply generation: bumps on every new input, so an older window cannot finish this turn. */
     replyGeneration: z.number().int().nonnegative().safe(),
     /** The limits in force and their provenance, so the indicator can label them. */
     limits: z

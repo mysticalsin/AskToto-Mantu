@@ -65,7 +65,7 @@ export function pickVisionBackends(ctx: VisionCheckContext): {
   primary: VisionBackend | null
   failover: VisionBackend | null
 } {
-  const localReady = ctx.localWeightsReady
+  const localReady = ctx.localEnabled && ctx.localWeightsReady
   const onApi = ctx.activeProvider !== 'local' && ctx.apiVisionReady
 
   if (onApi) {
@@ -100,7 +100,10 @@ export function interpretVisionReply(text: string): VisionReplyVerdict {
   const preview = trimmed.slice(0, 160)
   if (!trimmed) return { sawShot: false, preview: '' }
   if (OK_TOKEN.test(trimmed)) {
-    const after = trimmed.replace(OK_TOKEN, '').replace(/^[ :.\-–—]+/, '').trim()
+    const after = trimmed
+      .replace(OK_TOKEN, '')
+      .replace(/^[ :.\-–—]+/, '')
+      .trim()
     if (after.length >= 2 && !REFUSAL.test(after)) return { sawShot: true, preview: after.slice(0, 160) }
     return { sawShot: false, preview }
   }
@@ -123,7 +126,7 @@ export function formatVisionMessage(input: {
   noBackend?: boolean
 }): string {
   if (input.noBackend) {
-    return 'No vision-capable Local AI or API is ready. Open Settings → AI to enable Local AI (weights must be present) or connect a provider that can read images, including a vision-capable Dust agent.'
+    return 'No vision-capable API is ready. Open Settings → AI and connect a provider that can read images, including a vision-capable Dust agent.'
   }
   if (input.ok && input.backendLabel) {
     return input.failedOver

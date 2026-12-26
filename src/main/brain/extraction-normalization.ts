@@ -1,9 +1,12 @@
+import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { BRAIN_EXTRACTION_PROMPT, MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { INJECTION_GUARD } from '@shared/prompts'
 import { alignQuote, extractNumerals, numeralDerivable, verifyNumericFact } from '@shared/grounding'
 import { redactSecrets } from '@shared/redact'
 import { stripContactPii } from '@shared/brain-contact-pii'
 import { localSlotTokens } from '../llm/local'
+import { correctedLater, settleLater } from './later-statements'
+import { allAtOnce, inSteps, type Steps } from './in-steps'
 import { EXTRACTION_REMINDER, fitWindowChars } from './local-extraction-fit'
 import { commitmentKey, pushUnique, slugify } from './store'
 
@@ -17,15 +20,31 @@ export function localExtractionWindowChars(slotTokens: number, reserveChars = 0)
   return fitWindowChars(slotTokens, buildExtractionSystem(EXTRACTION_REMINDER).length + reserveChars, WINDOW_SIZE)
 }
 
-/** The local route sizes windows to its current model slot; cloud routes keep the established limit. */
+/** A meeting of about two hours in one request. Read in pieces, a fact corrected late stays stated as it was first said. */
+const LARGE_WINDOW_SIZE = 120_000
+/** Models known to hold that request. Anything absent (custom endpoints, Cloudflare, Groq, unnamed CLI defaults)
+ *  keeps the small window: a window the model cannot hold leaves the meeting unindexed. */
+const LARGE_CONTEXT_MODELS: Partial<Record<string, RegExp>> = {
+  anthropic: /^claude-/,
+  'claude-cli': /^(sonnet|opus|haiku|claude-)/,
+  openai: /^(gpt-4o|gpt-4\.1|gpt-[56]|o[34])/,
+  gemini: /^gemini-(1\.5|2|3)/,
+  openrouter: /^(anthropic\/claude-|openai\/(gpt-4o|gpt-4\.1|gpt-[56])|google\/gemini-(2|3))/
+}
+
+/** The local route sizes windows to its current model slot; large-context cloud models read a whole meeting.
+ *  The operator relay's request limit is not known to the app, so it keeps the small window. */
 export function extractionWindowSize(
-  first: { provider: string; model: string } | undefined,
+  first: { provider: string; model: string; operatorTransport?: unknown } | undefined,
   reserveChars = 0
 ): {
   size: number
   local: boolean
 } {
-  if (first?.provider !== 'local') return { size: WINDOW_SIZE, local: false }
+  if (first?.provider !== 'local') {
+    const large = !!first && !first.operatorTransport && !!LARGE_CONTEXT_MODELS[first.provider]?.test(first.model)
+    return { size: large ? LARGE_WINDOW_SIZE : WINDOW_SIZE, local: false }
+  }
   try {
     return { size: localExtractionWindowChars(localSlotTokens(first.model), reserveChars), local: true }
   } catch {
@@ -157,7 +176,14 @@ export function combineWindowExtractions(windows: MeetingExtraction[]): MeetingE
   const people: MeetingExtraction['people'] = []
   for (const w of windows) for (const p of w.people) pushUnique(people, p, (x) => slugify(x.name))
   const commitments: MeetingExtraction['commitments'] = []
-  for (const w of windows) for (const c of w.commitments) pushUnique(commitments, c, (x) => commitmentKey(x.text))
+  for (const w of windows) {
+    for (const c of w.commitments) {
+      const at = commitments.findIndex((k) => commitmentKey(k.text) === commitmentKey(c.text))
+      // Windows are in meeting order: a later timing for the same promise and owner is the correction.
+      if (at < 0) commitments.push(c)
+      else if (c.due_hint && commitments[at].by === c.by) commitments[at] = c
+    }
+  }
   const signals: MeetingExtraction['signals'] = []
   for (const w of windows) for (const sig of w.signals) pushUnique(signals, sig, (x) => `${x.kind}|${x.statement}`)
   const missed_signals: MeetingExtraction['missed_signals'] = []
@@ -192,22 +218,65 @@ function stripLanguageMarkers(text: string): string {
   return text.replace(/^_?\[conversation switches to [^\]]+\]_?$/gm, '')
 }
 
-/** Verify numeric facts and commitment quotes against the exact prepared model input. */
-export function verifyExtraction(x: MeetingExtraction, preparedText: string): MeetingExtraction {
-  const grounding = stripLanguageMarkers(preparedText)
-  const numeric_facts = x.numeric_facts.map((f) => {
-    const outcome = verifyNumericFact({ value: f.value, quote: f.quote, unit: f.unit ?? undefined }, grounding)
-    return outcome === 'verified' ? f : { ...f, confidence: 'AMBIGUOUS' as const }
+const HONORIFIC = /^(mr|mrs|ms|miss|dr|prof|m|mme|mlle)\.?$/
+const nameParts = (name: string): string[] => name.trim().toLowerCase().split(/\s+/)
+
+/** Two participants share a first name and a transcript label often carries only that. A full name the model
+ *  chose for a promise is then a guess unless the quoted line says it, or only that one of the two is in the
+ *  speaker labels: keep the first name alone otherwise. */
+function withoutGuessedOwners(x: MeetingExtraction, transcript: string): MeetingExtraction['commitments'] {
+  const fullNames = new Set(
+    x.people
+      .map((p) => nameParts(p.name))
+      .filter((p) => p.length > 1)
+      .map((p) => p.join(' '))
+  )
+  const firsts = [...fullNames].map((n) => n.split(' ')[0])
+  const shared = new Set(firsts.filter((f, i) => firsts.indexOf(f) !== i && !HONORIFIC.test(f)))
+  if (shared.size === 0) return x.commitments
+  const lines = transcript.toLowerCase().split('\n')
+  const labelled = new Set([...transcript.toLowerCase().matchAll(/\(([^()\n]+)\):\*\*/g)].map((m) => m[1]))
+  return x.commitments.map((c) => {
+    const parts = nameParts(c.by)
+    if (parts.length < 2 || !shared.has(parts[0])) return c
+    const present = [...fullNames].filter((n) => n.startsWith(parts[0] + ' ') && labelled.has(n))
+    if (!labelled.has(parts[0]) && present.length === 1 && present[0] === parts.join(' ')) return c
+    const quote = c.quote.toLowerCase()
+    const said = (quote && lines.find((l) => l.includes(quote))) || quote
+    return said.includes(parts.join(' ')) ? c : { ...c, by: c.by.trim().split(/\s+/)[0] }
   })
-  const commitments = x.commitments.map((c) => {
-    if (!c.quote) return c
-    return alignQuote(c.quote, grounding) ? c : { ...c, confidence: 'AMBIGUOUS' as const }
-  })
-  return { ...x, numeric_facts, commitments }
 }
 
+/** Verify numeric facts and commitment quotes against the exact prepared model input. */
+export function verifyExtraction(x: MeetingExtraction, preparedText: string): MeetingExtraction {
+  return allAtOnce(verifySteps(x, preparedText))
+}
+
+/** `verifyExtraction` in small pieces, for `inSteps`: a long meeting takes long enough to freeze the windows. */
+export function* verifySteps(x: MeetingExtraction, preparedText: string): Steps<MeetingExtraction> {
+  const grounding = stripLanguageMarkers(preparedText)
+  // First, what a later statement replaced or took back; what is left is then checked against the transcript.
+  const settled = yield* settleLater(x, grounding)
+  const numeric_facts: MeetingExtraction['numeric_facts'] = []
+  for (const f of settled.numeric_facts) {
+    yield
+    const outcome = verifyNumericFact({ value: f.value, quote: f.quote, unit: f.unit ?? undefined }, grounding)
+    numeric_facts.push(outcome === 'verified' ? f : { ...f, confidence: 'AMBIGUOUS' as const })
+  }
+  const commitments: MeetingExtraction['commitments'] = []
+  for (const c of withoutGuessedOwners(settled, grounding)) {
+    yield
+    commitments.push(!c.quote || alignQuote(c.quote, grounding) ? c : { ...c, confidence: 'AMBIGUOUS' as const })
+  }
+  return { ...settled, numeric_facts, commitments }
+}
+
+/** `verifyExtraction` with turns for the main process, which the windows need. */
+export const verifyInTurns = (x: MeetingExtraction, preparedText: string): Promise<MeetingExtraction> =>
+  inSteps(verifySteps(x, preparedText))
+
 export function verifyDealAmount(amount: Deal['amount'], transcript: string): boolean {
-  if (!amount) return false
+  if (!amount || correctedLater(amount.value, amount.quote, stripLanguageMarkers(transcript))) return false
   return (
     verifyNumericFact(
       { value: amount.value, quote: amount.quote, unit: amount.currency },
@@ -219,6 +288,7 @@ export function verifyDealAmount(amount: Deal['amount'], transcript: string): bo
 export function verifyDealCloseDate(closeDate: Deal['close_date'], transcript: string): boolean {
   if (!closeDate || !closeDate.quote) return false
   if (!alignQuote(closeDate.quote, stripLanguageMarkers(transcript))) return false
+  if (correctedLater(closeDate.value, closeDate.quote, stripLanguageMarkers(transcript))) return false
   const nums = extractNumerals(closeDate.value)
   if (nums.length === 0) return false
   return nums.every((n) => numeralDerivable(n.value, closeDate.quote))
@@ -226,6 +296,11 @@ export function verifyDealCloseDate(closeDate: Deal['close_date'], transcript: s
 
 export function verifyBandEvidence(bandEvidence: string, transcript: string): boolean {
   return !!bandEvidence && !!alignQuote(bandEvidence, stripLanguageMarkers(transcript))
+}
+
+/** The quote when the transcript contains it, else none. With no transcript to check (older callers) it stands. */
+export function groundedQuote(quote: string, preparedText: string | undefined): string {
+  return preparedText === undefined || verifyBandEvidence(quote, preparedText) ? quote : ''
 }
 
 /** Parse model output, discard malformed optional facts and exclude speaker-role pseudo-people. */
@@ -254,8 +329,6 @@ export function parseExtractionPayload(raw: string): MeetingExtraction {
   }
   // MQA-116: role labels from the transcript are not participant identities; keeping them here creates
   // fake people in the graph. Their commitments are routed separately using the original `by` label.
-  result.data.people = result.data.people.filter((p) => !SPEAKER_ROLE_LABELS.has(p.name.trim().toLowerCase()))
+  result.data.people = result.data.people.filter((p) => !isAnonymousSpeakerName(p.name))
   return result.data
 }
-
-const SPEAKER_ROLE_LABELS = new Set(['you', 'them', 'me', 'unknown', 'speaker', 'participant', 'other'])

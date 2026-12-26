@@ -15,7 +15,6 @@ import {
   type SpeechPackProgress,
   type SpeechPackSnapshot
 } from '@shared/speech-pack'
-import type { DownloadTiming } from './download'
 import type { SpeechPackEngine } from './engine'
 import { createSpeechPackEngine } from './engine'
 import type { SpeechPackEvictResult } from '../offload/evict-pack'
@@ -41,59 +40,14 @@ import {
   interruptTransfer,
   selectionBoundIds
 } from './service-auto-backup'
+import type { SpeechPackServiceOptions } from './service-options'
 import { resolveEngineReadinessState } from './service-engine-state'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import { runSpeechPackSelfTest } from './self-test'
 import type { PriorReadyMarker } from './activation-authority'
 import type { PackageRuntimeContract } from './package-contract'
-import {
-  installedOptionalComponents,
-  readLocalModelFacts,
-  resolveOptionalComponents,
-  type LocalModelFacts
-} from './optional-components'
+import { installedOptionalComponents, readLocalModelFacts, resolveOptionalComponents } from './optional-components'
 import { resolveOptionalRuntimeReadiness, runtimeIdsForEngine, runtimeIdsForLocalLlm } from './runtime-components'
-
-export interface SpeechPackServiceOptions {
-  resourcesRoot: string
-  packaged: boolean
-  rootDir: string
-  selectedEngine: () => 'whisper' | 'parakeet' | 'apple'
-  /** Stable opaque identity of the selected engine setting, including away-and-back transitions. */
-  selectionIdentity?: () => string
-  policyAllowsTransfer: () => boolean
-  /** Stable opaque identity for the effective policy; changes invalidate a reviewed plan. */
-  policyIdentity?: () => string
-  /** Force current managed/admin trust only at explicit admission and activation boundaries. */
-  refreshAuthority?: () => boolean | Promise<boolean>
-  /** Fresh trust read for restoration-only renames after an interrupted/revoked activation. */
-  refreshRollbackAuthority?: () => boolean | Promise<boolean>
-  /** Synchronous published identity/policy fence after the rollback trust read. */
-  rollbackAuthorityCurrent?: () => boolean
-  /** Live authoritative capture state; a throwing getter fails closed. */
-  captureActive?: () => boolean
-  /** Stable capture epoch identity, including a capture that starts and ends between status polls. */
-  captureIdentity?: () => string
-  featureEnabled?: () => boolean
-  fixtureWavPath: string
-  createEngine?: (options: Parameters<typeof createSpeechPackEngine>[0]) => SpeechPackEngine
-  components?: readonly SpeechPackComponent[]
-  /** Loaded once at the explicit app startup boundary; immutable for this app process. */
-  packageRuntimeContract?: () => Promise<PackageRuntimeContract>
-  /** Full/development packages keep the established bundled runtime path; lean needs an activated runtime pack. */
-  engineRuntimeReady?: (engine: 'whisper' | 'parakeet' | 'apple') => boolean | Promise<boolean>
-  /** Existing packaged model readiness, separate from a userData speech-pack activation. */
-  engineModelReady?: (engine: 'whisper' | 'parakeet' | 'apple') => boolean | Promise<boolean>
-  shutdownTimeoutMs?: number
-  /** Local LLM registry and runtime facts for the optional-component status (G87); a throw reads as unknown. */
-  localModelFacts?: () => LocalModelFacts | undefined
-  /** Whether the egress policy admits a host; the lean auto-backup refuses when this is absent (fail closed). */
-  hostAllowed?: (host: string) => boolean
-  /** Download timing for this service's engine, for example the lean backup's byte-rate cap. */
-  engineTiming?: Partial<DownloadTiming>
-  /** The lean auto-backup's current status for the snapshot; absent when there is no backup. */
-  backupStatus?: () => SpeechPackSnapshot['backup'] | null
-}
 
 interface InstallPlanRecord {
   plan: Extract<SpeechPackPlanPreviewResult, { ok: true }>['plan']
@@ -140,7 +94,6 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   const resumeScope = randomUUID()
   let backupResumeScope: string | undefined
   const installPlans = new Map<string, InstallPlanRecord>()
-  let packageContractPromise: Promise<PackageRuntimeContract> | null = null
 
   const currentPolicyIdentity = (): string | null => {
     try {
@@ -198,6 +151,13 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     const boundIdentity = rollbackMarkerIdentity.get(authority)
     if (boundIdentity === undefined) rollbackMarkerIdentity.set(authority, identity)
     return rollbackMarkerIdentity.get(authority) === identity ? authority : null
+  }
+  // The one release of a transaction's lease: the engine's settled jobs and the admissions the engine declined.
+  const settleTransaction = (id: SpeechPackComponentId, transaction: symbol): void => {
+    if (rollbackAuthority.get(id)?.transaction !== transaction) return
+    rollbackAuthority.delete(id)
+    activity.delete(id)
+    activeAuthority.delete(id)
   }
   let observedSelectionIdentity = currentSelectionIdentity()
   let observedPolicyIdentity = currentPolicyIdentity()
@@ -259,12 +219,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       },
       authorizeRollbackCurrent: (id, marker, transaction) =>
         rollbackTicket(id, marker, transaction) !== null && (options.rollbackAuthorityCurrent?.() ?? true),
-      onTransactionSettled: (id, transaction) => {
-        if (rollbackAuthority.get(id)?.transaction !== transaction) return
-        rollbackAuthority.delete(id)
-        activity.delete(id)
-        activeAuthority.delete(id)
-      }
+      onTransactionSettled: settleTransaction
     })
     unsubscribe = engine.subscribe(({ id, state, freshlyVerified }) => {
       const manifestIdentity = componentManifestIdentity(byId.get(id) as SpeechPackComponent)
@@ -376,6 +331,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       components: rows,
       optionalComponents: resolveOptionalComponents({
         contract: packageContract,
+        onDisk: await options.modelsOnDisk?.().catch(() => undefined),
         installed: installedOptionalComponents(rows),
         speechRows: rows,
         localModel: readLocalModelFacts(options.localModelFacts)
@@ -385,27 +341,20 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     })
   }
 
+  /** Asked every time: the provider keeps the answer, and its check of the files can still change it. */
   async function currentPackageContract(): Promise<PackageRuntimeContract> {
-    if (packageContractPromise === null) {
-      packageContractPromise = (async (): Promise<PackageRuntimeContract> => {
-        if (options.packageRuntimeContract) return options.packageRuntimeContract()
-        if (!options.packaged) return { status: 'development', profile: 'development', inventory: null }
-        return {
-          status: 'invalid',
-          reason: 'inventory-invalid',
-          profile: null,
-          inventory: null
-        }
-      })().catch(
-        (): PackageRuntimeContract => ({
-          status: 'invalid',
-          reason: 'inventory-invalid',
-          profile: null,
-          inventory: null
-        })
-      )
+    const invalid: PackageRuntimeContract = {
+      status: 'invalid',
+      reason: 'inventory-invalid',
+      profile: null,
+      inventory: null
     }
-    return packageContractPromise
+    try {
+      if (options.packageRuntimeContract) return await options.packageRuntimeContract()
+      return options.packaged ? invalid : { status: 'development', profile: 'development', inventory: null }
+    } catch {
+      return invalid
+    }
   }
 
   const planPreview = async (value: unknown): Promise<SpeechPackPlanPreviewResult> => {
@@ -638,6 +587,16 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       selectionIdentity: record.selectionIdentity,
       captureIdentity: record.captureIdentity
     })
+    const before = instance.getState(component.id)
+    if (request.action === 'repair') instance.repair(component.id, transaction)
+    else instance.enqueue([component.id], component.id, transaction)
+    // The engine stores a new state for every component it admits (queued, or already downloading when its queue
+    // was idle) and nothing for one it leaves alone (ready in memory, moving, or being evicted): that one has no
+    // job and never settles, so its lease is released here instead of at restart.
+    if (instance.getState(component.id) === before) {
+      settleTransaction(component.id, transaction)
+      return SpeechPackActionResultSchema.parse({ ok: false, reason: 'busy' })
+    }
     currentProgress = {
       componentId: component.id,
       manifestIdentity: record.plan.missingComponents[0].manifestIdentity,
@@ -645,8 +604,6 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       bytesTotal: componentDownloadBytes(component),
       state: 'queued'
     }
-    if (request.action === 'repair') instance.repair(component.id, transaction)
-    else instance.enqueue([component.id], component.id, transaction)
     return SpeechPackActionResultSchema.parse({ ok: true })
   }
 
@@ -676,6 +633,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
     component: () => byId.get(AUTO_BACKUP_COMPONENT_ID),
     rootDir: options.rootDir,
     closing: () => closing,
+    settleTransaction,
     pendingAdmissions,
     activity,
     activeAuthority,
@@ -713,7 +671,10 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       const nextIdentity = currentPolicyIdentity()
       const identityChanged = nextIdentity !== observedPolicyIdentity
       observedPolicyIdentity = nextIdentity
-      if (!identityChanged && nextIdentity !== null && policyAllows() && featureEnabled()) return
+      // The install flag gates reviewed installs only. The lean automatic backup runs with it off, so a flag-off poll
+      // tick is not a policy change (it paused the backup one second into every attempt).
+      const flagBlocks = !featureEnabled() && selectionBoundIds(activity, activeAuthority).length > 0
+      if (!identityChanged && nextIdentity !== null && policyAllows() && !flagBlocks) return
       authorityRevision += 1
       installPlans.clear()
       if (engine) for (const id of activity) interruptTransfer(engine, id, activeAuthority)
@@ -775,6 +736,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
   }
 }
 
+export type { SpeechPackServiceOptions } from './service-options'
 export type SpeechPackService = ReturnType<typeof createSpeechPackService>
 export type {
   SpeechPackActionRequest,

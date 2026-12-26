@@ -20,6 +20,10 @@ import {
   type MeetingExtraction,
   type ProvenantField
 } from '@shared/brain'
+import { EMPTY_VELOCITY, isDismissedSuggestion, mirrorProvenant } from '@shared/provenance-dismiss'
+import { applyFieldDismiss } from './field-dismiss-apply'
+import { foldProvenant } from './corrections-fold'
+import { dismissFingerprinter } from './field-dismiss-fp'
 import { readSavedFile, decodeSaved, resolveMeetingsFolder } from '../transcripts'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mainLog } from '../logger'
@@ -30,7 +34,6 @@ import {
   commitmentKey,
   pushUnique,
   pushSuperseded,
-  outranks,
   eqStrict,
   eqVelocity,
   eqAmount,
@@ -48,8 +51,9 @@ import {
   writeGraph,
   listEntities
 } from './store'
-import { cachedAliasMap } from './alias-map-cache'
+import { cachedAliasMap, entityAliasMap, type AliasEntry, type AliasMap } from './alias-map-cache'
 import { acceptIsStale, VALUE_CHANGED_ERROR } from './field-provenance'
+import { changedSinceMerge, renamedByMerge, restoreRenamed } from './merge-undo'
 import { laterEditTouchesMerge, UNMERGE_BLOCKED_ERROR } from './unmerge-guard'
 
 export { readFieldProvenance } from './field-provenance'
@@ -71,7 +75,6 @@ export { readFieldProvenance } from './field-provenance'
  * back in, so a rebuild reproduces byte-identical provenance dates instead of "now".
  */
 
-const ENTITY_KINDS = ['person', 'account', 'deal'] as const
 const CORRECTIONS_REL = 'corrections.json'
 // MI-2.5 review Fix 1: a durable sentinel written the moment a corrupt journal is detected+quarantined.
 // Its EXISTENCE is what keeps corrections "blocked" across process restarts and across the very next
@@ -145,7 +148,7 @@ export function clearJournalCorruptionLock(s: Settings): boolean {
  *  array position it was read at, and every rewrite of corrections.json puts it back exactly there. */
 type UnrecognizedEntry = { index: number; item: unknown }
 
-type ParsedJournalFile =
+export type ParsedJournalFile =
   | { status: 'absent' }
   | { status: 'unreadable' }
   | { status: 'corrupt' }
@@ -180,6 +183,10 @@ function parseJournalFile(path: string): ParsedJournalFile {
     // unreadable, NEVER corruption (which would arm the durable lock and permanently block corrections).
     return { status: 'unreadable' }
   }
+  return parseJournalBytes(buf, path)
+}
+
+export function parseJournalBytes(buf: Buffer, path: string): ParsedJournalFile {
   // 0 raw bytes on disk: a genuinely empty/torn file has no content to preserve — an empty journal, never
   // a corruption. (Deliberately distinct from a >0-byte file that merely DECODES to '' just below.)
   if (buf.length === 0) return { status: 'absent' }
@@ -227,7 +234,7 @@ export function journalToWrite(entries: CorrectionEntry[], unrecognized: Unrecog
  *  resolved copy is renamed to `<origname>.merged-<ts>.json`, a set-aside corrupt copy to
  *  `corrections.corrupt-conflict-<origname>-<ts>.json`; a prefix match would re-process both on every
  *  subsequent call. */
-function isConflictCopyName(f: string): boolean {
+export function isConflictCopyName(f: string): boolean {
   return (
     f !== CORRECTIONS_REL &&
     f.startsWith('corrections') &&
@@ -316,12 +323,20 @@ function mergeJournalSources(sources: Array<{ sourceId: string; entries: Correct
  *  the write-path gate that also persists the resolution. */
 export function readCorrectionsJournal(s: Settings): CorrectionEntry[] {
   const root = brainDir(s)
-  const primary = parseJournalFile(join(root, CORRECTIONS_REL))
-  const conflictNames = listConflictCopyNames(s)
-  if (conflictNames.length === 0) return primary.status === 'ok' ? primary.entries : []
+  return journalFrom(
+    parseJournalFile(join(root, CORRECTIONS_REL)),
+    listConflictCopyNames(s).map((name) => [name, parseJournalFile(join(root, name))])
+  )
+}
+
+/** The journal as read: the primary file with any conflict copies unioned into it. */
+export function journalFrom(
+  primary: ParsedJournalFile,
+  copies: ReadonlyArray<readonly [string, ParsedJournalFile]>
+): CorrectionEntry[] {
+  if (copies.length === 0) return primary.status === 'ok' ? primary.entries : []
   const sources = [{ sourceId: '__primary__', entries: primary.status === 'ok' ? primary.entries : [] }]
-  for (const name of conflictNames) {
-    const parsed = parseJournalFile(join(root, name))
+  for (const [name, parsed] of copies) {
     if (parsed.status === 'ok') sources.push({ sourceId: name, entries: unerasedEntries(parsed.entries) })
   }
   return mergeJournalSources(sources)
@@ -469,7 +484,7 @@ export async function readCorrectionsJournalSafe(
  *  runs inside withEntityLock, so nothing else can have appended between that read and this write. It is
  *  passed whole rather than as bare entries so this rewrite always carries the unrecognized entries back
  *  to disk with it (MQA-016). */
-async function appendCorrectionEntry(
+export async function appendCorrectionEntry(
   s: Settings,
   entry: CorrectionEntry,
   gate: CorrectionsJournalGate
@@ -524,45 +539,10 @@ function readRawEntityFile(s: Settings, kind: EntityKind, slug: string): unknown
 /** Tombstone writes DO go through the shared writeJson (unlike the raw read above) — a write always
  *  invalidates store.ts's cache for this path, which is exactly what every later typed reader needs. */
 function writeRawEntityFile(s: Settings, kind: EntityKind, slug: string, value: unknown): Promise<void> {
-  ensureV1Backup(s)
-  return writeJson(s, join('entities', kind, `${slug}.json`), value)
+  return ensureV1Backup(s, () => writeJson(s, join('entities', kind, `${slug}.json`), value))
 }
 
-interface Tombstone {
-  schema_version: number
-  id: string
-  merged_into: string
-}
-
-function asTombstone(v: unknown): Tombstone | null {
-  if (
-    v &&
-    typeof v === 'object' &&
-    typeof (v as Record<string, unknown>).merged_into === 'string' &&
-    typeof (v as Record<string, unknown>).id === 'string'
-  ) {
-    return v as Tombstone
-  }
-  return null
-}
-
-/** Follow a chain of tombstones to the current live id, cycle-guarded. Merges only ever tombstone a
- *  LIVE entity (applyMerge refuses when either side is already merged away), so a chain longer than one
- *  hop only arises from a later, separate merge of the same target — still resolved iteratively here. */
-function resolveTombstone(s: Settings, kind: EntityKind, id: string): string {
-  const seen = new Set<string>([id])
-  let current = id
-  for (;;) {
-    const tomb = asTombstone(readRawEntityFile(s, kind, current))
-    if (!tomb) return current
-    if (seen.has(tomb.merged_into)) return current // cycle guard — bail at the last good id
-    seen.add(tomb.merged_into)
-    current = tomb.merged_into
-  }
-}
-
-export type AliasEntry = { kind: EntityKind; id: string; displayName: string }
-export type AliasMap = Map<string, AliasEntry>
+export type { AliasEntry, AliasMap }
 
 /**
  * Build the alias map from the ENTITY FILES on disk: every entity's `aliases[]` (which already includes
@@ -586,31 +566,10 @@ export type AliasMap = Map<string, AliasEntry>
  * alike, so the two paths converge regardless of which one baked a given string first.
  */
 export function readEntityAliasMap(s: Settings): AliasMap {
-  const map: AliasMap = new Map()
-  const set = (alias: string, entry: AliasEntry): void => {
-    const key = slugify(alias)
-    if (key) map.set(key, entry)
-  }
-  for (const kind of ENTITY_KINDS) {
-    for (const slug of listEntities(s, kind)) {
-      const raw = readRawEntityFile(s, kind, slug)
-      const tomb = asTombstone(raw)
-      if (tomb) {
-        const liveId = resolveTombstone(s, kind, slug)
-        const liveRaw = readRawEntityFile(s, kind, liveId) as { name?: unknown } | null
-        const liveName = liveRaw && typeof liveRaw.name === 'string' ? liveRaw.name : null
-        if (liveName) set(tomb.id, { kind, id: liveId, displayName: liveName })
-        continue
-      }
-      const obj = raw as { id?: unknown; name?: unknown; aliases?: unknown } | null
-      if (!obj || typeof obj.name !== 'string') continue
-      const id = typeof obj.id === 'string' && obj.id ? obj.id : slug
-      const aliases = Array.isArray(obj.aliases) ? obj.aliases.filter((a): a is string => typeof a === 'string') : []
-      set(obj.name, { kind, id, displayName: obj.name })
-      for (const alias of aliases) set(alias, { kind, id, displayName: obj.name })
-    }
-  }
-  return map
+  return entityAliasMap(
+    (kind) => listEntities(s, kind),
+    (kind, slug) => readRawEntityFile(s, kind, slug)
+  )
 }
 
 /**
@@ -665,7 +624,7 @@ export function aliasMapFromJournal(entries: CorrectionEntry[]): AliasMap {
       map.set(k, next)
       toSet.add(k)
     }
-    byTarget.delete(fromTk)
+    if (fromTk !== toTk) byTarget.delete(fromTk)
   }
   const annulled = new Set<number>()
   for (const e of entries) if (e.kind === 'entity_unmerge') annulled.add(e.payload.targetSeq)
@@ -799,11 +758,8 @@ function unionAliases(existing: string[], additions: string[]): string[] {
 
 // ── entity_rename ────────────────────────────────────────────────────────────
 
-/** Normalized "known surface forms" of an entity right before a rename mutates its own aliases: the old
- *  name plus every alias already on file (itself accumulated from earlier renames/merges). This is the
- *  match set the retroactive sweep below uses to decide whether an already-baked display string
- *  elsewhere is "about this entity" — slugify-normalized, matching every other alias lookup in this
- *  file, so an accented/cased variant still matches. */
+/** The old name plus every alias, slugified: what the sweep below matches baked display strings against, so an
+ *  accented or cased variant still matches. */
 function surfaceFormKeys(oldName: string, priorAliases: string[]): Set<string> {
   const keys = new Set<string>()
   for (const name of [oldName, ...priorAliases]) {
@@ -980,45 +936,6 @@ export async function renameEntity(
 
 // ── entity_merge / entity_unmerge ────────────────────────────────────────────
 
-/**
- * Fold one provenant field at merge time — the deterministic winner between the two sides' candidates
- * (reviewer IMPORTANT 2: without this, a source-only field like from.role='CFO' silently vanished into
- * the snapshot). Precedence, in order:
- *   1. A side with no candidate loses to a side with one (source-only fields survive the merge).
- *   2. pinned/edited beats extracted/verified — a human's judgement beats the machine's.
- *   3. BOTH pinned/edited → `into` wins: the human chose the merge direction, so the surviving
- *      entity's own pin is the one they kept.
- *   4. Otherwise (both machine): the existing `outranks` total order (confidence tier, date,
- *      source_file) — the same winner a rebuild's per-meeting mergeProvenant would elect, which is
- *      what keeps rebuild + replay convergent with a live merge.
- * The loser's value (when different) and both sides' superseded histories fold into the winner's
- * `superseded` via pushSuperseded — the existing dedupe/cap/sort semantics, unchanged.
- */
-function foldProvenant<T>(
-  fromField: ProvenantField<T> | undefined,
-  intoField: ProvenantField<T> | undefined,
-  valuesEqual: (a: T, b: T) => boolean
-): ProvenantField<T> | undefined {
-  if (!fromField) return intoField
-  if (!intoField) return fromField
-  const humanFrom = fromField.state === 'pinned' || fromField.state === 'edited'
-  const humanInto = intoField.state === 'pinned' || intoField.state === 'edited'
-  const intoWins = humanFrom === humanInto ? (humanInto ? true : !outranks(fromField, intoField)) : humanInto
-  const winner = intoWins ? intoField : fromField
-  const loser = intoWins ? fromField : intoField
-  let superseded = winner.superseded
-  for (const e of loser.superseded) superseded = pushSuperseded(superseded, e, winner.value, valuesEqual)
-  if (!valuesEqual(loser.value, winner.value)) {
-    superseded = pushSuperseded(
-      superseded,
-      { value: loser.value, date: loser.date, source_file: loser.source_file, confidence: loser.confidence },
-      winner.value,
-      valuesEqual
-    )
-  }
-  return { ...winner, superseded }
-}
-
 async function applyMerge(
   s: Settings,
   payload: { kind: EntityKind; fromId: string; intoId: string },
@@ -1049,6 +966,7 @@ async function applyMerge(
   // Mutate a clone, never `into` itself — see cloneEntity's doc comment (readTypedEntity can return the
   // SAME cached reference as an earlier, unrelated read of this same file).
   const target = cloneEntity(into)
+  const fp = await dismissFingerprinter(s)
 
   target.aliases = unionAliases(target.aliases, [...from.aliases, from.name, from.id])
 
@@ -1060,10 +978,10 @@ async function applyMerge(
     for (const q of f.quotes) pushUnique(t.quotes, q, (x) => `${x.quote}|${x.meeting}`)
     for (const st of f.stance_trail) pushUnique(t.stance_trail, st, (x) => x.meeting + x.statement)
     // Provenance fold + plain-field mirror (the sidecar sync invariant holds through a merge too).
-    t.role_provenance = foldProvenant(f.role_provenance, t.role_provenance, eqStrict)
-    if (t.role_provenance) t.role = t.role_provenance.value
-    t.org_provenance = foldProvenant(f.org_provenance, t.org_provenance, eqStrict)
-    if (t.org_provenance) t.account = t.org_provenance.value
+    t.role_provenance = foldProvenant(f.role_provenance, t.role_provenance, eqStrict, fp)
+    if (t.role_provenance) t.role = mirrorProvenant<string | null>(t.role_provenance, null)
+    t.org_provenance = foldProvenant(f.org_provenance, t.org_provenance, eqStrict, fp)
+    if (t.org_provenance) t.account = mirrorProvenant<string | null>(t.org_provenance, null)
   } else if (payload.kind === 'account') {
     const f = from as AccountEntity
     const t = target as AccountEntity
@@ -1072,9 +990,9 @@ async function applyMerge(
     for (const d of f.deals) pushUnique(t.deals, d, (x) => x)
     for (const w of f.win_reasons) pushUnique(t.win_reasons, w, (x) => x.statement + x.meeting)
     for (const l of f.loss_reasons) pushUnique(t.loss_reasons, l, (x) => x.statement + x.meeting)
-    t.sector_provenance = foldProvenant(f.sector_provenance, t.sector_provenance, eqStrict)
+    t.sector_provenance = foldProvenant(f.sector_provenance, t.sector_provenance, eqStrict, fp)
     if (t.sector_provenance) {
-      t.sector = t.sector_provenance.value
+      t.sector = mirrorProvenant(t.sector_provenance, 'other')
       t.sector_confidence = t.sector_provenance.confidence
     }
   } else {
@@ -1085,21 +1003,23 @@ async function applyMerge(
     for (const sig of f.signals) pushUnique(t.signals, sig, (x) => x.meeting + x.statement)
     for (const ms of f.missed_signals) pushUnique(t.missed_signals, ms, (x) => x.meeting + x.statement)
     for (const fb of f.feedback) pushUnique(t.feedback, fb, (x) => x.meeting + x.note)
-    t.stage_provenance = foldProvenant(f.stage_provenance, t.stage_provenance, eqStrict)
-    if (t.stage_provenance) t.stage = t.stage_provenance.value
+    t.stage_provenance = foldProvenant(f.stage_provenance, t.stage_provenance, eqStrict, fp)
+    if (t.stage_provenance) t.stage = mirrorProvenant(t.stage_provenance, '')
     t.win_likelihood_band_provenance = foldProvenant(
       f.win_likelihood_band_provenance,
       t.win_likelihood_band_provenance,
-      eqStrict
+      eqStrict,
+      fp
     )
     if (t.win_likelihood_band_provenance) {
-      t.win_likelihood_band = t.win_likelihood_band_provenance.value
-      t.band_evidence = t.win_likelihood_band_provenance.quote ?? ''
+      const bandDismissed = isDismissedSuggestion(t.win_likelihood_band_provenance)
+      t.win_likelihood_band = bandDismissed ? null : t.win_likelihood_band_provenance.value
+      t.band_evidence = bandDismissed ? '' : (t.win_likelihood_band_provenance.quote ?? '')
     }
-    t.velocity_provenance = foldProvenant(f.velocity_provenance, t.velocity_provenance, eqVelocity)
-    if (t.velocity_provenance) t.velocity = t.velocity_provenance.value
-    t.amount = foldProvenant(f.amount, t.amount, eqAmount)
-    t.close_date = foldProvenant(f.close_date, t.close_date, eqStrict)
+    t.velocity_provenance = foldProvenant(f.velocity_provenance, t.velocity_provenance, eqVelocity, fp)
+    if (t.velocity_provenance) t.velocity = mirrorProvenant(t.velocity_provenance, { ...EMPTY_VELOCITY })
+    t.amount = foldProvenant(f.amount, t.amount, eqAmount, fp)
+    t.close_date = foldProvenant(f.close_date, t.close_date, eqStrict, fp)
   }
 
   await writeTypedEntity(s, payload.kind, payload.intoId, target)
@@ -1125,9 +1045,8 @@ async function applyMerge(
   else if (payload.kind === 'account') await sweepAccountNameDependents(s, target.name, fromSurfaceForms)
   else await sweepDealNameDependents(s, target.name, fromSurfaceForms)
 
-  // Rewrite graph edges fromId -> intoId (never touches nodes — an orphaned fromId node is harmless and
-  // out of this task's scope), dropping any resulting self-loop and de-duping exactly like ingest.ts's
-  // own addEdge does.
+  // Rewrite graph edges fromId -> intoId, drop self-loops/dupes, and prune the merged-away fromNode
+  // so no ghost duplicate node remains in graph.nodes.
   const graph = readGraph(s)
   const fromNode = `${payload.kind}:${payload.fromId}`
   const intoNode = `${payload.kind}:${payload.intoId}`
@@ -1136,8 +1055,10 @@ async function applyMerge(
     .filter((e) => e.from !== e.to)
   const deduped: typeof rewritten = []
   for (const e of rewritten) pushUnique(deduped, e, (x) => `${x.from}|${x.to}|${x.rel}`)
-  graph.edges = deduped
-  await writeGraph(s, graph)
+  await writeGraph(s, {
+    nodes: graph.nodes.filter((n) => n.id !== fromNode),
+    edges: deduped
+  })
 
   return { ok: true, snapshot }
 }
@@ -1149,7 +1070,7 @@ async function applyMerge(
 function precheckMerge(
   s: Settings,
   payload: { kind: EntityKind; fromId: string; intoId: string }
-): { ok: true; snapshot: { fromEntity: unknown; intoEntity: unknown } } | { ok: false; error: string } {
+): { ok: true; snapshot: { fromEntity: unknown; intoEntity: unknown; undo: unknown } } | { ok: false; error: string } {
   if (payload.fromId === payload.intoId) return { ok: false, error: 'Cannot merge an entity into itself.' }
   const from = readTypedEntity(s, payload.kind, payload.fromId)
   const into = readTypedEntity(s, payload.kind, payload.intoId)
@@ -1157,7 +1078,11 @@ function precheckMerge(
   if (!into) return { ok: false, error: 'Target entity not found.' }
   return {
     ok: true,
-    snapshot: { fromEntity: JSON.parse(JSON.stringify(from)), intoEntity: JSON.parse(JSON.stringify(into)) }
+    snapshot: {
+      fromEntity: JSON.parse(JSON.stringify(from)),
+      intoEntity: JSON.parse(JSON.stringify(into)),
+      undo: renamedByMerge(s, payload, from, into.name)
+    }
   }
 }
 
@@ -1207,11 +1132,8 @@ type ResolvedUnmerge = {
   intoEntity: PersonEntity | AccountEntity | DealEntity
 }
 
-/** Read-only validation for an unmerge — finds the target `entity_merge` entry, confirms it carries a
- *  snapshot, and schema-parses both sides. Split out from applyUnmerge (Fix D) so unmergeEntities can run
- *  this BEFORE appending the journal entry (the commit point must precede the mutation), while
- *  replayCorrections' call into applyUnmerge still gets the identical validation, once, not a second
- *  parallel implementation of it. */
+/** Read-only validation for an unmerge: finds the `entity_merge` entry, confirms it carries a snapshot and parses
+ *  both sides. Separate from applyUnmerge so the journal entry can commit before the mutation (Fix D). */
 function resolveUnmergeRestore(
   payload: { targetSeq: number },
   journal: CorrectionEntry[]
@@ -1220,10 +1142,8 @@ function resolveUnmergeRestore(
     (e): e is Extract<CorrectionEntry, { kind: 'entity_merge' }> =>
       e.seq === payload.targetSeq && e.kind === 'entity_merge'
   )
-  // MQA-016: a journal that reached this build with a duplicated seq (written by a pre-fix build, or by a
-  // fork resolved elsewhere) makes "Undo" ambiguous — and applyUnmerge whole-file overwrites BOTH sides
-  // from the snapshot, so picking the first match silently restores an unrelated pair of entities over
-  // their current state. Refuse instead; nothing is restored and nothing is journaled.
+  // MQA-016: a duplicated seq makes Undo ambiguous, and the first match could restore an unrelated pair over their
+  // current state. Refuse instead; nothing is restored and nothing is journaled.
   if (matches.length > 1) {
     return {
       ok: false,
@@ -1250,15 +1170,12 @@ async function applyUnmerge(
   const { entry, fromEntity, intoEntity } = resolved.resolved
   await writeTypedEntity(s, entry.payload.kind, entry.payload.fromId, fromEntity)
   await writeTypedEntity(s, entry.payload.kind, entry.payload.intoId, intoEntity)
+  await restoreRenamed(s, entry.payload.kind, intoEntity.name, entry.snapshot?.undo)
   return { ok: true }
 }
 
-/** Restore both entity files from the `entity_merge` journal entry at `targetSeq`, exactly as they were
- *  before that merge — un-tombstoning the source. Refuses (never partially applies) when the target
- *  entry doesn't exist, carries no snapshot, or (Q05 / D8-8) when any later journal entry touched either
- *  side: the restore is a point-in-time snapshot, so it would discard that later edit. Graph edges and the
- *  merge-time dependents repaint are NOT reverted; a rebuild replays the merge, the sweep and this unmerge
- *  in order, so live and rebuilt dependents converge anyway. */
+/** Puts both records and what the merge renamed back. Refuses, never partially, when the merge entry is unusable or
+ *  either side changed since (Q05 / D8-8): an edit, or a meeting read into the target. */
 export async function unmergeEntities(
   s: Settings,
   payload: { targetSeq: number }
@@ -1269,7 +1186,10 @@ export async function unmergeEntities(
     if (!gate.ok) return { ok: false, error: gate.error }
     const resolved = resolveUnmergeRestore(payload, gate.entries)
     if (!resolved.ok) return { ok: false, error: resolved.error }
-    if (laterEditTouchesMerge(gate.entries, resolved.resolved.entry)) return { ok: false, error: UNMERGE_BLOCKED_ERROR }
+    const { entry, fromEntity, intoEntity } = resolved.resolved
+    const target = readTypedEntity(s, entry.payload.kind, entry.payload.intoId)
+    if (laterEditTouchesMerge(gate.entries, entry) || changedSinceMerge(target, fromEntity, intoEntity))
+      return { ok: false, error: UNMERGE_BLOCKED_ERROR }
     await appendCorrectionEntry(s, { seq: 0, at, kind: 'entity_unmerge', payload }, gate)
     const r = await applyUnmerge(s, payload, gate.entries)
     if (!r.ok) return { ok: false, error: r.error }
@@ -1597,6 +1517,14 @@ export async function replayCorrections(s: Settings): Promise<{ applied: number;
             r = await applyFieldUpdate(s, { ...entry.payload, id: resolvedId }, entry.at, {
               foldOntoSurvivor: mergedAway
             })
+            break
+          }
+          case 'field_dismiss': {
+            // Same merge-survivor redirect as field_update: the dismissal lands on whichever entity now
+            // holds the field, so a rebuild keeps the value dismissed there too.
+            const hit = journalAliases.get(slugify(entry.payload.id))
+            const resolvedId = hit && hit.kind === entry.payload.kind ? hit.id : entry.payload.id
+            r = await applyFieldDismiss(s, { ...entry.payload, id: resolvedId })
             break
           }
           case 'commitment_reject': {

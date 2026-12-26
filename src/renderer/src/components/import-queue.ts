@@ -14,6 +14,10 @@ const RANK: Record<ImportJobView['state'], number> = {
   cancelled: 4
 }
 
+/** Shown the moment Import meetings is clicked: the native file window can open behind the app or on another screen. */
+export const PICKER_OPEN_NOTICE = 'Choose one or more recordings in the file window.'
+export const PICKER_CANCELLED_NOTICE = 'No recordings were chosen.'
+
 /** Tokens the renderer may start — never paths. */
 export function pickedFiles(result: ImportAudioPickResult): ImportAudioPickedFile[] {
   if (result.files?.length) return result.files
@@ -87,5 +91,7 @@ export function isImportDropFile(file: { type?: string; name?: string }): boolea
   const type = (file.type || '').toLowerCase()
   if (type.startsWith('audio/') || type.startsWith('video/')) return true
   const name = (file.name || '').toLowerCase()
-  return /\.(wav|mp3|m4a|aac|ogg|flac|aiff|aif|webm|opus|wma|amr|3gp|mp4|mov|m4v|mkv)$/.test(name)
+  return /\.(wav|mp3|m4a|m4b|m4p|aac|ogg|oga|flac|aiff|aif|aifc|caf|alac|webm|opus|wma|amr|3gp|3ga|3gpp|3g2|spx|ac3|eac3|dts|mka|mp2|mpga|mpa|wv|ape|mpc|au|snd|gsm|dss|ds2|qcp|mp4|mov|m4v|mkv|avi|wmv|mpeg|mpg|ts|mts|m2ts|flv|f4v|asf|mxf)$/.test(
+    name
+  )
 }

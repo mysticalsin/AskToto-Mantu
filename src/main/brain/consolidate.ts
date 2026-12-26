@@ -15,6 +15,9 @@ import { getSettings } from '../store'
 import { loadJson, readJson, writeJson } from './store'
 import { startBackfill, type BackfillStartResult } from './ingest'
 import { auditLog, mainLog } from '../logger'
+import { currentPartitionId } from '../memory-partition/memory-access'
+import { runCoachDreamingMaintenance } from '../features/live-coach/coach-dreaming'
+import { whenUnattendedMayRun } from '../infra/scheduler/meeting-quiet'
 
 const STATE_FILE = 'consolidate-state.json'
 
@@ -77,7 +80,7 @@ async function canConsolidateTodayAsync(s: Settings, now = Date.now()): Promise<
 export async function recordConsolidationPass(s: Settings, now = Date.now()): Promise<ConsolidateState> {
   const prev = await loadState(s, now)
   const next: ConsolidateState = { date: todayKey(now), passes: prev.passes + 1, lastRunAt: now }
-  await writeJson(s, STATE_FILE, next)
+  await writeJson(s, STATE_FILE, next, { bumpWriteGen: false })
   auditLog('brain.consolidation', { passes: next.passes, maxPerDay: s.brainConsolidation.maxPassesPerDay })
   return next
 }
@@ -85,8 +88,8 @@ export async function recordConsolidationPass(s: Settings, now = Date.now()): Pr
 export interface ConsolidationRunResult {
   ran: boolean
   queued: number
-  /** Present when brainConsolidation.enabled is false or today's pass budget is already spent. */
-  reason?: 'disabled' | 'budget-spent' | 'in-flight'
+  /** Present when brainConsolidation.enabled is false, memory is closed (signed-out), or today's pass budget is spent. */
+  reason?: 'disabled' | 'budget-spent' | 'in-flight' | 'memory-closed'
 }
 
 /** Process-wide single-flight — overlapping hourly ticks (or a manual trigger racing the timer) must
@@ -102,6 +105,10 @@ let consolidating = false
  * (infra/scheduler/policy.ts).
  */
 export async function runConsolidationIfDue(s: Settings = getSettings()): Promise<ConsolidationRunResult> {
+  await whenUnattendedMayRun('consolidate')
+  if (!currentPartitionId()) return { ran: false, queued: 0, reason: 'memory-closed' }
+  // Piggyback anonymized Live Coach 14-day clue maintenance even when batch LLM consolidation is off.
+  await runCoachDreamingMaintenance(s).catch(() => undefined)
   if (!s.brainConsolidation.enabled) return { ran: false, queued: 0, reason: 'disabled' }
   if (!(await canConsolidateTodayAsync(s))) return { ran: false, queued: 0, reason: 'budget-spent' }
   if (consolidating) return { ran: false, queued: 0, reason: 'in-flight' }

@@ -2,12 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DashboardData } from '../types/data'
 import {
   brainStatusIsWorking,
+  READ_AGAIN_AFTER_FAILURE_MS,
   startSingleFlightStatusPolling,
   shouldReloadForBrainStatus,
   type BrainStatusSnapshot
 } from './status-refresh'
-import { withTimeout } from './with-timeout'
-import { friendlyLoadError } from './load-error'
 import { INTELLIGENCE_STATUS_UNAVAILABLE_COPY } from './intelligence-update'
 
 interface State {
@@ -35,29 +34,28 @@ interface State {
 export function useDashboardData(): State & {
   status: BrainStatusSnapshot | null
   refreshStatus: () => Promise<BrainStatusSnapshot | null>
-  /** Retry the data read, showing the loading state again. */
   reload: () => void
 } {
   const [state, setState] = useState<State>({ data: null, loading: true, error: null, stale: null })
   const [status, setStatus] = useState<BrainStatusSnapshot | null>(null)
   const refreshStatusRef = useRef<() => Promise<BrainStatusSnapshot | null>>(async () => null)
-  const refreshStatus = useCallback(() => refreshStatusRef.current(), [])
   const reloadRef = useRef<() => void>(() => {})
+  const refreshStatus = useCallback(() => refreshStatusRef.current(), [])
   const reload = useCallback(() => reloadRef.current(), [])
 
   useEffect(() => {
     let cancelled = false
     let requestId = 0
     let lastLoadAt = 0
+    // The first read brings the revision it shows, so only a status that says something else needs another read.
+    let firstRead = true
+    let lastRevision: number | undefined
+    let failedAt = Infinity
     const fromBrain = async (): Promise<DashboardData> => {
       const { brainToDashboard } = await import('./brainAdapter')
-      // A hung host read must end in an error with a retry, never a spinner that runs forever.
-      const raw = await withTimeout(
-        window.intelligence!.getData(),
-        8000,
-        'intelligence.getData'
-      )
-      return brainToDashboard(raw)
+      const brain = await window.intelligence!.getData()
+      lastRevision ??= brain.index.revision
+      return brainToDashboard(brain)
     }
     const fromFile = async (): Promise<DashboardData> => {
       // Inside Electron (file:// bundle) the preload MUST be present — a missing window.intelligence
@@ -85,34 +83,36 @@ export function useDashboardData(): State & {
     const load = (): void => {
       const myId = ++requestId
       lastLoadAt = Date.now()
+      failedAt = Infinity
       ;(window.intelligence ? fromBrain() : fromFile())
         .then((data) => {
           if (!cancelled && myId === requestId) setState({ data, loading: false, error: null, stale: null })
         })
-        .catch((raw: Error) => {
-          // The technical message (e.g. "intelligence.getData timed out after 8000ms") is for the log only.
-          console.warn('[intelligence] data load failed:', raw.message)
-          const err = friendlyLoadError(raw)
-          if (!cancelled && myId === requestId)
-            setState((prev) => ({
-              data: prev.data,
-              loading: false,
-              // With no snapshot to fall back on this is fatal and replaces the view. With one, keep
-              // showing it and mark it stale rather than discarding the failure.
-              error: prev.data ? null : err.message,
-              stale: prev.data ? err.message : null
-            }))
+        .catch((err: Error) => {
+          if (cancelled || myId !== requestId) return
+          failedAt = Date.now()
+          setState((prev) => ({
+            data: prev.data,
+            loading: false,
+            // With no snapshot to fall back on this is fatal and replaces the view. With one, keep
+            // showing it and mark it stale rather than discarding the failure.
+            error: prev.data ? null : err.message,
+            stale: prev.data ? err.message : null
+          }))
+        })
+        .finally(() => {
+          firstRead = false
         })
     }
-    load()
     reloadRef.current = () => {
-      setState((prev) => ({ ...prev, loading: prev.data ? false : true, error: null }))
+      setState((prev) => (prev.data ? prev : { data: null, loading: true, error: null, stale: null }))
       load()
+      void refreshStatusRef.current().catch(() => null)
     }
+    load()
     // Live mode only: while a backfill is ingesting meetings in the host app, refresh so the dashboard
     // fills in as the brain grows instead of freezing at whatever existed when the window opened.
     // Cheap status poll gates the full re-read for the life of the mount (see STALE_REFRESH_MS below).
-    let lastRevision: number | undefined
     let wasWorking = false
     let wasUnavailable = false
     // Wall-clock floor so now()-derived fields (Going-Cold freshness, days-quiet) don't freeze at
@@ -122,26 +122,51 @@ export function useDashboardData(): State & {
     // for the life of the mount, not just until the first quiet tick.
     let statusPolling: ReturnType<typeof startSingleFlightStatusPolling<BrainStatusSnapshot | null>> | null = null
     if (window.intelligence) {
+      let lastStatusJson: string | null = null
+      const statusChanged = (next: BrainStatusSnapshot | null): boolean => {
+        let serialized: string
+        try {
+          serialized = JSON.stringify(next)
+        } catch {
+          return true
+        }
+        if (serialized === lastStatusJson) return false
+        lastStatusJson = serialized
+        return true
+      }
       const consumeStatus = (st: BrainStatusSnapshot | null): BrainStatusSnapshot | null => {
         if (cancelled) return st
         if (st?.error) {
           wasUnavailable = true
-          setStatus(st)
-          setState((prev) => ({
-            data: prev.data,
-            loading: false,
-            error: prev.data ? null : st.error!,
-            stale: prev.data ? st.error! : null
-          }))
+          if (statusChanged(st)) setStatus(st)
+          setState((prev) => {
+            const nextError = prev.data ? null : st.error!
+            const nextStale = prev.data ? st.error! : null
+            if (!prev.loading && prev.error === nextError && prev.stale === nextStale) return prev
+            return {
+              data: prev.data,
+              loading: false,
+              error: nextError,
+              stale: nextStale
+            }
+          })
           return st
         }
         if (!st) {
           wasUnavailable = true
-          setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+          if (statusChanged({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })) {
+            setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+          }
           return null
         }
-        setStatus(st)
+        if (statusChanged(st)) setStatus(st)
+        if (firstRead) {
+          wasWorking ||= brainStatusIsWorking(st)
+          return st
+        }
         const now = Date.now()
+        // A load that failed is tried again while the status answers: nothing else would take the error away.
+        if (now - failedAt >= READ_AGAIN_AFTER_FAILURE_MS) wasUnavailable = true
         if (
           shouldReloadForBrainStatus({
             status: st,
@@ -167,17 +192,30 @@ export function useDashboardData(): State & {
           // retrying, and explicit callers also surface fixed safe uncertain copy.
           if (!cancelled) {
             wasUnavailable = true
-            setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+            if (statusChanged({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })) {
+              setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+            }
           }
         },
         intervalMs: 2_000
       })
       refreshStatusRef.current = statusPolling.refresh
     }
+    const onVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void statusPolling?.refresh().catch(() => null)
+      }
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibilityChange)
+    }
     return () => {
       cancelled = true
       refreshStatusRef.current = async () => null
       reloadRef.current = () => {}
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
       statusPolling?.stop()
     }
   }, [])

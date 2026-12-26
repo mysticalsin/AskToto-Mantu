@@ -10,11 +10,6 @@ export function flattenSource(text: string): string {
   return text.replace(/\s+/g, '')
 }
 
-/** True when `source` contains `snippet` after both sides ignore wrapping. */
-export function sourceContains(source: string, snippet: string): boolean {
-  return flattenSource(source).includes(flattenSource(snippet))
-}
-
 /** RegExp that matches a literal source snippet regardless of Biome wrapping. */
 export function sourceSnippet(snippet: string): RegExp {
   return new RegExp(

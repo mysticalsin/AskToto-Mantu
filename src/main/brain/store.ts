@@ -17,6 +17,7 @@ import {
 import { join, basename, dirname } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import type { PreservedBrainIndexCopy, Settings } from '@shared/ipc'
+import { OKF_DIR_NAME, OKF_MANIFEST_FILE } from './okf-mirror'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import {
   BrainIndexSchema,
@@ -35,18 +36,22 @@ import {
   type IndexUnavailableCause
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
+import { answersFromMemory } from '../infra/storage/known-files'
+import { fetchForAnswer, readClassed } from '../infra/storage/background-download'
+import { type ContentVersion, isClosedFile, type ReadResult, type StorageGateway } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
-import { readStableSnapshotBytes } from '../infra/storage/stable-read'
 import { mainLog, auditLog } from '../logger'
 import { fileKeyState, isKeychainAvailable } from '../secrets'
 import { cloneEntity } from './entity-values'
-import type { BrainEntityKind } from './entity-snapshot'
 import { indexUnavailableMessage } from './index-messages'
+import { forgetStoreFolders, makeStoreFolders } from './store-folders'
+import { ensureV1Backup } from './v1-backup'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
-import { brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
-import { assertMemoryOpen } from '../memory-partition/memory-access'
+import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
+import { BRAIN_ROOT_KEPT_FILES, brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
+import { assertMemoryOpen, noteStorePurge } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
   readBrainEntityFingerprint,
@@ -56,7 +61,7 @@ export {
   type BrainEntitySnapshot
 } from './entity-snapshot'
 
-export { cloneEntity }
+export { cloneEntity, ensureV1Backup }
 export {
   commitmentKey,
   eqAmount,
@@ -72,36 +77,52 @@ export type { SupersededEntry } from './entity-values'
 /** Brain store — JSON under the partition root (`.brain/` for the adopting owner) in the meetings folder, same encryption policy. */
 export { brainDir }
 
-function ensureDirs(settings: Settings): string {
-  assertMemoryOpen() // no store is created for an owner that is not verified and active
-  const root = brainDir(settings)
-  for (const d of [
-    root,
-    join(root, 'meetings'),
-    join(root, 'entities', 'person'),
-    join(root, 'entities', 'account'),
-    join(root, 'entities', 'deal')
-  ]) {
-    if (!existsSync(d)) mkdirSync(d, { recursive: true })
-  }
-  return root
-}
-
-// Per-file parse cache validated by (mtimeMs, size), mirroring the proven pattern in recall.ts (readCache).
+// Per-file parse cache validated by (mtimeMs, ctimeMs, size), mirroring the proven pattern in recall.ts (readCache).
 // Three independent pollers (Mantu Intelligence dashboard status, RecallView's brain badge, the full
 // brainRead dataset) hit these same index/graph/entity files every 3-10s — without this, every poll
 // re-read + decrypted + JSON.parsed + zod-validated every file from scratch. A stat() replaces that full
-// round trip when the file is unchanged; any mtime/size change (including our own writes, see writeJson
-// below) re-reads. Corrupt/absent files cache `null` too, so they stop costing repeated reads.
-const jsonCache = new Map<string, { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }>()
-const JSON_CACHE_MAX = 2000 // safety valve — see recall.ts's identical guard
+// round trip when the file is unchanged; any mtime/ctime/size change (including our own writes, see writeJson
+// below) re-reads. Failed parses/decodes are NEVER cached so a transient placeholder, locked keystore, or
+// sharing violation can never poison the cache or masquerade as an absent file.
+interface JsonCacheEntry {
+  mtimeMs: number
+  ctimeMs?: number
+  size: number
+  bytes: number
+  value: unknown
+}
+const jsonCache = new Map<string, JsonCacheEntry>()
+const JSON_CACHE_MAX = 5000 // matches history-cache MAX_ROWS so 2,000-meeting brains stay hot
+const JSON_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MB resident budget for 8 GB laptops
+let jsonCacheBytes = 0
+
+function deleteJsonCacheKey(key: string): void {
+  const existing = jsonCache.get(key)
+  if (!existing) return
+  jsonCache.delete(key)
+  jsonCacheBytes = Math.max(0, jsonCacheBytes - existing.bytes)
+}
+
+function touchJsonCache(key: string, entry: { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }): void {
+  deleteJsonCacheKey(key)
+  const bytes = Math.max(256, entry.size)
+  // Never let one huge extraction push out the whole working set.
+  if (bytes > JSON_CACHE_MAX_BYTES) return
+  while (jsonCache.size >= JSON_CACHE_MAX || jsonCacheBytes + bytes > JSON_CACHE_MAX_BYTES) {
+    const oldestKey = jsonCache.keys().next().value
+    if (oldestKey === undefined) break
+    deleteJsonCacheKey(oldestKey)
+  }
+  jsonCache.set(key, { ...entry, bytes })
+  jsonCacheBytes += bytes
+}
 
 /** Bumps on every writeJson. Receipt Mode's match-key cache must not rely on directory mtime alone:
  *  a same-ms rewrite (alias added to an existing entity) can leave mtime unchanged on a busy disk. */
 let _writeGen = 0
-export function brainWriteGeneration(): number {
-  return _writeGen
-}
+export const brainWriteGeneration = (): number => _writeGen
+/** For a removal, which writes nothing: no answer kept or being built from before it counts afterwards. */
+export const countBrainRemoval = (): number => ++_writeGen
 
 // Exported (unchanged otherwise) so the correction engine (src/main/brain/corrections.ts) can read/write
 // brain-relative JSON that doesn't fit a strict entity schema — a merged-away entity's tombstone
@@ -110,27 +131,32 @@ export function brainWriteGeneration(): number {
 export function readJson<T>(settings: Settings, rel: string, parse: (v: unknown) => T): T | null {
   const p = join(brainDir(settings), rel)
   let mtimeMs: number
+  let ctimeMs: number
   let size: number
   try {
     const st = statSync(p)
     mtimeMs = st.mtimeMs
+    ctimeMs = st.ctimeMs
     size = st.size
   } catch {
-    jsonCache.delete(p)
+    deleteJsonCacheKey(p)
     return null
   }
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.value as T
-  let value: T | null
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+    touchJsonCache(p, hit)
+    return hit.value as T
+  }
+  let value: T
   try {
     value = parse(JSON.parse(readSavedFile(p)))
   } catch {
-    // Corrupt/undecryptable file — callers treat as absent and ingest will rewrite it.
-    // index.json never goes through readJson; its read/replace rules live in loadIndex (M2-0003).
-    value = null
+    // Transient sharing violation, unhydrated placeholder, locked keystore, or corrupt bytes:
+    // never poison jsonCache with null so the next read retries once the file recovers.
+    deleteJsonCacheKey(p)
+    return null
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, size, value })
+  touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
   return value
 }
 
@@ -145,33 +171,121 @@ export async function loadJson<T>(
   const p = join(brainDir(settings, root), rel)
   const gateway = storageAt(resolveMeetingsFolder(settings))
   const path = join(root, rel)
+  const genBefore = _writeGen
   const fileClass = (await classifyAll(gateway, [path])).get(path)
   if (!fileClass || fileClass.status === 'missing') {
-    jsonCache.delete(p)
+    deleteJsonCacheKey(p)
     return { status: 'ok', value: null }
   }
   if (!('version' in fileClass)) return { status: 'unavailable' }
   const { mtimeMs, ctimeMs, size } = fileClass.version
   const hit = jsonCache.get(p)
-  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size)
+  if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+    touchJsonCache(p, hit)
     return { status: 'ok', value: hit.value as T | null }
+  }
   if (fileClass.status !== 'ok') return { status: 'unavailable' }
   const read = await gateway.read(path)
   if (read.status === 'missing') {
-    jsonCache.delete(p)
+    deleteJsonCacheKey(p)
     return { status: 'ok', value: null }
   }
   if (read.status !== 'ok') return { status: 'unavailable' }
-  let value: T | null
+  let value: T
   try {
     const decoded = decodeSavedResult(read.bytes)
-    value = decoded.ok ? parse(JSON.parse(decoded.text)) : null
+    if (!decoded.ok) {
+      deleteJsonCacheKey(p)
+      return { status: 'unavailable' }
+    }
+    value = parse(JSON.parse(decoded.text))
   } catch {
-    value = null
+    deleteJsonCacheKey(p)
+    return { status: 'unavailable' }
   }
-  if (jsonCache.size >= JSON_CACHE_MAX) jsonCache.clear()
-  jsonCache.set(p, { mtimeMs, ctimeMs, size, value })
+  // Drop stale in-flight cache population if writeJson ran concurrently during the read.
+  if (_writeGen === genBefore) {
+    touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+  }
   return { status: 'ok', value }
+}
+
+interface BatchOptions {
+  concurrency?: number
+  /** Cloud-only files are downloaded, one at a time in the whole app. */
+  download?: boolean
+  /** Told each file that may exist but gave no answer: only then does its null not mean "nothing usable there". */
+  unanswered?: (rel: string) => void
+}
+
+/**
+ * Batched equivalent of `loadJson`: classifies all relative paths in ONE storage-gateway call, serves
+ * unchanged files straight from the stat-validated `jsonCache`, and reads only changed/uncached files
+ * with bounded concurrency. Cuts up to 500 per-file classify round-trips down to 1.
+ */
+export async function loadJsonBatch<T>(
+  settings: Settings,
+  rels: readonly string[],
+  parse: (v: unknown, rel: string) => T,
+  { concurrency = 16, download = false, unanswered }: BatchOptions = {}
+): Promise<Array<T | null>> {
+  if (rels.length === 0) return []
+  const root = brainRelDir()
+  const baseDir = brainDir(settings, root)
+  const gateway = storageAt(resolveMeetingsFolder(settings))
+  const paths = rels.map((rel) => join(root, rel))
+  const genBefore = _writeGen
+  const classes = await classifyAll(gateway, paths)
+  const results = await mapWithConcurrency(rels, concurrency, async (rel, idx) => {
+    const path = paths[idx] as string
+    const p = join(baseDir, rel)
+    const fileClass = classes.get(path)
+    if (!fileClass || fileClass.status === 'missing') {
+      deleteJsonCacheKey(p)
+      return null
+    }
+    if (!('version' in fileClass)) {
+      if (!isClosedFile(fileClass)) unanswered?.(rel)
+      return null
+    }
+    const { mtimeMs, ctimeMs, size } = fileClass.version
+    const hit = jsonCache.get(p)
+    if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+      touchJsonCache(p, hit)
+      return hit.value as T | null
+    }
+    if (!fileClass.isRegular) return null
+    if (fileClass.status !== 'ok' && !download) {
+      unanswered?.(rel)
+      return null
+    }
+    const read = await readClassed(gateway, path, fileClass.status)
+    if (read.status === 'missing') {
+      deleteJsonCacheKey(p)
+      return null
+    }
+    if (read.status !== 'ok') {
+      if (!isClosedFile(read)) unanswered?.(rel)
+      return null
+    }
+    let value: T
+    try {
+      const decoded = decodeSavedResult(read.bytes)
+      if (!decoded.ok) {
+        deleteJsonCacheKey(p)
+        return null
+      }
+      value = parse(JSON.parse(decoded.text), rel)
+    } catch {
+      deleteJsonCacheKey(p)
+      return null
+    }
+    if (_writeGen === genBefore) {
+      touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+    }
+    return value
+  })
+  return results.map((item) => item ?? null)
 }
 
 async function listBrainNames(settings: Settings, relDir: string): Promise<string[] | null> {
@@ -180,15 +294,29 @@ async function listBrainNames(settings: Settings, relDir: string): Promise<strin
   return listing.status === 'missing' ? [] : null
 }
 
-export async function writeJson(settings: Settings, rel: string, value: unknown): Promise<void> {
-  ensureDirs(settings)
-  const p = join(brainDir(settings), rel)
-  await writeSaved(p, JSON.stringify(value, null, 2), !!settings.encryptTranscripts)
-  // Invalidate rather than pre-populate: `value` here is the pre-serialize object, not necessarily
-  // byte-identical to what a fresh parse() of the written JSON would yield (zod defaults/transforms) —
-  // and relying on mtime alone risks a same-mtime rapid write-then-read on low-resolution filesystems.
-  jsonCache.delete(p)
-  _writeGen += 1
+export async function writeJson(
+  settings: Settings,
+  rel: string,
+  value: unknown,
+  opts?: { bumpWriteGen?: boolean }
+): Promise<void> {
+  assertMemoryOpen() // no store is created for an owner that is not verified and active
+  const root = brainDir(settings)
+  makeStoreFolders(root)
+  const p = join(root, rel)
+  const text = JSON.stringify(value, null, 2)
+  // Asked again at the rename: a purge that landed while the bytes were being written must not see them land.
+  const save = (): Promise<void> => writeSaved(p, text, !!settings.encryptTranscripts, () => assertMemoryOpen())
+  await save().catch((e) => {
+    // Somebody removed the folders by hand: they are made again, once. After a purge of ours the write stays refused.
+    if (errnoCode(e) !== 'ENOENT' || !forgetStoreFolders(root)) throw e
+    makeStoreFolders(root)
+    return save()
+  })
+  // Invalidate rather than pre-populate: `value` is the pre-serialize object, not necessarily what a fresh parse of
+  // the written JSON yields (zod defaults and transforms), and mtime alone can miss a same-mtime write-then-read.
+  deleteJsonCacheKey(p)
+  if (opts?.bumpWriteGen !== false) _writeGen += 1
 }
 
 // MI-2.5 Fix C: the ONE serialization lane every read-modify-write mutation of `.brain/` entity files
@@ -211,80 +339,6 @@ export function withEntityLock<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined
   )
   return run
-}
-
-// ── One-time backup before the first v2 write into a brain that still has v1 files ──────────────────
-//
-// Belt-and-suspenders for the migration above: before ANY v2-shaped entity file lands in a `.brain/`
-// directory that currently holds v1 files, the whole directory is snapshotted to `.brain.backup-v1`
-// once. Copies files exactly as they sit on disk (respects encryption — an encrypted file's ATKENC
-// envelope is copied verbatim, never decrypted/re-encrypted). Memoized per brainDir so a long backfill
-// (many sequential entity writes) only pays for the existence check once it knows the answer.
-const backupHandled = new Set<string>()
-
-function isV1EntityFile(path: string): boolean {
-  try {
-    const raw = JSON.parse(readSavedFile(path)) as { schema_version?: number }
-    return raw.schema_version !== 2
-  } catch {
-    return true // unreadable/corrupt — can't prove it's v2, so err toward including it in the safety copy
-  }
-}
-
-function brainHasV1Entities(settings: Settings): boolean {
-  const root = brainDir(settings)
-  for (const kind of ['person', 'account', 'deal'] as const) {
-    const dir = join(root, 'entities', kind)
-    if (!existsSync(dir)) continue
-    for (const f of readdirSync(dir)) {
-      if (f.endsWith('.json') && isV1EntityFile(join(dir, f))) return true
-    }
-  }
-  return false
-}
-
-// Exported so corrections.ts's raw (schema-unchecked) tombstone writes get the same one-time v1 safety
-// copy as writePerson/writeAccount/writeDeal below — a merge can tombstone an entity file in a brain
-// that still has other not-yet-migrated v1 files sitting alongside it.
-export function ensureV1Backup(settings: Settings): void {
-  const root = brainDir(settings)
-  if (backupHandled.has(root)) return
-  const backup = `${root}.backup-v1`
-  if (existsSync(backup)) {
-    backupHandled.add(root) // a complete backup already exists (see the atomic tmp+rename below)
-    return
-  }
-  if (!brainHasV1Entities(settings)) {
-    backupHandled.add(root) // nothing to back up — also memoize, so this scan isn't repeated on every write
-    return
-  }
-  // MI-2.5 Fix H: copy to a TEMP sibling dir first, then rename atomically into the final `.backup-v1`
-  // name — mirrors writeSaved's own tmp+rename convention. This is what makes `existsSync(backup)` above
-  // a trustworthy "the backup is complete" signal: a cpSync that throws partway (a dataless OneDrive
-  // Files-On-Demand placeholder, an AV lock) never leaves anything at the FINAL name, so the next write's
-  // retry sees no backup and tries again from scratch — instead of the pre-fix bug, where a half-copied
-  // `.backup-v1` DIRECTORY already existing at the final name was silently treated as "done", hiding an
-  // incomplete safety copy forever (backupHandled was also marked BEFORE the attempt, compounding it).
-  const tmp = `${backup}.tmp-${randomBytes(6).toString('hex')}`
-  try {
-    cpSync(root, tmp, { recursive: true })
-    renameSync(tmp, backup)
-    backupHandled.add(root) // memoize success only now — never before the backup is verifiably complete
-  } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp, { recursive: true, force: true }) // no orphaned partial copy left behind
-    } catch {
-      /* best-effort cleanup of the failed partial copy */
-    }
-    console.warn(
-      '[brain] could not create .brain.backup-v1 safety copy before v2 migration — will retry on the next write:',
-      e
-    )
-    // Deliberately NOT memoized and NOT re-thrown: a v1 safety net failing must not permanently block
-    // every future correction/entity write until a human intervenes (a hard-refuse would do exactly
-    // that, since OneDrive/AV holds are often transient) — the next write's own ensureV1Backup call
-    // retries the copy from scratch instead.
-  }
 }
 
 // ── Brain index (index.json) ─ M2-0003 read/replace invariant ─────────────────────────────────────
@@ -403,11 +457,11 @@ function ioRetryDue(entry: IndexCacheEntry): boolean {
 /** Logs and audits a NEW unavailable classification once (not once per poll), then caches it. */
 function recordUnavailable(
   p: string,
-  hit: IndexCacheEntry | undefined,
   mtimeMs: number,
   size: number,
   load: Extract<ResolvedIndex, { kind: 'unavailable' }>
 ): ResolvedIndex {
+  const hit = indexCache.get(p)
   const alreadyLogged = hit?.load.kind === 'unavailable' && hit.load.cause === load.cause
   if (!alreadyLogged) {
     enqueueBrainLogWrite(() =>
@@ -463,7 +517,35 @@ async function indexVersionChanged(
   return !now || !('version' in now) || now.version.mtimeMs !== seen.mtimeMs || now.version.size !== seen.size
 }
 
-function loadIndex(s: Settings): ResolvedIndex {
+/** Of each index: what this process last saw, or wrote itself. */
+const lastSeen = new Map<string, { unavailable: IndexUnavailableCause | null; revision: number }>()
+
+function saw(p: string, load: ResolvedIndex): ResolvedIndex {
+  const unavailable = load.kind === 'unavailable' ? load.cause : null
+  lastSeen.set(p, { unavailable, revision: load.kind === 'ready' ? load.index.revision : 0 })
+  return load
+}
+
+/**
+ * To compare revisions without asking the disk, which a question does several times. Every look and every write of
+ * ours moves it, so take a look first (indexUnavailableAsync) where a change from another device must count.
+ */
+export function lastSeenIndex(s: Settings): { unavailable: IndexUnavailableCause | null; revision: number } {
+  const p = join(brainDir(s), INDEX_REL)
+  if (!answersFromMemory() || !lastSeen.has(p)) loadIndex(s)
+  return lastSeen.get(p)!
+}
+
+const loadIndex = (s: Settings): ResolvedIndex => saw(join(brainDir(s), INDEX_REL), lookAtIndex(s))
+
+async function loadIndexAsync(s: Settings): Promise<ResolvedIndex> {
+  const p = join(brainDir(s), INDEX_REL)
+  const before = _writeGen
+  const load = await lookAtIndexAsync(s)
+  return before === _writeGen ? saw(p, load) : load // a write of ours meanwhile knows better than this look
+}
+
+function lookAtIndex(s: Settings): ResolvedIndex {
   const p = join(brainDir(s), INDEX_REL)
   const hit = indexCache.get(p)
 
@@ -478,7 +560,7 @@ function loadIndex(s: Settings): ResolvedIndex {
       indexCache.delete(p)
       return { kind: 'absent' }
     }
-    return recordUnavailable(p, hit, -1, -1, { kind: 'unavailable', cause: 'io', detail: errnoCode(e) })
+    return recordUnavailable(p, -1, -1, { kind: 'unavailable', cause: 'io', detail: errnoCode(e) })
   }
 
   if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !ioRetryDue(hit)) return hit.load
@@ -492,7 +574,7 @@ function loadIndex(s: Settings): ResolvedIndex {
       indexCache.delete(p)
       return { kind: 'absent' }
     }
-    return recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: code })
+    return recordUnavailable(p, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: code })
   }
 
   const classified = classifyIndexBytes(buf)
@@ -502,17 +584,16 @@ function loadIndex(s: Settings): ResolvedIndex {
     indexCache.delete(p)
     return load
   }
-  if (load.kind === 'unavailable') return recordUnavailable(p, hit, mtimeMs, size, load)
+  if (load.kind === 'unavailable') return recordUnavailable(p, mtimeMs, size, load)
 
   indexCache.set(p, { mtimeMs, size, at: Date.now(), load })
   return load
 }
 
-async function loadIndexAsync(s: Settings): Promise<ResolvedIndex> {
+async function lookAtIndexAsync(s: Settings): Promise<ResolvedIndex> {
   const root = brainRelDir() // one partition for the whole read: the cache key and the file read can never disagree
   const indexRel = join(root, INDEX_REL)
   const p = join(brainDir(s, root), INDEX_REL)
-  const hit = indexCache.get(p)
   const gateway = storageAt(resolveMeetingsFolder(s))
   const fileClass = (await classifyAll(gateway, [indexRel])).get(indexRel)
   if (!fileClass || fileClass.status === 'missing') {
@@ -520,20 +601,31 @@ async function loadIndexAsync(s: Settings): Promise<ResolvedIndex> {
     return { kind: 'absent' }
   }
   if (!('version' in fileClass)) {
-    return recordUnavailable(p, hit, -1, -1, { kind: 'unavailable', cause: 'io', detail: fileClass.status })
+    return recordUnavailable(p, -1, -1, { kind: 'unavailable', cause: 'io', detail: fileClass.status })
   }
   const { mtimeMs, size } = fileClass.version
+  const hit = indexCache.get(p)
   if (hit && hit.mtimeMs === mtimeMs && hit.size === size && !ioRetryDue(hit)) return hit.load
-  if (fileClass.status !== 'ok') {
-    return recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: fileClass.status })
-  }
-  const read = await gateway.read(indexRel)
+  const use = (read: ReadResult): Promise<ResolvedIndex> => keepIndex(gateway, root, p, fileClass.version, read)
+  if (fileClass.status === 'ok') return use(await gateway.read(indexRel))
+  const fetched = await fetchForAnswer(gateway, indexRel, fileClass.version, use)
+  return fetched ?? recordUnavailable(p, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: 'timeout' })
+}
+
+/** The index in these bytes, kept for every look at this version of the file. */
+async function keepIndex(
+  gateway: StorageGateway,
+  root: string,
+  p: string,
+  { mtimeMs, size }: ContentVersion,
+  read: ReadResult
+): Promise<ResolvedIndex> {
   if (read.status === 'missing') {
     indexCache.delete(p)
     return { kind: 'absent' }
   }
   if (read.status !== 'ok') {
-    return recordUnavailable(p, hit, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: read.status })
+    return recordUnavailable(p, mtimeMs, size, { kind: 'unavailable', cause: 'io', detail: read.status })
   }
   const classified = classifyIndexBytes(read.bytes)
   // D8-9: quarantine only the bytes that were classified. If the file changed since (another device synced a
@@ -547,7 +639,7 @@ async function loadIndexAsync(s: Settings): Promise<ResolvedIndex> {
     indexCache.delete(p)
     return load
   }
-  if (load.kind === 'unavailable') return recordUnavailable(p, hit, mtimeMs, size, load)
+  if (load.kind === 'unavailable') return recordUnavailable(p, mtimeMs, size, load)
   indexCache.set(p, { mtimeMs, size, at: Date.now(), load })
   return load
 }
@@ -561,8 +653,17 @@ export const readIndex = (s: Settings): BrainIndex => {
 }
 
 export const readIndexAsync = async (s: Settings): Promise<BrainIndex> => {
+  const look = await usableIndexAsync(s)
+  return 'index' in look ? look.index : BrainIndexSchema.parse({})
+}
+
+/** The index, or why it cannot be used here: for a reader that must not take "no answer" for an empty brain. */
+export async function usableIndexAsync(
+  s: Settings
+): Promise<{ index: BrainIndex } | { unavailable: IndexUnavailableCause }> {
   const load = await loadIndexAsync(s)
-  return load.kind === 'ready' ? load.index : BrainIndexSchema.parse({})
+  if (load.kind === 'unavailable') return { unavailable: load.cause }
+  return { index: load.kind === 'ready' ? load.index : BrainIndexSchema.parse({}) }
 }
 
 export const loadIndexForStatus = readIndexAsync
@@ -580,10 +681,12 @@ export async function indexUnavailableAsync(s: Settings): Promise<IndexUnavailab
 
 export { indexUnavailableMessage }
 
-/** Refusal copy for an explicit rebuild while the existing index is unavailable; null when it is usable. */
-export async function rebuildUnavailableError(s: Settings): Promise<string | null> {
+export async function rebuildUnavailableError(
+  s: Settings,
+  opts?: { allowPreserveUnreadable?: boolean }
+): Promise<string | null> {
   const cause = await indexUnavailableAsync(s)
-  if (!cause) return null
+  if (!cause || (cause === 'undecryptable' && opts?.allowPreserveUnreadable)) return null
   const kept = 'The index was kept, so no data was lost.'
   switch (cause) {
     case 'undecryptable':
@@ -602,7 +705,9 @@ export async function writeIndex(s: Settings, v: BrainIndex): Promise<void> {
   const blocked = indexUnavailable(s)
   if (blocked) throw new BrainIndexUnavailableError(blocked)
   await writeJson(s, INDEX_REL, v)
-  indexCache.delete(join(brainDir(s), INDEX_REL))
+  const p = join(brainDir(s), INDEX_REL)
+  indexCache.delete(p)
+  lastSeen.set(p, { unavailable: null, revision: v.revision })
 }
 
 // ── Typed accessors ──────────────────────────────────────────────────────────
@@ -632,8 +737,7 @@ export const loadPerson = async (s: Settings, slug: string): Promise<PersonEntit
   return loaded.status === 'ok' ? loaded.value : null
 }
 export const writePerson = async (s: Settings, slug: string, v: PersonEntity): Promise<void> => {
-  ensureV1Backup(s)
-  await writeJson(s, join('entities', 'person', `${slug}.json`), v)
+  await ensureV1Backup(s, () => writeJson(s, join('entities', 'person', `${slug}.json`), v))
   // Receipt Mode match-key cache — alias edits must not wait on directory mtime (ask-path latency).
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'person'))
 }
@@ -646,9 +750,17 @@ export const loadAccount = async (s: Settings, slug: string): Promise<AccountEnt
   )
   return loaded.status === 'ok' ? loaded.value : null
 }
+export const loadAccountsBatch = async (s: Settings, slugs: readonly string[]): Promise<AccountEntity[]> => {
+  if (slugs.length === 0) return []
+  const rels = slugs.map((slug) => join('entities', 'account', `${slug}.json`))
+  const slugByRel = new Map(rels.map((rel, i) => [rel, slugs[i] as string]))
+  const loaded = await loadJsonBatch(s, rels, (v, rel) =>
+    migrateAccount(AccountEntitySchema.parse(v), slugByRel.get(rel) ?? '')
+  )
+  return loaded.filter((a): a is AccountEntity => a !== null)
+}
 export const writeAccount = async (s: Settings, slug: string, v: AccountEntity): Promise<void> => {
-  ensureV1Backup(s)
-  await writeJson(s, join('entities', 'account', `${slug}.json`), v)
+  await ensureV1Backup(s, () => writeJson(s, join('entities', 'account', `${slug}.json`), v))
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'account'))
 }
 
@@ -661,8 +773,7 @@ export const loadDeal = async (s: Settings, slug: string): Promise<DealEntity | 
   return loaded.status === 'ok' ? loaded.value : null
 }
 export const writeDeal = async (s: Settings, slug: string, v: DealEntity): Promise<void> => {
-  ensureV1Backup(s)
-  await writeJson(s, join('entities', 'deal', `${slug}.json`), v)
+  await ensureV1Backup(s, () => writeJson(s, join('entities', 'deal', `${slug}.json`), v))
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'deal'))
 }
 
@@ -675,45 +786,91 @@ const ENTITY_NAMES_CAP = 500
  */
 export async function loadEntityDisplayNames(s: Settings): Promise<{ names: string[] }> {
   const [personSlugs, accountSlugs] = await Promise.all([loadEntitySlugs(s, 'person'), loadEntitySlugs(s, 'account')])
-  const loads = [
-    ...personSlugs.map((slug) => () => loadPerson(s, slug)),
-    ...accountSlugs.map((slug) => () => loadAccount(s, slug))
-  ]
-  // D8-6: 16 reads at a time, and no new read once 500 names are in hand (the list is capped at 500).
-  const seen = new Set<string>()
-  const loaded = await mapWithConcurrency(
-    loads,
-    16,
-    async (load) => {
-      const name = (await load())?.name
-      if (name) seen.add(name)
-      return name
-    },
-    () => seen.size >= ENTITY_NAMES_CAP
-  )
-  return { names: Array.from(new Set(loaded.filter((n): n is string => !!n))).slice(0, ENTITY_NAMES_CAP) }
+  const entries = [
+    ...personSlugs.map((slug) => ({ kind: 'person' as const, slug, rel: join('entities', 'person', `${slug}.json`) })),
+    ...accountSlugs.map((slug) => ({
+      kind: 'account' as const,
+      slug,
+      rel: join('entities', 'account', `${slug}.json`)
+    }))
+  ].slice(0, ENTITY_NAMES_CAP * 2)
+  if (entries.length === 0) return { names: [] }
+  const root = brainRelDir()
+  const baseDir = brainDir(s, root)
+  const gateway = storageAt(resolveMeetingsFolder(s))
+  const paths = entries.map((e) => join(root, e.rel))
+  const genBefore = _writeGen
+  const classes = await classifyAll(gateway, paths)
+  const names = new Set<string>()
+  const CHUNK = 16
+  for (let offset = 0; offset < entries.length && names.size < ENTITY_NAMES_CAP; offset += CHUNK) {
+    const batch = entries.slice(offset, offset + CHUNK)
+    const parsed = await Promise.all(
+      batch.map(async (entry, i) => {
+        const path = paths[offset + i] as string
+        const p = join(baseDir, entry.rel)
+        const fileClass = classes.get(path)
+        if (!fileClass || fileClass.status === 'missing') {
+          deleteJsonCacheKey(p)
+          return null
+        }
+        if (!('version' in fileClass)) return null
+        const { mtimeMs, ctimeMs, size } = fileClass.version
+        const hit = jsonCache.get(p)
+        if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
+          touchJsonCache(p, hit)
+          return hit.value as { name?: string } | null
+        }
+        if (fileClass.status !== 'ok') return null
+        const read = await gateway.read(path)
+        if (read.status !== 'ok') return null
+        try {
+          const decoded = decodeSavedResult(read.bytes)
+          if (!decoded.ok) {
+            deleteJsonCacheKey(p)
+            return null
+          }
+          const value =
+            entry.kind === 'person'
+              ? migratePerson(PersonEntitySchema.parse(JSON.parse(decoded.text)), entry.slug)
+              : migrateAccount(AccountEntitySchema.parse(JSON.parse(decoded.text)), entry.slug)
+          if (_writeGen === genBefore) touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
+          return value
+        } catch {
+          deleteJsonCacheKey(p)
+          return null
+        }
+      })
+    )
+    for (const entity of parsed) {
+      if (entity?.name) {
+        names.add(entity.name)
+        if (names.size >= ENTITY_NAMES_CAP) break
+      }
+    }
+  }
+  return { names: Array.from(names) }
 }
 
 /**
- * Set a deal's outcome (open/won/lost) — the human closes the loop the LLM never may (see the
- * DealEntitySchema.outcome doc comment in shared/brain.ts). Returns the updated entity, or null when
- * the slug doesn't match any deal on disk (deleted, mistyped, or never ingested).
+ * Set a deal's outcome (open/won/lost): the human closes the loop the LLM never may (see DealEntitySchema.outcome
+ * in shared/brain.ts). Returns the updated entity, or null when no deal has that slug. A changed outcome also
+ * clears a recorded decision (see clearDealDecisionOnOutcomeChange).
  *
- * MQA-085: takes `withEntityLock` for the same reason settleCommitment does — this is a
- * read-deal → mutate → write-deal round trip over the very file an in-flight ingest merge reads at the
- * top of mergeExtraction and writes back at the bottom, awaiting writeAccount in between. Unlocked, a
- * "mark won" landing in that window is overwritten by the job's older snapshot and the deal silently
- * reverts to 'open'. Its only caller is the brain:setDealOutcome IPC handler, never the lane itself, so
- * there is no re-entrancy risk.
+ * MQA-085: takes `withEntityLock` like settleCommitment: the read-deal, mutate, write-deal round trip races an
+ * in-flight ingest merge over the same file, and an unlocked "mark won" would be overwritten by the job's older
+ * snapshot. Its only caller is the brain:setDealOutcome IPC handler, never the lane, so there is no re-entrancy.
  */
 export async function setDealOutcome(
   s: Settings,
   dealSlug: string,
-  outcome: DealEntity['outcome']
+  outcome: DealEntity['outcome'],
+  resolveDeal?: DealKeyResolver
 ): Promise<DealEntity | null> {
   return withEntityLock(async () => {
     const read = readDeal(s, dealSlug)
     if (!read) return null
+    await clearDealDecisionOnOutcomeChange(s, dealSlug, outcome !== read.outcome, resolveDeal)
     await recordDealOutcomeMark(s, dealSlug, outcome) // D8-2: the human mark is durable first
     const deal = cloneEntity(read)
     deal.outcome = outcome
@@ -722,8 +879,9 @@ export async function setDealOutcome(
   })
 }
 
-/** Entity slugs of a kind (basenames sans .json), sorted: readdirSync order is platform-dependent, and readAliasMap
- *  iterates this, so a stable order keeps alias-key collisions (last write wins) deterministic across machines. */
+/** List entity slugs of a kind (file basenames sans .json). Sorted: readdirSync order is
+ *  platform/filesystem-dependent, and readAliasMap iterates this — a stable order makes alias-key
+ *  collision resolution (last write wins) deterministic across machines and runs. */
 export function listEntities(s: Settings, kind: 'person' | 'account' | 'deal'): string[] {
   const dir = join(brainDir(s), 'entities', kind)
   if (!existsSync(dir)) return []
@@ -733,13 +891,13 @@ export function listEntities(s: Settings, kind: 'person' | 'account' | 'deal'): 
     .sort()
 }
 
-export async function loadEntitySlugs(s: Settings, kind: BrainEntityKind): Promise<string[]> {
-  return (await loadEntitySlugsOrNull(s, kind)) ?? []
-}
-/** Null when the folder cannot be listed at all (degraded or unreadable): "cannot read" is not "nothing there". */
-export async function loadEntitySlugsOrNull(s: Settings, kind: BrainEntityKind): Promise<string[] | null> {
-  const slugs = (await listBrainNames(s, join('entities', kind)))?.filter((f) => f.endsWith('.json'))
-  return slugs?.map((f) => basename(f, '.json')).sort() ?? null
+export async function loadEntitySlugs(s: Settings, kind: 'person' | 'account' | 'deal'): Promise<string[]> {
+  return (
+    (await listBrainNames(s, join('entities', kind)))
+      ?.filter((f) => f.endsWith('.json'))
+      .map((f) => basename(f, '.json'))
+      .sort() ?? []
+  )
 }
 
 export function listMeetingExtractions(s: Settings): string[] {
@@ -769,7 +927,7 @@ export function removeMeetingExtraction(s: Settings, fileSlug: string): { gone: 
   } catch {
     /* fall through to the existence check — a locked file reports gone:false */
   }
-  jsonCache.delete(p)
+  deleteJsonCacheKey(p)
   return { gone: !existsSync(p) }
 }
 
@@ -891,6 +1049,7 @@ export function restorePreservedBrainIndex(
     renameSync(tmp, target)
     fsyncDirectoryIfSupported(root)
     indexCache.delete(target)
+    lastSeen.delete(target)
     _writeGen += 1
     return { ok: true }
   } catch {
@@ -925,7 +1084,7 @@ export function deletePreservedBrainIndex(
 function assertRebuildKeyContextAllowsPreserve(indexBytes: Buffer): void {
   const kind = envelopeKeyKind(indexBytes)
   if (kind === 'keychain') {
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE || !isKeychainAvailable()) {
+    if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1' || !isKeychainAvailable()) {
       throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
     }
     return
@@ -983,28 +1142,21 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps. Each is escrowed to a sibling `<root>.<stem>-preserve.json`
-// across the wipe and restored after it. The journal's escrow name is unchanged.
-const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE] as const
+// Human-authored root files a rebuild keeps (correction journal, human marks, deal decisions, erasure suppression list,
+// Keep apart answers). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, ...BRAIN_ROOT_KEPT_FILES]
 
 /**
- * Erase the entire `.brain/` store — every meeting extraction, entity file, the graph, and the index.
+ * Erase the entire `.brain/` store: every meeting extraction, entity file, the graph, and the index.
  *
- * Part of "Delete all Métis data": the brain IS the knowledge graph now (the old userData/graph
- * artifacts are legacy), and it holds the most sensitive derived data — named people, verbatim
- * commitment quotes, stance trails. A wipe that leaves it on disk would break the dialog's promise
- * that "every transcript, note, and the knowledge graph" is removed. Best-effort: never throws, so a
- * locked file can't abort the surrounding meeting wipe. Returns whether the directory is gone.
+ * Part of "Delete all Métis data": the brain IS the knowledge graph now, and it holds the most sensitive derived
+ * data (named people, verbatim commitment quotes, stance trails). A wipe that leaves it on disk would break the
+ * dialog's promise. Best-effort: never throws, so a locked file can't abort the surrounding meeting wipe.
  *
- * `preserveCorrections` (Task MI-2): brain:rebuildAll purges the DERIVED store and re-extracts
- * everything, but the human correction journal (`.brain/corrections.json`) is not derived data — it's
- * the record of explicit human actions the rebuild's own replayCorrections() step depends on to
- * reproduce the live-corrected state. A rebuild that let this wipe destroy the journal would replay
- * nothing and resurrect every misheard/merged-away entity the journal had already fixed — exactly the
- * divergence the correction engine exists to prevent. recallDeleteAll's full-erasure call site leaves
- * this false on purpose: that flow's explicit promise is "every transcript, note, and the knowledge
- * graph" gone, corrections included. Copies the journal's raw on-disk bytes (respects encryption,
- * mirroring ensureV1Backup's cpSync convention above) rather than decrypting/re-encrypting it.
+ * `preserveCorrections` (Task MI-2): brain:rebuildAll purges the DERIVED store and re-extracts everything, but the
+ * human correction journal is not derived data. It is the record replayCorrections() needs, so a rebuild that
+ * destroyed it would resurrect every merged-away entity. Delete all leaves this false on purpose: it promises
+ * that everything goes. The journal's raw bytes are copied as they sit on disk, never re-encrypted.
  */
 export function purgeBrain(
   settings: Settings,
@@ -1014,6 +1166,9 @@ export function purgeBrain(
   if (opts.mode === 'rebuild') preserveUnreadableIndexBeforeRebuild(settings)
   const escrowOf = (name: string): string => `${root}.${basename(name, '.json')}-preserve.json`
   const kept: string[] = []
+  // A rebuild leaves the plain-text folder: our pages are already gone, the rest is the person's.
+  const inPlace = opts.mode === 'rebuild' ? [OKF_DIR_NAME, OKF_MANIFEST_FILE] : []
+  const rootNames = (): string[] => (existsSync(root) ? readdirSync(root) : [])
   const restoreKept = (): void => {
     mkdirSync(root, { recursive: true })
     for (const name of kept) {
@@ -1031,18 +1186,23 @@ export function purgeBrain(
       }
     }
     const preservedDir = preservedIndexDir(settings)
-    if (existsSync(root)) rmSync(root, { recursive: true, force: true })
+    noteStorePurge() // work pinned before this wipe may not write into whatever replaces the store
+    forgetStoreFolders(root)
+    const names = rootNames()
+    const stays = names.some((n) => inPlace.includes(n))
+    const doomed = stays ? names.filter((n) => !inPlace.includes(n)).map((n) => join(root, n)) : [root]
+    for (const path of doomed) rmSync(path, { recursive: true, force: true })
     if (opts.mode === 'erase') rmSync(preservedDir, { recursive: true, force: true })
     resetMatchKeyCacheForTests() // Receipt Mode must not match against a wiped corpus
     _writeGen += 1 // the cached alias map described the wiped entities
-    if (kept.length > 0) {
-      restoreKept()
-      // Everything except the restored human files is confirmed gone; their presence here is
-      // deliberate, not a failed wipe — success means "nothing but the preserved files remains".
-      const remaining = readdirSync(root)
-      return { ok: remaining.length === kept.length && remaining.every((name) => kept.includes(name)) }
-    }
-    return { ok: !existsSync(root) && (opts.mode !== 'erase' || !existsSync(preservedDir)) }
+    lastSeen.delete(join(root, INDEX_REL))
+    if (kept.length > 0) restoreKept()
+    // Success means nothing but what was meant to stay remains.
+    const remaining = rootNames()
+    const clean =
+      remaining.every((n) => kept.includes(n) || inPlace.includes(n)) && kept.every((n) => remaining.includes(n))
+    const gone = remaining.length > 0 || !existsSync(root)
+    return { ok: clean && gone && (opts.mode !== 'erase' || !existsSync(preservedDir)) }
   } catch (e) {
     console.warn('[brain] purgeBrain: could not remove', root, e)
     // MI-2.5 Fix F: a mid-wipe failure (OneDrive/AV holding a file open partway through the recursive

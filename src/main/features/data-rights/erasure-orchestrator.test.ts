@@ -129,4 +129,39 @@ describe('runErasure (G82)', () => {
     expect(text).not.toMatch(/\/Users|a@b\.com|secret/)
     expect(d.audits.length).toBe(1)
   })
+
+  it('an owner change fails every row not yet run with owner-changed, and runs nothing more', async () => {
+    const log: string[] = []
+    let current = true
+    const erasers = allErasers(log)
+    erasers.meetings = {
+      erase: async () => {
+        log.push('erase:meetings:p2')
+        current = false
+        return { outcome: 'erased', count: 1 }
+      }
+    }
+    const result = await runErasure(deps({ erasers, ownerCurrent: () => current }))
+    expect(log.filter((l) => l.startsWith('erase:')).at(-1)).toBe('erase:meetings:p2')
+    expect(result.stores.find((s) => s.store === 'assistants')?.outcome).toBe('failed')
+    expect(result.exceptions).toContainEqual({ store: 'assistants', code: 'owner-changed' })
+    expect(result.failed).toBeGreaterThan(0)
+  })
+
+  it('an owner change before the probes fails a probed row with owner-changed instead of trusting its eraser', async () => {
+    let current = true
+    const erasers = allErasers()
+    erasers.meetings = { erase: async () => ({ outcome: 'erased', count: 3 }), present: async () => false }
+    // crash-logs runs in a late phase, so every earlier row ran while the owner was still in force.
+    erasers['crash-logs'] = {
+      erase: async () => {
+        current = false
+        return { outcome: 'erased', count: 1 }
+      },
+      present: async () => false
+    }
+    const result = await runErasure(deps({ erasers, ownerCurrent: () => current }))
+    expect(result.stores.find((s) => s.store === 'meetings')?.outcome).toBe('failed')
+    expect(result.exceptions).toContainEqual({ store: 'meetings', code: 'owner-changed' })
+  })
 })

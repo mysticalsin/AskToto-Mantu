@@ -4,10 +4,17 @@ import type { MetisCommandNotice, MetisCommandPreview, MetisCommandState } from 
 import { AccountChoiceHost } from './AccountChoiceHost'
 import { CommandProposalCard } from './CommandProposalCard'
 
-type Line = { text: string; settingsKind?: MetisCommandNotice['settingsKind'] }
+type Line = { text: string; code?: MetisCommandNotice['code'] } & Pick<
+  MetisCommandNotice,
+  'settingsKind' | 'sticky' | 'offers'
+>
 
 /** How long an honest sentence stays up when nothing needs the person's attention. */
 const LINE_MS = 8_000
+
+/** Under the full bar the sentence has a row of its own. On a surface of fixed size it lies on top. */
+export const commandLinePlace = (ownRow: boolean): string =>
+  ownRow ? 'order-last' : 'absolute inset-x-4 bottom-3 z-[89]'
 
 /**
  * Hosts the voice-action confirmation surface: the card for the proposal main published, then the sentence that
@@ -15,19 +22,27 @@ const LINE_MS = 8_000
  * start and the once-only boot recovery notices. Every decision goes through main, which owns the nonce, the args
  * hash and the lifetime; this component holds none of that authority. Opus owns the final visual design (V05).
  */
-export function CommandProposalHost({ state }: { state: MetisCommandState }): JSX.Element | null {
+export function CommandProposalHost({
+  state,
+  ownRow = false
+}: {
+  state: MetisCommandState
+  ownRow?: boolean
+}): JSX.Element | null {
   const [line, setLine] = useState<Line | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const show = useCallback((next: Line | null) => {
     if (timer.current) clearTimeout(timer.current)
     setLine(next)
-    if (next) timer.current = setTimeout(() => setLine(null), LINE_MS)
+    if (next && !next.sticky) timer.current = setTimeout(() => setLine(null), LINE_MS)
   }, [])
 
   useEffect(() => {
-    const off = window.toto.onMetisCommandNotice((notice) =>
-      show({ text: notice.copy, settingsKind: notice.settingsKind })
-    )
+    const off = window.toto.onMetisCommandNotice((notice) => {
+      const { code, copy: text, settingsKind, sticky, offers } = notice
+      if (notice.withdrawn) setLine((shown) => (shown?.code === code ? null : shown))
+      else show({ code, text, settingsKind, sticky, offers })
+    })
     void window.toto
       .takeMetisCommandRecoveryNotices()
       .then((notices) => {
@@ -76,7 +91,7 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
         />
       ) : null}
       {line ? (
-        <div className="pointer-events-auto absolute inset-x-4 bottom-3 z-[89]" data-metis-command-line="1">
+        <div className={`pointer-events-auto ${commandLinePlace(ownRow)}`} data-metis-command-line="1">
           <p
             role="status"
             className="glass-strong m-0 rounded-xl border border-white/15 px-3 py-2 text-[12px] text-[color:var(--color-ink)]"
@@ -89,6 +104,24 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
                 onClick={() => void window.toto.openPermissionSettings(settingsKind)}
               >
                 Open System Settings
+              </button>
+            ) : null}
+            {line.offers?.map((subject, index) => (
+              <button
+                key={index}
+                type="button"
+                className="no-drag focus-ring ml-2 underline"
+                onClick={() => {
+                  show(null)
+                  void window.toto.postOfferedTeamsNotice(index)
+                }}
+              >
+                Post in the chat of “{subject}”
+              </button>
+            ))}
+            {line.sticky ? (
+              <button type="button" className="no-drag focus-ring ml-2 underline" onClick={() => show(null)}>
+                Dismiss
               </button>
             ) : null}
           </p>

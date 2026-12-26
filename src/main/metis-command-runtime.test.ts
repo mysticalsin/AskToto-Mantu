@@ -92,6 +92,10 @@ describe('command runtime proposals', () => {
     try {
       const runtime = createMetisCommandRuntime({ onState: () => {} })
       runtime.ingestTranscript('Métis', 'command')
+      expect(runtime.getState().active).toBe(false)
+      runtime.ingestTranscript('create note', 'command')
+      expect(runtime.getState().active).toBe(true)
+      expect(runtime.getState().proposal).toBeUndefined()
       await vi.advanceTimersByTimeAsync(METIS_COMMAND_IDLE_TIMEOUT_MS)
       expect(runtime.getState()).toMatchObject({ active: false, phase: 'deactivating', reason: 'inactivity' })
       await vi.advanceTimersByTimeAsync(50)

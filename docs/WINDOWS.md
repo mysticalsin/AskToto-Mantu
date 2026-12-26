@@ -7,13 +7,17 @@ Electron 39.8.10, electron-builder 26.15.3 — on 2026-07-15/16, covering the st
 The Cahê pilot edition, previously built from its own separate electron-builder config, was retired on
 2026-09-26 (ticket M2-0214) and removed from this repository entirely.
 
+**This page describes the full local build.** The Azure pipeline builds the lean profile with
+`node scripts/lean-release.mjs win x64` (`pipelines/windows-installer.yml`): no model is inside it. A tagged GitHub release
+(`release.yml`) builds the full profile. For installing and managing the app, see [ADMIN-GUIDE.md](ADMIN-GUIDE.md).
+
 ## Why Windows Must Build On Windows
 
-`electron.vite.config.ts` compiles `src/main` to V8 bytecode (`main.build.bytecode: true` — see the
-config's own comment and `docs/DEVELOPMENT.md` §3 on the dynamic-import trap this creates). The build's
-`out/main/index.js` is a thin loader that `require("./index.jsc")`s the compiled bytecode through
-`out/main/bytecode-loader.cjs`, which hands the `.jsc` bytes to Node's `vm.Script` as `cachedData` and
-checks the result:
+`electron.vite.config.ts` used to compile `src/main` to V8 bytecode (`main.build.bytecode`). On
+Electron 43 that cache wedges startup (`docs/DEVELOPMENT.md` §3), so the pinned toolchain ships
+readable `out/main/index.js` instead. The historical loader, which this Electron must not ship, was
+a thin `out/main/index.js` that `require("./index.jsc")`d through `out/main/bytecode-loader.cjs` and
+handed the bytes to `vm.Script` as `cachedData`:
 
 ```js
 if (script.cachedDataRejected) {
@@ -29,9 +33,8 @@ Bytecode compiled on macOS arm64 is foreign data to the V8 embedded in a Windows
 shipped Windows build: commit `cc99f8d` ("Fix Windows build: separator-agnostic asar gate + autocrlf
 license pin") records that, up to that point, "the app was only ever built on macOS."
 
-There is no flag or config to relax this. **Build the Windows target on an actual Windows machine (or a
-`windows-latest` CI runner)** — never cross-compile main's bytecode elsewhere and ship it into a Windows
-package. `.github/workflows/build.yml` and `release.yml` already do this correctly
+Native addons are still per-OS. **Build the Windows target on an actual Windows machine (or a
+`windows-latest` CI runner).** `.github/workflows/build.yml` and `release.yml` already do this
 (`build-windows` runs on `windows-latest`).
 
 ## Prerequisites
@@ -43,6 +46,7 @@ package. `.github/workflows/build.yml` and `release.yml` already do this correct
   unrelated `EBADENGINE` warning from `@dust-tt/client`'s own Node 20.19.2 pin, per
   `docs/DEVELOPMENT.md`; this is the same class of warning, not a build blocker).
 - npm (bundled with Node).
+- Rust (`cargo`) with the MSVC build tools, for the Windows helper program.
 
 ```bash
 git clone https://github.com/mysticalsin/AskToto-Mantu.git
@@ -52,24 +56,9 @@ npm ci
 
 ## Provision Build Assets
 
-Métis bundles its ASR models, local-LLM weights, and native sidecars into the installer; none of them
-are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
+The full profile bundles its ASR models, local-LLM weights, and native sidecars into the installer. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
-**1. ffmpeg sidecar — the one asset with no fetch script.** Every other sidecar below has a
-`fetch-*.mjs`; ffmpeg does not. Restore the reviewed LGPL-only binary from this repo's
-`ffmpeg-sidecar-v1` GitHub release (see `docs/ENTERPRISE_RELEASE.md`'s "ffmpeg Sidecar Provisioning"):
-
-```bash
-gh release download ffmpeg-sidecar-v1 --repo mysticalsin/AskToto-Mantu --pattern ffmpeg-win32-x64.exe
-mkdir -p resources/ffmpeg/win32-x64
-mv ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
-node scripts/check-ffmpeg-sidecar.mjs win
-```
-
-`check-ffmpeg-sidecar.mjs` hashes the restored binary against `resources/ffmpeg/manifest.json`'s
-`win32-x64/ffmpeg.exe` entry. A mismatch means the wrong binary was restored, not a broken gate.
-
-**2. Native ASR addon:**
+**1. Native ASR addon:**
 
 ```bash
 node scripts/check-sherpa-platform.mjs win
@@ -78,7 +67,7 @@ node scripts/check-sherpa-platform.mjs win
 Verifies the native Parakeet ASR addon for win-x64, attempting an auto-provision
 (`npm install --force sherpa-onnx-win-x64@<version>`) first if it's missing.
 
-**3. Local-LLM sidecar runtime:**
+**2. Local-LLM sidecar runtime:**
 
 ```bash
 node scripts/fetch-llama-server.mjs win
@@ -88,16 +77,16 @@ node scripts/check-llama-sidecar.mjs win
 Downloads both the Vulkan (GPU, preferred) and CPU (fallback) `llama-server.exe` builds. Windows
 packages need both — `local-runtime.ts` falls back to the CPU build once if Vulkan fails to spawn.
 
-**4. Local-LLM model weights:**
+**3. Local-LLM model weights:**
 
 ```bash
 node scripts/fetch-local-model.mjs
 node scripts/check-local-model.mjs
 ```
 
-The bundled Qwen3.5 0.8b GGUF chat model plus its vision projector.
+The Superwhisper S1-mini model file of the full package. Local AI for answers is removed; nothing routes to it.
 
-**5. ASR models:**
+**4. ASR models:**
 
 ```bash
 node scripts/fetch-models.mjs
@@ -106,6 +95,15 @@ node scripts/fetch-models.mjs
 Whisper-base (WASM ASR fallback), the Parakeet TDT 0.6b v3 int8 model, and ONNX-runtime's WASM blobs;
 finishes by running `check-runtime-assets.mjs` itself. **See "Known Windows Pitfalls" below if this
 step fails while extracting the Parakeet `.tar.bz2` archive.**
+
+**5. Windows helper program:**
+
+```bash
+node scripts/build-win-helper.mjs
+```
+
+Compiles `native/win-helper` and stages `resources/win-helper/metis-win-helper.exe`. A package without it fails
+`check-packaged-runtime.mjs`.
 
 ## Build
 
@@ -119,8 +117,8 @@ node scripts/check-packaged-runtime.mjs win --post-sign
 `npm run build` also runs the `prebuild`/`postbuild` gates (`check-no-dynamic-import`,
 `check-offline-package`, `check-built-offline`) automatically. The electron-builder command above is the
 **standard** build — it embeds no key of any kind. `check-packaged-runtime.mjs --post-sign` is the same
-post-build gate the release scripts use: exact reviewed inventories for the Qwen/ASR/ORT/llama/FFmpeg/
-Sherpa payloads, plus the PE x64 executable-architecture check. Installers land in `release/`.
+post-build gate the release scripts use: exact reviewed inventories for the Qwen/ASR/ORT/llama/Sherpa
+payloads, plus the PE x64 executable-architecture check. Installers land in `release/`.
 
 ## Signing
 

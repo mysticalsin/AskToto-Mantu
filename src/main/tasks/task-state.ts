@@ -1,11 +1,9 @@
 import type {
-  DispatchGrant,
   DispatchGrantScope,
   TaskDefinition,
   TaskOwner,
   TaskPolicy,
   TaskRecord,
-  TaskAttempt,
   TaskRuntimeState,
   TaskScope,
   TaskTransitionDenial,

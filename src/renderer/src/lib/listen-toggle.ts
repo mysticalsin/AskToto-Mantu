@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { ADMISSION_DENIED_MSG } from './listen-notes'
+import { LISTEN_RIGHTS_MSG, type ListenPreflightResult } from './listen-preflight'
 
 /**
  * Q14: what a Start/Stop control does, and what the user sees when a Start does nothing.
@@ -8,10 +9,12 @@ import { ADMISSION_DENIED_MSG } from './listen-notes'
  * until the sealed audio drains (bounded by the engine's no-progress timer). A Start click in that window used to
  * re-enter the Stop path, which is idempotent by latch: a swallowed click with no message. It now says why.
  */
-export const STOP_STILL_FINISHING_MSG = 'Still finishing your last meeting. Try again in a moment.'
+export const STOP_STILL_FINISHING_MSG = 'Saving your meeting. Press Listen again in a moment.'
 
 /** A Start that has produced no meeting and no visible reason after this long is reported, not left silent. */
 export const START_WATCHDOG_MS = 2_500
+/** A slow computer that is still starting is looked at this many more times before it gets the same report. */
+export const START_EXTRA_CHECKS = 3
 
 export type ToggleListenIntent = 'start' | 'stop' | 'wait-for-stop'
 
@@ -30,7 +33,7 @@ export interface StartWatchdog {
 
 export interface StartWatchdogOptions {
   /** Read at check time, so it sees what the screen shows then, not what it showed at the click. */
-  read: () => { listening: boolean; hasVisibleReason: boolean }
+  read: () => { listening: boolean; hasVisibleReason: boolean; starting?: boolean }
   notify: (message: string) => void
   delayMs?: number
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -45,14 +48,19 @@ export function createStartWatchdog(options: StartWatchdogOptions): StartWatchdo
     if (pending !== null) clearTimer(pending)
     pending = null
   }
+  const check = (extra: number): void => {
+    pending = setTimer(() => {
+      pending = null
+      const seen = options.read()
+      if (seen.listening || seen.hasVisibleReason) return
+      if (seen.starting && extra > 0) check(extra - 1)
+      else options.notify(ADMISSION_DENIED_MSG)
+    }, options.delayMs ?? START_WATCHDOG_MS)
+  }
   return {
     arm() {
       disarm()
-      pending = setTimer(() => {
-        pending = null
-        const seen = options.read()
-        if (!seen.listening && !seen.hasVisibleReason) options.notify(ADMISSION_DENIED_MSG)
-      }, options.delayMs ?? START_WATCHDOG_MS)
+      check(START_EXTRA_CHECKS)
     },
     disarm,
     dispose: disarm
@@ -65,6 +73,8 @@ export interface ListenToggleActions {
   endReview: () => void
   notify: (message: string) => void
   watchdog: StartWatchdog
+  /** Optional rights check before a start: 'fix' says meeting audio needs turning on instead of starting mic-only. */
+  preflight?: () => Promise<ListenPreflightResult>
 }
 
 /** The one Start/Stop decision behind every control (bar, control bar, sidecar, hotkey). */
@@ -85,21 +95,26 @@ export function runListenToggle(
   // A click on Start supersedes any earlier check; the new one arms only once the start actually runs, so an
   // open confirmation sheet (a visible reason in itself) is never mistaken for a swallowed click.
   actions.watchdog.disarm()
-  actions.startListen(() => actions.watchdog.arm())
+  const start = (): void => actions.startListen(() => actions.watchdog.arm())
+  if (!actions.preflight) return start()
+  void actions.preflight().then((result) => (result === 'fix' ? actions.notify(LISTEN_RIGHTS_MSG) : start()))
 }
 
 /** Stable watchdog bound to the latest render's view of "is it listening, and is a reason on screen". */
 export function useStartWatchdog(
-  listening: boolean,
+  listen: { listening: boolean; starting: () => boolean },
   hasVisibleReason: boolean,
   notify: (message: string) => void
 ): StartWatchdog {
-  const latest = useRef({ listening, hasVisibleReason, notify })
-  latest.current = { listening, hasVisibleReason, notify }
+  const latest = useRef({ listen, hasVisibleReason, notify })
+  latest.current = { listen, hasVisibleReason, notify }
   const watchdog = useMemo(
     () =>
       createStartWatchdog({
-        read: () => latest.current,
+        read: () => {
+          const { listen, hasVisibleReason } = latest.current
+          return { listening: listen.listening, starting: listen.starting(), hasVisibleReason }
+        },
         notify: (message) => latest.current.notify(message)
       }),
     []

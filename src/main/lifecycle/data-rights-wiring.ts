@@ -54,7 +54,7 @@ function activePartition(): string | null {
  * Builds the erasure fence and the data-rights service (G82), registers its IPC behind the shared sender authorizer and
  * forgets the pending proposal when the owner is revoked or the partition changes. The fence file is read here, before
  * launch recovery can run (this is called from `createOwnerSessionWiring`, ahead of any boot-work job). Hangs off the
- * owner-session wiring, so index.ts gains no lines.
+ * owner-session wiring, so index.ts gains no lines. The confirmed partition is pinned for the whole run.
  *
  * Without a verified owner key, tenant key and an open partition there is no scope and every call is refused as signed
  * out: erasing "this owner's" data needs to know the owner.
@@ -78,18 +78,20 @@ export function bootstrapDataRights(deps: DataRightsWiringDeps): DataRightsServi
     newId: () => randomBytes(16).toString('hex'),
     hasOpenSession: deps.hasOpenSession,
     counts: async () => ({ meetings: await deps.host.meetingCount() }),
-    erase: () =>
-      runErasure({
-        erasers: createProductionErasers({ ...deps.host, partitionId: partition }),
-        writeFence: async (receiptId, erasedAt) => {
-          const pid = partition()
-          return pid !== null && fence.record(pid, receiptId, erasedAt)
-        },
+    erase: (pinned) => {
+      // The erasure belongs to the owner who confirmed it: once another partition is in force (a sign-out, another
+      // account signing in), the erasers see no partition and the orchestrator fails the rest with owner-changed.
+      const ownerCurrent = (): boolean => partition() === pinned
+      return runErasure({
+        erasers: createProductionErasers({ ...deps.host, partitionId: () => (ownerCurrent() ? pinned : null) }),
+        writeFence: async (receiptId, erasedAt) => ownerCurrent() && (await fence.record(pinned, receiptId, erasedAt)),
+        ownerCurrent,
         quiesce: deps.quiesce,
         now,
         newId: () => randomBytes(16).toString('hex'),
         audit: (record) => deps.audit('data.erasure', record)
-      }),
+      })
+    },
     appendReceipt: (receipt) => appendErasureReceipt(receiptLog(), receipt),
     readLastReceipt: () => readLastErasureReceipt(receiptLog()),
     exportData: async () => {

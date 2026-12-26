@@ -30,7 +30,7 @@ function harness(
   const children: FakeChild[] = []
   const calls: Array<{ command: string; args: readonly string[]; options: Record<string, unknown> }> = []
   const host = createJsonLineHelperHost({
-    spec: overrides.spec ?? (() => ({ command: '/synthetic/helper', args: ['ax-control'] })),
+    spec: overrides.spec ?? (() => ({ command: '/synthetic/helper', args: ['ocr'] })),
     maxReplyChars: overrides.maxReplyChars,
     spawn: (command, args, options) => {
       const child = new FakeChild()
@@ -54,7 +54,7 @@ describe('createJsonLineHelperHost', () => {
     const sent = host.send('{"a":1}', 1_000)
     children[0].reply('{"ok":1}\n')
     expect(await sent).toEqual({ kind: 'reply', line: '{"ok":1}' })
-    expect(calls[0]).toMatchObject({ command: '/synthetic/helper', args: ['ax-control'] })
+    expect(calls[0]).toMatchObject({ command: '/synthetic/helper', args: ['ocr'] })
     expect(calls[0].options).toMatchObject({ windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     expect(calls[0].options.shell).not.toBe(true)
     expect(children[0].written).toEqual(['{"a":1}\n'])

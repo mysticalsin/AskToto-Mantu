@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { ByteBudgetCache } from './history-read-cache'
 import { RECALL_SEARCH_MAX_CHARS, RECALL_SEARCH_MAX_TERMS } from '@shared/recall-search'
-import { compareMeetingRowsNewestFirst, isTransientProjectionError, parseSearchTerms } from './history-read'
+import {
+  compareMeetingRowsNewestFirst,
+  isMeetingDocumentType,
+  isTransientProjectionError,
+  parseSearchTerms
+} from './history-read'
+
+describe('History document types', () => {
+  it('lists asks with meetings and still excludes notes', () => {
+    expect(isMeetingDocumentType('ask')).toBe(true)
+    expect(isMeetingDocumentType('meeting-transcript')).toBe(true)
+    expect(isMeetingDocumentType(undefined)).toBe(true)
+    expect(isMeetingDocumentType('note')).toBe(false)
+  })
+})
 
 describe('History date ordering', () => {
   it('keeps the same newest-first order as the previous localeCompare comparator', () => {

@@ -6,6 +6,7 @@ import type { Settings } from '@shared/ipc'
 const m = vi.hoisted(() => ({
   audit: vi.fn(),
   order: [] as string[],
+  callOff: vi.fn(async (_s: unknown, _f: string): Promise<boolean> => false),
   setLabel: vi.fn(
     async (_s: unknown, _f: string, _l: string): Promise<{ ok: boolean; error?: string }> => ({ ok: true })
   ),
@@ -14,9 +15,10 @@ const m = vi.hoisted(() => ({
   extractions: {} as Record<string, MeetingExtraction>,
   removed: [] as string[]
 }))
+vi.mock('electron')
 vi.mock('../logger', () => ({ auditLog: m.audit, mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }))
 vi.mock('../features/meetings/call-type-label', () => ({ setMeetingCallType: m.setLabel }))
-vi.mock('./retract-meeting', () => ({ retractMeeting: m.retract }))
+vi.mock('./retract-meeting', () => ({ retractMeeting: m.retract, callOffConfidentialRetraction: m.callOff }))
 vi.mock('../transcripts', () => ({
   resolveMeetingsFolder: () => '/meetings',
   readSavedFile: (p: string) => (p.endsWith('needs.md') ? '---\ntitle: "Intro call"\ndate: 2026-10-02\n---\n' : '')
@@ -163,12 +165,30 @@ describe('confidential unflag and recruiting policy', () => {
   it('re-ingests a meeting that was skipped as confidential, and only that', async () => {
     m.index.ingested[FILE] = { at: 1, ok: true, attempts: 0, skipped: 'confidential' }
     m.index.ingested['other.md'] = { at: 1, ok: true, attempts: 0 }
+    m.extractions.other = {} as MeetingExtraction
     const p = port()
     expect(await reingestAfterUnflag(s, FILE, p)).toBe(true)
+    expect(m.callOff).toHaveBeenCalledWith(s, FILE, p.updateIndex)
     expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
     expect(await reingestAfterUnflag(s, 'other.md', p)).toBe(false)
     expect(await reingestAfterUnflag(s, '../x.md', p)).toBe(false)
     expect(p.enqueueIngest).toHaveBeenCalledTimes(1)
+  })
+
+  it('re-ingests a meeting whose stored extraction the flag removed', async () => {
+    m.index.ingested[FILE] = { at: 1, ok: true, attempts: 0 }
+    expect(await reingestAfterUnflag(s, FILE, port())).toBe(true)
+  })
+
+  it('reads the meeting again when a removal had begun, though its row and extraction look fine', async () => {
+    m.index.ingested[FILE] = { at: 1, ok: true, attempts: 0 }
+    m.extractions[FILE.replace('.md', '')] = {} as MeetingExtraction
+    m.callOff.mockResolvedValueOnce(true)
+    const p = port()
+
+    expect(await reingestAfterUnflag(s, FILE, p)).toBe(true)
+
+    expect(p.enqueueIngest).toHaveBeenCalledWith(join('/meetings', FILE), { force: true, reingest: true })
   })
 
   it('retracts every recruiting extraction with S1 and leaves the others', async () => {
@@ -190,5 +210,22 @@ describe('confidential unflag and recruiting policy', () => {
     expect(m.index.ingested['iv.md']).toMatchObject({ ok: true, skipped: 'employment_excluded' })
     expect(m.index.ingested['deal.md']).toEqual({ at: 1, ok: true, attempts: 0 })
     expect(m.audit).toHaveBeenCalledWith('brain.recruiting_retracted', { count: 1, reason: 'policy' })
+  })
+
+  it('retracts a shared-folder interview under its own key, not as the own meeting of that file name', async () => {
+    const shared = 'team/Robin/iv.md'
+    m.extractions = {
+      iv: {
+        call_type: { category: 'recruiting', source: 'mode', confidence: 0.9 },
+        source_file: shared
+      } as MeetingExtraction
+    }
+    m.index.ingested['iv.md'] = { at: 1, ok: true, attempts: 0 }
+
+    expect(await retractAllRecruiting(s, port())).toBe(1)
+
+    expect(m.retract).toHaveBeenCalledWith(s, shared, { reason: 'policy' })
+    expect(m.index.ingested[shared]).toMatchObject({ skipped: 'employment_excluded' })
+    expect(m.index.ingested['iv.md']).toEqual({ at: 1, ok: true, attempts: 0 })
   })
 })

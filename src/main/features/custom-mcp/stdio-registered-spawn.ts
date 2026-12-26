@@ -8,7 +8,7 @@ import {
 } from '../../infra/process/descendant-tracker'
 import { activeSidecarRegistry, type SidecarRegistry } from '../../infra/process/registry'
 import { spawnStdio } from '../../infra/process/stdio-spawn'
-import { scheduleStdioDescendantTick } from '../../infra/scheduler/stdio-descendant-poll'
+import { scheduleTimeout } from '../../infra/scheduler/timers'
 
 export const STDIO_SIDECAR_NAME = 'custom-mcp-stdio'
 
@@ -27,7 +27,7 @@ export interface RegisteredStdioSpawnDeps {
  */
 let sharedPoller: DescendantPoller | null = null
 const productionPoller = (): DescendantPoller =>
-  (sharedPoller ??= createDescendantPoller({ listLinks: listProductionLinks, schedule: scheduleStdioDescendantTick }))
+  (sharedPoller ??= createDescendantPoller({ listLinks: listProductionLinks, schedule: scheduleTimeout }))
 
 export function createRegisteredStdioSpawn(deps: RegisteredStdioSpawnDeps = {}) {
   const spawn = deps.spawn ?? spawnStdio

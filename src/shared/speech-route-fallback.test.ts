@@ -55,4 +55,31 @@ describe('fallbackEligible', () => {
     expect(fallbackEligible({ code: undefined, phase: 'start', ...ready })).toBe(false)
     expect(fallbackEligible({ code: 'TRANSPORT', phase: 'later' as 'mid', ...ready })).toBe(false)
   })
+
+  it.each(['TRANSPORT', 'AUTH', 'TIMEOUT'] as const)(
+    '%s continues on a bundled on-device model when no download backup is ready',
+    (code) => {
+      expect(
+        fallbackEligible({ code, phase: 'start', backupReady: false, residentModel: true, localAllowed: true })
+      ).toBe(true)
+      expect(
+        fallbackEligible({ code, phase: 'mid', backupReady: false, residentModel: true, localAllowed: true })
+      ).toBe(true)
+    }
+  )
+
+  it('a bundled model still refuses consent, policy, and a blocked local pack', () => {
+    expect(
+      fallbackEligible({ code: 'CONSENT', phase: 'mid', backupReady: false, residentModel: true, localAllowed: true })
+    ).toBe(false)
+    expect(
+      fallbackEligible({ code: 'POLICY', phase: 'start', backupReady: false, residentModel: true, localAllowed: true })
+    ).toBe(false)
+    expect(
+      fallbackEligible({ code: 'AUTH', phase: 'mid', backupReady: false, residentModel: true, localAllowed: false })
+    ).toBe(false)
+    expect(
+      fallbackEligible({ code: 'AUTH', phase: 'mid', backupReady: false, residentModel: false, localAllowed: true })
+    ).toBe(false)
+  })
 })

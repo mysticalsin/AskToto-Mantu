@@ -15,9 +15,8 @@
  * lost a week of a 14-day trial to nothing); starting it on qualifying use means every trial day was a
  * day the product actually worked for someone.
  *
- * TRIAL_DAYS mirrors the license server's own `DEFAULT_TRIAL_DAYS` (license-server/lib/app.mjs) — the
- * two numbers describe the same product decision (an admin-minted trial KEY and this client-local trial
- * FALLBACK both give a new user two weeks), not a technical dependency between the files.
+ * TRIAL_DAYS is 14. An admin-minted trial key and this client-local fallback both give a new user
+ * two weeks. The self-hosted server that minted those keys is removed.
  */
 import type { AskMode } from '@shared/ipc'
 

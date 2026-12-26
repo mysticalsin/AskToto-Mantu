@@ -1,32 +1,13 @@
 /**
- * DictationSession (G22): main's owner of one dictation turn, from the held dictation chord to a typed insertion
- * request. It is a sibling of the voice turn (V02), not a variant of it: a dictation produces text for the field
- * that had focus when it began, so its own purpose (`dictation`), its own lease and activation kind, and a target
- * bound at the start through the G07 target guard.
- *
- * What it does, in order:
- *  1. A chord verdict (`armed` for a hold, `latched` for a double tap) is gated: signed in, no meeting recording,
- *     onboarding done, speech available, no other capture, window visible. A refusal opens nothing.
- *  2. The focused field is observed through the target port and bound by the guard (editable, not secure, fresh). If
- *     no target can be bound the microphone is never opened: Métis does not record what it cannot place.
- *  3. Main mints its own hardware activation and tells the renderer to capture with the `dictation` purpose. The
- *     renderer goes through the ordinary lease path; the meeting pipeline is never touched.
- *  4. On release the capture is sealed. The recognized text becomes the guard's draft, the target is observed again
- *     twice (prepare, then dispatch) and, only if it is the same field, handed to the insertion port. The port is
- *     unsupported in production until G23, so today the draft is kept and the person is told.
- *
- * Invariants:
- * - Stop is idempotent: a double stop, a stop during start (nothing opened, nothing bound) and a stop after a
- *   revocation are all no-ops. One turn, one capture, one insertion attempt, never a retry.
- * - Every revocation ends the turn synchronously and revokes the guard's context, so nothing recognized earlier
- *   inserts later. A draft is never dropped: the guard keeps it for the person (`priorDrafts`).
- * - Nothing here logs, audits or snapshots text. State carries ids, machine reasons and fixed enums only. The one
- *   place the text goes is the encrypted segment journal (G26), through the typed `memory` sink, and only so an
- *   interruption does not lose it.
- * - No arrow functions in class property initializers (bytecode build); timers are plain fields.
+ * DictationSession (G22): main's owner of one dictation turn, from held chord to typed insertion.
+ * Gates activation, binds the focused field through DictationTargetGuard before opening the mic,
+ * runs the pure text pipeline on release, re-verifies the target twice before dispatching, and keeps
+ * undelivered drafts (`priorDrafts` + encrypted segment journal). Stop is idempotent; no text is logged.
+ * No arrow functions in class property initializers (bytecode build); timers are plain fields.
  */
 import type { CommandSpeechResult } from '@shared/command-speech'
 import type { InputSessionStopReason } from '@shared/input-session'
+import type { DictationShortcut } from '@shared/dictation-status'
 import type { VoiceBegin, VoiceReport } from '@shared/voice/voice-turn'
 import { VOICE_TURN_MAX_MS } from '@shared/voice/voice-turn'
 import type { ChordWatcherEvent } from '../../voice/chord-watcher'
@@ -39,10 +20,28 @@ import {
   type PriorDraft
 } from '../desktop-contract'
 import { DICTATION_ACTOR, DictationSessionContext } from './dictation-context'
+import { stripRecognizerMarkers } from './dictation-gate'
 import type { DictationMemorySink } from './dictation-memory'
 import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
-import type { DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
+import type {
+  BoundTarget,
+  DictationHostPorts,
+  DictationInsertionResult,
+  DictationTargetObservation
+} from './dictation-ports'
 import {
+  assistOnAudioFrame,
+  assistOnDelivered,
+  assistOnListening,
+  assistOnTurnEnded,
+  assistPipelineOptions,
+  createAssistTurnContext,
+  type AssistTurnContext,
+  type DictationAssistPorts
+} from './dictation-assist-hooks'
+import type { AudioHealthMetrics } from './audio-health'
+import {
+  isRescuable,
   reasonForGuardError,
   reasonForHardStop,
   reasonForRevoke,
@@ -61,6 +60,10 @@ export interface DictationSnapshot {
   readonly turnId: string | null
   readonly reason: DictationReason | null
   readonly enabled: boolean
+  /** Whether the dictation key can do anything right now (see DICTATION_SHORTCUT_STATES). */
+  readonly shortcut: DictationShortcut
+  /** Optional app name when macOS Secure Event Input blocks dictation. */
+  readonly secureInputApp?: string | null
 }
 
 export type DictationAuditPhase = 'started' | 'refused' | 'cancelled' | 'finished'
@@ -71,6 +74,10 @@ export interface DictationSessionDeps {
    * `language` is `auto` (or absent) or a language tag; a tag wins over detection (G25).
    */
   settings(): { enabled: boolean; language?: string }
+  /** The wording-preserving repair run on recognized text before cleanup (vocabulary). Optional. May be async. */
+  refine?(text: string): string | Promise<string>
+  /** The key watcher's state as the person needs it. Absent (a test), the key counts as running when enabled. */
+  shortcut?(): DictationShortcut
   gate: {
     signedIn(): boolean
     meetingReserved(): boolean
@@ -105,18 +112,24 @@ export interface DictationSessionDeps {
   onDraftPreserved?(draft: PriorDraft): void
   /** The snapshot changed (G30): main pushes the renderer-facing status from it. Must not throw into the session. */
   onSnapshot?(snapshot: DictationSnapshot): void
-  /**
-   * The encrypted segment journal (G26). Told of each recognized segment before any insertion is attempted, of every
-   * draft the guard keeps, of a verified insertion and of the end of each turn. Every call is contained: a failing
-   * journal never changes a dictation. Absent, the session behaves as before.
-   */
+  /** Encrypted segment journal (G26). Every call is contained; absent behaves as before. */
   memory?: DictationMemorySink
+  /** Rescue port when recognized words cannot be typed; never called for secure/uncertain writes. */
+  rescue?: { copy(text: string): boolean }
+  /** Optional assist ports (media auto-pause, audio health, smart spacing, surface polish, clip recovery, insights). */
+  assist?: DictationAssistPorts
+  /** Called once a target is bound for a turn (carries optional caretRect for Caret Dot placement). */
+  onTargetBound?(bound: BoundTarget): void
+  /** Called when direct insertion fell back to rescue copy (`copied_instead`). */
+  onCopiedInstead?(): void
 }
 
 type Phase = 'starting' | 'listening' | 'thinking' | 'inserting'
 interface Turn {
   readonly id: string
   readonly mode: DictationMode
+  /** The language setting when the key went down. A change while the turn is open does not retarget it. */
+  readonly language: string | undefined
   phase: Phase
   capturing: boolean
   /** The recognized text of this turn was taken once. A second delivery is dropped. */
@@ -124,6 +137,7 @@ interface Turn {
   /** A stop arrived while the target was still being bound: nothing was opened, so nothing is sealed. */
   stopRequested: boolean
   lease: DictationLease | null
+  assistCtx: AssistTurnContext | null
 }
 
 /** Guard operation ids (`dictation:N`, reset each launch) remembered for the drafts it keeps after their turn ended. */
@@ -138,6 +152,7 @@ export class DictationSession {
   #stopping = false
   #state: DictationUiState = 'off'
   #reason: DictationReason | null = null
+  #secureInputApp: string | null = null
   #turnIdShown: string | null = null
   #revision = 0
   #snapshot: DictationSnapshot
@@ -183,6 +198,17 @@ export class DictationSession {
   /** The raw and corrected texts of a recent turn (this launch only, in memory), or null for a dropped or unknown turn. */
   revisionsOf(turnId: string): DictationRevisions | null {
     return this.#revisions.get(turnId) ?? null
+  }
+
+  /** Feed a 16kHz PCM frame into the optional AudioHealthMonitor while a turn is listening. */
+  onAudioFrame(samples: Float32Array): AudioHealthMetrics | null {
+    if (this.#disposed || this.#turn?.phase !== 'listening') return null
+    return assistOnAudioFrame(this.deps.assist, samples)
+  }
+
+  /** The key watcher changed state (started, held back, lost, gave up): push a fresh status. */
+  onShortcutChange(): void {
+    if (!this.#disposed) this.#set(this.#state, this.#reason)
   }
 
   /** Apply the current effective setting. Idempotent and synchronous. */
@@ -268,6 +294,24 @@ export class DictationSession {
     this.#cancelTurn('renderer_reset', 'renderer-reset', 'renderer-reset')
   }
 
+  /**
+   * The person pressed Escape (`user`) or the focused app changed under a dictation that was still listening or
+   * being recognized (`focus`). Nothing is typed. Escape is silent; a focus change says why. Once the words are on
+   * their way into the field (inserting) it does nothing: a write in flight cannot be recalled.
+   */
+  cancel(why: 'user' | 'focus'): void {
+    const turn = this.#turn
+    if (!turn || turn.phase === 'inserting') return
+    this.#cancelTurn(why === 'focus' ? 'target_changed' : null, why === 'focus' ? 'focus-lost' : 'user-cancel')
+  }
+
+  /** A standalone capture could not open or broke (microphone permission, device). A stale turn id is ignored. */
+  captureFailed(turnId: string, reason: DictationReason): void {
+    const turn = this.#turn
+    if (!turn || turn.id !== turnId || turn.phase === 'inserting') return
+    this.#cancelTurn(reason, 'capture-failed')
+  }
+
   /** The renderer's report. It can only move the current turn toward failure; a stale turn id is ignored. */
   report(report: VoiceReport): void {
     const turn = this.#turn
@@ -332,10 +376,45 @@ export class DictationSession {
     const turn = this.#turn
     if (this.#disposed || !this.#enabled || !turn || turn.phase !== 'thinking' || turn.claimed || !turn.lease) return
     turn.claimed = true
+    const refine = this.deps.refine
+    if (!refine) {
+      this.#commit(turn, text)
+      return
+    }
+    let pending: string | Promise<string>
+    try {
+      pending = refine(stripRecognizerMarkers(text))
+    } catch {
+      this.#commit(turn, text)
+      return
+    }
+    if (typeof pending === 'string') {
+      this.#commit(turn, text, pending)
+      return
+    }
+    // Stay in `thinking` until the dictionary answers, so Escape during the read inserts nothing.
+    void pending.then(
+      (refined) => this.#commitIfWaiting(turn, text, refined),
+      () => this.#commitIfWaiting(turn, text)
+    )
+  }
+
+  #commitIfWaiting(turn: Turn, text: string, refined?: string): void {
+    if (this.#disposed || this.#turn !== turn || turn.phase !== 'thinking') return
+    this.#commit(turn, text, typeof refined === 'string' ? refined : undefined)
+  }
+
+  /** G25: silence and wrappers are dropped. Raw (revision 1) and corrected (revision 2) stay side by side. */
+  #commit(turn: Turn, text: string, refined?: string): void {
+    const lease = turn.lease
+    if (!lease) return
     turn.phase = 'inserting'
     this.#set('inserting', null)
-    // G25: silence and wrappers are dropped; the rest is cleaned. Raw (revision 1) and corrected (revision 2) stay side by side.
-    const piped = runDictationPipeline(text, { language: this.deps.settings().language })
+    const piped = runDictationPipeline(text, {
+      language: turn.language,
+      refine: refined === undefined ? undefined : () => refined,
+      ...assistPipelineOptions(this.deps.assist, turn.assistCtx)
+    })
     if (piped.kind === 'text') {
       this.#revisions.set(turn.id, piped.revisions)
       if (this.#revisions.size > OPERATION_MEMORY) this.#revisions.delete(this.#revisions.keys().next().value as string)
@@ -346,7 +425,7 @@ export class DictationSession {
     this.#journal((sink) =>
       piped.kind === 'text' ? sink.segmentRecognized(turn.id, piped.text, text) : sink.segmentRecognized(turn.id, text)
     )
-    void this.#deliver(turn, turn.lease, text, piped)
+    void this.#deliver(turn, lease, text, piped)
   }
 
   #refusal(): DictationReason | null {
@@ -384,11 +463,13 @@ export class DictationSession {
     const turn: Turn = {
       id: this.deps.newTurnId(),
       mode,
+      language: this.deps.settings().language,
       phase: 'starting',
       capturing: false,
       claimed: false,
       stopRequested: false,
-      lease: null
+      lease: null,
+      assistCtx: null
     }
     this.#turn = turn
     this.#set('starting', null)
@@ -413,7 +494,7 @@ export class DictationSession {
       return
     }
     if (observation.kind !== 'target') {
-      this.#refuse(reasonForUnavailable(observation.reason))
+      this.#refuse(reasonForUnavailable(observation.reason), observation.secureInputApp)
       return
     }
     const targetReason = reasonForTarget(observation.target)
@@ -422,6 +503,17 @@ export class DictationSession {
       return
     }
     try {
+      const prior = this.#guard.inspect()
+      if (prior?.state === 'dispatched') this.#guard.cancel()
+      const current = this.#guard.inspect()
+      if (current?.state === 'uncertain') {
+        this.#guard.reconcile({
+          actor: DICTATION_ACTOR,
+          operationId: current.operationId,
+          outcome: 'no_effect',
+          evidenceId: 'session:rearmed'
+        })
+      }
       turn.lease = this.#guard.begin({
         actor: DICTATION_ACTOR,
         target: observation.target,
@@ -442,6 +534,9 @@ export class DictationSession {
       return
     }
     turn.phase = 'listening'
+    turn.assistCtx = createAssistTurnContext(turn.id, this.deps.now(), observation.target, turn.language, observation)
+    this.deps.onTargetBound?.(observation)
+    assistOnListening(this.deps.assist, turn.assistCtx)
     this.#audit('started')
     this.#set('listening', null)
     this.deps.push.begin({ turnId: turn.id, maxMs: VOICE_TURN_MAX_MS, purpose: 'dictation' })
@@ -476,11 +571,16 @@ export class DictationSession {
     piped: ReturnType<typeof runDictationPipeline>
   ): Promise<void> {
     const actor = DICTATION_ACTOR
-    const settleFailure = (reason: DictationReason): void => {
+    const settleFailure = (reason: DictationReason, nothingWritten = true): void => {
       if (this.#turn !== turn) return
-      this.#audit('finished', { reason })
+      const final =
+        nothingWritten && piped.kind === 'text' && isRescuable(reason) && this.#rescue(piped.text)
+          ? 'copied_instead'
+          : reason
+      if (final === 'copied_instead') this.deps.onCopiedInstead?.()
+      this.#audit('finished', { reason: final })
       this.#endTurn()
-      this.#flash(reason)
+      this.#flash(final)
     }
     try {
       this.#guard.revise(lease, { actor, revision: 1, text: raw })
@@ -571,12 +671,26 @@ export class DictationSession {
     }
     if (verified) {
       this.#journal((sink) => sink.inserted(turn.id, piped.text))
+      assistOnDelivered(this.deps.assist, turn.assistCtx, piped.text, this.deps.now())
       this.#audit('finished')
       this.#endTurn()
       this.#flash(null, 'done')
       return
     }
-    settleFailure(result.outcome === 'unsupported' ? 'insertion_unsupported' : 'insertion_failed')
+    // A refusal that wrote nothing can hand the words over; a refused password field never does.
+    const nothingWritten =
+      (result.outcome === 'unsupported' || result.outcome === 'no_effect') &&
+      !('evidenceId' in result && /secure_field/.test(result.evidenceId))
+    settleFailure(result.outcome === 'unsupported' ? 'insertion_unsupported' : 'insertion_failed', nothingWritten)
+  }
+
+  /** Hand the cleaned words to the rescue port. True only when it took them; a throw is a refusal. */
+  #rescue(text: string): boolean {
+    try {
+      return this.deps.rescue?.copy(text) === true
+    } catch {
+      return false
+    }
   }
 
   /** The observation cannot be used for an insertion: unavailable, secure or not editable. */
@@ -595,10 +709,10 @@ export class DictationSession {
   }
 
   /** The turn never opened a microphone: say why, mint nothing further, free the slot. */
-  #refuse(reason: DictationReason): void {
+  #refuse(reason: DictationReason, secureInputApp?: string | null): void {
     this.#audit('refused', { reason })
     this.#endTurn()
-    this.#flash(reason)
+    this.#flash(reason, 'failed', secureInputApp)
   }
 
   /**
@@ -633,15 +747,18 @@ export class DictationSession {
   #endTurn(): void {
     const ended = this.#turn
     this.#turn = null
-    if (ended) this.#journal((sink) => sink.turnEnded(ended.id))
+    if (ended) {
+      this.#journal((sink) => sink.turnEnded(ended.id))
+      assistOnTurnEnded(this.deps.assist)
+    }
     this.#clearCap()
     this.#clearWatchdog()
     this.deps.activation.revoke()
   }
 
-  #flash(reason: DictationReason | null, state: 'failed' | 'done' = 'failed'): void {
+  #flash(reason: DictationReason | null, state: 'failed' | 'done' = 'failed', secureInputApp?: string | null): void {
     this.#clearFlash()
-    this.#set(state, reason)
+    this.#set(state, reason, secureInputApp ?? null)
     this.#flashTimer = setTimeout(() => {
       this.#flashTimer = null
       if ((this.#state === 'failed' || this.#state === 'done') && !this.#turn) this.#set('idle', null)
@@ -680,9 +797,10 @@ export class DictationSession {
     }
   }
 
-  #set(state: DictationUiState, reason: DictationReason | null): void {
+  #set(state: DictationUiState, reason: DictationReason | null, secureInputApp: string | null = null): void {
     this.#state = state
     this.#reason = reason
+    this.#secureInputApp = reason === 'secure_field' && secureInputApp ? secureInputApp : null
     this.#turnIdShown = this.#turn?.id ?? null
     this.#snapshot = this.#build()
     try {
@@ -699,7 +817,9 @@ export class DictationSession {
       state: this.#state,
       turnId: this.#turnIdShown,
       reason: this.#reason,
-      enabled: this.#enabled
+      enabled: this.#enabled,
+      shortcut: this.#enabled ? (this.deps.shortcut?.() ?? 'running') : 'off',
+      ...(this.#secureInputApp ? { secureInputApp: this.#secureInputApp } : {})
     }
   }
 }

@@ -12,14 +12,14 @@
  *   - fail closed: a hung call errors with a specific timeout sentence, never "Something went wrong"
  *
  * Retry-with-jitter and the fallback chain are pure helpers here (`runWithRetry`, `runFallbackChain`).
- * index.ts's attempt()/failover remains the live ask dispatcher (hedge + local-cloud boundary);
+ * index.ts's attempt()/failover remains the live ask dispatcher (one chain, local-cloud boundary);
  * those helpers are the tested primitives and the place a future extract should land.
  */
 
 import { AnswerFirstFilter } from '@shared/answer-first'
 import { redactSecrets } from '@shared/redact'
 import type { ProviderId } from '@shared/providers'
-import { isCoolingDown, unhealthyProviders } from './provider-health'
+import { claimHalfOpenProbe, isCoolingDown, releaseHalfOpenProbe, unhealthyProviders } from './provider-health'
 import { isTransient, nextBackoff } from './retry'
 import type { StreamHandle, StreamOptions } from './shared'
 import { errMsg } from './shared'
@@ -95,8 +95,12 @@ export async function runFallbackChain<T>(
     sleep?: (ms: number) => Promise<void>
   } = {}
 ): Promise<T> {
-  const { signal, maxRetriesPerProvider = 1, rand = Math.random, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } =
-    opts
+  const {
+    signal,
+    maxRetriesPerProvider = 1,
+    rand = Math.random,
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  } = opts
   if (!chain.length) throw new Error('No provider left to try. Add a key in Settings → AI.')
   let lastError: Error = new Error('No provider left to try. Add a key in Settings → AI.')
   for (const step of chain) {
@@ -154,9 +158,12 @@ export function wrapEnterpriseStream(
   const started = now()
   const hardMs = resolveHardTimeoutMs(opts.idleMs, wrap.hardTimeoutMs)
   const circuit = evaluateCircuit(opts.providerId, started)
+  const claimedProbe = claimHalfOpenProbe(opts.providerId, started)
+  const releaseProbe = (): void => {
+    if (claimedProbe) releaseHalfOpenProbe(opts.providerId)
+  }
   const answerFirst =
-    wrap.answerFirst ??
-    ((opts.req.mode === 'answer' || opts.req.mode === 'vision') && opts.req.kind !== 'factcheck')
+    wrap.answerFirst ?? ((opts.req.mode === 'answer' || opts.req.mode === 'vision') && opts.req.kind !== 'factcheck')
   const filter = answerFirst ? new AnswerFirstFilter(opts.req.mode === 'answer' ? opts.req.prompt : undefined) : null
 
   let finished = false
@@ -199,6 +206,7 @@ export function wrapEnterpriseStream(
         if (finished || cancelled) return
         finished = true
         stopTimer()
+        releaseProbe()
         const tail = filter ? filter.flush() : ''
         if (tail) {
           if (ttftMs == null) ttftMs = now() - started
@@ -211,10 +219,9 @@ export function wrapEnterpriseStream(
         if (finished || cancelled) return
         finished = true
         stopTimer()
+        releaseProbe()
         finishMetrics()
-        handlers.onError(
-          honestError(message, `${opts.providerId} failed. Check the provider in Settings → AI.`)
-        )
+        handlers.onError(honestError(message, `${opts.providerId} failed. Check the provider in Settings → AI.`))
       }
     }
   }
@@ -232,6 +239,7 @@ export function wrapEnterpriseStream(
     timedOut = true
     finished = true
     stopTimer()
+    releaseProbe()
     abortInner()
     finishMetrics()
     handlers.onError(timeoutMessage(opts.providerId, hardMs))
@@ -245,6 +253,7 @@ export function wrapEnterpriseStream(
       cancelled = true
       finished = true
       stopTimer()
+      releaseProbe()
       abortInner()
       finishMetrics()
       // Do not call onError: a user cancel is not a failure the UI should toast as one.

@@ -13,10 +13,15 @@ import {
 import { SpeechBrokerClient, type SpeechBrokerClientOptions, type SpeechTrack } from '../cloud-stt/broker-client'
 import type { RelaySpeechSession } from '../cloud-stt/relay-session'
 import type { MainSpeechCaptureSession } from '../cloud-stt/capture-session'
-import type { CaptureDeadlineScheduler } from '../infra/scheduler/capture-deadline'
+import type { DelayScheduler } from '../infra/scheduler/timers'
 import { hostAllowed } from '../net/egress-policy'
 
 export const TRACKS: readonly SpeechTrack[] = ['microphone', 'system']
+/**
+ * The broker caps a lease at the consent main stamped (120 s) and drains for 5 s; after that, plus slack, nothing
+ * created by an unanswered attempt can be alive, so the attempt counts as closed.
+ */
+export const CLOUD_SPEECH_ALLOCATION_SETTLE_MS = 130_000
 export const ROUTES: Record<
   CloudSpeechEngine,
   { routeId: 'deepgram-via-gateway' | 'workers-ai-nova3'; modelId: 'nova-3' | '@cf/deepgram/nova-3' }
@@ -90,7 +95,11 @@ export type FrameBinding = {
   senderUrl: string
 }
 export type OwnerPhase = 'starting' | 'active' | 'rotating' | 'finishing' | 'cancelled' | 'closed'
-export type SpeechAllocation = { attempted: boolean; sessionId: string | null }
+/**
+ * `attemptedAt` is the monotonic time the create was sent, set by the owner. It is read only while `attempted` is
+ * true and `sessionId` is null (an unknown allocation).
+ */
+export type SpeechAllocation = { attempted: boolean; sessionId: string | null; attemptedAt?: number }
 export type Owner = {
   binding: FrameBinding
   captureId: string
@@ -156,7 +165,7 @@ export type CloudSpeechIpcOptions = {
   /** Refresh cached async speech metadata only at explicit capability/start boundaries. */
   prepareAuthority?: (event: SpeechIpcEvent, request?: CloudSpeechStartRequest) => Promise<void>
   monotonicNow?: () => number
-  scheduleCaptureDeadline?: CaptureDeadlineScheduler
+  scheduleCaptureDeadline?: DelayScheduler
   clientFactory?: (credentials: SpeechBrokerClientOptions) => SpeechBrokerClient
   now?: () => number
   /** Observes each event after it was delivered to the owning renderer. Must not throw. */
@@ -406,7 +415,11 @@ export function bindCreateToCapability(
           const slot = beginAttempt()
           slot.attempted = true
           const created = await target.createSession(request, operation)
-          if (!created.ok) return created
+          if (!created.ok) {
+            // Only UNKNOWN_ALLOCATION means the broker may hold a session; every other code answers before allocating.
+            if (created.code !== 'UNKNOWN_ALLOCATION') slot.attempted = false
+            return created
+          }
           const value = created.value
           slot.sessionId = value.sessionId
           onAllocated(value.sessionId, slot)

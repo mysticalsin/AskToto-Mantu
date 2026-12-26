@@ -2,7 +2,7 @@
  * Screen-capture self-check runner.
  *
  * Probe pass: OS capture only (probeScreenCapture / desktopCapturer).
- * Vision pass: real frame + Local AI or the configured API, with at most one failover.
+ * Vision pass: one on-device OCR read of the frame. No model and no failover.
  * Never routes through askStart (overlay chat) and never pushes to a teammate / CRM.
  */
 
@@ -75,14 +75,6 @@ export async function runScreenCaptureCheck(
     }
   }
 
-  if (!plan.primary) {
-    return {
-      ok: false,
-      pass: 'vision',
-      message: formatVisionMessage({ ok: false, noBackend: true })
-    }
-  }
-
   let image: string
   try {
     image = (await deps.capture()).image
@@ -105,74 +97,41 @@ export async function runScreenCaptureCheck(
     }
   }
 
-  const attempt = async (
-    backend: VisionBackend
-  ): Promise<{ ok: boolean; label: string; preview: string; reason?: string }> => {
-    try {
-      const { text, label } = await deps.askVision(backend, image)
-      const verdict = interpretVisionReply(text)
-      if (verdict.sawShot) return { ok: true, label, preview: verdict.preview }
+  try {
+    const { text, label } = await deps.askVision('local', image)
+    const verdict = interpretVisionReply(text)
+    if (verdict.sawShot) {
       return {
-        ok: false,
-        label,
-        preview: verdict.preview,
-        reason: verdict.preview ? `Model said: ${verdict.preview}` : 'The model returned no evidence it saw the shot.'
+        ok: true,
+        pass: 'vision',
+        backend: 'local',
+        backendLabel: label,
+        failedOver: false,
+        message: formatVisionMessage({ ok: true, backendLabel: label }),
+        preview: verdict.preview
       }
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err)
-      return { ok: false, label: backend === 'local' ? 'Local AI' : 'API', preview: '', reason }
     }
-  }
-
-  const first = await attempt(plan.primary)
-  if (first.ok) {
-    return {
-      ok: true,
-      pass: 'vision',
-      backend: plan.primary,
-      backendLabel: first.label,
-      failedOver: false,
-      message: formatVisionMessage({ ok: true, backendLabel: first.label }),
-      preview: first.preview
-    }
-  }
-
-  if (!plan.failover) {
     return {
       ok: false,
       pass: 'vision',
-      backend: plan.primary,
-      backendLabel: first.label,
+      backend: 'local',
+      backendLabel: label,
       failedOver: false,
-      message: formatVisionMessage({ ok: false, backendLabel: first.label, reason: first.reason }),
-      preview: first.preview
+      message: formatVisionMessage({
+        ok: false,
+        backendLabel: label,
+        reason: verdict.preview ? `Reader said: ${verdict.preview}` : 'The reader found nothing readable.'
+      }),
+      preview: verdict.preview
     }
-  }
-
-  const second = await attempt(plan.failover)
-  if (second.ok) {
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
     return {
-      ok: true,
-      pass: 'vision',
-      backend: plan.failover,
-      backendLabel: second.label,
-      failedOver: true,
-      message: formatVisionMessage({ ok: true, backendLabel: second.label, failedOver: true }),
-      preview: second.preview
-    }
-  }
-
-  return {
-    ok: false,
-    pass: 'vision',
-    backend: plan.failover,
-    backendLabel: second.label,
-    failedOver: true,
-    message: formatVisionMessage({
       ok: false,
-      backendLabel: `${first.label} then ${second.label}`,
-      reason: [first.reason, second.reason].filter(Boolean).join(' ')
-    }),
-    preview: second.preview || first.preview
+      pass: 'vision',
+      backend: 'local',
+      failedOver: false,
+      message: formatVisionMessage({ ok: false, reason })
+    }
   }
 }

@@ -37,9 +37,9 @@ directories:
 electronDownload:
   force: false
   checksums:
-    electron-v43.8.3-darwin-arm64.zip: 08e693ae36cfd230105aabe70c626b1a243c13534a529c35a80c1b87cb8da7b4
-    electron-v43.8.3-darwin-x64.zip: 3e16ccaed7473a763e1a8cd16e8f17e796229d2a269b9c36bfbb6d93a6ba8443
-    electron-v43.8.3-win32-x64.zip: 98efbd2d1c7bd44150c0aa800cd9ac5fefcefd2d44fd94958a95d6744d86c6de
+    electron-v43.10.1-darwin-arm64.zip: 6f5c559b4ff713dbb87b38c28b128a2f26b824041bf1188ea8fa41f5188598ba
+    electron-v43.10.1-darwin-x64.zip: e858eedb493d9280a51c17bfb29c37416a22a702d61519adce85d3bd0ead6089
+    electron-v43.10.1-win32-x64.zip: ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a
 files:
   - out/**/*
   - package.json
@@ -58,7 +58,20 @@ files:
   # check-packaged-runtime pins. The dev branch uses the HF CDN. Neither path can reach this file, yet it
   # rode inside app.asar anyway. resources/ort/ is the live copy — never exclude that one.
   - '!out/renderer/assets/ort-wasm-*.wasm'
+  # Keep test files, fixtures, source maps, type declarations, and OS scrap out of app.asar on every OS.
+  - '!**/*.map'
   - '!**/*.d.ts'
+  - '!**/*.d.mts'
+  - '!**/*.d.cts'
+  - '!**/*.tsbuildinfo'
+  - '!**/.DS_Store'
+  - '!**/Thumbs.db'
+  - '!**/*.test.*'
+  - '!**/*.spec.*'
+  - '!**/__tests__/**'
+  - '!**/__fixtures__/**'
+  - '!**/__mocks__/**'
+  - '!node_modules/**/{test,tests,__tests__,example,examples}/**'
 asar: true
 # Electron fuses (SEC-T H3), flipped by electron-builder at pack time right before signing. Local malware must not be
 # able to launch the signed binary with its own code (NODE_OPTIONS, --inspect) or swap app.asar and inherit Métis's
@@ -110,15 +123,26 @@ extraResources:
     to: managed-config.enterprise.example.json
   - from: build/icon.png
     to: icon.png
+  - from: build/teams-notice-logo.png
+    to: teams-notice-logo.png
   # Pre-sized tray images (tray.png 18 px, tray@2x.png 36 px) written by scripts/make-tray-icons.mjs in prebuild;
   # createTray loads them as-is so the main thread never resizes the full-size icon. Mac and Windows both ship them.
   - from: build/tray
     to: tray
   - from: resources/graphify_runner.py
     to: graphify_runner.py
-  # G24: Windows dictation helper script (UI Automation + SendInput), run by powershell.exe -File. Harmless on macOS.
+  # G24: Windows dictation helper script (UI Automation + SendInput) and the hold-to-talk key script (metis-keywatch.ps1,
+  # the second way when win-helper cannot do the job), both run by powershell.exe -File. Harmless on macOS.
   - from: resources/win-ax
     to: win-ax
+  # Windows screen OCR helper (the OCR engine built into Windows), run by powershell.exe -File. Harmless on macOS.
+  - from: resources/win-ocr
+    to: win-ocr
+  # On-device OCR addon. The utility process loads the file for this OS and arch. The packager signs it.
+  - from: native/ocr-core/prebuilt
+    to: ocr-core
+    filter:
+      - "**/*.node"
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed
@@ -126,13 +150,12 @@ extraResources:
   # gate verifies this exact inventory and every immutable byte/hash, including after signing.
   # Larger user-selected models remain optional downloads. Actual installers must still pass the
   # unchanged 1.9 GiB release gate; no size estimate exempts a build from that check.
-  - from: resources/local-llm/LICENSE.QWEN3.5-APACHE-2.0.txt
-    to: local-llm/LICENSE.QWEN3.5-APACHE-2.0.txt
+  - from: resources/local-llm/LICENSE.APACHE-2.0.txt
+    to: local-llm/LICENSE.APACHE-2.0.txt
   - from: resources/local-llm/models
     to: local-llm/models
     filter:
-      - qwen3.5-0.8b/model.gguf
-      - qwen3.5-0.8b/mmproj.gguf
+      - superwhisper-s1-mini/model.gguf
   # Bundled ASR model weights — served via asr-model:// protocol (zero runtime download).
   # Populated by `npm run fetch-models` before packaging.
   - from: resources/models
@@ -152,10 +175,6 @@ extraResources:
       - '!onnx-community/whisper-large-v3-turbo/**'
   - from: resources/asr
     to: asr
-  # Self-built LGPL FFmpeg sidecar used only for bounded-memory import decode. Target-specific binaries
-  # live under their platform/arch subfolder; runtime never falls back to an arbitrary PATH executable.
-  - from: resources/ffmpeg
-    to: ffmpeg
   - from: resources/ort
     to: ort
   - from: resources/runtime-assets-manifest.json
@@ -172,20 +191,8 @@ extraResources:
   # Main verifies SHA-256 on load; a tampered file fails the ask out loud.
   - from: skills
     to: skills
-  # Optional, disclosed installer-embedded Cloudflare proxy key (docs/CLOUDFLARE.md, src/main/
-  # embedded-cloudflare-key.ts). build/cloudflare-embed/ is a real, always-present directory (tracked via
-  # .gitkeep) that is EMPTY on a normal build — electron-builder copies whatever it finds, so packaging
-  # never fails when there's nothing to embed. An operator who wants a fresh install to reach the default
-  # Cloudflare provider with zero paste-a-key setup sets METIS_PROXY_KEY at build time; the predist/prebuild
-  # step scripts/embed-cloudflare-key.mjs then writes an ENCRYPTED (AES-256-GCM) blob key.json here — the
-  # plaintext token is never written to disk. scripts/check-embedded-cloudflare-key.mjs gates every chain so
-  # the embed is never accidental (needs METIS_EMBED_CLOUDFLARE_KEY=1) and proves no plaintext token leaks
-  # into the package. The blob is OBFUSCATION, not secrecy — extractable with effort; see docs/CLOUDFLARE.md.
-  - from: build/cloudflare-embed
-    to: cloudflare-embed
-  # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). Same shape as the
-  # cloudflare-embed directory above: tracked via .gitkeep, EMPTY on a build with no token (that build
-  # enrols through SSO only), and otherwise holding the AES-256-GCM blob enroll.json written by
+  # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). build/operator-embed/ is tracked via
+  # .gitkeep, EMPTY on a build with no token (that build enrols through SSO only), and otherwise holding the AES-256-GCM blob enroll.json written by
   # scripts/embed-operator-enroll-token.mjs. scripts/check-embedded-operator-enroll.mjs gates every chain.
   # Obfuscated, not secret: the token is scoped to enrolment on the Worker, `reporting` tier, capped, revocable.
   # The lean package profile stages this directory too (scripts/prepare-lean-package-stage.mjs), empty or holding
@@ -195,7 +202,7 @@ extraResources:
   # Operator skill-pack signing public key (src/main/operator-skill-key.ts) and license-lease public key
   # (src/main/license-lease-key.ts) — both mandatory-in-release credential families, both real, always-
   # present directories (tracked via .gitkeep) that are EMPTY on a normal build, exactly like
-  # cloudflare-embed/ above: packaging never fails when there is nothing provisioned. A release build must
+  # operator-embed/ above: packaging never fails when there is nothing provisioned. A release build must
   # actually write resources/operator/pubkey.json and resources/license-lease/pubkey.json before packaging
   # — scripts/check-provisioned-secrets.mjs --profile release fails the build if either file is absent or
   # still equals the committed DEV_OPERATOR_PUBLIC_KEY / DEV_LEASE_PUBLIC_KEY placeholder (ticket M2-0056).
@@ -203,12 +210,6 @@ extraResources:
     to: operator
   - from: resources/license-lease
     to: license-lease
-# G37: the scoped handoff scheme, metis://handoff?e=... (src/main/features/handoff). Registers the scheme in the macOS
-# Info.plist (CFBundleURLTypes) and the Windows installer; the app also claims it at runtime when packaged.
-protocols:
-  name: Métis handoff
-  schemes:
-    - metis
 mac:
   category: public.app-category.productivity
   # D-26: system-audio taps need macOS 14.4. Equals MIN_MACOS.label in src/shared/platform-support.ts (contract-tested);
@@ -233,6 +234,9 @@ mac:
     - '!out/renderer/design-capture.html'
     - '!out/renderer/assets/design-capture-*'
     - '!out/**/*.map'
+    # MQA-270: this list is appended after the root files list, and the out glob above
+    # re-includes a file the root exclusion already dropped. Repeat it here.
+    - '!out/renderer/assets/ort-wasm-*.wasm'
     - '!**/*.d.ts'
   # ASCII everywhere on disk (see the productName + win notes): the .app bundle is Metis.app, its helper
   # bundles are "Metis Helper*.app" (required — see productName), and the .dmg/.zip assets + latest-mac.yml
@@ -244,7 +248,7 @@ mac:
   # Architecture is passed on the command line (`electron-builder --mac --universal`) by every mac chain
   # in package.json, not pinned per-target here — the same reason mac.identity and directories.output are
   # kept out of this shared yml (see the note at the top). --universal builds arm64 and x64 separately and
-  # lipos them, so every native sidecar must be provisioned for BOTH arches first; the check:ffmpeg /
+  # lipos them, so every native sidecar must be provisioned for BOTH arches first; the
   # check:sherpa / check:llama / check-mac-helper gates in those chains are what enforce that.
   # Pinned llama.cpp `llama-server` sidecar that powers Métis Local (on-device suggest/summary/vision) —
   # mac binaries only (win ships its own build below via win.extraResources), so a mac package never
@@ -254,17 +258,20 @@ mac:
   # `npm run fetch:llama` (scripts/fetch-llama-server.mjs) before packaging; local-runtime.ts resolves
   # process.resourcesPath/llama/mac/<process.arch> in a packaged build. No separate mac signing entry is needed:
   # hardenedRuntime + entitlements below make electron-builder sign every executable/dylib it finds
-  # inside the packed .app, including this one — the same mechanism that already covers the ffmpeg
-  # sidecar above. electron-builder merges this list with the top-level extraResources.
+  # inside the packed .app, including this one — the same mechanism that covers every
+  # other bundled executable. electron-builder merges this list with the top-level extraResources.
   extraResources:
     - from: resources/llama/mac
       to: llama/mac
     # metis-mac-helper Swift sidecar (Vision OCR + NSWorkspace frontmost watcher for background screen
     # context) — built by scripts/build-mac-helper.mjs, guarded by scripts/check-mac-helper.mjs in every
     # mac packaging chain. mac-helper.ts resolves it at process.resourcesPath/mac-helper. Signed by the
-    # same hardenedRuntime pass that covers llama-server/ffmpeg. The mas target inherits this list.
+    # same hardenedRuntime pass that covers llama-server. The mas target inherits this list.
     - from: resources/mac-helper
       to: mac-helper
+    # Native Rust Auto-Ontology engine for Mantu Intelligence (built by scripts/build-ontology-engine.mjs).
+    - from: resources/ontology-engine
+      to: ontology-engine
     # Portable official Node so the managed Dust CLI can load keytar (Electron-as-node cannot).
     # Populated by scripts/fetch-managed-node.mjs mac before pack. The user never installs Node.
     - from: resources/managed-node/darwin-arm64
@@ -277,11 +284,11 @@ mac:
   # here is exactly that: shipped once per arch under its own path, identical in both halves, and
   # selected at runtime rather than merged. metis-mac-helper needs no entry — it is already a fat
   # binary, which @electron/universal detects and skips on its own.
-  # managed-node is the same pattern as llama/ffmpeg: per-arch trees copied into BOTH
+  # managed-node is the same pattern as llama: per-arch trees copied into BOTH
   # universal halves, selected at runtime. Without this entry @electron/universal aborts:
   # Detected file "Contents/Resources/managed-node/darwin-arm64/bin/node" that's the same
   # in both x64 and arm64 builds (CI macOS package on 11dd883 / PR 164).
-  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,ffmpeg,llama,managed-node}/**'
+  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,llama,managed-node,ocr-core,ontology-engine}/**'
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
@@ -297,7 +304,7 @@ mac:
     # scripts/macos-purpose-strings.test.ts; the mas block below and the helper's Info.plist use the same words.
     NSMicrophoneUsageDescription: Métis uses the microphone to transcribe your side of the meetings you start.
     # ScreenCaptureKit shows its own Screen Recording alert and Apple documents no Info.plist key for it, so this
-    # key is harmless; kept so any surface that does read it gets an accurate sentence (see native-app/project.yml).
+    # key is harmless; kept so any surface that does read it gets an accurate sentence.
     NSScreenCaptureUsageDescription: Métis uses screen recording to hear meeting audio and to see your screen when you ask.
     # macOS 14.4+ system audio capture (Core Audio process taps).
     NSAudioCaptureUsageDescription: Métis uses system audio to transcribe the other side of the meetings you start.
@@ -334,6 +341,13 @@ masDev:
   entitlementsInherit: build/entitlements.mas.inherit.plist
 dmg:
   title: Métis ${version}
+  # A plain background, not electron-builder's default image: dmgbuild writes an alias to a background image,
+  # and its mac_alias cannot encode the 64-bit file IDs current macOS volumes hand out (dmgbuild/mac_alias#22,
+  # "struct.error: 'I' format requires 0 <= number <= 4294967295"), which failed the Azure macOS-15 build.
+  backgroundColor: '#ffffff'
+  # ULFO (Apple LZFSE, native since macOS 10.11; Métis requires macOS 14.4+) produces a smaller DMG
+  # and mounts/extracts significantly faster than legacy UDZO.
+  format: ULFO
   # Public releases are Developer ID signed and notarized. Use the standard drag-to-Applications
   # layout: an installer must never instruct users to remove macOS quarantine protections.
   window:
@@ -372,22 +386,45 @@ win:
     # if the addon cannot load — not a user homework step.
     - from: resources/vcredist
       to: vcredist
+    # Native Rust Auto-Ontology engine for Mantu Intelligence (built by scripts/build-ontology-engine.mjs).
+    - from: resources/ontology-engine
+      to: ontology-engine
+    # The small Windows program (native/win-helper, built by scripts/build-win-helper.mjs): window watcher, key watcher,
+    # cloud-file check, process list and battery level. PowerShell stays in the package as the second way.
+    - from: resources/win-helper
+      to: win-helper
   # ASCII artifact/store ids on purpose: é in an .exe filename or AppX identity invites codepage,
   # globbing, and store-validation trouble. The installed app still displays as Métis (shortcutName).
   artifactName: Metis-Setup-${version}.${ext}
   # Must stay true: electron-updater checks the downloaded update's Authenticode signature before install.
-  # Inert today (no real publish.url is configured), but false would let a compromised release pipeline
-  # push an unsigned/mismatched .exe that installs with only a TLS+sha512 check. Flip only if you fully
+  # Live: the update feed is the public GitHub Releases repo in the `publish:` block below (provider
+  # github), so installed apps check this signature on every update. false would let a compromised release
+  # pipeline push an unsigned/mismatched .exe that installs with only a TLS+sha512 check. Flip only if you fully
   # understand the tradeoff — do not disable this to work around a signing setup problem.
   verifyUpdateCodeSignature: true
   # Authenticode signing: set WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD env (or use Azure Trusted Signing).
   # rfc3161TimeStampServer left at electron-builder default.
 nsis:
+  # Pinned here, not only via win.artifactName: with the msi target in the same build the NSIS .exe came out as
+  # Metis-<v>.exe, and the pipeline, updater and measure step all expect Metis-Setup-<v>.exe.
+  artifactName: Metis-Setup-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
+  # build/nsis-per-user-install-dir.nsh refuses Program Files, UNC, and OneDrive.
+  include: nsis-per-user-install-dir.nsh
   createDesktopShortcut: true
   shortcutName: Métis
+# Enterprise deployment (Intune, SCCM, GPO): msiexec /i Metis-<version>.msi /qn. Per-machine into Program Files,
+# silent, upgrades in place (the UpgradeCode is derived from appId, so it never changes). electron-updater cannot
+# update an MSI install: IT ships each new version. Signed in pipelines/windows-installer.yml (WIN_CSC_LINK).
+msi:
+  oneClick: true
+  perMachine: true
+  runAfterFinish: false
+  createDesktopShortcut: true
+  shortcutName: Métis
+  artifactName: Metis-${version}.${ext}
 portable:
   # electron-updater has no portable-EXE support: this build never auto-updates (see docs/INSTALL.md).
   artifactName: Metis-Portable-${version}.${ext}

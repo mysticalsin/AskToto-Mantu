@@ -391,7 +391,7 @@ describe('MQA-175 — an early death must leave a trace and route the next launc
     // early death. FITO-185-G-TIMER: sentinel may also clear earlier (past createWindow/registerIpc
     // kill zone); the 15s finally still backstops via clearBootWatchOnce('mqa-175').
     const source = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-    expect(source).toMatch(/const earlyDeath = beginBootWatch\(/)
+    expect(source).toMatch(/const earlyDeath = (?:noteBootEarlyDeath\()?beginBootWatch\(/)
     const resume = source.indexOf('resumeBackfillIfPending()')
     const guard = source.lastIndexOf('if (earlyDeath)', resume)
     expect(guard).toBeGreaterThan(-1)
@@ -403,7 +403,7 @@ describe('MQA-175 — an early death must leave a trace and route the next launc
 
   it('FITO-185-B: boot holds prevent-app-suspension from beginBootWatch until 15s brain clear', () => {
     const source = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-    const begin = source.indexOf('const earlyDeath = beginBootWatch(')
+    const begin = source.search(/const earlyDeath = (?:noteBootEarlyDeath\()?beginBootWatch\(/)
     expect(begin).toBeGreaterThan(-1)
     const start = source.indexOf('setBootPowerSaveBlock(true)', begin)
     expect(start).toBeGreaterThan(begin)

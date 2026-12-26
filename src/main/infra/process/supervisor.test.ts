@@ -23,6 +23,16 @@ import {
   sidecarSupervisionEnabled
 } from './supervisor'
 
+/** Spawn keeps the caller's stdio and hide flags, and always receives an allowlisted env. */
+function expectSpawnShape(actual: SpawnOptions | undefined, expected: SpawnOptions): void {
+  expect(actual?.stdio).toEqual(expected.stdio)
+  expect(actual?.windowsHide).toBe(expected.windowsHide)
+  expect(actual?.env).toEqual(expect.any(Object))
+  expect(actual?.env).not.toHaveProperty('METIS_OPERATOR_INGEST_SECRET')
+  expect(actual?.env).not.toHaveProperty('OPENAI_API_KEY')
+  expect(actual?.env).not.toHaveProperty('ANTHROPIC_API_KEY')
+}
+
 function fakeProc(pid = 1234): import('node:child_process').ChildProcess {
   const proc = new EventEmitter() as import('node:child_process').ChildProcess
   Object.assign(proc, {
@@ -93,7 +103,10 @@ describe('spawnSidecarProcess', () => {
     })
 
     expect(result).toEqual({ child, supervised: false })
-    expect(spawnMock.spawn).toHaveBeenCalledWith('/bin/llama-server', ['--port', '0'], options)
+    const call = spawnMock.spawn.mock.calls[0]
+    expect(call[0]).toBe('/bin/llama-server')
+    expect(call[1]).toEqual(['--port', '0'])
+    expectSpawnShape(call[2], options)
     expect(audit).not.toHaveBeenCalled()
   })
 
@@ -127,7 +140,7 @@ describe('spawnSidecarProcess', () => {
       '--host',
       '127.0.0.1'
     ])
-    expect(passedOptions).toBe(options)
+    expectSpawnShape(passedOptions, options)
     expect(audit).not.toHaveBeenCalled()
   })
 
@@ -153,7 +166,10 @@ describe('spawnSidecarProcess', () => {
 
     expect(result.supervised).toBe(true)
     expect(result.child.pid).toBe(2468)
-    expect(spawnMock.spawn).toHaveBeenLastCalledWith('/bin/llama-server', ['--port', '0'], options)
+    const fallback = spawnMock.spawn.mock.calls.at(-1)
+    expect(fallback?.[0]).toBe('/bin/llama-server')
+    expect(fallback?.[1]).toEqual(['--port', '0'])
+    expectSpawnShape(fallback?.[2], options)
     expect(audit).toHaveBeenCalledWith('sidecar.unsupervised', {
       name: 'llama-server',
       reason: 'wrapper-spawn-failed',
@@ -183,7 +199,10 @@ describe('spawnSidecarProcess', () => {
 
     expect(result.supervised).toBe(true)
     expect(result.child.pid).toBe(2468)
-    expect(spawnMock.spawn).toHaveBeenLastCalledWith('/bin/llama-server', ['--port', '0'], options)
+    const fallback = spawnMock.spawn.mock.calls.at(-1)
+    expect(fallback?.[0]).toBe('/bin/llama-server')
+    expect(fallback?.[1]).toEqual(['--port', '0'])
+    expectSpawnShape(fallback?.[2], options)
     expect(audit).toHaveBeenCalledWith('sidecar.unsupervised', {
       name: 'llama-server',
       reason: 'wrapper-setup-failed',
@@ -290,11 +309,10 @@ describe('spawnSidecarProcess', () => {
     )
 
     expect(result).toEqual({ child, supervised: false })
-    expect(spawnMock.spawn).toHaveBeenCalledWith(
-      '/bin/llama-server',
-      ['--port', '0'],
-      { stdio: ['ignore', 'pipe', 'pipe'] }
-    )
+    const call = spawnMock.spawn.mock.calls[0]
+    expect(call[0]).toBe('/bin/llama-server')
+    expect(call[1]).toEqual(['--port', '0'])
+    expectSpawnShape(call[2], { stdio: ['ignore', 'pipe', 'pipe'] })
     expect(audit).toHaveBeenCalledWith('sidecar.unsupervised', {
       name: 'llama-server',
       reason: 'wrapper-missing'
@@ -321,7 +339,10 @@ describe('spawnSidecarProcess', () => {
     )
 
     expect(result).toEqual({ child, supervised: false })
-    expect(spawnMock.spawn).toHaveBeenLastCalledWith('/usr/bin/fm', ['serve'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const fallback = spawnMock.spawn.mock.calls.at(-1)
+    expect(fallback?.[0]).toBe('/usr/bin/fm')
+    expect(fallback?.[1]).toEqual(['serve'])
+    expectSpawnShape(fallback?.[2], { stdio: ['ignore', 'pipe', 'pipe'] })
     expect(audit).toHaveBeenCalledWith('sidecar.unsupervised', {
       name: 'fm-serve',
       reason: 'wrapper-spawn-failed',

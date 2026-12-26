@@ -14,17 +14,18 @@ function cloudSttStartHandler(): string {
   return text.slice(start, end)
 }
 
-describe('cloud STT start wiring (N1: direct Cloudflare token path retired)', () => {
-  it('never takes a managed flag or provider authority from the renderer payload', () => {
+describe('legacy cloud STT start wiring', () => {
+  it('derives the managed flag from the trusted enterprise profile, not from the renderer payload', () => {
     const handler = cloudSttStartHandler()
+    expect(handler).toMatch(/managedProfile:\s*legacyDirectTokenGated\(\s*settings\s*\)/)
     expect(handler).not.toMatch(/managedProfile:\s*p\./)
-    expect(handler).not.toMatch(/provider:\s*p\./)
   })
 
-  it('never reads the cloudflare secret slot or an account/gateway id for cloud speech', () => {
+  it('reads the stored Cloudflare token only through the managed-profile gate', () => {
     const handler = cloudSttStartHandler()
-    expect(handler).not.toMatch(/getApiKey\(\s*'cloudflare'\s*\)/)
-    expect(handler).not.toMatch(/cloudflareToken|cloudflareAccountId|cfAiGatewayId|gatewayId/)
-    expect(handler).not.toMatch(/legacyDirectTokenGated|readLegacyCloudflareToken/)
+    expect(handler).not.toMatch(/cloudflareToken:\s*getApiKey\(/)
+    expect(handler).toMatch(
+      /cloudflareToken:\s*readLegacyCloudflareToken\(\s*legacyDirectTokenGated\(\s*settings\s*\)\s*,/
+    )
   })
 })

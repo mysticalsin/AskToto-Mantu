@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
+import { formatStep, leanReleasePlan } from './lib/lean-release-plan.mjs'
+import { signedPayloadPaths } from './lib/package-inventory.mjs'
 import { formatCommand, releasePlans } from './release/orchestrate.mjs'
 
 const root = join(__dirname, '..')
@@ -42,10 +44,11 @@ describe('installer branding', () => {
 describe('deterministic packaging toolchain', () => {
   it('pins the audited Electron build stack exactly', () => {
     expect(pkg.devDependencies['@electron/asar']).toBe('3.4.1')
-    expect(pkg.devDependencies.electron).toBe('43.8.3')
+    expect(pkg.devDependencies.electron).toBe('43.10.1')
     expect(pkg.devDependencies['electron-builder']).toBe('26.15.3')
     expect(pkg.devDependencies['electron-vite']).toBe('5.0.0')
-    expect(pkg.devDependencies.vite).toBe('7.3.7')
+    // 7.3.8 patches GHSA-p4f5-76q4-ffq7 (critical: dev server remote code execution), which fails the CI audit.
+    expect(pkg.devDependencies.vite).toBe('7.3.8')
   })
 
   it('uses the maintained Electron extractor rather than the vulnerable legacy package', () => {
@@ -115,12 +118,14 @@ describe('deterministic packaging toolchain', () => {
   // cache is per-architecture, so the single out/main/index.jsc baked into a --universal package is
   // loadable by only ONE of its two slices. The Intel slice died on launch with
   // "Invalid or incompatible cached data (cachedDataRejected)", reported from a real 1.6.0 DMG.
-  it('MQA-207: main-process bytecode is on by default and off only for the mac universal package', () => {
+  it('MQA-207: main-process bytecode follows the snapshot policy, and universal still forces it off', () => {
     const viteConfig = readFileSync(join(root, 'electron.vite.config.ts'), 'utf8')
     expect(viteConfig).toContain("const MAC_UNIVERSAL = process.env.ASKTOTO_MAC_UNIVERSAL === '1'")
-    expect(viteConfig).toContain('bytecode: !MAC_UNIVERSAL')
-    // Fail-open in the right direction: with the flag unset, bytecode is ON.
-    expect(viteConfig).not.toContain('bytecode: false')
+    expect(viteConfig).toContain('mainProcessBytecodeEnabled')
+    expect(viteConfig).toContain('bytecode: MAIN_BYTECODE')
+    // Electron 43 must not hard-code bytecode on. The policy module is the switch.
+    expect(viteConfig).not.toContain('bytecode: !MAC_UNIVERSAL')
+    expect(viteConfig).not.toContain('bytecode: true')
   })
 
   it('MQA-207: every --universal mac chain disables bytecode, and no single-arch chain does', () => {
@@ -142,7 +147,7 @@ describe('deterministic packaging toolchain', () => {
     expect(macRelease).toContain('electron-builder --mac --universal')
   })
 
-  it('MQA-207: single-architecture Windows chains keep their bytecode', () => {
+  it('MQA-207: single-architecture Windows chains do not set the universal flag', () => {
     const scripts = pkg.scripts as Record<string, string>
     for (const name of ['dist:win', 'dist:win:appx']) {
       if (scripts[name]) expect(scripts[name]).not.toContain('ASKTOTO_MAC_UNIVERSAL')
@@ -292,6 +297,47 @@ describe('embedded-credential placeholder gate (M2-0056)', () => {
       expect(provisionedIndex, `${name}: check-provisioned-secrets must run before electron-builder`).toBeLessThan(
         builderIndex
       )
+    }
+  })
+})
+
+describe('the small Windows program (native/win-helper)', () => {
+  const BUILD = 'scripts/build-win-helper.mjs'
+  const lean = (target: 'mac' | 'win') =>
+    leanReleasePlan({ target, arch: 'x64', hostArch: 'x64' }).steps.map(formatStep).join(' && ')
+
+  it('is built before the packaging on every route that makes a Windows package', () => {
+    const chains = [
+      // npm runs predist:win before dist:win.
+      `${pkg.scripts['predist:win']} && ${pkg.scripts['dist:win']}`,
+      pkg.scripts['dist:win:appx'],
+      releaseCommands('win').join(' && '),
+      releaseCommands('win-store').join(' && '),
+      lean('win')
+    ]
+    for (const chain of chains) {
+      expect(chain.indexOf(BUILD), chain).toBeGreaterThan(-1)
+      expect(chain.indexOf(BUILD), chain).toBeLessThan(chain.indexOf('electron-builder '))
+    }
+  })
+
+  it('is packaged and checked on Windows and named nowhere in a Mac package', () => {
+    const read = (path: string) => readFileSync(join(root, path), 'utf8')
+    const builder = read('electron-builder.yml')
+    const macBlock = builder.slice(builder.indexOf('\nmac:'), builder.indexOf('\nwin:'))
+    expect(builder.slice(builder.indexOf('\nwin:'))).toContain('from: resources/win-helper')
+    expect(macBlock).not.toContain('win-helper')
+    expect(signedPayloadPaths('win32', 'x64')).toContain('win-helper/metis-win-helper.exe')
+    expect(signedPayloadPaths('darwin', 'arm64').join()).not.toContain('win-helper')
+    expect(read('scripts/check-packaged-runtime.mjs')).toContain('metis-win-helper.exe')
+    expect(read('scripts/check-lean-package.mjs')).toContain('win-helper/metis-win-helper.exe')
+    for (const chain of [
+      releaseCommands('mac').join(),
+      releaseCommands('mas').join(),
+      lean('mac'),
+      pkg.scripts.predist
+    ]) {
+      expect(chain).not.toContain('win-helper')
     }
   })
 })

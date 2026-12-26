@@ -440,7 +440,11 @@ describe('QA rebuild contracts — Wave 2 routing + failover notice', () => {
   })
 
   it('App renders a dismissible failover chip', () => {
-    const app = read('src/renderer/src/App.tsx')
+    const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    const app = parts
+      .map((name) => readModuleSource(join(ROOT, 'src/renderer/src'), `./features/bar/${name}`).text)
+      .concat(readModuleSource(join(ROOT, 'src/renderer/src'), './App').text)
+      .join('\n')
     expect(app).toMatch(/settings\?\.lastFailover/)
     expect(app).toMatch(/dismissFailoverNotice/)
   })
@@ -464,10 +468,10 @@ describe('QA rebuild contracts — Wave 4 confidential MCP', () => {
     expect(review).toMatch(/!confidentialFlag/)
   })
 
-  it('pushQueue skips confidential outbound actions', () => {
-    const q = read('src/main/mcp/pushQueue.ts')
-    expect(q).toMatch(/confidential/)
-    expect(q).toMatch(/skipped_confidential|skip.*confidential/i)
+  it('a confidential meeting is held before and after the confirm card', () => {
+    const main = read('src/main/index.ts')
+    expect(main).toMatch(/mcp\.push\.skipped_confidential/)
+    expect(main).toMatch(/recheck: confidentialHold/)
   })
 })
 
@@ -504,7 +508,6 @@ describe('QA rebuild contracts — Wave 1D SUMMARY headings', () => {
 
     const transcripts = parseTypeScript('src/main/transcripts.ts')
     const main = mainSource
-    expect(namedBindings(transcripts, './transcripts-recap', 'parseRecapMarkdown')).toBe(true)
     expect(namedReExport(transcripts, './transcripts-recap', 'parseRecapMarkdown')).toBe(true)
     // The exportRecapJson handler moved out of the main entry into registerWorkspaceIpc (a35394c4); the entry
     // still owns the real ipcMain and hands it to that module.
@@ -700,7 +703,10 @@ describe('QA rebuild contracts — Wave 1 provisional strip', () => {
       './features/meetings/save-identity'
     ).text
     expect(saveIdentity).toMatch(/rewriteSavedMeeting\(prior\.settings, prior\.path, meeting\)/)
-    expect(saveIdentity).toMatch(/return saveMeeting\(settings, meeting\)\r?\n\}/)
+    // A refused folder keeps a copy of that same stripped meeting and still reports the failure.
+    expect(saveIdentity).toMatch(
+      /try \{\s+return await saveMeeting\(settings, meeting\)\s+\} catch \(error\) \{[^}]*await keepUnsavedMeeting\(settings, meeting\)\s+throw error\s+\}\s+\}/
+    )
 
     const receiptFlow = receiptRun(saveHandler)
     expect(receiptFlow, 'saveTranscript must return the receipt flow').toBeDefined()

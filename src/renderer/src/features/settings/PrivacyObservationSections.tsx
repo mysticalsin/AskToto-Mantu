@@ -1,25 +1,33 @@
-import { Eye } from 'lucide-react'
+import { Eye, FileText } from 'lucide-react'
 import { Section } from '../../ui/Section'
 import { AmbientObservationSection } from './AmbientObservationSection'
-import { DataDisclosureSection } from './DataDisclosureSection'
-import { TaskBrowserSection } from './TaskBrowserSection'
+import { UsageCharterSection } from './UsageCharterSection'
 
-/**
- * Settings › Privacy: the per-data-type table (G83), what Métis notices in the background (G47) and the task
- * browser's separate profile (G41). The table mounts here so SettingsRoot stays unchanged.
- */
+/** The charter text in this build is an internal draft. Set to true only once an approved text replaces it. */
+const USAGE_CHARTER_APPROVED: boolean = false
+
+/** Settings › Privacy: what Métis notices in the background (G47) and, once approved, the usage charter. */
 export function PrivacyObservationSections(): JSX.Element {
   return (
     <>
-      <DataDisclosureSection />
       <Section
         title="Background observation"
         desc="What Métis notices in the background, and what it keeps."
+        notice="privacy"
         icon={Eye}
       >
         <AmbientObservationSection />
       </Section>
-      <TaskBrowserSection />
+      {USAGE_CHARTER_APPROVED && (
+        <Section
+          title="Data handling"
+          desc="Charte d'usage et cadre de conformité (Amaris / Mantu)."
+          notice="privacy"
+          icon={FileText}
+        >
+          <UsageCharterSection />
+        </Section>
+      )}
     </>
   )
 }

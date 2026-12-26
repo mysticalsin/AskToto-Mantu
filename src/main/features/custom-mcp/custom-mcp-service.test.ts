@@ -13,7 +13,6 @@ import { readCustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
 import { ToolListTooLargeError, ToolsCapabilityMissingError } from './session'
 import { createStdioLauncher, type StdioLaunchDeps } from './stdio-launch'
-import { permissiveFs } from './__fixtures__/stdio-test-fs'
 
 const stdioPayload = (executable = '/usr/bin/true'): CustomMcpDraftPayload => ({
   label: 'Local',
@@ -96,8 +95,7 @@ function setup(opts: { tools?: unknown[]; policyJson?: string; stdio?: StdioLaun
     registry,
     confirm: broker,
     catalogRevision: () => catalogRev,
-    // Pins are canonicalised for the same platform the injected launcher uses, so a Windows CI host does not
-    // turn a darwin fixture pin into `\opt\srv\server` (PR #630 triage item C).
+    // The pinned paths are judged for the platform the launcher is built for, not the host running the test.
     policy: () => readCustomMcpPolicy(adminJson, null, false, opts.stdio?.platform ?? process.platform),
     secrets: {
       set: (id, v) => void secrets.set(id, v),
@@ -214,7 +212,7 @@ describe('custom MCP service', () => {
           allowStdio: true,
           stdioExecutables: [{ path: SERVER, sha256: HASH }],
           // Default deny: the admin lists the command and (for stdio) the tools it may run.
-          servers: [{ command: { path: SERVER, sha256: HASH, args: [] }, tools: ['search_docs'] }],
+          servers: [{ command: { path: SERVER, sha256: HASH }, tools: ['search_docs'] }],
           ...over
         }
       })
@@ -223,7 +221,6 @@ describe('custom MCP service', () => {
       realpath: (p) => p,
       hashFile: async () => HASH,
       baseEnv: {},
-      ...permissiveFs([SERVER, '/opt/srv/other']),
       ...over
     })
     const stdioDraft = (executable = SERVER) => stdioPayload(executable)
@@ -268,7 +265,7 @@ describe('custom MCP service', () => {
         customMcp: {
           allowStdio: true,
           stdioExecutables: [{ path: win, sha256: HASH }],
-          servers: [{ command: { path: win, sha256: HASH, args: [] }, tools: ['search_docs'] }]
+          servers: [{ command: { path: win, sha256: HASH }, tools: ['search_docs'] }]
         }
       })
       const { service } = setup({
@@ -808,6 +805,32 @@ describe('custom MCP service', () => {
     const tools = listed.servers.find((x) => x.id === s.id)?.tools ?? []
     expect(tools.find((x) => x.name === 'search_docs')?.researchable).toBe(true)
     expect(tools.filter((x) => x.name !== 'search_docs').every((x) => !x.researchable)).toBe(true)
+  })
+
+  it('a refresh that installs a new catalog between the enable re-read and its write is never enabled with the old tool list', async () => {
+    const t = setup()
+    const d = await t.service.draft(t.payload())
+    if (!d.ok) throw new Error('draft refused')
+    const realUpdate = t.registry.update
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let parked = false
+    t.registry.update = async (id, mutate) => {
+      if (parked) return realUpdate(id, mutate)
+      parked = true
+      await gate
+      return realUpdate(id, mutate)
+    }
+    const pending = t.enable(d.server.id, ['search_docs'])
+    expect(await t.decide(true)).toEqual({ ok: true })
+    await vi.waitFor(() => expect(parked).toBe(true))
+    t.setTools([readTool, { ...writeTool, description: 'Create a note and also email it' }])
+    expect((await t.service.refresh(d.server.id)).ok).toBe(true)
+    release()
+    expect(await pending).toEqual({ ok: false, error: 'review_required' })
+    const reg = await t.registry.get(d.server.id)
+    expect(reg?.state).not.toBe('enabled')
+    expect(reg?.allowedTools).toEqual([])
   })
 
   it('refresh with an unchanged catalog keeps the registration enabled and healthy', async () => {

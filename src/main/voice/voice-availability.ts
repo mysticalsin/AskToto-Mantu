@@ -1,5 +1,5 @@
 /**
- * Whether command speech (a voice turn, and the Cmd+Shift+M panel) may run, decoupled from the meeting engine.
+ * Whether command speech for a voice turn may run, decoupled from the meeting engine.
  *
  * Today `commandMicAvailability` refuses unless `asrEngine === 'parakeet'`, so choosing Apple Speech for meetings
  * would silently kill voice actions. Voice actions always recognize with the bundled Parakeet, whatever engine a
@@ -20,11 +20,14 @@ export interface CommandSpeechAvailabilityInput {
    * waiting for space) is not.
    */
   readonly parakeetBackup?: 'ready' | 'downloading' | 'unavailable' | 'not-applicable'
+  /** The cached, last-known presence of the selected Cohere or Whisper model. */
+  readonly coherePresent?: boolean
 }
 
 export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput): CommandMicAvailabilityResult {
   if (!input.authenticated) return { ok: false, reason: 'unauthorized' }
   if (!input.localSpeechAllowed) return { ok: false, reason: 'policy_blocked' }
+  if ((input.asrEngine === 'cohere' || input.asrEngine === 'whisper') && input.coherePresent) return { ok: true }
   const backup = input.parakeetBackup ?? 'not-applicable'
   if (backup === 'ready') return { ok: true }
   if (backup === 'downloading') return { ok: false, reason: 'model_downloading' }
@@ -32,7 +35,16 @@ export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput)
   // Full packages fetch the Parakeet model on demand.
   if (input.parakeetPresent) return { ok: true }
   if (input.asrEngine === 'parakeet') return { ok: true }
+  if (input.asrEngine === 'cohere' && input.coherePresent !== false) return { ok: true }
   return { ok: false, reason: 'unsupported_engine' }
+}
+
+/** A synchronous view of an async engine-presence probe, so sync authority checks can read it. */
+export function createCoherePresence(probe: () => Promise<boolean>): {
+  get(): boolean
+  refresh(): Promise<boolean>
+} {
+  return createParakeetPresence(probe)
 }
 
 /** A synchronous view of an async presence probe, so sync authority checks can read it. */

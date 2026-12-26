@@ -17,28 +17,68 @@ import {
   Color,
   DataTexture,
   LineBasicMaterial,
+  LinearFilter,
   LineSegments,
   PerspectiveCamera,
   Points,
   PointsMaterial,
   RGBAFormat,
   Scene,
+  ShaderMaterial,
   WebGLRenderer
 } from 'three'
 
 export const JARVIS_ORB_COLOR = 0x4ca8e8
-import {
-  JARVIS_ORB_STATES,
-  isJarvisOrbState,
-  resolveJarvisOrbState,
-  type JarvisOrbState
-} from './jarvis-orb-state'
-export {
-  JARVIS_ORB_STATES,
-  isJarvisOrbState,
-  resolveJarvisOrbState,
-  type JarvisOrbState
+const COLOR_IDLE = new Color(JARVIS_ORB_COLOR)
+const COLOR_THINKING = new Color(0x6ec4ff)
+const COLOR_SPEAKING = new Color(0x5ab8f0)
+
+export const JARVIS_DT_DEFAULT_S = 1 / 60
+export const JARVIS_DT_MIN_S = 0.001
+/** Wide enough for the 6 fps resting cadence; a longer gap is a pause, not motion to catch up on. */
+export const JARVIS_DT_MAX_S = 0.2
+/** Largest 60 Hz step the spring integration takes at once (50 ms). Slow frames are cut into these. */
+const JARVIS_SUBSTEP_MAX = 3
+
+/** Clamp elapsed frame delta to prevent integration spikes after pauses or hidden tabs. */
+export function jarvisFrameDt(clockAt: number, lastClockAt: number | null): number {
+  if (lastClockAt === null) return JARVIS_DT_DEFAULT_S
+  return Math.min(Math.max(clockAt - lastClockAt, JARVIS_DT_MIN_S), JARVIS_DT_MAX_S)
 }
+
+/** Frame-rate-independent exponential smoothing factor equivalent to `k` per 60 Hz frame. */
+export function jarvisLerpAlpha(k: number, step: number): number {
+  return 1 - Math.pow(1 - k, step)
+}
+
+/** Frame-rate-independent multiplicative damping equivalent to `factor` per 60 Hz frame. */
+export function jarvisDampFactor(factor: number, step: number): number {
+  return Math.pow(factor, step)
+}
+import { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState } from './jarvis-orb-state'
+import {
+  JARVIS_COSMIC_PALETTE,
+  JARVIS_HOME_MIN_RATIO,
+  JARVIS_INNER_FLOOR_RATIO,
+  buildJarvisHomeRatios,
+  buildJarvisParticleColors,
+  stepJarvisParticles,
+  updateJarvisParticleColors
+} from './jarvis-orb-physics'
+export {
+  JARVIS_COSMIC_PALETTE,
+  JARVIS_HOME_MIN_RATIO,
+  JARVIS_INNER_FLOOR_RATIO,
+  buildJarvisHomeRatios,
+  buildJarvisParticleColors,
+  stepJarvisParticles,
+  updateJarvisParticleColors
+}
+import { JARVIS_CORE_FRAG, JARVIS_CORE_VERT, JARVIS_PARTICLE_FRAG, JARVIS_PARTICLE_VERT } from './jarvis-orb-shaders'
+import { createFrameLoop, isLowVisuals, jarvisLoopFps } from './decorative-frame-loop'
+import { subscribeDevicePixelRatio } from './orb-backing'
+import { createOrbLoopController } from './orb-motion'
+export { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState }
 
 /** orb.ts fullscreen count. The 41 pill must thin this. Never crop 2000 into 41px. */
 export const JARVIS_PARTICLE_COUNT = 2000
@@ -73,12 +113,8 @@ export const JARVIS_STATE_TARGET: Record<JarvisOrbState, JarvisStateTarget> = {
   speaking: { radius: 18, speed: 0.2, bright: 0.7, size: 0.4, lineAmount: 0.8, electronRate: 0 }
 }
 
-
 /** orb.ts seed: random spherical cloud, not a fibonacci cage. */
-export function seedJarvisCloud(
-  count: number,
-  radius: number
-): { pos: Float32Array; phase: Float32Array } {
+export function seedJarvisCloud(count: number, radius: number): { pos: Float32Array; phase: Float32Array } {
   const pos = new Float32Array(count * 3)
   const phase = new Float32Array(count)
   for (let i = 0; i < count; i++) {
@@ -123,11 +159,7 @@ export function jarvisStateRadiusForHost(state: JarvisOrbState, hostPx: number):
 }
 
 /** True when the cloud diameter covers the host (not a corner marble). */
-export function jarvisCloudFillsHost(input: {
-  hostPx: number
-  cameraZ: number
-  radius: number
-}): boolean {
+export function jarvisCloudFillsHost(input: { hostPx: number; cameraZ: number; radius: number }): boolean {
   if (input.hostPx <= 0 || input.cameraZ <= 0 || input.radius <= 0) return false
   return input.radius >= jarvisVisibleHalfHeight(input.cameraZ) * 0.92
 }
@@ -143,20 +175,19 @@ export function jarvisPointSizeForHost(baseSize: number, hostPx: number): number
   return baseSize * (JARVIS_SIZE_REF_PX / Math.max(1, hostPx))
 }
 
-/** Never muddy 1x. Retina stays 2–3. */
-export function jarvisPixelRatio(dpr?: number): number {
+export const JARVIS_LOW_SPEC_MAX_DPR = 1.25
+
+/** Never muddy 1x on standard hardware; cap at 1.25 on low and ultra-low tiers (004 FR-015). Retina stays 2-3. */
+export function jarvisPixelRatio(dpr?: number, lowSpec = isLowVisuals()): number {
   const n =
-    dpr && dpr > 0
-      ? dpr
-      : typeof window !== 'undefined'
-        ? window.devicePixelRatio || JARVIS_MIN_DPR
-        : JARVIS_MIN_DPR
+    dpr && dpr > 0 ? dpr : typeof window !== 'undefined' ? window.devicePixelRatio || JARVIS_MIN_DPR : JARVIS_MIN_DPR
+  if (lowSpec) return Math.min(JARVIS_LOW_SPEC_MAX_DPR, Math.max(1, n))
   return Math.min(3, Math.max(JARVIS_MIN_DPR, n))
 }
 
-export function jarvisLineStepForCount(count: number): number {
-  if (count <= 320) return Math.max(2, Math.floor(count / 90))
-  return Math.max(1, Math.floor(count / 600))
+export function jarvisLineStepForCount(count: number, lowSpec = isLowVisuals()): number {
+  const base = count <= 320 ? Math.max(2, Math.floor(count / 90)) : Math.max(1, Math.floor(count / 600))
+  return lowSpec ? Math.max(4, base) : base
 }
 
 function cssBoxSize(el: { clientWidth?: number; clientHeight?: number } | null | undefined): number {
@@ -185,7 +216,7 @@ export function hostCssSize(canvas: HTMLCanvasElement): number {
   return JARVIS_HOST_PX
 }
 
-/** Soft disc so Points are not square pixels. DataTexture, not a canvas-backed three texture. */
+/** Crisp pinpoint starlight sprite (hot jewel core + tight cosmic aura + faint 4-point glint). */
 export function createJarvisPointSprite(): DataTexture {
   const s = 64
   const data = new Uint8Array(s * s * 4)
@@ -193,32 +224,55 @@ export function createJarvisPointSprite(): DataTexture {
   const r = s / 2
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
-      const d = Math.hypot(x - cx, y - cx) / r
-      const t = Math.max(0, 1 - d)
+      const dx = (x - cx) / r
+      const dy = (y - cx) / r
+      const d = Math.hypot(dx, dy)
       const i = (y * s + x) * 4
-      const a = Math.round(t * t * 255)
+      if (d >= 1) {
+        data[i] = 255
+        data[i + 1] = 255
+        data[i + 2] = 255
+        data[i + 3] = 0
+        continue
+      }
+      const edge = 1 - d
+      const core = Math.exp(-d * d * 10.5)
+      const aura = Math.exp(-d * 3.5) * edge * edge * 0.46
+      const intensity = Math.min(1, core + aura)
       data[i] = 255
       data[i + 1] = 255
       data[i + 2] = 255
-      data[i + 3] = a
+      data[i + 3] = Math.round(intensity * 255)
     }
   }
   const tex = new DataTexture(data, s, s, RGBAFormat)
+  // DataTexture defaults to NearestFilter (blocky square pixels); LinearFilter makes every star silky subpixel-smooth.
+  tex.minFilter = LinearFilter
+  tex.magFilter = LinearFilter
+  tex.generateMipmaps = false
   tex.needsUpdate = true
   return tex
 }
 
 export interface JarvisOrbHandle {
-  setState: (state: JarvisOrbState) => void
+  /** `producing`: an answer is being written, whatever state is drawn, so paint at the full rate. */
+  setState: (state: JarvisOrbState, producing?: boolean) => void
+  /** OS reduced motion: below 1 slows the cloud (gentle, never frozen). */
+  setMotionScale: (scale: number) => void
   setAnalyser: (a: AnalyserNode | null) => void
   dispose: () => void
 }
 
 export interface JarvisOrbOptions {
+  /** One static frame, no loop. Unselected picker cards and OS reduced motion pass true. */
   reducedMotion?: boolean
+  /** Clock and drift multiplier (lib/orb-motion.ts orbMotionScale). 1 by default. */
+  motionScale?: number
   state?: JarvisOrbState
   /** Visible CSS host. The 41 pill passes this so a 0×0 first layout cannot mis-fit. */
   hostPx?: number
+  /** Invoked when a lost WebGL context is restored (e.g. after macOS sleep/wake) so the host can remount cleanly. */
+  onContextRestored?: () => void
 }
 
 interface Electron {
@@ -236,10 +290,7 @@ interface Electron {
  * Mount the sentient particle sphere on a pill/circle canvas.
  * Returns null if WebGL is unavailable so the CSS disc stays, not a gray box.
  */
-export function createJarvisOrb(
-  canvas: HTMLCanvasElement,
-  opts: JarvisOrbOptions = {}
-): JarvisOrbHandle | null {
+export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOptions = {}): JarvisOrbHandle | null {
   let renderer: WebGLRenderer
   try {
     renderer = new WebGLRenderer({
@@ -253,13 +304,14 @@ export function createJarvisOrb(
     return null
   }
 
+  let activeRenderDpr = jarvisPixelRatio()
   const fit = (): number => {
     const measured = hostCssSize(canvas)
-    const css =
-      opts.hostPx && opts.hostPx > 0
-        ? Math.max(1, Math.round(opts.hostPx))
-        : measured
-    renderer.setPixelRatio(jarvisPixelRatio())
+    const css = opts.hostPx && opts.hostPx > 0 ? Math.max(1, Math.round(opts.hostPx)) : measured
+    // Supersample the 41px pill orb to 4x backing (164x164) on standard/Retina hardware for silky subpixel anti-aliasing.
+    const superSample = !isLowVisuals() && css <= JARVIS_PILL_HOST_PX ? 2 : 1
+    activeRenderDpr = Math.min(4, jarvisPixelRatio() * superSample)
+    renderer.setPixelRatio(activeRenderDpr)
     renderer.setSize(css, css, false)
     renderer.setViewport(0, 0, css, css)
     canvas.style.setProperty('width', `${css}px`, 'important')
@@ -277,19 +329,47 @@ export function createJarvisOrb(
 
   const N = jarvisParticleCountForHost(hostPx)
   const { pos, phase } = seedJarvisCloud(N, JARVIS_CLOUD_SEED_RADIUS)
+  const homeRatios = buildJarvisHomeRatios(pos, JARVIS_CLOUD_SEED_RADIUS)
+  const { colors, sizes, paletteIndex, twinklePhase } = buildJarvisParticleColors(N, phase)
   const vel = new Float32Array(N * 3)
   const attenuate = jarvisSizeAttenuationForHost(hostPx)
   const pointSprite = createJarvisPointSprite()
 
+  // Breathing sentient volumetric plasma nucleus behind the particle constellation
+  const coreGeo = new BufferGeometry()
+  coreGeo.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0]), 3))
+  const coreMat = new ShaderMaterial({
+    uniforms: {
+      uCoreSize: { value: hostPx * 0.92 },
+      uPixelRatio: { value: activeRenderDpr },
+      uTime: { value: 0 },
+      uPulse: { value: 1.0 },
+      uPrimary: { value: new Color(0x2884f5) },
+      uSecondary: { value: new Color(0x8b46ff) }
+    },
+    vertexShader: JARVIS_CORE_VERT,
+    fragmentShader: JARVIS_CORE_FRAG,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthWrite: false
+  })
+  const coreOrb = new Points(coreGeo, coreMat)
+  scene.add(coreOrb)
+
   const geo = new BufferGeometry()
   geo.setAttribute('position', new BufferAttribute(pos, 3))
-  const mat = new PointsMaterial({
-    color: JARVIS_ORB_COLOR,
-    size: jarvisPointSizeForHost(0.4, hostPx),
-    map: pointSprite,
+  geo.setAttribute('color', new BufferAttribute(colors, 3))
+  geo.setAttribute('aSize', new BufferAttribute(sizes, 1))
+  const mat = new ShaderMaterial({
+    uniforms: {
+      uSizeScale: { value: jarvisPointSizeForHost(0.42, hostPx) },
+      uPixelRatio: { value: activeRenderDpr },
+      uAttenuate: { value: attenuate ? 1 : 0 },
+      uOpacity: { value: hostPx <= JARVIS_PILL_HOST_PX ? 0.84 : 0.65 }
+    },
+    vertexShader: JARVIS_PARTICLE_VERT,
+    fragmentShader: JARVIS_PARTICLE_FRAG,
     transparent: true,
-    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.82 : 0.6,
-    sizeAttenuation: attenuate,
     blending: AdditiveBlending,
     depthWrite: false
   })
@@ -331,8 +411,6 @@ export function createJarvisOrb(
   let electronSpawnRate = 0
   let targetElectronRate = 0
   let lastElectronSpawn = 0
-  let activeConnections: { x1: number; y1: number; z1: number; x2: number; y2: number; z2: number }[] =
-    []
 
   let state: JarvisOrbState = opts.state && isJarvisOrbState(opts.state) ? opts.state : 'idle'
   let targetRadius = 25
@@ -362,9 +440,16 @@ export function createJarvisOrb(
   let mid = 0
 
   const clock = new Clock()
-  let raf = 0
   let disposed = false
+  let contextLost = false
   const reduced = opts.reducedMotion === true
+  const validScale = (scale: number | undefined): number =>
+    typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1
+  let motionScale = validScale(opts.motionScale)
+  // Scaled clock that stays continuous when motionScale changes mid-session.
+  let motionTime = 0
+  let lastClockAt: number | null = null
+  let producing = false
 
   const applyTargets = (): void => {
     const next = JARVIS_STATE_TARGET[state]
@@ -377,27 +462,43 @@ export function createJarvisOrb(
   }
   applyTargets()
 
+  const TAU = Math.PI * 2
   const paint = (): void => {
-    if (disposed) return
-    const t = clock.getElapsedTime()
+    if (disposed || contextLost) return
+    if (renderer.getContext()?.isContextLost?.()) {
+      contextLost = true
+      loop.stop()
+      return
+    }
+    const clockAt = clock.getElapsedTime()
+    const rawDt = jarvisFrameDt(clockAt, lastClockAt)
+    lastClockAt = clockAt
+    motionTime += rawDt * motionScale
+    const step = rawDt * 60 * motionScale
+    const t = motionTime
     applyTargets()
 
-    currentRadius += (targetRadius - currentRadius) * 0.02
-    currentSpeed += (targetSpeed - currentSpeed) * 0.02
-    currentBright += (targetBright - currentBright) * 0.02
-    currentSize += (targetSize - currentSize) * 0.02
-    lineAmount += (targetLineAmount - lineAmount) * 0.02
-    electronSpawnRate += (targetElectronRate - electronSpawnRate) * 0.02
+    const stateAlpha = jarvisLerpAlpha(0.02, step)
+    currentRadius += (targetRadius - currentRadius) * stateAlpha
+    currentSpeed += (targetSpeed - currentSpeed) * stateAlpha
+    currentBright += (targetBright - currentBright) * stateAlpha
+    currentSize += (targetSize - currentSize) * stateAlpha
+    lineAmount += (targetLineAmount - lineAmount) * stateAlpha
+    electronSpawnRate += (targetElectronRate - electronSpawnRate) * stateAlpha
 
     if (state !== lastState) {
       transitionEnergy = 1
       lastState = state
     }
-    transitionEnergy *= 0.985
+    transitionEnergy *= jarvisDampFactor(0.985, step)
+    const idleSpin = (state === 'thinking' ? 0.0085 : state === 'listening' ? 0.0055 : 0.0032) * step
+    spinY = (spinY + idleSpin) % TAU
+    spinX = (spinX + Math.sin(t * 0.45) * 0.0012 * step) % TAU
+    spinZ = (spinZ + Math.cos(t * 0.32) * 0.0008 * step) % TAU
     if (transitionEnergy > 0.05) {
-      spinX += transitionEnergy * 0.012 * Math.sin(t * 1.7)
-      spinY += transitionEnergy * 0.015
-      spinZ += transitionEnergy * 0.008 * Math.cos(t * 1.3)
+      spinX = (spinX + transitionEnergy * 0.012 * Math.sin(t * 1.7) * step) % TAU
+      spinY = (spinY + transitionEnergy * 0.015 * step) % TAU
+      spinZ = (spinZ + transitionEnergy * 0.008 * Math.cos(t * 1.3) * step) % TAU
     }
 
     bass = 0
@@ -416,9 +517,13 @@ export function createJarvisOrb(
     let zTarget = Math.sin(t * 0.12) * 8 * zAmp
     if (state === 'thinking') zTarget = (Math.sin(t * 0.3) * 15 + Math.sin(t * 0.9) * 6) * zAmp
     else if (state === 'speaking') zTarget = (Math.sin(t * 0.15) * 6 - bass * 10) * zAmp
-    cloudZVel += (zTarget - cloudZ) * 0.008
-    cloudZVel *= 0.94
-    cloudZ += cloudZVel
+    const substeps = Math.max(1, Math.ceil(step / JARVIS_SUBSTEP_MAX))
+    const subStep = step / substeps
+    for (let i = 0; i < substeps; i++) {
+      cloudZVel += (zTarget - cloudZ) * 0.008 * subStep
+      cloudZVel *= jarvisDampFactor(0.94, subStep)
+      cloudZ += cloudZVel * subStep
+    }
 
     points.rotation.x = spinX
     points.rotation.y = spinY
@@ -430,62 +535,56 @@ export function createJarvisOrb(
     lines.position.z = cloudZ
 
     const p = geo.getAttribute('position')
-    const a = p.array
-
-    for (let i = 0; i < N; i++) {
-      const i3 = i * 3
-      const x = a[i3]
-      const y = a[i3 + 1]
-      const z = a[i3 + 2]
-      const px = phase[i]
-
-      vel[i3] += Math.sin(t * 0.05 + px) * 0.001 * currentSpeed
-      vel[i3 + 1] += Math.cos(t * 0.06 + px * 1.3) * 0.001 * currentSpeed
-      vel[i3 + 2] += Math.sin(t * 0.055 + px * 0.7) * 0.001 * currentSpeed
-      vel[i3] += Math.sin(t * 0.02 + px * 2.1 + y * 0.1) * 0.0008 * currentSpeed
-      vel[i3 + 1] += Math.cos(t * 0.025 + px * 1.7 + z * 0.1) * 0.0008 * currentSpeed
-      vel[i3 + 2] += Math.sin(t * 0.022 + px * 0.9 + x * 0.1) * 0.0008 * currentSpeed
-
-      const dist = Math.sqrt(x * x + y * y + z * z) || 0.01
-      const pull = Math.max(0, dist - currentRadius) * 0.002 + 0.0003
-      vel[i3] -= (x / dist) * pull
-      vel[i3 + 1] -= (y / dist) * pull
-      vel[i3 + 2] -= (z / dist) * pull
-
-      if (bass > 0.05) {
-        vel[i3] += (x / dist) * bass * 0.02
-        vel[i3 + 1] += (y / dist) * bass * 0.02
-        vel[i3 + 2] += (z / dist) * bass * 0.02
-      }
-      if (state === 'speaking' && mid > 0.1) {
-        const pulse = Math.sin(t * 8 + px)
-        vel[i3] += (x / dist) * mid * 0.012 * pulse
-        vel[i3 + 1] += (y / dist) * mid * 0.012 * pulse
-      }
-
-      vel[i3] *= 0.992
-      vel[i3 + 1] *= 0.992
-      vel[i3 + 2] *= 0.992
-      a[i3] += vel[i3]
-      a[i3 + 1] += vel[i3 + 1]
-      a[i3 + 2] += vel[i3 + 2]
+    const a = p.array as Float32Array
+    const cAttr = geo.getAttribute('color')
+    const ca = cAttr.array as Float32Array
+    for (let i = 0; i < substeps; i++) {
+      stepJarvisParticles({
+        pos: a,
+        vel,
+        phase,
+        homeRatios,
+        count: N,
+        t,
+        step: subStep,
+        velDamp: jarvisDampFactor(0.99, subStep),
+        currentRadius,
+        currentSpeed,
+        state,
+        bass,
+        mid
+      })
     }
+    updateJarvisParticleColors({
+      pos: a,
+      colors: ca,
+      paletteIndex,
+      twinklePhase,
+      count: N,
+      t,
+      currentRadius,
+      spinY,
+      state
+    })
     p.needsUpdate = true
+    cAttr.needsUpdate = true
 
-    if (lineAmount > 0.01) {
-      const lp = lineGeo.getAttribute('position')
-      const la = lp.array
+    const lp = lineGeo.getAttribute('position')
+    const la = lp.array
+    let connectionCount = 0
+    const effectiveLineAmount = Math.max(lineAmount, 0.16)
+    if (effectiveLineAmount > 0.01) {
       let lineCount = 0
       const maxDist = lineDistance * (1 + bass * 0.5)
       const maxDistSq = maxDist * maxDist
-      const step = jarvisLineStepForCount(N)
+      const lineStep = jarvisLineStepForCount(N)
 
-      for (let i = 0; i < N && lineCount < JARVIS_MAX_LINES; i += step) {
+      for (let i = 0; i < N && lineCount < JARVIS_MAX_LINES; i += lineStep) {
         const i3 = i * 3
         const x1 = a[i3]
         const y1 = a[i3 + 1]
         const z1 = a[i3 + 2]
-        for (let j = i + step; j < N && lineCount < JARVIS_MAX_LINES; j += step) {
+        for (let j = i + lineStep; j < N && lineCount < JARVIS_MAX_LINES; j += lineStep) {
           const j3 = j * 3
           const dx = a[j3] - x1
           const dy = a[j3 + 1] - y1
@@ -504,37 +603,25 @@ export function createJarvisOrb(
       }
       lineGeo.setDrawRange(0, lineCount * 2)
       lp.needsUpdate = true
-      lineMat.opacity = lineAmount * (hostPx <= JARVIS_PILL_HOST_PX ? 0.2 : 0.12)
-
-      activeConnections = []
-      for (let c = 0; c < Math.min(lineCount, 500); c++) {
-        const ci = c * 6
-        activeConnections.push({
-          x1: la[ci],
-          y1: la[ci + 1],
-          z1: la[ci + 2],
-          x2: la[ci + 3],
-          y2: la[ci + 4],
-          z2: la[ci + 5]
-        })
-      }
+      lineMat.opacity = effectiveLineAmount * (hostPx <= JARVIS_PILL_HOST_PX ? 0.22 : 0.13)
+      connectionCount = Math.min(lineCount, 500)
     } else {
       lineGeo.setDrawRange(0, 0)
-      activeConnections = []
     }
 
-    if (activeConnections.length > 0 && electronSpawnRate > 0.005) {
-      if (activeElectrons.length < JARVIS_ELECTRON_COUNT && t - lastElectronSpawn > 1) {
-        const conn = activeConnections[Math.floor(Math.random() * activeConnections.length)]
+    if (connectionCount > 0 && (electronSpawnRate > 0.005 || state === 'idle' || state === 'listening')) {
+      const cooldown = state === 'thinking' ? 0.5 : 1.05
+      if (activeElectrons.length < JARVIS_ELECTRON_COUNT && t - lastElectronSpawn > cooldown) {
+        const ci = Math.floor(Math.random() * connectionCount) * 6
         activeElectrons.push({
-          sx: conn.x1,
-          sy: conn.y1,
-          sz: conn.z1,
-          ex: conn.x2,
-          ey: conn.y2,
-          ez: conn.z2,
+          sx: la[ci],
+          sy: la[ci + 1],
+          sz: la[ci + 2],
+          ex: la[ci + 3],
+          ey: la[ci + 4],
+          ez: la[ci + 5],
           t: 0,
-          speed: 0.003 + Math.random() * 0.003
+          speed: 0.006 + Math.random() * 0.005
         })
         lastElectronSpawn = t
       }
@@ -545,7 +632,7 @@ export function createJarvisOrb(
     let aliveCount = 0
     for (let e = activeElectrons.length - 1; e >= 0; e--) {
       const el = activeElectrons[e]
-      el.t += el.speed
+      el.t += el.speed * step
       if (el.t >= 1) {
         activeElectrons.splice(e, 1)
         continue
@@ -563,20 +650,18 @@ export function createJarvisOrb(
     electrons.rotation.z = spinZ
     electrons.position.z = cloudZ
 
-    mat.opacity = currentBright + bass * 0.08
-    mat.size = jarvisPointSizeForHost(currentSize + bass * 0.05, hostPx)
-    electronMat.size = jarvisPointSizeForHost(0.8, hostPx)
+    mat.uniforms.uOpacity.value = Math.min(0.9, currentBright * 0.96 + bass * 0.08)
+    mat.uniforms.uSizeScale.value = jarvisPointSizeForHost(currentSize * 1.08 + bass * 0.05, hostPx)
+    mat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uTime.value = t
+    coreMat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uCoreSize.value = hostPx * (state === 'thinking' ? 0.98 : 0.9)
+    coreMat.uniforms.uPulse.value = (state === 'thinking' ? 1.25 : state === 'listening' ? 1.12 : 1.0) + bass * 0.25
+    electronMat.size = jarvisPointSizeForHost(1.05, hostPx)
 
-    if (state === 'thinking') {
-      mat.color.lerp(new Color(0x6ec4ff), 0.015)
-      lineMat.color.lerp(new Color(0x6ec4ff), 0.015)
-    } else if (state === 'speaking') {
-      mat.color.lerp(new Color(0x5ab8f0), 0.015)
-      lineMat.color.lerp(new Color(0x5ab8f0), 0.015)
-    } else {
-      mat.color.lerp(new Color(JARVIS_ORB_COLOR), 0.015)
-      lineMat.color.lerp(new Color(JARVIS_ORB_COLOR), 0.015)
-    }
+    const colorAlpha = jarvisLerpAlpha(0.015, step)
+    const targetColor = state === 'thinking' ? COLOR_THINKING : state === 'speaking' ? COLOR_SPEAKING : COLOR_IDLE
+    lineMat.color.lerp(targetColor, colorAlpha)
 
     const drift = hostPx <= JARVIS_PILL_HOST_PX ? 0.35 : 1
     camera.position.x = Math.sin(t * 0.02) * 5 * drift
@@ -586,32 +671,28 @@ export function createJarvisOrb(
     renderer.render(scene, camera)
   }
 
-  let running = false
-  const stop = (): void => {
-    running = false
-    cancelAnimationFrame(raf)
-    raf = 0
-  }
-  const tick = (): void => {
-    if (disposed || !running) return
-    paint()
-    if (!reduced && running) raf = requestAnimationFrame(tick)
-  }
-  const start = (): void => {
-    if (disposed || reduced || running) return
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    running = true
-    raf = requestAnimationFrame(tick)
-  }
+  // Every visible state runs through jarvisLoopFps(state) at the 60 fps cap with dt-scaled integration.
+  // Hidden, off-screen, reduced-motion, and unselected picker surfaces pause at 0 fps via controller.
+  const loop = createFrameLoop(
+    () => {
+      if (!disposed) paint()
+    },
+    () => jarvisLoopFps(producing ? 'thinking' : state)
+  )
 
   const onHostResize = (): void => {
-    if (disposed) return
+    if (disposed || contextLost) return
     hostPx = fit()
     camera.aspect = 1
     camera.position.z = jarvisCameraZForHost(hostPx)
     camera.updateProjectionMatrix()
-    mat.size = jarvisPointSizeForHost(currentSize, hostPx)
+    mat.uniforms.uSizeScale.value = jarvisPointSizeForHost(currentSize, hostPx)
+    mat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uCoreSize.value = hostPx * 0.92
     electronMat.size = jarvisPointSizeForHost(0.8, hostPx)
+    // setSize assigns canvas.width on every call and clears the bitmap. One frame, no loop.
+    if (reduced) paint()
   }
 
   let ro: ResizeObserver | null = null
@@ -629,17 +710,49 @@ export function createJarvisOrb(
     ro.observe(canvas)
   }
 
-  const onVis = (): void => {
-    if (typeof document === 'undefined') return
-    if (document.visibilityState === 'hidden') stop()
-    else start()
+  // Pause while the document or the overlay window is hidden (backgroundThrottling is off, so main signals it).
+  const controller = createOrbLoopController(loop, {
+    animate: !reduced,
+    documentHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
+    onScreen: () => !contextLost
+  })
+  const syncMotion = (): void => {
+    if (!disposed) controller.sync()
   }
+  const onVis = (): void => {
+    syncMotion()
+  }
+  const onContextLost = (event: Event): void => {
+    event.preventDefault()
+    contextLost = true
+    loop.stop()
+  }
+  const onContextRestored = (): void => {
+    if (disposed) return
+    contextLost = false
+    lastClockAt = null
+    pointSprite.needsUpdate = true
+    geo.getAttribute('position').needsUpdate = true
+    lineGeo.getAttribute('position').needsUpdate = true
+    electronGeo.getAttribute('position').needsUpdate = true
+    if (opts.onContextRestored) {
+      opts.onContextRestored()
+      return
+    }
+    hostPx = fit()
+    paint()
+    syncMotion()
+  }
+  canvas.addEventListener?.('webglcontextlost', onContextLost)
+  canvas.addEventListener?.('webglcontextrestored', onContextRestored)
+  // The renderer pixel ratio is re-fitted when the window moves to a display with another scale.
+  const unsubscribeDpr = subscribeDevicePixelRatio(() => onHostResize())
+  paint()
+  syncMotion()
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVis)
   }
 
-  paint()
-  start()
   if (typeof requestAnimationFrame === 'function') {
     requestAnimationFrame(() => {
       if (!disposed) onHostResize()
@@ -647,8 +760,14 @@ export function createJarvisOrb(
   }
 
   return {
-    setState(next) {
-      if (isJarvisOrbState(next)) state = next
+    setState(next, answering = false) {
+      if (!isJarvisOrbState(next)) return
+      state = next
+      producing = answering
+      syncMotion()
+    },
+    setMotionScale(scale) {
+      motionScale = validScale(scale)
     },
     setAnalyser(a) {
       analyser = a
@@ -656,12 +775,18 @@ export function createJarvisOrb(
     },
     dispose() {
       disposed = true
-      stop()
+      controller.dispose()
+      loop.stop()
+      unsubscribeDpr()
       ro?.disconnect()
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)
       }
-      scene.remove(points, lines, electrons)
+      canvas.removeEventListener?.('webglcontextlost', onContextLost)
+      canvas.removeEventListener?.('webglcontextrestored', onContextRestored)
+      scene.remove(coreOrb, points, lines, electrons)
+      coreGeo.dispose()
+      coreMat.dispose()
       geo.dispose()
       lineGeo.dispose()
       electronGeo.dispose()
@@ -673,6 +798,3 @@ export function createJarvisOrb(
     }
   }
 }
-
-/** @deprecated Tony 2026-09-06: persist key may still say obsidian. Use createJarvisOrb. */
-export const createJarvisObsidianOrb = createJarvisOrb

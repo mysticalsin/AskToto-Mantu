@@ -126,7 +126,8 @@ describe('createWinDictationPorts: insertion outcomes (G24)', () => {
         selectionLocation: 29,
         selectionLength: 0,
         text: TEXT,
-        allowPaste: true
+        allowPaste: true,
+        preferPaste: false
       }
     ])
   })

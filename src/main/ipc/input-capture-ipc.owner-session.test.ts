@@ -4,6 +4,7 @@ import { InputSessionStopRequestSchema } from '@shared/input-session'
 import type { OwnerSessionRef } from '@shared/contracts/owner-session'
 import { InputSessionAuthority } from '../input-session-authority'
 import { createOwnerSessionAuthority } from '../lifecycle/owner-session-authority'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { registerInputCaptureIpc } from './input-capture-ipc'
 
 vi.mock('electron', () => ({ app: {}, safeStorage: {}, webContents: {} }))
@@ -27,6 +28,29 @@ const commandStartRequest = {
   input: { source: 'push-to-talk', purpose: 'command', activation: 'explicit' },
   context
 }
+const conversationStartRequest = {
+  input: { source: 'push-to-talk', purpose: 'conversation', activation: 'explicit' },
+  context
+}
+const captureStartRequest = {
+  ...conversationStartRequest,
+  conversationCaptureToken: 'capture-token'
+}
+
+function inputCaptureSource(): string {
+  return readModuleSource(__dirname, './input-capture-ipc').text.replace(/\r\n/g, '\n')
+}
+
+/** MF-63: both failure paths release through one helper, and the owner ref is one slot. */
+function expectSharedRollbackLease(text: string = inputCaptureSource()): void {
+  expect(text.match(/const rollbackLease = \(/g)).toHaveLength(1)
+  expect(text.match(/\brollbackLease\(/g)).toHaveLength(2)
+  expect(text.match(/inputSessionAuthority\.stop\(/g)).toHaveLength(1)
+  expect(text.match(/input-session-mint-rollback-invariant/g)).toHaveLength(2)
+  expect(text).not.toMatch(/\bownerRefs\b/)
+  expect(text).not.toMatch(/new Map</)
+  expect(text).toMatch(/let activeOwnerRef: /)
+}
 
 const ref: OwnerSessionRef = Object.freeze({
   v: 1,
@@ -48,6 +72,11 @@ function setup(
     allowCommandStart?: boolean
     onLeaseRevoked?: NonNullable<ConstructorParameters<typeof InputSessionAuthority>[0]>['onRevoked']
     token?: () => string
+    conversationCapture?: {
+      authorizeInputStart: (...args: unknown[]) => boolean
+      bindInputLease: (...args: unknown[]) => boolean
+      stopInputLease?: (sessionId: string) => void
+    }
   } = {}
 ) {
   const handlers = new Map<string, Handler>()
@@ -99,7 +128,8 @@ function setup(
       commandSpeechCancel: never
     },
     ownerSession,
-    authorizeSender
+    authorizeSender,
+    conversationCapture: options.conversationCapture
   } as never)
   const call = (channel: string, request?: unknown) => {
     const handler = handlers.get(channel)
@@ -354,5 +384,141 @@ describe('input-capture IPC owner-session admission', () => {
     expect(revoked).not.toHaveBeenCalled()
     expect(setCommandMicActivationLeaseId).not.toHaveBeenCalled()
     expect(armCommandMicLeaseTimeout).not.toHaveBeenCalled()
+  })
+})
+
+describe('input-capture IPC lease rollback', () => {
+  it('releases the lease through rollbackLease when owner-session mint throws', () => {
+    let attemptedSessionId: string | null = null
+    const ownerSession = {
+      mint: vi.fn(() => {
+        attemptedSessionId = 'a'.repeat(48)
+        throw new Error('mint failed')
+      }),
+      validate: vi.fn(() => ({ ok: true }))
+    }
+    const started = setup(ownerSession, undefined, { allowCommandStart: true })
+    const { authority, call, armCommandMicLeaseTimeout, setCommandMicActivationLeaseId } = started
+    const stop = vi.spyOn(authority, 'stop')
+
+    const result = call(IPC.inputSessionStart, commandStartRequest)
+
+    expect(result).toEqual({ ok: false, reason: 'stale_session' })
+    expect(attemptedSessionId).toBe('a'.repeat(48))
+    expect(authority.activeLease).toBeNull()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(stop).toHaveBeenCalledWith(owner, { sessionId: 'a'.repeat(48) })
+    expect(call(IPC.inputSessionConfirm, { sessionId: 'a'.repeat(48), context })).toBe(false)
+    expect(ownerSession.validate).not.toHaveBeenCalled()
+    expect(setCommandMicActivationLeaseId).not.toHaveBeenCalled()
+    expect(armCommandMicLeaseTimeout).not.toHaveBeenCalled()
+    expectSharedRollbackLease()
+  })
+
+  it('releases the lease through the same rollbackLease helper when capture bind fails', () => {
+    const authorizeInputStart = vi.fn(() => true)
+    const bindInputLease = vi.fn(() => false)
+    const ownerSession = { mint: vi.fn(() => ref), validate: vi.fn(() => ({ ok: true })) }
+    const started = setup(ownerSession, undefined, {
+      conversationCapture: { authorizeInputStart, bindInputLease }
+    })
+    const { authority, call, armCommandMicLeaseTimeout, setCommandMicActivationLeaseId } = started
+    const stop = vi.spyOn(authority, 'stop')
+
+    const result = call(IPC.inputSessionStart, captureStartRequest)
+
+    expect(result).toEqual({ ok: false, reason: 'stale_session' })
+    expect(authorizeInputStart).toHaveBeenCalledTimes(1)
+    expect(bindInputLease).toHaveBeenCalledTimes(1)
+    expect(ownerSession.mint).toHaveBeenCalledTimes(1)
+    expect(authority.activeLease).toBeNull()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(stop).toHaveBeenCalledWith(owner, { sessionId: 'a'.repeat(48) })
+    expect(call(IPC.inputSessionConfirm, { sessionId: 'a'.repeat(48), context })).toBe(false)
+    expect(ownerSession.validate).not.toHaveBeenCalled()
+    expect(setCommandMicActivationLeaseId).not.toHaveBeenCalled()
+    expect(armCommandMicLeaseTimeout).not.toHaveBeenCalled()
+    expectSharedRollbackLease()
+  })
+
+  it('holds exactly one lease and one owner ref after a successful start', () => {
+    const ownerSession = { mint: vi.fn(() => ref), validate: vi.fn(() => ({ ok: true })) }
+    const { authority, call, start } = setup(ownerSession)
+    const sessionId = start()
+
+    expect(authority.activeLease?.sessionId).toBe(sessionId)
+    expect(ownerSession.mint).toHaveBeenCalledTimes(1)
+    authority.claimPermissionRequest(owner)
+    expect(call(IPC.inputSessionConfirm, { sessionId, context })).toBe(true)
+    expect(ownerSession.validate).toHaveBeenCalledTimes(1)
+    expect(ownerSession.validate).toHaveBeenCalledWith(ref, senderFrame)
+    expectSharedRollbackLease()
+  })
+
+  it('keeps only the active lease owner ref when mint returns after a successor start', () => {
+    let callStart: (() => unknown) | null = null
+    let authorityForMint: InputSessionAuthority | null = null
+    let mintCalls = 0
+    let tokenCounter = 0
+    const successorRef: OwnerSessionRef = Object.freeze({
+      ...ref,
+      sessionId: '00000000-0000-4000-8000-000000000002'
+    })
+    const staleRef: OwnerSessionRef = Object.freeze({
+      ...ref,
+      sessionId: '00000000-0000-4000-8000-000000000003'
+    })
+    const ownerSession = {
+      mint: vi.fn(() => {
+        mintCalls += 1
+        if (mintCalls === 1) {
+          authorityForMint?.hardStop('auth-revoked')
+          return staleRef
+        }
+        return successorRef
+      }),
+      validate: vi.fn(() => ({ ok: false, reason: 'revoked' }))
+    }
+    const setupResult = setup(ownerSession, undefined, {
+      onLeaseRevoked: () => {
+        if (!callStart) throw new Error('start callback not initialized')
+        callStart()
+      },
+      token: () => String(++tokenCounter).padStart(48, '0')
+    })
+    authorityForMint = setupResult.authority
+    callStart = () => setupResult.call(IPC.inputSessionStart, conversationStartRequest)
+    const outerId = '1'.padStart(48, '0')
+    const successorId = '2'.padStart(48, '0')
+
+    const outer = setupResult.call(IPC.inputSessionStart, conversationStartRequest)
+
+    expect(outer).toMatchObject({ ok: true, lease: { sessionId: outerId } })
+    expect(ownerSession.mint).toHaveBeenCalledTimes(2)
+    expect(setupResult.authority.activeLease?.sessionId).toBe(successorId)
+    ownerSession.validate.mockClear()
+    expect(setupResult.call(IPC.inputSessionConfirm, { sessionId: successorId, context })).toBe(false)
+    expect(ownerSession.validate).toHaveBeenCalledTimes(1)
+    expect(ownerSession.validate).toHaveBeenCalledWith(successorRef, senderFrame)
+    ownerSession.validate.mockClear()
+    expect(setupResult.call(IPC.inputSessionConfirm, { sessionId: outerId, context })).toBe(false)
+    expect(ownerSession.validate).not.toHaveBeenCalled()
+  })
+
+  it('throws the mint rollback invariant from a failed bind when the lease stays active', () => {
+    const ownerSession = { mint: vi.fn(() => ref), validate: vi.fn(() => ({ ok: true })) }
+    const { authority, call } = setup(ownerSession, undefined, {
+      conversationCapture: {
+        authorizeInputStart: () => true,
+        bindInputLease: () => false
+      }
+    })
+    const stop = vi.spyOn(authority, 'stop').mockReturnValue({ ok: false, reason: 'stale_session' })
+
+    expect(() => call(IPC.inputSessionStart, captureStartRequest)).toThrow('input-session-mint-rollback-invariant')
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(authority.activeLease?.sessionId).toBe('a'.repeat(48))
+    expect(call(IPC.inputSessionConfirm, { sessionId: 'a'.repeat(48), context })).toBe(false)
+    expect(ownerSession.validate).toHaveBeenCalledWith(ref, senderFrame)
   })
 })

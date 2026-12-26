@@ -36,12 +36,13 @@ https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_2026042
 ## After that beat — KineticGrid only (HARD)
 
 ```
-KINETIC_GRID_SCENES = problem | reveal | appearance | setup | personalize | license | ready
+KINETIC_GRID_SCENES = ONBOARDING_SCENES without hero
+                    = problem | reveal | coach | appearance | setup | personalize | interview | license | ready
 shouldMountKineticGrid(scene) === KINETIC_GRID_SCENES.includes(scene)
 shouldMountKineticGrid('hero') === false
 ```
 
-There is no `skip` scene. KineticGrid unmounts when `OnboardingExperience` unmounts (tour end / Replay remount).
+The list is derived from `ONBOARDING_SCENES` (onboarding-flow.ts), never hand-kept, so a new scene gets the bed automatically. The grid is mounted once in the shared `onboard-root` wrapper and stays mounted across scene changes. There is no `skip` scene. KineticGrid unmounts when `OnboardingExperience` unmounts (tour end / Replay remount).
 
 Canvas host: `src/renderer/src/components/onboarding/KineticGrid.tsx`  
 Pure math: `src/renderer/src/lib/onboarding-kinetic-grid.ts`  

@@ -1,5 +1,5 @@
 /**
- * Adapter capability declarations (G40, CAP-24): what each desktop adapter needs from the machine, declared once.
+ * Adapter capability declarations (G40): what each desktop adapter needs from the machine, declared once.
  *
  * `background` adapters finish their effect without Métis driving another app's input: they open an app or a URL, or
  * write through a scripting interface that works while another app is in front. `foreground-only` adapters need the

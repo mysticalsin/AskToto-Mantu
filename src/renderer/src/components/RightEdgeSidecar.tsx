@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { Suspense, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import {
   ArrowUp,
   AudioLines,
@@ -14,13 +14,15 @@ import {
   Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
+import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL, STOP_MEETING_LABEL } from '@shared/meeting-labels'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
 import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } from './ComposerAttachments'
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
-import { WalkthroughCoachHost } from './WalkthroughCoachCard'
+import { CoachShowcase } from './CoachShowcase'
+import { ChristmasGarland } from './ChristmasGarland'
 
 /** Starter prompts in the empty dock: they fill the composer, never send on their own. */
 export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
@@ -33,7 +35,7 @@ export interface SidecarChatProps {
   onStop?: () => void
   /** Prevents a second request while the existing route is working. */
   busy?: boolean
-  /** True only when the current busy request can actually be cancelled. */
+  /** True when what runs now can be cancelled. While not busy (a summary being written) a typed question goes first. */
   stoppable?: boolean
   /** Existing answer content, supplied by App rather than recreated in the dock. */
   body?: ReactNode
@@ -61,6 +63,7 @@ export function SidecarChat({
   onComposingChange
 }: SidecarChatProps): JSX.Element {
   const available = typeof onChange === 'function' && typeof onSubmit === 'function'
+  const stops = stoppable && (busy || !value.trim())
   const submit = (): void => {
     if (!available || busy) return
     onSubmit()
@@ -115,20 +118,18 @@ export function SidecarChat({
             Enter to send · Shift+Enter for a new line
           </span>
           <button
-            type={busy && stoppable ? 'button' : 'submit'}
-            aria-label={busy && stoppable ? 'Stop answer' : 'Ask Métis'}
-            title={busy && stoppable ? 'Stop answer' : 'Send'}
+            type={stops ? 'button' : 'submit'}
+            aria-label={stops ? (busy ? 'Stop answer' : 'Stop summary') : 'Ask Métis'}
+            title={stops ? (busy ? 'Stop answer' : 'Stop summary') : 'Send'}
             className="right-edge-sidecar__chat-submit no-drag focus-ring"
             data-ready={(!busy && value.trim().length > 0) || undefined}
             disabled={!available || (busy && !stoppable)}
-            onClick={busy && stoppable ? onStop : undefined}
+            onClick={stops ? onStop : undefined}
           >
-            {busy ? (
-              stoppable ? (
-                <Square size={13} strokeWidth={2.4} fill="currentColor" />
-              ) : (
-                <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
-              )
+            {stops ? (
+              <Square size={13} strokeWidth={2.4} fill="currentColor" />
+            ) : busy ? (
+              <LoaderCircle size={16} strokeWidth={1.9} className="right-edge-sidecar__spin" />
             ) : (
               <ArrowUp size={16} strokeWidth={2.2} />
             )}
@@ -303,6 +304,8 @@ export interface RightEdgeDockActions {
   detailsAvailable?: boolean
   /** The ↗ controls' copy (lib/right-edge/strings.ts). */
   readerStrings?: RightEdgeStrings
+  /** Hidden from screen share (eye toggle): renders the hidden-mode glow and Christmas garland when active. */
+  stealth?: boolean
 }
 
 export function RightEdgeSidecar({
@@ -339,6 +342,7 @@ export function RightEdgeSidecar({
   onOpenReader,
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
+  stealth = false,
   onComposerActivity,
   onComposingChange
 }: {
@@ -423,7 +427,7 @@ export function RightEdgeSidecar({
         role="complementary"
         aria-label="Métis"
         aria-hidden={!open || undefined}
-        className="right-edge-sidecar__drawer"
+        className={'right-edge-sidecar__drawer' + (stealth ? ' aw-hidden-rainbow' : '')}
         style={{ maxWidth: RIGHT_EDGE_DRAWER_WIDTH }}
         onKeyDown={(event) => {
           // D11: Escape during an IME composition cancels the composition; the IME keeps it.
@@ -436,6 +440,7 @@ export function RightEdgeSidecar({
         }}
       >
         <div className="right-edge-sidecar__drawer-scroll">
+          <ChristmasGarland active={stealth && open} />
           <header className="right-edge-sidecar__header">
             <span className="right-edge-sidecar__header-leading">
               {canClose ? (
@@ -472,6 +477,8 @@ export function RightEdgeSidecar({
             </span>
           </header>
 
+          {!listening ? <CoachShowcase surface="right-edge" /> : null}
+
           {liveNotice ? (
             <p className="right-edge-sidecar__status-notice" role="status" aria-label={liveNotice} title={liveNotice}>
               {compactLiveNotice(liveNotice)}
@@ -492,11 +499,11 @@ export function RightEdgeSidecar({
                 </DockAction>
               ) : null}
               {onTogglePause ? (
-                <DockAction label={paused ? 'Resume meeting' : 'Pause meeting'} onClick={onTogglePause}>
+                <DockAction label={paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL} onClick={onTogglePause}>
                   {paused ? <Play size={16} strokeWidth={1.9} /> : <Pause size={16} strokeWidth={1.9} />}
                 </DockAction>
               ) : null}
-              <DockAction label="Stop meeting" onClick={onToggleListen} active>
+              <DockAction label={STOP_MEETING_LABEL} onClick={onToggleListen} active>
                 <Square size={16} strokeWidth={1.9} />
               </DockAction>
             </div>
@@ -509,7 +516,17 @@ export function RightEdgeSidecar({
             tabIndex={body !== undefined && body !== null ? 0 : undefined}
           >
             {body !== undefined && body !== null ? (
-              <div className="right-edge-sidecar__answer">{body}</div>
+              <div className="right-edge-sidecar__answer">
+                <Suspense
+                  fallback={
+                    <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
+                      Starting live session...
+                    </div>
+                  }
+                >
+                  {body}
+                </Suspense>
+              </div>
             ) : (
               <div className="right-edge-sidecar__empty">
                 <span className="right-edge-sidecar__empty-mark">
@@ -568,7 +585,7 @@ export function RightEdgeSidecar({
               ) : null}
               {onSpotlightRef ? (
                 <DockAction
-                  label="Spotlight Ref"
+                  label="Find similar past deals"
                   status={spotlightReady ? undefined : 'Connect Dust'}
                   onClick={onSpotlightRef}
                 >
@@ -615,12 +632,12 @@ export function RightEdgeSidecar({
               ) : onHistory ? (
                 <button
                   type="button"
-                  aria-label="Open History"
+                  aria-label={HISTORY_LABEL}
                   className="right-edge-sidecar__history no-drag focus-ring"
                   onClick={onHistory}
-                  title="History"
+                  title={HISTORY_LABEL}
                 >
-                  History
+                  {HISTORY_LABEL}
                 </button>
               ) : null}
             </div>
@@ -631,7 +648,6 @@ export function RightEdgeSidecar({
               {intelligence.error}
             </p>
           ) : null}
-          <WalkthroughCoachHost />
           <TaskCardsHost />
           {commandState.proposalId && !commandState.preview ? (
             <section

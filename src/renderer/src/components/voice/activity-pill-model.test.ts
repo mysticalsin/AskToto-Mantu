@@ -29,18 +29,30 @@ const dict = (
 describe('activityPillView (G30)', () => {
   it('shows nothing when every feature is idle or off', () => {
     expect(activityPillView({ now: NOW })).toBeNull()
-    expect(activityPillView({ dictation: dict('idle'), spokenReply: { playback: 'idle' }, now: NOW })).toBeNull()
+    expect(activityPillView({ dictation: dict('idle'), now: NOW })).toBeNull()
     expect(activityPillView({ dictation: dict('listening', { enabled: false }), now: NOW })).toBeNull()
   })
 
-  it('dictation wins over a conversation and a reply: what the person is doing comes first', () => {
+  it('dictation wins over a conversation: what the person is doing comes first', () => {
     const view = activityPillView({
       dictation: dict('listening'),
       conversation: conv(),
-      spokenReply: { playback: 'reply' },
       now: NOW
     })
     expect(view).toMatchObject({ source: 'dictation', glyph: 'listening', title: 'Dictating…', action: null })
+  })
+
+  it('suppresses the overlay dictation pill when the dedicated standalone HUD owns the visual indicator', () => {
+    expect(activityPillView({ dictation: dict('listening', { standaloneHud: true }), now: NOW })).toBeNull()
+    expect(activityPillView({ dictation: dict('thinking', { standaloneHud: true }), now: NOW })).toBeNull()
+    expect(activityPillView({ dictation: dict('done', { standaloneHud: true }), now: NOW })).toBeNull()
+    // Active conversation still shows even when dictation uses the standalone HUD
+    const convView = activityPillView({
+      dictation: dict('listening', { standaloneHud: true }),
+      conversation: conv(),
+      now: NOW
+    })
+    expect(convView).toMatchObject({ source: 'conversation', glyph: 'listening' })
   })
 
   it('a dictation failure keeps the draft promise and holds long enough to read', () => {
@@ -66,21 +78,12 @@ describe('activityPillView (G30)', () => {
     expect(activityPillView({ conversation: conv({ stopAvailable: false }), now: NOW })?.action).toBeNull()
   })
 
-  it('a reply inside a conversation is the conversation row, not a second pill', () => {
+  it('a conversation that is answering stays the conversation row', () => {
     const view = activityPillView({
       conversation: conv({ state: 'replying' }),
-      spokenReply: { playback: 'reply' },
       now: NOW
     })
     expect(view).toMatchObject({ source: 'conversation', title: 'Answering…', glyph: 'speaking' })
-  })
-
-  it('a spoken reply on its own offers Stop; a settings preview shows nothing here', () => {
-    expect(activityPillView({ spokenReply: { playback: 'reply' }, now: NOW })).toMatchObject({
-      source: 'spoken-reply',
-      action: { kind: 'stop-reply', label: 'Stop' }
-    })
-    expect(activityPillView({ spokenReply: { playback: 'preview' }, now: NOW })).toBeNull()
   })
 
   it('an ended conversation says why once, from main copy only', () => {

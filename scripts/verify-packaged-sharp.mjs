@@ -13,6 +13,20 @@ const LIBVIPS_VERSION = '1.3.4'
 const VIPS_VERSION = '8.18.7'
 const HEIF_VERSION = '1.23.5'
 
+/**
+ * Core-only source files and TypeScript declarations excluded by electron-builder.yml and
+ * electron-builder.win.yml. Keeps .h headers and runtime entrypoints (dist/index.cjs, dist/index.mjs).
+ */
+export function isExcludedSharpSourceFile(file) {
+  return (
+    file.endsWith('.cc') ||
+    file.endsWith('.d.ts') ||
+    file.endsWith('.d.mts') ||
+    file.endsWith('.d.cts') ||
+    basename(file) === 'binding.gyp'
+  )
+}
+
 export async function verifyPackagedSharp({ repoRoot, resourcesRoot, target, arches, postSign = false }, checks) {
   const {
     requireDirectory,
@@ -158,8 +172,8 @@ export async function verifyPackagedSharp({ repoRoot, resourcesRoot, target, arc
       (file) =>
         !file.endsWith('/') &&
         basename(file).toLowerCase() !== 'readme.md' &&
-        // Pinned electron-builder excludes these core-only source files, but retains .h/.d.cts/.d.mts.
-        !(name === 'sharp' && (file.endsWith('.cc') || file.endsWith('.d.ts') || basename(file) === 'binding.gyp'))
+        // Pinned electron-builder excludes these core-only source files and TS declarations, while retaining .h.
+        !(name === 'sharp' && isExcludedSharpSourceFile(file))
     )
     if (name === 'sharp' && sourceFiles.some((file) => /\.(?:node|dll|dylib|exe)$/i.test(file))) {
       throw new Error('Sharp core has unexpected native files; only reviewed platform packages may carry native code')

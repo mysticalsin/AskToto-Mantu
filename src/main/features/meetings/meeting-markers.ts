@@ -32,6 +32,15 @@ export function recapEditedAfterWrite(text: string, body: string, recapStatus: R
   return fm.recap_edited === 'true' && recapBodyOf(text, fm.type) === body
 }
 
+/** A list mark's box, at the start of a line or of a heading's inline item. */
+const BOX_RE = /^([ \t]*(?:##[^\n:：]*[:：][ \t]*)?(?:(?:[-*•]|\d+[.)])[ \t]+)?)\[[ xX✓]\][ \t]+/gm
+
+/** True when two saved files differ in their notes only by ticked or unticked boxes: no new fact. */
+export function onlyTicksDiffer(before: string, after: string, type: string | undefined): boolean {
+  const [was, is] = [before, after].map((text) => recapBodyOf(text.replaceAll('\r\n', '\n'), type))
+  return was !== is && was!.replace(BOX_RE, '$1') === is!.replace(BOX_RE, '$1')
+}
+
 /** The valid keys of a stored comma list, in push order. */
 export function parseKeyList(value: string): string[] {
   return value.split(',').filter((key) => PUSH_KEY_RE.test(key))

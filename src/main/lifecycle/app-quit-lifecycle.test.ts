@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readModuleSource } from '../../test-helpers/module-source'
+import { scheduleImportRecovery } from '../import-jobs'
 import { QUIT_FLUSH_CEILING_MS, installAppQuitLifecycle } from './app-quit-lifecycle'
 import { createQuitTrace } from './quit-trace'
 
@@ -275,6 +277,108 @@ describe('app quit lifecycle', () => {
       lifecycle.acknowledgeQuitFlush()
       expect(app.quits).toBe(0)
     })
+
+    it('a second quit while the flush is in flight does not skip the flush or reach will-quit', () => {
+      const { app, counts, flushMessages, lifecycle } = flushHarness()
+      app.quit()
+      expect(app.quits).toBe(1)
+      expect(counts.shutdown).toBe(0)
+      app.quit()
+      expect(app.quits).toBe(2)
+      expect(counts.shutdown).toBe(0)
+      expect(app.lastBeforeQuitEvent?.defaultPrevented).toBe(true)
+      expect(flushMessages).toHaveLength(1)
+      expect(vi.getTimerCount()).toBe(1)
+      lifecycle.acknowledgeQuitFlush()
+      expect(app.quits).toBe(3)
+      expect(counts.shutdown).toBe(1)
+      expect(counts.begin).toBe(1)
+    })
+  })
+
+  it('does not hang forever when speech dispose never settles', async () => {
+    vi.useFakeTimers()
+    const app = new TestApp()
+    let shutdowns = 0
+    installAppQuitLifecycle(app, {
+      speechPackDesktop: () => null,
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => ({
+        dispose: () => new Promise<void>(() => undefined)
+      }),
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => {
+        shutdowns += 1
+      },
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name, listener) => listener,
+      warn: () => undefined
+    })
+
+    app.quit()
+    expect(app.quits).toBe(1)
+    expect(shutdowns).toBe(0)
+    await vi.advanceTimersByTimeAsync(QUIT_FLUSH_CEILING_MS - 1)
+    expect(app.quits).toBe(1)
+    expect(shutdowns).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(app.quits).toBe(2)
+    expect(shutdowns).toBe(1)
+  })
+
+  it('registers one before-quit and one will-quit listener, and a second install does not stack them', () => {
+    const app = new TestApp()
+    const deps = {
+      speechPackDesktop: () => null,
+      beginInputShutdown: () => undefined,
+      quitTrace: createQuitTrace(false, () => undefined),
+      isQuitFlushDone: () => true,
+      markQuitFlushDone: () => undefined,
+      meetingFlushPending: () => false,
+      window: () => null,
+      hotkeyChannel: 'hotkey',
+      speechDesktop: () => null,
+      invalidateCloudSttOwner: () => undefined,
+      shutdownInputSessions: () => undefined,
+      setBootPowerSaveBlock: () => undefined,
+      endBootWatch: () => undefined,
+      globalShortcut: { unregisterAll: () => undefined },
+      notifTimer: () => null,
+      backgroundTimers: [],
+      observability: () => null,
+      uptime: () => 1,
+      wrapLifecycleListener: (_name: string, listener: () => void) => listener,
+      warn: () => undefined
+    }
+    installAppQuitLifecycle(app, deps)
+    installAppQuitLifecycle(app, deps)
+    expect(app.listenerCount('before-quit')).toBe(1)
+    expect(app.listenerCount('will-quit')).toBe(1)
+    expect(app.listenerCount('window-all-closed')).toBe(1)
+    expect(app.listenerCount('quit')).toBe(1)
+
+    let shutdowns = 0
+    installAppQuitLifecycle(app, {
+      ...deps,
+      shutdownInputSessions: () => {
+        shutdowns += 1
+      }
+    })
+    app.quit()
+    expect(app.quits).toBe(1)
+    expect(shutdowns).toBe(1)
   })
 
   it.each([
@@ -344,5 +448,64 @@ describe('app quit lifecycle', () => {
       'power:cleanup',
       'watch:cleanup'
     ])
+  })
+
+  it('quit clears the signed-out import retry, and a later sign-in still recovers', async () => {
+    vi.useFakeTimers()
+    try {
+      const app = new TestApp()
+      const backgroundTimers: Array<ReturnType<typeof setTimeout>> = []
+      const pending: { current: ReturnType<typeof setTimeout> | null } = { current: null }
+      const recovered: string[] = []
+      let signedIn = false
+      const run = (): Promise<unknown> | undefined =>
+        scheduleImportRecovery({
+          signedIn: () => signedIn,
+          recover: () => {
+            recovered.push('recover')
+            return Promise.resolve(['job'])
+          },
+          timers: backgroundTimers,
+          pending,
+          warn: () => undefined,
+          delayMs: 1_000
+        })
+      run()
+      expect(backgroundTimers).toHaveLength(1)
+      installAppQuitLifecycle(app, {
+        speechPackDesktop: () => null,
+        beginInputShutdown: () => undefined,
+        quitTrace: createQuitTrace(false, () => undefined),
+        isQuitFlushDone: () => true,
+        markQuitFlushDone: () => undefined,
+        meetingFlushPending: () => false,
+        window: () => null,
+        hotkeyChannel: 'hotkey',
+        speechDesktop: () => null,
+        invalidateCloudSttOwner: () => undefined,
+        shutdownInputSessions: () => undefined,
+        setBootPowerSaveBlock: () => undefined,
+        endBootWatch: () => undefined,
+        globalShortcut: { unregisterAll: () => undefined },
+        notifTimer: () => null,
+        backgroundTimers: backgroundTimers as ReturnType<typeof setInterval>[],
+        observability: () => null,
+        uptime: () => 1,
+        wrapLifecycleListener: (_name, listener) => listener,
+        warn: () => undefined
+      })
+      app.quit()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(recovered).toEqual([])
+      signedIn = true
+      run()
+      expect(recovered).toEqual(['recover'])
+      expect(backgroundTimers).toHaveLength(0)
+      const index = readModuleSource(__dirname, '../index').text
+      expect(index).toContain('scheduleImportRecovery(')
+      expect(index).toContain('importRecoverRetry')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -4,11 +4,12 @@
  * The system prefix is byte-stable (no Date.now, no per-job ids) so Anthropic/OpenAI can cache it.
  * The transcript is the variable suffix. Import recap uses the summary/base tier, not think.
  */
+import type { AskMarks } from '@shared/ask-marks'
+import { chosenRecapTemplate } from './features/meetings/recap-templates'
 import type { AskStart, Settings } from '@shared/ipc'
 import {
   PROVIDERS,
   applyInteractiveGuardrail,
-  providerBaseUrl,
   reasoningEffortFor,
   requiresUserBaseUrl,
   resolveModelTier,
@@ -16,14 +17,24 @@ import {
 } from '@shared/providers'
 import type { TranscriptLine } from '@shared/ipc'
 import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode } from './llm/local-routing'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from './model-policy-client'
 import { createStream } from './llm'
+import { classifyExhaustion } from './llm/exhaustion'
+import {
+  isAuthFailure,
+  isCoolingDown,
+  recordAuthFailure,
+  recordExhausted,
+  recordRateLimited,
+  recordSuccess
+} from './llm/provider-health'
 import type { StreamCompletion, StreamHandle } from './llm/shared'
 import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
-import { CONVERSATION_MODES, type BuiltinMode } from '@shared/ipc'
-import { recapPromptFor } from '@shared/prompts'
+import { CONVERSATION_MODES } from '@shared/ipc'
+import { canonicalizeModeId } from '@shared/meeting-mode'
+import { HUMAN_STYLE, OWNER_EVIDENCE_RULE, recapPromptFor, templateRecapPrompt } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
@@ -42,24 +53,27 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
   '## Tags: 3 to 5 short topic tags (1-2 words each) as a comma-separated line.\n' +
   '## Overview: 2 to 3 sentences on what the meeting was and the outcome.\n' +
   '## Topics: the discussion in order, as a tight bulleted timeline.\n' +
-  '## Key Q&A: every important question asked and the answer given, faithful to the transcript.\n' +
+  '## Key Q&A: each substantive question asked and the concrete answer given, formatted as "- Q: [sharp question] | A: [direct answer with exact figures, dates, or status; if unresolved write Unanswered, waiting on ...]". Skip small talk.\n' +
   '## Decisions: what was decided. If nothing was decided, write "None."\n' +
-  '## Action items: concrete follow-ups, with an owner when the transcript states one. Never invent an owner or date.\n' +
+  '## Action items: concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever the transcript does not state one; never invent an owner or date).\n' +
   '## Next steps: the same follow-ups as a short actionable list. If none, write "None."\n' +
   '## Open questions: what was left unresolved. If none, write "None."\n' +
-  '## Notable quotes: 2 to 5 verbatim lines worth remembering.\n' +
-  'Be thorough and specific. Do not invent anything the transcript does not support.'
+  'Be thorough and specific. Do not invent anything the transcript does not support.' +
+  HUMAN_STYLE
 
 /**
  * The system prefix for an import whose captured persona is `mode`: the same untrusted-data guard, then that mode's
  * recap layout. A missing, default ('meeting') or custom mode keeps the generic prefix above. Byte-stable per mode, so it still caches.
  */
 export function importRecapSystemPrefixFor(mode?: string): string {
-  // 'meeting' is the default persona and keeps the established import layout.
-  if (!mode || mode === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(mode))
-    return IMPORT_RECAP_SYSTEM_PREFIX
   const guard = IMPORT_RECAP_SYSTEM_PREFIX.slice(0, IMPORT_RECAP_SYSTEM_PREFIX.indexOf('\n\n') + 2)
-  return guard + recapPromptFor(mode as BuiltinMode)
+  const template = chosenRecapTemplate()
+  if (template) return guard + templateRecapPrompt(template.sections)
+  // 'meeting' is the default persona and keeps the established import layout.
+  const id = canonicalizeModeId(mode ?? '')
+  if (!id || id === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(id))
+    return IMPORT_RECAP_SYSTEM_PREFIX
+  return guard + recapPromptFor(id)
 }
 
 export function importedTranscriptText(lines: ReadonlyArray<Pick<TranscriptLine, 'name' | 'text'>>): string {
@@ -73,7 +87,7 @@ export function importRecapHasSpeakerNames(lines: ReadonlyArray<Pick<TranscriptL
 /** Uncached suffix: speaker-label instruction. Transcript stays in the user turn. */
 export function importRecapSpeakerNote(hasSpeakerNames: boolean): string {
   return hasSpeakerNames
-    ? '\n\nThis is an imported recording. Lines carry on-device voice-matched speaker labels (e.g. "Speaker 1" or an enrolled name) — attribute statements to those labels, never to YOU or THEM.'
+    ? '\n\nThis is an imported recording. Lines carry on-device voice-matched speaker labels (for example, "Sarah Chen" or "Speaker 1"): attribute decisions, viewpoints, quotes, and action-item owners directly to those speaker labels, never to YOU or THEM.'
     : '\n\nThis is an imported recording with no speaker diarization. Do not attribute statements to YOU or THEM.'
 }
 
@@ -178,9 +192,6 @@ export interface RunImportedRecapDeps extends ImportRecapProviderGate {
     settings: Settings
   ) => (() => Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null>) | undefined
   logWarn?: (message: string) => void
-  /** When set, a cloud recap waits for this meeting's Agree. Absent in unit tests, which keep today's send. */
-  meetingSendAgreed?: (meetingId: string) => boolean
-  meetingId?: string
 }
 
 export interface TranscriptCompletionRequest {
@@ -199,9 +210,26 @@ export interface TranscriptCompletionRequest {
   /** Copy for "no provider could run it". */
   noneMessage: string
   promptCacheKey?: string
+  /** Disable hidden reasoning/thinking on providers that default to thinking mode (e.g. DeepSeek V4 Flash) for latency-sensitive calls. */
+  disableThinking?: boolean
+  /** Optional output-token ceiling for short structured replies (Coach, Intel, Translation) instead of the 8192 recap ceiling. */
+  maxOutputTokens?: number
   /** Returns failure copy when an on-device result is unusable. Only the recap path sets it. */
   validateLocal?: (text: string, completion: StreamCompletion | undefined) => string | null
   signal?: AbortSignal
+  /** Only a user-started one-off (the imported recap) may open a Dust conversation. Default false. */
+  allowDust?: boolean
+  /** The imported recap: the payload is a meeting to write up. Every other caller words its own order. */
+  document?: boolean
+}
+
+/**
+ * Background jobs (translation, coach, intel, prep, memory extraction) never use Dust: every Dust call creates a
+ * conversation the user sees, and the API cannot hide or delete it. Features filter with this so they report
+ * "unavailable" up front; `runTranscriptCompletion` filters again as the backstop.
+ */
+export function withoutDust<T extends ProviderId>(candidates: readonly T[]): T[] {
+  return candidates.filter((p) => p !== 'dust')
 }
 
 /**
@@ -215,7 +243,13 @@ export async function runTranscriptCompletion(
   const settings = deps.getSettings()
   const { transcript, label } = request
   let lastError: Error | null = null
-  const attempts = request.candidates.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
+  // Advisory provider-health ordering: try healthy providers before cooling-down ones so an expired
+  // or rate-limited provider does not burn 300-3,400 ms on every Coach/Intel/Translation call, while
+  // keeping cooling providers as last-resort fallback (never a hard lockout).
+  const candidates = request.allowDust ? request.candidates : withoutDust(request.candidates)
+  const coolingSet = new Set(candidates.filter((p) => isCoolingDown(p)))
+  const prioritized = [...candidates.filter((p) => !coolingSet.has(p)), ...candidates.filter((p) => coolingSet.has(p))]
+  const attempts = prioritized.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
 
   for (const provider of attempts) {
     if (request.signal?.aborted) throw new Error(`${label} was cancelled.`)
@@ -233,46 +267,57 @@ export async function runTranscriptCompletion(
       continue
     }
     const viaOperator = !!operatorTransport
-    const req: AskStart = {
+    const req: AskStart & AskMarks = {
       id: request.reqId,
       mode: local ? 'summary' : 'recap',
       prompt: '',
       transcript,
-      history: []
+      history: [],
+      ...(request.document ? {} : { job: true as const })
     }
     const rawModel = importRecapModel(provider, settings)
-    const preManagedModel =
-      viaOperator && provider === 'cloudflare' ? resolvePortalCloudflareModel(rawModel, IMPORT_RECAP_TIER) : rawModel
     // M2-0412: fleet policy pins the final model for a provider it governs, same as the ask/ingest
-    // paths — applied last so it can override the legacy hardcoded Cloudflare pin above.
+    // paths.
     const model =
       !local && def.kind !== 'cli'
-        ? resolveManagedModel(settings, request.policyCapability, provider, preManagedModel)
-        : preManagedModel
+        ? resolveManagedModel(settings, request.policyCapability, provider, rawModel)
+        : rawModel
     try {
       const completed = await new Promise<string>((resolveText, rejectText) => {
+        const MAX_COMPLETION_CHARS = 262_144
         let text = ''
+        let settled = false
         let handle: StreamHandle | null = null
+        const finish = (fn: () => void): void => {
+          if (settled) return
+          settled = true
+          request.signal?.removeEventListener('abort', onAbort)
+          fn()
+        }
         const onAbort = (): void => {
           handle?.abort()
-          rejectText(new Error(`${label} was cancelled.`))
+          finish(() => rejectText(new Error(`${label} was cancelled.`)))
         }
         request.signal?.addEventListener('abort', onAbort, { once: true })
-        const settle = (): void => request.signal?.removeEventListener('abort', onAbort)
         handle =
           deps.createStream({
             providerId: provider,
             kind: def.kind,
             apiKey: viaOperator ? '' : key,
             viaOperator,
+            modelPinned: !local && resolveManagedModel(settings, request.policyCapability, provider, '') !== '',
             operatorTransport: operatorTransport ?? undefined,
             baseURL: local || viaOperator ? undefined : deps.providerBaseUrl(provider, settings),
             workspaceId: settings.dustWorkspaceId,
             refreshDustAuth: provider === 'dust' ? deps.refreshDustAuth?.(settings) : undefined,
             model,
             temperature: settings.temperature,
-            reasoningEffort: reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
+            reasoningEffort:
+              request.disableThinking && provider === 'deepseek'
+                ? 'none'
+                : reasoningEffortFor(provider, IMPORT_RECAP_TIER, false),
             idleMs: request.idleMs,
+            ...(request.maxOutputTokens !== undefined ? { maxOutputTokens: request.maxOutputTokens } : {}),
             freshConversation: true,
             promptCacheKey: request.promptCacheKey,
             systemCacheTtl: '1h',
@@ -281,34 +326,56 @@ export async function runTranscriptCompletion(
             req,
             handlers: {
               onDelta: (delta) => {
+                if (settled) return
                 text += delta
+                if (text.length > MAX_COMPLETION_CHARS) {
+                  handle?.abort()
+                  finish(() => rejectText(new Error(`${label} provider exceeded maximum response size.`)))
+                }
               },
               onDone: (_usage, completion) => {
-                settle()
-                const localProblem = local ? request.validateLocal?.(text, completion) : null
-                if (localProblem) {
-                  rejectText(new Error(localProblem))
-                  return
-                }
-                if (completion?.status === 'incomplete') {
-                  rejectText(
-                    new Error(
-                      `${label} provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
+                finish(() => {
+                  const localProblem = local ? request.validateLocal?.(text, completion) : null
+                  if (localProblem) {
+                    rejectText(new Error(localProblem))
+                    return
+                  }
+                  if (completion?.status === 'incomplete') {
+                    rejectText(
+                      new Error(
+                        `${label} provider returned an incomplete response (${completion.reason || 'unknown reason'}). Please retry.`
+                      )
                     )
-                  )
-                  return
-                }
-                resolveText(text)
+                    return
+                  }
+                  resolveText(text)
+                })
               },
               onError: (error) => {
-                settle()
-                rejectText(new Error(`${label} provider failed before completion (${error}). Please retry.`))
+                finish(() => {
+                  if (!local) {
+                    const ex = classifyExhaustion(error)
+                    if (ex?.kind === 'rate-limit') {
+                      recordRateLimited(provider, ex.retryAfterMs)
+                    } else if (ex) {
+                      recordExhausted(provider, ex.kind, {
+                        resetAt: ex.resetAt,
+                        retryAfterMs: ex.retryAfterMs,
+                        message: error
+                      })
+                    } else if (isAuthFailure(error)) {
+                      recordAuthFailure(provider, error)
+                    }
+                  }
+                  rejectText(new Error(`${label} provider failed before completion (${error}). Please retry.`))
+                })
               }
             }
           }) ?? null
         if (request.signal?.aborted) onAbort()
       })
       if (!completed.trim()) throw new Error(`${label} provider returned an empty response.`)
+      if (!local) recordSuccess(provider)
       return completed.trim()
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
@@ -335,14 +402,14 @@ export async function runImportedRecap(
 
   const rawText = importedTranscriptText(job.lines)
   const transcript = settings.redactSensitive ? deps.redactSecrets(rawText) : rawText
-  const cloudRecap = candidates.some((candidate) => candidate !== 'local')
-  if (cloudRecap && deps.meetingSendAgreed && !deps.meetingSendAgreed(deps.meetingId ?? job.jobId)) return undefined
   const prefix = importRecapSystemPrefixFor(job.mode)
   const systemTail =
+    (candidates[0] === 'local' ? '' : OWNER_EVIDENCE_RULE) +
     importRecapSpeakerNote(importRecapHasSpeakerNames(job.lines)) +
     importRecapLanguageDirective(settings.summaryLanguage, settings.outputLanguage)
   return runTranscriptCompletion(
     {
+      document: true,
       reqId: `import-recap-${job.jobId}`,
       system: prefix + systemTail,
       systemParts: { cachedPrefix: prefix, volatile: systemTail },
@@ -350,6 +417,7 @@ export async function runImportedRecap(
       idleMs: 120_000,
       policyCapability: 'recap',
       candidates,
+      allowDust: true,
       label: 'Summary',
       noneMessage: 'No configured AI provider could generate the imported summary.',
       promptCacheKey:

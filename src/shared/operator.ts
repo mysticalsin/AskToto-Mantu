@@ -3,6 +3,7 @@
  * Pure. Main and renderer agree on the same mapping so a missing provider field never becomes $0.
  */
 
+import { LADDER_PRICES, type ListPrice } from './model-prices'
 import { DESKTOP_ADAPTER_IDS } from './desktop-actions'
 import { encodeFilterEvent, parseFilterEventDetail } from './brain-filter-event'
 
@@ -20,9 +21,19 @@ export interface StreamCacheUsage {
   cacheTtl?: CacheTtl
 }
 
-export const DEFAULT_OPERATOR_URL = 'https://metis-operator.tony-walteur.workers.dev'
+/** No Operator host is hardcoded in source. Build-time METIS_OPERATOR_URL, Settings, env, or managed config set one. */
+export const DEFAULT_OPERATOR_URL = ''
 
-export const CF_CONNECT_PATH = '/cloudflare/connect'
+declare const __METIS_EMBEDDED_OPERATOR_URL__: string | undefined
+
+/** Build-time Operator / ExCom dashboard URL injected via electron.vite.config.ts from METIS_OPERATOR_URL. */
+export function embeddedOperatorUrl(): string {
+  const raw =
+    typeof __METIS_EMBEDDED_OPERATOR_URL__ === 'string'
+      ? __METIS_EMBEDDED_OPERATOR_URL__.trim().replace(/\/+$/, '')
+      : ''
+  return /^https:\/\//i.test(raw) ? raw : ''
+}
 
 /** Owner-approved disclosure (2026-10-21), shown verbatim in onboarding and Settings › Privacy. Reporting has no
  *  user opt-out; IT turns it off with the machine-wide `operatorReporting: false` policy key. */
@@ -49,11 +60,11 @@ export function resolveOperatorCredential(
 ): string {
   const saved = settings.operatorLicenseToken?.trim() || settings.operatorIngestSecret?.trim()
   if (saved) return saved
-  // An environment credential belongs only to its configured (or shipped default) endpoint.
+  const base = resolveOperatorBaseUrl(settings, env)
+  if (!base) return ''
+  // An environment credential belongs only to that same configured endpoint.
   // A renderer-controlled URL override must never redirect that credential to another service.
-  return resolveOperatorBaseUrl(settings, env) === resolveOperatorBaseUrl({}, env)
-    ? env.METIS_OPERATOR_INGEST_SECRET?.trim() || ''
-    : ''
+  return base === resolveOperatorBaseUrl({}, env) ? env.METIS_OPERATOR_INGEST_SECRET?.trim() || '' : ''
 }
 
 /** Tier a zero-config auto-enrolled seat receives from the Worker: usage and health reporting only. It carries
@@ -67,7 +78,7 @@ export type OperatorLicenseOrigin = 'admin' | 'sso' | 'token'
 export type OperatorEnrollState = 'unenrolled' | 'enrolled' | 'revoked'
 
 /** What the UI shows about organisation reporting. */
-export type OperatorReportingStatus = 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'
+export type OperatorReportingStatus = 'off-by-policy' | 'not-configured' | 'pending' | 'enrolled' | 'revoked'
 
 export interface OperatorTransportSettings {
   operatorUrl?: string
@@ -112,33 +123,35 @@ export function operatorManagedSeat(
   return true
 }
 
-/** HTTPS Operator `/cloudflare/connect`. Null if the base is not https. */
-export function cloudflareConnectHref(
+/**
+ * True only when METIS_OPERATOR_URL is exactly '' and Settings has no address.
+ * An omitted env key is not this case. No host is compiled in, so an unset address still resolves to ''.
+ */
+export function operatorAddressCleared(
   settings: { operatorUrl?: string } | null | undefined = {},
   env: Record<string, string | undefined> = nodeEnv()
-): string | null {
-  const raw = (settings?.operatorUrl || env.METIS_OPERATOR_URL || DEFAULT_OPERATOR_URL).trim()
-  if (!/^https:\/\//i.test(raw)) return null
-  return `${raw.replace(/\/$/, '')}${CF_CONNECT_PATH}`
+): boolean {
+  return !settings?.operatorUrl?.trim() && env.METIS_OPERATOR_URL === ''
 }
 
 /**
  * HTTPS Operator base for heartbeat / ingest / skills / Open Operator.
- * Settings → METIS_OPERATOR_URL → DEFAULT_OPERATOR_URL. Whitespace-only values are empty.
- * Empty Settings resolves to the shipped Worker, which every install reports to once it has enrolled.
- * Non-https overrides stay empty.
+ * Settings, then METIS_OPERATOR_URL, then DEFAULT_OPERATOR_URL. Whitespace-only values are empty.
+ * Nothing is compiled in, so an unset address resolves to '' until settings, env, or managed config sets https.
+ * Non-https overrides stay empty. An explicitly cleared address (see operatorAddressCleared) resolves to ''.
  */
 export function resolveOperatorBaseUrl(
   settings: { operatorUrl?: string } | null | undefined = {},
   env: Record<string, string | undefined> = nodeEnv()
 ): string {
+  if (operatorAddressCleared(settings, env)) return ''
   const fromSettings = settings?.operatorUrl?.trim() ?? ''
   const fromEnv = env.METIS_OPERATOR_URL?.trim() ?? ''
-  const raw = (fromSettings || fromEnv || DEFAULT_OPERATOR_URL).replace(/\/$/, '')
+  const raw = (fromSettings || fromEnv || DEFAULT_OPERATOR_URL || embeddedOperatorUrl()).replace(/\/$/, '')
   return /^https:\/\//i.test(raw) ? raw : ''
 }
 
-/** True when a usable HTTPS Operator base resolves (Settings, env, or shipped DEFAULT). */
+/** True when a usable HTTPS Operator base resolves from Settings, env, or a non-empty default. */
 export function operatorUrlConfigured(
   settings: { operatorUrl?: string } | null | undefined,
   env: Record<string, string | undefined> = nodeEnv()
@@ -146,7 +159,7 @@ export function operatorUrlConfigured(
   return Boolean(resolveOperatorBaseUrl(settings, env))
 }
 
-/** Explicit Settings/env URL only — not the shipped DEFAULT. Retained for settings compatibility. */
+/** Explicit Settings or env URL only. An empty default does not count. */
 export function operatorUrlExplicit(
   settings: { operatorUrl?: string } | null | undefined,
   env: Record<string, string | undefined> = nodeEnv()
@@ -456,13 +469,7 @@ export const CACHE_PRICE_MULT = {
 } as const
 
 /** Small published list-price table, USD per million tokens. Family prefixes only. */
-export const LIST_PRICE_TABLE: {
-  test: (model: string) => boolean
-  inputPerMTok: number
-  outputPerMTok: number
-  cachedInPerMTok?: number
-  family: string
-}[] = [
+export const LIST_PRICE_TABLE: ListPrice[] = [
   {
     test: (m) => /@cf\/deepseek-ai\/deepseek-v4-flash/i.test(m),
     inputPerMTok: 0.44,
@@ -477,6 +484,7 @@ export const LIST_PRICE_TABLE: {
     cachedInPerMTok: 0.044,
     family: 'Workers AI DeepSeek V4 Pro'
   },
+  ...LADDER_PRICES,
   { test: (m) => /deepseek-v4-flash/i.test(m), inputPerMTok: 0.14, outputPerMTok: 0.28, family: 'DeepSeek V4 Flash' },
   { test: (m) => /deepseek-v4-pro/i.test(m), inputPerMTok: 0.55, outputPerMTok: 2.19, family: 'DeepSeek V4 Pro' },
   { test: (m) => /claude-opus/i.test(m), inputPerMTok: 15, outputPerMTok: 75, family: 'Claude Opus' },

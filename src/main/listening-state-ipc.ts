@@ -1,5 +1,6 @@
 /** The small registration boundary that keeps the listening-stop IPC honest about native release. */
 import { ListeningStatePayloadSchema, type ListeningStatePayload } from '@shared/ipc'
+import { noteRecording } from './features/live-coach/recording-session'
 import { type MeetingStartAudit, recordMeetingStart } from './meeting-start-audit'
 
 interface ListeningStateDependencies<Event> {
@@ -16,6 +17,18 @@ interface ListeningStateDependencies<Event> {
   startAudit?: MeetingStartAudit
   releaseParakeet(): Promise<void>
   releaseSpeakerEmbedding(): Promise<unknown>
+  /** Runs after an accepted stop is applied and before helper release, even if release rejects. */
+  noteListeningStopped?: () => void
+}
+
+/**
+ * Main's listening state changing is the one thing that ends a recording, so the recording session follows it here.
+ * Returns the state it was given so the single place that holds the state can assign through it. A start is left to
+ * the accepted start below, which alone knows the meeting main admitted.
+ */
+export function noteListening(on: boolean): boolean {
+  if (!on) noteRecording(false)
+  return on
 }
 
 /** True when the raw payload asks to start listening (a bare `true`, or `{ on: true }`), however malformed the rest is. */
@@ -63,10 +76,18 @@ export function createListeningStateHandler<Event>(
     dependencies.setListeningActive(on)
     dependencies.setTrayRecording(on)
     dependencies.setRecordingPowerSaveBlock(on)
+    noteRecording(on, undefined, parsed.data.startedAt)
     if (on) {
       startAudit('transition', 'accepted')
       dependencies.onMeetingStart()
       return true
+    }
+    if (typeof dependencies.noteListeningStopped === 'function') {
+      try {
+        dependencies.noteListeningStopped()
+      } catch {
+        /* stopping the refresh must not fail Listen stop or skip helper release */
+      }
     }
     // Both native helpers must get their teardown attempt even if one rejects. The handler stays pending
     // until both settle, then propagates the first failure so an unconfirmed exit is never reported clean.

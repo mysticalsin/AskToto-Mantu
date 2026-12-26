@@ -9,12 +9,9 @@
 //                     intra-app tab/window switches are covered by screen-preprocess's 6s content
 //                     re-check, so AX permissions are deliberately NOT required here).
 //
-//   ocr [path|-]      One-shot. Reads an image (file path, or stdin with '-'), runs Vision's
-//                     VNRecognizeTextRequest (accurate mode; GA API for years, deterministic), prints
-//                     one JSON object {width, height, lines:[{text, confidence, box:[x,y,w,h]}]} and
-//                     exits. box is Vision-normalized (origin bottom-left, 0..1) — the TS consumer
-//                     sorts top-to-bottom. Spawn-per-call: OCR is throttled upstream (≥2.5s between
-//                     describes), so a ~100ms process start is cheaper than keeping a server alive.
+//   ocr --serve       One long-lived process. Background QoS. A request line is id, tab, base64.
+//                     One JSON reply line, then it waits. It exits after 60s idle. `ocr [path|-]`
+//                     remains the one-shot reader.
 //
 //   transcribe <wav> [locale]  One-shot. Runs Apple's Speech framework (SFSpeechRecognizer) fully
 //                     on-device over a 16kHz mono WAV file and prints the plain-text transcription to
@@ -96,10 +93,6 @@
 //                     a paste: it writes the clipboard, keeps the change count as an ownership token, pastes, and
 //                     restores the previous clipboard only if the change count is still its token. Terminals take
 //                     the paste only, with control characters removed and no Return. Prints ONE JSON object.
-//   ax-control        Long-running (G38). The Métis-owned Accessibility helper for computer control: a JSON-lines
-//                     request/response loop on stdin/stdout (hello, snapshot, act, release) with opaque per-snapshot
-//                     element tokens, one confirmed action per call, readback and typed stale-token refusals. The
-//                     whole implementation is native/mac-helper/ComputerControl.swift; this file only dispatches.
 //   watch-modifiers [--interval-ms N]  Long-running, permission-free (V01, the voice hold chord). Polls two idle
 //                     state queries every N ms (default 40, clamped to 20-200): which modifier keys are down
 //                     (CGEventSource.flagsState, device-dependent bits kept so Right Command differs from Left)
@@ -109,13 +102,6 @@
 //                     global monitor and no Input Monitoring request, and the protocol has no field for a key
 //                     code: a key press only moves the counter. src/shared/voice/modifier-mask.ts owns the
 //                     line format and the bit values below.
-//
-//   speak --voice <id> [--rate <0.5-1.5>]  One-shot (G27). Reads text from stdin, speaks with an installed
-//                     AVSpeechSynthesizer voice, and emits started/ended/cancelled or a machine error line. SIGTERM
-//                     stops immediately; speech never outlives its parent. Text is never passed in argv.
-//
-//   speak-voices      One-shot, read-only. Prints installed voices as JSON {voices:[{id,name,language}]}; it never
-//                     downloads or requests a voice.
 //
 //   calendar-status   One-shot, read-only (G65). Prints {status}: notDetermined, denied, restricted, writeOnly or
 //                     fullAccess (EKEventStore.authorizationStatus). It never raises a system prompt.
@@ -131,14 +117,13 @@
 //                     it with what the person confirmed before reporting the event as created.
 import AppKit
 import EventKit
-import AVFoundation
 import ApplicationServices
 import Carbon.HIToolbox
 import CryptoKit
 import Darwin
+import IOKit
 import Security
 import Speech
-import Vision
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -147,13 +132,42 @@ func fail(_ message: String) -> Never {
 
 // MARK: - watch-frontmost
 
-func emitFrontmost(_ app: NSRunningApplication?) {
+private var lastEmittedFrontmost = ""
+
+func frontmostWindowTitle(pid: pid_t) -> String {
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        return ""
+    }
+    for info in list {
+        guard let ownerPid = info[kCGWindowOwnerPID as String] as? Int32, ownerPid == pid else { continue }
+        let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+        if layer != 0 { continue }
+        if let raw = info[kCGWindowName as String] as? String {
+            let cleaned = raw
+                .replacingOccurrences(of: "\t", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
+        }
+    }
+    return ""
+}
+
+func emitFrontmost(_ app: NSRunningApplication?, deduplicate: Bool = false) {
     guard let app else { return }
     // Tabs are the field separator — strip them from free-text fields (same rule as the PS watcher).
     let bundle = (app.bundleIdentifier ?? "pid-\(app.processIdentifier)")
         .replacingOccurrences(of: "\t", with: " ")
     let name = (app.localizedName ?? "").replacingOccurrences(of: "\t", with: " ")
-    print("\(bundle)\t\(app.processIdentifier)\t\(name)")
+    let winTitle = frontmostWindowTitle(pid: app.processIdentifier)
+    let display = winTitle.isEmpty || winTitle.caseInsensitiveCompare(name) == .orderedSame
+        ? name
+        : "\(name) - \(winTitle)"
+    let line = "\(bundle)\t\(app.processIdentifier)\t\(display)"
+    if deduplicate && line == lastEmittedFrontmost { return }
+    lastEmittedFrontmost = line
+    print(line)
     fflush(stdout)
 }
 
@@ -173,6 +187,10 @@ func watchFrontmost() -> Never {
         queue: .main
     ) { note in
         emitFrontmost(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+    // Also notice same-app window switches (e.g. opening an Incognito / Private Browsing window in Chrome/Safari).
+    Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
+        emitFrontmost(NSWorkspace.shared.frontmostApplication, deduplicate: true)
     }
     RunLoop.main.run()
     exit(0)
@@ -270,72 +288,6 @@ func watchModifiers(_ options: [String]) -> Never {
     exit(0)
 }
 
-// MARK: - ocr
-
-struct OcrLine: Codable {
-    let text: String
-    let confidence: Double
-    let box: [Double]
-}
-
-struct OcrResult: Codable {
-    let width: Int
-    let height: Int
-    let lines: [OcrLine]
-}
-
-func runOcr(inputPath: String) -> Never {
-    let data: Data
-    if inputPath == "-" {
-        data = FileHandle.standardInput.readDataToEndOfFile()
-    } else {
-        guard let fileData = FileManager.default.contents(atPath: inputPath) else {
-            fail("ocr: could not read \(inputPath)")
-        }
-        data = fileData
-    }
-    guard !data.isEmpty,
-          let source = CGImageSourceCreateWithData(data as CFData, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-    else {
-        fail("ocr: input is not a decodable image")
-    }
-
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.usesLanguageCorrection = true
-
-    let handler = VNImageRequestHandler(cgImage: image, options: [:])
-    do {
-        try handler.perform([request])
-    } catch {
-        fail("ocr: \(error.localizedDescription)")
-    }
-
-    var lines: [OcrLine] = []
-    for observation in request.results ?? [] {
-        guard let candidate = observation.topCandidates(1).first else { continue }
-        let box = observation.boundingBox
-        lines.append(
-            OcrLine(
-                text: candidate.string,
-                confidence: Double(candidate.confidence),
-                box: [box.origin.x, box.origin.y, box.size.width, box.size.height]
-            )
-        )
-    }
-
-    let result = OcrResult(width: image.width, height: image.height, lines: lines)
-    do {
-        let encoded = try JSONEncoder().encode(result)
-        FileHandle.standardOutput.write(encoded)
-        FileHandle.standardOutput.write("\n".data(using: .utf8)!)
-    } catch {
-        fail("ocr: could not encode result: \(error.localizedDescription)")
-    }
-    exit(0)
-}
-
 // MARK: - transcribe
 
 /// One-shot, fully on-device speech-to-text over a WAV file via SFSpeechRecognizer. Never sends audio
@@ -408,7 +360,9 @@ func runTranscribe(path: String, localeIdentifier: String?) -> Never {
         fail("transcribe: recognition timed out")
     }
     if let recognitionError {
-        fail("transcribe: \(recognitionError.localizedDescription)")
+        // The message is in the Mac's language; apple-speech.ts reads the domain and code after it.
+        let nsError = recognitionError as NSError
+        fail("transcribe: \(nsError.localizedDescription) [\(nsError.domain) \(nsError.code)]")
     }
     print(finalText ?? "")
     fflush(stdout)
@@ -1108,120 +1062,6 @@ func runActivatePid(pidText: String) -> Never {
     emitJson(ActivatePidResult(activated: activated), command: "activate-pid")
 }
 
-// MARK: - speak
-
-let maxSpeakChars = 8000
-
-func emitSpeakLine(_ line: String) {
-    print(line)
-    fflush(stdout)
-}
-
-final class SpeakDelegate: NSObject, AVSpeechSynthesizerDelegate {
-    var onStart: () -> Void = {}
-    var onFinish: () -> Void = {}
-    var onCancel: () -> Void = {}
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) { onStart() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { onFinish() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { onCancel() }
-}
-
-func runSpeak(_ options: [String]) -> Never {
-    let usage = "usage: metis-mac-helper speak --voice <id> [--rate <0.5-1.5>]"
-    var voiceId: String?
-    var rate: Float = 1.0
-    var index = 0
-    while index < options.count {
-        guard index + 1 < options.count else { fail(usage) }
-        switch options[index] {
-        case "--voice":
-            voiceId = options[index + 1]
-        case "--rate":
-            guard let value = Float(options[index + 1]), value.isFinite else { fail(usage) }
-            rate = min(1.5, max(0.5, value))
-        default:
-            fail(usage)
-        }
-        index += 2
-    }
-
-    let parent = getppid()
-    let parentWatch = DispatchSource.makeProcessSource(identifier: parent, eventMask: .exit, queue: .main)
-    parentWatch.setEventHandler { exit(0) }
-    parentWatch.resume()
-    if getppid() != parent { exit(0) }
-
-    let data = FileHandle.standardInput.readDataToEndOfFile()
-    let text = String(String(decoding: data, as: UTF8.self).prefix(maxSpeakChars))
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else {
-        emitSpeakLine("ended")
-        exit(0)
-    }
-
-    let utterance = AVSpeechUtterance(string: text)
-    guard let id = voiceId, let voice = AVSpeechSynthesisVoice(identifier: id) else {
-        emitSpeakLine("error no_voice")
-        exit(2)
-    }
-    utterance.voice = voice
-    utterance.rate = min(
-        AVSpeechUtteranceMaximumSpeechRate,
-        max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * rate)
-    )
-
-    let synthesizer = AVSpeechSynthesizer()
-    let delegate = SpeakDelegate()
-    delegate.onStart = { emitSpeakLine("started") }
-    delegate.onFinish = {
-        emitSpeakLine("ended")
-        exit(0)
-    }
-    delegate.onCancel = {
-        emitSpeakLine("cancelled")
-        exit(0)
-    }
-    synthesizer.delegate = delegate
-
-    signal(SIGTERM, SIG_IGN)
-    let terminate = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-    terminate.setEventHandler {
-        synthesizer.stopSpeaking(at: .immediate)
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-            emitSpeakLine("cancelled")
-            exit(0)
-        }
-    }
-    terminate.resume()
-
-    synthesizer.speak(utterance)
-    withExtendedLifetime(parentWatch) {
-        withExtendedLifetime(terminate) {
-            withExtendedLifetime(synthesizer) {
-                withExtendedLifetime(delegate) { RunLoop.main.run() }
-            }
-        }
-    }
-    exit(0)
-}
-
-struct SpeakVoice: Encodable {
-    let id: String
-    let name: String
-    let language: String
-}
-
-struct SpeakVoicesResult: Encodable {
-    let voices: [SpeakVoice]
-}
-
-func runSpeakVoices() -> Never {
-    let voices = AVSpeechSynthesisVoice.speechVoices().map {
-        SpeakVoice(id: $0.identifier, name: $0.name, language: $0.language)
-    }
-    emitJson(SpeakVoicesResult(voices: voices), command: "speak-voices")
-}
-
 // MARK: - ax-focus-snapshot / ax-insert (G23, dictation insertion)
 
 /// Applications that are terminals whatever their elements say. Anything else is classified from its element.
@@ -1230,7 +1070,7 @@ let axTerminalBundleIds: Set<String> = [
     "io.alacritty", "org.alacritty", "dev.warp.Warp-Stable", "dev.warp.Warp", "com.mitchellh.ghostty",
     "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio", "com.cmuxterm.app", "net.sourceforge.iTerm"
 ]
-/// Label words that make a text field secure (S-13). Mirrors the Windows helper's list, plus the computer-control words.
+/// Label words that make a text field secure (S-13). Mirrors the Windows helper's list.
 let axSecretLabelPattern = "pass(word|code|phrase)|\\bpin\\b|secret|\\bcvv\\b|security code|card number|senha|contrase\u{00F1}a|mot de passe|passwort"
 /// Applications positively known to host plain text fields (no shell, no embedded terminal). Terminal-safe is the
 /// DEFAULT: an application that is neither listed here nor showing a single-line field is sanitised and paste-only.
@@ -1260,6 +1100,14 @@ func sha256Hex(_ text: String) -> String {
     sha256Hex(Data(text.utf8))
 }
 
+struct AxRectOut: Encodable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let unit: String
+}
+
 struct AxSnapshot {
     let element: AXUIElement
     let pid: pid_t
@@ -1276,6 +1124,12 @@ struct AxSnapshot {
     let value: String?
     let valueTooLarge: Bool
     let selection: CFRange?
+    let caretRect: AxRectOut?
+    let beforeCaret: String?
+    let afterCaret: String?
+    let secureInputApp: String?
+    /// Chooses the writing style only. Never set for a secure field.
+    let windowTitle: String?
 }
 
 enum AxResolution {
@@ -1284,6 +1138,8 @@ enum AxResolution {
     case secure(AxSnapshot)
     case found(AxSnapshot)
 }
+
+private var axManualUnlockedPids = Set<pid_t>()
 
 func axCopy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
     var value: CFTypeRef?
@@ -1302,9 +1158,107 @@ func axRange(_ element: AXUIElement) -> CFRange? {
     return range
 }
 
+func axCaretRect(_ element: AXUIElement, selection: CFRange?) -> AxRectOut? {
+    if var sel = selection {
+        if let rangeValue = AXValueCreate(.cfRange, &sel) {
+            var raw: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                kAXBoundsForRangeParameterizedAttribute as CFString,
+                rangeValue,
+                &raw
+            ) == .success, let value = raw, CFGetTypeID(value) == AXValueGetTypeID() {
+                var rect = CGRect.zero
+                if AXValueGetValue(value as! AXValue, .cgRect, &rect),
+                   rect.origin.x.isFinite, rect.origin.y.isFinite,
+                   rect.size.width.isFinite, rect.size.height.isFinite,
+                   rect.size.width >= 0, rect.size.height > 0 {
+                    return AxRectOut(
+                        x: Double(rect.origin.x),
+                        y: Double(rect.origin.y),
+                        width: Double(rect.size.width),
+                        height: Double(rect.size.height),
+                        unit: "dip"
+                    )
+                }
+            }
+        }
+    }
+    if let posRaw = axCopy(element, kAXPositionAttribute as String),
+       let sizeRaw = axCopy(element, kAXSizeAttribute as String),
+       CFGetTypeID(posRaw) == AXValueGetTypeID(),
+       CFGetTypeID(sizeRaw) == AXValueGetTypeID() {
+        var pos = CGPoint.zero
+        var size = CGSize.zero
+        if AXValueGetValue(posRaw as! AXValue, .cgPoint, &pos),
+           AXValueGetValue(sizeRaw as! AXValue, .cgSize, &size),
+           pos.x.isFinite, pos.y.isFinite, size.width.isFinite, size.height.isFinite,
+           size.width > 0, size.height > 0 {
+            return AxRectOut(
+                x: Double(pos.x),
+                y: Double(pos.y),
+                width: Double(size.width),
+                height: Double(size.height),
+                unit: "dip"
+            )
+        }
+    }
+    return nil
+}
+
 func axSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
     var settable: DarwinBoolean = false
     return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
+}
+
+/// Strictly bounded surrounding-character readback (max 2 chars before and 2 chars after selection).
+/// Called ONLY on non-secure fields so Smart Insertion Spacing works without exfiltrating field text.
+func axSurroundingChars(_ value: String, selection: CFRange) -> (before: String?, after: String?) {
+    let utf16 = value.utf16
+    let count = utf16.count
+    guard selection.location >= 0, selection.length >= 0, selection.location + selection.length <= count else {
+        return (nil, nil)
+    }
+    let startU16 = utf16.index(utf16.startIndex, offsetBy: selection.location)
+    let endU16 = utf16.index(utf16.startIndex, offsetBy: selection.location + selection.length)
+    guard let startIdx = String.Index(startU16, within: value),
+          let endIdx = String.Index(endU16, within: value) else {
+        return (nil, nil)
+    }
+    let rawBefore = String(value[..<startIdx].suffix(2))
+    let rawAfter = String(value[endIdx...].prefix(2))
+    let before = rawBefore.utf16.count <= 4 ? rawBefore : nil
+    let after = rawAfter.utf16.count <= 4 ? rawAfter : nil
+    return (before, after)
+}
+
+/// Attributes the process holding macOS Secure Event Input via IOKit IOConsoleUsers.
+func axSecureInputAppName() -> String? {
+    guard IsSecureEventInputEnabled() else { return nil }
+    let root = IORegistryGetRootEntry(kIOMainPortDefault)
+    guard root != 0 else { return nil }
+    defer { IOObjectRelease(root) }
+    guard let prop = IORegistryEntryCreateCFProperty(
+        root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0
+    )?.takeRetainedValue(),
+          let users = prop as? [[String: Any]] else {
+        return nil
+    }
+    for user in users {
+        guard let rawPid = user["kCGSSessionSecureInputPID"] as? NSNumber else { continue }
+        let pid = pid_t(rawPid.int32Value)
+        guard pid > 0 else { continue }
+        if let name = NSRunningApplication(processIdentifier: pid)?.localizedName, !name.isEmpty {
+            return String(name.prefix(80))
+        }
+        var buf = [CChar](repeating: 0, count: 256)
+        let len = proc_name(pid, &buf, UInt32(buf.count))
+        if len > 0 {
+            let name = String(cString: buf)
+            if !name.isEmpty { return String(name.prefix(80)) }
+        }
+    }
+    return nil
 }
 
 /// Looks at the frontmost application's focused element. Read-only; Accessibility trust is checked without a prompt.
@@ -1313,8 +1267,13 @@ func resolveFocusedElement() -> AxResolution {
     guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier > 0 else { return .noFocus }
     let appElement = AXUIElementCreateApplication(app.processIdentifier)
     _ = AXUIElementSetMessagingTimeout(appElement, axMessagingTimeout)
-    guard let raw = axCopy(appElement, kAXFocusedUIElementAttribute as String),
-          CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .noFocus }
+    var focusedRaw = axCopy(appElement, kAXFocusedUIElementAttribute as String)
+    if focusedRaw == nil, !axManualUnlockedPids.contains(app.processIdentifier) {
+        axManualUnlockedPids.insert(app.processIdentifier)
+        _ = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        focusedRaw = axCopy(appElement, kAXFocusedUIElementAttribute as String)
+    }
+    guard let raw = focusedRaw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .noFocus }
     let element = raw as! AXUIElement
     _ = AXUIElementSetMessagingTimeout(element, axMessagingTimeout)
     var owner: pid_t = 0
@@ -1327,7 +1286,7 @@ func resolveFocusedElement() -> AxResolution {
     let description = axText(element, kAXDescriptionAttribute as String).lowercased()
     // Secure: a secure text field, or the system says secure keyboard input is on (a password prompt anywhere).
     // A text field that names itself a password (title, description, placeholder) is secure even when the application
-    // does not use the secure subrole (S-13), as on Windows (metis-win-ax.ps1) and in computer control.
+    // does not use the secure subrole (S-13), as on Windows (metis-win-ax.ps1).
     let labelText = [kAXTitleAttribute, kAXPlaceholderValueAttribute].map { axText(element, $0 as String) }
         .joined(separator: " ") + " " + description + " " + roleDescription
     let namesSecret = (role == (kAXTextFieldRole as String) || role == (kAXTextAreaRole as String)
@@ -1349,8 +1308,12 @@ func resolveFocusedElement() -> AxResolution {
     let terminal = !plainHost
 
     var windowHash = "none"
+    var windowTitle: String?
     if let windowRaw = axCopy(element, kAXWindowAttribute as String), CFGetTypeID(windowRaw) == AXUIElementGetTypeID() {
         windowHash = String(CFHash(windowRaw))
+        if !secure {
+            windowTitle = String(axText(windowRaw as! AXUIElement, kAXTitleAttribute as String).prefix(300))
+        }
     }
     let windowId = "w" + String(sha256Hex("\(owner)|\(windowHash)").prefix(16))
     let token = String(sha256Hex("\(owner)|\(windowHash)|\(role)|\(subrole)|\(CFHash(element))").prefix(32))
@@ -1361,11 +1324,21 @@ func resolveFocusedElement() -> AxResolution {
     var value: String?
     var tooLarge = false
     var selection: CFRange?
+    var caretRect: AxRectOut?
+    var beforeCaret: String?
+    var afterCaret: String?
+    let secureInputApp: String? = secure ? axSecureInputAppName() : nil
     if !secure {
         if let text = axCopy(element, kAXValueAttribute as String) as? String {
             if text.utf16.count > axMaxValueUnits { tooLarge = true } else { value = text }
         }
         selection = axRange(element)
+        caretRect = axCaretRect(element, selection: selection)
+        if let val = value, let sel = selection {
+            let surrounding = axSurroundingChars(val, selection: sel)
+            beforeCaret = surrounding.before
+            afterCaret = surrounding.after
+        }
     }
     // A missing launch date is no process identity: never 0, which would let two unknown processes match.
     guard let launchDate = app.launchDate else { return .noFocus }
@@ -1374,7 +1347,8 @@ func resolveFocusedElement() -> AxResolution {
     let snapshot = AxSnapshot(
         element: element, pid: owner, bundleId: bundleId, processStartMs: launch, windowId: windowId,
         role: role, subrole: subrole, token: token, secure: secure, editable: editable, terminal: terminal,
-        value: value, valueTooLarge: tooLarge, selection: selection
+        value: value, valueTooLarge: tooLarge, selection: selection, caretRect: caretRect,
+        beforeCaret: beforeCaret, afterCaret: afterCaret, secureInputApp: secureInputApp, windowTitle: windowTitle
     )
     return secure ? .secure(snapshot) : .found(snapshot)
 }
@@ -1401,13 +1375,19 @@ struct AxSnapshotResult: Encodable {
     let valueLength: Int?
     let valueTooLarge: Bool
     let selection: AxSelectionOut?
+    let caretRect: AxRectOut?
+    let beforeCaret: String?
+    let afterCaret: String?
+    let secureInputApp: String?
+    let windowTitle: String?
 }
 
 func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
     func empty(_ status: String) -> AxSnapshotResult {
         AxSnapshotResult(status: status, pid: nil, bundleId: nil, processStartMs: nil, windowId: nil, role: nil,
                          subrole: nil, token: nil, secure: false, editable: false, terminal: false, valueHash: nil,
-                         valueLength: nil, valueTooLarge: false, selection: nil)
+                         valueLength: nil, valueTooLarge: false, selection: nil, caretRect: nil,
+                         beforeCaret: nil, afterCaret: nil, secureInputApp: nil, windowTitle: nil)
     }
     switch resolution {
     case .permission: return empty("permission")
@@ -1418,7 +1398,12 @@ func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
             role: s.role, subrole: s.subrole, token: s.token, secure: s.secure, editable: s.editable,
             terminal: s.terminal, valueHash: s.value.map { sha256Hex($0) }, valueLength: s.value?.utf16.count,
             valueTooLarge: s.valueTooLarge,
-            selection: s.selection.map { AxSelectionOut(location: $0.location, length: $0.length) }
+            selection: s.selection.map { AxSelectionOut(location: $0.location, length: $0.length) },
+            caretRect: s.caretRect,
+            beforeCaret: s.beforeCaret,
+            afterCaret: s.afterCaret,
+            secureInputApp: s.secureInputApp,
+            windowTitle: s.windowTitle
         )
     }
 }
@@ -1460,7 +1445,7 @@ struct AxInsertRequest: Decodable {
     let selectionLocation: Int
     let selectionLength: Int
     let text: String
-    let allowPaste: Bool
+    let allowPaste: Bool, preferPaste: Bool? // preferPaste: per-app rule, skip the AX write and paste (needs allowPaste)
 }
 
 struct AxInsertResult: Encodable {
@@ -1535,6 +1520,8 @@ struct SavedPasteboard {
     let items: [[(NSPasteboard.PasteboardType, Data)]]
 }
 
+let axChromiumCustomDataType = NSPasteboard.PasteboardType("org.chromium.web-custom-data")
+
 func savePasteboard(_ pasteboard: NSPasteboard) -> SavedPasteboard? {
     let count = pasteboard.changeCount
     var total = 0
@@ -1542,6 +1529,8 @@ func savePasteboard(_ pasteboard: NSPasteboard) -> SavedPasteboard? {
     for item in pasteboard.pasteboardItems ?? [] {
         var entries: [(NSPasteboard.PasteboardType, Data)] = []
         for type in item.types {
+            // Skip Chromium web-custom-data to avoid synchronous browser pasteboard IPC stalls.
+            if type == axChromiumCustomDataType { continue }
             guard let data = item.data(forType: type) else { continue }
             total += data.count
             if total > axMaxClipboardBytes { return nil }
@@ -1575,6 +1564,15 @@ func axStillBound(_ snapshot: AxSnapshot, _ request: AxInsertRequest) -> Bool {
           let selection = snapshot.selection else { return false }
     return sha256Hex(value) == request.valueHash && value.utf16.count == request.valueLength
         && selection.location == request.selectionLocation && selection.length == request.selectionLength
+}
+
+/// Detects the DOM placeholder overlay trap on AXTextArea: when a non-empty placeholder equals
+/// the current field value, direct AX mutation overwrites or collides with placeholder text, so
+/// refuse direct AX write and fall through cleanly to Cmd+V.
+func axIsPlaceholderTrap(_ element: AXUIElement, role: String, currentValue: String) -> Bool {
+    guard role == (kAXTextAreaRole as String), !currentValue.isEmpty else { return false }
+    let placeholder = axText(element, kAXPlaceholderValueAttribute as String)
+    return !placeholder.isEmpty && placeholder == currentValue
 }
 
 func runAxInsert() -> Never {
@@ -1614,8 +1612,11 @@ func runAxInsert() -> Never {
     let expectedHash = sha256Hex(expected)
 
     // 3. AX insertion by selected-text replacement. Terminals never take this path: their text area is the
-    //    scrollback, not the shell, so only a paste reaches the command line.
-    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String) {
+    //    scrollback, not the shell, so only a paste reaches the command line. Also refuse direct AX write
+    //    when an AXTextArea value matches its non-empty placeholder (DOM placeholder overlay trap).
+    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String),
+       !axIsPlaceholderTrap(snapshot.element, role: snapshot.role, currentValue: before),
+       !(request.allowPaste && request.preferPaste == true) {
         let status = AXUIElementSetAttributeValue(snapshot.element, kAXSelectedTextAttribute as CFString, text as CFString)
         if status == .success || !axDefiniteRefusals.contains(status) {
             // Only a definite refusal means nothing was written. A success, a messaging timeout or any other status
@@ -1657,9 +1658,12 @@ func runAxInsert() -> Never {
     }
     let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-    let token = pasteboard.declareTypes([.string, concealed, transient], owner: nil)
+    let transientLegacy = NSPasteboard.PasteboardType("de.petermaurer.TransientPasteboardType")
+    let token = pasteboard.declareTypes([.string, concealed, transient, transientLegacy], owner: nil)
     let wrote = pasteboard.setString(text, forType: .string)
-        && pasteboard.setData(Data(), forType: concealed) && pasteboard.setData(Data(), forType: transient)
+        && pasteboard.setData(Data(), forType: concealed)
+        && pasteboard.setData(Data(), forType: transient)
+        && pasteboard.setData(Data(), forType: transientLegacy)
     guard wrote, pasteboard.changeCount == token else {
         // Still ours (a partial write): give the user's contents back. A newer copy is never touched.
         if pasteboard.changeCount == token { restorePasteboard(pasteboard, saved) }
@@ -1705,17 +1709,19 @@ func runAxInsert() -> Never {
 
 let arguments = CommandLine.arguments
 guard arguments.count >= 2 else {
-    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|ax-control|watch-modifiers|speak|speak-voices|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
+    fail("usage: metis-mac-helper <watch-frontmost|ocr|transcribe|screen-metrics|stat-flags|proc-info|supervise|stall-watch|code-identity|bundle-copies|tcc-status|automation-ask|activate-pid|ax-focus-snapshot|ax-insert|watch-modifiers|calendar-status|calendar-access-ask|calendar-event-create|calendar-event-read> [path|-]")
 }
 switch arguments[1] {
 case "watch-frontmost":
     watchFrontmost()
-case "ax-control":
-    runAxControl(Array(arguments.dropFirst(2)))
 case "watch-modifiers":
     watchModifiers(Array(arguments.dropFirst(2)))
 case "ocr":
-    runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
+    if arguments.count >= 3 && arguments[2] == "--serve" {
+        runOcrServer()
+    } else {
+        runOcr(inputPath: arguments.count >= 3 ? arguments[2] : "-")
+    }
 case "transcribe":
     guard arguments.count >= 3 else {
         fail("usage: metis-mac-helper transcribe <wav-path> [locale]")
@@ -1746,10 +1752,6 @@ case "bundle-copies":
     runBundleCopies(bundleId: arguments[2])
 case "tcc-status":
     runTccStatus(Array(arguments.dropFirst(2)))
-case "speak":
-    runSpeak(Array(arguments.dropFirst(2)))
-case "speak-voices":
-    runSpeakVoices()
 case "automation-ask":
     guard arguments.count >= 3 else {
         fail("usage: metis-mac-helper automation-ask <bundle-id>")

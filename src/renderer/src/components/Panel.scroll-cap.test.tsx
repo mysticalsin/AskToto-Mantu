@@ -10,6 +10,17 @@ import {
   Panel,
   panelMaxHeight
 } from './Panel'
+import { TranscriptDisclosure } from './review/ReviewTranscript'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 /**
  * MQA-291 — the post-meeting Summary (Review inside Panel) clipped at the window bottom with no
@@ -87,9 +98,19 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
   })
 
   it('MQA-291 — Review and sibling recap bodies share this one Panel scroller (no nested trap)', () => {
-    const app = read('..', 'App.tsx')
+    const app = readAppSurface()
     const review = read('Review.tsx')
     const panel = read('Panel.tsx')
+    const transcript = renderToStaticMarkup(
+      <TranscriptDisclosure
+        speechLines={[{ t: 0, speaker: 'them', text: 'last line of the meeting' }]}
+        open
+        onOpenChange={() => undefined}
+        copied={false}
+        copyError=""
+        onCopy={() => undefined}
+      />
+    )
     // Review is the post-meeting Summary Tony opens. It must render inside <Panel>, not a second
     // overflow:hidden shell of its own.
     expect(app).toMatch(/<Panel>/)
@@ -98,7 +119,9 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
     expect(panel).toMatch(/overscroll-y-contain/)
     expect(panel).toMatch(/data-panel-scroll/)
     // Transcript is intentionally not a nested 300px box — one panel scroll for the whole recap.
-    expect(review).toMatch(/No inner scroll/)
-    expect(review).toMatch(/<(?:reviewIcon\.)?ListTree[\s\S]*Summary/)
+    expect(review).toMatch(/<ReviewTranscript\b/)
+    expect(transcript).toContain('last line of the meeting')
+    expect(transcript).not.toMatch(/overflow(-y)?-(auto|scroll)|max-h-/)
+    expect(review).toMatch(/<ListTree[\s\S]*Summary/)
   })
 })

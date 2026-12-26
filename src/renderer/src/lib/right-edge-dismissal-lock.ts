@@ -3,7 +3,6 @@ export type RightEdgeDismissalLockState = 'open' | 'closing' | 'awaiting-leave' 
 export type RightEdgeDismissalLockEvent =
   | { type: 'explicit-close' }
   | { type: 'explicit-reveal' }
-  | { type: 'metis-command' }
   | { type: 'native-hover-restored' }
   | { type: 'park-settled'; railHovering: boolean }
   | { type: 'renderer-pointer-enter' }
@@ -24,7 +23,6 @@ export function reduceRightEdgeDismissalLock(
     case 'renderer-pointer-leave':
       return state === 'awaiting-leave' ? 'armed' : state
     case 'explicit-reveal':
-    case 'metis-command':
     case 'native-hover-restored':
       return 'open'
   }

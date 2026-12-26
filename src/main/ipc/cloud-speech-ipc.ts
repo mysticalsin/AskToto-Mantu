@@ -12,23 +12,17 @@ import {
   CloudSpeechStartResultSchema,
   CloudSpeechStatusRequestSchema,
   CloudSpeechStatusResultSchema,
-  type CloudSpeechEngine,
-  type CloudSpeechStartRequest
+  type CloudSpeechEngine
 } from '@shared/cloud-speech'
 import { sttResolvedIdentity } from '@shared/contracts/stt-provider'
-import {
-  SpeechBrokerClient,
-  type SpeechBrokerClientOptions,
-  type SpeechBrokerOperation,
-  type SpeechTrack
-} from '../cloud-stt/broker-client'
+import { SpeechBrokerClient, type SpeechBrokerClientOptions, type SpeechTrack } from '../cloud-stt/broker-client'
 import { RelaySpeechSession, type RelaySpeechSessionOptions, type RelayTrackClosure } from '../cloud-stt/relay-session'
 import { CLOUD_SPEECH_CAPTURE_MAX_MS, MainSpeechCaptureSession } from '../cloud-stt/capture-session'
-import { scheduleCaptureDeadline } from '../infra/scheduler/capture-deadline'
+import { scheduleTimeout } from '../infra/scheduler/timers'
 import {
+  CLOUD_SPEECH_ALLOCATION_SETTLE_MS,
   IPC_CHANNELS,
   ROUTES,
-  TRACKS,
   authorityRevision,
   bindCreateToCapability,
   capabilityBinding,
@@ -46,6 +40,7 @@ import {
   type Authority,
   type CloudSpeechIpcOptions,
   type Owner,
+  type SpeechAllocation,
   type SpeechIpcEvent
 } from './cloud-speech-ipc-support'
 import type { CloudSpeechIpcState } from './cloud-speech-ipc-context'
@@ -57,6 +52,8 @@ export type CloudSpeechIpcRegistration = {
   closeInput: () => void
   invalidateCurrent: () => void
   ownerCount: () => number
+  /** A brokered cloud session is starting or running: this meeting is not decoded on this machine. */
+  live: () => boolean
   shutdown: (timeoutMs?: number) => Promise<void>
   dispose: () => Promise<void>
 }
@@ -118,10 +115,17 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
 
   const queryClosure = async (owner: Owner): Promise<'confirmed' | 'unknown'> => {
     const statusFor = async (
-      sessionId: string | null
+      allocation: SpeechAllocation
     ): Promise<{ closed: boolean; tracks: RelayTrackClosure[] } | null> => {
-      if (!sessionId || !owner.client) return null
-      const status = await owner.client.status(sessionId, 1_000).catch(() => null)
+      // An attempt the broker never answered (UNKNOWN_ALLOCATION) has no id to ask about; it is closed once nothing
+      // can be alive under its consent.
+      if (!allocation.sessionId)
+        return allocation.attemptedAt !== undefined &&
+          monotonicNow() - allocation.attemptedAt >= CLOUD_SPEECH_ALLOCATION_SETTLE_MS
+          ? { closed: true, tracks: [] }
+          : null
+      if (!owner.client) return null
+      const status = await owner.client.status(allocation.sessionId, 1_000).catch(() => null)
       if (!status?.ok || status.value.captureGeneration !== owner.generation) return null
       const tracks = status.value.tracks
       if (
@@ -147,7 +151,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
       (allocation): allocation is NonNullable<typeof allocation> => allocation !== null && allocation.attempted
     )
     const allocations: Array<Promise<{ closed: boolean; tracks: RelayTrackClosure[] } | null>> = obligations.map(
-      (allocation) => statusFor(allocation.sessionId)
+      (allocation) => statusFor(allocation)
     )
     if (allocations.length === 0) {
       const confirmed = owner.startSettled
@@ -206,7 +210,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
     state,
     now,
     monotonicNow,
-    schedule: options.scheduleCaptureDeadline ?? scheduleCaptureDeadline,
+    schedule: options.scheduleCaptureDeadline ?? scheduleTimeout,
     ...(options.prepareAuthority ? { prepareAuthority: options.prepareAuthority } : {}),
     ...(options.onSegmentDelivered ? { onDelivered: options.onSegmentDelivered } : {}),
     currentAuthority,
@@ -336,7 +340,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
       owner.captureContext = authority.captureContext ?? null
       if (authority.selectedEngine !== engine || !authority.allowedEngines.includes(engine))
         return failure('POLICY', identity)
-      const selected = routeFor(engine)
+      routeFor(engine)
       if (request.language !== 'auto' && !authority.allowedLanguages.includes(request.language))
         return failure('POLICY', identity)
       if (!authority.credentials) return failure('NOT_CONFIGURED', identity)
@@ -408,6 +412,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
             const slot = owner.rotationPromise ? owner.candidateAllocation : owner.primaryAllocation
             const obligation = slot ?? owner.primaryAllocation
             obligation.attempted = true
+            obligation.attemptedAt = monotonicNow()
             return obligation
           }
         ),
@@ -682,5 +687,6 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
       }
     }
   }
-  return { closeInput, invalidateCurrent, ownerCount: () => state.owners.size, shutdown, dispose }
+  const live = (): boolean => state.current?.phase === 'starting' || state.current?.phase === 'active'
+  return { closeInput, invalidateCurrent, ownerCount: () => state.owners.size, live, shutdown, dispose }
 }

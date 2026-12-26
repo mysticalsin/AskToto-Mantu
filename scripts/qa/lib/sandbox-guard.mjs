@@ -1,5 +1,5 @@
-// W0-HERMETIC (M2-0190) — any harness that drives a REAL running app over CDP (e2e-workflows.mjs)
-// must confirm the ATTACHED APP is sandboxed before it touches that app's
+// W0-HERMETIC (M2-0190) — any harness that drives a REAL running app over CDP (e2e-workflows.mjs,
+// exhaustion-sim.mjs) must confirm the ATTACHED APP is sandboxed before it touches that app's
 // settings/brain/API-keys on disk.
 //
 // The only source of truth for "is THIS app sandboxed" is what the ATTACHED APP itself reports —
@@ -80,8 +80,9 @@ export function assertSandboxedMeetingsFolder({ meetingsFolder, homeDir, tmpDir 
 
 /**
  * Queries the CDP-attached app for its own `resolvedMeetingsFolder` and throws unless it is sandboxed.
- * The call e2e-workflows.mjs makes right after connecting — before it touches that app's settings, API
- * keys or brain on disk — so the harness checks the live app state instead of keeping its own copy.
+ * The one call both e2e-workflows.mjs and exhaustion-sim.mjs make right after connecting — before either
+ * touches that app's settings, API keys or brain on disk — so both harnesses check the same live app
+ * state instead of each keeping (or skipping) its own copy of this guard.
  *
  * @param {{ evaluate: (fn: () => unknown) => Promise<unknown> }} page a Playwright page connected to the app over CDP
  * @param {{ homeDir?: string, tmpDir?: string }} [overrides] test-only escape hatch; production callers take the defaults

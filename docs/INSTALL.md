@@ -1,5 +1,10 @@
 # Install Métis
 
+## What you need
+
+- macOS 14.4 or later, or Windows 10 version 1809 or later (64-bit).
+- 2 processor cores and 4 GB of memory are enough: Métis then picks a small speech model.
+
 Métis ships as normal desktop installers:
 
 - macOS (Electron): `.dmg` — the cross-platform overlay app
@@ -9,18 +14,20 @@ Métis ships as normal desktop installers:
 
 1. Open the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases). That is the
    PUBLIC feed the app itself updates from (`electron-builder.yml` → `publish`, `src/main/updater.ts`).
-   The `AskToto-Mantu` source repo is private, so a link to its releases page 404s for everyone who
-   is not a collaborator.
+   In December 2026 the newest builds there (2.12.0 and 2.12.1) are unsigned pre-releases for manual installation. The
+   source repository `AskToto-Mantu` has unsigned builds too; installed apps never update from it.
 2. Download the latest file for your OS.
 3. Install:
-   - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications.
-   - Windows: run `Metis-Setup-*.exe`.
+   - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
+     rights, drag it into your own `~/Applications` folder instead (create it in your home folder if missing).
+   - Windows: run `Metis-Setup-*.exe`. It installs for the current user only and needs no admin rights.
+     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights). It comes from the Azure
+     pipeline (`pipelines/windows-installer.yml`), not from the releases page.
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.
 
-The SwiftUI native prototype is a local QA artifact, not a public download, until it has a separate
-Developer ID signing and notarization pipeline. Each platform's tagged public release fails closed on
+Each platform's tagged public release fails closed on
 that platform's own production signing and identity-verification gates, so a held or failing lane never
 blocks the other platform's signed release.
 
@@ -40,15 +47,16 @@ npm run installers
 ```
 
 That builds the installer for your current OS and prints the files created in `release/`.
-On macOS, this runs `npm run check:xcode` first and verifies the selected Xcode toolchain,
-macOS SDK, `codesign`, `productbuild`, `notarytool`, and `stapler`.
+By default this builds the lean profile: no speech model is inside, and the app downloads the one this computer can run.
+`npm run installers -- --full` builds the legacy installer with the models inside; on macOS it first runs
+`check:xcode`.
 
 Local macOS installer builds use a complete ad-hoc signature by default, avoiding keychain prompts while
 still supporting packaged-runtime launch checks. They are private QA artifacts, not customer downloads.
 To use an available Developer ID identity instead:
 
 ```bash
-ASKTOTO_SIGN_INSTALLER=1 npm run installers:mac
+ASKTOTO_SIGN_INSTALLER=1 npm run installers:mac -- --full
 ```
 
 Use that only when the signing identity is already available locally. Customer releases should use `npm run release`.
@@ -58,38 +66,25 @@ Explicit targets:
 ```bash
 npm run installers:mac
 npm run installers:win
-npm run installers:all
 ```
 
-Use GitHub Actions for the cleanest two-platform build: macOS runners build the `.dmg`/`.zip`; Windows
-runners build the setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage. Actions billing was reported blocked
-on 2026-07-10; verify the current run before treating that mutable external state as today's blocker
-(see `docs/ENTERPRISE_RELEASE.md`).
+Each target builds only on its own operating system.
 
-## Windows signing status (unsigned candidates)
-
-Windows candidates built by `qa-candidate.yml` are **unsigned**: no Authenticode certificate is configured yet, so
-Windows SmartScreen shows an unknown-publisher warning. The certificate itself is the owner's to buy and provide
-(`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, `WIN_CSC_EXPECTED_SUBJECT` as release secrets). `electron-builder.yml`
-deliberately sets no `win.publisherName`: for a signed build electron-builder derives the exact certificate common
-name itself, and a guessed value would make `verifyUpdateCodeSignature` reject real updates.
-
-`promote-candidate.yml` runs `scripts/qa/windows-signature-gate.mjs` on the staged Windows installer. It is **off by
-default** and prints a visible `::warning::` when the installer is unsigned. Once a certificate is in place, set the
-repository variable `WINDOWS_SIGNING_REQUIRED=true` (Settings, Secrets and variables, Actions, Variables) and the same
-step fails the promotion for an unsigned or missing installer. The gate proves a certificate table is present, not that
-the chain is trusted; the release workflow compares the certificate subject and Windows verifies the chain at install.
+GitHub Actions gives the cleanest two-platform build: macOS runners build the `.dmg` and `.zip`; Windows runners build the
+setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage.
 
 ## Publish For Auto-Update
 
 After signing secrets are configured, bump `package.json`'s `version` first, then tag and push
 `v<that version>` exactly — the release workflow's first step rejects any tag that doesn't match
-`package.json` exactly. See `docs/ENTERPRISE_RELEASE.md`'s Operator Setup (step 9) for the full
-release checklist and current CI blockers.
+`package.json` exactly. See [the update runbook](runbooks/update.md) for the
+release path, its gates and a rollback, and [signing](SIGNING.md) for the secrets it needs.
+
+In the same bump, set `$required` in `deploy/intune/Detect.ps1` to the new version: a repository test fails when the two
+differ, and the Intune packaging step stamps the published script from `package.json`.
 
 The Release workflow publishes signed installers to `mysticalsin/Metis-Releases`, not to this source
 repo. `release.yml` derives the publish target by reading `owner:`/`repo:` out of
 `electron-builder.yml`'s `publish` block, which names `mysticalsin/Metis-Releases` — the same public
-feed `src/main/updater.ts` polls. `AskToto-Mantu` is private, so nothing installed could ever have
-updated from it. Installed direct-release apps update from that public feed. The Windows portable exe
+feed `src/main/updater.ts` polls. Installed direct-release apps update from that public feed only. The Windows portable exe
 has no update mechanism and is not a customer release asset.

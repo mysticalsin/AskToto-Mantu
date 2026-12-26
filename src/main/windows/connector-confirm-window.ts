@@ -10,8 +10,10 @@
  * (`window.metisConfirm`) and its own bundled page. It may not navigate, redirect, open windows or retitle itself, and
  * it follows the one "Hide from screen capture" setting like every other visible Métis window (R038).
  */
-import { BrowserWindow } from 'electron'
+import { BrowserWindow, session } from 'electron'
+import { windowPolicy } from '@shared/window-layering'
 import { devToolsEnabled } from '../dev-env'
+import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
 
 export interface ConnectorConfirmWindowOptions {
   preload: string
@@ -36,12 +38,17 @@ export interface ConnectorConfirmWindowHandle {
 }
 
 export const CONNECTOR_CONFIRM_WINDOW_SIZE = Object.freeze({ width: 460, height: 520 })
+const CONNECTOR_CONFIRM_PARTITION = 'connector-confirm'
 
 export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions): ConnectorConfirmWindowHandle {
+  const ses = session.fromPartition(CONNECTOR_CONFIRM_PARTITION)
+  ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
   const win = new BrowserWindow({
     ...CONNECTOR_CONFIRM_WINDOW_SIZE,
     // A literal so the window-title audit can read it.
     title: 'Métis confirm',
+    skipTaskbar: true,
     show: false,
     center: true,
     resizable: false,
@@ -57,12 +64,19 @@ export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions
       webviewTag: false,
       webSecurity: true,
       spellcheck: false,
-      partition: 'connector-confirm',
+      partition: CONNECTOR_CONFIRM_PARTITION,
       devTools: devToolsEnabled()
     }
   })
-  // Above the overlay, which sits at the screen-saver level (layering matrix, R038).
-  win.setAlwaysOnTop(true, 'screen-saver')
+  if (process.platform === 'win32') {
+    const keepOffTaskbar = (): void => win.setSkipTaskbar(true)
+    keepOffTaskbar()
+    win.on('show', keepOffTaskbar)
+    win.on('focus', keepOffTaskbar)
+  }
+  // Above the coach. Same screen-saver level, higher relativeLevel (layering matrix, R038, T1131-024).
+  win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('connector-confirm').relativeLevel ?? 0)
+  if (process.platform === 'darwin') pinWindowOnAllWorkspaces(win, 'darwin')
   // Hide from screen capture: the one setting every visible Métis window follows (R038).
   win.setContentProtection(opts.contentProtection)
   const contents = win.webContents

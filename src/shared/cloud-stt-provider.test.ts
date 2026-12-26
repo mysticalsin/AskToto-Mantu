@@ -12,9 +12,12 @@ import type { ModelPolicyDocument } from './model-policy'
 describe('resolveCloudSttProvider', () => {
   it('accepts approved ids only', () => {
     expect(resolveCloudSttProvider('cloudflare-nova3')).toBe('cloudflare-nova3')
-    expect(resolveCloudSttProvider('soniox')).toBe('soniox')
+    expect(resolveCloudSttProvider('soniox')).toBe('unconfigured')
+    expect(resolveCloudSttProvider('Soniox')).toBe('unconfigured')
     expect(resolveCloudSttProvider('whisper')).toBe('unconfigured')
     expect(resolveCloudSttProvider(undefined)).toBe('unconfigured')
+    expect(resolveCloudSttProvider(null)).toBe('unconfigured')
+    expect(resolveCloudSttProvider('')).toBe('unconfigured')
   })
 })
 
@@ -31,8 +34,9 @@ describe('effectiveCloudSttProvider', () => {
     expect(effectiveCloudSttProvider(cloud, undefined)).toBe('cloudflare-nova3')
   })
 
-  it('keeps explicit Soniox under CLOUD_ONLY', () => {
-    expect(effectiveCloudSttProvider(cloud, 'soniox')).toBe('soniox')
+  it('a retired choice on a cloud-only profile uses Nova-3, and on a legacy profile stays off', () => {
+    expect(effectiveCloudSttProvider(cloud, 'soniox')).toBe('cloudflare-nova3')
+    expect(effectiveCloudSttProvider(legacy, 'soniox')).toBe('unconfigured')
   })
 
   it('does not invent a cloud default for legacy profiles', () => {
@@ -63,21 +67,24 @@ describe('enforceSttPolicy (M2-0412)', () => {
   })
 
   it('leaves the choice alone when there is no policy', () => {
-    expect(enforceSttPolicy(null, 'soniox')).toBe('soniox')
+    expect(enforceSttPolicy(null, 'cloudflare-nova3')).toBe('cloudflare-nova3')
   })
 
-  it('a policy pinning nova3 turns a user setting of soniox into nova3', () => {
-    expect(enforceSttPolicy(policyWithStt(entry('cloudflare-nova3')), 'soniox')).toBe('cloudflare-nova3')
+  it('keeps nova when the policy names nova', () => {
+    expect(enforceSttPolicy(policyWithStt(entry('cloudflare-nova3')), 'cloudflare-nova3')).toBe('cloudflare-nova3')
+  })
+
+  it('does not start nova when the policy names only a retired provider', () => {
+    expect(enforceSttPolicy(policyWithStt(entry('soniox')), 'cloudflare-nova3')).toBe('unconfigured')
   })
 
   it('keeps a user choice the policy permits as primary or fallback', () => {
-    const policy = policyWithStt(entry('cloudflare-nova3', [{ provider: 'soniox', model: 'm' }]))
-    expect(enforceSttPolicy(policy, 'soniox')).toBe('soniox')
+    const policy = policyWithStt(entry('cloudflare-nova3', [{ provider: 'deepgram-nova3', model: 'm' }]))
     expect(enforceSttPolicy(policy, 'cloudflare-nova3')).toBe('cloudflare-nova3')
   })
 
   it('refuses (unconfigured) when the policy names a provider this app cannot start', () => {
-    expect(enforceSttPolicy(policyWithStt(entry('some-other-stt')), 'soniox')).toBe('unconfigured')
+    expect(enforceSttPolicy(policyWithStt(entry('some-other-stt')), 'cloudflare-nova3')).toBe('unconfigured')
   })
 
   it('never turns cloud speech on by itself', () => {

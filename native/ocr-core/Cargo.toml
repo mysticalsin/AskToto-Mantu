@@ -1,0 +1,43 @@
+[package]
+name = "ocr-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "UNLICENSED"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "=2.16.17", default-features = false, features = ["napi4"] }
+napi-derive = "=2.16.13"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "=0.6.5"
+objc2-foundation = { version = "=0.3.2", default-features = false, features = [
+  "NSArray",
+  "NSData",
+  "NSDictionary",
+  "NSString",
+  "NSObject",
+] }
+objc2-vision = { version = "=0.3.2", default-features = false, features = [
+  "std",
+  "VNRequest",
+  "VNRecognizeTextRequest",
+  "VNRequestHandler",
+  "VNObservation",
+  "VNTypes",
+  "objc2-core-foundation",
+] }
+png = "=0.17.16"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "=0.61.3", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+] }

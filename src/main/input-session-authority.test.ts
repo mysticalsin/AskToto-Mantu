@@ -146,6 +146,43 @@ describe('InputSessionAuthority', () => {
     })
   })
 
+  it('refuses ambient starts between a screen lock and the unlock, and explicit starts never', () => {
+    const sessions = authority()
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    sessions.hardStop('system-suspend')
+    sessions.noteSystemResumed()
+    expect(sessions.start(owner, probe).ok).toBe(true)
+    sessions.hardStop('screen-locked')
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    expect(sessions.start(owner, { source: 'push-to-talk', purpose: 'command', activation: 'explicit' }).ok).toBe(true)
+    sessions.hardStop('user-stop')
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    sessions.noteScreenUnlocked()
+    expect(sessions.start(owner, probe).ok).toBe(true)
+  })
+
+  it('refuses ambient starts between a system suspend and the resume, and an unlock also reopens them', () => {
+    const sessions = authority()
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    sessions.hardStop('system-suspend')
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'system_suspend' })
+    expect(sessions.start(owner, { source: 'push-to-talk', purpose: 'command', activation: 'explicit' }).ok).toBe(true)
+    sessions.hardStop('user-stop')
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'system_suspend' })
+    sessions.noteSystemResumed()
+    expect(sessions.start(owner, probe).ok).toBe(true)
+    sessions.hardStop('device-change')
+    sessions.hardStop('system-suspend')
+    sessions.noteScreenUnlocked()
+    expect(sessions.start(owner, probe).ok).toBe(true)
+    sessions.hardStop('screen-locked')
+    sessions.hardStop('system-suspend')
+    sessions.noteSystemResumed()
+    expect(sessions.start(owner, probe)).toEqual({ ok: false, reason: 'screen_locked' })
+    sessions.noteScreenUnlocked()
+    expect(sessions.start(owner, probe).ok).toBe(true)
+  })
+
   it('closes interactive admission on first quit request while preserving meeting reservation for flush', () => {
     const sessions = authority()
     const interactive = sessions.start(owner, {
@@ -228,6 +265,33 @@ describe('explicit push-to-talk versus ambient interactive leases', () => {
       reason: 'busy'
     })
   })
+
+  it('preemptAmbientProbe revokes the Settings mic meter probe without touching wake or explicit leases', () => {
+    const { sessions, revoked } = recording()
+    const probe = { source: 'application-probe', purpose: 'conversation', activation: 'ambient' } as const
+    expect(sessions.start(owner, probe).ok).toBe(true)
+    expect(recording().sessions.preemptAmbientProbe()).toBe(false)
+    expect(sessions.preemptAmbientProbe()).toBe(true)
+    expect(sessions.activeLease).toBeNull()
+    expect(revoked).toEqual(['arbitration-preempted'])
+
+    expect(sessions.start(owner, wake).ok).toBe(true)
+    expect(sessions.preemptAmbientProbe()).toBe(false)
+    expect(sessions.activeLease?.source).toBe('wake')
+    sessions.hardStop('cancelled')
+
+    expect(sessions.start(owner, { source: 'deliberate-talk', purpose: 'command', activation: 'explicit' }).ok).toBe(
+      true
+    )
+    expect(sessions.preemptAmbientProbe()).toBe(false)
+    expect(sessions.activeLease?.activation).toBe('explicit')
+    sessions.hardStop('cancelled')
+
+    expect(sessions.start(owner, { ...probe, activation: 'explicit' }).ok).toBe(false)
+    expect(sessions.start(owner, { source: 'application-probe', purpose: 'command', activation: 'ambient' }).ok).toBe(
+      false
+    )
+  })
 })
 
 describe('InputSessionAuthority observers for the voice session', () => {
@@ -257,6 +321,36 @@ describe('InputSessionAuthority observers for the voice session', () => {
     expect(calls).toBe(1)
   })
 
+  it('onMeetingReleased fires once for a normal stop, and not when one meeting replaces another', () => {
+    let ends = 0
+    const sessions = new InputSessionAuthority({ onMeetingReleased: () => void ends++ })
+    sessions.reserveMeeting(500)
+    sessions.markMeetingCapturing(500)
+    sessions.reserveMeeting(600)
+    sessions.markMeetingCapturing(600)
+    sessions.beginMeetingStop(600)
+    expect(ends).toBe(0)
+    sessions.releaseMeeting(600)
+    sessions.resetDrainedMeeting()
+    sessions.shutdown()
+    expect(ends).toBe(1)
+  })
+
+  it.each([
+    [
+      'a hard stop',
+      (sessions: InputSessionAuthority) => sessions.releaseMeeting(500, { hardStop: true, reason: 'sign-out' })
+    ],
+    ['shutdown', (sessions: InputSessionAuthority) => sessions.shutdown()]
+  ] as const)('onMeetingReleased fires once for %s', (_name, end) => {
+    let ends = 0
+    const sessions = new InputSessionAuthority({ onMeetingReleased: () => void ends++ })
+    sessions.reserveMeeting(500)
+    end(sessions)
+    sessions.shutdown()
+    expect(ends).toBe(1)
+  })
+
   it('an observer that throws never leaves authority un-revoked', () => {
     const sessions = new InputSessionAuthority({
       onHardStop: () => {
@@ -264,12 +358,17 @@ describe('InputSessionAuthority observers for the voice session', () => {
       },
       onMeetingReserved: () => {
         throw new Error('observer failed')
+      },
+      onMeetingReleased: () => {
+        throw new Error('observer failed')
       }
     })
     sessions.start(owner, { source: 'push-to-talk', purpose: 'command', activation: 'explicit' })
     expect(() => sessions.reserveMeeting(500)).not.toThrow()
     expect(sessions.activeLease).toBeNull()
     expect(sessions.hasMeetingReservation).toBe(true)
+    expect(() => sessions.releaseMeeting(500)).not.toThrow()
+    expect(sessions.hasMeetingReservation).toBe(false)
   })
 })
 

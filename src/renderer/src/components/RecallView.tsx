@@ -8,16 +8,15 @@ import {
   ChevronLeft,
   Trash2,
   Pencil,
-  Brain,
   Upload,
   Lock
 } from 'lucide-react'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
-import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
-import { accelLabel } from '../lib/keys'
+import { accelLabel, isMac, isWindows } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
+import { DailyDigestToggle } from './history/DailyDigestToggle'
 import { useImportQueue } from './useImportQueue'
 import { RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
 import { RowTrailing } from './history/RowTrailing'
@@ -26,16 +25,18 @@ import { openOnRow, type RowHydration } from './history/hydration'
 import { DegradedBanner } from './history/DegradedBanner'
 import { GraphBar } from './history/GraphBar'
 import { Related } from './history/Related'
-import { fetchHistory, type HistoryItem } from './history/list-fetch'
+import { useHistoryList } from './history/use-history-list'
 import { tabStopFile } from './history/list-keyboard'
-import { useRelistOnFocus } from './history/relist'
+import { useRelistOnFocus, useRelistOnSave } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
-import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase } from './history/list-status'
+import { degradedBanner, emptyHistoryCopy, listBody } from './history/list-status'
+import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
-import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import { HISTORY_FIRST_PAGE } from '@shared/history-trace'
+import { DEFAULT_SHORTCUTS, type MeetingSummary, type RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
 import {
-  formatDurationMin,
+  meetingLengthLabel,
   meetingIndexStatus,
   meetingTime,
   groupByLocalDate,
@@ -51,9 +52,8 @@ export {
   type MeetingIndexStatus
 } from './history/recall-view-helpers'
 
-// Cap the first paint to the most recent N: a daily user accumulates hundreds of meetings, and rendering all of
-// them on every keystroke (before the debounced search replaces `items`) stutters. "Show all" opts into the rest.
-const INITIAL_RENDER_CAP = 100
+// Cap the first paint to the most recent N: rendering hundreds of rows on every keystroke stutters. "Show all" opts in.
+const INITIAL_RENDER_CAP = HISTORY_FIRST_PAGE
 
 // ---------------------------------------------------------------------------
 // One meeting row — memoized so re-renders of RecallView (e.g. a keystroke in the search box before the
@@ -134,8 +134,9 @@ export const MeetingRow = memo(function MeetingRow({
           `Intelligence extraction failed${indexError ? `: ${indexError}` : ''}. Retry from Mantu Intelligence.`
         : 'Queued for Mantu Intelligence indexing'
 
+  const actionVis = isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
   return (
-    <div className={`rounded-lg transition-colors${isSelected ? ' bg-white/[0.08]' : ''}`}>
+    <div className={`group rounded-lg transition-colors${isSelected ? ' bg-white/[0.08]' : ''}`}>
       {/* Row */}
       <div className="flex items-center gap-1">
         {isEditing ? (
@@ -172,8 +173,10 @@ export const MeetingRow = memo(function MeetingRow({
               data-meeting-row={m.file}
               data-not-downloaded={m.notDownloaded ? 'true' : undefined}
               tabIndex={isTabStop ? 0 : -1}
-              onClick={() => onSelect(m.file)}
-              onDoubleClick={() => (m.notDownloaded ? onDownload : onOpen)(m.file)}
+              onClick={() => {
+                onSelect(m.file)
+                ;(m.notDownloaded ? onDownload : onOpen)(m.file)
+              }}
               className="no-drag focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
             >
               <RowIcon meeting={m} />
@@ -194,16 +197,18 @@ export const MeetingRow = memo(function MeetingRow({
                   }`}
                 />
               )}
-              <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]">
+              <span
+                title={m.title}
+                className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]"
+              >
                 {m.title}
               </span>
-
               {m.recovered && (
                 <span
                   role="img"
                   aria-label="Recovered after interruption"
                   title="Recovered after interruption"
-                  className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
+                  className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
                 >
                   Recovered
                 </span>
@@ -213,7 +218,7 @@ export const MeetingRow = memo(function MeetingRow({
 
               {/* Analyzing badge */}
               {isActive && (
-                <span className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] text-[color:var(--color-accent-text)]">
+                <span className="shrink-0 rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] text-[color:var(--color-accent-text)]">
                   Just saved
                 </span>
               )}
@@ -222,7 +227,7 @@ export const MeetingRow = memo(function MeetingRow({
               {m.confidential && (
                 <span
                   title="Confidential: excluded from published intelligence"
-                  className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[10px] text-[var(--color-danger)]"
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-[11px] text-[var(--color-danger)]"
                 >
                   <Lock size={10} /> Confidential
                 </span>
@@ -235,8 +240,8 @@ export const MeetingRow = memo(function MeetingRow({
                   for a real quick meeting, hide the badge only when there is truly no content. */}
               <div className="ml-auto flex shrink-0 items-center gap-1.5">
                 {(m.durationMin > 0 || m.participants.length > 0) && (
-                  <span className="rounded-full bg-white/[0.06] px-1.5 text-[10px] text-[color:var(--color-ink-3)]">
-                    {m.durationMin > 0 ? formatDurationMin(m.durationMin) : '<1m'}
+                  <span className="rounded-full bg-white/[0.06] px-1.5 text-[11px] text-[color:var(--color-ink-3)]">
+                    {meetingLengthLabel(m)}
                   </span>
                 )}
                 <span className="tabular-nums text-[11px] text-[color:var(--color-ink-3)]">{meetingTime(m.date)}</span>
@@ -253,7 +258,7 @@ export const MeetingRow = memo(function MeetingRow({
               title="Rename"
               disabled={isRenaming}
               onClick={() => onStartEdit(m.file, m.title)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] disabled:opacity-40"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] disabled:opacity-40 ${actionVis}`}
             >
               <Pencil size={12} />
             </button>
@@ -266,20 +271,19 @@ export const MeetingRow = memo(function MeetingRow({
               aria-expanded={isOpen}
               title="Connections"
               onClick={() => onToggleConnections(m.file)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] ${actionVis}`}
             >
               <Network size={12} />
             </button>
 
-            {/* Export a decrypted markdown copy (native save dialog) — the hand-off for external tools
-                like Claude local ingesting this meeting into the second brain. */}
+            {/* Export a decrypted markdown copy (native save dialog) */}
             <button
               type="button"
               aria-label="Export meeting copy"
               tabIndex={tab}
               title="Export copy (.md)"
               onClick={() => onExport(m.file)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] ${actionVis}`}
             >
               <FileDown size={12} />
             </button>
@@ -292,7 +296,7 @@ export const MeetingRow = memo(function MeetingRow({
               title="Delete"
               disabled={isDeleting}
               onClick={() => onTrash(m.file, m.title)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)] disabled:opacity-40"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)] disabled:opacity-40 ${actionVis}`}
             >
               <Trash2 size={12} />
             </button>
@@ -305,7 +309,9 @@ export const MeetingRow = memo(function MeetingRow({
 
       {/* Search snippet (RecallHit only) */}
       {hit?.snippet && (
-        <div className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">…{hit.snippet}…</div>
+        <div title={hit.snippet} className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">
+          …{hit.snippet}…
+        </div>
       )}
 
       {/* Topic chips — up to 3, derived from the recap's "## Tags" section (see saveMeeting). */}
@@ -314,7 +320,8 @@ export const MeetingRow = memo(function MeetingRow({
           {m.topics.slice(0, 3).map((t, i) => (
             <span
               key={`${t}-${i}`}
-              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
+              title={t}
+              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
             >
               {t}
             </span>
@@ -344,8 +351,7 @@ export function RecallView({
   onNewChat,
   onOpenMeeting,
   onIntelligence,
-  onOpenSettings,
-  onDashboardOpen
+  settings
 }: {
   onOpenFolder: () => void
   /** Optional: ← back button in the header. */
@@ -354,45 +360,24 @@ export function RecallView({
   onConnectCalendar?: () => void
   /** Optional: any row whose file === activeFile shows a purple "Just saved" badge. */
   activeFile?: string
-  /** Optional: called by the "New chat ⌘R" footer button. */
+  /** Optional: called by the "New chat" footer button. */
   onNewChat?: () => void
   /** Optional: open a meeting's recap in-app (Cluely recap detail). Falls back to OS-open when absent.
    *  `reportError`, when given, receives the failure instead of the app's window-wide notice. */
   onOpenMeeting?: (file: string, reportError?: (message: string) => void) => void
-  /** Optional: opens the Mantu Intelligence dashboard (brain view). */
+  /** History's only Intelligence action: opens the in-app Intelligence view. */
   onIntelligence?: () => void
-  /** Optional: opens Settings → AI — GraphBar's no-provider message needs a real way out, and this view
-   *  lives in the same window as Settings (just a `setView` swap in App.tsx). */
+  /** The parent still passes these. History does not open Settings or a second Intelligence window. */
   onOpenSettings?: () => void
-  /** Optional: called once the full Mantu Intelligence dashboard window actually opened successfully —
-   *  App.tsx uses this to minimize the History section so it isn't fighting the new window for screen
-   *  space. Never called on failure (the error stays visible in THIS panel for the user to read). */
   onDashboardOpen?: () => void
+  settings?: { shortcuts?: { reset?: string } }
 }): JSX.Element {
   const [q, setQ] = useState('')
-  // Always the LATEST typed query, readable from a stable (empty-deps) callback — refreshList (below)
-  // reads this instead of closing over `q` directly, so a call issued from an already-in-flight async
-  // import always searches by what's currently in the box, not whatever was typed when import started.
+  // The query as it is typed NOW, for a stable callback: refreshList (below) runs when an import in flight ends,
+  // and must search by what is in the box then, not by what was typed when the import started.
   const qRef = useRef(q)
   qRef.current = q
-  // Monotonic id shared by every recallList/recallSearch fetch (the debounced search effect below AND
-  // refreshList's post-import refresh) — whichever request was issued LAST wins when it resolves, so a
-  // slow earlier response (or an import's refresh landing well after the user kept typing/searching) can
-  // never clobber a fresher result already on screen.
-  const fetchSeqRef = useRef(0)
-  // The traced list request whose response is waiting to be painted.
-  const unpaintedRequestRef = useRef<HistoryRequest | null>(null)
-  // The value actually sent to the IPC search / used for grouping — updates 250ms after `q` settles (same
-  // delay the search IPC call itself already waited for below), so every keystroke's re-render groups
-  // against this stable value instead of re-running groupByLocalDate synchronously on each keystroke.
-  const [debouncedQ, setDebouncedQ] = useState('')
-  const [items, setItems] = useState<HistoryItem[]>([])
-  /** How many meetings the current search matched in all (main returns at most the top few). */
-  const [matchTotal, setMatchTotal] = useState(0)
-  /** The list request's phase (list-status.ts): bounded loading, slow, failed or answered. */
-  const [phase, setPhase] = useState<ListPhase>('loading')
-  /** Bumped by the degraded banner's Retry to re-run the fetch effect below for the same query. */
-  const [reloadKey, setReloadKey] = useState(0)
+  const { items, matchTotal, phase, debouncedQ, partial, edit, refreshList, retryList } = useHistoryList(q, qRef)
   /** File whose knowledge-graph Related panel is expanded. */
   const [open, setOpen] = useState<string | null>(null)
   /** Single-click selection for the "Open ↵" footer action. */
@@ -419,8 +404,8 @@ export function RecallView({
   const listRef = useRef<HTMLDivElement>(null)
   /** T6 6d: per-meeting Mantu Intelligence status feed — indexed/failed filename sets plus whether a
    *  backfill is currently requested, everything meetingIndexStatus needs for the row dot. A separate
-   *  poll from GraphBar's own brainStatus fetch below (that bar's busy/error/backfill-run state is local
-   *  to it and needs a tighter cadence while a batch is running); this one only needs the plain sets.
+   *  poll from GraphBar's own brainStatus fetch below (that bar's status is local to it and the cadence
+   *  tightens while a batch is running); this one only needs the plain sets.
    *  FIX 4: `errors` mirrors the bounded failedDetails payload (main never ships the whole ledger) — file
    *  → the same error string powering BrainView's expandable failure detail, so a failed row's tooltip
    *  can name the actual reason instead of a generic "extraction failed". */
@@ -432,27 +417,73 @@ export function RecallView({
   } | null>(null)
   useEffect(() => {
     let stale = false
+    let iv: ReturnType<typeof setInterval> | null = null
+    const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+      if (a === b) return true
+      if (a.size !== b.size) return false
+      for (const value of a) {
+        if (!b.has(value)) return false
+      }
+      return true
+    }
+    const sameMap = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean => {
+      if (a === b) return true
+      if (a.size !== b.size) return false
+      for (const [k, v] of a) {
+        if (b.get(k) !== v) return false
+      }
+      return true
+    }
     const poll = (): void => {
       void window.toto
         .brainStatus()
         .then((b) => {
           if (stale || !b) return
-          setIngestStatus({
+          const next = {
             indexed: new Set(b.ingestedFiles ?? []),
             failed: new Set(b.failedFiles ?? []),
             errors: new Map(
               (b.failedDetails ?? []).map((d) => [d.file, d.exhausted ? `Exhausted: ${d.error}` : d.error])
             ),
             backfillRequested: !!b.backfillRequested
-          })
+          }
+          setIngestStatus((prev) =>
+            prev &&
+            prev.backfillRequested === next.backfillRequested &&
+            sameSet(prev.indexed, next.indexed) &&
+            sameSet(prev.failed, next.failed) &&
+            sameMap(prev.errors, next.errors)
+              ? prev
+              : next
+          )
         })
         .catch(() => {})
     }
-    poll()
-    const iv = setInterval(poll, 5000)
+    const stopPolling = (): void => {
+      if (iv !== null) {
+        clearInterval(iv)
+        iv = null
+      }
+    }
+    const startPolling = (): void => {
+      if (stale || iv !== null) return
+      poll()
+      iv = setInterval(poll, 5000)
+    }
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) stopPolling()
+      else startPolling()
+    }
+    if (typeof document === 'undefined' || !document.hidden) startPolling()
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
     return () => {
       stale = true
-      clearInterval(iv)
+      stopPolling()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
     }
   }, [])
 
@@ -513,14 +544,14 @@ export function RecallView({
       })
       if (r.ok) {
         focusAfterRemoval(file) // before the row unmounts, so focus never falls through to <body>
-        setItems((xs) => xs.filter((x) => x.file !== file))
+        edit(file, null)
         setSelectedFile((s) => (s === file ? null : s))
         setOpen((o) => (o === file ? null : o))
       } else if (r.error !== 'cancelled') {
         flagRowError(file, r.error || 'Could not delete meeting.')
       }
     },
-    [flagRowError, focusAfterRemoval]
+    [edit, flagRowError, focusAfterRemoval]
   )
   // Fire-and-forget wrapper matching MeetingRow's sync onTrash prop — kept stable via useCallback so the
   // memoized row doesn't re-render just because this component re-rendered.
@@ -578,7 +609,7 @@ export function RecallView({
       .recallRename(file, title)
       .then((r) => {
         if (r.ok) {
-          setItems((xs) => xs.map((x) => (x.file === file ? { ...x, title } : x)))
+          edit(file, title)
           clearRowError(file)
         } else {
           // Reopen the input with the attempted title so the user can retry — unless they've since
@@ -600,27 +631,10 @@ export function RecallView({
         flagRowError(file, e instanceof Error ? e.message : 'Could not rename meeting.')
       })
       .finally(() => setRenaming(null))
-  }, [clearRowError, flagRowError])
+  }, [clearRowError, edit, flagRowError])
 
-  // Re-runs the same list/search fetch the mount effect below uses, so a freshly imported meeting shows
-  // up immediately — mirrors how onTrash/commitEdit update `items` after their own mutation. Reads the
-  // LIVE query via qRef (not a closed-over `q`) and shares fetchSeqRef's ordering guard with the debounced
-  // search effect below, so an import that finishes well after the user changed/kept typing a search can
-  // neither search on a stale click-time query nor clobber a fresher, already-displayed result.
-  const refreshList = useCallback((): void => {
-    const query = qRef.current.trim()
-    const seq = ++fetchSeqRef.current
-    fetchHistory(query)
-      .then((l) => {
-        if (seq !== fetchSeqRef.current) return
-        setItems(l.items)
-        setMatchTotal(l.total)
-        // This answer superseded whatever request was still out, so it also ends that request's spinner.
-        setPhase((current) => nextListPhase(current, 'answered'))
-      })
-      .catch(() => {})
-  }, [])
-  useRelistOnFocus(refreshList, () => qRef.current.trim() === '') // a meeting synced while History stayed open
+  useRelistOnFocus(refreshList, () => qRef.current.trim() !== '') // a meeting synced while History stayed open
+  useRelistOnSave(refreshList, activeFile)
   const hydrations = useRecallHydration(refreshList) // a finished download re-lists, so its row shows the meeting
 
   const {
@@ -630,6 +644,7 @@ export function RecallView({
     inventoryOverflow: importInventoryOverflow,
     policyHoldOverflow,
     error: importError,
+    notice: importNotice,
     assets: importAssets,
     dragOver: importDragOver,
     importAudio,
@@ -640,69 +655,6 @@ export function RecallView({
     resume: resumeImport,
     dismiss: dismissImport
   } = useImportQueue(refreshList)
-
-  // Single fetch owner: immediate on mount / empty query, debounced for typed searches.
-  // A stale-guard drops out-of-order resolutions so a slow earlier response can't overwrite a newer one.
-  useEffect(() => {
-    let stale = false
-    let cancelSlow = (): void => {}
-    const run = (): void => {
-      setPhase((current) => nextListPhase(current, 'request'))
-      // A source that has not answered within HISTORY_DEGRADED_MS turns the spinner into the degraded
-      // banner, keeping the rows already shown; the answer, whenever it lands, still replaces them.
-      cancelSlow = armSlowNotice(() => {
-        if (!stale) setPhase((current) => nextListPhase(current, 'slow'))
-      })
-      const seq = ++fetchSeqRef.current
-      const query = q.trim()
-      const request = query ? null : beginHistoryRequest()
-      fetchHistory(query, request?.trace)
-        .then((l) => {
-          request?.resolved()
-          // fetchSeqRef guards against refreshList's post-import fetch (or another run of this same effect)
-          // resolving out of order; `stale` additionally covers this effect's own cleanup (q changed again
-          // before this particular run resolved).
-          if (!stale && seq === fetchSeqRef.current) {
-            setItems(l.items)
-            setMatchTotal(l.total)
-            setDebouncedQ(q)
-            if (request) {
-              unpaintedRequestRef.current?.discarded()
-              unpaintedRequestRef.current = request
-            }
-          } else request?.discarded()
-          if (!stale) setPhase((current) => nextListPhase(current, 'answered'))
-        })
-        .catch(() => {
-          request?.failed()
-          // A failure superseded by refreshList's newer answer is not a failed list.
-          if (!stale) setPhase((current) => nextListPhase(current, seq === fetchSeqRef.current ? 'failed' : 'answered'))
-        })
-        .finally(() => cancelSlow())
-    }
-    if (!q.trim()) {
-      run()
-      return () => {
-        stale = true
-        cancelSlow()
-      }
-    }
-    const t = setTimeout(run, 250)
-    return () => {
-      stale = true
-      clearTimeout(t)
-      cancelSlow()
-    }
-  }, [q, reloadKey])
-
-  const retryList = useCallback((): void => setReloadKey((key) => key + 1), [])
-
-  useEffect(() => {
-    unpaintedRequestRef.current?.painted()
-    unpaintedRequestRef.current = null
-  }, [items])
-
-  useEffect(() => () => unpaintedRequestRef.current?.discarded(), [])
 
   const openSelected = (): void => {
     // While a debounced search is still in flight, `items` still holds the PREVIOUS query's results —
@@ -745,7 +697,7 @@ export function RecallView({
   )
   // A search answer holds only the best matches: say so when more meetings matched than are shown.
   const capNotice = debouncedQ ? searchCapNotice(items.length, matchTotal) : null
-  const body = listBody(phase, totalCount)
+  const body = listBody(phase, totalCount, partial && !q.trim())
   const banner = useMemo(() => degradedBanner(phase, items), [phase, items])
 
   return (
@@ -772,14 +724,14 @@ export function RecallView({
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              // Ignore Enter while a debounced search (250ms) is still pending — q !== debouncedQ means
+              // Ignore Enter while a debounced search (100ms) is still pending — q !== debouncedQ means
               // `items` (and therefore selectedFile/items[0] below) still reflects the PREVIOUS query, so
               // resolving "which file to open" now could open a stale-list result instead of what's
               // actually being typed. debouncedQ is set to the exact `q` a fetch resolved for (see the
               // search effect above), so this comparison is exact, not just "search settled".
               if (e.key === 'Enter' && !e.nativeEvent.isComposing && q === debouncedQ) openSelected()
             }}
-            placeholder="Ask or search anything"
+            placeholder="Search meetings"
             maxLength={RECALL_SEARCH_MAX_CHARS}
             spellCheck={false}
             aria-label="Search past meetings"
@@ -794,7 +746,7 @@ export function RecallView({
           title={
             importPolicyBlocked
               ? 'Your organization’s summary-only policy prevents recording import.'
-              : 'Import one or more recordings. They keep processing in the background while you navigate.'
+              : 'Import recordings'
           }
         >
           Import meetings
@@ -807,6 +759,7 @@ export function RecallView({
         inventoryOverflow={importInventoryOverflow}
         policyHoldOverflow={policyHoldOverflow}
         error={importError}
+        notice={importNotice}
         assets={importAssets}
         dragOver={importDragOver}
         onCancel={cancelImport}
@@ -815,13 +768,14 @@ export function RecallView({
         onOpenMeeting={openMeeting}
       />
 
-      {/* ── UPCOMING CALENDAR SECTION ───────────────────────────────────── */}
+      <DailyDigestToggle />
       <UpcomingSection onConnectCalendar={onConnectCalendar} />
-
-      {/* ── KNOWLEDGE GRAPH STATUS ──────────────────────────────────────── */}
-      <div className="mb-2">
-        <GraphBar onOpenSettings={onOpenSettings} onDashboardOpen={onDashboardOpen} />
-      </div>
+      {/* The status strip waits until there is a meeting, or the list is not the empty answer. */}
+      {(items.length > 0 || body !== 'empty') && (
+        <div className="mb-2">
+          <GraphBar />
+        </div>
+      )}
 
       {banner && <DegradedBanner banner={banner} onRetry={retryList} />}
       <CallTypeFilterBar filter={callTypes} />
@@ -838,9 +792,7 @@ export function RecallView({
             <AgentStatus kind="searching" size="inline" caption />
           </div>
         ) : body === 'blank' ? null : body === 'empty' ? (
-          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
-            {q.trim() ? 'No matching meetings.' : 'No meetings saved yet. Finish one with End & review.'}
-          </div>
+          <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">{emptyHistoryCopy(q)}</div>
         ) : (
           <>
             {capNotice && <div className="px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">{capNotice}</div>}
@@ -898,7 +850,7 @@ export function RecallView({
         <div className="flex items-center gap-1.5">
           <TextButton onClick={openSelected} disabled={items.length === 0}>
             Open
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
+            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
               {accelLabel('Return')}
             </kbd>
           </TextButton>
@@ -906,22 +858,22 @@ export function RecallView({
             Open folder
           </TextButton>
           {onIntelligence && (
-            <button
-              type="button"
-              onClick={onIntelligence}
-              title="Mantu Intelligence: your meeting knowledge dashboard"
-              className="no-drag focus-ring flex items-center gap-1.5 rounded-full bg-[var(--color-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-text)] ring-1 ring-inset ring-[var(--color-accent)]/30 transition-colors hover:bg-[var(--color-accent)]/25"
-            >
-              <Brain size={12} strokeWidth={2.2} /> Intelligence
-            </button>
+            <TextButton onClick={onIntelligence} title="Open Intelligence">
+              Intelligence
+            </TextButton>
           )}
         </div>
 
         {onNewChat && (
           <TextButton onClick={onNewChat}>
             New chat
-            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[10px] text-[color:var(--color-ink-3)]">
-              {accelLabel('CommandOrControl+R')}
+            <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
+              {accelLabel(
+                adaptAcceleratorForPlatform(
+                  settings?.shortcuts?.reset ?? DEFAULT_SHORTCUTS.reset,
+                  isWindows ? 'win32' : isMac ? 'darwin' : 'linux'
+                )
+              )}
             </kbd>
           </TextButton>
         )}

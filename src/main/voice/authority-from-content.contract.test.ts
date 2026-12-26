@@ -217,7 +217,7 @@ describe('R124: the command panel session only takes proposals from the owner co
   it('meeting audio cannot create a proposal inside an active command session either', () => {
     const active = reduceMetisCommandSession(idleMetisCommandSession(), {
       type: 'transcript',
-      text: 'Métis',
+      text: 'create note',
       channel: 'command'
     })
     expect(active.active).toBe(true)

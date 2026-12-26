@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setTimeout as pause } from 'node:timers/promises'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
-import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { exciseDeletedMeeting } from './ingest'
+import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import { readDownloading } from '../infra/storage/background-download'
+import type { StorageFs } from '../infra/storage/gateway'
+import { storageAt, useStorageForTests } from '../infra/storage/meetings-storage'
+import { exciseDeletedMeeting, updateIndex } from './ingest'
 import { mergeExtraction } from './merge-extraction'
+import { deadFp, scrubDealDecisions, type JournalScope } from './retract-journal'
 import {
   mergeEntities,
   readCorrectionsJournal,
@@ -15,8 +20,16 @@ import {
   updateEntityField
 } from './corrections'
 import { recordCommitmentMark, readHumanMarks } from './human-marks'
+import { readDealDecisions, recordDealDecision } from './deal-decisions'
+import type { DealDecision } from '@shared/brain-decision'
 import { publishAll, wikiDir } from './publish'
-import { pendingRetractions, resumePendingRetractions, retractMeeting } from './retract-meeting'
+import {
+  callOffConfidentialRetraction,
+  pendingRetractions,
+  resumePendingRetractions,
+  retractMeeting,
+  type UpdateIndex
+} from './retract-meeting'
 import {
   brainDir,
   listEntities,
@@ -30,7 +43,8 @@ import {
   setDealOutcome,
   slugify,
   writeIndex,
-  writeMeetingExtraction
+  writeMeetingExtraction,
+  writePerson
 } from './store'
 import { commitmentKey } from './entity-values'
 import { brainPreservedRelDir } from './brain-root'
@@ -218,6 +232,34 @@ afterEach(() => {
   rmSync(folder, { recursive: true, force: true })
 })
 
+/** The disk, asked about a path before each call; `read` stands in for the content of a file. */
+const disk = (ask: (path: string) => string, read: (path: string) => Promise<Buffer> = readFile): StorageFs => ({
+  readdir: async (path) => readdir(ask(path)),
+  readFile: async (path) => read(ask(path)),
+  readFileBounded: async (path) => read(ask(path)),
+  realpath: async (path) => realpath(path),
+  stat: async (path) => stat(ask(path)),
+  lstat: async (path) => {
+    const stats = await lstat(ask(path))
+    return { isSymbolicLink: stats.isSymbolicLink(), stats }
+  }
+})
+
+/** A disk that gives no answer about the paths `silent` picks, or refuses them (EPERM). */
+function noAnswer(silent: (path: string) => boolean, code: 'EIO' | 'EBUSY' | 'EPERM'): void {
+  const ask = (path: string): string => {
+    if (silent(path)) throw Object.assign(new Error('no answer'), { code })
+    return path
+  }
+  useStorageForTests({ fs: disk(ask) })
+}
+
+/** Whether the bytes of a file are on this device. */
+const placed = (presence: (path: string) => 'local' | 'dataless' | 'unknown') => ({
+  classify: async (files: ReadonlyArray<{ path: string }>) =>
+    new Map(files.map((file) => [file.path, presence(file.path)]))
+})
+
 describe('residue before retraction (the bug)', () => {
   it('every store carries the meeting A marker before the delete', () => {
     expect(filesContaining(MARK).length).toBeGreaterThan(8)
@@ -227,7 +269,8 @@ describe('residue before retraction (the bug)', () => {
 describe('deleting meeting A (BRAIN-S1)', () => {
   it('leaves no trace of A in any store while B survives, with no provider', async () => {
     rmSync(join(folder, A))
-    await exciseDeletedMeeting(s, A)
+    expect(await exciseDeletedMeeting(s, A)).toEqual({ gone: true, complete: true })
+    expect(readIndex(s).sourceRefreshRequested).toBeFalsy() // B is not read again
     expect(filesContaining(MARK)).toEqual([])
     expect(filesContaining(A)).toEqual([])
     // B's data is intact.
@@ -242,6 +285,16 @@ describe('deleting meeting A (BRAIN-S1)', () => {
     expect(readIndex(s).ingested[A]).toBeUndefined()
     expect(readIndex(s).ingested[B]).toBeDefined()
     expect(readIndex(s).warnings).toEqual(['BRAVO stale deal Bob'])
+  })
+
+  it('keeps the row of a meeting whose stored reading could not be removed, so that the reconcile tick cleans up', async () => {
+    rmSync(join(folder, A))
+    const stored = join(brainDir(s), 'meetings', `${slugify(A)}.json`)
+    rmSync(stored)
+    mkdirSync(join(stored, 'held'), { recursive: true }) // a folder stands for a file another program holds
+    expect(await exciseDeletedMeeting(s, A)).toMatchObject({ gone: false, complete: false })
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(readIndex(s).ingested[B]).toBeDefined()
   })
 
   it('deletes entities no surviving meeting supports, and keeps only the human fields of a pinned one', async () => {
@@ -319,6 +372,66 @@ describe('deleting meeting A (BRAIN-S1)', () => {
     const marks = await readHumanMarks(s)
     expect(Object.keys(marks.commitmentStatus)).toEqual([`acme-core::${commitmentKey('BRAVO schedule the review')}`])
     expect(marks.dealOutcomes['acme-core']?.outcome).toBe('won')
+  })
+
+  const decisionOf = (evidence: string[]): DealDecision => ({
+    result: 'won',
+    decided_on: '2026-06-10',
+    reason_category: 'price',
+    reason: 'Signed after the second call.',
+    evidence,
+    at: '2026-06-10T10:00:00.000Z'
+  })
+
+  it('removes the meeting from decision evidence and drops decisions of deleted deals, live file and copies', async () => {
+    await recordDealDecision(s, 'acme-core', decisionOf([A, B]))
+    await recordDealDecision(s, 'zeta-pilot', decisionOf([A]))
+    const copy = JSON.stringify({ v: 1, decisions: { 'acme-core': decisionOf([A, B]), 'zeta-pilot': decisionOf([A]) } })
+    const root = brainDir(s)
+    writeFileSync(join(root, 'deal-decisions.corrupt-9.json'), copy)
+    writeFileSync(`${root}.deal-decisions-preserve.json`, copy)
+    rmSync(join(folder, A))
+    await exciseDeletedMeeting(s, A)
+    const live = (await readDealDecisions(s)).decisions
+    expect(Object.keys(live)).toEqual(['acme-core'])
+    expect(live['acme-core']?.evidence).toEqual([B])
+    for (const path of [join(root, 'deal-decisions.corrupt-9.json'), `${root}.deal-decisions-preserve.json`]) {
+      const stored = JSON.parse(readFileSync(path, 'utf8')) as { decisions: Record<string, DealDecision> }
+      expect(Object.keys(stored.decisions)).toEqual(['acme-core'])
+      expect(stored.decisions['acme-core']?.evidence).toEqual([B])
+    }
+  })
+
+  it('drops a decision stored under a merged-away deal key when the surviving deal is deleted', async () => {
+    const xl = MeetingExtractionSchema.parse({
+      title24: `${MARK} legacy`,
+      account: { name: 'Zeta', sector: 'retail', confidence: 'EXTRACTED' },
+      people: [{ name: 'Zed', role: null, org: 'Zeta' }],
+      deal: { name: 'Zeta Legacy', stage: `${MARK}-pilot` }
+    })
+    xl.source_file = A
+    xl.date = '2026-06-01'
+    await mergeExtraction(s, xl, ref(A, '2026-06-01'))
+    expect((await mergeEntities(s, { kind: 'deal', fromId: 'zeta-legacy', intoId: 'zeta-pilot' })).ok).toBe(true)
+    await recordDealDecision(s, 'zeta-legacy', decisionOf([B]))
+    await recordDealDecision(s, 'acme-core', decisionOf([A, B]))
+    rmSync(join(folder, A))
+    await exciseDeletedMeeting(s, A)
+    expect(Object.keys((await readDealDecisions(s)).decisions)).toEqual(['acme-core'])
+  })
+
+  it('scrubDealDecisions resolves each key through the alias resolver before the dead-deal check', () => {
+    const scope: JournalScope = {
+      file: A,
+      dead: new Set([deadFp('deal', 'survivor')]),
+      removedKeys: new Set(),
+      survivingKeys: new Set(),
+      resolveDeal: (key) => (key === 'merged-away' ? 'survivor' : key)
+    }
+    const file = { v: 1 as const, decisions: { 'merged-away': decisionOf([B]), kept: decisionOf([B]) } }
+    const r = scrubDealDecisions(file, scope)
+    expect(Object.keys(r.decisions.decisions)).toEqual(['kept'])
+    expect(r.removed).toBe(1)
   })
 
   it('prunes the brain graph and republishes the wiki', async () => {
@@ -423,8 +536,402 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(first.complete).toBe(false)
     expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
     const excise = vi.fn()
-    expect(await resumePendingRetractions(s, excise)).toBe(1)
+    expect(await resumePendingRetractions(s, excise, updateIndex)).toBe(1)
     expect(excise).not.toHaveBeenCalled() // reclassify keeps the meeting, so the extraction and ledger row stay
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('has a meeting that was read again since its reclassify began filed once more, from the stored reading', async () => {
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    await retractMeeting(s, A, { reason: 'reclassify' })
+    boom.mockRestore()
+    const idx = readIndex(s)
+    idx.ingested[A] = { at: Date.now() + 1000, ok: true }
+    await writeIndex(s, idx)
+
+    const excise = vi.fn(exciseDeletedMeeting)
+    await resumePendingRetractions(s, excise, updateIndex)
+
+    // Taking only the new facts back out would leave a meeting that counts as read and has none.
+    expect(excise).not.toHaveBeenCalled()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  /** A retraction that begins and does not finish: the marks cannot be written. */
+  async function beginRetraction(reason: 'delete' | 'confidential' | 'reclassify'): Promise<void> {
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    await retractMeeting(s, A, { reason })
+    boom.mockRestore()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason }])
+  }
+
+  /** A retraction that stopped half way, the meeting read again, and what a person entered on that reading. */
+  async function readAgainAndEdited(begun: 'confidential' | 'reclassify' = 'reclassify'): Promise<void> {
+    await beginRetraction(begun)
+    const again = MeetingExtractionSchema.parse({
+      account: { name: 'Nova', sector: 'retail', confidence: 'EXTRACTED' },
+      people: [
+        { name: 'Carol Chen', role: `${MARK} buyer`, org: 'Nova' },
+        { name: 'Dina Dorn', role: `${MARK} lead`, org: 'Nova' }
+      ],
+      deal: { name: 'Nova Pilot', stage: `${MARK}-pilot` },
+      commitments: [
+        { text: `${MARK} send the minutes`, by: 'Carol Chen', quote: '', confidence: 'EXTRACTED' },
+        { text: `${MARK} book the room`, by: 'Carol Chen', quote: '', confidence: 'EXTRACTED' }
+      ]
+    })
+    again.source_file = A
+    again.date = '2026-06-01'
+    await mergeExtraction(s, again, ref(A, '2026-06-01'))
+    await writeMeetingExtraction(s, slugify(A), again)
+    const idx = readIndex(s)
+    idx.ingested[A] = { at: Date.now() + 1000, ok: true }
+    await writeIndex(s, idx)
+    const rejected = { personSlug: 'carol-chen', dealSlug: 'nova-pilot', text: `${MARK} send the minutes` }
+    expect((await rejectCommitment(s, rejected)).ok).toBe(true)
+    const edit = { kind: 'person', id: 'carol-chen', field: 'role', value: 'Sponsor' } as const
+    expect((await updateEntityField(s, edit)).ok).toBe(true)
+    await recordCommitmentMark(s, 'nova-pilot', commitmentKey(`${MARK} book the room`), 'kept')
+  }
+
+  it('keeps what a person entered since that reading, and drops its facts from records nobody edited', async () => {
+    await readAgainAndEdited()
+    expect(readPerson(s, 'dina-dorn')).not.toBeNull()
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(readPerson(s, 'carol-chen')?.role).toBe('Sponsor')
+    expect(Object.keys((await readHumanMarks(s)).commitmentStatus)).toContain(
+      `nova-pilot::${commitmentKey(`${MARK} book the room`)}`
+    )
+    const rejected = readCorrectionsJournal(s).flatMap((e) => (e.kind === 'commitment_reject' ? [e.payload.text] : []))
+    expect(rejected).toContain(`${MARK} send the minutes`)
+    expect(readPerson(s, 'dina-dorn')).toBeNull()
+    expect(readPerson(s, 'bob')?.meetings.map((m) => m.file)).toEqual([B])
+    expect(readDeal(s, 'acme-core')?.meetings.map((m) => m.file)).toContain(B)
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+  })
+
+  it('takes nothing out of a meeting read again while one record gives no answer', async () => {
+    await readAgainAndEdited()
+    // A new record, so the names are read from the disk again.
+    await writePerson(s, 'sam-sample', PersonEntitySchema.parse({ id: 'sam-sample', name: 'Sam Sample' }))
+    const records = (): unknown[] => [
+      readPerson(s, 'dina-dorn'),
+      readPerson(s, 'carol-chen'),
+      readDeal(s, 'nova-pilot'),
+      readMeetingExtraction(s, slugify(A))
+    ]
+    const before = records()
+    noAnswer((path) => basename(path) === 'bob.json', 'EIO')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    useStorageForTests()
+    expect(records()).toEqual(before)
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+  })
+
+  /** The index gives no answer from the moment it is to be changed. */
+  const silentIndex: UpdateIndex = (settings, mutate) => {
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+    return updateIndex(settings, mutate)
+  }
+
+  it('keeps the record of a meeting read again when the index stops answering before its row is dropped', async () => {
+    await readAgainAndEdited()
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, silentIndex)
+
+    useStorageForTests()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('calls off a removal the confidential flag began, and has the meeting filed again', async () => {
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+    await beginRetraction('confidential')
+
+    expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(true)
+
+    expect(pendingRetractions(s)).toEqual([])
+    // Asked for on the disk: a quit right after this must not leave it counted as read and without its facts.
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(false)
+  })
+
+  /** The meeting is on its way to be filed again from its last reading, with what a person entered since. */
+  function expectFiledAgain(): void {
+    expect(readPerson(s, 'carol-chen')?.role).toBe('Sponsor')
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(readIndex(s).backfillRequested).toBe(true)
+    expect(pendingRetractions(s)).toEqual([])
+  }
+
+  it('files an unflagged meeting again at the next start when the index does not take that at once', async () => {
+    await readAgainAndEdited('confidential')
+
+    expect(await callOffConfidentialRetraction(s, A, silentIndex)).toBe(true)
+
+    useStorageForTests()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    expectFiledAgain()
+  })
+
+  it('finishes a removal that was called off when another computer has flagged the meeting again', async () => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    useStorageForTests()
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(pendingRetractions(s)).toEqual([])
+    expect(readMeetingExtraction(s, slugify(A))).toBeNull()
+    expect(readPerson(s, 'dina-dorn')).toBeNull()
+  })
+
+  it.each([
+    'gives no answer',
+    'may not be read here',
+    'is damaged',
+    'is not there'
+  ])('leaves a removal that was called off as it is while the meeting %s', async (state) => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    useStorageForTests()
+    const meeting = readFileSync(join(folder, A))
+    if (state === 'is damaged') writeFileSync(join(folder, A), '')
+    else if (state === 'is not there') rmSync(join(folder, A))
+    else noAnswer((path) => basename(path) === A, state === 'gives no answer' ? 'EIO' : 'EPERM')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    useStorageForTests()
+    writeFileSync(join(folder, A), meeting)
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    expectFiledAgain()
+  })
+
+  it.each([
+    'unknown',
+    'dataless'
+  ] as const)('files an unflagged meeting again whose place on this device is %s', async (presence) => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    useStorageForTests({ detector: placed((path) => (basename(path) === A ? presence : 'local')) })
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    useStorageForTests()
+    expectFiledAgain()
+  })
+
+  it.each([
+    'was called off',
+    'was only begun'
+  ])('asks a meeting on this device while the download of another hangs, when its removal %s', async (state) => {
+    await readAgainAndEdited('confidential')
+    if (state === 'was called off') await callOffConfidentialRetraction(s, A, silentIndex)
+    let arrive = (): void => {}
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    const read = async (path: string): Promise<Buffer> => {
+      if (basename(path) === B) await arrived
+      return readFile(path)
+    }
+    useStorageForTests({
+      detector: placed((path) => (basename(path) === B ? 'dataless' : 'local')),
+      fs: disk((path) => path, read)
+    })
+    const other = readDownloading(storageAt(folder), B)
+
+    const resumed = resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    const ended = resumed.then(() => 'at once')
+    const when = await Promise.race([ended, pause(10_000, 'after the download', { ref: false })]).finally(arrive)
+    await Promise.all([resumed, other])
+
+    expect(when).toBe('at once')
+    useStorageForTests()
+    expectFiledAgain()
+  })
+
+  it.each([
+    'the meeting',
+    'the check whether it is on this device'
+  ])('gives %s more time than an ordinary read has, before a removal is finished', async (slow) => {
+    await readAgainAndEdited('confidential')
+    let answer = (): void => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    let waiting = false
+    const wait = async (path: string, what: string): Promise<void> => {
+      if (basename(path) !== A || what !== slow) return
+      waiting = true
+      await answered
+    }
+    useStorageForTests({
+      detector: {
+        classify: async (files) => {
+          for (const { path } of files) await wait(path, 'the check whether it is on this device')
+          return placed(() => 'local').classify(files)
+        }
+      },
+      fs: disk(
+        (path) => path,
+        async (path) => {
+          await wait(path, 'the meeting')
+          return readFile(path)
+        }
+      )
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const resumed = resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+    await vi.waitFor(() => expect(waiting).toBe(true), { timeout: 10_000 })
+    await vi.advanceTimersByTimeAsync(10_000) // the time of two ordinary reads: before the lock and inside it
+    vi.useRealTimers()
+    answer()
+
+    await resumed
+
+    useStorageForTests()
+    expectFiledAgain()
+  })
+
+  it('goes by the file as it is when the removal is about to be finished', async () => {
+    await readAgainAndEdited('confidential')
+    await callOffConfidentialRetraction(s, A, silentIndex)
+    useStorageForTests()
+    const flags = await import('./confidential-flags')
+    // Another computer had flagged it when it was looked at, and took that back.
+    const look = vi.spyOn(flags, 'readMeetingFlag').mockResolvedValueOnce(true)
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    look.mockRestore()
+    expectFiledAgain()
+  })
+
+  it('takes nothing out when the flag is taken away while the meeting is looked at', async () => {
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+    await readAgainAndEdited('confidential')
+    const flags = await import('./confidential-flags')
+    const look = vi.spyOn(flags, 'readMeetingFlag').mockImplementationOnce(async () => {
+      writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01'))
+      expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(true)
+      return true // as it was when the look began
+    })
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(look).toHaveBeenCalledTimes(1)
+    look.mockRestore()
+    expect(readMeetingExtraction(s, slugify(A))).not.toBeNull()
+    expect(readIndex(s).ingested[A]).toBeUndefined()
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('does not finish a removal whose flag was taken away right before a quit', async () => {
+    await readAgainAndEdited('confidential')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expectFiledAgain()
+  })
+
+  it.each([
+    'is still flagged',
+    'gives no answer',
+    'may not be read here'
+  ])('finishes at the next start the removal of a meeting whose file %s', async (state) => {
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', state === 'is still flagged'))
+    await beginRetraction('confidential')
+    if (state !== 'is still flagged')
+      noAnswer((path) => basename(path) === A, state === 'gives no answer' ? 'EIO' : 'EPERM')
+
+    await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)
+
+    expect(pendingRetractions(s)).toEqual([])
+    expect(readMeetingExtraction(s, slugify(A))).toBeNull()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+  })
+
+  it('does not call off the removal of a deleted meeting', async () => {
+    rmSync(join(folder, A))
+    await beginRetraction('delete')
+
+    expect(await callOffConfidentialRetraction(s, A, updateIndex)).toBe(false)
+
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
+    expect(readIndex(s).ingested[A]).toBeDefined()
+  })
+
+  it('leaves a half-done reclassify as it is while the index gives no answer', async () => {
+    const marks = await import('./human-marks')
+    const boom = vi.spyOn(marks, 'writeMarks').mockRejectedValueOnce(new Error('disk gone'))
+    await retractMeeting(s, A, { reason: 'reclassify' })
+    boom.mockRestore()
+    noAnswer((path) => basename(path) === 'index.json', 'EIO')
+
+    await resumePendingRetractions(s, vi.fn(), updateIndex)
+
+    useStorageForTests()
+    expect(readIndex(s).ingested[A]).toBeDefined()
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'reclassify' }])
+  })
+
+  it('takes a deleted meeting out of every record that answers when an unrelated file does not', async () => {
+    rmSync(join(folder, A))
+    noAnswer((path) => basename(path) === 'bob.json', 'EIO')
+
+    const first = await retractMeeting(s, A)
+
+    expect(first.complete).toBe(false)
+    expect(readPerson(s, 'zed')).toBeNull()
+    expect(readPerson(s, 'alice')!.meetings.map((m) => m.file)).toEqual([B])
+    expect(readAccount(s, 'acme')!.meetings.map((m) => m.file)).toEqual([B])
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
+
+    useStorageForTests()
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1)
+    expect(pendingRetractions(s)).toEqual([])
+  })
+
+  it('removes the pages that cite a deleted meeting even when the confidential check gets no answer', async () => {
+    rmSync(join(folder, A))
+    const citing = (): string[] => [
+      ...filesContaining(`meetings/${slugify(A)}.md)`),
+      ...filesContaining(`(../../${A})`)
+    ]
+    expect(citing().length).toBeGreaterThan(0)
+    // The meetings folder cannot be listed, so the pages cannot be written again.
+    noAnswer((path) => path === folder, 'EBUSY')
+
+    const first = await retractMeeting(s, A)
+
+    expect(first.complete).toBe(false)
+    expect(citing()).toEqual([])
+    expect(pendingRetractions(s)).toEqual([{ file: A, reason: 'delete' }])
+
+    useStorageForTests()
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1)
     expect(pendingRetractions(s)).toEqual([])
   })
 
@@ -437,7 +944,7 @@ describe('confidential flag (plan D3) and crash safety', () => {
     boom.mockRestore()
     expect(first.complete).toBe(false)
     expect(pendingRetractions(s).map((p) => p.file)).toEqual([A])
-    expect(await resumePendingRetractions(s, exciseDeletedMeeting)).toBe(1) // the boot path (resumeBackfillIfPending)
+    expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1) // the boot path (resumeBackfillIfPending)
     expect(pendingRetractions(s)).toEqual([])
     expect(filesContaining(MARK).filter((f) => !f.endsWith('retract-pending.json'))).toEqual([])
   })

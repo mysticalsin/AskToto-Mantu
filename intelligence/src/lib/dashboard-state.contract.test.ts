@@ -53,7 +53,7 @@ describe('MQA-221 — a failed refresh is never swallowed behind a good snapshot
   })
 
   it('the page renders the staleness, instead of only storing it', () => {
-    expect(app).toMatch(/const \{ data, loading, error, stale(, status, refreshStatus)?, reload \} = useDashboardData\(\)/)
+    expect(app).toMatch(/const \{ data, loading, error, stale\b[^}]*\} = useDashboardData\(\)/)
     expect(app).toMatch(/\{data && stale &&/)
     expect(app).toMatch(/Showing the last successful read\. The latest refresh failed/)
     expect(app).toMatch(/role="status"/)
@@ -108,23 +108,23 @@ describe('MQA-222 — an empty view is still a page', () => {
   }
 })
 
-describe('MQA-225 — the Briefing tiles and the cards under them count the same set', () => {
-  const briefing = read('views', 'BriefingView.tsx')
+describe('MQA-225: one promise written on a deal and on a person is counted once', () => {
+  const today = read('lib', 'today.ts')
 
-  it('derives the ledger from the deduped list, not a raw concat of both ledgers', () => {
-    expect(briefing).toMatch(/const ledger = useMemo\(\(\) => ledgerTotals\(owned\.map\(\(o\) => o\.commitment\)\), \[owned\]\)/)
+  it('dedupes on the full identity, so two genuinely different promises both survive', () => {
+    expect(today).toMatch(/\$\{c\.text\}\|\|\$\{c\.by\}\|\|\$\{c\.meeting\}\|\|\$\{c\.date\}/)
   })
 
-  it('no longer rebuilds an undeduped list beside it', () => {
-    // ingest.ts writes one promise onto BOTH the deal ledger and the person ledger when `by` matches a
-    // named attendee, so concatenating them double-counts every such promise. That is exactly what the
-    // tiles did while the cards below used the deduping flattenCommitments.
-    expect(briefing).not.toMatch(/const allCommitments = useMemo/)
-    expect(briefing).not.toMatch(/ledgerTotals\(allCommitments\)/)
+  it('has one ledger for every list on Today', () => {
+    expect(today.match(/data\.people\) for \(const c of p\.commitments/g)).toHaveLength(1)
   })
+})
 
-  it('still dedupes on the full identity, so two genuinely different promises both survive', () => {
-    expect(briefing).toMatch(/\$\{c\.text\}\|\|\$\{c\.by\}\|\|\$\{c\.meeting\}\|\|\$\{c\.date\}/)
+describe('the first read and the keyboard', () => {
+  it('says what it is doing while it reads, and lets the keyboard skip the header', () => {
+    expect(app).toContain('Reading your meetings')
+    expect(app).toContain('Still reading')
+    expect(app).toContain('Skip to content')
   })
 })
 
@@ -142,29 +142,5 @@ describe('Update Intelligence is a real click on the live dashboard', () => {
     expect(hook).toMatch(/setStatus\(\{ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY \}\)/)
     expect(hook).toMatch(/shouldReloadForBrainStatus\(\{[\s\S]{0,200}wasUnavailable,/)
     expect(hook).toContain('wasUnavailable = false')
-  })
-})
-
-describe('MI-1 — the live brain read can never hang the dashboard forever', () => {
-  it('reads getData through withTimeout (8000 ms, labelled)', () => {
-    expect(hook).toMatch(/import \{ withTimeout \} from '\.\/with-timeout'/)
-    expect(hook).toMatch(/withTimeout\(\s*window\.intelligence!\.getData\(\),\s*8000,\s*'intelligence\.getData'\s*\)/)
-  })
-
-  it('never loads data.example.json (no demo data, ever)', () => {
-    expect(hook).not.toMatch(/data\.example\.json/)
-  })
-
-  it('exposes a retry and the fatal screen offers it', () => {
-    expect(hook).toMatch(/reload/)
-    expect(app).toMatch(/Try again/)
-    expect(app).toMatch(/onRetry/)
-  })
-})
-
-describe('MI-4 — the timeout error shown on screen is plain copy', () => {
-  it('the hook routes load errors through friendlyLoadError before they reach state', () => {
-    const start = hook.indexOf('.catch(')
-    expect(hook.slice(start, start + 400)).toMatch(/friendlyLoadError\(/)
   })
 })

@@ -1,4 +1,3 @@
-import type { TranscriptLine } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 
 // The joiner moved to src/shared so main builds the same labelled text from its own ledger (G13).

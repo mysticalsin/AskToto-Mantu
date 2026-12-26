@@ -3,18 +3,25 @@
  *
  * Whole-file and whole-folder stores are removed by the paths the inventory itself names (`paths`, and `partitionPaths`
  * for the files that belong to one memory partition), so there is no second list to drift. Stores that already have an
- * eraser in their own module (meetings, brain, wiki, graph, operator outbox, task browser, artifacts, history cache,
+ * eraser in their own module (meetings, brain, wiki, graph, operator outbox, artifacts, history cache,
  * credentials) are reached through the `ErasureHost`, which the lifecycle wiring fills from those modules. Nothing here
  * imports Electron, and every outcome is a count or a token: a path or an error never leaves an eraser.
  *
  * Scope: a partition-bound file is only ever this owner's (`{pid}` is the partition in force); the other owners'
- * `.brain-p-*` folders and partition files are never listed, let alone removed.
+ * `.brain-p-*` folders and partition files are never listed, let alone removed. An eraser that is still running when
+ * the partition goes away stops before it reaches another store or the Operator.
  */
+import { runWaitingRecords } from '../../infra/storage/disk-answers'
+import { forgetHeldWrite } from '../../infra/storage/held-writes'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
+import { forgetAskAttachments } from '../history-merge'
+import { accountStorePresent, eraseAccountStore, isAccountStore, type AccountStoreId } from '../../account-stores'
+import { isOpenAccountName, localMark } from '../../memory-partition/item-owner'
 
 export interface ErasureHost {
   userData(): string
@@ -23,18 +30,17 @@ export interface ErasureHost {
   meetingsFolder(): string
   /** Absolute root of this owner's knowledge store (`.brain` or `.brain-p-<id>` in the meetings folder). */
   brainRoot(): string
-  deleteMeetings(): Promise<{ ok: boolean; deleted: number; failed: number }>
+  /** `ownerCurrent` is false once the owner this erasure was confirmed for is gone; the sweep then stops and reports the rest as not deleted. */
+  deleteMeetings(ownerCurrent: () => boolean): Promise<{ ok: boolean; deleted: number; failed: number }>
   /** How many saved meetings of Métis's own are in the meetings folder. */
   meetingCount(): Promise<number>
-  purgeBrain(): { ok: boolean }
-  removeWiki(): { ok: boolean }
+  purgeBrain(): { ok: boolean } | Promise<{ ok: boolean }>
+  removeWiki(): { ok: boolean } | Promise<{ ok: boolean }>
   purgeGraph(): void
   clearArtifacts(): void
   clearHistoryCache(): void
-  clearTaskBrowserProfile(): Promise<boolean>
+  clearAnswerCache?(): void
   purgeOperatorQueue(): void
-  /** CAP-41 data rights: asks the Operator to erase this person's meeting claims, deliveries and audit rows. Absent in a host with none. */
-  eraseOperatorMeetingData?(): Promise<EraserOutcome>
   clearMainLog(): Promise<void>
   /** True while the rotated main.old.log is on disk (G95 P-06). Absent in a host with no rotated log to report. */
   rotatedMainLogPresent?(): Promise<boolean>
@@ -55,6 +61,7 @@ async function removeAll(paths: readonly string[]): Promise<{ removed: number; f
   let removed = 0
   let failed = false
   for (const path of paths) {
+    forgetHeldWrite(path) // a save still waiting for this file must not bring it back
     if (!(await exists(path))) continue
     try {
       await rm(path, { recursive: true, force: true })
@@ -71,9 +78,20 @@ const outcomeOf = (result: { removed: number; failed: boolean }): { outcome: Era
   count: result.removed
 })
 
+/** Stores on this computer that hold one file or folder per account, named with the partition's mark. */
+const PER_ACCOUNT_STORES: ReadonlySet<DataStoreId> = new Set([
+  'import-jobs',
+  'graph',
+  'teams-transcripts-synced',
+  'voiceprints',
+  'conversations' // its one plain path is the list of attachment names waiting
+])
+
 /** Absolute paths one inventory row names under userData, for the partition in force. */
 export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): string[] | null {
-  const out = (entry.paths ?? []).map((p) => join(host.userData(), p))
+  const mark = PER_ACCOUNT_STORES.has(entry.id) ? localMark() : ''
+  // The mark goes before the first extension, or at the end of a folder name.
+  const out = (entry.paths ?? []).map((p) => join(host.userData(), p.replace(/(?=\.)|$/, mark)))
   if (entry.partitionPaths?.length) {
     const pid = host.partitionId()
     if (!pid || !/^(?:legacy|[0-9a-f]{24})$/.test(pid)) return null
@@ -81,6 +99,17 @@ export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData
   }
   return out
 }
+
+/** A store every account writes into side by side: only the open account's items go. */
+function accountEraser(id: AccountStoreId, host: Pick<ErasureHost, 'userData'>): StoreEraser {
+  return {
+    erase: async () => outcomeOf(await eraseAccountStore(id, host.userData())),
+    present: () => accountStorePresent(id, host.userData())
+  }
+}
+
+/** False once the pinned partition is no longer in force (the wiring then hands the erasers no partition). */
+const ownerCurrent = (host: Pick<ErasureHost, 'partitionId'>): boolean => host.partitionId() !== null
 
 function pathEraser(
   entry: DataStoreEntry,
@@ -91,7 +120,11 @@ function pathEraser(
     async erase() {
       const paths = pathsOf(entry, host)
       if (!paths) return { outcome: 'failed' }
+      // An event held back while the disk was slow would bring the log back after its removal.
+      if (entry.id === 'time-saved-log') runWaitingRecords()
       const result = await removeAll(paths)
+      // The waiting attachment names are also held in memory, and the next note would write them back.
+      if (entry.id === 'conversations') forgetAskAttachments()
       try {
         await extra?.()
       } catch {
@@ -109,8 +142,7 @@ function pathEraser(
 }
 
 /** Siblings of the brain root in the meetings folder that belong to this owner: the store, its backup, preserved copy and escrow. */
-async function brainSiblings(host: Pick<ErasureHost, 'brainRoot'>): Promise<string[]> {
-  const root = host.brainRoot()
+async function brainSiblings(root: string): Promise<string[]> {
   const base = basename(root)
   let names: string[] = []
   try {
@@ -123,31 +155,38 @@ async function brainSiblings(host: Pick<ErasureHost, 'brainRoot'>): Promise<stri
     .map((n) => join(dirname(root), n))
 }
 
-/** Notes the meeting participant filed under `Inbox/` in the meetings folder (CAP-41); the folder's other files are not ours. */
-const OWN_PARTICIPANT_NOTE = /^participant-notes-[0-9a-f]{32}\.md$/
+const KEPT_MEETINGS = 'unsaved-meetings'
 
-async function participantNotes(host: Pick<ErasureHost, 'meetingsFolder'>): Promise<string[]> {
-  try {
-    const dir = join(host.meetingsFolder(), 'Inbox')
-    return (await readdir(dir)).filter((n) => OWN_PARTICIPANT_NOTE.test(n)).map((n) => join(dir, n))
-  } catch {
-    return []
-  }
+/** The open account's copies kept on this computer: another account's stay. */
+async function keptCopies(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
+  const dir = join(host.userData(), KEPT_MEETINGS)
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException): string[] => {
+    if (error.code === 'ENOENT') return []
+    throw error // unread is not erased
+  })
+  return names.filter(isOpenAccountName).map((n) => join(dir, n))
 }
 
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
 const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
 
-async function leftovers(host: Pick<ErasureHost, 'meetingsFolder'>): Promise<string[]> {
-  try {
-    const folder = host.meetingsFolder()
-    return (await readdir(folder)).filter((n) => OWN_LEFTOVER.test(n)).map((n) => join(folder, n))
-  } catch {
-    return []
+async function leftovers(host: ErasureHost): Promise<string[]> {
+  const found: string[] = []
+  // The meetings folder, and the copies kept on this computer while that folder refused a save.
+  for (const folder of [() => host.meetingsFolder(), () => join(host.userData(), KEPT_MEETINGS)]) {
+    try {
+      const dir = folder()
+      found.push(
+        ...(await readdir(dir)).filter((n) => OWN_LEFTOVER.test(n) && isOpenAccountName(n)).map((n) => join(dir, n))
+      )
+    } catch {
+      // a folder that does not exist holds nothing
+    }
   }
+  return found
 }
 
-async function crashLogs(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
+async function crashLogs(host: ErasureHost): Promise<string[]> {
   try {
     return (await readdir(host.userData()))
       .filter((n) => /^crash-.*\.log$/.test(n))
@@ -157,6 +196,11 @@ async function crashLogs(host: Pick<ErasureHost, 'userData'>): Promise<string[]>
   }
 }
 
+async function damagedSettings(host: ErasureHost): Promise<string[]> {
+  const names = await readdir(host.userData()).catch((): string[] => [])
+  return names.filter((n) => n.startsWith(DAMAGED_SETTINGS_PREFIX)).map((n) => join(host.userData(), n))
+}
+
 /** Folders inside Crashpad that hold the minidumps (macOS/Linux and Windows layouts); its settings and metadata files are not dumps. */
 const CRASHPAD_DUMP_FOLDERS = ['completed', 'pending', 'new', 'attachments', 'reports'] as const
 
@@ -164,7 +208,7 @@ const CRASHPAD_DUMP_FOLDERS = ['completed', 'pending', 'new', 'attachments', 're
  * The minidump files themselves (process memory, which can hold transcript text). The folders stay so the crash
  * handler, which keeps running, can still record the next crash (G95 P-05).
  */
-async function minidumps(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
+async function minidumps(host: ErasureHost): Promise<string[]> {
   const out: string[] = []
   for (const folder of CRASHPAD_DUMP_FOLDERS) {
     const dir = join(host.userData(), 'Crashpad', folder)
@@ -196,29 +240,29 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'import-jobs',
   'time-saved-log',
   'meeting-journal',
-  'save-receipts',
-  // SEC-212 NEW-7: "everything" includes what the person typed and what Métis remembered about them.
-  'conversations',
-  'conversation-workspace',
-  'user-memory',
-  'dictation-memory',
-  'suggestions',
-  'routines',
-  'assistants',
-  'onboarding-interview',
-  'context-snapshots',
-  'stall-bundles'
+  'meeting-audio',
+  'save-receipts'
 ] as const satisfies readonly DataStoreId[]
 
-/** Every store id the delete-all flow erases; delete-all-copy.contract.test.ts pins the confirmation copy to it (R1). */
-export const DELETE_ALL_ERASED_STORE_IDS: readonly DataStoreId[] = [
-  'brain-backup',
-  ...DELETE_ALL_RESIDUE_PATH_STORES,
-  'crash-logs',
-  'crashpad-minidumps',
-  'participant-notes',
-  'meeting-drafts'
-]
+/** What the person typed and what Métis remembers about them: the same one-button flow removes these too. */
+const DELETE_ALL_PERSONAL_STORES = [
+  'conversations',
+  'conversation-workspace',
+  'assistants',
+  'user-memory'
+] as const satisfies readonly DataStoreId[]
+
+/** The notes Métis itself writes into the meetings folder, one per remembered item. No other name matches. */
+const MEMORY_NOTE = /^memory-[0-9a-f]{32}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
+
+async function memoryNotes(root: string): Promise<string[]> {
+  try {
+    const names = (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n) && isOpenAccountName(n))
+    return names.map((n) => join(dirname(root), n))
+  } catch {
+    return []
+  }
+}
 
 /**
  * Erases those stores and probes them again. Never reports success while anything remains: `failed` names the stores
@@ -226,24 +270,40 @@ export const DELETE_ALL_ERASED_STORE_IDS: readonly DataStoreId[] = [
  * this owner's `.brain*` store, its `.backup-v1` copy, preserved copies and escrow, never a user's notes.
  */
 export async function eraseDeleteAllResidue(
-  host: Pick<ErasureHost, 'userData' | 'partitionId' | 'brainRoot'> & Partial<Pick<ErasureHost, 'meetingsFolder'>>
+  host: Pick<ErasureHost, 'userData' | 'partitionId' | 'brainRoot'>
 ): Promise<{ ok: boolean; failed: DataStoreId[] }> {
   const failed: DataStoreId[] = []
-  const brainSwept = await removeAll(await brainSiblings(host))
-  if (brainSwept.failed || (await brainSiblings(host)).length > 0) failed.push('brain-backup')
-  for (const id of DELETE_ALL_RESIDUE_PATH_STORES) {
+  const root = host.brainRoot()
+  const brainSwept = await removeAll(await brainSiblings(root))
+  if (brainSwept.failed || (await brainSiblings(root)).length > 0) failed.push('brain-backup')
+  if ((await removeAll(await memoryNotes(root))).failed) failed.push('user-memory')
+  const copies = await keptCopies(host).catch(() => null)
+  if (!copies || (await removeAll(copies)).failed) failed.push('meeting-drafts')
+  for (const id of [...DELETE_ALL_RESIDUE_PATH_STORES, ...DELETE_ALL_PERSONAL_STORES]) {
     const found = DATA_STORES.find((e) => e.id === id)
     if (!found) {
       failed.push(id)
       continue
     }
-    // A partition-bound store is only this owner's files; with no verified partition they cannot be told apart
-    // from another owner's, so they are left untouched, but never reported as erased (N4): they are `failed`.
-    if (found.partitionPaths?.length && !host.partitionId()) {
-      failed.push(id)
+    // With no verified partition these files cannot be named: that only matters if any are on disk.
+    if (!pathsOf(found, host)) {
+      const folders = (found.partitionPaths ?? []).map((p) => join(host.userData(), p.split('/')[0]))
+      const kept = await Promise.all(
+        folders.map((folder) =>
+          readdir(folder).then(
+            (names) => names.length,
+            () => 0
+          )
+        )
+      )
+      if (kept.some((count) => count > 0)) failed.push(id)
       continue
     }
-    const eraser = id === 'voiceprints' ? voiceprintEraser(found, host) : pathEraser(found, host)
+    const eraser = isAccountStore(id)
+      ? accountEraser(id, host)
+      : id === 'voiceprints'
+        ? voiceprintEraser(found, host)
+        : pathEraser(found, host)
     let bad = false
     try {
       bad = (await eraser.erase()).outcome === 'failed' || ((await eraser.present?.()) ?? false)
@@ -252,21 +312,7 @@ export async function eraseDeleteAllResidue(
     }
     if (bad) failed.push(id)
   }
-  // Files of Métis's own that hold meeting text outside the stores above: participant notes and drafts in the
-  // meetings folder, crash logs and minidumps (process memory) in userData.
-  const own: [DataStoreId, () => Promise<string[]>][] = [
-    ['crash-logs', () => crashLogs(host)],
-    ['crashpad-minidumps', () => minidumps(host)]
-  ]
-  if (host.meetingsFolder) {
-    const folder = { meetingsFolder: host.meetingsFolder }
-    own.push(['participant-notes', () => participantNotes(folder)], ['meeting-drafts', () => leftovers(folder)])
-  }
-  for (const [id, list] of own) {
-    const swept = await removeAll(await list())
-    if (swept.failed || (await list()).length > 0) failed.push(id)
-  }
-  return { ok: failed.length === 0, failed }
+  return { ok: failed.length === 0, failed: [...new Set(failed)] }
 }
 
 /** The erasers keyed by inventory id. A `delete` row with no entry here is reported `failed` by the orchestrator. */
@@ -282,44 +328,27 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
       return { outcome: 'erased' }
     }
   })
+  // The root is taken once: the sweep and the check after it must look at the store this run started on.
   const brain: StoreEraser = {
     async erase() {
-      const purged = host.purgeBrain()
-      const swept = await removeAll(await brainSiblings(host))
-      const left = await brainSiblings(host)
+      const root = host.brainRoot()
+      const purged = await host.purgeBrain()
+      const swept = await removeAll(await brainSiblings(root))
+      const left = await brainSiblings(root)
       return { outcome: !purged.ok || swept.failed || left.length > 0 ? 'failed' : 'erased', count: swept.removed }
     },
     async present() {
-      return (await brainSiblings(host)).length > 0
+      return (await brainSiblings(host.brainRoot())).length > 0
     }
   }
   return {
     meetings: {
       async erase() {
-        const result = await host.deleteMeetings()
+        const result = await host.deleteMeetings(() => ownerCurrent(host))
         if (!result.ok || result.failed > 0) return { outcome: 'failed', count: result.deleted }
         return { outcome: result.deleted > 0 ? 'erased' : 'nothing', count: result.deleted }
       },
       present: async () => (await host.meetingCount()) > 0
-    },
-    'participant-notes': {
-      async erase() {
-        const local = outcomeOf(await removeAll(await participantNotes(host)))
-        if (!host.eraseOperatorMeetingData) return local
-        // The Operator's copy is part of the same erasure: a failure there fails the row, a deletion there counts as erased.
-        let remote: EraserOutcome
-        try {
-          remote = await host.eraseOperatorMeetingData()
-        } catch {
-          remote = 'failed'
-        }
-        if (remote === 'failed' || local.outcome === 'failed') return { outcome: 'failed', count: local.count }
-        if (remote === 'erased' && local.outcome === 'nothing') return { outcome: 'erased', count: local.count }
-        return local
-      },
-      async present() {
-        return (await participantNotes(host)).length > 0
-      }
     },
     'meeting-drafts': {
       async erase() {
@@ -329,44 +358,45 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
         return (await leftovers(host)).length > 0
       }
     },
-    'meeting-journal': pathEraser(entry('meeting-journal'), host),
-    'save-receipts': pathEraser(entry('save-receipts'), host),
+    'meeting-journal': accountEraser('meeting-journal', host),
+    'meeting-audio': accountEraser('meeting-audio', host),
+    'save-receipts': accountEraser('save-receipts', host),
     'import-jobs': pathEraser(entry('import-jobs'), host),
     'dictation-memory': pathEraser(entry('dictation-memory'), host),
+    'dictation-assist': pathEraser(entry('dictation-assist'), host),
     brain,
     'brain-backup': brain,
     'brain-preserved': brain,
     wiki: {
       async erase() {
-        return { outcome: host.removeWiki().ok ? 'erased' : 'failed' }
+        return { outcome: (await host.removeWiki()).ok ? 'erased' : 'failed' }
       }
     },
     graph: pathEraser(entry('graph'), host, () => host.purgeGraph()),
     assistants: pathEraser(entry('assistants'), host),
     'user-memory': pathEraser(entry('user-memory'), host),
+    'live-coach-consent': pathEraser(entry('live-coach-consent'), host),
+    'live-coach-brief': pathEraser(entry('live-coach-brief'), host),
+    'general-answer-cache': pathEraser(entry('general-answer-cache'), host, () => host.clearAnswerCache?.()),
     'onboarding-interview': pathEraser(entry('onboarding-interview'), host),
-    suggestions: pathEraser(entry('suggestions'), host),
-    routines: pathEraser(entry('routines'), host),
     conversations: pathEraser(entry('conversations'), host),
     'conversation-workspace': pathEraser(entry('conversation-workspace'), host),
     'context-snapshots': pathEraser(entry('context-snapshots'), host),
     'connector-accounts': pathEraser(entry('connector-accounts'), host),
     'custom-mcp': pathEraser(entry('custom-mcp'), host),
-    'm365-research': pathEraser(entry('m365-research'), host),
     'desktop-tasks': pathEraser(entry('desktop-tasks'), host),
     'desktop-task-acks': pathEraser(entry('desktop-task-acks'), host),
-    'computer-control-receipts': pathEraser(entry('computer-control-receipts'), host),
     voiceprints: voiceprintEraser(entry('voiceprints'), host),
     'artifacts-registry': hook(() => host.clearArtifacts()),
-    'task-browser-profile': {
-      async erase() {
-        return { outcome: (await host.clearTaskBrowserProfile()) ? 'erased' : 'failed' }
-      }
-    },
     'operator-outbox': hook(() => host.purgeOperatorQueue()),
+    'feedback-outbox': pathEraser(entry('feedback-outbox'), host),
+    'feedback-tickets': pathEraser(entry('feedback-tickets'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
-    'meeting-send-consent': pathEraser(entry('meeting-send-consent'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
+    'settings-damaged': {
+      erase: async () => outcomeOf(await removeAll(await damagedSettings(host))),
+      present: async () => (await damagedSettings(host)).length > 0
+    },
     'crash-logs': {
       async erase() {
         return outcomeOf(await removeAll(await crashLogs(host)))
@@ -388,6 +418,11 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'time-saved-log': pathEraser(entry('time-saved-log'), host),
     'upgrade-receipts': pathEraser(entry('upgrade-receipts'), host),
     'export-receipts': pathEraser(entry('export-receipts'), host),
+    'teams-notice-told': pathEraser(entry('teams-notice-told'), host),
+    'teams-presence-active': pathEraser(entry('teams-presence-active'), host),
+    'teams-transcripts-synced': pathEraser(entry('teams-transcripts-synced'), host),
+    'coach-dreaming': pathEraser(entry('coach-dreaming'), host),
+    'metis-workflows': pathEraser(entry('metis-workflows'), host),
     'main-log': {
       async erase() {
         await host.clearMainLog()

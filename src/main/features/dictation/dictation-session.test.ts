@@ -41,6 +41,7 @@ function setup(
     enabled?: boolean
     memory?: DictationMemorySink
     language?: () => string
+    refine?: (text: string) => string | Promise<string>
   } = {}
 ) {
   const calls = {
@@ -65,6 +66,7 @@ function setup(
   let n = 0
   const deps: DictationSessionDeps = {
     settings: () => ({ enabled: flags.enabled, language: over.language?.() }),
+    refine: over.refine,
     gate: {
       signedIn: () => true,
       meetingReserved: () => false,
@@ -754,5 +756,43 @@ describe('DictationSession: reject only exact empty recognizer sentinels (G25)',
     ctx.session.onTranscript('we said i am here')
     await flush()
     expect(ctx.insert.mock.calls[1]![0].args.text).toBe('We said i am here')
+  })
+
+  it('keeps the language the turn started with when the setting changes while the key is still down', async () => {
+    const lang = { value: 'en' }
+    const ctx = setup({ insert: { outcome: 'unsupported' }, language: () => lang.value })
+    await listenAndRelease(ctx)
+    lang.value = 'fr'
+    ctx.session.onTranscript('we said i am here')
+    await flush()
+    expect(ctx.insert.mock.calls[0]![0].args.text).toBe('We said I am here')
+  })
+
+  it('an escape while the dictionary is still being read types nothing', async () => {
+    let resolveRefine: (value: string) => void = () => undefined
+    const ctx = setup({
+      insert: { outcome: 'unsupported' },
+      refine: () =>
+        new Promise((resolve) => {
+          resolveRefine = resolve
+        })
+    })
+    await listenAndRelease(ctx)
+    ctx.session.onTranscript('synthetic words here')
+    ctx.session.cancel('user')
+    resolveRefine('repaired words here')
+    await flush()
+    expect(ctx.insert).not.toHaveBeenCalled()
+  })
+
+  it('waits for an async vocabulary repair before it types', async () => {
+    const ctx = setup({
+      insert: { outcome: 'unsupported' },
+      refine: async (text) => text.replace('synthetic', 'repaired')
+    })
+    await listenAndRelease(ctx)
+    ctx.session.onTranscript('synthetic words here')
+    await flush()
+    expect(ctx.insert.mock.calls[0]![0].args.text).toBe('Repaired words here')
   })
 })

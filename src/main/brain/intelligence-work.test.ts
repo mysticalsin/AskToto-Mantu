@@ -128,6 +128,24 @@ describe('complete Intelligence work', () => {
     expect(schedule.deps.backfill).toHaveBeenCalledWith(expect.objectContaining({ force: true, trigger: 'automatic' }), expect.any(Promise))
   })
 
+  it('notifies onRecapSaved before recaps settle so rewritten meeting files re-index with their new sourceVersion', async () => {
+    const h = harness()
+    const order: string[] = []
+    const onRecapSaved = vi.fn(async (file: string) => {
+      order.push(`reingest:${file}`)
+    })
+    const save = vi.fn(async (file: string) => {
+      order.push(`save:${file}`)
+      return { ok: true }
+    })
+    const run = startIntelligenceWork({ ...h.deps, save, onRecapSaved }, 'click')
+    h.recap.resolve('Fresh structured recap.')
+    await h.prerequisite()
+    h.extraction.resolve({ ok: true, total: 1, failed: 0 })
+    await expect(run.completion).resolves.toEqual({ ok: true, recapped: 1 })
+    expect(order).toEqual(['save:synthetic.md', 'reingest:synthetic.md'])
+  })
+
   it('an automatic pass generates recaps only through the maintenance gate', async () => {
     resetMaintenanceGateForTests({ listeners: true })
     let uptime = 0

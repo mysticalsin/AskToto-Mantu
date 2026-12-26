@@ -1,8 +1,16 @@
 /// <reference lib="webworker" />
 import { pipeline, env } from '@huggingface/transformers'
 import { shouldUseBundledAsr } from './asr-offline'
-import { BUNDLE_REPAIR } from '@shared/bundle-response'
+import { BUNDLE_REPAIR_MEETING } from '@shared/bundle-response'
 import { detectLanguage, LANGUAGE_NAMES } from '@shared/lang-id'
+import {
+  buildWhisperDecoderInputIds,
+  buildWhisperInitialPrompt,
+  normalizeAsrVocabulary,
+  stripWhisperPromptPrefix
+} from '@shared/asr-vocabulary'
+import { isFaintAudioHallucination } from '@shared/faint-transcript-filter'
+import { shouldReplaceTentativeLanguage } from './listen-language-probe'
 
 // Model source + offline behavior.
 // Configured per-init based on whether bundled resources are present (reported by the main process).
@@ -90,6 +98,28 @@ let windowCount = 0
 // from that point on this worker never decodes un-pinned again, for the rest of the session (see
 // nextDecodeOptions-equivalent logic in the audio handler below and followLanguage's guard).
 let probePinned = false
+/** Set once an un-pinned auto window has already spent the probe hold. Later windows must not each wait again. */
+let pinHoldExhausted = false
+/** Audio decodes run one at a time. Pin and init messages stay outside this chain so a hold can still be released. */
+let audioChain: Promise<void> = Promise.resolve()
+// A first-guess language from one confident probe: steers decoding but is replaced by a firm pin, and never
+// latches (probePinned stays false until the confirmed pin arrives). A later tentative probe replaces it
+// only when shouldReplaceTentativeLanguage says the new score is clearly higher.
+let tentative = false
+let tentativeConfidence = 0
+// Resolvers of windows held until the first 'pinLanguage' arrives (see the audio handler).
+let pinWaiters: Array<() => void> = []
+/** Domain terms passed via init/setVocabulary/audio to prime Whisper's decoder_input_ids. */
+let activeVocabulary: string[] = []
+/** Upper bound on how long an un-pinned auto window waits for the language probe before decoding anyway. */
+const MAX_HOLD_FOR_PIN_MS = 6000
+
+function pcmRms(samples: Float32Array): number {
+  if (samples.length === 0) return 0
+  let sum = 0
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
+  return Math.sqrt(sum / samples.length)
+}
 
 /** Hard reset of the follow machine, re-seeded from the given setting value. */
 function resetLanguageFollow(next: string): void {
@@ -98,6 +128,12 @@ function resetLanguageFollow(next: string): void {
   switchRun = null
   windowCount = 0
   probePinned = false
+  tentative = false
+  tentativeConfidence = 0
+  pinHoldExhausted = false
+  const waiting = pinWaiters
+  pinWaiters = []
+  for (const wake of waiting) wake()
 }
 
 /** Delta update (mid-session setLanguage): only a CHANGED value re-seeds, so an unchanged setting
@@ -115,7 +151,7 @@ function followLanguage(text: string): void {
   // never be second-guessed from decoded text, and once an external 'pinLanguage' message owns the pin
   // every window is pinned-language-shaped by construction — text signals from either state can only be
   // false (see whisper-import.ts's followLanguage, which carries the identical guard).
-  if (userLanguage !== 'auto' || probePinned) return
+  if (userLanguage !== 'auto' || probePinned || tentative) return
   const detected = detectLanguage(text).lang
   if (switchRun) {
     switchRun.age += 1
@@ -186,7 +222,10 @@ async function load(quality: 'best' | 'fast', allowWebGpu: boolean): Promise<voi
       engine = 'webgpu'
       return
     } catch (err) {
-      post({ type: 'log', message: `webgpu load failed, falling back to wasm: ${String((err as Error)?.message || err)}` })
+      post({
+        type: 'log',
+        message: `webgpu load failed, falling back to wasm: ${String((err as Error)?.message || err)}`
+      })
       asr = null
     }
   }
@@ -208,9 +247,19 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
     language?: string
     resetFollow?: boolean
     partial?: boolean
+    tentative?: boolean
+    confidence?: number
+    holdForPin?: number
+    vocabulary?: string[]
+  }
+
+  if (msg.type === 'setVocabulary') {
+    activeVocabulary = Array.isArray(msg.vocabulary) ? normalizeAsrVocabulary(msg.vocabulary) : []
+    return
   }
 
   if (msg.type === 'init') {
+    if (Array.isArray(msg.vocabulary)) activeVocabulary = normalizeAsrVocabulary(msg.vocabulary)
     // Update the language BEFORE the already-loaded early return: a warm (prewarmed or reused) worker
     // must still honor the session's language even though it skips the model load below. Session starts
     // set resetFollow so a NEW meeting never inherits the previous meeting's converged follow state
@@ -256,7 +305,12 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       // Report honestly whenever 'best' was requested but didn't actually land on the WebGPU/large model
       // (no bundled model, no WebGPU adapter, or a WebGPU load failure) — callers must not infer quality
       // from the request alone, since it silently downgrades to WASM/whisper-base in every packaged build.
-      post({ type: 'ready', engine, requestedQuality, qualityDegraded: requestedQuality === 'best' && engine !== 'webgpu' })
+      post({
+        type: 'ready',
+        engine,
+        requestedQuality,
+        qualityDegraded: requestedQuality === 'best' && engine !== 'webgpu'
+      })
     } catch (err) {
       // Both paths failed. The raw transformers.js message ("local_files_only=true … file was not found
       // locally at asr-model://…") is meaningless to a user mid-meeting — surface a human line instead,
@@ -265,7 +319,7 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       post({
         type: 'error',
         message: bundled
-          ? BUNDLE_REPAIR
+          ? BUNDLE_REPAIR_MEETING
           : 'Could not load the transcription model. Check your internet connection and try Listen again.'
       })
     } finally {
@@ -285,56 +339,149 @@ self.onmessage = async (e: MessageEvent): Promise<void> => {
       typeof msg.language === 'string' &&
       (LANGUAGE_NAMES as readonly string[]).includes(msg.language)
     ) {
-      activeLang = msg.language
-      probePinned = true
-      switchRun = null
+      if (msg.tentative) {
+        // The first confident probe steers decoding immediately. A later one replaces that guess only
+        // when its confidence clears the margin (a near-tied misread must not flap). The firm pin still
+        // replaces either guess once the confirming run lands.
+        const confidence = typeof msg.confidence === 'number' && Number.isFinite(msg.confidence) ? msg.confidence : 0
+        if (!probePinned && !tentative) {
+          activeLang = msg.language
+          tentative = true
+          tentativeConfidence = confidence
+          switchRun = null
+        } else if (
+          !probePinned &&
+          tentative &&
+          activeLang !== null &&
+          shouldReplaceTentativeLanguage(
+            { language: activeLang, confidence: tentativeConfidence },
+            { language: msg.language, confidence }
+          )
+        ) {
+          activeLang = msg.language
+          tentativeConfidence = confidence
+          switchRun = null
+        } else if (!probePinned && tentative && msg.language === activeLang && confidence > tentativeConfidence) {
+          tentativeConfidence = confidence
+        }
+      } else {
+        activeLang = msg.language
+        probePinned = true
+        tentative = false
+        tentativeConfidence = 0
+        switchRun = null
+      }
+      const waiters = pinWaiters
+      pinWaiters = []
+      for (const wake of waiters) wake()
     }
     return
   }
 
   if (msg.type === 'audio') {
-    const speaker = msg.speaker
-    // Always emit exactly one terminal reply so the renderer queue never wedges.
-    if (!asr || !msg.audio) {
-      post({ type: 'text', text: '', speaker })
-      return
-    }
+    const previous = audioChain
+    let releaseChain = (): void => {}
+    audioChain = new Promise<void>((resolve) => {
+      releaseChain = resolve
+    })
     try {
-      // Decode language comes from the language-follow machine (see its block comment above): pinned to
-      // activeLang (`language` + task 'transcribe', never 'translate') except on probe windows and while
-      // a switch is being confirmed, which decode with per-window auto-detect. Live windows are short
-      // (≤6s, VAD-endpointed) and always fit Whisper's native 30s context, so we decode the whole clip in
-      // ONE pass: no `chunk_length_s` stitching and `return_timestamps:false` so the decoder never spends
-      // generation steps emitting <|t|> timestamp tokens we don't use. Both cut per-window decode latency
-      // with zero accuracy cost — chunking only ever mattered for long files we never produce here.
-      // `probing` (un-pinned decode) is now reachable ONLY while still un-pinned AND in 'auto' mode —
-      // once probePinned (an external 'pinLanguage' message) or an explicit user language applies,
-      // transformers.js's real "always defaults to English on an un-pinned call" behavior (see the block
-      // comment above) makes periodic un-pinned probing actively harmful, not just unnecessary.
-      windowCount += 1
-      const probing =
-        !probePinned &&
-        userLanguage === 'auto' &&
-        (switchRun !== null || (activeLang !== null && windowCount % PROBE_EVERY === 0))
-      const opts: { return_timestamps: boolean; language?: string; task?: string } = { return_timestamps: false }
-      if (activeLang && !probing) {
-        opts.language = activeLang.toLowerCase()
+      await previous
+      await transcribeAudio(msg)
+    } finally {
+      releaseChain()
+    }
+    return
+  }
+}
+
+async function transcribeAudio(msg: {
+  audio?: Float32Array
+  speaker?: string
+  partial?: boolean
+  holdForPin?: number
+  vocabulary?: string[]
+}): Promise<void> {
+  const speaker = msg.speaker
+  // Always emit exactly one terminal reply so the renderer queue never wedges.
+  if (!asr || !msg.audio) {
+    post({ type: 'text', text: '', speaker })
+    return
+  }
+  try {
+    // An un-pinned auto decode is English (transformers.js never auto-detects), so while the renderer's
+    // Parakeet probe can still land a language, hold this window for it instead of decoding English. The
+    // renderer asks via holdForPin; a probe that never lands only delays the window by the budget.
+    if (
+      msg.holdForPin &&
+      !pinHoldExhausted &&
+      userLanguage === 'auto' &&
+      !probePinned &&
+      activeLang === null
+    ) {
+      await new Promise<void>((resolve) => {
+        const wake = (): void => {
+          clearTimeout(timer)
+          const at = pinWaiters.indexOf(wake)
+          if (at >= 0) pinWaiters.splice(at, 1)
+          resolve()
+        }
+        const timer = setTimeout(() => {
+          pinHoldExhausted = true
+          wake()
+        }, Math.min(msg.holdForPin as number, MAX_HOLD_FOR_PIN_MS))
+        pinWaiters.push(wake)
+      })
+    }
+    // Decode language comes from the language-follow machine (see its block comment above): pinned to
+    // activeLang (`language` + task 'transcribe', never 'translate') except on probe windows and while
+    // a switch is being confirmed, which decode with per-window auto-detect. Live windows are short
+    // (≤6s, VAD-endpointed) and always fit Whisper's native 30s context, so we decode the whole clip in
+    // ONE pass: no `chunk_length_s` stitching and `return_timestamps:false` so the decoder never spends
+    // generation steps emitting <|t|> timestamp tokens we don't use. Both cut per-window decode latency
+    // with zero accuracy cost — chunking only ever mattered for long files we never produce here.
+    // `probing` (un-pinned decode) is now reachable ONLY while still un-pinned AND in 'auto' mode —
+    // once probePinned (an external 'pinLanguage' message) or an explicit user language applies,
+    // transformers.js's real "always defaults to English on an un-pinned call" behavior (see the block
+    // comment above) makes periodic un-pinned probing actively harmful, not just unnecessary.
+    windowCount += 1
+    const probing =
+      !probePinned &&
+      !tentative &&
+      userLanguage === 'auto' &&
+      (switchRun !== null || (activeLang !== null && windowCount % PROBE_EVERY === 0))
+    const opts: Record<string, unknown> = { return_timestamps: false }
+    const vocab = Array.isArray(msg.vocabulary) ? normalizeAsrVocabulary(msg.vocabulary) : activeVocabulary
+    const prompt = vocab.length > 0 ? buildWhisperInitialPrompt(vocab) : ''
+    let built: { ids: number[]; promptText: string } | null = null
+    if (activeLang && !probing) {
+      const langToken = activeLang.toLowerCase()
+      built = prompt ? buildWhisperDecoderInputIds(asr, prompt, langToken, 'transcribe') : null
+      if (built) {
+        opts.decoder_input_ids = built.ids
+      } else {
+        opts.language = langToken
         opts.task = 'transcribe'
       }
-      const out: any = await asr(msg.audio, opts)
-      const text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out?.text || '').trim()
-      if (text) followLanguage(text)
-      post({ type: 'text', text, speaker, partial: !!msg.partial })
-    } catch (err) {
-      // Same rule as the load-failure branch above, which this used to ignore: the engine's own text
-      // ("Aborted(). Build with -sASSERTIONS for more info.", "memory access out of bounds") is a WASM
-      // stack fragment, not something a user mid-meeting can act on — and it landed in the live danger
-      // banner, which has no dismiss control. Raw detail goes to the log post; the user gets one fixed
-      // line, which listen.ts retracts by exact match on the next window that decodes. Deliberately NOT
-      // silent (an empty text reply): a permanently dead WASM module would then produce an empty
-      // transcript with no signal anywhere.
-      post({ type: 'log', message: `ASR window failed: ${String((err as Error)?.message || err)}` })
-      post({ type: 'error', message: 'Part of the audio could not be transcribed. Transcription is continuing.', speaker })
     }
+    const out: any = await asr(msg.audio, opts)
+    let text = (Array.isArray(out) ? out.map((o) => o.text).join(' ') : out?.text || '').trim()
+    if (built) text = stripWhisperPromptPrefix(text, built.promptText)
+    if (text && isFaintAudioHallucination(text, pcmRms(msg.audio), vocab)) text = ''
+    if (text) followLanguage(text)
+    post({ type: 'text', text, speaker, partial: !!msg.partial })
+  } catch (err) {
+    // Same rule as the load-failure branch above, which this used to ignore: the engine's own text
+    // ("Aborted(). Build with -sASSERTIONS for more info.", "memory access out of bounds") is a WASM
+    // stack fragment, not something a user mid-meeting can act on — and it landed in the live danger
+    // banner, which has no dismiss control. Raw detail goes to the log post; the user gets one fixed
+    // line, which listen.ts retracts by exact match on the next window that decodes. Deliberately NOT
+    // silent (an empty text reply): a permanently dead WASM module would then produce an empty
+    // transcript with no signal anywhere.
+    post({ type: 'log', message: `ASR window failed: ${String((err as Error)?.message || err)}` })
+    post({
+      type: 'error',
+      message: 'Part of the audio could not be transcribed. Transcription is continuing.',
+      speaker
+    })
   }
 }

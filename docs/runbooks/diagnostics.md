@@ -16,7 +16,7 @@ in [`README.md`](../../README.md)):
 
 ## 2. The support bundle
 
-Settings → About → Diagnostics offers **Export diagnostics bundle**. It asks where to save, then copies the logs, the crash records, the boot
+Settings → Privacy → Usage offers **Export diagnostics bundle**. It asks where to save, then copies the logs, the crash records, the boot
 sentinel and a `MANIFEST.txt` listing exactly which files made it. A locked or missing file is skipped and the manifest shows
 that. The export is gated like every privileged channel (sender check and sign-in). A user sends the folder; nobody asks
 for a transcript.
@@ -30,12 +30,28 @@ its first `app.started` onward, with per-UTC-day buckets and the soak counts: st
 sidecars reaped (by reason, and after an unclean exit), reveal no-ops (`already-visible` or `failed`) and brain-index
 quarantines.
 
+### The diagnostics zip on an issue report
+
+A report sent by email, or saved to disk, with **Include logs** on (the default, crash reports too) also carries
+`diagnostics-<ticket id>.zip`. It sits in the ticket folder (`Downloads/Metis-Ticket-<ticket id>/`) and is attached to the
+.eml; with Outlook Web or mailto the message body names it and the folder is revealed, so attach it by hand. Saved
+reports write it next to `report.json` through the save dialog. The report preview lists every entry with its size and
+redaction count before anything leaves.
+
+Inside: the same redacted files as the bundle above (logs, `crash-*.log`, `audit.log`, state and sentinel files, two stall
+samples, upgrade receipts), each long log cut to its newest 8 MB with a `[metis: truncated` line first, plus `MANIFEST.txt`
+(files, sizes, redaction counts, cuts) and `README.txt` (version, platform, report id, crash state, where to start). The
+zip stays under about 5 MB (so the base64 .eml stays near 7 MB); it is built off the main thread. Excluded: meeting transcripts, `.brain`, the wiki mirror, `settings.json` and minidumps (they
+hold process memory; the README lists their names and sizes only).
+
+Reports sent through the Operator carry the tail-cut logs only (at most 256 KB); the zip goes by email or save.
+
 ## 3. Prove the audit trail is intact
 
 The audit log's chain is verified offline. Point the tool at a bundle's logs folder (or run it with no argument on the
 machine itself):
 
-```bash verify-dry
+```bash
 node scripts/verify-audit-log.mjs
 node scripts/verify-audit-log.mjs <logs-dir>
 ```
@@ -49,8 +65,7 @@ A packaged-app problem is reproduced through the hosted lanes in the [QA runbook
 fresh profile and upload a content-free report. Tests and the app are never run on the owner's Mac (decision D-28).
 The resource census writes only process names, counts and timings:
 
-```bash verify-dry
-node scripts/qa/packaged-smoke.mjs
+```bash
 node scripts/qa/census/run.mjs
 ```
 

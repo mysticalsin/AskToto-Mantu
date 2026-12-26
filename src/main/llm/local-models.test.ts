@@ -75,7 +75,7 @@ const mockAppGetPath = app.getPath as ReturnType<typeof vi.fn>
 async function hkMRamFloorOverride(): Promise<HkMRamFloorOverride> {
   let override: HkMRamFloorOverride | undefined
   const modules = {
-    ensureLocalRuntimeStarted: async (_id: string, _vision?: boolean, _gate?: () => boolean, token?: HkMRamFloorOverride) => {
+    ensureLocalRuntimeStarted: async (_id: string, _gate?: () => boolean, token?: HkMRamFloorOverride) => {
       override = token
     }
   } as unknown as HkMModules
@@ -123,8 +123,9 @@ describe('bundled local model runtime', () => {
       // or tag ref would let upstream move the bytes underneath us, so require a 40-hex commit in the
       // path so the revision cannot change, and https so it cannot be downgraded.
       expect(LOCAL_MODELS.length).toBeGreaterThan(0)
+      expect(LOCAL_MODELS[0].id).toBe('superwhisper-s1-mini')
       for (const model of LOCAL_MODELS) {
-        expect(model.id).toMatch(/^qwen3\.5-/)
+        expect(model.id).toMatch(/^[a-z0-9][a-z0-9.-]*$/)
         expect(model.label).toBeTruthy()
         expect(model.ctxSize).toBeGreaterThan(0)
         expect(model.minTotalRamGB).toBeGreaterThan(0)
@@ -141,10 +142,10 @@ describe('bundled local model runtime', () => {
 
     it('keeps the verified byte sizes and sha256 pins for both files', () => {
       const model = LOCAL_MODELS[0]
-      expect(model.gguf.bytes).toBe(558772480)
-      expect(model.gguf.sha256).toBe('3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5')
-      expect(model.mmproj.bytes).toBe(204987232)
-      expect(model.mmproj.sha256).toBe('56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453')
+      expect(model.gguf.bytes).toBe(484219808)
+      expect(model.gguf.sha256).toBe('3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634')
+      expect(model.mmproj.bytes).toBe(484219808)
+      expect(model.mmproj.sha256).toBe('3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634')
     })
 
     it('keeps the download OUT of this module — it owns pins and paths only', () => {
@@ -158,10 +159,10 @@ describe('bundled local model runtime', () => {
 
   describe('runtime paths', () => {
     it('uses userData/local-llm/models in development and tests', () => {
-      expect(modelPaths('qwen3.5-0.8b')).toEqual({
-        dir: join(userData, 'local-llm', 'models', 'qwen3.5-0.8b'),
-        gguf: join(userData, 'local-llm', 'models', 'qwen3.5-0.8b', 'model.gguf'),
-        mmproj: join(userData, 'local-llm', 'models', 'qwen3.5-0.8b', 'mmproj.gguf'),
+      expect(modelPaths('superwhisper-s1-mini')).toEqual({
+        dir: join(userData, 'local-llm', 'models', 'superwhisper-s1-mini'),
+        gguf: join(userData, 'local-llm', 'models', 'superwhisper-s1-mini', 'model.gguf'),
+        mmproj: join(userData, 'local-llm', 'models', 'superwhisper-s1-mini', 'mmproj.gguf'),
         // Carried with the paths so the spawn is fully described by one object (local-runtime ModelPaths).
         // Sizing is machine-aware (spawnProfileFor), so assert the shape rather than pinning this host's
         // RAM — the exact values are covered by local-spawn-profile.test.ts.
@@ -177,15 +178,15 @@ describe('bundled local model runtime', () => {
       Object.defineProperty(process, 'resourcesPath', { configurable: true, value: resourcesPath })
 
       // Runtime reads the installed compact payload. Its downloader must never write into the bundle.
-      expect(modelPaths('qwen3.5-0.8b')).toEqual({
-        dir: join(resourcesPath, 'local-llm', 'models', 'qwen3.5-0.8b'),
-        gguf: join(resourcesPath, 'local-llm', 'models', 'qwen3.5-0.8b', 'model.gguf'),
-        mmproj: join(resourcesPath, 'local-llm', 'models', 'qwen3.5-0.8b', 'mmproj.gguf'),
+      expect(modelPaths('superwhisper-s1-mini')).toEqual({
+        dir: join(resourcesPath, 'local-llm', 'models', 'superwhisper-s1-mini'),
+        gguf: join(resourcesPath, 'local-llm', 'models', 'superwhisper-s1-mini', 'model.gguf'),
+        mmproj: join(resourcesPath, 'local-llm', 'models', 'superwhisper-s1-mini', 'mmproj.gguf'),
         ctxSize: expect.any(Number),
         parallel: expect.any(Number),
         gpuLayers: expect.any(Number)
       })
-      expect(modelPaths('qwen3.5-4b').dir).toBe(join(userData, 'local-llm', 'models', 'qwen3.5-4b'))
+      expect(modelPaths('mistral-voxtral-4b').dir).toBe(join(userData, 'local-llm', 'models', 'mistral-voxtral-4b'))
     })
 
     it('rejects the removed 2B model id', () => {
@@ -198,14 +199,14 @@ describe('bundled local model runtime', () => {
       setTotalMemGB(2)
       let thrown: unknown
       try {
-        assertRamOk('qwen3.5-0.8b')
+        assertRamOk('superwhisper-s1-mini')
       } catch (error) {
         thrown = error
       }
 
       expect(thrown).toBeInstanceOf(InsufficientRamError)
       const error = thrown as InsufficientRamError
-      expect(error.modelId).toBe('qwen3.5-0.8b')
+      expect(error.modelId).toBe('superwhisper-s1-mini')
       expect(error.requiredGB).toBe(8)
       expect(error.availableGB).toBeCloseTo(2, 1)
       expect(error.suggestion).toBeUndefined()
@@ -213,7 +214,7 @@ describe('bundled local model runtime', () => {
 
     it('allows a machine meeting the minimum', () => {
       setTotalMemGB(8)
-      expect(() => assertRamOk('qwen3.5-0.8b')).not.toThrow()
+      expect(() => assertRamOk('superwhisper-s1-mini')).not.toThrow()
     })
 
     it('treats an advertised 8 GB machine (7.45 GiB raw) as eligible, not under-floor', () => {
@@ -221,19 +222,23 @@ describe('bundled local model runtime', () => {
       // minTotalRamGB: 8 used to skip the first-run fetch entirely.
       ramState.totalMemBytes = 8e9
       expect(advertisedRamGB()).toBe(8)
-      expect(() => assertRamOk('qwen3.5-0.8b')).not.toThrow()
-      expect(() => assertRamOk('qwen3.5-4b')).not.toThrow()
-      expect(bestModelForMachine().id).toBe('qwen3.5-4b')
+      expect(() => assertRamOk('superwhisper-s1-mini')).not.toThrow()
+      expect(() => assertRamOk('mistral-voxtral-4b')).toThrow(InsufficientRamError)
+      expect(bestModelForMachine().id).toBe('superwhisper-s1-mini')
       expect(listModels()[0].unavailableReason).not.toBe('insufficient-ram')
+      ramState.totalMemBytes = 15.5 * 1024 ** 3
+      expect(advertisedRamGB()).toBe(16)
+      expect(() => assertRamOk('mistral-voxtral-4b')).not.toThrow()
+      expect(bestModelForMachine().id).toBe('mistral-voxtral-4b')
     })
 
     // M2-0460: hosted macOS runners expose exactly 7 GiB. The user-facing gate stays as it is: 7 GiB refuses, the
     // 8 GB class allows.
     it('refuses a 7 GiB machine and allows an 8 GiB machine', () => {
       setTotalMemGB(7)
-      expect(() => assertRamOk('qwen3.5-0.8b')).toThrow(InsufficientRamError)
+      expect(() => assertRamOk('superwhisper-s1-mini')).toThrow(InsufficientRamError)
       setTotalMemGB(8)
-      expect(() => assertRamOk('qwen3.5-0.8b')).not.toThrow()
+      expect(() => assertRamOk('superwhisper-s1-mini')).not.toThrow()
     })
 
     // M2-0460's HK-M lift, now a caller of the one qaHostFloorOverride gate (M2-0482).
@@ -254,13 +259,13 @@ describe('bundled local model runtime', () => {
 
       it('lets the HK-M model start past the floor on a 7 GiB packaged QA host, and records it', async () => {
         const override = await hkMRamFloorOverride()
-        expect(() => assertRamOk('qwen3.5-0.8b')).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini')).toThrow(InsufficientRamError)
         // The token alone lifts nothing: only the armed gate does.
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).toThrow(InsufficientRamError)
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).not.toThrow()
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).not.toThrow()
         expect(auditLog).toHaveBeenCalledWith('hk-m.ram-floor-override', {
-          modelId: 'qwen3.5-0.8b',
+          modelId: 'superwhisper-s1-mini',
           advertisedGB: 7,
           requiredGB: 8,
           totalmemBytes: 7 * 1024 ** 3
@@ -273,36 +278,36 @@ describe('bundled local model runtime', () => {
         // The cold-start verification carries it too: with no bundle on disk the start now fails on the files,
         // not on the RAM floor.
         armQaHostFloorOverride({}, false, userData)
-        await expect(verifyIntegrity('qwen3.5-0.8b')).rejects.toBeInstanceOf(InsufficientRamError)
-        await expect(verifyIntegrity('qwen3.5-0.8b', override)).rejects.toBeInstanceOf(InsufficientRamError)
+        await expect(verifyIntegrity('superwhisper-s1-mini')).rejects.toBeInstanceOf(InsufficientRamError)
+        await expect(verifyIntegrity('superwhisper-s1-mini', override)).rejects.toBeInstanceOf(InsufficientRamError)
         armGateFromProcess()
-        await expect(verifyIntegrity('qwen3.5-0.8b', override)).rejects.toBeInstanceOf(InvalidBundledModelError)
+        await expect(verifyIntegrity('superwhisper-s1-mini', override)).rejects.toBeInstanceOf(InvalidBundledModelError)
       })
 
       it('lifts any start of an armed HK-M process, but marks only the hook\'s own start', () => {
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b')).not.toThrow()
-        expect(() => assertRamOk('qwen3.5-0.8b', { kind: 'hk-m-ram-floor' })).not.toThrow()
+        expect(() => assertRamOk('superwhisper-s1-mini')).not.toThrow()
+        expect(() => assertRamOk('superwhisper-s1-mini', { kind: 'hk-m-ram-floor' })).not.toThrow()
         expect(auditLog).not.toHaveBeenCalledWith('hk-m.ram-floor-override', expect.anything())
       })
 
       it('refuses a look-alike token, and the real one outside the HK-M gate', async () => {
         const override = await hkMRamFloorOverride()
-        expect(() => assertRamOk('qwen3.5-0.8b', { kind: 'hk-m-ram-floor' })).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini', { kind: 'hk-m-ram-floor' })).toThrow(InsufficientRamError)
         Object.defineProperty(app, 'isPackaged', { configurable: true, value: false })
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).toThrow(InsufficientRamError)
         Object.defineProperty(app, 'isPackaged', { configurable: true, value: true })
         vi.stubEnv('METIS_HK_M_SCENARIO', '')
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).toThrow(InsufficientRamError)
         vi.stubEnv('METIS_HK_M_SCENARIO', 'model-starting')
         vi.stubEnv('ASKTOTO_USERDATA', '')
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).toThrow(InsufficientRamError)
         vi.stubEnv('ASKTOTO_USERDATA', userData)
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).toThrow(InsufficientRamError)
         expect(auditLog).not.toHaveBeenCalledWith('hk-m.ram-floor-override', expect.anything())
         expect(auditLog).not.toHaveBeenCalledWith('local.host-floor-override', expect.anything())
       })
@@ -311,7 +316,7 @@ describe('bundled local model runtime', () => {
         setTotalMemGB(8)
         const override = await hkMRamFloorOverride()
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b', override)).not.toThrow()
+        expect(() => assertRamOk('superwhisper-s1-mini', override)).not.toThrow()
         expect(auditLog).not.toHaveBeenCalledWith('hk-m.ram-floor-override', expect.anything())
         expect(auditLog).not.toHaveBeenCalledWith('local.host-floor-override', expect.anything())
       })
@@ -333,15 +338,15 @@ describe('bundled local model runtime', () => {
       })
 
       it('the explicit env alone never lifts the floor: only the armed gate does', () => {
-        expect(() => assertRamOk('qwen3.5-0.8b')).toThrow(InsufficientRamError)
+        expect(() => assertRamOk('superwhisper-s1-mini')).toThrow(InsufficientRamError)
         armGateFromProcess()
-        expect(() => assertRamOk('qwen3.5-0.8b')).not.toThrow()
+        expect(() => assertRamOk('superwhisper-s1-mini')).not.toThrow()
       })
 
       it('emits one content-free local.host-floor-override per process, and no HK-M marker outside an HK-M row', () => {
         armGateFromProcess()
-        assertRamOk('qwen3.5-0.8b')
-        assertRamOk('qwen3.5-0.8b')
+        assertRamOk('superwhisper-s1-mini')
+        assertRamOk('superwhisper-s1-mini')
         const overrides = vi.mocked(auditLog).mock.calls.filter(([event]) => event === 'local.host-floor-override')
         expect(overrides).toEqual([
           ['local.host-floor-override', { floor: 'advertised-ram', hostTotalBytes: 7 * 1024 ** 3, hostAvailableBytes: expect.any(Number) }]
@@ -453,29 +458,29 @@ describe('bundled local model runtime', () => {
   describe('cold-start integrity verification', () => {
     it('enforces the RAM gate before llama-server can load the bundled files', async () => {
       setTotalMemGB(2)
-      await expect(verifyIntegrity('qwen3.5-0.8b')).rejects.toBeInstanceOf(InsufficientRamError)
+      await expect(verifyIntegrity('superwhisper-s1-mini')).rejects.toBeInstanceOf(InsufficientRamError)
     })
 
     it('reports missing files as a pending first-run download, not a broken install', async () => {
-      await expect(verifyIntegrity('qwen3.5-0.8b')).rejects.toThrow(/not downloaded yet/)
+      await expect(verifyIntegrity('superwhisper-s1-mini')).rejects.toThrow(/not downloaded yet/)
     })
 
     it('detects corruption against the pinned sha256 without deleting installed resources', async () => {
-      const paths = modelPaths('qwen3.5-0.8b')
+      const paths = modelPaths('superwhisper-s1-mini')
       mkdirSync(paths.dir, { recursive: true })
       writeFileSync(paths.gguf, Buffer.from('corrupt gguf content'))
       writeFileSync(paths.mmproj, Buffer.from('corrupt mmproj content'))
 
       let thrown: unknown
       try {
-        await verifyIntegrity('qwen3.5-0.8b')
+        await verifyIntegrity('superwhisper-s1-mini')
       } catch (error) {
         thrown = error
       }
 
       expect(thrown).toBeInstanceOf(ChecksumMismatchError)
       const error = thrown as ChecksumMismatchError
-      expect(error.modelId).toBe('qwen3.5-0.8b')
+      expect(error.modelId).toBe('superwhisper-s1-mini')
       expect(error.file).toBe('gguf')
       expect(error.expectedSha256).toBe(LOCAL_MODELS[0].gguf.sha256)
       expect(error.actualSha256).toBe(createHash('sha256').update('corrupt gguf content').digest('hex'))

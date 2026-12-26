@@ -23,12 +23,19 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       return (
         <div className="mx-auto max-w-xl px-6 py-16 text-center">
           <p className="text-sm text-rose-300">This view hit an error and couldn&rsquo;t render.</p>
-          <p className="mt-2 break-words text-xs text-white/40 [overflow-wrap:anywhere]">
+          <p className="mt-2 break-words text-xs text-white/60 [overflow-wrap:anywhere]">
             {this.state.error.message}
           </p>
-          <p className="mt-3 text-xs text-white/50">
-            Switch tabs or reload. The rest of the dashboard is unaffected.
+          <p className="mt-3 text-xs text-white/60">
+            Switch tabs or try again. The rest of the dashboard is unaffected.
           </p>
+          <button
+            type="button"
+            onClick={() => this.setState({ error: null })}
+            className="mt-4 rounded-md border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white/85 transition-colors hover:border-mantu/50 hover:bg-mantu/20"
+          >
+            Try again
+          </button>
         </div>
       )
     }

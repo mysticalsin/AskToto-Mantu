@@ -36,7 +36,7 @@ export function Related({ file, onOpen }: { file: string; onOpen: (file: string)
           {data.topics.map((t) => (
             <span
               key={t}
-              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]"
+              className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
             >
               {t}
             </span>
@@ -52,7 +52,7 @@ export function Related({ file, onOpen }: { file: string; onOpen: (file: string)
         >
           <span className="truncate text-[12px] text-[color:var(--color-ink)]">{n.title}</span>
           {n.via.length > 0 && (
-            <span className="truncate text-[10px] text-[color:var(--color-ink-3)]">via {n.via.join(', ')}</span>
+            <span className="truncate text-[11px] text-[color:var(--color-ink-3)]">via {n.via.join(', ')}</span>
           )}
         </button>
       ))}

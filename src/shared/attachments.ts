@@ -9,13 +9,13 @@ import { z } from 'zod'
  * any other target is refused out loud instead of going to the wrong place.
  */
 
-/** PROPOSED (G54, awaiting owner confirmation): at most this many files per turn. */
+/** Owner-confirmed 2026-11-12 (G54): at most this many files per turn. */
 export const ATTACHMENT_MAX_FILES = 10
-/** PROPOSED: the largest single file main will read. */
+/** the largest single file main will read. */
 export const ATTACHMENT_MAX_FILE_BYTES = 25 * 1024 * 1024
-/** PROPOSED: the largest total a single turn may carry. */
+/** the largest total a single turn may carry. */
 export const ATTACHMENT_MAX_TURN_BYTES = 50 * 1024 * 1024
-/** PROPOSED: a turn carries one image at most (the ask has one image slot). */
+/** a turn carries one image at most (the ask has one image slot). */
 export const ATTACHMENT_MAX_IMAGES = 1
 
 /** Readable as text and quoted into the turn as a `document` record (data, never an instruction). */
@@ -30,6 +30,20 @@ export const ATTACHMENT_TEXT_EXTENSIONS = [
   'yml',
   'log',
   'xml'
+] as const
+/** Rich office, PDF, email, and markup documents normalized offline to bounded Markdown in main. */
+export const ATTACHMENT_DOCUMENT_EXTENSIONS = [
+  'pdf',
+  'docx',
+  'pptx',
+  'xlsx',
+  'odt',
+  'ods',
+  'odp',
+  'eml',
+  'html',
+  'htm',
+  'svg'
 ] as const
 /** Read as a picture; checked against its magic bytes, not its name. */
 export const ATTACHMENT_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp'] as const
@@ -108,7 +122,7 @@ export function attachmentRefusalCopy(reason: AttachmentRefusal, name?: string):
   const file = name ? `"${name}"` : 'This file'
   switch (reason) {
     case 'unsupported-type':
-      return `${file} is a type Métis cannot read yet. Text files and images work.`
+      return `${file} is a type Métis cannot read yet. Documents, text files and images work.`
     case 'too-large':
       return `${file} is larger than ${mib(ATTACHMENT_MAX_FILE_BYTES)}.`
     case 'empty':

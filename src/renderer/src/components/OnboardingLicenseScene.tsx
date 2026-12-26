@@ -71,8 +71,8 @@ export function ActLicense({
         <p className="m-0 text-[11px] font-medium uppercase tracking-[0.14em] text-[color:var(--color-ink-3)]">
           One more thing
         </p>
-        <h2 className="m-0 text-[22px] font-semibold text-[color:var(--color-ink)]">Activate your license</h2>
-        <p className="m-0 max-w-[380px] text-[12.5px] leading-snug text-[color:var(--color-ink-2)]">
+        <h2 className="m-0 text-[18px] font-semibold text-[color:var(--color-ink)]">Activate your license</h2>
+        <p className="m-0 max-w-[380px] text-[13px] leading-snug text-[color:var(--color-ink-2)]">
           Your organization runs its own license server. Paste the key you were given. No key yet? You can still
           continue on a trial and activate later from Settings.
         </p>

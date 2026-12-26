@@ -44,12 +44,15 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
   const turnIo = memoryIo()
   const current = { scope }
   const clock = { now: 1_000_000 }
+  /** askSaveConversations: on by default here so the service tests exercise writes; flip it to test the off default. */
+  const settings = { saveConversations: true }
   const wsIo = memoryIo()
   const wsAudits: Array<{ phase: WorkspaceAuditPhase; detail: object }> = []
   const assistants: Array<{ id: string; archived: boolean; name?: string }> = [
     { id: 'sys-general', archived: false, name: 'General' }
   ]
   const meetings: string[] = ['m1.md']
+  const meetingsFolder = { answers: true }
   const remote = { epoch: 1, active: false, ttlMs: 7_200_000 }
   const audits: Array<{ phase: ConversationAuditPhase; detail: object }> = []
   const store = () => createConversationStore({ indexIo, turnIo, seal, open, scope: () => current.scope })
@@ -58,8 +61,9 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
       store: store(),
       scope: () => current.scope,
       now: () => clock.now,
+      saveEnabled: () => settings.saveConversations,
       assistants: async () => assistants,
-      meetings: async () => meetings,
+      meetings: async () => (meetingsFolder.answers ? meetings : null),
       remote: () => remote,
       audit: (phase, detail) => audits.push({ phase, detail })
     })
@@ -70,7 +74,7 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
       scope: () => current.scope,
       now: () => clock.now,
       assistants: async () => assistants,
-      meetings: async () => meetings,
+      meetings: async () => (meetingsFolder.answers ? meetings : null),
       remote: () => remote,
       audit: (phase, detail) => wsAudits.push({ phase, detail })
     })
@@ -81,8 +85,10 @@ export function harness(scope: SealedScope | null = scopeOf(KEY_A, TENANT_1)) {
     wsAudits,
     current,
     clock,
+    settings,
     assistants,
     meetings,
+    meetingsFolder,
     remote,
     audits,
     store,

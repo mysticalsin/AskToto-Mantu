@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck } from 'lucide-react'
+import { Bell, Calendar, CircleCheck, ExternalLink, ShieldCheck, Video } from 'lucide-react'
 import type { AuthStatus, PublicSettings } from '@shared/ipc'
 import { AgendaView } from '../../components/AgendaView'
 import { InlineOrb } from '../../components/AgentStatus'
@@ -12,14 +12,14 @@ import { useConfirm } from '../../ui/confirm-context'
 import { notificationsView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
 import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
+import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
+import { microsoftAccountFromStatus } from '../../lib/microsoft-account'
+import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { useAdminSettings } from './settings-visibility'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
 // ---------------------------------------------------------------------------
-
-// Last Outlook auth status fetched this session — reused on remount so revisiting the Calendar tab
-// shows the prior connection state instantly instead of flashing a loading spinner again.
-let lastOutlookAuthStatus: AuthStatus | null = null
 
 /**
  * Calendar tab: Microsoft / Outlook (Entra SSO) calendar connection plus the meeting notification toggle.
@@ -34,7 +34,9 @@ export function CalendarTab({
   /** The app's full log-out (flushes a live meeting, then refreshes the sign-in gate). Without it, the bare IPC. */
   onSignOut?: () => void | Promise<void>
 }): JSX.Element {
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(lastOutlookAuthStatus)
+  // The Microsoft app ids (Entra client, tenant, domains) are set once by IT (specs/006-settings-focus, D-5).
+  const admin = useAdminSettings()
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [outlookBusy, setOutlookBusy] = useState(false)
   const [outlookErr, setOutlookErr] = useState<string | null>(null)
   const [showOutlookSetup, setShowOutlookSetup] = useState(false)
@@ -45,11 +47,6 @@ export function CalendarTab({
   // Guards state writes after unmount — signInOutlook awaits an unbounded OS-level OAuth flow, and the
   // user can switch to another Settings tab (unmounting this tab) before it resolves.
   const mountedRef = useRef(true)
-  useEffect(() => {
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
 
   const refreshOutlook = (): void => {
     void window.toto
@@ -57,13 +54,20 @@ export function CalendarTab({
       .then((v) => {
         if (!mountedRef.current) return
         setAuthStatus(v)
-        lastOutlookAuthStatus = v
       })
       .catch(() => {
         if (mountedRef.current) setAuthStatus(null)
       })
   }
-  useEffect(refreshOutlook, [])
+  // Development mounts the page twice. The flag has to be true again on the second run, or the
+  // status read is dropped and this card stays on the loading mark.
+  useEffect(() => {
+    mountedRef.current = true
+    refreshOutlook()
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // Locked when an org admin manages any of the three Entra IDs — mirrors the disabled+ManagedChip
   // pattern used elsewhere (e.g. temperature/overlayOpacity) so this flow can't falsely claim success
@@ -116,6 +120,7 @@ export function CalendarTab({
   }
 
   const signInOutlook = async (): Promise<void> => {
+    if (accountSurfaceForMicrosoftAuth(settings.microsoftAuth)) return
     setOutlookBusy(true)
     setOutlookErr(null)
     try {
@@ -146,7 +151,7 @@ export function CalendarTab({
   }
 
   const connectedPill = (
-    <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-primary)]">
+    <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-accent-text)]">
       <CircleCheck size={12} /> Connected
     </span>
   )
@@ -181,11 +186,18 @@ export function CalendarTab({
     )
   }
 
-  const isOutlookConnected = !!authStatus?.signedIn
+  const account = microsoftAccountFromStatus(authStatus)
+  const isOutlookConnected = account?.signedIn === true
+  const accountSurface = accountSurfaceForMicrosoftAuth(settings.microsoftAuth)
   // Meeting alerts show what the OS allows, with a way to fix it when it refuses (HIG).
   const { osState } = useSettingsOsState()
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
   const alertsHintId = useId()
+  const teamsNotice =
+    'On by default. When you start Listen and the call window shows a Teams meeting from your calendar, ' +
+    `Métis posts the Mantu recording and consent notice ("${TEAMS_NOTICE_TEXT}") with your selected language in that meeting's chat, as you. ` +
+    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app. ' +
+    'If the call cannot be matched, nothing is posted and Métis tells you.'
 
   return (
     <div className="flex flex-col gap-6">
@@ -193,7 +205,6 @@ export function CalendarTab({
       <Section title="Notifications" icon={Bell}>
         <ToggleRow
           label="Meeting alerts"
-          desc="Notify 1 minute before a scheduled meeting starts."
           on={alerts.on}
           onChange={(v) => void patch({ meetingNotifications: v })}
           disabled={settings.managedKeys.includes('meetingNotifications')}
@@ -201,14 +212,37 @@ export function CalendarTab({
           describedBy={alerts.hint ? alertsHintId : undefined}
         />
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
+        <ToggleRow
+          label="Auto record meetings"
+          desc="Automatically start recording when a calendar meeting begins. When off, Meeting alerts asks if you want to record."
+          on={settings.meetingAutoRecord ?? false}
+          onChange={(v) => void patch({ meetingAutoRecord: v })}
+          disabled={settings.managedKeys.includes('meetingAutoRecord')}
+          icon={Video}
+        />
+        <ToggleRow
+          label="Tell the Teams meeting chat"
+          desc={teamsNotice}
+          on={settings.teamsChatNotice === true}
+          onChange={(v) => void patch({ teamsChatNotice: v, teamsChatNoticeSetByUser: true })}
+          disabled={settings.managedKeys.includes('teamsChatNotice')}
+          icon={Calendar}
+        />
+        {/* No presence service, no join: promise nothing that cannot happen. */}
+        {!!settings.teamsPresenceUrl?.trim() && !!settings.teamsPresenceScope?.trim() && (
+          <ToggleRow
+            label="Join the call as Métis"
+            desc="Always on (legal minimum) for Microsoft Teams. Métis joins as a visible participant and asks for recording consent. On other calls, tell the others yourself."
+            on={true}
+            onChange={() => {}}
+            disabled={true}
+            icon={Video}
+          />
+        )}
       </Section>
 
       {/* Microsoft / Outlook */}
-      <Section
-        title="Microsoft / Outlook"
-        desc="Connect your work Microsoft account to see Outlook calendar events."
-        icon={Calendar}
-      >
+      <Section title="Microsoft / Outlook" icon={Calendar}>
         <div className="flex flex-col gap-2">
           {authStatus === null && <InlineOrb kind="connecting" />}
 
@@ -216,7 +250,7 @@ export function CalendarTab({
             <div className="cl-card flex items-center justify-between gap-3 px-3 py-2.5">
               <div className="flex items-center gap-2">
                 {connectedPill}
-                <span className="text-[12px] text-[color:var(--cl-foreground)]">{authStatus?.email}</span>
+                <span className="text-[12px] text-[color:var(--cl-foreground)]">{account?.email}</span>
               </div>
               <button
                 type="button"
@@ -228,7 +262,9 @@ export function CalendarTab({
             </div>
           )}
 
-          {!isOutlookConnected && authStatus?.configured && !showOutlookSetup && (
+          {accountSurface ? (
+            <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{SIGN_IN_TO_ENABLE}</p>
+          ) : !isOutlookConnected && authStatus?.configured && !showOutlookSetup ? (
             <div className="flex flex-col gap-2">
               <button
                 type="button"
@@ -243,29 +279,39 @@ export function CalendarTab({
                 <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
                   Restricted to @{authStatus.domain}.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowOutlookSetup(true)}
-                  className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
-                >
-                  Change IDs
-                </button>
+                {admin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOutlookSetup(true)}
+                    className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
+                  >
+                    Change IDs
+                  </button>
+                )}
               </div>
             </div>
+          ) : null}
+
+          {/* Without administrator settings, an unconfigured copy says who sets it up instead of asking for ids. */}
+          {!admin && authStatus !== null && !authStatus.configured && (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Microsoft sign-in is not set up on this copy of Métis yet. Your IT team sets it up, or turn on Show
+              administrator settings in About to enter the app ids.
+            </p>
           )}
 
           {/* Paste-in setup — shown when not configured, or when user clicks "Change IDs" */}
-          {authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
+          {admin && authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
             <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-3">
               <div className="flex items-start gap-2">
-                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                   Register an app in{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
+                    className="inline-flex items-center gap-0.5 text-[color:var(--color-accent-text)] underline underline-offset-2"
                   >
                     Microsoft Entra <ExternalLink size={10} />
                   </a>{' '}
@@ -295,7 +341,7 @@ export function CalendarTab({
                 '00000000-0000-0000-0000-000000000000',
                 'azureTenantId'
               )}
-              {idField('Allowed email domain', domain, setDomain, 'mantu.com', 'azureAllowedDomain')}
+              {idField('Allowed email domains', domain, setDomain, 'mantu.com, amaris.com', 'azureAllowedDomain')}
               {outlookErr && (
                 <span role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
                   {outlookErr}
@@ -338,7 +384,7 @@ export function CalendarTab({
 
       {/* Agenda preview — shown once the Outlook calendar is connected */}
       {isOutlookConnected && (
-        <Section title="Today's agenda" desc="Preview from your Outlook calendar." icon={Calendar}>
+        <Section title="Today's agenda" icon={Calendar}>
           <AgendaView />
         </Section>
       )}

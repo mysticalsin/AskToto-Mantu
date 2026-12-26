@@ -4,21 +4,18 @@ import {
   INTERVIEW_QUESTIONS,
   INTERVIEW_ROLE_OTHER_MAX_CHARS,
   INTERVIEW_STEP_COUNT,
-  draftPurpose,
   type InterviewAnswers,
   type InterviewView
 } from '@shared/onboarding-interview'
-import { BUILTIN_MODE_LABELS } from '@shared/ipc'
 import {
   INITIAL_INTERVIEW_STATE,
-  includedCount,
+  createDefaultAssistants,
   interviewReducer,
   saveRequestOf,
   type InterviewUiState
 } from '../lib/onboarding-interview'
 
 const SAVE_DEBOUNCE_MS = 300
-export const INTERVIEW_CREATE_ERROR = 'Métis couldn’t create these. Try again.'
 
 /**
  * Whether the role interview can run: main answers `ok` only when signed in with a memory partition open. The
@@ -28,15 +25,20 @@ export function useInterviewAvailability(): { available: boolean; view: Intervie
   const [view, setView] = useState<InterviewView | null>(null)
   useEffect(() => {
     let live = true
-    void window.toto.onboardingInterview
-      ?.load()
+    const stop = (): void => {
+      live = false
+    }
+    const load = window.toto?.onboardingInterview?.load
+    // A stand-in bridge can be truthy and still have no load. Calling it throws in this effect and
+    // React unmounts the tour, which is what blanked the step in the browser smoke.
+    if (typeof load !== 'function') return stop
+    void Promise.resolve()
+      .then(() => load())
       .then((result) => {
         if (live && result.ok) setView(result.view)
       })
       .catch(() => undefined)
-    return () => {
-      live = false
-    }
+    return stop
   }, [])
   return { available: view !== null, view }
 }
@@ -154,8 +156,8 @@ function InterviewProgress({ step }: { step: number }): JSX.Element {
 }
 
 /**
- * The role interview (G56, Opus design): four one-line questions, then "Here's your team", three editable
- * assistant cards created only through the G48 propose, exact preview, confirm path. Every transition is saved
+ * The role interview (G56): four one-line questions. Answering the last one creates the three default
+ * assistants through the G48 propose and confirm path, with no team slide. Every transition is saved
  * (debounced, flushed on unmount) so a quit resumes at the same question. A completed interview shows its
  * assistants instead of the questions, so Replay never creates them again.
  */
@@ -169,9 +171,8 @@ export function OnboardingInterviewScene({
   const [state, dispatch] = useReducer(interviewReducer, INITIAL_INTERVIEW_STATE, (s) =>
     interviewReducer(s, { type: 'restore', view: initial })
   )
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const [names, setNames] = useState<string[]>([])
+  const startedRef = useRef(false)
   const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; flush: () => void } | null>(null)
   const firstRef = useRef(true)
 
@@ -221,31 +222,24 @@ export function OnboardingInterviewScene({
     }
   }, [state.status, state.createdIds])
 
-  const create = async (): Promise<void> => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      const api = window.toto.onboardingInterview
-      // A proposal lives ten minutes in main and is gone after a restart: re-propose once on those refusals.
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const proposed = await api.propose(state.drafts)
-        if (!proposed.ok) break
-        const confirmed = await api.confirm(proposed.proposalId, proposed.previewHash)
-        if (confirmed.ok) {
-          dispatch({ type: 'confirmed', createdIds: confirmed.view.createdIds })
-          onContinue(confirmed.view.createdIds.length)
-          return
-        }
-        if (confirmed.reason !== 'unknown-proposal' && confirmed.reason !== 'expired') break
-      }
-      setError(INTERVIEW_CREATE_ERROR)
-    } catch {
-      setError(INTERVIEW_CREATE_ERROR)
-    } finally {
-      setBusy(false)
+  useEffect(() => {
+    if (state.status === 'complete') return
+    // Start over returns to the questions. A ref left true would show the quiet line and never continue.
+    if (state.status !== 'declined' && state.step < INTERVIEW_PROPOSAL_STEP) {
+      startedRef.current = false
+      return
     }
-  }
+    if (startedRef.current) return
+    startedRef.current = true
+    if (state.status === 'declined') {
+      onContinue(0)
+      return
+    }
+    void createDefaultAssistants(state.answers, window.toto?.onboardingInterview).then((createdIds) => {
+      if (createdIds.length > 0) dispatch({ type: 'confirmed', createdIds })
+      onContinue(createdIds.length)
+    })
+  }, [state.answers, state.status, state.step, onContinue])
 
   if (state.status === 'complete') {
     return (
@@ -271,7 +265,7 @@ export function OnboardingInterviewScene({
     )
   }
 
-  if (state.step < INTERVIEW_PROPOSAL_STEP) {
+  if (state.status !== 'declined' && state.step < INTERVIEW_PROPOSAL_STEP) {
     return (
       <div className="onboard-interview flex flex-col items-center">
         <QuestionStep
@@ -284,77 +278,9 @@ export function OnboardingInterviewScene({
     )
   }
 
-  const count = includedCount(state)
   return (
-    <div key="interview-team" className="scene-enter onboard-interview flex flex-col items-center gap-5">
-      <div className="onboard-act4-heading flex flex-col items-center gap-2">
-        <p className="onboard-act4-kicker">
-          {state.restored ? 'Picking up where you left off' : 'Based on your answers'}
-        </p>
-        <h2 className="onboard-act4-title">Here’s your team</h2>
-        <p className="onboard-act4-lead">Rename any of them, or leave one out. Change them anytime in Settings.</p>
-      </div>
-      <div className="onboard-persona-row">
-        {state.drafts.map((draft, index) => (
-          <div key={index} className={'onboard-interview-card' + (draft.include ? ' is-selected' : '')}>
-            <input
-              type="text"
-              aria-label={`Assistant ${index + 1} name`}
-              value={draft.name}
-              maxLength={60}
-              onChange={(e) => dispatch({ type: 'edit', index, patch: { name: e.target.value } })}
-              className="onboard-interview-name no-drag focus-ring"
-            />
-            <p className="onboard-persona-vibe">{BUILTIN_MODE_LABELS[draft.base]}</p>
-            <p className="onboard-persona-changes">{draftPurpose(state.answers, index)}</p>
-            <label className="onboard-interview-include no-drag">
-              <input
-                type="checkbox"
-                checked={draft.include}
-                onChange={(e) => dispatch({ type: 'edit', index, patch: { include: e.target.checked } })}
-              />
-              Include
-            </label>
-          </div>
-        ))}
-      </div>
-      {error && (
-        <p role="alert" className="onboard-interview-error">
-          {error}
-        </p>
-      )}
-      <div className="flex items-center gap-4">
-        <button
-          type="button"
-          onClick={() => dispatch({ type: 'back' })}
-          className="onboard-interview-text no-drag focus-ring"
-        >
-          Back
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            // Saved directly: the scene unmounts in the same render, before the debounced save could run.
-            if (pendingRef.current) clearTimeout(pendingRef.current.timer)
-            pendingRef.current = null
-            const declined = interviewReducer(state, { type: 'decline' })
-            void window.toto.onboardingInterview?.save(saveRequestOf(declined)).catch(() => undefined)
-            dispatch({ type: 'decline' })
-            onContinue(0)
-          }}
-          className="onboard-interview-text no-drag focus-ring"
-        >
-          Not now
-        </button>
-        <button
-          type="button"
-          disabled={count === 0 || busy || state.drafts.some((d) => d.include && d.name.trim() === '')}
-          onClick={() => void create()}
-          className={'onboard-cta no-drag focus-ring' + (count === 0 || busy ? ' onboard-cta--muted' : '')}
-        >
-          {busy ? 'Creating…' : `Create ${count} assistant${count === 1 ? '' : 's'}`}
-        </button>
-      </div>
-    </div>
+    <p role="status" className="onboard-act4-lead">
+      {state.status === 'declined' ? 'Continuing.' : 'Setting up your assistants.'}
+    </p>
   )
 }

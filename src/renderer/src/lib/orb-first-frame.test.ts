@@ -56,7 +56,7 @@ describe('paintOrbFirstFrame (package engine, not a rewrite)', () => {
     vi.unstubAllGlobals()
   })
 
-  it('uses the package static pose when reduced-motion is on', () => {
+  it('reads reduced-motion and does not throw (package static pose by default)', () => {
     const matchMedia = vi.fn().mockReturnValue({ matches: true })
     vi.stubGlobal('matchMedia', matchMedia)
     const canvas = stubCanvas()

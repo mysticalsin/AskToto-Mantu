@@ -11,6 +11,7 @@ import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
 import {
   brainBackfillProgress,
   enqueueIngest,
+  reconcileMeetingsInBackground,
   requestBackfill,
   requestBackfillRun,
   resumeBackfillIfPending,
@@ -159,6 +160,31 @@ describe('M2-0033 maintenance gate for background ingest', () => {
     }
   })
 
+  it('a changed meeting that waits out the quiet period costs one of the runs of the day, not one every minute', async () => {
+    writeMeeting('a.md', 'words from another computer')
+    await writeIndex(getSettings(), {
+      ...readIndex(getSettings()),
+      ingested: { 'a.md': { at: Date.now(), ok: true, sourceVersion: 'older' } }
+    } as never)
+    uptime = 0
+    startGate('clean')
+
+    for (let tick = 0; tick < 4; tick += 1) {
+      await reconcileMeetingsInBackground()
+      await vi.waitFor(() => expect(brainBackfillProgress().total).toBe(1), { timeout: 10_000 })
+      await settleBrainWritesForTests()
+    }
+    expect(createStreamMock).not.toHaveBeenCalled()
+    expect(readIndex(getSettings()).dailyRunCount).toBe(1)
+
+    uptime = 120_000
+    scheduled[0].run()
+    await releaseHeldWork()
+    expect(createStreamMock).toHaveBeenCalledTimes(1)
+    expect(readIndex(getSettings()).ingested['a.md']).toMatchObject({ ok: true })
+    expect(readIndex(getSettings()).ingested['a.md']?.sourceVersion).not.toBe('older')
+  })
+
   it('EX-2: in the boot quiet period, resume and reconcile queue work but call no model; firing the quiet-period wake at 120 s starts it and audits window-open with uptimeMs >= 120000', async () => {
     uptime = 0
     startGate('clean')
@@ -299,5 +325,17 @@ describe('M2-0033 maintenance gate for background ingest', () => {
     expect(indexed?.sourceRootId).toBe(receipts.sourceRootId)
     expect(createStreamMock.mock.calls.length - providerCallsBeforeRepair).toBe(0)
     expect(createStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('EX-2: a user Retry during the quiet period promotes an in-flight boot source-refresh rebuild to user work', async () => {
+    uptime = 0
+    startGate('clean')
+    writeMeeting('refresh-user.md')
+    await writeIndex(getSettings(), { ...readIndex(getSettings()), sourceRefreshRequested: true, replayPending: false })
+    await resumeBackfillIfPending()
+    expect(createStreamMock).not.toHaveBeenCalled()
+    await requestBackfillRun({ force: true, ...userTrigger })
+    await vi.waitFor(() => expect(createStreamMock).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    await releaseHeldWork()
   })
 })

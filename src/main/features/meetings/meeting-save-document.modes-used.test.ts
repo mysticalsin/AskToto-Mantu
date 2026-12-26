@@ -8,6 +8,9 @@ describe('modesUsed frontmatter', () => {
     ])
   })
   it('is absent when no modes were recorded', () => {
+    expect(modesUsedFrontmatter(['recruiting', 'interview', 'negotiation'])).toEqual([
+      'modesUsed: [interview, sales]'
+    ])
     expect(modesUsedFrontmatter(undefined)).toEqual([])
     expect(modesUsedFrontmatter([])).toEqual([])
   })

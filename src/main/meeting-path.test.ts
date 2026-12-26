@@ -17,4 +17,22 @@ describe('safeMeetingBasename', () => {
       expect(safeMeetingBasename(bad)).toBeNull()
     }
   })
+
+  it('refuses case-varied bookkeeping files, Windows drive-relative paths, and bare .md names', () => {
+    for (const bad of [
+      'INDEX.md',
+      'Index.md',
+      'readme.md',
+      'Readme.md',
+      'dir/INDEX.md',
+      '..\\..\\readme.md',
+      'C:secret.md',
+      'c:notes.md',
+      'dir/C:secret.md',
+      '.md',
+      'dir/.md'
+    ]) {
+      expect(safeMeetingBasename(bad)).toBeNull()
+    }
+  })
 })

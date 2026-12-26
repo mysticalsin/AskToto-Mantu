@@ -39,7 +39,7 @@ const UNAVAILABLE_LIST: DictionaryList = { status: 'unavailable', entries: [] }
  *
  * What a renderer can NOT do here: insert text (a recovered draft is only returned, never inserted), supply the
  * "original" a correction is learned from (main holds it and the schemas reject an `original` key), or add a term to
- * the dictionary directly (there is no such channel).
+ * the dictionary (a word the person types goes through dictation-library-ipc.ts, never through a correction).
  */
 export function registerDictationMemoryIpc(deps: DictationMemoryIpcDependencies): void {
   const guard = (event: IpcMainInvokeEvent, surface: string): boolean => {

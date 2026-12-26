@@ -1,5 +1,6 @@
 import {
   InterventionError,
+  interventionExistingRulesSchema,
   type InterventionContext,
   type InterventionDecision,
   type InterventionExistingRules,
@@ -7,16 +8,13 @@ import {
   type InterventionSnapshot
 } from '@shared/intervention-contract'
 import type { InterventionOutcome, InterventionPath, InterventionShadowRecord } from '@shared/intervention-shadow'
-import { InterventionPolicy } from '@shared/kernel/intervention-policy'
 
 export type { InterventionShadowRecord } from '@shared/intervention-shadow'
 
 /**
- * Renderer-side InterventionPolicy gate (G70). Every unsolicited copilot card (the question auto-answer and an
- * adopted shadow card) is decided here, bound to a snapshot of the live session so stale work can be dropped.
- *
- * The classifier is off (D-15): the policy is built disabled, so a decision equals today's rules exactly.
- * Segments stay empty until G74 supplies a classifier, because a disabled policy never builds classifier input.
+ * Renderer-side gate for unsolicited copilot cards (the question auto-answer and an adopted shadow card).
+ * A decision is the existing auto-answer or instant-suggestion rules, bound to a snapshot of the live
+ * session so stale work can be dropped.
  */
 
 export type InterventionScopeChange =
@@ -124,15 +122,9 @@ export class LiveInterventionContext implements InterventionContext<Intervention
   }
 }
 
-// A classifier is not configured (D-15). The policy is disabled, so this is never reached; if a future change
-// enables the policy without a real classifier it fails closed into the existing rules.
-const noClassifier = (): never => {
-  throw new InterventionError('INTERVENTION_CLASSIFIER')
-}
-
 export interface InterventionGateOptions {
   meetingStartMs: number
-  /** Receives every record (the preload's content-free shadow report). A throwing sink never breaks a decision. */
+  /** Optional in-process sink. It is not an IPC channel. A throwing sink never breaks a decision. */
   report?: (record: InterventionShadowRecord) => void
 }
 
@@ -142,18 +134,18 @@ export interface InterventionDecisionRecordInput {
   outcome: InterventionOutcome
 }
 
-const toReasonCode = (reason: string): string =>
-  reason.replace(/[^A-Za-z0-9_.:-]/g, '-').slice(0, REASON_MAX) || 'unknown'
+const toReasonCode = (reason: unknown): string => {
+  const text = typeof reason === 'string' ? reason : ''
+  return text.replace(/[^A-Za-z0-9_.:-]/g, '-').slice(0, REASON_MAX) || 'unknown'
+}
 
 export class InterventionGate {
   private readonly context: LiveInterventionContext
-  private readonly policy: InterventionPolicy
   private readonly report: ((record: InterventionShadowRecord) => void) | undefined
   private readonly ring: InterventionShadowRecord[] = []
 
   constructor(options: InterventionGateOptions) {
     this.context = new LiveInterventionContext(options.meetingStartMs)
-    this.policy = new InterventionPolicy(this.context, { classify: noClassifier, enabled: false })
     this.report = options.report
   }
 
@@ -184,8 +176,8 @@ export class InterventionGate {
   }
 
   /**
-   * One policy decision for `path`, bound to a fresh snapshot. With the classifier off the decision is the
-   * existing rules untouched. A policy error degrades to the same existing rules, never to a guess.
+   * Bind `path` to a fresh snapshot and return the existing rules. Rules that fail the schema degrade to
+   * the same shape, never to a guess.
    */
   async decide(
     _path: InterventionPath,
@@ -193,21 +185,20 @@ export class InterventionGate {
     triggerLineId?: string
   ): Promise<{ decision: InterventionDecision; snapshot: InterventionSnapshot }> {
     const snapshot = this.context.issue(triggerLineId)
-    try {
-      const decision = await this.policy.evaluate({ snapshot, existingRules })
-      return { decision, snapshot }
-    } catch {
-      const decision: InterventionDecision = Object.freeze({
-        stage: 'intervention-classification' as const,
-        status: 'existing-rules' as const,
-        shouldGenerate: existingRules.shouldGenerate,
-        reason: toReasonCode(existingRules.reason),
-        scope: { ...snapshot.scope },
-        generation: snapshot.generation,
-        contextRevision: snapshot.contextRevision
-      })
-      return { decision, snapshot }
-    }
+    const parsed = interventionExistingRulesSchema.safeParse(existingRules)
+    const raw = existingRules as { shouldGenerate?: unknown; reason?: unknown } | null
+    const shouldGenerate = parsed.success ? parsed.data.shouldGenerate : raw?.shouldGenerate === true
+    const reason = parsed.success ? parsed.data.reason : toReasonCode(raw?.reason)
+    const decision: InterventionDecision = Object.freeze({
+      stage: 'intervention-classification' as const,
+      status: 'existing-rules' as const,
+      shouldGenerate,
+      reason,
+      scope: Object.freeze({ ...snapshot.scope }),
+      generation: snapshot.generation,
+      contextRevision: snapshot.contextRevision
+    })
+    return { decision, snapshot }
   }
 
   isCurrent(snapshot: InterventionSnapshot): boolean {

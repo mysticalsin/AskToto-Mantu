@@ -79,8 +79,8 @@ const REASON_COPY: Readonly<Record<VoiceReason, string>> = {
   window_hidden: 'Show Métis to use voice actions.',
   not_ready: "Voice actions aren't ready. Try again.",
   meeting_started: 'Stopped. A meeting started.',
-  screen_locked: 'Stopped because your Mac locked. Nothing was done.',
-  system_suspend: 'Stopped because your Mac went to sleep. Nothing was done.',
+  screen_locked: 'Stopped because the screen locked. Nothing was done.',
+  system_suspend: 'Stopped because the computer went to sleep. Nothing was done.',
   renderer_reset: 'Stopped because Métis reloaded. Nothing was done.',
   microphone_unavailable: "Métis can't hear you. Microphone access is off.",
   activation_required: "Voice actions aren't ready. Try again.",
@@ -97,8 +97,8 @@ export function voiceReasonCopy(reason: VoiceReason): string {
 }
 
 /**
- * The closed taxonomy of interactive voice failures (G18), for the Cmd+Shift+M panel and the hold-to-talk turn
- * alike. It is a subset of VOICE_REASONS, never a second vocabulary, and each member has exactly one fixed
+ * The closed taxonomy of interactive voice failures (G18), for the hold-to-talk turn. It is a subset of
+ * VOICE_REASONS, never a second vocabulary, and each member has exactly one fixed
  * message above. No cloud command recognizer exists (commands run on the device), so there is no offline reason.
  *
  * - microphone_unavailable: permission denied or restricted
@@ -143,7 +143,7 @@ export function commandMicReasonToVoice(reason: string | undefined): VoiceReason
   return (VOICE_REASONS as readonly string[]).includes(reason) ? (reason as VoiceReason) : null
 }
 
-export const VoiceShortcutSchema = z.enum(['running', 'stopped', 'unavailable'])
+export const VoiceShortcutSchema = z.enum(['running', 'paused', 'stopped', 'unavailable'])
 export type VoiceShortcut = z.infer<typeof VoiceShortcutSchema>
 
 /** What the renderer may know. `enabled` is the effective value (QA, release default and managed policy applied). */
@@ -156,7 +156,13 @@ export const VoiceStateSnapshotSchema = z
     message: z.string().max(200).nullable(),
     enabled: z.boolean(),
     /** `unavailable` while no hold watcher exists on this platform or build. */
-    shortcut: VoiceShortcutSchema
+    shortcut: VoiceShortcutSchema,
+    /**
+     * Only while `listening`: whether the microphone is live yet. False from the hold until the renderer reports its
+     * capture is running, so the pill and the sound do not say "listening" before the first word can be heard.
+     * Absent (any other state, or an older sender) counts as live.
+     */
+    capturing: z.boolean().optional()
   })
   .strict()
 export type VoiceStateSnapshot = z.infer<typeof VoiceStateSnapshotSchema>

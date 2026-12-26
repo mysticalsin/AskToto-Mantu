@@ -38,7 +38,12 @@ export interface InputSessionLifecycleControllerDependencies {
   }
   inputSessionAuthority: Pick<
     InputSessionAuthority,
-    'hardStop' | 'hasMeetingReservation' | 'meetingStartedAt' | 'releaseMeeting'
+    | 'hardStop'
+    | 'hasMeetingReservation'
+    | 'meetingStartedAt'
+    | 'noteScreenUnlocked'
+    | 'noteSystemResumed'
+    | 'releaseMeeting'
   >
   meetingStartActivationAuthority: Pick<MeetingStartActivationAuthority, 'revokeAll'>
   meetingMicCaptureAuthority: Pick<MeetingMicCaptureAuthority, 'revokeMeeting'>
@@ -47,12 +52,8 @@ export interface InputSessionLifecycleControllerDependencies {
   getWindow(): InputSessionLifecycleWindow | null
   getMeetingCaptureOwnerWebContentsId(): number | null
   setMeetingCaptureOwnerWebContentsId(id: number | null): void
-  getActiveLiveSpeakerStartedAt(): number | null
-  setActiveLiveSpeakerStartedAt(startedAt: number | null): void
   discardActiveLiveSpeakerSession(): void
   closeLiveSpeakerReceipt(startedAt: number): void
-  setLegacyListeningActive(on: boolean): void
-  setListeningActive(on: boolean): void
   setTrayRecording(on: boolean): void
   setRecordingPowerSaveBlock(on: boolean): void
   parakeetRelease(): Promise<unknown>
@@ -68,7 +69,7 @@ export class InputSessionLifecycleController {
   constructor(private readonly deps: InputSessionLifecycleControllerDependencies) {}
 
   installInputPowerLifecycleHooks(
-    register: (event: 'suspend' | 'lock-screen', callback: () => void) => void,
+    register: (event: 'suspend' | 'lock-screen' | 'unlock-screen' | 'resume', callback: () => void) => void,
     setReady: (ready: boolean) => void,
     logger: { error(message: string, error?: unknown): void }
   ): boolean {
@@ -85,6 +86,19 @@ export class InputSessionLifecycleController {
       lockScreenRegistered = true
     } catch (error) {
       logger.error('[input-session] microphone lock-screen revocation hook failed:', error)
+    }
+    // The unlock and the resume restore the ambient admission the lock or the suspend closed. They are not
+    // revocation boundaries, so they do not gate readiness: without them the authority stays closed to ambient
+    // starts until the next launch.
+    try {
+      register('unlock-screen', () => this.deps.inputSessionAuthority.noteScreenUnlocked())
+    } catch (error) {
+      logger.error('[input-session] microphone unlock-screen hook failed:', error)
+    }
+    try {
+      register('resume', () => this.deps.inputSessionAuthority.noteSystemResumed())
+    } catch (error) {
+      logger.error('[input-session] microphone resume hook failed:', error)
     }
     const ready = suspendRegistered && lockScreenRegistered
     setReady(ready)
@@ -159,21 +173,16 @@ export class InputSessionLifecycleController {
       }
     }
     deps.meetingMicCaptureAuthority.revokeMeeting(startedAt, reason)
-    if (speakerDisposition === 'discard' && startedAt !== null && deps.getActiveLiveSpeakerStartedAt() === startedAt) {
+    if (speakerDisposition === 'discard' && startedAt !== null) {
       // Discard releases this exact reservation itself. Continue all teardown below; an early return here
       // would leave native capture and the tray/power indicators running after the renderer died.
       deps.discardActiveLiveSpeakerSession()
     } else {
-      deps.inputSessionAuthority.releaseMeeting(startedAt)
-      if (startedAt !== null && deps.getActiveLiveSpeakerStartedAt() === startedAt) {
-        deps.closeLiveSpeakerReceipt(startedAt)
-        deps.setActiveLiveSpeakerStartedAt(null)
-      }
+      deps.inputSessionAuthority.releaseMeeting(startedAt, { hardStop: true, reason })
+      if (startedAt !== null) deps.closeLiveSpeakerReceipt(startedAt)
     }
     deps.incrementInputSessionContextRevision()
     deps.setMeetingCaptureOwnerWebContentsId(null)
-    deps.setLegacyListeningActive(false)
-    deps.setListeningActive(false)
     deps.setTrayRecording(false)
     deps.setRecordingPowerSaveBlock(false)
     void deps.parakeetRelease().catch(() => {})

@@ -15,21 +15,15 @@ export const QA_CAPTURE_MARKER = 'METIS_QA_CAPTURE_FILE'
 export const QA_CHORD_MARKER = 'METIS_QA_CHORD_FIFO'
 /** The env name only the QA recording desktop sink (src/main/qa-voice-hooks.ts QA_DESKTOP_SINK_ENV) puts into a main-process bundle. */
 export const QA_DESKTOP_SINK_MARKER = 'METIS_QA_DESKTOP_SINK'
-/** The env name only the QA mark placement IPC (src/shared/screen-marks-qa.ts QA_SCREEN_MARKS_ENV) puts into a main-process bundle. */
-export const QA_SCREEN_MARKS_MARKER = 'METIS_QA_SCREEN_MARKS'
 /** The global name only the QA TLS probe seam (src/main/qa-tls-probe.ts QA_TLS_PROBE_GLOBAL) puts into a main-process bundle. */
 export const QA_TLS_PROBE_MARKER = 'METIS_QA_TLS_PROBE'
-/** The channel only the QA mark bridge (src/preload/screen-marks.ts) puts into a PRELOAD bundle: window.toto.screenMarks. */
-export const QA_SCREEN_MARKS_BRIDGE_MARKER = 'screenMarks:qaPlace'
 /** Every QA-only hook whose presence must match the package identity, checked in this order. */
 const QA_HOOK_MARKERS = [
   { marker: QA_FAULT_MARKER, hook: 'QA fault hook' },
   { marker: QA_CAPTURE_MARKER, hook: 'QA capture hook' },
   { marker: QA_CHORD_MARKER, hook: 'QA chord FIFO hook' },
   { marker: QA_DESKTOP_SINK_MARKER, hook: 'QA desktop sink hook' },
-  { marker: QA_SCREEN_MARKS_MARKER, hook: 'QA screen marks hook' },
-  { marker: QA_TLS_PROBE_MARKER, hook: 'QA TLS probe hook' },
-  { marker: QA_SCREEN_MARKS_BRIDGE_MARKER, hook: 'QA screen marks bridge', bundles: 'preload' }
+  { marker: QA_TLS_PROBE_MARKER, hook: 'QA TLS probe hook' }
 ]
 /** The packaged package.json name of the QA-identity variant (build/qa-identity.electron-builder.yml extraMetadata). */
 export const QA_IDENTITY_PACKAGE_NAME = 'asktoto-qa'

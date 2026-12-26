@@ -1,34 +1,10 @@
-import { lstat, readdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { BaseSettingsSchema, type Settings } from '@shared/ipc'
-import { BrokerSpeechSettingsSchema, DEFAULT_BROKER_SPEECH_SETTINGS } from '@shared/broker-speech-settings'
 import { LocalSpeechPackPolicySchema, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
 import type { SettingsPolicyAuthoritySnapshot } from './settings-observation'
 import type { ManagedPolicyAuthorityRead } from './win-security'
-import { isProfileRecoveryFileName } from './profile-recovery-files'
 
 type PackageProfile = 'full' | 'lean'
-
-/** Main-only durable facts captured before any default Settings file is created. */
-export type FreshLeanSpeechDefaultContext = {
-  settings: Settings
-  compiledPackageProfile: PackageProfile | null
-  verifiedPackageProfile: PackageProfile | null
-  /** True only when the user profile was absent before the current initialization began. */
-  freshProfile: boolean
-  /** True when persisted settings contained brokerSpeech or cloudSttProvider. */
-  speechRouteExplicit: boolean
-  managedKeys: readonly string[]
-  lockedKeys: readonly string[]
-  /** Unknown managed/admin policy must never be interpreted as an unmanaged profile. */
-  authorityReadable: boolean
-}
-
-const FRESH_LEAN_BROKER_DEFAULT = Object.freeze({
-  transport: 'broker-v1' as const,
-  engine: 'cloudflare-nova3' as const
-})
 
 type SettingsShape = Record<string, { safeParse: (value: unknown) => { success: boolean; data?: unknown } }>
 
@@ -54,68 +30,6 @@ export function isSettingsSetupComplete(user: Record<string, unknown>, managed: 
     (userDone?.success ? userDone.data : managedDone?.success ? managedDone.data : false) === true ||
     (typeof user.onboardingDoneAt === 'number' && Number.isFinite(user.onboardingDoneAt) && user.onboardingDoneAt > 0)
   )
-}
-
-async function doesNotExist(path: string): Promise<boolean> {
-  try {
-    await lstat(path)
-    return false
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT'
-  }
-}
-
-/** Capture durable pre-settings profile absence with async metadata only, before initialization writes. */
-export async function captureFreshProfileBoundary(userDataRoot: string): Promise<boolean> {
-  const siblingPaths = ['settings.json', 'settings.json.recovered', 'settings.json.tmp']
-  for (const name of siblingPaths) if (!(await doesNotExist(join(userDataRoot, name)))) return false
-  try {
-    const entries = await readdir(userDataRoot, { withFileTypes: true })
-    return !entries.some((entry) => isProfileRecoveryFileName(entry.name))
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT'
-  }
-}
-
-/** Whether a persisted route may be derived for this exact fresh, verified, unmanaged lean profile. */
-export function canProjectFreshLeanSpeechDefaults(context: FreshLeanSpeechDefaultContext): boolean {
-  const { settings } = context
-  if (
-    context.compiledPackageProfile !== 'lean' ||
-    context.verifiedPackageProfile !== 'lean' ||
-    context.freshProfile !== true ||
-    context.authorityReadable !== true ||
-    settings.onboardingDone !== false ||
-    context.speechRouteExplicit !== false ||
-    !Array.isArray(context.managedKeys) ||
-    !Array.isArray(context.lockedKeys) ||
-    context.managedKeys.length > 0 ||
-    context.lockedKeys.includes('brokerSpeech') ||
-    context.lockedKeys.includes('cloudSttProvider') ||
-    settings.cloudSttProvider !== 'unconfigured' ||
-    !settings.enterpriseLive ||
-    settings.enterpriseLive.managed !== false ||
-    settings.enterpriseLive.inferenceMode !== 'legacy' ||
-    settings.enterpriseLive.summaryOnly !== false
-  )
-    return false
-
-  const broker = BrokerSpeechSettingsSchema.safeParse(settings.brokerSpeech)
-  if (
-    !broker.success ||
-    broker.data.transport !== DEFAULT_BROKER_SPEECH_SETTINGS.transport ||
-    broker.data.engine !== DEFAULT_BROKER_SPEECH_SETTINGS.engine
-  )
-    return false
-
-  return true
-}
-
-/** Applies only the proposed fresh lean broker default; every other Settings field stays unchanged. */
-export function projectFreshLeanSpeechDefaults(context: FreshLeanSpeechDefaultContext): Settings {
-  if (!canProjectFreshLeanSpeechDefaults(context)) return context.settings
-
-  return { ...context.settings, brokerSpeech: { ...FRESH_LEAN_BROKER_DEFAULT } }
 }
 
 /** Pure managed-file interpretation and validity for settings authority; store retains all filesystem reads. */
@@ -263,8 +177,6 @@ export class FreshLeanSpeechAuthority {
   private configured = false
   private compiledProfile: PackageProfile | null = null
   private verifiedProfile: PackageProfile | null = null
-  private profileWasAbsent = false
-  private projected = false
   private selectionRevision = 0
   private policyRevision = 0
   private localModelRevision = 0
@@ -308,15 +220,12 @@ export class FreshLeanSpeechAuthority {
   async configure(
     compiledProfile: PackageProfile,
     contract: PackageRuntimeContract,
-    userDataRoot: string
+    _userDataRoot: string
   ): Promise<void> {
     if (this.configured) return
     this.configured = true
     this.compiledProfile = compiledProfile
     this.verifiedProfile = contract.status === 'verified' ? contract.profile : null
-    this.profileWasAbsent =
-      contract.status === 'verified' && contract.profile === 'lean' && (await captureFreshProfileBoundary(userDataRoot))
-    this.projected = false
   }
 
   get compiledPackageProfile(): PackageProfile | null {
@@ -325,69 +234,6 @@ export class FreshLeanSpeechAuthority {
 
   get verifiedPackageProfile(): PackageProfile | null {
     return this.verifiedProfile
-  }
-
-  get freshProfileWasAbsent(): boolean {
-    return this.profileWasAbsent
-  }
-
-  get wasProjected(): boolean {
-    return this.projected
-  }
-
-  setProjected(projected: boolean): void {
-    this.projected = projected
-  }
-
-  project(
-    settings: Settings,
-    stored: Record<string, unknown> | null,
-    raw: Record<string, unknown>,
-    lockedKeys: readonly string[],
-    authorityReadable: boolean,
-    managedAuthority: ManagedPolicyAuthority
-  ): Settings {
-    const context: FreshLeanSpeechDefaultContext = {
-      settings,
-      compiledPackageProfile: this.compiledProfile,
-      verifiedPackageProfile: this.verifiedProfile,
-      freshProfile: this.profileWasAbsent && stored !== null && Object.keys(raw).length === 0,
-      speechRouteExplicit: Object.hasOwn(raw, 'brokerSpeech') || Object.hasOwn(raw, 'cloudSttProvider'),
-      managedKeys: [...managedAuthority.managedKeys],
-      lockedKeys,
-      authorityReadable
-    }
-    this.projected = canProjectFreshLeanSpeechDefaults(context)
-    return projectFreshLeanSpeechDefaults(context)
-  }
-
-  preserveProjectedRoute(
-    next: Record<string, unknown>,
-    previous: Record<string, unknown>,
-    allowed: Record<string, unknown>,
-    managedKeys: readonly string[],
-    locked: readonly string[],
-    authorityReadable: boolean,
-    currentSettings: () => Settings
-  ): void {
-    if (!this.profileWasAbsent || Object.keys(previous).length !== 0) return
-    if (Object.hasOwn(allowed, 'brokerSpeech') || Object.hasOwn(allowed, 'cloudSttProvider')) return
-    const initial = currentSettings()
-    if (
-      !this.projected ||
-      !authorityReadable ||
-      managedKeys.length > 0 ||
-      Object.hasOwn(previous, 'brokerSpeech') ||
-      Object.hasOwn(previous, 'cloudSttProvider') ||
-      locked.includes('brokerSpeech') ||
-      locked.includes('cloudSttProvider') ||
-      initial.cloudSttProvider !== 'unconfigured' ||
-      initial.enterpriseLive.managed !== false ||
-      initial.enterpriseLive.inferenceMode !== 'legacy' ||
-      initial.enterpriseLive.summaryOnly !== false
-    )
-      return
-    next.brokerSpeech = initial.brokerSpeech
   }
 
   observe(selection: string, policy: string, localModel: string): void {
@@ -481,8 +327,6 @@ export class FreshLeanSpeechAuthority {
     this.configured = false
     this.compiledProfile = null
     this.verifiedProfile = null
-    this.profileWasAbsent = false
-    this.projected = false
     this.selectionRevision = 0
     this.policyRevision = 0
     this.selection = null

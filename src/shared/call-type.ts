@@ -1,14 +1,16 @@
 /**
  * CallType (enterprise plan D9): every meeting gets exactly one, and it is the routing gate for the brain's
  * retention filter. Pure and deterministic. The classifier runs BEFORE extraction in a fixed order:
- *   1. an explicit user / admin label
- *   2. the app mode the meeting was recorded in (source_mode)
- *   3. the calendar title and the attendee e-mail DOMAINS (an address is never kept)
- *   4. the extraction model's own call_type + confidence (resolved by `resolveCallType`)
+ *   1. an explicit user / admin label (still the brain route the user set)
+ *   2. a specific stored mode (sales, cold-call, interview). General, Meeting and custom do not
+ *   3. an internal-only attendee list, including when the title names a customer or a candidate
+ *   4. the calendar title: that mode's route, or delivery/internal when the product mode is Meeting
+ *   5. the extraction model's own call_type + confidence (resolved by `resolveCallType`)
  * Below `CALL_TYPE_MIN_CONFIDENCE` a model verdict counts as unknown.
  */
 import { z } from 'zod'
 import { CALL_TYPE_SUBTYPES } from './call-type-catalog'
+import { classifyMeetingMode } from './meeting-mode'
 
 export { CALL_TYPE_SUBTYPES }
 
@@ -70,14 +72,17 @@ export function parseCallTypeLabel(
   return allowed.includes(sub) ? { category: parsed.data, subtype: sub } : { category: parsed.data }
 }
 
-const MODE_MAP: Record<string, { category: CallCategory; subtype?: string }> = {
+/** Brain route for a kept mode. Meeting and General do not decide a route by themselves. */
+const CALL_TYPE_FOR_MODE: Record<string, { category: CallCategory; subtype?: string }> = {
   sales: { category: 'sales' },
-  negotiation: { category: 'sales', subtype: 'negotiation' },
-  presentation: { category: 'sales', subtype: 'demo' },
   'cold-call': { category: 'sales', subtype: 'discovery' },
-  support: { category: 'delivery', subtype: 'support' },
-  interview: { category: 'recruiting' },
-  recruiting: { category: 'recruiting' }
+  interview: { category: 'recruiting' }
+}
+
+/** Own keys only. `__proto__`, `constructor` and `toString` are not modes (MQA-325). */
+function brainRouteForMode(mode: string): { category: CallCategory; subtype?: string } | undefined {
+  if (!Object.prototype.hasOwnProperty.call(CALL_TYPE_FOR_MODE, mode)) return undefined
+  return CALL_TYPE_FOR_MODE[mode]
 }
 
 /** Domain part of one address, lower case; null for anything that is not an address. Never returns the local part. */
@@ -100,34 +105,6 @@ export function attendeeDomains(raw: string | undefined): string[] {
   return [...out]
 }
 
-const TITLE_RULES: Array<{ re: RegExp; type: { category: CallCategory; subtype?: string } }> = [
-  {
-    re: /\b(?:interview|entretien|entrevista|candidat\w*|screening|recrutement|recrutamento|hiring)\b/,
-    type: { category: 'recruiting', subtype: 'screening' }
-  },
-  {
-    re: /\b(?:kick-?off|steering|copil|comite de pilotage|retro(?:spective)?|retrospectiva)\b/,
-    type: { category: 'delivery' }
-  },
-  {
-    re: /\b(?:qbr|business review|account review|revue de compte)\b/,
-    type: { category: 'sales', subtype: 'account_review' }
-  },
-  { re: /\b(?:renewal|renouvellement|renovacao)\b/, type: { category: 'sales', subtype: 'renewal' } },
-  {
-    re: /\b(?:demo|demonstration|demonstracao|discovery|decouverte|descoberta|proposal|proposition commerciale|proposta)\b/,
-    type: { category: 'sales' }
-  },
-  {
-    re: /\b(?:1[:/ -]?1|one[- ]on[- ]one|team sync|stand-?up|weekly sync|sprint planning|all[- ]hands|training|formation|treinamento)\b/,
-    type: { category: 'internal' }
-  }
-]
-
-function fold(s: string): string {
-  return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-}
-
 export interface CallTypeInput {
   /** `call_type:` frontmatter label written by the user or an admin. */
   label?: string
@@ -140,27 +117,55 @@ export interface CallTypeInput {
   ownDomains?: readonly string[]
 }
 
-/** Steps 1-3 of the order. Returns null when none of them decides (the model gets the last word then). */
+function foldCalendarTitle(value: string): string {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+}
+
+/** Meeting-product titles that still had a brain category on the base classifier. */
+const DELIVERY_TITLE = /\b(?:kick-?off|steering|copil|comite de pilotage|retro(?:spective)?|retrospectiva)\b/
+const INTERNAL_TITLE = new RegExp(
+  '\\b(?:1[:/ -]?1|one[- ]on[- ]one|team sync|stand-?up|weekly sync|' +
+    'sprint planning|all[- ]hands|training|formation|treinamento)\\b'
+)
+
+function calendarBrainFromTitle(title: string | null | undefined): { category: 'delivery' | 'internal' } | null {
+  const folded = foldCalendarTitle(title ?? '')
+  if (!folded) return null
+  if (DELIVERY_TITLE.test(folded)) return { category: 'delivery' }
+  if (INTERNAL_TITLE.test(folded)) return { category: 'internal' }
+  return null
+}
+
+/** The product classification is the mode (`classifyMeetingMode`). This returns only the brain route. */
 export function classifyCallDeterministic(input: CallTypeInput): CallType | null {
   const label = parseCallTypeLabel(input.label)
   if (label) return { ...label, source: 'user', confidence: 1 }
 
-  const mode = input.mode ? MODE_MAP[input.mode.trim().toLowerCase()] : undefined
-  if (mode) return { ...mode, source: 'mode', confidence: 0.9 }
+  const decision = classifyMeetingMode(input)
+  if (decision.source === 'stored') {
+    const mapped = brainRouteForMode(decision.mode)
+    if (mapped) return { ...mapped, source: 'mode', confidence: 0.9 }
+  }
 
   const own = new Set((input.ownDomains ?? []).map((d) => d.toLowerCase()))
   const domains = attendeeDomains(input.attendees)
-  const title = fold(input.title ?? '')
-  const rule = title ? TITLE_RULES.find((r) => r.re.test(title)) : undefined
   const internalOnly = own.size > 0 && domains.length > 0 && domains.every((d) => own.has(d))
-  if (rule) {
-    // A customer-facing keyword on an internal-only invite is not a customer call.
-    if (internalOnly && rule.type.category !== 'internal')
-      return { category: 'internal', source: 'calendar', confidence: 0.75 }
-    return { ...rule.type, source: 'calendar', confidence: 0.8 }
+  const fromTitle = calendarBrainFromTitle(input.title)
+  // An internal-only invite stays internal even when the title names a customer or a candidate.
+  // A title that is already internal keeps the title rule's confidence.
+  if (internalOnly && fromTitle?.category !== 'internal') {
+    return { category: 'internal', source: 'calendar', confidence: 0.75 }
   }
-  if (internalOnly) return { category: 'internal', source: 'calendar', confidence: 0.75 }
-  // External domains alone say "customer, partner or candidate" but not which: the model decides.
+
+  const generic = decision.mode === 'general' || decision.mode === 'meeting'
+  if (decision.source === 'stored' && !generic) {
+    return internalOnly ? { category: 'internal', source: 'calendar', confidence: 0.75 } : null
+  }
+  if (decision.source === 'calendar') {
+    const mapped = brainRouteForMode(decision.mode)
+    if (mapped) return { ...mapped, source: 'calendar', confidence: 0.8 }
+  }
+  if (fromTitle) return { ...fromTitle, source: 'calendar', confidence: 0.8 }
   return null
 }
 
@@ -173,6 +178,5 @@ export function resolveCallType(deterministic: CallType | null, model: CallType 
   return { category: 'unknown', source: 'model', confidence: model?.confidence ?? 0 }
 }
 
-/** True when the user still has to classify (nothing is stored until they do). */
-export const needsClassification = (ct: Pick<CallType, 'category'>): boolean =>
-  ct.category === 'unknown' || ct.category === 'personal'
+/** True when the user still has to classify. Personal is a choice already made: nothing is stored, nothing is asked. */
+export const needsClassification = (ct: Pick<CallType, 'category'>): boolean => ct.category === 'unknown'

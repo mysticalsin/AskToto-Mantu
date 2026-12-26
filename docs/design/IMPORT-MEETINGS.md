@@ -65,7 +65,8 @@ Live Listen’s `asr-model://` protocol keeps serving bundled files. If a bundle
 ### Jobs
 
 - N files → N `ImportJob`s. `startMany` creates them all, persists them, then pumps.
-- **Decode slot = 1.** FFmpeg and the hidden-window fallback are singletons (`Another audio decoder is already active.`). The slot is released the moment the decoder process/window exits, then `pump()` starts the next decode **before** recap. Job A may transcribe or recap while Job B decodes. ASR stays mutexed. Recap never occupies the decode slot. Fail/cancel reap the slot and pump.
+- **Decoding** uses Electron's own decoders only (MEETINGS-FR-26 in `specs/meetings/spec.md`): MP4/M4A/MOV (AAC, MP3 or Opus), MP3 and WAV stream through WebCodecs in the hidden decoder window; anything else takes the whole-file `decodeAudioData` fallback (500 MB decoded cap).
+- **Decode slot = 1.** The hidden decoder window is a singleton (`Another audio decoder is already active.`). The slot is released the moment the decoder window exits, then `pump()` starts the next decode **before** recap. Job A may transcribe or recap while Job B decodes. ASR stays mutexed. Recap never occupies the decode slot. Fail/cancel reap the slot and pump.
 - Concurrency **2** is wrong: two decodes cannot run. A 90-minute recap must not hold the next file at `queued`.
 - PCM buffers are **per job**. The old shared `this.pcm` would mix two decodes.
 - Hidden-window decoder still throws if a live Listen session is active (`listeningActive`) or another decoder window is up.

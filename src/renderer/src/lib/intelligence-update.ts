@@ -1,7 +1,6 @@
 /** Shared Update Intelligence click contract. Surfaces a real error; never a silent no-op. */
 
-export const NO_PROVIDER_INDEX_COPY =
-  'Connect an AI provider in Settings → AI, or enable Métis Local there to index meetings on this device.'
+export const NO_PROVIDER_INDEX_COPY = 'Connect an AI provider in Settings → AI to index your meetings.'
 
 export const SIGN_IN_INDEX_COPY = 'Sign in with your Mantu account first.'
 

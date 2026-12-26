@@ -5,13 +5,31 @@
 import { commandChannelRecord, mayProposeActions } from './context-authority'
 import { commandContextHash, createCommandProposal, type CommandProposal } from './metis-command-proposal'
 import { parseMetisCommandTranscript, type ParseSnapshot } from './metis-command-parse'
-import {
-  METIS_PILL_HI,
-  METIS_PILL_LISTENING,
-  type MetisCommandPhase,
-  transcriptContainsEndPhrase,
-  transcriptContainsWakeWord
-} from './metis-wake'
+
+export type MetisCommandPhase = 'idle' | 'waking' | 'listening' | 'executing' | 'deactivating'
+export const METIS_PILL_HI = 'Hi Métis'
+export const METIS_PILL_LISTENING = "Hi Métis, I'm listening..."
+
+function foldCharacter(character: string): string {
+  return character
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\u2018\u2019\u201A\u2032]/g, "'")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s']/g, ' ')
+}
+
+function foldSpeech(text: string): string {
+  let folded = ''
+  for (const character of text) folded += foldCharacter(character)
+  return folded.replace(/\s+/g, ' ').trim()
+}
+
+const END_RE = /\b(thank you|thanks metis|thanks|that'll be all|that will be all|stop listening)\b/
+
+function transcriptContainsEndPhrase(text: string): boolean {
+  return END_RE.test(foldSpeech(text))
+}
 
 export type MetisChimeKind = 'none' | 'single' | 'double'
 export type MetisCommandUiCopy = typeof METIS_PILL_HI | typeof METIS_PILL_LISTENING | string
@@ -96,7 +114,8 @@ export function reduceMetisCommandSession(
   event: MetisCommandEvent
 ): MetisCommandSessionState {
   if (event.type === 'stop' || event.type === 'cancel') {
-    if (!prev.active && prev.phase === 'idle') return { ...prev, chime: 'none' }
+    // Nothing to stop: idle, or already deactivating (the chime already played).
+    if (!prev.active) return { ...prev, chime: 'none' }
     return {
       ...idleMetisCommandSession(),
       phase: 'deactivating',
@@ -115,11 +134,13 @@ export function reduceMetisCommandSession(
     return { ...prev, pillCopy: METIS_PILL_LISTENING, chime: 'none' }
   }
 
-  // Meeting audio is content (another speaker's words): it carries no authority, so it never wakes, proposes or
+  // Meeting audio is content (another speaker's words): it carries no authority, so it never proposes or
   // activates anything (R124). Only the main-owned command capture is the owner speaking.
   if (!mayProposeActions(commandChannelRecord(event.channel, event.text))) return prev
 
   if (transcriptContainsEndPhrase(event.text)) {
+    // "Thanks" with no session open ends nothing: no phase change, no chime.
+    if (!prev.active) return { ...prev, chime: 'none' }
     return {
       ...idleMetisCommandSession(),
       phase: 'deactivating',
@@ -131,8 +152,8 @@ export function reduceMetisCommandSession(
 
   const snapshot = parseMetisCommandTranscript(event.text)
   if (!prev.active) {
-    // The command source is main-owned. It can be activated by wake word or explicit command mic.
-    if (!transcriptContainsWakeWord(event.text) && !snapshot.candidates.length && !snapshot.provisional.length) {
+    // A name by itself does not open a session. An explicit command on the main-owned capture does.
+    if (!snapshot.candidates.length && !snapshot.provisional.length) {
       return { ...prev, chime: 'none' }
     }
     const proposal = proposalFor(event, snapshot)
@@ -145,7 +166,7 @@ export function reduceMetisCommandSession(
       proposal,
       chime: 'single',
       lastParse: snapshot,
-      reason: 'wake'
+      reason: 'command'
     }
   }
 

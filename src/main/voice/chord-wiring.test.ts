@@ -1,5 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MODIFIER_BITS as B } from '@shared/voice/modifier-mask'
 
 vi.mock('electron', () => ({
@@ -7,6 +9,9 @@ vi.mock('electron', () => ({
   powerMonitor: { on: vi.fn() }
 }))
 vi.mock('../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
+// On GitHub's Windows machine the program is really there: these tests say themselves whether there is one.
+const winHelperMock = vi.hoisted(() => ({ winHelperSpec: vi.fn(), refuseWinHelper: vi.fn() }))
+vi.mock('../infra/process/win-helper', () => ({ ...winHelperMock, WIN_HELPER_ANSWER_MS: 10_000 }))
 
 import { createVoiceChordWiring, winKeywatchSpawnSpec, type VoiceChordWiringDeps } from './chord-wiring'
 import type { LineHelperHandlers } from '../infra/process/line-helper-host'
@@ -191,19 +196,27 @@ describe('createVoiceChordWiring', () => {
   })
 })
 
-describe('winKeywatchSpawnSpec (BLOCKED until the artifact is built and shipped)', () => {
+describe('winKeywatchSpawnSpec (the shipped Windows hold-chord helper)', () => {
   const resources = join('C:', 'synthetic', 'resources')
-  const expected = join(resources, 'win-keywatch', 'metis-keywatch.exe')
+  const script = join(resources, 'win-ax', 'metis-keywatch.ps1')
+  const powershell = join('C:', 'Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 
-  it('is null while the binary is absent, which is every build today', () => {
+  it('is null only when the script is missing from the package', () => {
     expect(winKeywatchSpawnSpec({ resourcesPath: resources, exists: () => false })).toBeNull()
   })
 
-  it('names the shipped binary and the shared protocol arguments once it exists', () => {
-    expect(winKeywatchSpawnSpec({ resourcesPath: resources, exists: (p) => p === expected })).toEqual({
-      command: expected,
-      args: ['--interval-ms', '40']
+  it('runs the shipped script under the pinned powershell with the interval and the parent pid as plain words', () => {
+    expect(
+      winKeywatchSpawnSpec({ resourcesPath: resources, exists: (p) => p === script, parentPid: 4321, powershell })
+    ).toEqual({
+      command: powershell,
+      args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '40', '4321']
     })
+  })
+
+  it('never passes a dash-prefixed helper word (PowerShell would read it as a parameter name)', () => {
+    const spec = winKeywatchSpawnSpec({ resourcesPath: resources, exists: () => true, parentPid: 7 })
+    expect(spec?.args.slice(6).every((word) => /^\d+$/.test(word))).toBe(true)
   })
 
   it('without a resources path there is nothing to spawn', () => {
@@ -212,5 +225,110 @@ describe('winKeywatchSpawnSpec (BLOCKED until the artifact is built and shipped)
 
   it('the default Windows chord is Right Ctrl, so AltGr (Left Ctrl + Right Alt) is excluded', () => {
     expect(B.rightControl & (B.leftControl | B.rightAlt)).toBe(0)
+  })
+})
+
+describe('the Windows key watcher: the program first, the script once it fails', () => {
+  const PROGRAM = 'metis-win-helper.exe'
+  const realResourcesPath = process.resourcesPath
+  const setResourcesPath = (value: unknown): void =>
+    void Object.defineProperty(process, 'resourcesPath', { value, configurable: true })
+  let resources: string
+
+  const windows = (overrides: Partial<VoiceChordWiringDeps> = {}) => {
+    const t = build({ platform: 'win32', helperSpec: undefined, ...overrides })
+    t.wiring.start()
+    return t
+  }
+  const ran = (t: ReturnType<typeof build>): string[] =>
+    t.spawned.map((s) => (s.command === PROGRAM ? 'program' : 'script'))
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    resources = mkdtempSync(join(tmpdir(), 'chord-wiring-'))
+    mkdirSync(join(resources, 'win-ax'))
+    writeFileSync(join(resources, 'win-ax', 'metis-keywatch.ps1'), '')
+    setResourcesPath(resources)
+    let refused = false
+    winHelperMock.winHelperSpec
+      .mockReset()
+      .mockImplementation((job: string, args: string[]) =>
+        refused ? null : { command: PROGRAM, args: [job, ...args] }
+      )
+    winHelperMock.refuseWinHelper.mockReset().mockImplementation(() => {
+      refused = true
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    setResourcesPath(realResourcesPath)
+    rmSync(resources, { recursive: true, force: true })
+  })
+
+  it('runs the program with the interval and the parent pid, and the script when there is no program', () => {
+    const t = windows()
+    expect(t.spawned[0].args).toEqual(['watch-modifiers', '40', String(process.pid)])
+    t.wiring.stop()
+    winHelperMock.winHelperSpec.mockImplementation(() => null)
+    const u = windows()
+    expect(ran(u)).toEqual(['script'])
+    u.wiring.stop()
+  })
+
+  it('a program that ends by itself is refused, and the restart a second later runs the script', () => {
+    const t = windows()
+    t.spawned[0].handlers.onLine('m 0 0')
+    t.spawned[0].handlers.onExit({ code: 101, signal: null })
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledTimes(1)
+    expect(winHelperMock.refuseWinHelper.mock.calls[0][0]).toBe('watch-modifiers')
+    vi.advanceTimersByTime(1_000)
+    expect(ran(t)).toEqual(['program', 'script'])
+    expect(t.wiring.status()).toBe('running')
+    t.wiring.stop()
+  })
+
+  it('a program that cannot be started is refused, and the restart runs the script', () => {
+    const started: string[] = []
+    const t = windows({
+      spawnHelper: (spec) => {
+        started.push(spec.command === PROGRAM ? 'program' : 'script')
+        if (spec.command === PROGRAM) throw new Error('spawn UNKNOWN')
+        return { kill: () => {} }
+      }
+    })
+    vi.advanceTimersByTime(1_000)
+    expect(started).toEqual(['program', 'script'])
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledTimes(1)
+    t.wiring.stop()
+  })
+
+  it.each([
+    ['stays silent', (): void => void vi.advanceTimersByTime(10_000)],
+    ['writes something else', (t: ReturnType<typeof build>) => t.spawned[0].handlers.onLine('thread panicked')]
+  ])('a program that %s is killed and refused, and the script follows', (_label, fail) => {
+    const t = windows()
+    fail(t)
+    expect(t.spawned[0].killed).toBe(true)
+    expect(winHelperMock.refuseWinHelper).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1_000)
+    expect(ran(t)).toEqual(['program', 'script'])
+    t.wiring.stop()
+  })
+
+  it('lock, unlock and quit are not failures, and a program that spoke may stay silent', () => {
+    const t = windows()
+    t.spawned[0].handlers.onLine('m 0 0')
+    vi.advanceTimersByTime(3_600_000)
+    t.power.get('lock-screen')?.()
+    // A lock before the first line: the silence limit of the killed child must not fire later.
+    t.power.get('unlock-screen')?.()
+    t.power.get('lock-screen')?.()
+    vi.advanceTimersByTime(60_000)
+    t.power.get('unlock-screen')?.()
+    t.wiring.stop()
+    vi.advanceTimersByTime(60_000)
+    expect(ran(t)).toEqual(['program', 'program', 'program'])
+    expect(winHelperMock.refuseWinHelper).not.toHaveBeenCalled()
   })
 })

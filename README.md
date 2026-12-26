@@ -7,7 +7,7 @@ A frameless, transparent, always-on-top glass overlay for macOS and Windows.
 
 <img src="docs/media/asktoto-hero.png" alt="Métis overlay — Ask anything bar with a syntax-highlighted answer on frosted purple glass" width="760">
 
-`18 AI providers (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
+`your AI provider (incl. Dust)` · `thinking-mode routing` · `on-device transcription` · `knowledge graph` · `encrypted at rest`
 
 Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
@@ -19,18 +19,29 @@ Built by **[Tony Walteur](https://www.linkedin.com/in/tonywalteur/)** · Mantu
 
 Métis is an **on-device AI meeting copilot**: a frameless, transparent, always-on-top glass overlay
 that floats over every app on macOS and Windows. Look and feel modeled on Cluely, rebuilt from scratch
-with Mantu branding and wired to 18 AI providers (Claude, GPT, Gemini, an on-device model, and more),
-including Dust as the primary "your own agents" brain.
+with Mantu branding and wired to the AI provider you choose (Claude, GPT, Gemini and others),
+including Dust for your own agents (used for asks pinned to it, or when chosen as the active provider).
 
 Three core actions:
 - **Ask** — type a question, get a streamed answer (rich markdown, code, tables).
-- **Capture** — screenshot the screen, send to a vision model.
-- **Listen** — live mic + system-audio transcription, fully on-device (Whisper / Parakeet), real-time
-  suggestions. Listen is started manually (hotkey or button) — there is no OS-level meeting detection.
+- **Capture** — the text on your screen is read on the computer and only that text is sent.
+- **Listen** — live mic + system-audio transcription, on-device by default (Whisper / Cohere / Parakeet), real-time
+  suggestions. You start Listen with the hotkey or button. Two settings, both off by default, add help: call
+  detection offers to start Listen, and calendar auto-record starts it for a meeting.
 
 Plus one-click **Fact-check**, **Hide from screen capture**, a visible recording indicator, a
 **knowledge graph** of your notes (graphify + the `brain` subsystem, surfaced in-app and in the
 separate Mantu Intelligence dashboard), and **transcripts encrypted at rest by default**.
+
+### Visual tour
+
+| Surface | Preview |
+|---|---|
+| **Overlay Bar & Sparkle Orb** | <img src="docs/media/metis-bar-sparkle.png" alt="Métis floating overlay bar with Deep Thinking ring and Sparkle particle orb" width="560"> |
+| **Live Coach Edge & Floating Scratchpad** | <img src="docs/media/metis-coach-edge.png" alt="Right-edge Live Coach drawer with objection cues and pinned scratchpad" width="320"> |
+| **Full-Screen Onboarding (Minimizable on macOS & Windows)** | <img src="docs/media/metis-onboarding.jpg" alt="Métis full-screen onboarding with minimize and quit controls" width="560"> |
+| **On-Device Speech & Audio (Parakeet v3, Whisper Turbo, Cohere Transcribe 2 Nano)** | <img src="docs/media/metis-settings-speech.png" alt="Settings Speech and Audio panel showing Parakeet v3, Whisper Large v3 Turbo, and Cohere Transcribe 2 Nano" width="480"> |
+| **Mantu Intelligence Dashboard** | <img src="docs/media/metis-intelligence.png" alt="Mantu Intelligence dashboard with Today, Coaching, Deals, Accounts, People, and Relationships views" width="560"> |
 
 ### Naming: Métis vs. `asktoto`
 
@@ -45,16 +56,14 @@ consent tied to the bundle id) and the electron-updater continuity for existing 
 Grab the installer for your OS from the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases):
 
 - **macOS Electron** — `Metis-<version>.dmg` (cross-platform overlay).
-- **Windows x64** — `Metis-Setup-<version>.exe` (installer) or `Metis-Portable-<version>.exe`
-  (no-install; the portable build never auto-updates because electron-updater has no portable-EXE
-  support).
+- **Windows x64** — `Metis-Setup-<version>.exe` (installer). The portable `.exe` is a QA-only build and is not
+  published.
 
 Tagged public releases are published only after the notarized macOS Electron and signed Windows builds
-pass their integrity gates. The SwiftUI native prototype is local-only until it has an independent
-Developer ID signing and notarization pipeline. If no current release is listed, do not substitute an
+pass their integrity gates. If no current release is listed, do not substitute an
 unsigned local build for customer distribution.
 
-All transcription runs on-device; models are bundled (no first-run download).
+Speech becomes text on this computer unless cloud speech is set up ([`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)). Métis picks the one speech model this computer can run ([the table](docs/design/SPEECH-MODEL-CHOICE.md)). The installers of a tagged release carry speech models; the lean installers (the Azure pipelines and `npm run installers`) carry none and download that one.
 
 Full install instructions: [`docs/INSTALL.md`](docs/INSTALL.md).
 
@@ -63,10 +72,10 @@ Full install instructions: [`docs/INSTALL.md`](docs/INSTALL.md).
 Requires **Node 22.22.3 LTS**, pinned consistently in `.nvmrc`, `.node-version`, `package.json`, and CI.
 
 Repository tests and the app itself run in CI, not on the maintainer's Mac (see [`AGENTS.md`](AGENTS.md) section 3); the
-commands below are the ones CI and contributors' own machines use. `scripts/docs/verify-commands.mjs` resolves every one of them
-against the release commit, so a script named here exists there.
+commands below are the ones CI and contributors' own machines use. `scripts/docs/docs-links.test.ts` checks on every push that
+each script and file named here exists.
 
-```bash verify-dry
+```bash
 npm install
 npm run dev          # launch the overlay (dev)
 npm run typecheck    # tsc, both projects (main + web)
@@ -89,23 +98,17 @@ Electron `safeStorage`). Or connect **Dust** (your own agents) with one click fr
 Two things `npm install` at the repo root does **not** cover:
 
 - **Mantu Intelligence dashboard** (`intelligence/`) is a separate Vite/React workspace with its own
-  `package.json`. `npm run dev` still works without it — `openIntelligenceWindow()` returns gracefully
-  if `intelligence/dist` is missing — but to open the dashboard itself, run
-  `npm run build:intelligence` first (this does `cd intelligence && npm ci && npm run build`).
-- **The LGPL ffmpeg sidecar binaries** under `resources/ffmpeg/<platform>-<arch>/` are deliberately
-  git-ignored and not fetched by `npm install`; the reviewed hash manifest and LGPL license in the
-  directory are tracked. Missing binaries don't break `npm run dev` — only "import audio file" cannot
-  decode. See `docs/ENTERPRISE_RELEASE.md`'s ffmpeg sidecar section for provisioning requirements.
+  `package.json`. `npm run dev` and `npm run build` build it when it is missing or out of date
+  (`scripts/ensure-intelligence-bundle.mjs`). `npm run build:intelligence` rebuilds it by hand.
 
 ## Script reference
 
-Every script in `package.json`, one line each:
+The main scripts in `package.json`, one line each:
 
 | Script | What it does |
 |---|---|
 | `dev` | Launch the overlay in dev mode (electron-vite dev) |
 | `check:main-imports` | Fail if `src/main/**` uses a dynamic `import()` (breaks under bytecode compilation) |
-| `check:ffmpeg` | Verify the reviewed LGPL ffmpeg sidecar binary for the current platform |
 | `check:sherpa` | Verify/provision the native Parakeet (sherpa-onnx) addon for the current platform |
 | `prebuild` | Runs `check:main-imports` automatically before `build` |
 | `build` | Bundle main + preload + renderer (electron-vite build) → `out/` |
@@ -120,15 +123,14 @@ Every script in `package.json`, one line each:
 | `fetch-models` | Download bundled ASR model weights (Whisper + Parakeet, ~700MB) |
 | `build:intelligence` | `cd intelligence && npm ci && npm run build` — builds the Mantu Intelligence dashboard bundle |
 | `installers` / `installers:mac` / `installers:win` / `installers:all` | Build installers for the current OS / mac / win / all platforms |
-| `predist` | ffmpeg + sherpa checks (mac) + fetch models + build intelligence, before `dist` |
+| `predist` | sherpa checks (mac) + fetch models + build intelligence, before `dist` |
 | `dist` | Package an ad-hoc-signed local macOS app → `release/` (not notarized; no publish) |
 | `dist:local` | Local Mac rebuild with ad-hoc signing into an OneDrive-free output dir, then verify it |
-| `predist:win` | ffmpeg + sherpa checks (win) + fetch models, before a Windows dist |
+| `predist:win` | sherpa checks (win) + fetch models, before a Windows dist |
 | `dist:win` | Fetch models, build intelligence, then package an unsigned Windows build (no publish) |
-| `dist:win:appx` | ffmpeg + sherpa checks (win), then package a Windows APPX (no publish) |
+| `dist:win:appx` | sherpa checks (win), then package a Windows APPX (no publish) |
 | `prepack` | Fetch models (runs automatically before electron-builder packs) |
 | `release` | Build signed/notarized macOS Electron release artifacts (no independent publish; tag CI performs final verification) |
-| `package:native-mac:local` | Build a local-only SwiftUI Mac QA ZIP → `release/Metis-Native-<version>.zip` (needs Xcode + xcodegen; never public) |
 | `release:win` | Build Windows release artifacts after credential/package gates (no independent publish; tag CI verifies the signer) |
 | `release:mas` | Mac App Store build (provisioning profile via `MAS_PROVISIONING_PROFILE`), no publish |
 | `release:win:store` | Windows Store (APPX) build gate, no publish |
@@ -143,7 +145,7 @@ AskToto/
 │   │   ├── index.ts         windows, global hotkeys, IPC handlers (requireAuth + assertMainWindow)
 │   │   ├── store.ts         settings + API keys, encrypted at rest (safeStorage)
 │   │   ├── auth.ts          Azure AD (Entra) SSO, domain-locked; requireAuth() gate
-│   │   ├── license.ts       license-gate phone-home check (off by default; see license-server/)
+│   │   ├── license.ts       license client for frozen onboarding; LICENSE_ENFORCEMENT is off
 │   │   ├── cli.ts           CLI provider spawn/security invariants (Claude Code, Codex CLI)
 │   │   ├── llm/             provider strategies — streaming to Anthropic SDK / OpenAI-compatible
 │   │   │                    (incl. Gemini) / Dust / CLI; llm.ts + llm/cli.ts are the dispatch shims
@@ -153,8 +155,8 @@ AskToto/
 │   │   ├── transcripts.ts   meeting/note markdown, optional at-rest encryption
 │   │   ├── recall.ts        list/search saved meetings (decrypt-aware)
 │   │   ├── graphify.ts      knowledge-graph bridge (spawns the runner)
-│   │   ├── dustcli.ts       import the local Dust CLI keychain session (macOS)
-│   │   └── ffmpeg-decoder.ts on-device decode of imported audio files (LGPL ffmpeg sidecar)
+│   │   ├── dust-oauth.ts    native Dust sign-in (browser) and OAuth refresh
+│   │   └── import-demux.ts  reads the audio track of an imported recording (MP4/M4A/MOV, MP3, WAV)
 │   ├── preload/index.ts     contextBridge `window.toto` API (contextIsolation on)
 │   ├── renderer/src/        glass UI (React + Tailwind v4)
 │   │   ├── components/       Bar, Settings, RecallView, BrainView, Answer, CodeBlock, LicenseGate, …
@@ -162,18 +164,14 @@ AskToto/
 │   │   └── lib/whisper*      on-device Whisper STT (Web Worker)
 │   └── shared/               cross-process contract
 │       ├── ipc.ts            IPC channels + zod schemas + settings schema
-│       ├── providers.ts      17-provider + custom-endpoint registry + model-tier routing
+│       ├── providers.ts      provider registry (custom endpoint included) + model-tier routing
 │       ├── routing.ts        thinking-mode router (base / think / deep tiers)
 │       └── prompts.ts        default mode prompts
-├── operator/                 Operator: Cloudflare Worker + D1 fleet control plane (docs/operator/RUNBOOKS.md)
-├── cloudflare-proxy/         Worker proxy for provider traffic (docs/CLOUDFLARE.md)
-├── native-app/, native/      Swift MetisKit and native macOS helper (docs/PLATFORM-MAP.md)
+├── native/                   native helpers: macOS, Windows (win-helper), on-device OCR and more (docs/PLATFORM-MAP.md)
 ├── scripts/                  build, packaging, release, QA and gate scripts
 ├── intelligence/             Mantu Intelligence dashboard — separate Vite/React app (its own
 │                             package.json/deps), packaged via electron-builder extraResources,
 │                             opened by src/main/intelligence.ts. Build with `npm run build:intelligence`.
-├── license-server/           self-hosted license/activation service (Node) — dashboard, enforcement
-│                             gate, audit log, CSV export. See docs/license-platform-plan.md.
 ├── resources/graphify_runner.py   graphify pipeline (bundled via extraResources)
 ├── build/                    app icon, entitlements, managed-config example
 ├── electron-builder.yml      packaging (dmg/zip/nsis/appx), signing via env
@@ -182,12 +180,10 @@ AskToto/
 
 ## Platform & dispatch map
 
-This repo ships **three products from one tree**: Métis for Windows (Electron `.exe`), Métis for macOS
-(Electron `.dmg`), and the native macOS Swift app under `native-app/`. The Electron side is **not** forked
-per-OS — Windows and macOS share `src/**` and differ only by runtime checks and packaging overlays
-(`electron-builder.win.yml` vs the mac section of `electron-builder.yml`). For exactly where each
-platform's code lives, and how a fix is dispatched to users (tag → CI → `Metis-Releases` feed →
-`electron-updater`, vs the App Store for the native app), see **[`docs/PLATFORM-MAP.md`](docs/PLATFORM-MAP.md)**.
+This repo ships Métis for Windows (Electron `.exe`) and Métis for macOS (Electron `.dmg`). The Electron
+side is **not** forked per OS. Windows and macOS share `src/**` and differ only by runtime checks and
+packaging overlays (`electron-builder.win.yml` vs the mac section of `electron-builder.yml`). For where
+each platform's code lives, and how a fix is dispatched, see **[`docs/PLATFORM-MAP.md`](docs/PLATFORM-MAP.md)**.
 
 ## Architecture
 
@@ -200,28 +196,25 @@ this at build time). Audio (mic + system audio) is transcribed on-device via bun
 models; LLM calls stream through provider-specific strategies in `src/main/llm/`; meeting transcripts
 feed the `brain/` knowledge-extraction pipeline that backs both the in-app Brain view and the standalone
 Mantu Intelligence dashboard. Full reference, including the audio pipeline diagram, permission model,
-native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/asktoto-architecture.md`](docs/asktoto-architecture.md)**.
+native-binary provisioning (sherpa-onnx), and the roadmap: **[`docs/asktoto-architecture.md`](docs/asktoto-architecture.md)**.
 
 ## Features
 
-- **18 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
+- **AI providers.** A connected Claude Code or Codex command line is asked first, then the provider you chose: Claude, GPT,
+  Gemini, NVIDIA, DeepSeek, MiniMax, Kimi, OpenRouter,
   Groq, Mistral, Grok, custom OpenAI-compatible, keyless Claude Code / Codex CLI backends,
-  **Métis Local** (Qwen3.5 0.8B on this machine, no key and no cloud call),
-  **Cloudflare** (one endpoint reaching Workers AI, OpenAI, Anthropic and Google, through a Worker your
-  own team deploys so the account token never ships in the app — [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)),
-  and **Dust** (your own agents, the primary brain). Keys auto-detected from prefix; each stored encrypted.
-- **Thinking mode.** `auto` routes simple questions to a fast model, heavier analytical questions to a
-  mid-tier model, and coding/engineering/deep reasoning to the deepest model; the Bar toggle forces the
-  deep tier. For Dust: a base agent + a thinking agent.
+  and **Dust** (your own agents; used for asks pinned to it, such as recaps and Spotlight Ref, or when chosen as the
+  active provider; never as a general-chat failover). Keys auto-detected from prefix; each stored encrypted.
+- **Thinking mode.** `auto` starts every question on the cheapest model and goes one step up when you ask for depth, or when
+  that model hands the question over; the Bar toggle forces the deep model. For Dust: a base agent + a thinking agent.
 - **Knowledge graph.** graphify turns the notes folder into a connected graph; per-note "Related"
   panel + an interactive graph. Reuses your Claude Code (no extra key).
 - **Multilingual.** Transcribes any spoken language, assists in the speaker's language, writes the
   recap in the language you pick (Settings → Personalize → Language).
 - **Azure SSO.** Optional, domain-locked Microsoft sign-in; `requireAuth()` guards every privileged IPC.
-- **License gate (built, currently compiled off).** The client and a self-hosted `license-server/` are
-  both written, but enforcement is switched off in the app itself (`LICENSE_ENFORCEMENT` in `App.tsx` and
-  `LICENSE_UI_ENABLED` in `Settings.tsx`), so `licenseGateEnabled` activates nothing today. See
-  [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
+- **License gate (compiled off).** `LICENSE_ENFORCEMENT` in `App.tsx` is false. The Settings license
+  section and the 12-hour phone-home timer are removed. Frozen onboarding can still open its license
+  scene. Operator licences stay. See [`docs/license-platform-plan.md`](docs/license-platform-plan.md).
 - **Encryption at rest.** Settings/keys always encrypted with an AES-256-GCM master key; transcripts
   envelope-encrypted by default — can be disabled per user or locked on via managed config. Where the master key
   lives: on macOS it is kept in your login Keychain (a copy of the Métis folder cannot be decrypted, but other
@@ -231,14 +224,20 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 
 ## Hotkeys (global)
 
-| Shortcut | Action |
-|---|---|
-| `⌘\` | Show / hide the overlay |
-| `⌘⇧Return` | Ask (global) |
-| `⌘⇧S` | Capture screen, then ask |
-| `⌘⇧F` | Fact-check (input text, or the screen if empty) |
-| `⌘⇧L` | Toggle Listen |
-| `⌘⌥ + arrows` | Move the overlay |
+| macOS | Windows | Action |
+|---|---|---|
+| `⌘\` | `Ctrl+\` | Show / hide the overlay |
+| `⌘⇧Return` | `Ctrl+Shift+Enter` | Ask (global) |
+| `⌘⇧S` | `Ctrl+Shift+S` | Capture screen, then ask |
+| `⌘⇧F` | `Ctrl+Shift+F` | Fact-check (input text, or the screen if empty) |
+| `⌘⇧L` | `Ctrl+Shift+L` | Toggle Listen |
+| `⌘⇧M` | `Ctrl+Shift+M` | Ask |
+| `⌘⇧R` | `Ctrl+Shift+R` | New / reset |
+| `⌃⌘A` | `Alt+Shift+H` | Open Home |
+| `⌘⌥ + arrows` | `Alt+Shift + arrows` | Move the overlay (Windows avoids the Intel display-rotate keys) |
+
+The other rows come from `DEFAULT_SHORTCUTS` in `src/shared/ipc.ts` and can be rebound in Settings.
+`⌘⇧M` opens Ask, is not in `DEFAULT_SHORTCUTS`, and has no Settings row.
 
 ## Security & privacy
 
@@ -251,25 +250,21 @@ native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/askt
 
 ## Test / verify
 
-```bash verify-dry
-npm test              # vitest run — src/shared, src/main, src/renderer/src/lib, intelligence/src —
-                      # then test:proxy, the Cloudflare Worker's own suite (separate root + config,
-                      # so the main run's globs can never reach it)
+```bash
+npm test              # mode-skill lock check, then vitest run over src, intelligence/src, scripts and eval
 npm run typecheck     # tsc --noEmit, node + web tsconfigs
 npm run check:bugs    # every FIXED row in docs/qa/BUG-LEDGER.md names a test that cites its MQA id
 npm run test:smoke:import   # packaged-app smoke test for audio import (builds first)
 ```
 
 Coverage is concentrated in `src/shared/**` (pure logic) and `src/main/**` (store, auth, transcripts,
-recall, graphify, brain, mcp, license). Renderer UI coverage is thin — most `components/*.tsx` have no
-unit tests.
+recall, graphify, brain, mcp, license). Many renderer components have unit tests too, but not all.
 
-What covers the app as a whole instead is the **physical QA suite**, `scripts/qa/e2e-workflows.mjs`:
-it drives a real running build over CDP (`playwright-core`) through the actual workflows — ask,
-capture, listen, recall, provider failover, the Cloudflare gateway failure matrix — against real IPC,
-real settings on disk and real streaming. It is not part of `npm test` because it needs a launched app;
-run it against a build with `--remote-debugging-port` (the header of that file has the exact command).
-Every defect it finds becomes a row in [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md), and `check:bugs`
+The packaged app is checked by the `Windows package` job in `.github/workflows/build.yml`: size and speed budgets
+(`scripts/qa/measure-packaged.mjs` with `packaged-budgets.json`), an install check
+(`scripts/qa/windows-install-check.mjs`) and a weak-PC measure (`scripts/qa/measure-weak-pc.mjs`). A run started by
+hand also runs `scripts/qa/windows-walk.mjs` and `scripts/qa/windows-long-use.mjs`.
+Defects are recorded in [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md), and `check:bugs`
 fails the build if a row marked `FIXED` has no regression test naming its id.
 
 ## Docs
@@ -285,8 +280,7 @@ superseded. The operating procedures are the runbooks — [QA](docs/runbooks/qa.
   (IPC contract, state management, native-module packaging, debugging)
 - [`docs/SIGNING.md`](docs/SIGNING.md) — code-signing / notarization setup
 - [`docs/ENTERPRISE_RELEASE.md`](docs/ENTERPRISE_RELEASE.md) — release build requirements
-- [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md) — the Cloudflare provider: why it needs a Worker the
-  operator deploys, what that operator stands up, and what a user types into Settings
+- [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md) : what Métis still uses Cloudflare for (cloud speech, Operator)
 - [`docs/asktoto-architecture.md`](docs/asktoto-architecture.md) — architecture reference
 - [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md) — defect ledger
 - [`docs/asktoto-hardening-backlog.md`](docs/asktoto-hardening-backlog.md) — deferred hardening items
@@ -301,15 +295,14 @@ superseded. The operating procedures are the runbooks — [QA](docs/runbooks/qa.
   provisioning profiles, and GitHub release secrets. Tagged releases fail closed before publish when
   either platform's signing inputs are missing; Windows also requires an exact expected certificate
   subject for identity verification. The portable Windows build never auto-updates by design.
-- ASR weights (Whisper base + Parakeet) are bundled into the installer by `npm run fetch-models`
-  (run automatically by `predist`) and load offline via the `asr-model://` protocol — no download on
-  first Listen. `fetch-models` also downloads the large-v3-turbo WebGPU tier to disk, but
+- In full-profile builds, ASR weights (Whisper base + Parakeet) are bundled into the installer by
+  `npm run fetch-models` and load offline via the `asr-model://` protocol. Lean builds carry none and download them. `fetch-models` also downloads the large-v3-turbo WebGPU tier to disk, but
   `electron-builder.yml` deliberately excludes it from the packaged installer (opt-in dev/benchmark
   asset — Parakeet is the primary on-device engine). Dev builds without fetched models fall back to a
   one-time CDN download.
 - Git repo with a GitHub remote (mysticalsin/AskToto-Mantu) and CI on every push (typecheck, vitest,
-  npm audit, SBOM, secret scan — `.github/workflows/build.yml`); branch protection on `main` is not
-  yet configured.
+  npm audit, SBOM, secret scan — `.github/workflows/build.yml`); `main` requires a pull request and the Quality
+  (Ubuntu and Windows) and Security & supply chain checks.
 
 ## Provenance
 

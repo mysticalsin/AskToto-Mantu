@@ -63,7 +63,8 @@ describe('composer attachment service (G54)', () => {
   it.each([
     ['photo.exe', 'x', 'executable'],
     ['run.sh', 'echo', 'executable'],
-    ['doc.pdf', 'x', 'unsupported-type'],
+    ['archive.zip', 'x', 'unsupported-type'],
+    ['doc.pdf', 'x', 'unreadable'],
     ['noext', 'x', 'unsupported-type'],
     ['empty.txt', '', 'empty']
   ])('refuses %s with %s', async (name, body, reason) => {

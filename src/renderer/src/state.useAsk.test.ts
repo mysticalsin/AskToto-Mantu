@@ -22,7 +22,10 @@
  * (dependency-array-aware) stand-in -- no DOM, no React runtime, just enough to exercise the real
  * production code in src/renderer/src/state.ts under the timing model the bug actually depends on.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { RecapWriteCoordinator, beginOwnedMeetingExit, persistRecapOnExit } from './lib/recap-write-coordinator'
+import { recapPersistAction } from './lib/transcript'
+import type { AttachmentView } from '@shared/attachments'
 import type { StreamDelta, StreamDone, StreamError, StreamMeta } from '@shared/ipc'
 
 type Cleanup = void | (() => void)
@@ -139,9 +142,11 @@ vi.mock('react', () => ({
 // Imported AFTER the mock is declared (vitest hoists vi.mock above imports) so useAsk picks up the fake
 // 'react' host above instead of a real dispatcher-less call.
 import { useAsk } from './state'
+import { composerAttachments } from './lib/composer-attachments'
 
 type TotoStub = {
   ask: ReturnType<typeof vi.fn>
+  attachDroppedFiles: ReturnType<typeof vi.fn>
   cancel: ReturnType<typeof vi.fn>
   reportDisplayReceipt: ReturnType<typeof vi.fn>
   reportCardOutcome: ReturnType<typeof vi.fn>
@@ -170,6 +175,7 @@ function installTotoStub(): TotoStub {
   let errorCb: ((e: StreamError) => void) | null = null
   const stub: TotoStub = {
     ask: vi.fn().mockResolvedValue(undefined),
+    attachDroppedFiles: vi.fn().mockResolvedValue({ ok: true, attachments: [], rejected: [] }),
     cancel: vi.fn().mockResolvedValue(undefined),
     reportDisplayReceipt: vi.fn().mockResolvedValue(undefined),
     reportCardOutcome: vi.fn().mockResolvedValue(undefined),
@@ -272,6 +278,7 @@ describe('useAsk follow-up turns replace, never concatenate', () => {
     toto.__fireDelta({ id: id2, text: 'NO-' })
     await host.__settle()
     toto.__fireDelta({ id: id2, text: 'IDEA' })
+    await new Promise((resolve) => setTimeout(resolve, 120)) // later chunks land with their batch, not per frame
     await host.__settle()
 
     expect(view.result.answer?.text).toBe('NO-IDEA')
@@ -529,16 +536,16 @@ describe('useAsk completion and cancellation ownership', () => {
     expect(view.result.answer).toEqual(snapshot)
   })
 
-  it('preserves ordinary answer carry-over when cancelled before new output', async () => {
+  it('clears the previous answer when an ordinary ask is stopped before any output (PE-3)', async () => {
     const view = renderAsk()
-    const previous = view.result.run({ mode: 'answer' })
+    const previous = view.result.run({ mode: 'answer', prompt: 'A', label: 'A' })
     await host.__settle()
-    toto.__fireDelta({ id: previous, text: 'Previous answer stays visible' })
+    toto.__fireDelta({ id: previous, text: 'Previous answer must not sit under the new question' })
     toto.__fireDone({ id: previous })
     await host.__settle()
-    const id = view.result.run({ mode: 'answer' })
+    const id = view.result.run({ mode: 'answer', prompt: 'B', label: 'B' })
     const snapshot = view.result.cancel()
-    expect(snapshot).toMatchObject({ id, text: 'Previous answer stays visible', completion: 'incomplete' })
+    expect(snapshot).toMatchObject({ id, text: '', label: 'B', completion: 'incomplete', error: null })
     await host.__settle()
     expect(view.result.answer).toEqual(snapshot)
   })
@@ -853,5 +860,294 @@ describe('G71 — suggestion card identity and duplicate review', () => {
     await host.__settle()
     await nextFrame()
     expect(toto.reportCardOutcome.mock.calls).toEqual([[second, 'duplicate_rolled_back']])
+  })
+})
+
+describe('G54 composer attachments ride only the owner typed send', () => {
+  let toto: TotoStub
+  const held = (id: string): AttachmentView => ({
+    id,
+    name: 'notes.txt',
+    kind: 'text',
+    bytes: 5,
+    conversationKey: 'dock',
+    addedAt: 0
+  })
+  const attach = async (id: string): Promise<void> => {
+    toto.attachDroppedFiles.mockResolvedValueOnce({ ok: true, attachments: [held(id)], rejected: [] })
+    await composerAttachments.attachDropped([{ name: 'notes.txt' } as File])
+  }
+  const lastSent = (): Record<string, unknown> => toto.ask.mock.calls.at(-1)?.[0] as Record<string, unknown>
+  const heldIds = (): string[] => composerAttachments.getSnapshot().items.map((i) => i.id)
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+    composerAttachments.takeForSend() // the singleton outlives a test: start each one empty
+  })
+
+  it('an automatic or spoken ask leaves the attached file in the composer and sends no ids', async () => {
+    const view = renderAsk()
+    await attach('aaaaaaaa')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    view.result.run({ mode: 'suggest', outputIntent: 'ambient' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    view.result.run({ mode: 'answer', outputIntent: 'ambient', prompt: 'no decision yet' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    view.result.run({ mode: 'answer', prompt: 'Call me Ada', inputOrigin: 'user-spoken-by-owner' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['aaaaaaaa'])
+
+    // The owner's own typed question then carries the file, once.
+    view.result.run({ mode: 'answer', prompt: 'What does the file say?', inputOrigin: 'user-typed' })
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ attachmentIds: ['aaaaaaaa'], attachmentConversationKey: 'dock' })
+    expect(heldIds()).toEqual([])
+  })
+
+  it('a replay never takes a file attached after the first send', async () => {
+    const view = renderAsk()
+    view.result.run({ mode: 'answer', prompt: 'first', inputOrigin: 'user-typed' })
+    await host.__settle()
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+
+    await attach('bbbbbbbb')
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ prompt: 'first', inputOrigin: 'user-typed' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+
+    view.result.deeper()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ depth: 'deeper' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+  })
+
+  it('Retry resends the files its first send carried and takes nothing new from the composer', async () => {
+    const view = renderAsk()
+    await attach('aaaaaaaa')
+    const id = view.result.run({ mode: 'answer', prompt: 'What does the file say?', inputOrigin: 'user-typed' })
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ attachmentIds: ['aaaaaaaa'], attachmentConversationKey: 'dock' })
+    expect(heldIds()).toEqual([])
+
+    // The ask fails after main consumed the file; a second file is attached before Retry.
+    toto.__fireError({ id, message: 'The provider refused the request.' })
+    await host.__settle()
+    await attach('bbbbbbbb')
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({
+      prompt: 'What does the file say?',
+      attachmentIds: ['aaaaaaaa'],
+      attachmentConversationKey: 'dock'
+    })
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+
+    // Go deeper is a follow-up on the conversation as it is now: it carries no file, and Retry of that send
+    // replays it file-free. The second file waits for the owner's next typed question.
+    view.result.deeper()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ depth: 'deeper' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ depth: 'deeper' })
+    expect(lastSent()).not.toHaveProperty('attachmentIds')
+    expect(heldIds()).toEqual(['bbbbbbbb'])
+  })
+
+  it('Retry after a completed answer resends its files too, so main can say they are gone', async () => {
+    const view = renderAsk()
+    await attach('cccccccc')
+    const id = view.result.run({ mode: 'answer', prompt: 'Summarise the file', inputOrigin: 'user-typed' })
+    await host.__settle()
+    toto.__fireDone({ id })
+    await host.__settle()
+    view.result.retry()
+    await host.__settle()
+    expect(lastSent()).toMatchObject({ attachmentIds: ['cccccccc'], attachmentConversationKey: 'dock' })
+    expect(heldIds()).toEqual([])
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+// Streamed text is grouped before it reaches React: each publish re-renders the app root and re-lexes the
+// answer, which a 2-core PC cannot do 60 times a second.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────
+describe('streamed text batching', () => {
+  let toto: TotoStub
+  const frame = globalThis.requestAnimationFrame
+  const globals = globalThis as unknown as { metisPerf?: unknown }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    // A real 60 Hz frame, so the publish rate measured here is the one a screen would see.
+    globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 16) as unknown as number
+    // The rate off the low tiers must not depend on the runner's core count.
+    vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 })
+    host.__reset()
+    toto = installTotoStub()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    globalThis.requestAnimationFrame = frame
+    vi.unstubAllGlobals()
+    delete globals.metisPerf
+  })
+
+  async function start(tier: string): Promise<{ view: { result: ReturnType<typeof useAsk> }; id: string }> {
+    globals.metisPerf = { deviceTier: tier }
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'ask', prompt: 'q' })
+    await vi.advanceTimersByTimeAsync(0)
+    return { view, id }
+  }
+
+  /** 60 tokens a second for one second; returns how many different texts were published. */
+  async function publishesPerSecond(tier: string): Promise<number> {
+    const { view, id } = await start(tier)
+    const seen = new Set<string>()
+    for (let i = 0; i < 60; i++) {
+      toto.__fireDelta({ id, text: `t${i} ` })
+      await vi.advanceTimersByTimeAsync(1000 / 60)
+      seen.add(view.result.answer?.text ?? '')
+    }
+    return seen.size
+  }
+
+  it.each(['low-end', 'ultra-low-end'])('publishes about 12 times a second on the %s tier', async (tier) => {
+    const count = await publishesPerSecond(tier)
+    expect(count).toBeGreaterThanOrEqual(10)
+    expect(count).toBeLessThanOrEqual(14)
+  })
+
+  it('publishes about 30 times a second elsewhere', async () => {
+    const count = await publishesPerSecond('high-end')
+    expect(count).toBeGreaterThanOrEqual(20)
+    expect(count).toBeLessThanOrEqual(31)
+  })
+
+  it('shows the first chunk at once', async () => {
+    const { view, id } = await start('low-end')
+    toto.__fireDelta({ id, text: 'First' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.result.answer?.text).toBe('First')
+  })
+
+  it.each(['done', 'stop', 'error'])('shows the exact full text at once on %s', async (end) => {
+    const { view, id } = await start('low-end')
+    for (const text of ['One ', 'two ', 'three']) toto.__fireDelta({ id, text })
+    if (end === 'done') toto.__fireDone({ id })
+    else if (end === 'error') toto.__fireError({ id, message: 'Interrupted' })
+    else view.result.cancel('user')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.result.answer?.text).toBe('One two three')
+  })
+
+  it('never loses or reorders a character, however the text is cut and timed', async () => {
+    let seed = 7
+    const random = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    const full = Array.from({ length: 400 }, (_, i) => `word${i}${i % 9 === 0 ? '\n\n' : ' '}é😀`).join('')
+    const { view, id } = await start('low-end')
+    for (let at = 0; at < full.length; ) {
+      const size = 1 + random(40)
+      toto.__fireDelta({ id, text: full.slice(at, at + size) })
+      at += size
+      await vi.advanceTimersByTimeAsync(random(120))
+      expect(full.startsWith(view.result.answer?.text ?? '')).toBe(true)
+    }
+    toto.__fireDone({ id })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(view.result.answer?.text).toBe(full)
+  })
+})
+
+describe('a summary still being written when the next meeting starts', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
+  const leave = (view: ReturnType<typeof renderAsk>, runId: string, writes: Array<[string, string]>) =>
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId, file: null, priorText: '' }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text, status) => {
+          writes.push([text, status])
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+
+  it('runs on and is written whole into the meeting that was left', async () => {
+    const view = renderAsk()
+    const writes: Array<[string, string]> = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: 'Title: First\nDecisions: ship' })
+    leave(view, id, writes)
+    view.result.run({ mode: 'answer', prompt: 'a question in the next meeting' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: ' on Friday.' })
+    toto.__fireDone({ id })
+    await host.__settle()
+
+    expect(toto.cancel).not.toHaveBeenCalled()
+    expect(writes).toEqual([
+      ['Title: First\n', 'incomplete'],
+      ['Title: First\nDecisions: ship on Friday.', 'complete']
+    ])
+  })
+
+  it('keeps every line of the earlier summary when a retry is left before its first word', async () => {
+    const view = renderAsk()
+    const writes: string[] = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    const priorText = 'Title: Earlier\nDecisions: ship'
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId: id, file: null, priorText }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text) => {
+          writes.push(text)
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+    await host.__settle()
+
+    expect(writes).toEqual([priorText])
+  })
+
+  it('is cancelled when no save asks for it', async () => {
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    beginOwnedMeetingExit(view.result.cancel, () => {})
+
+    expect(toto.cancel).toHaveBeenCalledExactlyOnceWith(id)
   })
 })

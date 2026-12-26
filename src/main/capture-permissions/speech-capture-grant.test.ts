@@ -234,4 +234,111 @@ describe('SpeechCaptureGrantRegistry', () => {
       ).toMatchObject({ ok: false })
     }
   })
+
+  it('a second beginPendingGrant for the same context does not invalidate the first token', () => {
+    const { registry, owner } = armedRegistry()
+    const first = registry.beginPendingGrant(owner)
+    expect(first).not.toBeNull()
+    if (!first) return
+    expect(registry.beginPendingGrant(owner)).toBeNull()
+    expect(registry.isPendingGrantCurrent(first, owner)).toBe(true)
+    // A field-equal copy is the same accepted owner, not a new listen.
+    expect(registry.beginPendingGrant({ ...owner })).toBeNull()
+    expect(registry.isPendingGrantCurrent(first, owner)).toBe(true)
+    // A deny recorded against some other object must not clear the live token.
+    expect(registry.recordGrantCallbackResult({}, owner, { callbackSucceeded: true, audioGranted: false })).toBeNull()
+    expect(registry.isPendingGrantCurrent(first, owner)).toBe(true)
+    expect(registry.recordGrantCallbackResult(first, owner, { callbackSucceeded: true, audioGranted: true })).toBe(true)
+    expect(registry.hasIssuedLoopbackGrant(owner)).toBe(true)
+    const again = registry.beginPendingGrant(owner)
+    expect(again).not.toBeNull()
+    expect(again).not.toBe(first)
+  })
+
+  it('a context change still invalidates the pending token', () => {
+    const { registry, owner } = armedRegistry()
+    const first = registry.beginPendingGrant(owner)
+    expect(first).not.toBeNull()
+    if (!first) return
+    const moved = context({
+      webContents: owner.webContents,
+      frame: owner.frame,
+      navigationEpoch: owner.navigationEpoch + 1,
+      listenStartedAt: owner.listenStartedAt
+    })
+    expect(registry.acceptListenContext(moved)).toBe(true)
+    expect(registry.isPendingGrantCurrent(first, owner)).toBe(false)
+    expect(registry.isPendingGrantCurrent(first, moved)).toBe(false)
+    expect(registry.recordGrantCallbackResult(first, owner, { callbackSucceeded: true, audioGranted: true })).toBeNull()
+    registry.setArmed(true)
+    expect(registry.beginPendingGrant(owner)).toBeNull()
+    const next = registry.beginPendingGrant(moved)
+    expect(next).not.toBeNull()
+    expect(next).not.toBe(first)
+    expect(next && registry.isPendingGrantCurrent(next, moved)).toBe(true)
+
+    const successor = { ...moved, listenStartedAt: moved.listenStartedAt + 1 }
+    expect(registry.reconcileListenContext(successor)).toBe(true)
+    expect(next && registry.isPendingGrantCurrent(next, moved)).toBe(false)
+    expect(registry.hasIssuedLoopbackGrant(moved)).toBe(false)
+  })
+
+  it('a context that is not the accepted owner does not drop the pending token', () => {
+    const { registry, owner } = armedRegistry()
+    const first = registry.beginPendingGrant(owner)
+    expect(first).not.toBeNull()
+    if (!first) return
+    const stranger = context({ webContents: {}, frame: {} })
+    expect(registry.beginPendingGrant(stranger)).toBeNull()
+    expect(registry.isPendingGrantCurrent(first, owner)).toBe(true)
+    expect(registry.beginPendingGrant({ ...owner, listenStartedAt: 0 })).toBeNull()
+    expect(registry.isPendingGrantCurrent(first, owner)).toBe(true)
+  })
+
+  it('disarming still drops a pending token a second request was not allowed to replace', () => {
+    const { registry, owner } = armedRegistry()
+    const first = registry.beginPendingGrant(owner)
+    expect(first).not.toBeNull()
+    expect(registry.beginPendingGrant(owner)).toBeNull()
+    registry.setArmed(false)
+    expect(first && registry.isPendingGrantCurrent(first, owner)).toBe(false)
+    registry.setArmed(true)
+    const next = registry.beginPendingGrant(owner)
+    expect(next).not.toBeNull()
+    expect(next).not.toBe(first)
+  })
+
+  it('reports every real armed change, including stop and invalidate, and a throw does not undo the write', () => {
+    const seen: boolean[] = []
+    const registry = new SpeechCaptureGrantRegistry((armed) => {
+      seen.push(armed)
+      if (seen.length === 2) throw new Error('observer failed')
+    })
+    const owner = context()
+    registry.acceptListenContext(owner)
+    registry.setArmed(true)
+    registry.setArmed(true)
+    registry.setArmed(false)
+    expect(registry.isArmed()).toBe(false)
+    registry.setArmed(true)
+    expect(registry.normalStop(owner)).toBe(true)
+    registry.setArmed(true)
+    registry.invalidateAll()
+    expect(seen).toEqual([true, false, true, false, true, false])
+    expect(registry.isArmed()).toBe(false)
+  })
+
+  it('clearing an already clear arm still drops a pending grant and does not notify', () => {
+    const seen: boolean[] = []
+    const registry = new SpeechCaptureGrantRegistry((armed) => seen.push(armed))
+    const owner = context()
+    registry.acceptListenContext(owner)
+    registry.setArmed(true)
+    const pending = registry.beginPendingGrant(owner)
+    registry.setArmed(false)
+    registry.setArmed(false)
+    expect(pending).not.toBeNull()
+    expect(registry.isPendingGrantCurrent(pending!, owner)).toBe(false)
+    expect(seen).toEqual([true, false])
+  })
 })

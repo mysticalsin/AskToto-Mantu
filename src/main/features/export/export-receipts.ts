@@ -6,9 +6,9 @@
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { ExportReceipt } from '@shared/ipc'
+import { EXPORT_KINDS, type ExportReceipt } from '@shared/export-types'
 
-const KINDS = new Set(['meeting-markdown', 'recap-pdf', 'diagnostics-bundle', 'data-rights-bundle'])
+const KINDS = new Set<string>(EXPORT_KINDS)
 const RESOLUTIONS = new Set(['none', 'keep-both', 'replace'])
 
 export async function appendReceipt(logPath: string, receipt: ExportReceipt): Promise<void> {

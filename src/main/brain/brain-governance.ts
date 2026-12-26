@@ -14,12 +14,19 @@ import type { Settings } from '@shared/ipc'
 import { brainPolicyOverride } from '@shared/brain-policy'
 import { adminBrainPolicyStatus, primeBrainPolicy, setBrainPolicyChangeListener } from '../brain-policy-client'
 import { startRetentionSweepSchedule } from '../infra/scheduler/retention-sweep-schedule'
+import { whenUnattendedMayRun } from '../infra/scheduler/meeting-quiet'
 import { mainLog } from '../logger'
 import { recordOperatorBrainFilter } from '../operator-ingest'
 import { setBrainFilterSink } from './brain-filter-sink'
 import type { CallTypeIngestPort } from './call-type-wiring'
 import { runRetentionSweep } from './retention-sweep'
 import { setAdminBrainPolicyProvider, setAdminBrainRetentionPolicy } from './retention-stage'
+import {
+  attachFoundation,
+  detachFoundation,
+  runDueFoundationHealth,
+  scheduleFoundationMigration
+} from './foundation/wire'
 
 export interface BrainGovernanceDeps {
   settings: () => Settings
@@ -32,6 +39,8 @@ let stopSchedule: (() => void) | null = null
 
 export function startBrainGovernance(deps: BrainGovernanceDeps): void {
   stopBrainGovernance()
+  attachFoundation()
+  scheduleFoundationMigration(deps.settings())
   const status = () => adminBrainPolicyStatus(deps.settings())
   // Live and fail-closed from the first decision: the provider answers before any cache has been read.
   setAdminBrainPolicyProvider(() => {
@@ -42,8 +51,11 @@ export function startBrainGovernance(deps: BrainGovernanceDeps): void {
 
   const schedule = startRetentionSweepSchedule(async () => {
     if (!deps.requireAuth()) return { more: false }
+    await whenUnattendedMayRun('brain-retention')
     try {
-      return await runRetentionSweep(deps.settings(), deps.port)
+      const result = await runRetentionSweep(deps.settings(), deps.port)
+      await runDueFoundationHealth(deps.settings()).catch(() => undefined)
+      return result
     } catch (error) {
       mainLog.warn(`[brain] retention sweep failed: ${error instanceof Error ? error.message : String(error)}`)
       return { more: false }
@@ -64,6 +76,7 @@ export function startBrainGovernance(deps: BrainGovernanceDeps): void {
 }
 
 export function stopBrainGovernance(): void {
+  detachFoundation()
   stopSchedule?.()
   stopSchedule = null
   setBrainPolicyChangeListener(null)

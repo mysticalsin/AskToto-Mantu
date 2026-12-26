@@ -8,7 +8,7 @@
  * Each can refuse on its own, each has its own refusal copy (grant-copy.ts) and its own audit record, and none can
  * stand in for another: a purchase never mints a grant, an approval never creates an OS permission, and an OS
  * permission is never an approval. Only reversible and create actions may ever skip the confirm card; send, type
- * and delete always confirm. A wake word never runs an action even with a grant.
+ * and delete always confirm. An untrusted audio source never runs an action even with a grant.
  *
  * Purchase is a typed seam with no fake meter: with nothing bound the honest verdict is 'not_metered', which does
  * not block (there is no desktop-action meter today). A meter that is bound but cannot be read fails closed.

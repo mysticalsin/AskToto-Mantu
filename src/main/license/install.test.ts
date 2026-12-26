@@ -65,3 +65,33 @@ describe('install identity', () => {
     expect(b.installId).toBe(a.installId)
   })
 })
+
+describe('formatInstalledLabel uses the local calendar day', () => {
+  it('reads an evening install in a western zone as that same day, not the next UTC day', () => {
+    const saved = process.env.TZ
+    process.env.TZ = 'America/Sao_Paulo'
+    try {
+      expect(formatInstalledLabel('2026-11-25T01:30:00.000Z')).toBe('Installed 24 Nov 2026')
+      process.env.TZ = 'Pacific/Auckland'
+      expect(formatInstalledLabel('2026-11-24T22:30:00.000Z')).toBe('Installed 25 Nov 2026')
+    } finally {
+      if (saved === undefined) delete process.env.TZ
+      else process.env.TZ = saved
+    }
+  })
+
+  it('reads the local midnight on both sides of UTC', () => {
+    const saved = process.env.TZ
+    try {
+      process.env.TZ = 'America/Sao_Paulo'
+      expect(formatInstalledLabel('2026-11-25T02:59:59.999Z')).toBe('Installed 24 Nov 2026')
+      expect(formatInstalledLabel('2026-11-25T03:00:00.000Z')).toBe('Installed 25 Nov 2026')
+      process.env.TZ = 'Pacific/Auckland'
+      expect(formatInstalledLabel('2026-11-24T10:59:59.000Z')).toBe('Installed 24 Nov 2026')
+      expect(formatInstalledLabel('2026-11-24T11:00:00.000Z')).toBe('Installed 25 Nov 2026')
+    } finally {
+      if (saved === undefined) delete process.env.TZ
+      else process.env.TZ = saved
+    }
+  })
+})

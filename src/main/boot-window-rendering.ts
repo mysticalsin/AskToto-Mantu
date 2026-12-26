@@ -5,19 +5,30 @@
  * built, off its audit trail.
  *
  * Invariants:
- * - Outside the QA-identity build the variant is always 'shipped' and the environment is never read:
- *   QA_IDENTITY_BUILD is a compile-time literal, so shipping bytes carry neither the read nor the variable's name.
- * - 'shipped' sets no constructor option, so the shipped window is exactly createWindow's inline options, and it
+ * - Outside the QA-identity build the variant is always 'shipped' and METIS_QA_WINDOW_VARIANT is never read:
+ *   QA_IDENTITY_BUILD is a compile-time literal, so shipping bytes carry neither that read nor that name.
+ * - METIS_PERF_IDLE_ORB_OFF and METIS_PERF_ONBOARDING_COMPOSITOR_OFF are read in every build.
+ *   Only the exact value `1` adds that flag's launch argument.
+ * - The device tier launch argument (004 FR-002) is appended in every variant and build on Windows only (none on
+ *   other platforms, see renderer-device-tier.ts); it is read by the preload only and changes no window or
+ *   web-preferences behaviour.
+ * - 'shipped' sets no other constructor option, so the shipped window is exactly createWindow's inline options, and it
  *   prewarms one bare web contents once, in a task of its own ahead of the constructor's (M2-0519: the measured
  *   option that kept createWindow.construct under 250 ms in both chromes).
  * - Every other variant changes one thing from 'shipped': one constructor option (spellcheck-off,
  *   paint-when-hidden), or the prewarm it runs (prewarm-spellchecker).
  */
-import { WebContentsView, session } from 'electron'
+import { WebContentsView, app, session } from 'electron'
+import { cpus, totalmem } from 'node:os'
+import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
+import { COACH_QA_ARG } from '@shared/live-coach/qa'
+import { ONBOARDING_COMPOSITOR_OFF_ARG, deviceTierArg, type DeviceTier } from '@shared/perf-onboarding-compositor'
+import { IDLE_ORB_OFF_ARG } from '@shared/perf-idle-orb'
 import { yieldToEventLoop } from './boot-tray'
 import { BOOT_WINDOW_VARIANTS, type BootWindowVariant } from './infra/observability/projection'
 import { mainLog } from './logger'
 import { QA_IDENTITY_BUILD } from './qa-identity'
+import { rendererDeviceTier } from './renderer-device-tier'
 
 /** The variant a QA variable value names; anything else, unset included, is 'shipped'. */
 export function bootWindowVariant(value: string | undefined): BootWindowVariant {
@@ -32,22 +43,58 @@ export const BOOT_WINDOW_VARIANT: BootWindowVariant = QA_IDENTITY_BUILD
 /** The option values a variant sets over createWindow's inline constructor options (spread after them). */
 export interface BootWindowOptions {
   window: { paintWhenInitiallyHidden?: boolean }
-  webPreferences: { spellcheck?: boolean }
+  webPreferences: { spellcheck?: boolean; additionalArguments?: string[] }
 }
 
-export function bootWindowOptions(variant: BootWindowVariant): BootWindowOptions {
+/** What decides the live coach QA launch argument: only an unpackaged run with the exact flag value `1` gets it. */
+export interface CoachQaLaunch {
+  isPackaged: boolean | undefined
+  flag: string | undefined
+}
+
+export function bootWindowOptions(
+  variant: BootWindowVariant,
+  coach: CoachQaLaunch = { isPackaged: true, flag: undefined },
+  idleOrbOff: string | undefined = undefined,
+  compositorOff: string | undefined = undefined,
+  deviceTier: DeviceTier | undefined = undefined
+): BootWindowOptions {
+  const additionalArguments: string[] = []
+  if (coach.isPackaged === false && coach.flag === '1') additionalArguments.push(COACH_QA_ARG)
+  if (idleOrbOff === '1') additionalArguments.push(IDLE_ORB_OFF_ARG)
+  if (compositorOff === '1') additionalArguments.push(ONBOARDING_COMPOSITOR_OFF_ARG)
+  // 004 FR-002: the overlay renderer reads the tier main computed instead of guessing from navigator.
+  if (deviceTier) additionalArguments.push(deviceTierArg(deviceTier))
+  const extra = additionalArguments.length > 0 ? { additionalArguments } : {}
   switch (variant) {
     case 'spellcheck-off':
-      return { window: {}, webPreferences: { spellcheck: false } }
+      return { window: {}, webPreferences: { spellcheck: false, ...extra } }
     case 'paint-when-hidden':
-      return { window: { paintWhenInitiallyHidden: true }, webPreferences: {} }
+      return { window: { paintWhenInitiallyHidden: true }, webPreferences: { ...extra } }
     default:
-      return { window: {}, webPreferences: {} }
+      return { window: {}, webPreferences: { ...extra } }
   }
 }
 
-/** The option values this launch's boot window is built with: none in every shipping build. */
-export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(BOOT_WINDOW_VARIANT)
+/**
+ * The option values this launch's boot window is built with. A shipping build adds nothing unless
+ * METIS_PERF_IDLE_ORB_OFF or METIS_PERF_ONBOARDING_COMPOSITOR_OFF is exactly `1`, which appends that
+ * kill-switch argument. An unpackaged run with METIS_COACH_HARNESS exactly `1` also appends the live
+ * coach QA argument, which the preload reads first. Main sends the device tier on Windows (all tiers), else ultra-low only.
+ */
+export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(
+  BOOT_WINDOW_VARIANT,
+  {
+    isPackaged: app?.isPackaged,
+    flag: process.env.METIS_COACH_HARNESS
+  },
+  process.env.METIS_PERF_IDLE_ORB_OFF,
+  process.env.METIS_PERF_ONBOARDING_COMPOSITOR_OFF,
+  rendererDeviceTier(
+    process.platform,
+    computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).tier
+  )
+)
 
 /** What a variant can run ahead of the constructor. */
 export interface BootWindowPrewarms {

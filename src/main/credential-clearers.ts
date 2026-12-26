@@ -9,16 +9,15 @@
  * lists. A clearer reports `cleared`, `nothing` (nothing was there), `refused` (a stored value could not be read to
  * decide) or throws, which the executor records as failed. None of them logs a value, a path or an error message.
  */
+import { forgetHeldWrite, heldNamesIn } from './infra/storage/held-writes'
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { credentialEntry, type CredentialEntry, type CredentialId } from '@shared/credential-inventory'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import type { ProviderId } from '@shared/providers'
+import { SPEECH_TOKEN_ID, type KeyId } from '@shared/providers'
 import { invalidateSpeechAuthLease } from './auth'
 import type { CredentialClearOutcome, CredentialClearers } from './credential-cleanup'
-import { lastCredentialReadRefusal } from './credential-read-denial'
-import { clearSeededDustCliSession, seededDustTokenForDisconnect } from './dust-cli-chat'
 import { retireDustOAuthSession } from './dust-oauth'
 import { clearLicenseCache } from './license/secret-store'
 import { resetHeadroom } from './llm/usage-headroom'
@@ -26,22 +25,18 @@ import { resetProviderHealth } from './llm/provider-health'
 import { auditLog } from './logger'
 import { clearMcpApiKey, clearMcpClientSecret, clearMcpRefreshToken } from './mcp/mcpSecrets'
 import { clearOperatorSeat } from './operator-license-service'
-import { clearApiKey, clearDustRefreshToken, clearSonioxApiKey, getApiKey, getSettings, setSettings } from './store'
+import { clearApiKey, clearDustRefreshToken, clearSonioxApiKey, getSettings, setSettings } from './store'
 
 /** Disconnect one provider: remove its key, its health and budget memory, and for Dust the whole credential pair. */
-export async function disconnectProvider(provider: ProviderId): Promise<{ dustRefreshRemoved: boolean }> {
-  // Read the seeded token BEFORE the key is cleared; a session imported from the user's own CLI is never cleaned.
-  const seeded =
-    provider === 'dust' ? seededDustTokenForDisconnect(getSettings().dustSessionOrigin, getApiKey('dust')) : ''
+export async function disconnectProvider(provider: KeyId): Promise<{ dustRefreshRemoved: boolean }> {
   clearApiKey(provider)
-  resetProviderHealth(provider) // the old key's verdict and remaining budget mean nothing for a new key
-  resetHeadroom(provider)
-  // Dust's credential is a PAIR (key + refresh token) and Spotlight seeds the key into the shared dust-cli keychain.
-  let dustRefreshRemoved = true
-  if (provider === 'dust') {
-    dustRefreshRemoved = retireDustOAuthSession()
-    void clearSeededDustCliSession(seeded)
+  if (provider !== SPEECH_TOKEN_ID) {
+    resetProviderHealth(provider) // the old key's verdict and remaining budget mean nothing for a new key
+    resetHeadroom(provider)
   }
+  // Dust's credential is a PAIR (key + refresh token). Disconnect retires the OAuth refresh token too.
+  let dustRefreshRemoved = true
+  if (provider === 'dust') dustRefreshRemoved = retireDustOAuthSession()
   auditLog('key.removed', { provider, ...(provider === 'dust' ? { dustRefreshRemoved } : {}) })
   return { dustRefreshRemoved }
 }
@@ -56,6 +51,8 @@ async function profileFiles(id: CredentialId): Promise<string[]> {
   } catch {
     return []
   }
+  // A file still waiting for Windows to release it counts: a sign-out must not leave it to be written later.
+  names = [...new Set([...names, ...heldNamesIn(app.getPath('userData'))])]
   return names.filter((name) => holder.files.some((file) => file.match.test(name)))
 }
 
@@ -89,6 +86,7 @@ async function removeFiles(id: CredentialId, superseded?: () => boolean): Promis
   for (const name of names) {
     // Checked before every removal: a sign-in that landed since the session ended owns these files now.
     if (superseded?.()) return 'superseded'
+    forgetHeldWrite(join(app.getPath('userData'), name))
     await rm(join(app.getPath('userData'), name), { force: true })
     removed += 1
   }
@@ -154,7 +152,7 @@ export function productionClearers(options: ProductionClearerOptions = {}): Cred
     'custom-mcp-secret': clearCustomMcpSecrets,
     'provider-api-key': async () => {
       const names = await profileFiles('provider-api-key')
-      for (const name of names) await disconnectProvider(name.slice('key-'.length, -'.bin'.length) as ProviderId)
+      for (const name of names) await disconnectProvider(name.slice('key-'.length, -'.bin'.length) as KeyId)
       return settled((await profileFiles('provider-api-key')).length === 0, names.length > 0)
     },
     'soniox-api-key': async () => {
@@ -176,11 +174,6 @@ export function productionClearers(options: ProductionClearerOptions = {}): Cred
     'dust-oauth-refresh': async () => {
       if ((await profileFiles('dust-oauth-refresh')).length === 0) return 'nothing'
       return clearDustRefreshToken() ? 'cleared' : 'failed'
-    },
-    'dust-cli-seed': async () => {
-      const token = seededDustTokenForDisconnect(getSettings().dustSessionOrigin, getApiKey('dust'))
-      if (!token) return lastCredentialReadRefusal('provider-api-key', 'dust') ? 'refused' : 'nothing'
-      return (await clearSeededDustCliSession(token)).cleared ? 'cleared' : 'nothing'
     },
     'mcp-api-key': clearMcp('mcp-api-key'),
     'mcp-oauth-refresh': clearMcp('mcp-oauth-refresh'),

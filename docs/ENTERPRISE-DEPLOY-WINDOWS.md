@@ -1,19 +1,23 @@
-# Windows deployment evidence requirements
+# Windows deployment
 
-No deployment is approved by this document. Verify this source version's actual managed configuration paths, implemented policy keys, installer/native-helper payloads, permissions and update channel. Keep credentials and tenant details private.
+Start with [ADMIN-GUIDE.md](ADMIN-GUIDE.md): silent install, the policy file, updates, firewall and support.
+The machine policy file is
+`%ProgramData%\Métis\managed-config.json`. Intune: [deploy/intune/README.md](../deploy/intune/README.md). This page grants no approval to deploy.
 
-MQA-068: `LICENSE_ENFORCEMENT = false` and `LICENSE_UI_ENABLED = false`; the device license gate is compiled off. A setting or separately deployed service does not activate these compiled-out paths. Do not advertise activation, seats or revocation as installed-app controls.
+## What the release packages contain
 
-## Local-model source inputs
+Local AI was removed from the product. The installers that `release.yml` builds use the full package profile: they still
+carry a local model file, the llama runtime and speech models. The lean installers built by `pipelines/` carry none of
+these: Métis downloads the speech model the PC can run by itself after the first launch, and `localSpeechPack: blocked`
+stops that ([what is downloaded](NETWORK-EGRESS.md)). Both tell voices apart, in a meeting and in an imported recording.
+On a PC with at most 2 processors or 4 GB the voices of a meeting are compared after Stop, for the first 20 minutes of what
+the others said. The full package compares the voices over the sound as a whole, after Stop and for an import, which
+corrects mistakes. The lean one compares them passage by passage.
 
-The Qwen3.5 0.8B default is bundled with its GGUF/projector pair (763,759,712 bytes).
-Optional Qwen3.5 4B requires explicit selection and a first-use download (3,584,533,344 bytes)
-into the profile. Local AI is off by default and existing selections are preserved; hardware capacity
-does not automatically select a larger model. Model downloads use commit-pinned upstream revisions
-and byte-size/SHA-256 checks to validate the payload. The compact default is available offline on supported hardware; optional
-4B offline use requires pre-placing verified files. A corrupt packaged default requires installer repair.
-These source contracts do not qualify any historical release bytes or rewritten source.
+The device licence check is compiled off (`LICENSE_ENFORCEMENT` is false). Do not advertise activation, seats or
+revocation as features.
 
-Verify installation, existing-profile encrypted data preservation, recovery, rollback and lifecycle behavior on supported hardware. Signing status and unsigned manual installation are distinct acceptance tracks.
+## Check before a wide rollout
 
-The source-defined Windows machine policy path is `%ProgramData%\Métis\managed-config.json`; verify trusted administrator ownership and only implemented keys.
+On hardware you support: install, upgrade over an existing profile (encrypted data still opens), recovery, rollback and
+uninstall. Signed and unsigned installers are accepted separately.

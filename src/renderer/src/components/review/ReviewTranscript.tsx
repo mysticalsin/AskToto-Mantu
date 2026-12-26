@@ -1,12 +1,20 @@
-import { Fragment, useState, useSyncExternalStore } from 'react'
+import { Fragment, memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, Copy, FileText } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
+import { ReviewMarks } from './ReviewMarks'
+import { renameSavedSpeaker, SpeakerLabel } from './SpeakerLabel'
 import { TextButton } from '../ui'
-import { clock, clockMinutes, speakerDisplay } from './review-format'
+import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
+import { SpeakerNameChoices, useStableSpeakerChoices } from '../SpeakerNameChoices'
+import { useMeetingAttendeeNames } from '../../lib/use-meeting-attendees'
+import { findPassage, saidMoreThanOnce } from '@shared/source-open'
+import { sourcePassage } from '../../lib/source-passage'
+import { clock, clockMinutes, speakerConfirmationBadge, speakerDisplay } from './review-format'
 
 /** The Review screen's transcript disclosure: a one-click "Show Transcript" button while collapsed,
  *  the full speech transcript with a Copy action once opened. Presentational only; Review owns the state. */
@@ -19,12 +27,48 @@ type TranscriptProps = {
   onCopy: () => void
 }
 
+const passageLine = (text: string): JSX.Element => (
+  <p role="status" className="text-[13px] text-[color:var(--color-ink-2)]">
+    {text}
+  </p>
+)
+const notFoundLine = passageLine('The passage was not found in this meeting.')
+const saidTwiceLine = passageLine('These words were said more than once in this meeting, so no line is marked.')
+
+/** The passage asked for in this meeting: its line number, -1 when the words are not there, null when none was asked. A new
+ *  object for each request, so asking again scrolls there again. */
+function useAskedPassage(
+  savedFile: string | null | undefined,
+  lines: TranscriptLine[]
+): { line: number; twice: boolean } | null {
+  const asked = useSyncExternalStore(sourcePassage.subscribe, sourcePassage.get, sourcePassage.get)
+  // Another meeting coming on screen ends the request. Only that change: while the asked one loads, the old one is
+  // still here.
+  useEffect(() => {
+    const pending = sourcePassage.get()
+    if (pending && savedFile && pending.file !== savedFile) sourcePassage.set(null)
+  }, [savedFile])
+  return useMemo(
+    () =>
+      asked?.passage && asked.file === savedFile
+        ? { line: findPassage(lines, asked.passage) ?? -1, twice: saidMoreThanOnce(lines, asked.passage) }
+        : null,
+    [asked, savedFile, lines]
+  )
+}
+
+/** For a meeting that kept no transcript: a passage asked for there is still answered in words. */
+export function PassageNotFound({ savedPath }: { savedPath: string | null | undefined }): JSX.Element | null {
+  return useAskedPassage(savedPath?.split(/[\\/]/).pop(), []) === null ? null : notFoundLine
+}
+
 /** The saved meeting's structured record (G78) above the transcript; a citation chip opens the transcript and
  *  scrolls to the cited line. Hidden for a live meeting, which has no saved file yet. */
 export function ReviewTranscript({
   savedFile,
+  startedAt,
   ...props
-}: TranscriptProps & { savedFile?: string | null }): JSX.Element {
+}: TranscriptProps & { savedFile?: string | null; startedAt?: number | null }): JSX.Element {
   const jump = (item: RecordItem): void => {
     if (!item.citation) return
     props.onOpenChange(true)
@@ -40,16 +84,50 @@ export function ReviewTranscript({
     source?.startedAt,
     props.speechLines.map((line) => line.t)
   )
+  const jumpToLine = (t: number): void => {
+    props.onOpenChange(true)
+    setTimeout(() => document.querySelector(`[data-t="${t}"]`)?.scrollIntoView({ block: 'center' }), 50)
+  }
+  const asked = useAskedPassage(savedFile, props.speechLines)
+  const passage = asked?.line ?? null
+  const { onOpenChange } = props
+  useEffect(() => {
+    if (!asked || asked.line < 0) return
+    onOpenChange(true)
+    // After the transcript is drawn and the Review has settled.
+    const timer = setTimeout(() => document.querySelector('[data-passage]')?.scrollIntoView({ block: 'center' }), 150)
+    return () => clearTimeout(timer)
+  }, [asked, onOpenChange])
+  // The record is read from disk and lands late: above a closed transcript it pushed "Show Transcript" away under the
+  // pointer. So it waits below until the transcript opens. The keys let React move both without reading the file again.
+  const record = savedFile ? (
+    <MeetingRecordPanel
+      key="record"
+      file={savedFile}
+      onJump={jump}
+      onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
+    />
+  ) : null
+  const transcript = (
+    <TranscriptDisclosure
+      key="transcript"
+      {...props}
+      onOpenChange={(open) => {
+        onOpenChange(open)
+        // The record changes sides, so what was pressed is brought back to where the person looks.
+        const block = open ? 'start' : 'nearest'
+        setTimeout(() => document.querySelector('[data-transcript]')?.scrollIntoView({ block }), 0)
+      }}
+      divider={divider}
+      passage={passage}
+      file={savedFile}
+    />
+  )
   return (
     <>
-      {savedFile ? (
-        <MeetingRecordPanel
-          file={savedFile}
-          onJump={jump}
-          onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
-        />
-      ) : null}
-      <TranscriptDisclosure {...props} divider={divider} />
+      {passage === -1 ? (asked?.twice ? saidTwiceLine : notFoundLine) : null}
+      {savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />}
+      {props.open ? [record, transcript] : [transcript, record]}
     </>
   )
 }
@@ -65,6 +143,71 @@ export function SpeechRouteDivider({ at }: { at: number }): JSX.Element {
   )
 }
 
+/** Memoized, with flat props: a recap streaming above an open transcript must not rebuild a long meeting. */
+const TranscriptRows = memo(function TranscriptRows({
+  speechLines,
+  dividerIndex,
+  dividerAt,
+  choiceLabels,
+  passage,
+  file
+}: {
+  file?: string | null
+  speechLines: TranscriptLine[]
+  dividerIndex?: number
+  dividerAt?: number
+  choiceLabels: readonly string[]
+  passage?: number | null
+}): JSX.Element {
+  return (
+    <>
+      {speechLines.map((l, i) => (
+        <Fragment key={i}>
+          {dividerAt !== undefined && dividerIndex === i ? <SpeechRouteDivider at={dividerAt} /> : null}
+          <div
+            data-t={l.t}
+            data-passage={passage === i ? true : undefined}
+            className={
+              'flex gap-2 text-[13px] leading-snug' + (passage === i ? ' rounded-md bg-white/[0.12] px-1 py-0.5' : '')
+            }
+          >
+            <span className="shrink-0 font-mono text-[11px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
+            <span
+              className={
+                'shrink-0 text-[11px] font-semibold uppercase ' +
+                (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
+              }
+            >
+              <SpeakerLabel file={file} label={speakerDisplay(l)} />
+              <SpeakerNameChoices
+                labels={choiceLabels}
+                current={speakerDisplay(l)}
+                onChoose={file ? (to) => void renameSavedSpeaker(file, speakerDisplay(l), to) : undefined}
+              />
+              {speakerConfirmationBadge(l) ? (
+                <span
+                  data-speaker-badge="confirmed"
+                  className={
+                    'ml-1 rounded-full px-1.5 py-px text-[11px] font-semibold uppercase ' +
+                    'tracking-wide text-[color:var(--color-ink-3)]'
+                  }
+                  style={{ border: '1px solid var(--color-hair-soft)' }}
+                >
+                  Confirmed
+                </span>
+              ) : null}
+            </span>
+            <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{transcriptDisplayText(l)}</span>
+          </div>
+        </Fragment>
+      ))}
+      {dividerAt !== undefined && (dividerIndex ?? 0) >= speechLines.length ? (
+        <SpeechRouteDivider at={dividerAt} />
+      ) : null}
+    </>
+  )
+})
+
 export function TranscriptDisclosure({
   speechLines,
   open,
@@ -72,26 +215,35 @@ export function TranscriptDisclosure({
   copied,
   copyError,
   onCopy,
-  divider = null
-}: TranscriptProps & { divider?: { index: number; at: number } | null }): JSX.Element {
+  divider = null,
+  passage,
+  file
+}: TranscriptProps & {
+  divider?: { index: number; at: number } | null
+  passage?: number | null
+  file?: string | null
+}): JSX.Element {
+  const meetingAttendees = useMeetingAttendeeNames(open)
+  const choiceLabels = useStableSpeakerChoices(speechLines, meetingAttendees)
   if (!open) {
     return (
       // Summary-first: the full transcript is hidden behind a one-click disclosure unless the user has
       // opted in (Settings → showFullTranscriptInReview). The notes above are the payoff.
       <button
+        data-transcript
         type="button"
         onClick={() => onOpenChange(true)}
         className="no-drag focus-ring flex w-fit items-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-[color:var(--color-ink-3)] hover:bg-white/[0.06] hover:text-[color:var(--color-ink-2)]"
       >
         <FileText size={12} />
         Show Transcript
-        <span className="text-[color:var(--color-ink-3)] opacity-60">· {speechLines.length} lines</span>
+        <span className="text-[color:var(--color-ink-3)]">· {speechLines.length} lines</span>
         <ChevronDown size={12} className="-rotate-90" />
       </button>
     )
   }
   return (
-    <section>
+    <section data-transcript>
       <div className="mb-1.5 flex items-center justify-between">
         <button
           type="button"
@@ -112,29 +264,20 @@ export function TranscriptDisclosure({
       )}
       {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one, so the
         whole Overview + transcript is visible without fighting a nested 300px scroll box. */}
+      <VoiceNamesLaterLine />
       <div className="flex flex-col gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3">
         {speechLines.length === 0 ? (
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No transcript captured.</div>
         ) : (
           <>
-            {speechLines.map((l, i) => (
-              <Fragment key={i}>
-                {divider?.index === i ? <SpeechRouteDivider at={divider.at} /> : null}
-                <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
-                  <span className="shrink-0 font-mono text-[10px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
-                  <span
-                    className={
-                      'shrink-0 text-[10px] font-semibold uppercase ' +
-                      (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
-                    }
-                  >
-                    {speakerDisplay(l)}
-                  </span>
-                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{l.text}</span>
-                </div>
-              </Fragment>
-            ))}
-            {divider && divider.index >= speechLines.length ? <SpeechRouteDivider at={divider.at} /> : null}
+            <TranscriptRows
+              speechLines={speechLines}
+              dividerIndex={divider?.index}
+              dividerAt={divider?.at}
+              choiceLabels={choiceLabels}
+              passage={passage}
+              file={file}
+            />
           </>
         )}
       </div>

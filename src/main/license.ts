@@ -1,35 +1,28 @@
 /**
- * Phone-home license activation against a self-hosted license server (server side lives in
- * license-server/, built separately — this file only ever speaks its fixed JSON contract).
+ * License client kept for the frozen onboarding scene and the compiled-off boot gate. It speaks a
+ * fixed JSON contract. The self-hosted server tree and the 12h phone-home timer are removed.
  *
- * MQA-068 — enforcement is COMPILED OFF in the shipped app, and no setting turns it on. The wiring is
- * all present (main/index.ts's license:gate IPC handler calls checkLicenseGrace() for the renderer's
- * boot gate, and a 12h interval re-validates via heartbeat() whenever licenseGateEnabled &&
- * licenseValid) but two renderer constants sit above it: App.tsx's LICENSE_ENFORCEMENT, which stops the
- * gate ever being consulted, and Settings.tsx's LICENSE_UI_ENABLED, which hides the only activation
- * form in the app. So licenseValid can never become true, so the heartbeat can never run, so nothing
- * here executes on a shipped build no matter what licenseGateEnabled says — including a machine-wide
- * managed-config that sets and locks it. This header used to claim the subsystem was live whenever that
- * setting was on, which is the drift the ledger row is about: do not restore that phrasing without
- * flipping BOTH constants and re-verifying activation end to end.
+ * MQA-068 — enforcement is COMPILED OFF in the shipped app, and no setting turns it on. App.tsx's
+ * LICENSE_ENFORCEMENT stops the gate from being consulted. The Settings license section is removed.
+ * Nothing here phones home on a timer. A machine-wide managed-config that sets licenseGateEnabled
+ * does not start a heartbeat. Do not restore that phrasing without a new activation form and a
+ * re-verified gate. The frozen onboarding scene can still call licenseActivate when its own flag is on.
  *
- * MQA-281/282 (Act 5 — License/trial) added three things, all still behind the same off-by-default
- * switches above:
- *   1. `verifyLease` — Ed25519 verification of the server's signed offline "lease" (license-server's
- *      lib/lease.mjs), delegated to the pure, Electron-free `license-lease-verify.ts` so it's trivially
- *      testable and tamper-proof. `checkLicenseGrace()` now prefers a valid lease over the wall-clock
- *      grace below whenever one is present — a stronger, tamper-resistant proof, never a weaker one.
- *   2. `noteQualifyingUse` / the local trial fallback (`license-trial.ts`) — someone who never gets (or
- *      never wants) a real license key still gets a bounded, HONEST trial window, but the clock starts
- *      on the first REAL suggestion/summary Métis actually delivers, never on install or first launch.
- *   3. `fetchLicenseConfig` — reads the server's `GET /license/config` declaration (license-server's
- *      lib/license-gate.mjs) for the onboarding ActLicense scene to show, informational only.
- * No price, no checkout, anywhere in this file: keys are minted and handed out by an operator, or a
- * device runs on the local trial above. See license-server/README.md's "no purchase, no price" note.
+ * MQA-281/282 (Act 5, License/trial) added three things, all still behind the compiled-off gate:
+ *   1. `verifyLease` — Ed25519 verification of a signed offline lease, delegated to the pure,
+ *      Electron-free `license-lease-verify.ts`. `checkLicenseGrace()` prefers a valid lease over the
+ *      wall-clock grace below whenever one is present.
+ *   2. `noteQualifyingUse` / the local trial fallback (`license-trial.ts`) — someone who never gets a
+ *      license key still gets a bounded trial window. The clock starts on the first real suggestion
+ *      or summary Métis delivers, never on install or first launch.
+ *   3. `fetchLicenseConfig` — reads `GET /license/config` for the frozen onboarding ActLicense scene.
+ *      Informational only.
+ * No price and no checkout in this file. Operator licences stay. A device with no key uses the local
+ * trial above.
  */
 import { app } from 'electron'
-import { randomUUID } from 'node:crypto'
-import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { linkSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -55,15 +48,26 @@ function machineIdPath(): string {
 
 let cachedMachineId: { path: string; id: string; durable: boolean } | null = null
 
+const readText = (path: string): string => readFileSync(path, 'utf8')
+const writeExclusive = (path: string, text: string): void => writeFileSync(path, text, { mode: 0o600, flag: 'wx' })
+const linkExclusive = (src: string, dst: string): void => linkSync(src, dst)
+const renameAtomic = (src: string, dst: string): void => renameSync(src, dst)
+const statMtime = (path: string): number => statSync(path).mtimeMs
+const unlinkFile = (path: string, force = false): void => rmSync(path, { force })
+
 function readMachineId(path: string): string | null {
   try {
-    return readFileSync(path, 'utf8').trim() || null
+    return readText(path).trim() || null
   } catch {
     return null
   }
 }
 
 const STALE_REPAIR_LOCK_MS = 5_000
+/** Legacy empty `.recover` files from older versions have no owner record; treat one this old as abandoned. */
+const ABANDONED_GATE_MS = 60_000
+/** Upper bound on sequential crashed reclaimers for the same stale lock before failing closed. */
+const MAX_RECLAIM_ATTEMPTS = 16
 
 function ownerIsGone(pid: number): boolean {
   try {
@@ -75,71 +79,157 @@ function ownerIsGone(pid: number): boolean {
   }
 }
 
-function reclaimStaleRepairLock(lockPath: string): boolean {
-  // A separate exclusive recovery gate prevents two survivors from removing the same stale owner and
-  // then accidentally removing one another's new lock. An unidentifiable/active owner stays locked.
-  const recoveryPath = `${lockPath}.recover`
-  let recovery: number
+function parseOwnerRecord(raw: string): { pid: number; createdAt: number } | null {
   try {
-    recovery = openSync(recoveryPath, 'wx', 0o600)
-  } catch {
-    return false
-  }
-  try {
-    const raw = readFileSync(lockPath, 'utf8')
     const owner: unknown = JSON.parse(raw)
-    if (!owner || typeof owner !== 'object') return false
+    if (!owner || typeof owner !== 'object') return null
     const { pid, createdAt } = owner as { pid?: unknown; createdAt?: unknown }
-    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
-    if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return false
-    if (Date.now() - createdAt < STALE_REPAIR_LOCK_MS || !ownerIsGone(pid)) return false
-    if (readFileSync(lockPath, 'utf8') !== raw || !ownerIsGone(pid)) return false
-    rmSync(lockPath)
-    return true
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null
+    if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return null
+    return { pid, createdAt }
   } catch {
-    return false
+    return null
+  }
+}
+
+function isStaleDeadOwner(raw: string): boolean {
+  const owner = parseOwnerRecord(raw)
+  if (!owner) return false
+  return Date.now() - owner.createdAt >= STALE_REPAIR_LOCK_MS && ownerIsGone(owner.pid)
+}
+
+function makeOwnerRecord(): string {
+  return JSON.stringify({ pid: process.pid, createdAt: Date.now(), nonce: randomUUID() })
+}
+
+/** Publishes `body` atomically at `target` via temp file + hard-link, with EEXIST on contention. */
+function publishExclusive(target: string, body: string): 'acquired' | 'exists' | 'error' {
+  const staged = `${target}.${randomUUID()}.tmp`
+  try {
+    writeExclusive(staged, body)
+    linkExclusive(staged, target)
+    return 'acquired'
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EEXIST' ? 'exists' : 'error'
   } finally {
     try {
-      closeSync(recovery)
+      unlinkFile(staged, true)
     } catch {
       /* best effort */
-    }
-    try {
-      rmSync(recoveryPath, { force: true })
-    } catch {
-      /* fail closed on a stale recovery gate */
     }
   }
 }
 
-function acquireRepairLock(lockPath: string): (() => void) | null {
-  const owner = JSON.stringify({ pid: process.pid, createdAt: Date.now() })
-  const staged = `${lockPath}.${randomUUID()}.tmp`
+function unlinkOwned(path: string, expectedBody: string): void {
   try {
-    writeFileSync(staged, owner, { mode: 0o600, flag: 'wx' })
-    try {
-      // Hard-link publishes the fully-written owner record atomically, with EEXIST on contention.
-      linkSync(staged, lockPath)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || !reclaimStaleRepairLock(lockPath)) return null
-      linkSync(staged, lockPath)
-    }
-    return () => {
-      try {
-        if (readFileSync(lockPath, 'utf8') === owner) rmSync(lockPath)
-      } catch {
-        /* fail closed if ownership changed */
-      }
-    }
+    if (readText(path) === expectedBody) unlinkFile(path)
   } catch {
-    return null
-  } finally {
+    /* fail closed if ownership changed or file is already gone */
+  }
+}
+
+/**
+ * Checks a legacy `${lockPath}.recover` gate if present:
+ *  - absent: unblocked
+ *  - live owner, fresh empty legacy file, or unreadable/corrupt non-empty file: fail closed
+ *  - confirmed dead owner (ESRCH + aged) or abandoned empty legacy file (>= ABANDONED_GATE_MS): unblocked
+ */
+function inspectLegacyRecoveryGate(legacyPath: string): { blocked: boolean; removableRaw: string | null } {
+  let raw: string
+  try {
+    raw = readText(legacyPath)
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? { blocked: false, removableRaw: null }
+      : { blocked: true, removableRaw: null }
+  }
+  if (raw === '') {
     try {
-      rmSync(staged, { force: true })
+      if (Date.now() - statMtime(legacyPath) < ABANDONED_GATE_MS) {
+        return { blocked: true, removableRaw: null }
+      }
+      return { blocked: false, removableRaw: '' }
     } catch {
-      /* best effort */
+      return { blocked: true, removableRaw: null }
     }
   }
+  return isStaleDeadOwner(raw) ? { blocked: false, removableRaw: raw } : { blocked: true, removableRaw: null }
+}
+
+function acquireReclaimSlot(
+  lockPath: string,
+  targetHash: string
+): { slotPath: string; slotBody: string; priorDeadSlots: Array<{ path: string; raw: string }> } | null {
+  const priorDeadSlots: Array<{ path: string; raw: string }> = []
+  for (let attempt = 0; attempt < MAX_RECLAIM_ATTEMPTS; attempt++) {
+    const slotPath = `${lockPath}.reclaim-${targetHash}.${attempt}`
+    const slotBody = makeOwnerRecord()
+    const outcome = publishExclusive(slotPath, slotBody)
+    if (outcome === 'acquired') return { slotPath, slotBody, priorDeadSlots }
+    if (outcome !== 'exists') return null
+    let existingRaw: string
+    try {
+      existingRaw = readText(slotPath)
+    } catch {
+      return null
+    }
+    if (!isStaleDeadOwner(existingRaw)) return null
+    priorDeadSlots.push({ path: slotPath, raw: existingRaw })
+  }
+  return null
+}
+
+/**
+ * MQA-344: Race-safe stale lock reclamation bound to the exact stale lock bytes.
+ *
+ * Each reclaim publishes a PID+nonce owner record into `${lockPath}.reclaim-<sha256(raw)>.<attempt>` via
+ * atomic `linkSync`. A live survivor in slot `k` blocks every other process; if slot `k`'s owner is
+ * confirmed dead (ESRCH + aged), survivors race atomically for slot `k + 1` while prior slots remain on
+ * disk until the stale lock itself is removed.
+ */
+function reclaimStaleRepairLock(lockPath: string): boolean {
+  let raw: string
+  try {
+    raw = readText(lockPath)
+  } catch {
+    return false
+  }
+  if (!isStaleDeadOwner(raw)) return false
+
+  const legacyPath = `${lockPath}.recover`
+  const legacy = inspectLegacyRecoveryGate(legacyPath)
+  if (legacy.blocked) return false
+
+  const targetHash = createHash('sha256').update(raw).digest('hex').slice(0, 16)
+  const claim = acquireReclaimSlot(lockPath, targetHash)
+  if (!claim) return false
+
+  let removedLock = false
+  try {
+    if (readText(lockPath) !== raw || !isStaleDeadOwner(raw)) return false
+    unlinkFile(lockPath)
+    removedLock = true
+    return true
+  } catch {
+    return false
+  } finally {
+    if (removedLock) {
+      for (const dead of claim.priorDeadSlots) unlinkOwned(dead.path, dead.raw)
+      if (legacy.removableRaw !== null) unlinkOwned(legacyPath, legacy.removableRaw)
+    }
+    unlinkOwned(claim.slotPath, claim.slotBody)
+  }
+}
+
+function acquireRepairLock(lockPath: string): (() => void) | null {
+  const owner = makeOwnerRecord()
+  const first = publishExclusive(lockPath, owner)
+  if (first === 'error') return null
+  if (first === 'exists') {
+    if (!reclaimStaleRepairLock(lockPath)) return null
+    if (publishExclusive(lockPath, owner) !== 'acquired') return null
+  }
+  return () => unlinkOwned(lockPath, owner)
 }
 
 function repairEmptyMachineId(path: string, id: string): void {
@@ -147,15 +237,15 @@ function repairEmptyMachineId(path: string, id: string): void {
   if (!release) return
   const tempPath = `${path}.${randomUUID()}.tmp`
   try {
-    if (readFileSync(path, 'utf8').trim()) return
-    writeFileSync(tempPath, id, { mode: 0o600, flag: 'wx' })
+    if (readText(path).trim()) return
+    writeExclusive(tempPath, id)
     // A concurrent writer that established a valid ID wins; rename is atomic for other readers.
-    if (!readFileSync(path, 'utf8').trim()) renameSync(tempPath, path)
+    if (!readText(path).trim()) renameAtomic(tempPath, path)
   } catch {
     // A missing/unwritable file is not durable. Retry on the next call without using this ID online.
   } finally {
     try {
-      rmSync(tempPath, { force: true })
+      unlinkFile(tempPath, true)
     } catch {
       /* best effort */
     }
@@ -175,7 +265,7 @@ function machineIdentity(): { id: string; durable: boolean } {
   // memory, and retry persisting it if the data folder becomes writable later in this process.
   const id = cachedMachineId?.path === path ? cachedMachineId.id : randomUUID()
   try {
-    writeFileSync(path, id, { mode: 0o600, flag: 'wx' })
+    writeExclusive(path, id)
   } catch (error) {
     // Another process may have created the file. Its persisted identity wins over our temporary one;
     // a zero-byte file can be repaired only while holding a cross-process exclusive lock.
@@ -205,8 +295,7 @@ const ServerOkSchema = z.object({
   seatCap: z.number(),
   seatsUsed: z.number(),
   expiresAt: z.number().nullable(),
-  // Additive-only (license-server README's "Offline leases" contract): absent entirely on a server
-  // that never set LICENSE_LEASE_PRIVATE_KEY, so an older/lease-unaware deployment is unaffected.
+  // Additive-only: absent when the server never issued a lease, so an older response still parses.
   lease: z.string().optional()
 })
 const ServerErrSchema = z.object({
@@ -346,8 +435,9 @@ export interface LicenseGraceResult {
  *  malformed shape) — never throws. */
 export function verifyLease(lease: string | null | undefined): LeasePayload | null {
   if (!lease) return null
-  const key = getLicenseLeasePublicKeyRaw()
-  return key ? verifyLeaseToken(lease, key) : null
+  const publicKey = getLicenseLeasePublicKeyRaw()
+  if (!publicKey) return null
+  return verifyLeaseToken(lease, publicKey)
 }
 
 /** The settings' lease, only when it verifies AND was issued for this licence key on this device. A lease
@@ -390,12 +480,11 @@ export function checkLicenseGrace(): LicenseGraceResult {
 
   const age = Date.now() - s.licenseLastValidatedAt
 
-  // A negative age means the last validation is stamped in the FUTURE — the system clock was set
-  // backwards (or the stored timestamp is corrupt). Local time can't be trusted to bound the offline
-  // grace, so don't grant it: fire a background re-check and require a real server verdict. An online
-  // machine self-heals on the next tick/retry (heartbeat restamps lastValidatedAt to a sane now); an
-  // offline clock-manipulator is blocked instead of getting an indefinite bypass. (The separate 12h
-  // heartbeat interval in index.ts is unaffected by clock skew and still catches revokes independently.)
+  // A negative age means the last validation is stamped in the FUTURE. The system clock was set
+  // backwards, or the stored timestamp is corrupt. Local time cannot bound the offline grace, so
+  // this refuses it and asks the saved server once. An online machine self-heals on that call
+  // (heartbeat restamps lastValidatedAt). An offline clock change stays blocked. No interval in
+  // index.ts repeats this.
   if (age < 0) {
     void heartbeat()
     return { allowed: false, reason: 'expired_grace' }
@@ -429,7 +518,7 @@ export function noteQualifyingUse(mode: AskMode | string, ...taggedFields: Array
   setSettings({ trialStartedAt: Date.now() })
 }
 
-/** Live status for display (Settings' LicenseSection, and the boot-gate LicenseGate.tsx's copy) —
+/** Live status for the compiled-off LicenseGate. The Settings license section is removed.
  *  independent of whether the gate is currently enforcing anything, so a device can see "you're covered
  *  by a lease until …" or "N days left in your trial" even while `licenseGateEnabled` is off. Trial
  *  status is deliberately reported as inactive once a real activation exists (`licenseValid`) — the
@@ -458,11 +547,8 @@ const LicenseConfigResponseSchema = z.object({
   drift: z.boolean()
 })
 
-/** Reads the server's declared intent (`GET /license/config`, license-server's lib/license-gate.mjs) —
- *  purely informational, never itself a gate (see that module's own header: "does not itself gate
- *  anything on this server"). Used by the ActLicense onboarding scene to show, e.g., "your organization
- *  has not turned on license enforcement yet" before the user bothers pasting a key. Unauthenticated on
- *  the server side, so no license key is needed to call this — only a server URL. */
+/** Reads `GET /license/config`. Informational only, never itself a gate. The frozen onboarding
+ *  ActLicense scene is the caller. Unauthenticated, so no license key is required, only a server URL. */
 export async function fetchLicenseConfig(serverUrl: string): Promise<LicenseConfigResult> {
   const url = normalizeServerUrl(serverUrl)
   if (!isSecureLicenseServerUrl(url)) return { ok: false, error: 'insecure_url' }

@@ -103,7 +103,7 @@ describe('OptionalComponentsSection (G87)', () => {
     const { text } = render()
     expect(text).toContain('Also on this device')
     expect(text).toContain('macOS helper')
-    expect(text).toContain('System voices')
+    expect(text).not.toContain('System voices')
     expect(text).toContain('MCP servers')
     expect(text).toContain('Not removable.')
   })

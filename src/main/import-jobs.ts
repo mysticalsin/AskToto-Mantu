@@ -1,7 +1,8 @@
 import { freemem, totalmem } from 'node:os'
 import { hasVadV2MemoryHeadroom } from '@shared/asr-hardware-preference'
-import { IMPORT_CHUNK_SECONDS, type TranscriptLine } from '@shared/ipc'
+import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
+import { localMark } from './memory-partition/item-owner'
 import {
   consumeVadPcm,
   finalizeImportJob,
@@ -21,12 +22,10 @@ import type {
   ImportJobState,
   ImportJobSource,
   ImportJob,
-  ImportJobStore,
   ImportSpeakerAttempt,
   ImportDecodeMemoryAdmission,
   ImportJobsSnapshot,
-  ImportJobManagerDeps,
-  ImportHoldInventory
+  ImportJobManagerDeps
 } from './import-job-types'
 export type {
   ImportJobState,
@@ -50,7 +49,16 @@ export const MAX_CONCURRENT_DECODES = 1
 /** @deprecated Use MAX_CONCURRENT_DECODES. Kept so existing imports keep compiling. */
 export const MAX_CONCURRENT_IMPORTS = MAX_CONCURRENT_DECODES
 
-const CHUNK_MS = IMPORT_CHUNK_SECONDS * 1_000
+export {
+  armDecoderReadyWait,
+  catchFailDecoder,
+  decoderSlotIsStale,
+  decodeSkipThrough,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
+  type ImportRecoverySchedule
+} from './import-job-scheduling'
+
 const SAMPLE_RATE = 16_000
 /** Whole-recording PCM is buffered in memory for VAD segmentation. 90 minutes at 16kHz f32 is ~345MB —
  *  acceptable for a desktop import; past it the job degrades to the legacy fixed-slab pipeline rather
@@ -73,17 +81,6 @@ interface SpeakerAttemptState {
 const terminal = (state: ImportJobState): boolean =>
   state === 'done' || state === 'failed' || state === 'policy-held' || state === 'cancelled'
 
-/** The singleton decoder may be reaped once the job is no longer in the decode phase.
- *  Transcribing / saving / recapping must not keep the next file waiting. */
-export function decoderSlotIsStale(state: ImportJobState | undefined): boolean {
-  return state !== 'decoding'
-}
-
-/** VAD cursors count utterance windows, not decoder slabs. Both decoders must replay all PCM. */
-export function decodeSkipThrough(job: Pick<ImportJob, 'pipeline' | 'cursor'>): number {
-  return job.pipeline === 'vad-v1' || job.pipeline === 'vad-v2' ? 0 : job.cursor
-}
-
 function titleFromSource(name: string): string {
   const base = name.replace(/\.[^./\\]+$/, '')
   const words = base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
@@ -98,11 +95,7 @@ function copy<T>(value: T): T {
   return structuredClone(value)
 }
 
-/**
- * Decoded-audio admission is 1. Each success checkpoint is durable before the decoder may submit the
- * next chunk, so closing the overlay can never discard already-recognized speech. ASR calls are mutexed
- * so Parakeet / the Whisper host stay single-threaded. Recap runs after PCM admission is released.
- */
+/** Admission is 1. A checkpoint is durable before the next chunk, so closing the overlay keeps that speech. */
 export class ImportJobManager {
   private readonly jobs = new Map<string, ImportJob>()
   private readonly retention = new ImportJobRetentionCoordinator()
@@ -121,42 +114,6 @@ export class ImportJobManager {
   private transcribeLock: Promise<void> = Promise.resolve()
   private loaded = false
   private readonly maxConcurrent: number
-
-  private get durableJobs(): Map<string, ImportJob> {
-    return this.retention.durableJobs
-  }
-
-  private get heldJobIds(): string[] {
-    return this.retention.heldJobIds
-  }
-
-  private set heldJobIds(value: string[]) {
-    this.retention.heldJobIds = value
-  }
-
-  private get policyHeldJobIds(): string[] {
-    return this.retention.policyHeldJobIds
-  }
-
-  private set policyHeldJobIds(value: string[]) {
-    this.retention.policyHeldJobIds = value
-  }
-
-  private get inventoryOverflow(): boolean {
-    return this.retention.inventoryOverflow
-  }
-
-  private set inventoryOverflow(value: boolean) {
-    this.retention.inventoryOverflow = value
-  }
-
-  private get policyHoldOverflow(): boolean {
-    return this.retention.policyHoldOverflow
-  }
-
-  private set policyHoldOverflow(value: boolean) {
-    this.retention.policyHoldOverflow = value
-  }
 
   constructor(private readonly deps: ImportJobManagerDeps) {
     const n = deps.concurrency ?? MAX_CONCURRENT_DECODES
@@ -187,8 +144,10 @@ export class ImportJobManager {
         totalChunks: 0,
         lines: [],
         chunkSec: IMPORT_CHUNK_SECONDS,
+        slabCut: 'pause',
         ...(pipeline ? { pipeline } : {}),
         ...(this.deps.personaMode ? { mode: this.deps.personaMode() } : {}),
+        accountMark: localMark() || undefined,
         createdAt: now,
         updatedAt: now
       }
@@ -212,7 +171,7 @@ export class ImportJobManager {
   list(): ImportJob[] {
     if (!this.retentionAllowed()) return []
     return [...this.jobs.values()]
-      .filter((job) => job.state !== 'policy-held')
+      .filter((job) => job.state !== 'policy-held' && (job.accountMark ?? '') === localMark())
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(copy)
   }
@@ -232,11 +191,7 @@ export class ImportJobManager {
     return job ? copy(job) : undefined
   }
 
-  /**
-   * True while the decoder slot owns whole-recording VAD PCM or drains its overflow backlog. A bounded
-   * slab being consumed also reports pressure conservatively, so optional local work never competes for
-   * decoded audio that has not yet been released.
-   */
+  /** True while a decode slot still owns whole-recording PCM or is draining that backlog. */
   hasMemoryHeavyWork(): boolean {
     return hasMemoryHeavyImportWork(this.jobs, this.decodeSlotIds, this.retainedPcmConsumerIds)
   }
@@ -268,47 +223,31 @@ export class ImportJobManager {
     this.stopSpeakerAttempt(jobId)
     job.state = 'cancelled'
     job.error = undefined
-    await this.persist(job)
-    await this.removeCheckpoint(job.jobId)
-    await this.deps.onCancel?.(jobId)
-    this.takePcm(jobId)
-    await this.releaseDecodeSlot(jobId)
-    if (!this.decodeSlotIds.has(jobId) && !this.retainedPcmConsumerIds.has(jobId)) {
-      this.retireAttempt(jobId, attempt)
+    let persisted = false
+    try {
+      await this.persist(job)
+      persisted = true
+    } finally {
+      if (this.jobs.get(jobId) === job && job.state === 'cancelled') {
+        if (!persisted) this.deps.onChange?.(copy(job))
+        await this.removeCheckpoint(job.jobId)
+        await this.deps.onCancel?.(jobId)
+        await this.releaseTerminal(jobId, attempt, opts.pump === false ? 'no' : 'always')
+      }
     }
-    if (this.activeJobIds.has(jobId)) {
-      this.activeJobIds.delete(jobId)
-      this.maybeIdle()
-    }
-    // cancelAll() passes pump:false so draining one job can't promote the next queued job into
-    // 'decoding' before the loop has cancelled it too; it pumps once itself after everything is terminal.
-    if (opts.pump !== false) await this.pump()
   }
 
-  /** Permanently dismisses a terminal (failed/cancelled/done) job: drops it from memory and from the
-   *  persistent checkpoint store. Non-terminal jobs refuse — dismissing an in-flight import would orphan
-   *  its decoder/transcription work with nothing left to report back to. Unlike removeCheckpoint() (used
-   *  by cancel/finishDecoding, where a swallowed error just leaves a harmless stale checkpoint behind
-   *  since the job's outcome is already durable elsewhere), a failed store deletion here must propagate:
-   *  the in-memory job stays put so the card remains and the user can retry dismissing it, rather than
-   *  silently reappearing after the next restart. */
+  /** Drops a terminal job, including one that exists only as a held checkpoint. */
   async remove(jobId: string): Promise<void> {
     const job = this.jobs.get(jobId)
-    if (!job && this.heldJobIds.includes(jobId)) {
-      await this.deps.store.remove(jobId)
-      this.heldJobIds = this.heldJobIds.filter((id) => id !== jobId)
-      this.policyHeldJobIds = this.policyHeldJobIds.filter((id) => id !== jobId)
-      return
-    }
-    if (!job) throw new Error('Import job not found.')
-    if (!terminal(job.state)) throw new Error('Only a finished, failed, or cancelled import can be dismissed.')
+    if (job && !terminal(job.state)) throw new Error('Only a finished, failed, or cancelled import can be dismissed.')
+    if (!job && !this.retention.heldJobIds.includes(jobId)) throw new Error('Import job not found.')
     await this.deps.store.remove(jobId)
     this.jobs.delete(jobId)
+    this.retention.forget(jobId)
   }
 
-  /** Sign-out boundary: stop any decoder/transcription work before the auth session is cleared. Cancels
-   *  every job with pumping suppressed, then pumps once at the end — by then every job is terminal, so
-   *  that final pump is a no-op rather than a chance for a queued job to start decoding mid-drain. */
+  /** Sign-out: cancel every job with pumping suppressed, then pump once after all are terminal. */
   async cancelAll(): Promise<void> {
     for (const job of this.jobs.values()) {
       if (!terminal(job.state)) await this.cancel(job.jobId, { pump: false })
@@ -330,7 +269,7 @@ export class ImportJobManager {
     if (!Number.isInteger(seq) || seq < 0 || !Number.isInteger(totalChunks) || totalChunks < 0) {
       throw new Error('Invalid decoded audio chunk.')
     }
-    // A window should never exceed one decode chunk plus a few seconds of slack for FFmpeg/decoder jitter.
+    // A window should never exceed one decode chunk plus a few seconds of slack for decoder jitter.
     if (samples.length > 16_000 * (IMPORT_CHUNK_SECONDS + 5)) throw new Error('Decoded audio chunk is too large.')
     // vad-v2: cursor counts WINDOWS (phase 2), not slabs — order is enforced against the count of
     // slabs already buffered instead. Legacy keeps the original cursor-based replay/order contract.
@@ -369,6 +308,7 @@ export class ImportJobManager {
         ownsRetainedPcm = true
         job.pipeline = undefined
         job.chunkSec = IMPORT_CHUNK_SECONDS
+        job.slabCut = 'pause'
         await this.persist(job)
         if (!this.attemptAccepts(attempt)) return
         drainBufferedPcm = true
@@ -419,6 +359,8 @@ export class ImportJobManager {
     attempt: SpeakerAttemptState | undefined
   ): Promise<boolean> {
     if (seq < job.cursor) return true
+    // Chunks end at pauses, so their lengths differ: a chunk starts where the audio before it ended.
+    const startMs = job.durationMs ?? 0
     let text: string
     try {
       text = await this.transcribeWithRetry(
@@ -432,12 +374,11 @@ export class ImportJobManager {
     }
     if (terminal(job.state) || !this.retentionAllowed() || !this.attemptAccepts(attempt)) return false
     if (text.trim()) {
-      job.lines.push({ speaker: 'unknown', text: text.trim(), t: job.sourceMtimeMs + seq * CHUNK_MS })
+      job.lines.push({ speaker: 'unknown', text: text.trim(), t: job.sourceMtimeMs + startMs })
     }
     job.cursor = seq + 1
-    // Slabs before seq are fixed-length; the last slab may be partial. Assignment (not accumulation)
-    // makes retries idempotent and also covers the bounded-memory legacy overflow path.
-    job.durationMs = seq * CHUNK_MS + Math.round((samples.length * 1000) / SAMPLE_RATE)
+    // Saved with the cursor, so a resume or a retry of this chunk starts from the same time.
+    job.durationMs = startMs + Math.round((samples.length * 1000) / SAMPLE_RATE)
     await this.persist(job)
     if (await this.stopIfPolicyHeld(job)) return false
     return this.attemptAccepts(attempt)
@@ -507,6 +448,8 @@ export class ImportJobManager {
       let readyToFinalize = false
       try {
         readyToFinalize = await this.consumeVadPcm(job, attempt)
+      } catch (error) {
+        if (!terminal(job.state)) await this.fail(job, message(error))
       } finally {
         // consumeVadPcm's stack (and its whole-recording PCM) has unwound before another decoder may
         // allocate. Cancellation/failure requests that arrived mid-ASR intentionally waited here.
@@ -520,7 +463,7 @@ export class ImportJobManager {
       this.retireAttempt(job.jobId, attempt)
       return
     }
-    // Decoder already exited (FFmpeg onComplete / hidden-window close). Legacy jobs can admit the next
+    // Decoder already exited (hidden-window complete or close). Legacy jobs can admit the next
     // decoder now; recap never retains the decoded-audio slot.
     const mayFinish = await this.releaseAdmissionSlot(jobId, attempt, true)
     if (!mayFinish || job.state !== 'decoding') {
@@ -554,14 +497,7 @@ export class ImportJobManager {
     this.retireAttempt(jobId, attempt)
   }
 
-  /**
-   * MQA-235: phase 2 of the vad-v2 pipeline. The whole recording is buffered; segment it with the SAME
-   * VAD the live path runs (utterance windows instead of arbitrary 12s slabs), majority-vote the
-   * recording's language across spread probe windows (window 0 is disproportionately a greeting in the
-   * other language — the documented 2026-08-05 mis-pin translated a whole meeting), then transcribe
-   * window-by-window with a durable cursor, diarizing each window off its own samples. Lines carry the
-   * window's real offset into the recording. A final polish pass (fail-open) cleans stutters before save.
-   */
+  /** vad-v2 phase 2 (segment, spread language vote, window ASR) is in import-job-pipelines. */
   private consumeVadPcm(job: ImportJob, attempt: SpeakerAttemptState | undefined): Promise<boolean> {
     return consumeVadPcm(this.pipelineHost(), job, attempt)
   }
@@ -641,23 +577,19 @@ export class ImportJobManager {
       this.takePcm(jobId) // leftover buffers from a prior attempt at THIS job must not mix with a resume
       // A vad-v2 job that failed mid-transcription already had `totalChunks` overwritten to the WINDOW
       // count by consumeVadPcm (phase 2). A resume always re-decodes from scratch (phase 1), whose
-      // real decoder (index.ts's ffmpeg onChunk) always reports totalChunks 0 per slab — left un-reset,
-      // that stale window count would trip acceptDecodedChunk's "decoder changed the recording chunk
-      // count" guard on the very first re-fed slab, permanently breaking resume for any job that failed
-      // past segmentation. Legacy (non-vad-v2) jobs are untouched: their totalChunks IS the real slab
-      // count and resuming from a non-zero cursor legitimately depends on it staying put.
+      // streaming decoder (renderer import-decoder.ts) always reports totalChunks 0 per slab: left un-reset,
+      // that stale count would trip acceptDecodedChunk's "decoder changed the recording chunk count" guard
+      // on the first re-fed slab and break resume. Legacy jobs keep their totalChunks, the real slab count,
+      // which resuming from a non-zero cursor depends on.
       if (job.pipeline === 'vad-v2') job.totalChunks = 0
       this.decodeSlotIds.add(jobId)
       this.activeJobIds.add(jobId)
       const attempt = this.createAttempt(job)
       job.state = 'decoding'
-      await this.persist(job)
-      if (await this.stopIfPolicyHeld(job)) continue
-      if (!this.attemptAccepts(attempt)) continue
       try {
-        // A high-tier policy can release optional model memory before the decoder begins. Treat a
-        // rejected policy step like any other pre-decode failure so the durable job gets an error and
-        // its decoder slot is reclaimed instead of remaining indefinitely in "decoding".
+        await this.persist(job)
+        if (await this.stopIfPolicyHeld(job)) continue
+        if (!this.attemptAccepts(attempt)) continue
         await this.deps.onDecodeAdmission?.(copy(job), memory)
       } catch (error) {
         if (this.isCurrentDecodeAttempt(job, attempt)) await this.fail(job, message(error))
@@ -686,17 +618,30 @@ export class ImportJobManager {
     this.stopSpeakerAttempt(job.jobId)
     job.state = 'failed'
     job.error = error || 'Import failed.'
-    await this.persist(job)
-    this.takePcm(job.jobId)
-    await this.releaseDecodeSlot(job.jobId)
-    if (!this.decodeSlotIds.has(job.jobId) && !this.retainedPcmConsumerIds.has(job.jobId)) {
-      this.retireAttempt(job.jobId, attempt)
+    let persisted = false
+    try {
+      await this.persist(job)
+      persisted = true
+    } finally {
+      if (this.jobs.get(job.jobId) === job) {
+        if (!persisted && job.state === 'failed') this.deps.onChange?.(copy(job))
+        await this.releaseTerminal(job.jobId, attempt, 'active')
+      }
     }
-    if (this.activeJobIds.has(job.jobId)) {
-      this.activeJobIds.delete(job.jobId)
-      await this.pump()
-      this.maybeIdle()
-    }
+  }
+
+  /** Hands back the decode slot even when the terminal checkpoint could not be written. */
+  private async releaseTerminal(
+    jobId: string,
+    attempt: SpeakerAttemptState | undefined,
+    pump: 'active' | 'always' | 'no'
+  ): Promise<void> {
+    this.takePcm(jobId)
+    await this.releaseDecodeSlot(jobId)
+    if (!this.decodeSlotIds.has(jobId) && !this.retainedPcmConsumerIds.has(jobId)) this.retireAttempt(jobId, attempt)
+    const active = this.activeJobIds.delete(jobId)
+    if (pump === 'always' || (pump === 'active' && active)) await this.pump()
+    if (active) this.maybeIdle()
   }
 
   /** Whisper / Intelligence idle: no admitted recording and no leftover ASR/recap work. */
@@ -786,7 +731,6 @@ export class ImportJobManager {
   private retentionAllowed(): boolean {
     return this.deps.canRetainTranscript?.() !== false
   }
-
   private assertRetentionAllowed(): void {
     if (!this.retentionAllowed()) throw new ImportRetentionBlockedError()
   }
@@ -890,15 +834,11 @@ export class ImportJobManager {
     try {
       await this.deps.store.remove(jobId)
     } catch {
-      // A terminal job is already safely represented by the meeting file; a stale encrypted manifest
-      // is preferable to turning a successful import into a failure.
+      // The meeting file already represents a terminal job: a stale manifest is better than failing the import.
     }
   }
 
-  /** Every bail-out after saveMeeting() has landed must go through here. cancel() has already erased the
-   *  checkpoint and the renderer hides cancelled cards, so a bare `return` would strand the meeting file
-   *  and its index.md row on disk — a transcript of exactly the recording the user asked to discard, with
-   *  nothing left to reconcile it. Reports whether the caller should stop. */
+  /** After save, a cancelled job must delete the meeting file or the discarded transcript stays on disk. */
   private async abandonIfCancelled(job: ImportJob, file: string): Promise<boolean> {
     if (!this.isCancelled(job)) return false
     await this.deleteOrphanedFile(file)
@@ -928,11 +868,9 @@ export class ImportJobManager {
   private now(): number {
     return this.deps.now?.() ?? Date.now()
   }
-
   private isCancelled(job: ImportJob): boolean {
     return job.state === 'cancelled'
   }
-
   private newId(): string {
     return this.deps.newId?.() ?? crypto.randomUUID()
   }
@@ -991,6 +929,7 @@ export class ImportJobManager {
     job.progressPct = undefined
     job.durationMs = undefined
     job.chunkSec = IMPORT_CHUNK_SECONDS
+    job.slabCut = 'pause'
   }
 }
 

@@ -4,15 +4,21 @@ import { describe, expect, it, vi } from 'vitest'
 import { IMPORT_CHUNK_SECONDS, type TranscriptLine } from '@shared/ipc'
 import { VAD_V2_MIN_FREE_MEMORY_BYTES } from '@shared/asr-hardware-preference'
 import { vadWindowsFromPcm } from '@shared/vad'
+import { readModuleSource } from '../test-helpers/module-source'
 import {
+  armDecoderReadyWait,
   assembleVadPcmAndRelease,
-  ImportJobManager,
+  catchFailDecoder,
   decoderSlotIsStale,
   decodeSkipThrough,
+  ImportJobManager,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
   type ImportJob,
   type ImportJobStore,
   type ImportSpeakerAttempt
 } from './import-jobs'
+import { prepareImportCheckpoint } from './import-job-pipelines'
 
 class MemoryStore implements ImportJobStore {
   readonly jobs = new Map<string, ImportJob>()
@@ -104,13 +110,12 @@ const source = {
   mtimeMs: 1_700_000_000_000
 }
 
-it('MQA-309 both decoder implementations replay PCM for VAD window checkpoints', () => {
+it('MQA-309 the decoder replays PCM for VAD window checkpoints', () => {
   expect(decodeSkipThrough({ pipeline: 'vad-v2', cursor: 3 })).toBe(0)
   expect(decodeSkipThrough({ pipeline: 'vad-v1', cursor: 3 })).toBe(0)
   expect(decodeSkipThrough({ cursor: 3 })).toBe(3)
   const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
   expect(index).toContain('const skipThrough = decodeSkipThrough(job)')
-  expect(index).toContain('startFfmpegDecode(ffmpeg, job.sourcePath, skipThrough,')
   expect(index).toContain("'import-decoder:source-start', { jobId: job.jobId, skipThrough }")
 })
 
@@ -404,6 +409,26 @@ describe('ImportJobManager', () => {
     await manager.finishDecoding('job-1')
     expect(transcribe).toHaveBeenCalledTimes(vadWindowsFromPcm(pcm, SR).length)
     expect(manager.get('job-1')?.lines.some((line) => line.text === 'old hard-cut fragment')).toBe(false)
+  })
+
+  it('times each bounded-path line by the audio before it, because chunks end at pauses and differ in length', async () => {
+    const { manager } = createManager({ freeMemoryBytes: () => 0 })
+    await manager.start(source)
+    await manager.acceptDecodedChunk('job-1', 0, 0, sineBurst(10))
+    await manager.acceptDecodedChunk('job-1', 1, 0, sineBurst(5))
+    await manager.acceptDecodedChunk('job-1', 2, 0, sineBurst(2))
+    expect(manager.get('job-1')?.lines.map((line) => line.t - source.mtimeMs)).toEqual([0, 10_000, 15_000])
+    expect(manager.get('job-1')?.durationMs).toBe(17_000)
+  })
+
+  it('restarts a bounded-path checkpoint that was cut on the fixed 12 s clock', () => {
+    const old = { cursor: 2, totalChunks: 4, lines: [], durationMs: 24_000, chunkSec: IMPORT_CHUNK_SECONDS }
+    const job = { ...old } as unknown as ImportJob
+    prepareImportCheckpoint(job)
+    expect(job.cursor).toBe(0)
+    const current = { ...old, slabCut: 'pause' } as unknown as ImportJob
+    prepareImportCheckpoint(current)
+    expect(current.cursor).toBe(2)
   })
 
   it('MQA-310 saves full decoded duration including the final utterance and trailing silence', async () => {
@@ -1804,8 +1829,9 @@ describe('ImportJobManager', () => {
       chunkSec: IMPORT_CHUNK_SECONDS,
       lines: [{ speaker: 'unknown', text: 'kept window', t: source.mtimeMs }],
       createdAt: 1,
-      updatedAt: 1
-      // no `pipeline` field — a recovered pre-MQA-235 checkpoint.
+      updatedAt: 1,
+      // no `pipeline` field — the bounded path; its chunks end at pauses, so the cursor still lines up.
+      slabCut: 'pause'
     })
     const second = createManager()
     ;(second.store as MemoryStore).jobs.clear()
@@ -2204,5 +2230,173 @@ describe('ImportJobManager', () => {
     expect(manager.get('job-1')?.state).toBe('cancelled')
     expect(manager.get('job-2')?.state).toBe('decoding')
     expect(decode).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('import decoder wait and signed-out recovery (MF-24, MF-65, MF-66)', () => {
+  function trackUnhandled(): { seen: unknown[]; stop: () => void } {
+    const seen: unknown[] = []
+    const onUnhandled = (error: unknown): void => {
+      seen.push(error)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    return {
+      seen,
+      stop: () => {
+        process.off('unhandledRejection', onUnhandled)
+      }
+    }
+  }
+
+  it('an older decoder timer does not null a newer waiter, and one waiter rejects at 15s', async () => {
+    vi.useFakeTimers()
+    try {
+      const slot: { current: DecoderReadyWait | null } = { current: null }
+      const first = armDecoderReadyWait(slot)
+      const firstEntry = slot.current
+      await vi.advanceTimersByTimeAsync(10_000)
+      const second = armDecoderReadyWait(slot)
+      const secondEntry = slot.current
+      expect(secondEntry).not.toBe(firstEntry)
+      const firstRejected = expect(first).rejects.toThrow('Import decoder did not start.')
+      await vi.advanceTimersByTimeAsync(5_000)
+      await firstRejected
+      expect(slot.current).toBe(secondEntry)
+      const secondRejected = expect(second).rejects.toThrow('Import decoder did not start.')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await secondRejected
+      expect(slot.current).toBeNull()
+
+      const only: { current: DecoderReadyWait | null } = { current: null }
+      const single = armDecoderReadyWait(only)
+      let settled = false
+      void single.then(
+        () => {
+          settled = true
+        },
+        () => {
+          settled = true
+        }
+      )
+      await vi.advanceTimersByTimeAsync(14_999)
+      expect(settled).toBe(false)
+      expect(only.current).not.toBeNull()
+      const singleRejected = expect(single).rejects.toThrow('Import decoder did not start.')
+      await vi.advanceTimersByTimeAsync(1)
+      await singleRejected
+      expect(only.current).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a ready newer waiter stays put when an older timer fires', async () => {
+    vi.useFakeTimers()
+    try {
+      const slot: { current: DecoderReadyWait | null } = { current: null }
+      const first = armDecoderReadyWait(slot)
+      await vi.advanceTimersByTimeAsync(1_000)
+      const second = armDecoderReadyWait(slot)
+      const newer = slot.current
+      expect(newer).not.toBeNull()
+      clearTimeout(newer!.timer)
+      slot.current = newer
+      newer!.resolve()
+      const firstRejected = expect(first).rejects.toThrow('Import decoder did not start.')
+      await vi.advanceTimersByTimeAsync(14_000)
+      await firstRejected
+      expect(slot.current).toBe(newer)
+      await expect(second).resolves.toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a rejecting failDecoder is logged and produces no unhandled rejection', async () => {
+    const warn = vi.fn()
+    const unhandled = trackUnhandled()
+    try {
+      catchFailDecoder(Promise.reject(new Error('decoder store failed')), warn)
+      catchFailDecoder(Promise.resolve(), warn)
+      catchFailDecoder(undefined, warn)
+      await new Promise((resolve) => setImmediate(resolve))
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(unhandled.seen).toEqual([])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(warn).toHaveBeenCalledWith('[import] failDecoder failed:', expect.any(Error))
+      const logged = JSON.stringify(warn.mock.calls[0])
+      expect(logged).not.toContain('/')
+      expect(logged).not.toContain('interview')
+    } finally {
+      unhandled.stop()
+    }
+  })
+
+  it('keeps one signed-out retry, then a later sign-in recovers once', async () => {
+    vi.useFakeTimers()
+    const unhandled = trackUnhandled()
+    try {
+      const timers: Array<ReturnType<typeof setTimeout>> = []
+      const pending: { current: ReturnType<typeof setTimeout> | null } = { current: null }
+      const recovered: string[] = []
+      const warn = vi.fn()
+      let signedIn = false
+      const run = (): Promise<unknown> | undefined =>
+        scheduleImportRecovery({
+          signedIn: () => signedIn,
+          recover: () => {
+            recovered.push('recover')
+            return Promise.resolve(['job'])
+          },
+          timers,
+          pending,
+          warn,
+          delayMs: 1_000
+        })
+      run()
+      run()
+      expect(timers).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(recovered).toEqual([])
+      expect(timers).toHaveLength(1)
+      signedIn = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(recovered).toEqual(['recover'])
+      expect(timers).toHaveLength(0)
+      expect(warn).not.toHaveBeenCalled()
+      recovered.length = 0
+      await expect(run()).resolves.toEqual(['job'])
+      expect(recovered).toEqual(['recover'])
+      const rejected = scheduleImportRecovery({
+        signedIn: () => true,
+        recover: () => Promise.reject(new Error('storage unavailable')),
+        timers,
+        pending,
+        warn,
+        delayMs: 1_000
+      })
+      await expect(rejected).resolves.toBeUndefined()
+      expect(warn).toHaveBeenCalledWith('[import-jobs] recovery failed:', expect.any(Error))
+      expect(unhandled.seen).toEqual([])
+      expect(timers).toHaveLength(0)
+    } finally {
+      unhandled.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('index wires the tracked retry, the identity-checked waiter, and a caught failDecoder', () => {
+    const index = readModuleSource(__dirname, './index').text
+    expect(index).toContain('scheduleImportRecovery(')
+    expect(index).toContain('armDecoderReadyWait(decoderReadySlot)')
+    const closedAt = index.indexOf("active.on('closed'")
+    const goneAt = index.indexOf("active.webContents.on('render-process-gone'")
+    expect(closedAt).toBeGreaterThan(-1)
+    expect(goneAt).toBeGreaterThan(closedAt)
+    expect(index.slice(closedAt, goneAt)).toContain('catchFailDecoder(')
+    expect(index.slice(goneAt, goneAt + 800)).toContain('catchFailDecoder(')
+    const jobs = readModuleSource(__dirname, './import-job-scheduling').text
+    expect(jobs).toContain("warn('[import] failDecoder failed:', error)")
+    expect(jobs).toContain('if (slot.current === entry) slot.current = null')
   })
 })

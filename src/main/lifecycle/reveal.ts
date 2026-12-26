@@ -1,16 +1,8 @@
 import type { OverlayLayout } from '@shared/overlay-chrome'
 
-export type RevealReason =
-  | 'activate'
-  | 'second-instance'
-  | 'tray'
-  | 'hotkey'
-  | 'notification-click'
+export type RevealReason = 'activate' | 'second-instance' | 'tray' | 'hotkey' | 'notification-click'
 
-export type PresenterState =
-  | { kind: 'PARKED'; layout: OverlayLayout }
-  | { kind: 'REVEALED' }
-  | { kind: 'HIDDEN' }
+export type PresenterState = { kind: 'PARKED'; layout: OverlayLayout } | { kind: 'REVEALED' } | { kind: 'HIDDEN' }
 
 export interface RevealOptions {
   focus?: boolean
@@ -33,6 +25,8 @@ export interface RevealControllerDeps {
   restoreInteractiveLayout(): void
   repairOffscreenBounds(): void
   disableClickThrough(): void
+  /** Second-instance only. Raises a coach-edge window that already exists. */
+  handoffCoachEdge?(): void
 }
 
 export interface RevealResult {
@@ -46,10 +40,7 @@ export interface RevealController {
   hasPendingReveal(): boolean
 }
 
-export function revealLegacyEnabled(
-  env: { METIS_REVEAL?: string },
-  argv: readonly string[]
-): boolean {
+export function revealLegacyEnabled(env: { METIS_REVEAL?: string }, argv: readonly string[]): boolean {
   return (
     env.METIS_REVEAL === 'legacy' ||
     argv.includes('--reveal.legacy') ||
@@ -89,18 +80,31 @@ export function createRevealController(deps: RevealControllerDeps): RevealContro
   })
 
   const revealNow = (reason: RevealReason, options: Required<RevealOptions>): RevealResult => {
+    const handoffSecondInstance = (): void => {
+      if (reason === 'second-instance') deps.handoffCoachEdge?.()
+    }
+
     if (deps.legacyRevealEnabled()) {
       deps.legacyReveal(reason, options)
+      handoffSecondInstance()
       return { state: deps.presenterState(), action: 'legacy' }
     }
 
     const w = deps.ensureWindow()
-    if (!w || w.isDestroyed()) return { state: { kind: 'HIDDEN' }, action: 'missing-window' }
+    if (!w || w.isDestroyed()) {
+      handoffSecondInstance()
+      return { state: { kind: 'HIDDEN' }, action: 'missing-window' }
+    }
 
     deps.cancelPendingRepark()
     deps.restoreInteractiveLayout()
     deps.repairOffscreenBounds()
     deps.disableClickThrough()
+
+    if (typeof (w as { isMinimized?: () => boolean }).isMinimized === 'function') {
+      const mw = w as unknown as { isMinimized(): boolean; restore?(): void }
+      if (mw.isMinimized() && typeof mw.restore === 'function') mw.restore()
+    }
 
     if (options.focus) {
       w.show()
@@ -109,6 +113,8 @@ export function createRevealController(deps: RevealControllerDeps): RevealContro
       w.showInactive()
     }
 
+    // After the main window is shown, so a visible coach edge stays above it.
+    handoffSecondInstance()
     return { state: deps.presenterState(), action: 'revealed' }
   }
 

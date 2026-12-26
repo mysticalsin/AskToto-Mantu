@@ -13,14 +13,17 @@ import type { BrainIndex } from '@shared/brain'
 import { fnv1a } from '@shared/hash'
 import { storageAt, classifyAll } from '../infra/storage/meetings-storage'
 import type { ContentVersion, StorageGateway } from '../infra/storage/gateway'
+import { admitSource, type WorkTrigger } from '../infra/scheduler/policy'
 import { canonicalPath, readStableRegularFile } from '../infra/storage/stable-read'
 import { decodeSavedMeetingAsync, resolveMeetingsFolder } from '../transcripts'
 import { mainLog } from '../logger'
 import { erasureFenceReady, isErasureFencedName } from '../memory-partition/erasure-fence'
+import { isOpenAccountName } from '../memory-partition/item-owner'
 import { brainDir, brainRelDir } from './brain-root'
-import { readIndex, slugify } from './store'
+import { readIndexAsync, slugify } from './store'
 
 const MAX_BRAIN_CONTEXT_SOURCE_BYTES = 16 * 1024 * 1024
+const SOURCE_PROOF_CONCURRENCY = 4
 
 export interface MeetingSource {
   key: string
@@ -56,7 +59,11 @@ export type SourceObservation = {
   sourceRootId?: string
 }
 
+/** Saved asks and memory notes Métis writes into the meetings folder. Its own words are never evidence. */
+export const APP_NOTE_FILE = /^(ask-c_|memory-)[0-9a-f]{32}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
+
 export function isMeetingTranscriptFile(name: string): boolean {
+  if (APP_NOTE_FILE.test(name)) return false
   return name.endsWith('.md') && !name.startsWith('.') && name !== 'index.md' && name !== 'README.md'
 }
 
@@ -91,7 +98,9 @@ async function scanFolder(root: string, source: 'meetings' | 'team', label?: str
   if (listing.status !== 'ok' || !rootId) return { root, source, label, status: 'failed', sources: [] }
   // G82: a meeting file that started before the owner erased their data (a cloud copy that synced back) is not a source.
   const names = listing.names.filter(
-    (name) => isMeetingTranscriptFile(name) && !(source === 'meetings' && isErasureFencedName(name))
+    (name) =>
+      isMeetingTranscriptFile(name) &&
+      !(source === 'meetings' && (isErasureFencedName(name) || !isOpenAccountName(name)))
   )
   const classes = await classifyAll(gateway, names)
   const sources: MeetingSource[] = []
@@ -153,7 +162,7 @@ export function hasSourceDrift(scan: SourceScan, idx: BrainIndex): boolean {
   const current = sourceVersions(scan)
   if (!current) return false
   for (const [file, record] of Object.entries(idx.ingested)) {
-    if (!record.ok) continue
+    if (!record.ok || APP_NOTE_FILE.test(file)) continue
     const version = current.get(file)
     if (!version || !record.sourceVersion || record.sourceVersion !== version) return true
   }
@@ -171,7 +180,7 @@ export function classifySourceDrift(scan: SourceScan, idx: BrainIndex): { change
   const current = sourceVersions(scan)
   if (!current) return out
   for (const [file, record] of Object.entries(idx.ingested)) {
-    if (!record.ok) continue
+    if (!record.ok || APP_NOTE_FILE.test(file)) continue
     const version = current.get(file)
     if (!version) out.missing.push(file)
     else if (!record.sourceVersion || record.sourceVersion !== version) out.changed.push(file)
@@ -185,6 +194,21 @@ export function hasIncompleteSource(scan: SourceScan, idx: BrainIndex): boolean 
     if (folder.sources.some((source) => source.local && !idx.ingested[source.key]?.ok)) return true
   }
   return false
+}
+
+/**
+ * Whether a scan that nobody asked for would find something to do: a meeting that may be read now, one that changed or
+ * is gone, or a finished request to close. Without that it must not cost one of the day's runs.
+ */
+export function scanIsDue(scan: SourceScan, idx: BrainIndex, trigger: WorkTrigger, now = Date.now()): boolean {
+  if (idx.sourceRefreshRequested || hasSourceDrift(scan, idx)) return true
+  if (!hasIncompleteSource(scan, idx)) return idx.backfillRequested
+  return scan.some((folder) =>
+    folder.sources.some((source) => {
+      const record = idx.ingested[source.key]
+      return source.local && !record?.ok && admitSource(record, source, trigger, now).action !== 'hold'
+    })
+  )
 }
 
 export function countUnextracted(scan: SourceScan, idx: BrainIndex): number {
@@ -261,7 +285,8 @@ export async function readSourceDigest(s: Settings, sourceKey: string, expectedR
   for (const candidate of candidates) {
     if ((await canonicalSourceRootId(candidate.root)) !== expectedRootId) continue
     if (candidate.source === 'meetings') {
-      if (basename(sourceKey) === sourceKey && !sourceKey.includes('\\')) matches.push(candidate.root)
+      if (basename(sourceKey) === sourceKey && !sourceKey.includes('\\') && isOpenAccountName(sourceKey))
+        matches.push(candidate.root)
     } else {
       const match = sourceKey.match(/^team\/([^/]+)\/([^/]+)$/)
       if (match && match[1] === candidate.label && basename(match[2]) === match[2] && !match[2].includes('\\')) {
@@ -306,14 +331,19 @@ export async function areBrainContextSourcesCurrent(
   references: readonly { source: string; sourceRootId: string; sourceDigest: string }[] | undefined
 ): Promise<boolean> {
   if (!Array.isArray(references) || references.length < 1 || references.length > 64) return false
-  const index = readIndex(s)
+  const index = await readIndexAsync(s) // no answer reads as no receipts: not current
   const personalRoot = resolveMeetingsFolder(s)
   const roots = [
     { root: personalRoot, source: 'meetings' as const },
     ...(s.teamTranscriptFolders ?? []).filter(Boolean).map((root) => ({ root, source: 'team' as const }))
   ]
+  // The canonical form of each root is the same for every reference: resolve it once, together.
+  const canonicals = await Promise.all(roots.map(({ root }) => canonicalPath(root)))
+  const maxBytes = getMeetingSpeechReadLimitBytes()
+  if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) return false
+  // Cheap checks first, in order and without I/O; each reference that survives is then proved against its file.
   const seen = new Set<string>()
-  let totalBytes = 0
+  const proofs: Array<() => Promise<number | null>> = []
   for (const ref of references) {
     if (
       !ref ||
@@ -329,7 +359,6 @@ export async function areBrainContextSourcesCurrent(
     const receipt = index.ingested[ref.source]
     if (!receipt?.ok || receipt.sourceRootId !== ref.sourceRootId || receipt.sourceDigest !== ref.sourceDigest)
       return false
-    const canonicals = await Promise.all(roots.map(({ root }) => canonicalPath(root)))
     const matches = roots.filter(({ root, source }, i) => {
       const canonical = canonicals[i]
       if (!canonical || createHash('sha256').update(canonical, 'utf8').digest('hex') !== ref.sourceRootId) return false
@@ -347,14 +376,23 @@ export async function areBrainContextSourcesCurrent(
     const name = basename(ref.source)
     if (!isMeetingTranscriptFile(name)) return false
     const root = uniqueRoots[0]!
-    const maxBytes = getMeetingSpeechReadLimitBytes()
-    if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) return false
-    const read = await readStableRegularFile(root, name, maxBytes)
-    if (read.status !== 'ok') return false
-    if (createHash('sha256').update(read.canonicalRoot, 'utf8').digest('hex') !== ref.sourceRootId) return false
-    totalBytes += read.bytes.length
-    if (totalBytes > MAX_BRAIN_CONTEXT_SOURCE_BYTES) return false
-    if (createHash('sha256').update(read.bytes).digest('hex') !== ref.sourceDigest) return false
+    proofs.push(async () => {
+      const read = await readStableRegularFile(root, name, maxBytes)
+      if (read.status !== 'ok') return null
+      if (createHash('sha256').update(read.canonicalRoot, 'utf8').digest('hex') !== ref.sourceRootId) return null
+      if (createHash('sha256').update(read.bytes).digest('hex') !== ref.sourceDigest) return null
+      return read.bytes.length
+    })
+  }
+  // A few files at a time: the reads overlap, and the memory held at once stays bounded.
+  let totalBytes = 0
+  for (let i = 0; i < proofs.length; i += SOURCE_PROOF_CONCURRENCY) {
+    const sizes = await Promise.all(proofs.slice(i, i + SOURCE_PROOF_CONCURRENCY).map((proof) => proof()))
+    for (const size of sizes) {
+      if (size === null) return false
+      totalBytes += size
+      if (totalBytes > MAX_BRAIN_CONTEXT_SOURCE_BYTES) return false
+    }
   }
   return true
 }

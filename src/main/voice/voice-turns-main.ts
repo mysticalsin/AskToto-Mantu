@@ -20,9 +20,6 @@ import { VOICE_ACTIONS_IPC } from '@shared/voice/voice-turn'
 import type { VoiceActionsRuntimeDeps } from './voice-actions-runtime'
 import { randomUUID } from 'node:crypto'
 import type { ClarifyDropReason } from './clarify-protocol'
-import { createWalkthroughRuntime } from '../features/walkthrough'
-import { createWalkthroughOwnerPush } from '../ipc/walkthrough-ipc'
-import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { createVoiceTurnPipeline, type VoiceTurnOutcome } from './voice-turn-handler'
 
 interface WindowLike {
@@ -38,13 +35,8 @@ export interface MainVoiceTurnsDeps {
   platform?: NodeJS.Platform
   /** Defaults to the shared durable task bridge. */
   execute?: CommandExecutor
-  /**
-   * G44 feature switch (Preview rule): ON in the QA identity build, OFF in release until the owner checklist.
-   * Absent means the build default: the QA identity flag. Read on every turn.
-   */
-  walkthroughEnabled?(): boolean
   /** V04 and V05 render the outcome (card, pill). Nothing in main depends on it. */
-  onOutcome?(outcome: VoiceTurnOutcome): void
+  onOutcome?(outcome: VoiceTurnOutcome, turnId: string): void
 }
 
 export function createMainVoiceTurns(deps: MainVoiceTurnsDeps): NonNullable<VoiceActionsRuntimeDeps['turns']> {
@@ -59,28 +51,7 @@ export function createMainVoiceTurns(deps: MainVoiceTurnsDeps): NonNullable<Voic
   // G35 lineage: one clarification belongs to one owner window, one voice session and one task. Dropping the
   // pending question rotates both ids, so nothing minted before a Stop or sign-out can answer after it.
   let lineage = { sessionId: randomUUID(), taskId: randomUUID() }
-  const ownerKey = (): string | null => {
-    const id = live()?.ownerWebContentsId
-    return typeof id === 'number' ? `wc:${id}` : null
-  }
-  // G44: guides only. No observer or planner is bound yet (G46/G38 and the R114 teaching packs are later tickets), so
-  // a started walkthrough says plainly that it cannot guide that yet and does nothing.
-  const walkthrough = createWalkthroughRuntime({
-    enabled: () => (deps.walkthroughEnabled ? deps.walkthroughEnabled() : QA_IDENTITY_BUILD),
-    ownerKey,
-    meetingActive: () => deps.authority.hasMeetingReservation,
-    // The renderer-safe view goes to the live owner window only; the coach card (G45) draws it.
-    onView: createWalkthroughOwnerPush({
-      window: () => deps.window(),
-      ownerWebContentsId: () => {
-        const id = live()?.ownerWebContentsId
-        return typeof id === 'number' ? id : null
-      }
-    }),
-    audit: (_event, data) => auditLog('walkthrough.event', data)
-  })
   const pipeline = createVoiceTurnPipeline({
-    walkthrough,
     clarify: {
       binding() {
         const id = live()?.ownerWebContentsId
@@ -132,18 +103,33 @@ export function createMainVoiceTurns(deps: MainVoiceTurnsDeps): NonNullable<Voic
     audit: (event, data) => auditLog(event, data)
   })
   return {
-    walkthrough,
     handle: (text, claim) => pipeline.handle(text, claim),
     dropClarification(reason: ClarifyDropReason) {
       pipeline.dropClarification(reason)
-      // A walkthrough ends or pauses on the same signals (G44): Stop, sign-out and an owner switch abandon it and
-      // release its lease; a meeting or a lost window pauses it, and resume will look again first.
-      if (reason === 'stop') walkthrough.stop('owner_stop')
-      else if (reason === 'sign_out') walkthrough.stop('sign_out')
-      else if (reason === 'owner_switch') walkthrough.stop('owner_switch')
-      else if (reason === 'meeting') walkthrough.pause('meeting')
-      else if (reason === 'revoked') walkthrough.pause('interrupted')
       lineage = { sessionId: randomUUID(), taskId: randomUUID() }
     }
+  }
+}
+
+interface RevealableWindow {
+  isDestroyed(): boolean
+  isVisible(): boolean
+  showInactive(): void
+}
+
+/**
+ * Reveal the Métis window for a question or action spoken while it was hidden. The reveal controller restores a parked
+ * overlay; `showInactive` then makes sure a window that is still hidden is shown without activating it, so the app the
+ * person is using keeps the keyboard. Never `show()` (see no-show-steals-focus.contract.test.ts).
+ */
+export function createOwnerReveal(deps: {
+  ensureWindow(): RevealableWindow | null
+  reveal(reason: 'hotkey'): void
+}): () => void {
+  return () => {
+    const w = deps.ensureWindow()
+    if (!w) return
+    deps.reveal('hotkey')
+    if (!w.isDestroyed() && !w.isVisible()) w.showInactive()
   }
 }

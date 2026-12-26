@@ -65,7 +65,6 @@ const categories = {}
 for (const [name, relativePath] of Object.entries({
   asar: 'app.asar',
   asarUnpacked: 'app.asar.unpacked',
-  ffmpeg: 'ffmpeg',
   managedNode: 'managed-node',
   macHelper: 'mac-helper',
   intelligence: 'intelligence',

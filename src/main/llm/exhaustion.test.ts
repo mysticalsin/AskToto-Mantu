@@ -129,6 +129,55 @@ describe('parseRetryAfterMs', () => {
   })
 })
 
+describe('classifyExhaustion — Codex CLI usage limit', () => {
+  const now = new Date(2026, 10, 15, 9, 0).getTime()
+  const codexText = (when: string): string =>
+    `Codex · OpenAI CLI: You’ve hit your usage limit. Upgrade to Pro, or try again at ${when}.`
+
+  it('classifies the curly-apostrophe text as a usage-cap and reads the local reset time', () => {
+    const s = classifyExhaustion(codexText('Dec 14th, 2026 5:33 PM'), null, now)
+    expect(s?.kind).toBe('usage-cap')
+    expect(s?.resetAt).toBe(new Date(2026, 11, 14, 17, 33).getTime())
+    expect(s?.retryAfterMs).toBe(new Date(2026, 11, 14, 17, 33).getTime() - now)
+  })
+
+  it('reads ordinals st, nd and rd and a 12 AM hour', () => {
+    expect(classifyExhaustion(codexText('Nov 21st, 2026 9:05 AM'), null, now)?.resetAt).toBe(
+      new Date(2026, 10, 21, 9, 5).getTime()
+    )
+    expect(classifyExhaustion(codexText('Nov 22nd, 2026 12:00 AM'), null, now)?.resetAt).toBe(
+      new Date(2026, 10, 22, 0, 0).getTime()
+    )
+    expect(classifyExhaustion(codexText('Nov 23rd, 2026 12:30 PM'), null, now)?.resetAt).toBe(
+      new Date(2026, 10, 23, 12, 30).getTime()
+    )
+  })
+
+  it('a reset more than 30 days away is ignored and the 1h window applies', () => {
+    const s = classifyExhaustion(codexText('Feb 3rd, 2027 5:33 PM'), null, now)
+    expect(s?.kind).toBe('usage-cap')
+    expect(s?.resetAt).toBeNull()
+    expect(s?.retryAfterMs).toBe(60 * 60 * 1000)
+  })
+
+  it('a usage-limit text with no parsable date falls back to the 1h window', () => {
+    const s = classifyExhaustion('You’ve hit your usage limit.', null, now)
+    expect(s?.kind).toBe('usage-cap')
+    expect(s?.resetAt).toBeNull()
+    expect(s?.retryAfterMs).toBe(60 * 60 * 1000)
+  })
+
+  it('a malformed date falls back to the 1h window', () => {
+    const s = classifyExhaustion(codexText('Foo 99th, 2026 5:33 PM'), null, now)
+    expect(s?.kind).toBe('usage-cap')
+    expect(s?.resetAt).toBeNull()
+  })
+
+  it('"session expired" is still not a cap', () => {
+    expect(classifyExhaustion('Your session expired. Please log in again.', null, now)).toBeNull()
+  })
+})
+
 describe('parseCliUsageReset', () => {
   const now = 1_800_000_000_000 // fixed base so the test is deterministic
   it('parses the claude-cli pipe-epoch (seconds)', () => {

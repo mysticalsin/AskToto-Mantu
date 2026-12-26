@@ -9,6 +9,11 @@ import { getProcessIdentity as getMacProcessIdentity } from '../../mac-helper'
 import { mainLog } from '../../logger'
 import { WINDOWS_POWERSHELL } from '../../win-security'
 
+/** Budget for one Windows PowerShell process-identity or process-list call. Measured on a Mantu laptop (2026-11-12):
+ *  ~2.5 s idle (PowerShell start + Add-Type compile + CIM); the old 5 s was overrun while the local model loaded, so
+ *  sidecars went unregistered and the boot reaper could not recognise them after a crash. */
+export const WINDOWS_PROCESS_QUERY_TIMEOUT_MS = 20_000
+
 const require = createRequire(import.meta.url)
 
 export function execFileAsync(
@@ -236,7 +241,7 @@ async function getWindowsProcessIdentity(pid: number): Promise<ProcessIdentity |
   ].join('; ')
   const { stdout } = await execFileAsync(WINDOWS_POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], {
     encoding: 'utf8',
-    timeout: 5_000,
+    timeout: WINDOWS_PROCESS_QUERY_TIMEOUT_MS,
     windowsHide: true
   })
   if (!stdout.trim()) return null

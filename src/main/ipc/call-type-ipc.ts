@@ -1,6 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import type { Settings } from '@shared/ipc'
-import type { RecruitingModel } from '@shared/recruiting-model'
 import { CALL_TYPE_IPC, SetCallTypePayloadSchema, type SetCallTypeResult } from '@shared/call-type-ipc'
 import { getSettings } from '../store'
 import { authStatus } from '../auth'
@@ -8,23 +7,6 @@ import { liveCallTypePort } from '../brain/call-type-port'
 import { listCallTypes, reclassifyFile, retractAllRecruiting, type CallTypeIngestPort } from '../brain/call-type-wiring'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { setEmploymentExcludedHandler, setOwnDomainsProvider } from '../brain/retention-stage'
-import { readRecruiting } from '../brain/recruiting-store'
-
-const EMPTY_RECRUITING: RecruitingModel = {
-  roles: [],
-  candidates: [],
-  coaching: {
-    interviews: 0,
-    questionsAsked: 0,
-    quality: { strong: 0, adequate: 0, weak: 0 },
-    talkedTooMuch: 0,
-    topicsPerInterview: 0,
-    unstructured: 0,
-    consistency: []
-  },
-  meetings: 0,
-  expired: 0
-}
 
 const SIGNED_OUT: SetCallTypeResult = { ok: false, error: 'Sign in with your Mantu account first.' }
 
@@ -64,10 +46,6 @@ export function registerCallTypeIpc(deps: CallTypeIpcDeps): void {
   setOwnDomainsProvider(deps.ownDomains ?? (() => deriveOwnDomains(authStatus())))
   // An admin switching recruiting ingest off retracts what is already stored (plan D4e), with S1's retraction.
   setEmploymentExcludedHandler(() => retractAllRecruiting(settings(), port))
-  deps.ipcMain.handle(CALL_TYPE_IPC.intelligenceRecruiting, async (e: IpcMainInvokeEvent) => {
-    deps.assertBrainReader(e)
-    return deps.requireAuth() ? readRecruiting(settings()) : EMPTY_RECRUITING
-  })
   deps.ipcMain.handle(CALL_TYPE_IPC.list, list(deps.assertMainWindow))
   deps.ipcMain.handle(CALL_TYPE_IPC.set, set(deps.assertMainWindow))
   deps.ipcMain.handle(CALL_TYPE_IPC.intelligenceList, list(deps.assertBrainReader))

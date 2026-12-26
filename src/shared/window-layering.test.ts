@@ -42,18 +42,19 @@ describe('window layering and capture matrix (R038)', () => {
     expect(windowPolicy('overlay').alwaysOnTop).toBe('screen-saver')
   })
 
+  it('the coach edge is its own right-edge window and follows Hide from screen capture', () => {
+    expect(UI_SURFACE_HOST['coach-edge']).toBe('coach')
+    expect(windowPolicy('coach').alwaysOnTop).toBe('screen-saver')
+    expect(windowPolicy('coach').contentProtection).toBe('follows-setting')
+    expect(windowPolicy('coach').appearsInCaptureWhenProtected).toBe(false)
+    expect(windowPolicy('coach').appearsInCaptureWhenUnprotected).toBe(true)
+    expect(windowPolicy('overlay').contentProtection).toBe('follows-setting')
+  })
+
   it('G97: the connector confirm card has its own window above the overlay, never the overlay itself', () => {
     expect(UI_SURFACE_HOST['connector-confirm-card']).toBe('connector-confirm')
     const confirm = windowPolicy('connector-confirm')
     expect(confirm.alwaysOnTop).toBe('screen-saver')
     expect(confirm.contentProtection).toBe('follows-setting')
-  })
-
-  it('the annotation window is always content-protected, click-through at the top level, and hosts screen marks', () => {
-    const annotation = windowPolicy('annotation')
-    expect(annotation.contentProtection).toBe('always')
-    expect(annotation.appearsInCaptureWhenUnprotected).toBe(false)
-    expect(annotation.alwaysOnTop).toBe('screen-saver')
-    expect(surfacePolicy('screen-marks').id).toBe('annotation')
   })
 })

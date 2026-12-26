@@ -5,7 +5,7 @@ import { SenderRefusal, type AuthorizeSender } from './sender-auth'
 import { harness, open, seal } from '../features/assistants/__fixtures__/assistant-harness'
 import { createInterviewService, createInterviewStore } from '../features/onboarding'
 
-function setup(options: { signedIn?: boolean; refuse?: boolean } = {}) {
+function setup(options: { signedIn?: boolean; refuse?: boolean; refuseReason?: 'wrong-window' | 'signed-out' } = {}) {
   const h = harness()
   const service = createInterviewService({
     store: createInterviewStore({ io: h.io, seal, open, scope: () => h.current.scope }),
@@ -17,7 +17,7 @@ function setup(options: { signedIn?: boolean; refuse?: boolean } = {}) {
   const surfaces: Array<{ surface: string; requireOwner: boolean; allowedFrames: string }> = []
   const authorizeSender = ((_event: unknown, o: { surface: string; requireOwner: boolean; allowedFrames: string }) => {
     surfaces.push(o)
-    if (options.refuse) throw new SenderRefusal('wrong-window', o.surface)
+    if (options.refuse) throw new SenderRefusal(options.refuseReason ?? 'wrong-window', o.surface)
     return null
   }) as unknown as AuthorizeSender
   const save = vi.spyOn(service, 'save')
@@ -43,6 +43,11 @@ describe('onboarding interview IPC (G56)', () => {
     const t = setup({ refuse: true })
     await expect(t.call(ONBOARDING_INTERVIEW_IPC.load)).rejects.toBeInstanceOf(SenderRefusal)
     await expect(t.call(ONBOARDING_INTERVIEW_IPC.confirm, {})).rejects.toBeInstanceOf(SenderRefusal)
+  })
+
+  it('yields a typed signed-out for interview load when the sender has no owner session', async () => {
+    const t = setup({ refuse: true, refuseReason: 'signed-out' })
+    expect(await t.call(ONBOARDING_INTERVIEW_IPC.load)).toEqual({ ok: false, reason: 'signed-out' })
   })
 
   it('answers signed-out when nobody is signed in', async () => {

@@ -19,6 +19,7 @@ import {
   type TimeSavedEventKind,
   type TimeSavedEventTotals
 } from '@shared/time-saved-events'
+import { diskIsSlow, onceDiskAnswers } from './infra/storage/disk-answers'
 import { auditLog, mainLog } from './logger'
 
 const KINDS = new Set<string>(TIME_SAVED_EVENT_KINDS)
@@ -73,6 +74,29 @@ export function summarizeTimeSaved(filePath = timeSavedLogPath()): TimeSavedEven
   return { ...totalsFromEvents(events), recent: events.slice(-8).reverse() }
 }
 
+/** Events held back while the disk is slow. */
+let held = 0
+
+function writeEvent(
+  dest: string,
+  record: TimeSavedEvent
+): { ok: true; event: TimeSavedEvent } | { ok: false; error: string } {
+  try {
+    mkdirSync(dirname(dest), { recursive: true })
+    appendFileSync(dest, `${JSON.stringify(record)}\n`, 'utf8')
+    auditLog('time-saved.event', {
+      kind: record.kind,
+      estimatedMinutes: record.estimatedMinutes,
+      connector: record.connector
+    })
+    return { ok: true, event: record }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Could not write the time-saved log.'
+    mainLog.warn('[time-saved] append failed', msg)
+    return { ok: false, error: `Could not write the time-saved log. ${msg}` }
+  }
+}
+
 export function appendTimeSavedEvent(
   event: Omit<TimeSavedEvent, 'timestamp'> & { timestamp?: number },
   filePath?: string
@@ -91,19 +115,14 @@ export function appendTimeSavedEvent(
     connector,
     ids: event.ids
   }
-  try {
-    const dest = filePath ?? timeSavedLogPath()
-    mkdirSync(dirname(dest), { recursive: true })
-    appendFileSync(dest, `${JSON.stringify(record)}\n`, 'utf8')
-    auditLog('time-saved.event', {
-      kind: record.kind,
-      estimatedMinutes: record.estimatedMinutes,
-      connector: record.connector
-    })
-    return { ok: true, event: record }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : 'Could not write the time-saved log.'
-    mainLog.warn('[time-saved] append failed', msg)
-    return { ok: false, error: `Could not write the time-saved log. ${msg}` }
-  }
+  const dest = filePath ?? timeSavedLogPath()
+  // Like the audit log: an event waits while the disk is slow, and the ones after it keep their order. The end of the
+  // app writes what still waits (logger.ts finishLog).
+  if (!(held || diskIsSlow())) return writeEvent(dest, record)
+  held += 1
+  onceDiskAnswers(dest, () => {
+    held -= 1
+    writeEvent(dest, record)
+  })
+  return { ok: true, event: record }
 }

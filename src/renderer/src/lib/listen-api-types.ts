@@ -1,4 +1,5 @@
 import type { TranscriptLine } from '@shared/ipc'
+import type { MeetingPhase } from '@shared/meeting-phase'
 import type { Capture } from '@shared/contracts/speech'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
@@ -15,7 +16,12 @@ export interface BrokerStartInput {
 }
 
 export interface ListenApi {
+  phase: MeetingPhase
+  /** True only after main has accepted this session's setListeningState(true). */
+  admitted: boolean
   listening: boolean
+  /** True after this session's transcription worker died. A live meeting is then a Stop. */
+  crashed: boolean
   /** True only once capture is actually confirmed (mic and/or system audio channel open) — see the
    *  `capturing` field on the internal state above for why this must not be conflated with `listening`. */
   capturing: boolean
@@ -42,7 +48,7 @@ export interface ListenApi {
   start: (
     source: AudioSource,
     quality?: 'best' | 'fast',
-    engine?: 'whisper' | 'parakeet' | 'apple' | 'cloud',
+    engine?: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
     language?: string,
     startedAt?: number,
     cloudConsent?: CloudSpeechConsentAcknowledgement
@@ -51,6 +57,11 @@ export interface ListenApi {
    *  `revoked` when main forcibly ends the owning capture. `text()` is current at callback time but not
    *  guaranteed complete. Skipped if a fresh start() supersedes Stop. */
   stop: (onDrained?: StopDrainCallback) => void
+  /** A start is still on its way: asked for, and neither running nor refused yet. */
+  starting: () => boolean
+  /** Stop is waiting for a speech model; `endStopWait` gives that wait up so a new meeting can start. */
+  stopWaiting: () => boolean
+  endStopWait: () => boolean
   /** Suspend capture without ending the meeting — the transcript, worker, and (on macOS) the fragile
    *  system-audio loopback session all stay warm so resume() picks back up mid-session. */
   pause: () => void
@@ -63,4 +74,6 @@ export interface ListenApi {
    *  a warm re-init (the worker updates its language-follow seed before the already-loaded early
    *  return), Apple Speech reads settings per window main-side, Parakeet always auto-detects. */
   setLanguage: (language: string) => Promise<void>
+  /** Re-attach system audio mid-meeting (meeting audio turned Ready after a mic-only start). */
+  recoverSystem: () => Promise<void>
 }

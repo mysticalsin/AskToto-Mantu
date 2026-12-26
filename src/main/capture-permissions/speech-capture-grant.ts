@@ -70,10 +70,17 @@ function requestedTracks(source: SpeechCaptureSource): SpeechCaptureTrack[] | nu
 export class SpeechCaptureGrantRegistry {
   private acceptedContext: SpeechCaptureContext | null = null
   private armed = false
+  private onAudioGranted: ((startedAt: number) => void) | null = null
   private pending: PendingGrantState | null = null
   private issuedContext: SpeechCaptureContext | null = null
   private admittedContext: SpeechCaptureContext | null = null
   private finishOwner: FinishOwner | null = null
+
+  /**
+   * onArmedChange hears every real change of the arm bit, after that write has settled.
+   * A throw from it never fails the write.
+   */
+  constructor(private readonly onArmedChange?: (armed: boolean) => void) {}
 
   /** A new accepted Listen context invalidates pending, issued, and prior finishing facts. */
   acceptListenContext(context: SpeechCaptureContext): boolean {
@@ -91,8 +98,19 @@ export class SpeechCaptureGrantRegistry {
 
   /** The renderer may clear arm after acquisition; only pending requests are ended by that transition. */
   setArmed(armed: boolean): void {
+    const wasArmed = this.armed
     this.armed = armed
     if (!armed) this.pending = null
+    this.reportArmed(wasArmed)
+  }
+
+  isArmed(): boolean {
+    return this.armed
+  }
+
+  /** Fired after a real loopback grant. A throw does not undo the grant. */
+  setOnAudioGranted(listener: ((startedAt: number) => void) | null): void {
+    this.onAudioGranted = listener
   }
 
   getAcceptedListenContext(): SpeechCaptureContext | null {
@@ -101,6 +119,9 @@ export class SpeechCaptureGrantRegistry {
 
   beginPendingGrant(context: SpeechCaptureContext): PendingSpeechCaptureGrant | null {
     if (!this.armed || !validContext(context) || !sameContext(this.acceptedContext, context)) return null
+    // A second request must not replace the token. The display-media handler records a deny
+    // against whatever token it was given, so handing it the live token would drop the grant.
+    if (this.pending) return null
     const token = Object.freeze({})
     this.pending = { token, context: copyContext(context) }
     return token
@@ -127,6 +148,11 @@ export class SpeechCaptureGrantRegistry {
     this.pending = null
     if (!result.callbackSucceeded || !result.audioGranted) return null
     this.issuedContext = copyContext(context)
+    try {
+      this.onAudioGranted?.(context.listenStartedAt)
+    } catch {
+      /* the issued grant stands even if the phase observer fails */
+    }
     return true
   }
 
@@ -198,11 +224,13 @@ export class SpeechCaptureGrantRegistry {
   /** Normal Stop blocks new starts and drops the fresh grant, while preserving only reserved final drains. */
   normalStop(context: SpeechCaptureContext): boolean {
     if (!validContext(context) || !sameContext(this.acceptedContext, context)) return false
+    const wasArmed = this.armed
     this.armed = false
     this.pending = null
     this.issuedContext = null
     this.admittedContext = null
     this.acceptedContext = null
+    this.reportArmed(wasArmed)
     return true
   }
 
@@ -220,11 +248,22 @@ export class SpeechCaptureGrantRegistry {
 
   /** Permission, navigation, renderer, identity, consent, or auth revocation clears every fact. */
   invalidateAll(): void {
+    const wasArmed = this.armed
     this.acceptedContext = null
     this.armed = false
     this.pending = null
     this.issuedContext = null
     this.admittedContext = null
     this.finishOwner = null
+    this.reportArmed(wasArmed)
+  }
+
+  private reportArmed(wasArmed: boolean): void {
+    if (this.armed === wasArmed) return
+    try {
+      this.onArmedChange?.(this.armed)
+    } catch {
+      // An observer cannot make a capture state change fail.
+    }
   }
 }

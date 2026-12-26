@@ -17,10 +17,11 @@ import { join } from 'node:path'
 import { existsSync } from 'node:fs'
 import { app, powerMonitor } from 'electron'
 import type { InputSessionStopReason } from '@shared/input-session'
-import { CHORD_PLATFORM_DEFAULTS } from '@shared/voice/modifier-mask'
+import { CHORD_PLATFORM_DEFAULTS, parseModifierLine } from '@shared/voice/modifier-mask'
 import { auditLog, mainLog } from '../logger'
 import { macWatchModifiersSpawnSpec } from '../mac-helper'
 import { QA_IDENTITY_BUILD } from '../qa-identity'
+import { WINDOWS_POWERSHELL } from '../win-security'
 import { createQaChordFifoSource } from '../qa-voice-hooks'
 import {
   spawnLineHelper,
@@ -28,6 +29,7 @@ import {
   type LineHelperHandlers,
   type LineHelperSpec
 } from '../infra/process/line-helper-host'
+import { refuseWinHelper, WIN_HELPER_ANSWER_MS, winHelperSpec } from '../infra/process/win-helper'
 import {
   createChordWatcher,
   type ChordGateBlock,
@@ -37,22 +39,41 @@ import {
 
 const WIN_KEYWATCH_INTERVAL_MS = 40
 
+/** The PowerShell hold-chord helper, shipped beside the dictation script (resources/win-ax, so every package profile has it). */
+export const WIN_KEYWATCH_SCRIPT_RELATIVE = join('win-ax', 'metis-keywatch.ps1')
+
 /**
- * The Windows helper `metis-keywatch.exe` (native/win-keywatch) is BLOCKED: it is not written, built or shipped yet
- * (it needs a Windows build lane and a signing route, and cannot be run on this Mac). The spawn spec therefore
- * resolves to null today and the Windows watcher is inert. The moment a build ships the binary under
- * `<resources>/win-keywatch/`, this returns its spec and the same watcher runs, speaking the same
- * `m <mask> <seq>` protocol (src/shared/voice/modifier-mask.ts).
+ * The Windows helper `metis-keywatch.ps1` polls GetAsyncKeyState and speaks the same `m <mask> <seq>` protocol as the
+ * macOS helper (src/shared/voice/modifier-mask.ts). Polling needs no hook, no elevation and no prompt. It is the
+ * second way: Métis's own small program (`metis-win-helper watch-modifiers`) does the same with far less memory, and
+ * this script takes over when that program is missing or fails. The launch contract is the pinned absolute System32
+ * powershell.exe, `-File`, and two plain positional words (poll interval in ms, then Metis's own pid so the helper
+ * exits with it). Null when the script is not in the package (without the program, the watcher is then inert and
+ * Settings says so).
  */
 export function winKeywatchSpawnSpec(input: {
   resourcesPath: string
   exists: (path: string) => boolean
   intervalMs?: number
+  parentPid?: number
+  powershell?: string
 }): LineHelperSpec | null {
   if (!input.resourcesPath) return null
-  const command = join(input.resourcesPath, 'win-keywatch', 'metis-keywatch.exe')
-  if (!input.exists(command)) return null
-  return { command, args: ['--interval-ms', String(input.intervalMs ?? WIN_KEYWATCH_INTERVAL_MS)] }
+  const script = join(input.resourcesPath, WIN_KEYWATCH_SCRIPT_RELATIVE)
+  if (!input.exists(script)) return null
+  return {
+    command: input.powershell ?? WINDOWS_POWERSHELL,
+    args: [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      script,
+      String(input.intervalMs ?? WIN_KEYWATCH_INTERVAL_MS),
+      String(input.parentPid ?? process.pid)
+    ]
+  }
 }
 
 type PowerEvent = 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'
@@ -82,6 +103,8 @@ export interface VoiceChordWiringDeps {
   log?(message: string): void
   /** The consumer of chord events (the voice turn, V02). */
   onChordEvent?(event: ChordWatcherEvent): void
+  /** The chord went down and may become a hold (`start`), or that press ended without one (`cancel`). See chord-watcher.ts. */
+  onPending?(phase: 'start' | 'cancel'): void
   /**
    * Let the QA chord FIFO source (qa-voice-hooks.ts, V08) replace the helper as the line source. Only the voice hold sets
    * this: a second watcher on the same FIFO would split its lines. Honoured only by the QA-identity build.
@@ -120,9 +143,71 @@ export function createVoiceChordWiring(deps: VoiceChordWiringDeps): VoiceChordWi
     if (qaFifo) return qaFifo.helperSpec()
     if (platform === 'darwin') return macWatchModifiersSpawnSpec()
     if (platform === 'win32') {
-      return winKeywatchSpawnSpec({ resourcesPath: process.resourcesPath ?? '', exists: existsSync })
+      return (
+        winHelperSpec('watch-modifiers', [String(WIN_KEYWATCH_INTERVAL_MS), String(process.pid)]) ??
+        winKeywatchSpawnSpec({ resourcesPath: process.resourcesPath ?? '', exists: existsSync })
+      )
     }
     return null
+  }
+
+  const spawnLines: NonNullable<VoiceChordWiringDeps['spawnHelper']> =
+    deps.spawnHelper ?? (qaFifo ? qaFifo.spawnHelper : (spec, handlers) => spawnLineHelper(spec, handlers))
+
+  // Métis's own program gets one chance. If it does not start, ends by itself, stays silent or writes anything else,
+  // it is refused and the watcher's normal restart finds the script. kill() is our own stop, so it is no failure.
+  const spawnHelper: NonNullable<VoiceChordWiringDeps['spawnHelper']> = (spec, handlers) => {
+    // Only the program takes the job as its first word; the script's command begins with PowerShell switches.
+    if (platform !== 'win32' || spec.args[0] !== 'watch-modifiers') return spawnLines(spec, handlers)
+    let child: LineHelperHandle | null = null
+    let over = false
+    let answerTimer: NodeJS.Timeout | null = null
+    const answered = (): void => {
+      if (answerTimer) clearTimeout(answerTimer)
+      answerTimer = null
+    }
+    const end = (): void => {
+      over = true
+      answered()
+    }
+    const refuse = (reason: string): void => {
+      end()
+      refuseWinHelper('watch-modifiers', reason)
+    }
+    const drop = (reason: string): void => {
+      refuse(reason)
+      child?.kill()
+      handlers.onExit({ code: null, signal: null })
+    }
+    // Set before the start, so that whatever the child does first also clears it.
+    answerTimer = setTimeout(() => drop('no answer'), WIN_HELPER_ANSWER_MS)
+    try {
+      child = spawnLines(spec, {
+        onLine: (line) => {
+          if (over) return
+          if (!parseModifierLine(line)) {
+            drop('unexpected output')
+            return
+          }
+          answered()
+          handlers.onLine(line)
+        },
+        onExit: (info) => {
+          if (over) return
+          refuse(info.error === undefined ? `ended, exit ${info.code}` : 'start failed')
+          handlers.onExit(info)
+        }
+      })
+    } catch (error) {
+      refuse('start failed')
+      throw error
+    }
+    return {
+      kill: () => {
+        end()
+        child?.kill()
+      }
+    }
   }
 
   const gate = (): ChordGateBlock | null => {
@@ -134,8 +219,7 @@ export function createVoiceChordWiring(deps: VoiceChordWiringDeps): VoiceChordWi
 
   const watcher = createChordWatcher({
     helperSpec,
-    spawnHelper:
-      deps.spawnHelper ?? (qaFifo ? qaFifo.spawnHelper : (spec, handlers) => spawnLineHelper(spec, handlers)),
+    spawnHelper,
     enabled: deps.enabled,
     signedIn: deps.requireAuth,
     gate,
@@ -149,6 +233,7 @@ export function createVoiceChordWiring(deps: VoiceChordWiringDeps): VoiceChordWi
       clear: (handle) => clearTimeout(handle as NodeJS.Timeout)
     },
     onEvent: (event) => deps.onChordEvent?.(event),
+    onPending: deps.onPending,
     onStatus: (status) => {
       ;(deps.log ?? ((message) => mainLog.info(message)))(`[voice-chord] ${status}`)
       deps.onStatus?.(status)

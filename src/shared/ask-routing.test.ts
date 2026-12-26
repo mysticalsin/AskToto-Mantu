@@ -8,10 +8,6 @@ import {
   nextAskRoute,
   nextLastClickedCli,
   pickWorkingCliPrimary,
-  portalFundedCloudflareModel,
-  PORTAL_CF_DEEPSEEK_FLASH,
-  PORTAL_CF_DEEPSEEK_PRO,
-  resolvePortalCloudflareModel,
   workingCliOrder
 } from './ask-routing'
 
@@ -73,28 +69,10 @@ describe('OPERATOR.md Ask routing law', () => {
     expect(isOperatorHostedProviderId('dust')).toBe(false)
     expect(isOperatorHostedProviderId('local')).toBe(false)
     expect(isOperatorHostedProviderId('cloudflare-account')).toBe(false)
-    expect(isOperatorHostedProviderId('cloudflare')).toBe(true)
+    expect(isOperatorHostedProviderId('cloudflare')).toBe(false)
     expect(filterFundedProviders(['claude-cli', 'dust', 'anthropic', 'local', 'cloudflare', 'sk-ant-secret'])).toEqual([
-      'anthropic',
-      'cloudflare'
+      'anthropic'
     ])
-  })
-
-  it('Portal-funded CF default is Flash; Pro is optional deep only (G8 lock)', () => {
-    expect(portalFundedCloudflareModel('base')).toBe(PORTAL_CF_DEEPSEEK_FLASH)
-    expect(portalFundedCloudflareModel('think')).toBe(PORTAL_CF_DEEPSEEK_FLASH)
-    expect(portalFundedCloudflareModel('deep')).toBe(PORTAL_CF_DEEPSEEK_PRO)
-    expect(resolvePortalCloudflareModel('@cf/deepseek-ai/deepseek-v4-pro-0813')).toBe(PORTAL_CF_DEEPSEEK_FLASH)
-    expect(resolvePortalCloudflareModel('@cf/deepseek-ai/deepseek-v4-pro-0813', 'deep')).toBe(PORTAL_CF_DEEPSEEK_PRO)
-    expect(resolvePortalCloudflareModel('workers-ai/deepseek')).toBe(PORTAL_CF_DEEPSEEK_FLASH)
-    expect(PORTAL_CF_DEEPSEEK_FLASH).toBe('@cf/deepseek-ai/deepseek-v4-flash-0731')
-    expect(PORTAL_CF_DEEPSEEK_PRO).toBe('@cf/deepseek-ai/deepseek-v4-pro-0813')
-    expect(
-      nextAskRoute({
-        cliConnected: {},
-        fundedProviders: ['deepseek', 'cloudflare']
-      })
-    ).toEqual({ provider: 'cloudflare', tier: 'operator' })
   })
 
   it('fails honestly when no CLI and no funded Operator provider remain', () => {
@@ -124,14 +102,8 @@ describe('OPERATOR.md Ask routing law', () => {
   })
 
   it('clears last-clicked on disconnect without inventing a vault row', () => {
-    expect(
-      nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })
-    ).toBe('codex-cli')
-    expect(nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': false })).toBe(
-      null
-    )
-    expect(nextLastClickedCli('codex-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })).toBe(
-      'codex-cli'
-    )
+    expect(nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })).toBe('codex-cli')
+    expect(nextLastClickedCli('claude-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': false })).toBe(null)
+    expect(nextLastClickedCli('codex-cli', 'claude-cli', { 'claude-cli': false, 'codex-cli': true })).toBe('codex-cli')
   })
 })

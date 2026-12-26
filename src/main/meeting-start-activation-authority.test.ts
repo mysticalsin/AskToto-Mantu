@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { MEETING_START_GRANT_TTL_MS } from '@shared/meeting-start-grant'
 import {
   MEETING_START_ACTION,
   MeetingStartActivationAuthority,
@@ -74,6 +75,30 @@ describe('MeetingStartActivationAuthority', () => {
     expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
   })
 
+  it('keeps a grant that was minted on Start listening until the consent banner auto-acks', () => {
+    let now = 0
+    const state: MeetingStartActivationState = {
+      mainWebContentsId: 7,
+      mainFrameId: '1:2',
+      isWindowVisible: true,
+      isAuthenticated: true,
+      isStartAllowed: true,
+      currentUrl: 'app://metis/index.html',
+      context: { authSessionGeneration: 3, contextRevision: 4 }
+    }
+    const authority = new MeetingStartActivationAuthority({ state: () => state, now: () => now })
+    const frame: MeetingStartActivationFrame = {
+      webContentsId: 7,
+      frameId: '1:2',
+      isTopFrame: true,
+      url: 'app://metis/index.html'
+    }
+    expect(authority.mint(frame, MEETING_START_ACTION)).toBe(true)
+    now = 6_000
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(true)
+    expect(MEETING_START_GRANT_TTL_MS).toBeGreaterThan(now)
+  })
+
   it('reuses one pending grant for rapid duplicate mint events and clears it on revocation', () => {
     const { authority, frame } = make()
     const first = authority.mint(frame, MEETING_START_ACTION)
@@ -83,6 +108,40 @@ describe('MeetingStartActivationAuthority', () => {
     expect(authority.hasPending(frame)).toBe(true)
     authority.revokeAll()
     expect(authority.hasPending(frame)).toBe(false)
+  })
+
+  it('a click made while the last meeting is being saved starts the next one, once', () => {
+    const { authority, current, frame, setNow } = make()
+    const set = (change: Partial<MeetingStartActivationState>) => Object.assign(current, change)
+    const release = () => {
+      authority.meetingReleased()
+      set({
+        isMeetingStopping: false,
+        context: { ...current.context, contextRevision: current.context.contextRevision + 1 }
+      })
+    }
+    authority.mint(frame, MEETING_START_ACTION) // left over from before the Stop
+    set({ isMeetingStopping: true })
+    release()
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+
+    set({ isMeetingStopping: true })
+    authority.mint(frame, MEETING_START_ACTION)
+    release()
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(true)
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+
+    set({ isMeetingStopping: true })
+    authority.mint(frame, MEETING_START_ACTION)
+    release()
+    release() // it moves on once, not from meeting to meeting
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+
+    set({ isMeetingStopping: true })
+    authority.mint(frame, MEETING_START_ACTION)
+    release()
+    setNow(600) // its time runs from the click
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
   })
 
   it('names why a mint is refused, in the order the checks run, without changing what mint does', () => {

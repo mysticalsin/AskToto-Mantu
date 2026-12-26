@@ -1,4 +1,11 @@
-import { ASSIST_PROMPT, buildNoDecisionPrompt } from '@shared/prompts'
+import {
+  ASSIST_PROMPT,
+  BOOK_MEETING_PROMPT,
+  COLD_CALL_COACHING_PROMPT,
+  EMAIL_RECAP_PROMPT,
+  buildNoDecisionPrompt
+} from '@shared/prompts'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { buildExplainPrompt } from '@shared/quick-actions'
 import { askContext, TRANSCRIPT_SLOT, type AskContextRequest } from '@shared/session-context-request'
 import type { AskRequest } from './ask-types'
@@ -39,11 +46,12 @@ export const screenRunContext = (
 export const explainAsk = (
   typed: string,
   hasTranscript: boolean
-): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'context'> => {
+): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'context' | 'routeOn'> => {
   const { prompt, source } = buildExplainPrompt(typed, hasTranscript ? TRANSCRIPT_SLOT : '')
   const fromTranscript = source === 'transcript'
   return {
     prompt: prompt + GUARD_LINE,
+    routeOn: '',
     redactPrompt: fromTranscript,
     ...(fromTranscript ? { context: promptContext('manual', 3_000) } : {})
   }
@@ -57,14 +65,65 @@ export const withContext = (q: string): string =>
 export const assistPrompt = (): string =>
   `${ASSIST_PROMPT}\n\nLive transcript (THEM = the other person, YOU = me):\n\"\"\"\n${TRANSCRIPT_SLOT}\n\"\"\"${GUARD_LINE}`
 
+/** The Assist button's ask: a fixed coach action, so its scaffold text never raises the tier (`routeOn` ''). */
+export const assistAsk = (): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'routeOn'> => ({
+  prompt: assistPrompt(),
+  redactPrompt: true,
+  routeOn: ''
+})
+
+/** What follow-up memory holds for an ask: the person's words, never the instruction and slot built around them. */
+export const heldQuestion = (prompt: string): string => {
+  if (!prompt.includes(TRANSCRIPT_SLOT)) return prompt
+  if (prompt.startsWith(ASSIST_PROMPT)) return 'Assist me on the conversation.'
+  return prompt.split('\n\nUse this live conversation transcript')[0]!.split(TRANSCRIPT_SLOT).join('').trim()
+}
+
+/** A typed copilot question over the live transcript: routed on the typed words, not on the wrapper around them. */
+export const typedCallAsk = (q: string): Pick<AskRequest, 'prompt' | 'context' | 'routeOn'> => ({
+  prompt: withContext(q),
+  routeOn: q,
+  context: promptContext('manual', 3000, false)
+})
+
+/** A fixed screen action (what to say next, explain, summarize): its own instruction text never raises the tier. */
+export const fixedAction = <T extends object>(opts: T): T & Pick<AskRequest, 'routeOn'> => ({ ...opts, routeOn: '' })
+
 /** The once-per-meeting No-Decision Honk: a transcript-derived nudge, redacted by main, refused without a transcript. */
 export const noDecisionAsk = (): AskRequest => ({
   mode: 'answer',
   outputIntent: 'ambient',
   prompt: buildNoDecisionPrompt(TRANSCRIPT_SLOT) + GUARD_LINE,
+  routeOn: '',
   redactPrompt: true,
   context: promptContext('conversation', 4000)
 })
+
+type CoachPrompt = Pick<AskRequest, 'mode' | 'prompt' | 'redactPrompt' | 'routeOn'>
+
+/** Cold Calling Mode end-of-call coaching over the raw transcript text. A fixed coach action: base tier. */
+export const coldCallCoachingAsk = (tx: string): CoachPrompt =>
+  fixedAction<CoachPrompt>({
+    mode: 'answer',
+    prompt: COLD_CALL_COACHING_PROMPT + `\n\nTranscript (THEM = the prospect, YOU = me):\n"""\n${tx}\n"""`,
+    redactPrompt: true // the prompt embeds raw transcript text, not a typed question
+  })
+
+/** The follow-up email draft after a meeting; the wins block is the optional reference-library lookup. */
+export const emailRecapAsk = (title: string | undefined, recapText: string, winsBlock: string): CoachPrompt =>
+  fixedAction<CoachPrompt>({
+    mode: 'answer',
+    prompt:
+      EMAIL_RECAP_PROMPT +
+      '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
+      (title ? `\n\nMeeting title: ${title}` : '') +
+      `\n\nMeeting summary:\n${stripCitations(recapText)}` +
+      winsBlock
+  })
+
+/** Outreach drafts for everyone named in the cold-call coaching notes. */
+export const bookMeetingsAsk = (notes: string): CoachPrompt =>
+  fixedAction<CoachPrompt>({ mode: 'answer', prompt: BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}` })
 
 // Soft, dismissible notice text for a multi-monitor screen-capture mismatch (see hasDisplayMismatch below).
 export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
@@ -75,6 +134,11 @@ export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
 // capture-failure copy above — the degrade is announced, never silent.
 export const SCREEN_CONTEXT_LOST_NOTICE =
   'Métis couldn’t see your screen for this answer. Answering from context only. Ask again to re-capture.'
+/** Asking again cannot help while the permission is off; this wording brings up the settings button. */
+export const screenMissedNotice = (screenRecording: string): string =>
+  screenRecording === 'granted'
+    ? SCREEN_CONTEXT_LOST_NOTICE
+    : 'Screen Recording permission is off for Métis, so this answer did not use your screen.'
 // Defensive read of an optional main-process signal: `displayMismatch` isn't declared on CaptureResult yet
 // (shared/ipc.ts), so this is typed as an optional field on a minimal shape rather than asserted directly —
 // reads as `undefined`/falsy with zero changes needed here once main starts sending it.

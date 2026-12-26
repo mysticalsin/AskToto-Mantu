@@ -2,8 +2,10 @@
 
 Staging is the Operator Worker's second environment (`metis-operator-staging`, its own D1 database and secrets). It exists so a
 change to D1 schema, HMAC verification or Access identity resolution is seen working before production. The full
-procedures, including secrets, Access policy and rollback, are in [`docs/operator/RUNBOOKS.md`](../operator/RUNBOOKS.md);
-this page is the order of operations.
+procedures, including secrets, Access policy and rollback, are in [operator setup](operator-setup.md);
+this page is the order of operations. The Operator source and its scripts are not in this repository;
+[operator setup](operator-setup.md#0-where-the-source-lives) says where they are, and the commands below run from the app
+folder there.
 
 Nothing here runs on a developer Mac against a real account without the owner: every real command needs a
 `wrangler login` the owner performs. The dry-run forms print the full plan and touch nothing, and CI runs the staging dry-run
@@ -13,7 +15,7 @@ on every push.
 
 1. Preview the staging plan, then the production plan:
 
-```bash verify-dry
+```bash
 node operator/scripts/deploy.mjs --dry-run --env staging
 node operator/scripts/deploy.mjs --dry-run --env production
 ```
@@ -33,7 +35,7 @@ code change.
 statement, idempotently. Apply a migration to the local wrangler D1 ahead of a code deploy with the migration runner, and run the read-only smoke
 against a deployed environment's URL:
 
-```bash verify-dry
+```bash
 node operator/scripts/migrate.mjs --local
 node operator/scripts/smoke.mjs --url <staging-url>
 ```

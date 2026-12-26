@@ -42,6 +42,21 @@ describe('redactDiagnosticsText', () => {
     expect(out.counts['home-path']).toBe(2)
   })
 
+  it('removes the whole account name from a home path when it has spaces or an apostrophe', () => {
+    const out = redactDiagnosticsText(
+      [
+        "open C:\\Users\\Jane O'Brien\\AppData\\Roaming\\Metis\\x.json",
+        'cwd "C:\\Users\\Jane Doe"',
+        '/Users/Jane Doe/Library/x.log',
+        'C:\\Users\\jdoe: ENOENT, open /tmp/x'
+      ].join('\n')
+    )
+    expect(out.text).not.toMatch(/Jane|Brien|Doe|jdoe/)
+    expect(out.text).toContain('\\Users\\[user]\\AppData')
+    expect(out.text).toContain('ENOENT, open /tmp/x')
+    expect(out.counts['home-path']).toBe(4)
+  })
+
   it('removes credentials and query strings from URLs but keeps the endpoint', () => {
     const out = redactDiagnosticsText('GET https://user:pw@api.example.com/v1/x?token=abc&id=9 failed')
     expect(out.text).not.toMatch(/user:pw|abc|id=9/)

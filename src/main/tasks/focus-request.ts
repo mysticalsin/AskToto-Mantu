@@ -1,5 +1,5 @@
 /**
- * The focus-request step (G40, CAP-24): the separate decision before Métis takes foreground control.
+ * The focus-request step (G40): the separate decision before Métis takes foreground control.
  *
  * Approving an action is not agreeing to let Métis drive another app's input. A foreground-only adapter
  * (src/shared/voice/adapter-capabilities.ts) therefore passes through this step after the action was approved and

@@ -25,6 +25,27 @@ const html = (r: MeetingRecord): string =>
   renderToStaticMarkup(<MeetingRecordList record={r} onJump={noop} onSet={noop} onDelete={noop} onAdd={noop} />)
 
 describe('MeetingRecordPanel', () => {
+  it('empty Decisions, Open questions and Actions render no placeholder', () => {
+    const out = html(record([]))
+    expect(out).toContain('Decisions')
+    expect(out).toContain('Open questions')
+    expect(out).toContain('Actions')
+    expect(out).toContain('aria-label="Add decision"')
+    expect(out).not.toContain('None recorded')
+  })
+
+  it('a filled section keeps its citation beside empty sections', () => {
+    const out = html(record([item()]))
+    expect(out).toContain('Decisions')
+    expect(out).toContain('Launch Project Lumen')
+    expect(out).toContain('lines 12–14')
+    expect(out).toContain('Open questions')
+    expect(out).toContain('Actions')
+    expect(out).toContain('aria-label="Add open question"')
+    expect(out).toContain('aria-label="Add action"')
+    expect(out).not.toContain('None recorded')
+  })
+
   it('renders three sections with citation chip', () => {
     const out = html(record([item(), item({ id: 'question:b', kind: 'question', text: 'Who owns the drill?' })]))
     expect(out).toContain('Decisions')

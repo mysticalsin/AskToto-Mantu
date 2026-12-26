@@ -6,10 +6,13 @@ import { enqueueIngest } from '../../brain/ingest'
 import { scheduleRebuild } from '../../graphify'
 import { storageAt } from '../../infra/storage/meetings-storage'
 import { createReceiptJournal, type ReceiptJournalPort } from '../../infra/storage/transcript-receipt-journal'
+import { withoutVerbatimPrefix } from '../../lifecycle/profile-path'
 import { mainLog } from '../../logger'
 import { TranscriptSaveReceiptStore, type ReceiptLocator } from '../../transcript-save-receipts'
 import { clearDraftTranscript, decodeSavedMeetingAsync, resolveMeetingsFolder } from '../../transcripts'
-import { bindLaunchResume } from './draft-recovery'
+import { bindLaunchResume, bindMeetingSaveCheck } from './draft-recovery'
+import { isOpenAccountName } from '../../memory-partition/item-owner'
+import { resolveMemoryAccess } from '../../memory-partition/memory-access'
 import { getMeetingSpeechReadLimitBytes } from './meeting-speech'
 import { savedRevisionNumber } from './transcript-checkpoint-binding'
 import { matchesSavedReceiptIdentity } from './saved-receipt-identity'
@@ -17,7 +20,10 @@ import { resumeJournaledSaves, type ResumeOutcome, type SavedReceiptIdentityChec
 
 export type { TranscriptSaveSideEffect } from '../../transcript-save-receipts'
 
-const folderId = (folder: string): string => createHash('sha256').update(resolve(folder)).digest('hex')
+/** Identity stays the plain path so a `\\?\` prefix does not orphan receipts written before it. */
+const plainFolder = (folder: string): string => resolve(withoutVerbatimPrefix(folder))
+
+const folderId = (folder: string): string => createHash('sha256').update(plainFolder(folder)).digest('hex')
 
 /** `<userData>/transcript-receipts/receipts.v1.json`, resolved on first use (after any profile `userData` change). */
 function lazyMainJournal(): ReceiptJournalPort {
@@ -28,26 +34,29 @@ function lazyMainJournal(): ReceiptJournalPort {
 }
 
 const locate: ReceiptLocator = (durablePath, settings, meetingStartedAt) => {
-  const folder = resolve(resolveMeetingsFolder(settings))
-  if (dirname(resolve(durablePath)) !== folder) return null
+  const plain = plainFolder(resolveMeetingsFolder(settings))
+  if (dirname(plainFolder(durablePath)) !== plain) return null
   return {
     savedBasename: basename(durablePath),
-    folderIdSha256: folderId(folder),
+    folderIdSha256: folderId(plain),
     revision: savedRevisionNumber(meetingStartedAt)
   }
 }
 
 /** Resumes the journaled post-save stages of saves a previous process did not finish. */
 export function resumeMainJournaledSaves(journal: ReceiptJournalPort, settings: Settings): Promise<ResumeOutcome> {
-  const folder = resolve(resolveMeetingsFolder(settings))
-  const gateway = storageAt(folder)
+  const ioFolder = resolve(resolveMeetingsFolder(settings))
+  const gateway = storageAt(ioFolder)
   return resumeJournaledSaves({
     journal,
     folder: {
-      join: (name) => join(folder, name),
-      idSha256: folderId(folder),
+      join: (name) => join(ioFolder, name),
+      idSha256: folderId(ioFolder),
       verifySavedIdentity: async (name, meetingStartedAt, revision): Promise<SavedReceiptIdentityCheck> => {
         try {
+          // A save of another account waits for that account: nothing of it is finished or indexed from here.
+          await resolveMemoryAccess()
+          if (!isOpenAccountName(name)) return 'unavailable'
           const fileClass = (await gateway.classify([name])).get(name)
           if (!fileClass) return 'unavailable'
           if (fileClass.status === 'missing') return 'missing'
@@ -59,7 +68,7 @@ export function resumeMainJournaledSaves(journal: ReceiptJournalPort, settings: 
           if (read.status === 'missing') return 'missing'
           if (read.status !== 'ok') return 'unavailable'
 
-          const path = join(folder, name)
+          const path = join(ioFolder, name)
           const decoded = await decodeSavedMeetingAsync(read.bytes, false, path)
           if (!decoded.ok) return 'unavailable'
           return matchesSavedReceiptIdentity(decoded.text, meetingStartedAt, revision) ? 'match' : 'mismatch'
@@ -90,10 +99,12 @@ export function createMainTranscriptSaveReceipts(): TranscriptSaveReceiptStore {
       mainLog.info('transcript receipts resumed', outcome)
     }
   })
-  return new TranscriptSaveReceiptStore(256, {
+  const store = new TranscriptSaveReceiptStore(256, {
     journal,
     locate,
     newId: randomUUID,
     onError: (error) => mainLog.warn('transcript receipt journal write failed', String(error))
   })
+  bindMeetingSaveCheck((startedAt) => store.meetingSaveSettled(startedAt))
+  return store
 }

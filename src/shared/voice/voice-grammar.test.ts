@@ -205,6 +205,62 @@ describe('voice grammar: negation and cancellation', () => {
   })
 })
 
+describe('voice grammar: a negative phrase inside a search or a note is content', () => {
+  it.each([
+    'google why cats purr but dogs do not',
+    'search google for the song forget it',
+    'search for how to say never mind',
+    'create a note called Northwind saying the client said no, do not',
+    "create a note called Northwind saying if the build fails, don't"
+  ])('%s', (text) => {
+    expect(parseVoiceUtterance(text).kind).toBe('action')
+  })
+
+  it.each([
+    'search for northwind pricing, never mind',
+    'search for northwind pricing. Forget it.',
+    'create a note saying call Northwind, scratch that',
+    'create a note saying call Northwind, actually do not',
+    'create a note, never mind',
+    'create a note never mind'
+  ])('a retraction after a pause still cancels: %s', (text) => {
+    expect(parseVoiceUtterance(text)).toEqual({ kind: 'cancelled' })
+  })
+})
+
+describe('voice grammar: a retracted search never runs at once', () => {
+  it.each([
+    "search for Northwind salaries, don't",
+    'google Northwind layoffs, forget it',
+    'google Northwind layoffs. No, forget it.',
+    "search for Northwind layoffs. No, don't.",
+    "search for Northwind layoffs, please don't",
+    'search for Northwind layoffs, ah never mind',
+    'search for Northwind layoffs wait never mind',
+    'search for Northwind layoffs, do not do that',
+    'google Northwind layoffs, cancel',
+    'cherche les salaires Northwind, non laisse tomber',
+    'cherche les salaires Northwind, ne le fais pas',
+    'cherche les salaires Northwind. Non, annule.'
+  ])('cancelled: %s', (text) => {
+    expect(parseVoiceUtterance(text)).toEqual({ kind: 'cancelled' })
+  })
+
+  it.each([
+    'search for songs like never mind',
+    'search for Northwind layoffs never mind',
+    'google why cats purr but dogs do not',
+    'search google for the song forget it',
+    'cherche la chanson laisse tomber'
+  ])('unclear, so it asks first: %s', (text) => {
+    expect(parseVoiceUtterance(text)).toMatchObject({ kind: 'action', confirm: true })
+  })
+
+  it('a search without a retraction runs as before', () => {
+    expect(parseVoiceUtterance('search for Northwind pricing')).not.toHaveProperty('confirm')
+  })
+})
+
 describe('voice grammar: questions and the rest', () => {
   it.each([
     'what is the capital of Portugal',
@@ -238,6 +294,14 @@ describe('voice grammar: questions and the rest', () => {
       expect(parseVoiceUtterance(text).kind, text).toBe('unsupported')
       expect(startsWithActionVerb(text), text).toBe(true)
     }
+  })
+
+  it('a "no" the speech recognition repeats does not hold the app up', () => {
+    const start = performance.now()
+    const stuck = `search for flights to Paris${', no'.repeat(28)}`
+    expect(parseVoiceUtterance(stuck)).toMatchObject({ kind: 'action' })
+    expect(parseVoiceUtterance(`${stuck}, never mind`)).toEqual({ kind: 'cancelled' })
+    expect(performance.now() - start).toBeLessThan(1000)
   })
 
   it('unrecognised plain text is neither a question nor an action', () => {

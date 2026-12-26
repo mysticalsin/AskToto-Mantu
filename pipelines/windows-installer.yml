@@ -1,0 +1,267 @@
+# Métis for Windows, built on a Microsoft-hosted Windows agent, signed with Mantu's code-signing certificate and
+# published as the pipeline's artifact `windows` (PLATFORM-FR-22):
+# - Metis-Setup-<version>.exe: per-user, no admin rights, installs into the user's profile.
+# - Metis-<version>.msi: per-machine (Program Files, admin, silent: msiexec /i … /qn); electron-updater cannot
+#   update an MSI install, so IT ships each version.
+# The Intune package below wraps the per-user setup .exe.
+# Azure DevOps translation of .github/workflows/build.yml → build-windows, with the lessons
+# from Novance Desktop's pipelines. macOS: pipelines/mac-installer.yml.
+#
+# Runs on every merge into main that touches the app (not docs or specs alone), and on any branch by hand
+# (Pipelines → Run pipeline). No tests here: the build itself is the check. `scripts/lean-release.mjs win x64`
+# builds the lean release profile (scripts/lib/lean-release-plan.mjs): no local model, speech model or inference
+# runtime in the package; the local LLM, Whisper and Parakeet are optional components the app offers with consent.
+# The legacy full profile (`npm run dist:win`, ~2 GB with every model bundled) is for 1.9.x hotfixes only.
+# The packaged Metis.exe is then started on a clean profile (check-packaged-launch): an installer that does not
+# start never becomes an artifact. There is no bundled speech model, so check-packaged-asr does not apply.
+#
+# Keyless, like the GitHub build job: no Cloudflare key or Operator enrolment token is embedded (embed-* steps say
+# so and skip).
+#
+# Code signing: Mantu's internal code-signing certificate (issued by APP-MANTU-ROOT-CA, 1-year validity; the root CA
+# is pushed to the laptops of SG_AZ_Mantu_Metis). Pipelines → Library → Secure files holds APP-MANTU-CODESIGN.pfx
+# (authorised for this pipeline); its password is the secret WIN_CSC_KEY_PASSWORD in the variable group
+# Métis-windows-certification. electron-builder signs Metis.exe, the setup .exe and the MSI with signtool and an
+# RFC3161 timestamp (WIN_CSC_LINK). The root CA is not
+# trusted on the hosted agent, so the check accepts an untrusted root but requires a signature and a timestamp.
+# Renew the .pfx in Secure files before it expires; already-timestamped installers stay valid.
+#
+# Imports decode with Chromium's own decoders (MEETINGS-FR-26): no FFmpeg is downloaded or packaged.
+#
+# SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
+# METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
+# The run parameters default to Mantu's Entra app, tenant and allowed domains (owner decision); a run that blanks
+# one falls back to the pipeline variable of the same name (Edit → Variables). Missing → fail at step one.
+# The allowed domain may be a comma-separated list (mantu.com,amaris.com).
+#
+# Version: package.json's version, unchanged (the release process bumps it).
+
+parameters:
+  - name: ssoClientId
+    displayName: Entra app (client) ID (blank = pipeline variable METIS_SSO_CLIENT_ID)
+    type: string
+    default: '116bc951-f511-44a4-a9a0-b6f5f616d4c5'
+  - name: ssoTenantId
+    displayName: Entra tenant ID (blank = pipeline variable METIS_SSO_TENANT_ID)
+    type: string
+    default: 'ce57ebe3-a63d-4708-b5cf-c274b48bd26c'
+  - name: ssoAllowedDomain
+    displayName: Allowed sign-in domains, comma-separated (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com,amaris.com)
+    type: string
+    default: 'mantu.com,amaris.com'
+  - name: operatorUrl
+    displayName: ExCom / Operator Cloudflare dashboard URL (https://..., blank = pipeline variable METIS_OPERATOR_URL)
+    type: string
+    default: ''
+
+trigger:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - resources/metis
+      - pipelines/windows-installer.yml
+    exclude:
+      - resources/metis/docs
+      - resources/metis/specs
+      - resources/metis/**/*.md
+pr: none
+
+variables:
+  # WIN_CSC_KEY_PASSWORD (the .pfx password, secret). The group must be authorised for this pipeline.
+  - group: Métis-windows-certification
+  - name: APP
+    value: $(Build.SourcesDirectory)/resources/metis
+  # Azure Pipelines sets TF_BUILD, not CI. The repository's CI scripts (build-ocr-core-target.sh above all)
+  # install their toolchain only when CI=true, as on GitHub.
+  - name: CI
+    value: 'true'
+
+jobs:
+  - job: Windows
+    displayName: Windows installer
+    pool:
+      vmImage: windows-latest
+    # The GitHub job allows 90 minutes; the first run has no caches.
+    timeoutInMinutes: 150
+    steps:
+      # Before checkout: node_modules paths under D:\a\1\s\resources\metis can pass 260 characters.
+      - script: git config --global core.longpaths true
+        displayName: Allow long paths
+
+      - checkout: self
+        fetchDepth: 1
+        lfs: false
+
+      # Run parameter first, then the pipeline variable of the same name. The result is set as a job variable,
+      # which every later step (npm run dist:win above all) sees as an environment variable.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          function Pick($param, $fallback) { if ($param.Trim()) { $param.Trim() } elseif ($fallback) { $fallback.Trim() } else { '' } }
+          $client = Pick $env:P_CLIENT $env:METIS_SSO_CLIENT_ID
+          $tenant = Pick $env:P_TENANT $env:METIS_SSO_TENANT_ID
+          $domain = (Pick $env:P_DOMAIN $env:METIS_SSO_ALLOWED_DOMAIN) -replace '^@', ''
+          if (-not $domain) { $domain = 'mantu.com,amaris.com' }
+          $guid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          if ($client -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra client ID missing or not a GUID: fill the run parameter or the METIS_SSO_CLIENT_ID pipeline variable.'; exit 1 }
+          if ($tenant -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra tenant ID missing or not a single-tenant GUID: fill the run parameter or the METIS_SSO_TENANT_ID pipeline variable.'; exit 1 }
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_CLIENT_ID]$client"
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_TENANT_ID]$tenant"
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_ALLOWED_DOMAIN]$domain"
+          Write-Host "SSO triple set (allowed domain: $domain)."
+          $opUrl = Pick $env:P_OP_URL $env:METIS_OPERATOR_URL
+          if (-not $opUrl -or $opUrl.StartsWith('$(')) { $opUrl = Pick '' $env:METIS_OPERATOR_ENROLL_URL }
+          if ($opUrl.StartsWith('$(')) { $opUrl = '' }
+          if ($opUrl) {
+            if ($opUrl -notmatch '^https://') { Write-Host '##vso[task.logissue type=error]operatorUrl / METIS_OPERATOR_URL must start with https://'; exit 1 }
+            $opUrl = $opUrl.TrimEnd('/')
+            Write-Host "##vso[task.setvariable variable=METIS_OPERATOR_URL]$opUrl"
+            Write-Host "##vso[task.setvariable variable=METIS_OPERATOR_ENROLL_URL]$opUrl"
+            Write-Host "Operator / ExCom reporting URL set: $opUrl"
+          } else {
+            Write-Host "Operator / ExCom reporting URL not set (build relies on Settings or managed config)."
+          }
+        displayName: SSO and ExCom Operator build-time config
+        env:
+          P_CLIENT: ${{ parameters.ssoClientId }}
+          P_TENANT: ${{ parameters.ssoTenantId }}
+          P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
+          P_OP_URL: ${{ parameters.operatorUrl }}
+
+      - task: NodeTool@0
+        displayName: Node 22.22.3 (package.json engines)
+        inputs:
+          versionSpec: '22.22.3'
+
+      - script: npm ci --no-audit --no-fund
+        workingDirectory: $(APP)
+        displayName: Install
+
+      # The lean package carries no model or inference runtime, so only the OCR addon is cached.
+      - task: Cache@2
+        displayName: Cache the OCR addon
+        inputs:
+          key: 'ocr-core | win32-x64 | resources/metis/native/ocr-core/Cargo.toml | resources/metis/native/ocr-core/Cargo.lock | resources/metis/native/ocr-core/src/** | resources/metis/scripts/build-ocr-core.mjs'
+          path: $(APP)/native/ocr-core/prebuilt
+          cacheHitVar: OCR_CORE_CACHED
+
+      - bash: bash scripts/ci/build-ocr-core-target.sh win32-x64
+        workingDirectory: $(APP)
+        displayName: On-device OCR addon (win32-x64)
+        condition: and(succeeded(), ne(variables.OCR_CORE_CACHED, 'true'))
+
+      - pwsh: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+        displayName: Free disk space
+
+      # The lean stage (scripts/prepare-lean-package-stage.mjs) refuses a dirty checkout, so its inventory's sourceCommit
+      # names the built source. The OCR addon built above lands untracked in native/ocr-core/prebuilt (only the darwin
+      # addon is in git): it is a build output of this commit, so git is told to ignore it here. Anything else that
+      # dirties the tree fails this step and is listed.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          Add-Content -Path (git rev-parse --git-path info/exclude) -Value 'resources/metis/native/ocr-core/prebuilt/ocr-core.win32-x64.node'
+          $dirty = git status --porcelain --untracked-files=normal
+          if ($dirty) { $dirty | ForEach-Object { Write-Host "##[error]$_" }; throw 'The checkout is dirty before the lean build.' }
+          Write-Host 'Checkout clean.'
+        workingDirectory: $(APP)
+        displayName: Clean checkout for the lean stage
+
+      # Lean plan: embed (skipped, keyless), the Windows helper (Cargo), managed Node, build, electron-builder into release/lean-win-x64, fuse and
+      # embed checks, size measurement, then the installers move to release/.
+      - task: DownloadSecureFile@1
+        name: codesign
+        displayName: Code-signing certificate (secure file)
+        inputs:
+          secureFile: APP-MANTU-CODESIGN.pfx
+
+      # A variable that is not defined stays the literal macro text: fail here, not in signtool. The macro is built
+      # from two halves, because Azure DevOps also expands $(…) inside this script and the check would always match.
+      - pwsh: |
+          if (-not $env:PASS -or $env:PASS -eq ('$' + '(WIN_CSC_KEY_PASSWORD)')) {
+            Write-Host '##vso[task.logissue type=error]Secret WIN_CSC_KEY_PASSWORD (the .pfx password) is missing from the variable group Métis-windows-certification.'; exit 1
+          }
+          Write-Host 'Signing password set.'
+        displayName: Code-signing password
+        env:
+          PASS: $(WIN_CSC_KEY_PASSWORD)
+
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:METIS_OPERATOR_ENROLL_TOKEN -and $env:METIS_OPERATOR_ENROLL_TOKEN.StartsWith('$(')) {
+            Remove-Item Env:METIS_OPERATOR_ENROLL_TOKEN -ErrorAction SilentlyContinue
+          }
+          node scripts/lean-release.mjs win x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        workingDirectory: $(APP)
+        displayName: Build and sign the lean installer
+        env:
+          WIN_CSC_LINK: $(codesign.secureFilePath)
+          WIN_CSC_KEY_PASSWORD: $(WIN_CSC_KEY_PASSWORD)
+          METIS_OPERATOR_ENROLL_TOKEN: $(METIS_OPERATOR_ENROLL_TOKEN)
+
+      # Valid, or UnknownError when the only fault is the Mantu root CA the agent does not trust. NotSigned,
+      # HashMismatch or a missing timestamp fail.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-Item release/Metis-*.msi, release/Metis-Setup-*.exe, release/lean-win-x64/win-unpacked/Metis.exe, release/lean-win-x64/win-unpacked/resources/win-helper/metis-win-helper.exe)
+          foreach ($f in $files) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -notin 'Valid', 'UnknownError' -or -not $sig.SignerCertificate) { throw "$($f.Name): $($sig.Status) ($($sig.StatusMessage))" }
+            if (-not $sig.TimeStamperCertificate) { throw "$($f.Name): signed without a timestamp." }
+            Write-Host "$($f.Name): $($sig.Status), signer $($sig.SignerCertificate.Subject), expires $($sig.SignerCertificate.NotAfter.ToString('yyyy-MM-dd'))"
+          }
+        workingDirectory: $(APP)
+        displayName: Check the Authenticode signatures
+
+      - script: node scripts/check-packaged-launch.mjs release/lean-win-x64/win-unpacked/Metis.exe
+        workingDirectory: $(APP)
+        displayName: Launch the packaged app on a clean profile
+
+      - pwsh: |
+          $out = "$(Build.ArtifactStagingDirectory)/windows"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # The per-user setup .exe and the MSI: no updater metadata, unpacked tree or portable copy.
+          if (-not (Test-Path release/Metis-Setup-*.exe)) { throw 'No per-user setup .exe in release/.' }
+          if (-not (Test-Path release/Metis-*.msi)) { throw 'No MSI in release/.' }
+          Copy-Item release/Metis-Setup-*.exe, release/Metis-*.msi $out
+          Get-ChildItem $out | Format-Table Name, Length
+        workingDirectory: $(APP)
+        displayName: Collect the installers
+
+      - publish: $(Build.ArtifactStagingDirectory)/windows
+        artifact: windows
+        displayName: Publish the installers
+
+      # Intune package: the same setup .exe wrapped as Install.intunewin with the scripts from deploy/intune
+      # (install, uninstall, detection; settings in deploy/intune/README.md). IntuneWinAppUtil.exe is Microsoft's
+      # packaging tool, fetched from its public repository and refused unless its Authenticode signature is
+      # valid and Microsoft's. The Entra SSO config is already compiled into the installer: no config script.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:AGENT_TEMPDIRECTORY 'intune-src'
+          $out = "$(Build.ArtifactStagingDirectory)/intune"
+          Remove-Item $stage, $out -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $stage, $out | Out-Null
+          Copy-Item release/Metis-Setup-*.exe $stage
+          Copy-Item deploy/intune/Install.ps1, deploy/intune/Uninstall.ps1 $stage
+          $tool = Join-Path $env:AGENT_TEMPDIRECTORY 'IntuneWinAppUtil.exe'
+          Invoke-WebRequest -Uri 'https://github.com/microsoft/Microsoft-Win32-Content-Prep-Tool/raw/master/IntuneWinAppUtil.exe' -OutFile $tool -UseBasicParsing
+          $sig = Get-AuthenticodeSignature $tool
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "IntuneWinAppUtil.exe is not validly signed by Microsoft (status: $($sig.Status))."
+          }
+          & $tool -c $stage -s Install.ps1 -o $out -q
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$out/Install.intunewin")) { throw 'IntuneWinAppUtil did not produce Install.intunewin.' }
+          Copy-Item deploy/intune/README.md $out
+          # Detect.ps1 must require exactly the version this run builds: an old value would skip the upgrade.
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $detect = (Get-Content deploy/intune/Detect.ps1 -Raw) -replace "(?m)^\`$required = '[^']*'", "`$`$required = '$version'"
+          if (-not $detect.Contains("`$required = '$version'")) { throw "Detect.ps1 was not stamped with $version." }
+          Set-Content -Path "$out/Detect.ps1" -Value $detect -Encoding ascii -NoNewline
+          Get-ChildItem $out | Format-Table Name, Length
+        workingDirectory: $(APP)
+        displayName: Package for Intune (.intunewin)
+
+      - publish: $(Build.ArtifactStagingDirectory)/intune
+        artifact: intune
+        displayName: Publish the Intune package

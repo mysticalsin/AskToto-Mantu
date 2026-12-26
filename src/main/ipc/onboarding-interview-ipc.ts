@@ -7,7 +7,7 @@ import {
   ONBOARDING_INTERVIEW_IPC
 } from '@shared/onboarding-interview'
 import type { InterviewService } from '../features/onboarding'
-import type { AuthorizeSender, SenderEventLike } from './sender-auth'
+import { SenderRefusal, type AuthorizeSender, type SenderEventLike } from './sender-auth'
 
 export interface OnboardingInterviewIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -29,11 +29,18 @@ const UNAVAILABLE = { ok: false, reason: 'unavailable' } as const
  */
 export function registerOnboardingInterviewIpc(deps: OnboardingInterviewIpcDependencies): void {
   const guard = (event: IpcMainInvokeEvent, surface: string): boolean => {
-    deps.authorizeSender(event as unknown as SenderEventLike, {
-      surface: `onboarding-interview.${surface}`,
-      requireOwner: true,
-      allowedFrames: 'main-window-top'
-    })
+    try {
+      deps.authorizeSender(event as unknown as SenderEventLike, {
+        surface: `onboarding-interview.${surface}`,
+        requireOwner: true,
+        allowedFrames: 'main-window-top'
+      })
+    } catch (error) {
+      // Signed-out is a typed refusal, not a rejected invoke. The interview load must return so
+      // onboarding and chat can yield to sign-in instead of staying on the loading state.
+      if (error instanceof SenderRefusal && error.reason === 'signed-out') return false
+      throw error
+    }
     return deps.requireAuth()
   }
   const settle = async <T>(work: () => Promise<T>): Promise<T | typeof UNAVAILABLE> => {

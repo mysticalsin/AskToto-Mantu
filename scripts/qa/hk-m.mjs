@@ -33,7 +33,7 @@ import { listProcesses, ownedProcesses, roleCounts, survivors as computeSurvivor
 const READY_TIMEOUT_MS = 150_000
 const SURVIVOR_BOUND_MS = 5_000
 const POLL_MS = 250
-const SCENARIOS = Object.freeze(['idle', 'model-starting', 'active-inference', 'ffmpeg-import', 'registry-write'])
+const SCENARIOS = Object.freeze(['idle', 'model-starting', 'active-inference', 'registry-write'])
 const LOCAL_MODEL_ROLES = Object.freeze(['llama-server', 'fm'])
 const LOCAL_MODEL_AUDIT_NAMES = Object.freeze(['llama-server', 'fm-serve'])
 const UNRELATED_SAME_NAME_ROLE = 'llama-server'
@@ -47,7 +47,7 @@ export const UNRELATED_FIXTURE_LIFETIME_MS =
   READY_TIMEOUT_MS + SCENARIO_TIMEOUT_MS + SURVIVOR_BOUND_MS + READY_TIMEOUT_MS + RELAUNCH_SETTLE_MS + 60_000
 const MODEL_SCENARIOS = Object.freeze(['model-starting', 'active-inference'])
 const GIB = 1024 ** 3
-// minTotalRamGB of the model HK-M loads (qwen3.5-0.8b in src/main/llm/local-models.ts): assertRamOk refuses when
+// minTotalRamGB of the model HK-M loads (superwhisper-s1-mini in src/main/llm/local-models.ts): assertRamOk refuses when
 // ceil(totalmem / GiB) is below it. hk-m.test.ts fails if this and the app's value diverge.
 export const HK_M_MODEL_MIN_TOTAL_RAM_GB = 8
 // PREWARM_MIN_FREE_RAM_GB (exported by src/main/llm/local-routing.ts, pinned by hk-m.test.ts): window.toto.localPrewarm starts nothing below this much
@@ -160,7 +160,6 @@ function summarizeEvidence(records, registry, sidecars) {
       sidecarSpawn: countEvent(records, 'sidecar.spawn'),
       localRuntimeStart: countEvent(records, 'local.runtime.start'),
       hkActiveInference: countEvent(records, 'hk-m.active-inference'),
-      hkFfmpegImport: countEvent(records, 'hk-m.ffmpeg-import'),
       hkRegistryWrite: countEvent(records, 'hk-m.registry-write'),
       localRuntimeMissing: countEvent(records, 'local.runtime.missing'),
       hkSetupFailed: countEvent(records, 'hk-m.setup-failed'),
@@ -210,19 +209,6 @@ export function scenarioEvidence(scenario, { records, registry, sidecars }) {
       }
     }
     if (!modelRole) return { ok: false, status: 'FAIL', failure: 'expected_model_sidecar_absent', evidence }
-    return { ok: true, evidence }
-  }
-  if (scenario === 'ffmpeg-import') {
-    if (countEvent(records, 'hk-m.ffmpeg-import') === 0) {
-      return {
-        ok: false,
-        status: 'BLOCKED_EXTERNAL',
-        failure: 'scenario_not_triggered',
-        unblock: 'The app never reported a held ffmpeg decode (hk-m.ffmpeg-import): confirm the reviewed ffmpeg sidecar is packaged.',
-        evidence
-      }
-    }
-    if (!hasRole(sidecars, ['ffmpeg'])) return { ok: false, status: 'FAIL', failure: 'expected_ffmpeg_sidecar_absent', evidence }
     return { ok: true, evidence }
   }
   if (scenario === 'registry-write') {

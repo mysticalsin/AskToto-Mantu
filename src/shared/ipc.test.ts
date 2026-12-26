@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   AskStartSchema,
+  ImportDecoderChunkSchema,
   CaptureResultSchema,
   ScreenContextResultSchema,
   ScreenCaptureCheckPayloadSchema,
@@ -50,7 +51,7 @@ describe('modeLabel (MQA-325)', () => {
   it.each([
     ['meeting', 'Meeting'],
     ['general', 'General'],
-    ['cold-call', 'Cold Calling']
+    ['cold-call', 'Cold call']
   ])('preserves the built-in label for %s', (id, label) => {
     expect(modeLabel(id, [{ id, label: 'Custom override' }])).toBe(label)
   })
@@ -267,13 +268,12 @@ describe('SettingsSchema', () => {
     expect(parsed.timeSaved.writeupRatio).toBe(0.2)
   })
 
-  it('defaults backgroundScreenContext OFF — continuous screen capture is its own opt-in', () => {
-    expect(DEFAULT_SETTINGS.backgroundScreenContext).toBe(false)
-    expect(SettingsSchema.parse(DEFAULT_SETTINGS).backgroundScreenContext).toBe(false)
-    // Local AI is also off by default — both must stay false so a fresh install never starts
-    // continuous screen capture as a side effect of another default.
+  it('defaults backgroundScreenContext ON while keeping localLlm OFF', () => {
+    expect(DEFAULT_SETTINGS.backgroundScreenContext).toBe(true)
+    expect(SettingsSchema.parse(DEFAULT_SETTINGS).backgroundScreenContext).toBe(true)
+    const { backgroundScreenContext: _omit, ...withoutBg } = DEFAULT_SETTINGS
+    expect(SettingsSchema.parse(withoutBg).backgroundScreenContext).toBe(true)
     expect(DEFAULT_SETTINGS.localLlm.enabled).toBe(false)
-    expect(DEFAULT_SETTINGS.localLlm.enabled && DEFAULT_SETTINGS.backgroundScreenContext).toBe(false)
   })
 
   it('a fresh install labels speakers in the meeting but saves no voiceprints', () => {
@@ -325,48 +325,6 @@ describe('SettingsSchema', () => {
     expect(result.success).toBe(true)
   })
 
-  it('ships the Worker ENDPOINT but never a credential — the distinction the whole design rests on', () => {
-    // A packaged Electron app cannot keep a secret: `npx asar extract` recovers any embedded string. A
-    // URL is not a secret, so presetting the operator's Worker endpoint costs nothing and saves the user
-    // pasting a second string. The Cloudflare ACCOUNT token is the thing that must never ship, and it
-    // does not: it lives as a Wrangler secret ON that Worker. What a user still pastes is their
-    // METIS_PROXY_KEY, which goes to the encrypted key store, never to settings.
-    const preset = SettingsSchema.parse(DEFAULT_SETTINGS).cloudflareBaseUrl
-    expect(preset).toBe(DEFAULT_SETTINGS.cloudflareBaseUrl)
-    expect(preset).toMatch(/^https:\/\//)
-    expect(preset.replace(/\/+$/, '')).toMatch(/\/v1$/)
-    // No credential may hide in the endpoint: no userinfo, no query string carrying a key.
-    expect(preset).not.toMatch(/@/)
-    expect(preset).not.toMatch(/[?&](key|token|secret|api[-_]?key)=/i)
-    // And nothing token-shaped is anywhere in the shipped defaults.
-    const asJson = JSON.stringify(DEFAULT_SETTINGS)
-    expect(asJson).not.toMatch(/cfut_|CLOUDFLARE_API_TOKEN|Bearer /)
-  })
-
-  it('rejects a non-https Cloudflare Worker URL', () => {
-    // The METIS_PROXY_KEY rides this connection in an Authorization header — plaintext http would leak it.
-    const invalid = { ...DEFAULT_SETTINGS, cloudflareBaseUrl: 'http://worker.example.com/v1' }
-    const result = SettingsSchema.safeParse(invalid)
-    expect(result.success).toBe(false)
-    if (!result.success) {
-      expect(result.error.issues.some((i) => i.path.includes('cloudflareBaseUrl'))).toBe(true)
-    }
-  })
-
-  it('accepts an https Cloudflare Worker URL', () => {
-    const valid = { ...DEFAULT_SETTINGS, cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' }
-    expect(SettingsSchema.safeParse(valid).success).toBe(true)
-  })
-
-  it('selecting Cloudflare before its URL is set still parses — readiness is enforced at request time', () => {
-    // Deliberately unlike provider:'custom', whose cross-field refine makes a bare provider patch fail the
-    // full-object re-parse — which is why Settings.tsx has to seed a placeholder URL for it. Cloudflare
-    // needs no such workaround: publicSettings().providerReady, attempt()'s eligibility chain and
-    // pickFailover all require the https endpoint, so an unconfigured Cloudflare never gets a request.
-    const midSetup = { ...DEFAULT_SETTINGS, provider: 'cloudflare' as const, cloudflareBaseUrl: '' }
-    expect(SettingsSchema.safeParse(midSetup).success).toBe(true)
-  })
-
   it('accepts the default settings', () => {
     const result = SettingsSchema.safeParse(DEFAULT_SETTINGS)
     expect(result.success).toBe(true)
@@ -412,11 +370,9 @@ describe('SettingsSchema', () => {
     expect(DEFAULT_SETTINGS.mcpConnections).toEqual([])
   })
 
-  it('defaults planeClientId to empty (main-owned DCR cache)', () => {
-    expect(DEFAULT_SETTINGS.planeClientId).toBe('')
-    expect(SettingsSchema.parse({ ...DEFAULT_SETTINGS }).planeClientId).toBe('')
-    expect(IPC.mcpPlaneConnect).toBe('mcp:planeConnect')
-    expect(IPC.mcpClickupDiscoverDestination).toBe('mcp:clickupDiscoverDestination')
+  it('does not keep Plane or ClickUp as settings or IPC', () => {
+    expect('planeClientId' in DEFAULT_SETTINGS || 'clickupClientId' in DEFAULT_SETTINGS).toBe(false)
+    expect('mcpPlaneConnect' in IPC || 'mcpClickupConnect' in IPC || 'mcpClickupDiscoverDestination' in IPC).toBe(false)
   })
 
   it('defaults asrQuality to best (live Whisper uses the large multilingual model)', () => {
@@ -456,38 +412,38 @@ describe('McpConnectionSchema', () => {
     if (r.success) expect(r.data).toEqual(conn)
   })
 
-  it('round-trips a Plane-kind connection carrying the X-Workspace-slug extra header', () => {
+  it('round-trips a HubSpot connection and a custom id, and rejects Plane and ClickUp', () => {
     const conn = {
-      id: 'plane',
-      kind: 'plane' as const,
-      label: 'Plane',
-      endpointUrl: 'https://mcp.plane.so/http/api-key/mcp',
+      id: 'hubspot',
+      kind: 'hubspot' as const,
+      label: 'HubSpot',
+      endpointUrl: 'https://mcp.hubspot.com/mcp',
       connected: true,
-      tools: ['workitem'],
-      extraHeaders: { 'X-Workspace-slug': 'acme' }
+      tools: ['search'],
+      extraHeaders: {}
     }
     const r = McpConnectionSchema.safeParse(conn)
     expect(r.success).toBe(true)
     if (r.success) expect(r.data).toEqual(conn)
+    const custom = McpConnectionSchema.safeParse({
+      id: 'c-0123456789abcdef',
+      kind: 'custom',
+      label: 'Notes'
+    })
+    expect(custom.success).toBe(true)
+    expect(McpConnectionSchema.safeParse({ id: 'clickup', kind: 'clickup', label: 'ClickUp' }).success).toBe(false)
+    expect(McpConnectionSchema.safeParse({ id: 'plane', kind: 'plane', label: 'Plane' }).success).toBe(false)
   })
 
-  it('accepts the schema-reserved clickup kind (no UI/IPC wiring yet, but the shape parses)', () => {
-    expect(McpConnectionSchema.safeParse({ id: 'clickup', kind: 'clickup', label: 'ClickUp' }).success).toBe(true)
-  })
-
-  it('stores the last ClickUp list on the connection (destination is main-owned)', () => {
+  it('stores the last successful sync on the connection', () => {
     const r = McpConnectionSchema.safeParse({
-      id: 'clickup',
-      kind: 'clickup',
-      label: 'ClickUp',
-      clickupListId: '901419032720',
-      clickupListName: 'Project 1'
+      id: 'odoo',
+      kind: 'odoo',
+      label: 'Odoo',
+      lastSyncAt: 1_700_000_000_000
     })
     expect(r.success).toBe(true)
-    if (r.success) {
-      expect(r.data.clickupListId).toBe('901419032720')
-      expect(r.data.clickupListName).toBe('Project 1')
-    }
+    if (r.success) expect(r.data.lastSyncAt).toBe(1_700_000_000_000)
   })
 
   it('rejects an unknown kind and an empty id/label', () => {
@@ -510,7 +466,7 @@ describe('McpConnectionSchema', () => {
       )
     }
     // The real ids still pass on each of those entry points.
-    for (const id of ['bidstack', 'plane', 'clickup']) {
+    for (const id of ['bidstack', 'odoo', 'hubspot', 'spotlight-ref', 'c-0123456789abcdef']) {
       expect(McpDisconnectPayloadSchema.safeParse({ connectionId: id }).success, `disconnect ${id}`).toBe(true)
       expect(McpPushPayloadSchema.safeParse({ connectionId: id, toolName: 't', args: {} }).success, `push ${id}`).toBe(
         true
@@ -519,7 +475,7 @@ describe('McpConnectionSchema', () => {
   })
 
   it('defaults endpointUrl/connected/tools/extraHeaders when only id+kind+label are given', () => {
-    const r = McpConnectionSchema.safeParse({ id: 'plane', kind: 'plane', label: 'Plane' })
+    const r = McpConnectionSchema.safeParse({ id: 'spotlight-ref', kind: 'spotlight-ref', label: 'Spotlight Ref' })
     expect(r.success).toBe(true)
     if (r.success) {
       expect(r.data.endpointUrl).toBe('')
@@ -558,7 +514,7 @@ describe('McpTestConnectionPayloadSchema / McpSaveConnectionPayloadSchema / McpD
   })
 
   it('defaults extraHeaders to {} when omitted, and accepts it when given (Plane workspace header)', () => {
-    const base = { connectionId: 'plane', endpointUrl: 'https://mcp.plane.so/http/api-key/mcp', apiKey: 'sk-abc' }
+    const base = { connectionId: 'hubspot', endpointUrl: 'https://mcp.hubspot.com/mcp', apiKey: 'sk-abc' }
     const r1 = McpTestConnectionPayloadSchema.safeParse(base)
     expect(r1.success).toBe(true)
     if (r1.success) expect(r1.data.extraHeaders).toEqual({})
@@ -596,7 +552,7 @@ describe('McpTestConnectionPayloadSchema / McpSaveConnectionPayloadSchema / McpD
   })
 
   it('Disconnect only requires a connectionId', () => {
-    expect(McpDisconnectPayloadSchema.safeParse({ connectionId: 'plane' }).success).toBe(true)
+    expect(McpDisconnectPayloadSchema.safeParse({ connectionId: 'odoo' }).success).toBe(true)
     expect(McpDisconnectPayloadSchema.safeParse({}).success).toBe(false)
   })
 })
@@ -661,7 +617,7 @@ describe('McpPushPayloadSchema', () => {
 
   it('accepts string/number/boolean/null primitive values within bounds', () => {
     const r = McpPushPayloadSchema.safeParse({
-      connectionId: 'plane',
+      connectionId: 'hubspot',
       toolName: 'x',
       args: { title: 'ok', count: 3, active: true, note: null }
     })
@@ -1036,13 +992,8 @@ describe('DEFAULT_SHORTCUTS scroll defaults', () => {
   })
 })
 
-describe('local AI IPC channel constants', () => {
-  it('defines the five exact on-device local-AI channel names without collisions', () => {
-    expect(IPC.localAiStatus).toBe('local-ai:status')
-    expect(IPC.localTranscriptBegin).toBe('local-ai:transcript:begin')
-    expect(IPC.localTranscriptAppend).toBe('local-ai:transcript:append')
-    expect(IPC.localTranscriptResync).toBe('local-ai:transcript:resync')
-    expect(IPC.localTranscriptEnd).toBe('local-ai:transcript:end')
+describe('IPC channel names', () => {
+  it('does not reuse a channel name', () => {
     const values = Object.values(IPC)
     expect(new Set(values).size).toBe(values.length)
   })
@@ -1130,5 +1081,18 @@ describe('StreamMetaSchema migration guard', () => {
   it('still requires a provider and valid provider tier', () => {
     expect(StreamMetaSchema.safeParse({ id: 'ask-1', tier: 'base' }).success).toBe(false)
     expect(StreamMetaSchema.safeParse({ id: 'ask-1', provider: 'anthropic', tier: 'fast' }).success).toBe(false)
+  })
+})
+
+// MEETINGS-AC-30: found by a local test of the packaged app (2026-12-15); every streamed chunk carried totalChunks 0
+// and the schema refused it, so no import got past its first chunk.
+describe('ImportDecoderChunkSchema', () => {
+  const chunk = (totalChunks: number) => ({ jobId: 'job-1', seq: 0, totalChunks, samples: new Float32Array(16) })
+  it('accepts a chunk whose count is not known yet', () => {
+    expect(ImportDecoderChunkSchema.safeParse(chunk(0)).success).toBe(true)
+    expect(ImportDecoderChunkSchema.safeParse(chunk(3)).success).toBe(true)
+  })
+  it('refuses a negative, fractional or oversized count', () => {
+    for (const n of [-1, 1.5, 20_001]) expect(ImportDecoderChunkSchema.safeParse(chunk(n)).success).toBe(false)
   })
 })

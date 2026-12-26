@@ -7,7 +7,10 @@ const logFixture = vi.hoisted(() => {
   const { mkdtempSync } = require('node:fs') as typeof import('node:fs')
   const { tmpdir } = require('node:os') as typeof import('node:os')
   const { join } = require('node:path') as typeof import('node:path')
-  return { root: mkdtempSync(join(tmpdir(), 'metis-logger-profile-')) }
+  // Same import-time bind as the audit-chain suite: isolate.sh sets ASKTOTO_USERDATA for every worker.
+  const savedUserData = process.env.ASKTOTO_USERDATA
+  delete process.env.ASKTOTO_USERDATA
+  return { root: mkdtempSync(join(tmpdir(), 'metis-logger-profile-')), savedUserData }
 })
 
 // Do not clear or inspect the scratch audit file other workers are actively writing.
@@ -42,7 +45,11 @@ function installedAppLogDir(): string {
 
 const scratchLogDir = join(tmpdir(), 'asktoto-nonapp-logs')
 
-afterAll(() => rmSync(logFixture.root, { recursive: true, force: true }))
+afterAll(() => {
+  if (logFixture.savedUserData === undefined) delete process.env.ASKTOTO_USERDATA
+  else process.env.ASKTOTO_USERDATA = logFixture.savedUserData
+  rmSync(logFixture.root, { recursive: true, force: true })
+})
 
 describe('MQA-177 — logs written under test land nowhere near the real user profile', () => {
   it('MQA-331 owns a unique fixture for real main and audit writes', () => {

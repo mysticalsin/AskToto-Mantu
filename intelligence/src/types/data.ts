@@ -20,6 +20,31 @@ export type Category =
 
 export type DealOutcome = 'won' | 'lost' | 'open'
 
+/** The human decision result (the host's DealDecisionResult, src/shared/brain-decision.ts). 'killed' and
+ *  'no_bid' read as 'lost' on Deal.outcome. */
+export type DecisionResult = 'won' | 'lost' | 'killed' | 'no_bid'
+
+/** Where a decision's opened date came from: the human override, the earliest deal meeting, or nowhere. */
+export type OpenedFrom = 'override' | 'first-meeting' | 'unknown'
+
+/** A recorded deal decision, with the opened date and time to decision resolved. */
+export interface DealDecisionView {
+  result: DecisionResult
+  /** YYYY-MM-DD */
+  decidedOn: string
+  /** YYYY-MM-DD, or null when there is no override and no dated meeting. */
+  openedOn: string | null
+  openedFrom: OpenedFrom
+  /** Whole days from opened to decided. null when openedOn is null or the dates are inverted (bad data is
+   *  never clamped to 0). */
+  daysToDecision: number | null
+  /** One of the host's objection categories (price, timing, technical, ...). */
+  reasonCategory: string
+  reason: string
+  /** Meeting file refs the reason cites. */
+  evidence: string[]
+}
+
 /** Mirrors the host's ProvenanceState (src/shared/brain.ts) for exactly the provenance-bearing fields
  *  Deal/Account/Person carry — keyed by the SAME field name brain:field-decision/brain:entityUpdateField
  *  use ('stage'/'win_likelihood_band'/'velocity' for Deal, 'sector' for Account, 'role'/'org' for
@@ -27,6 +52,10 @@ export type DealOutcome = 'won' | 'lost' | 'open'
  *  standalone data.json build, which never carries provenance) — views must treat a missing entry as
  *  "nothing to review", never as an implicit 'extracted'. */
 export type FieldState = Partial<Record<string, 'extracted' | 'verified' | 'edited' | 'pinned'>>
+
+/** The raw value of each field that is still a pending suggestion, keyed like FieldState. Sent back with a dismissal so
+ *  the host refuses it when the value has changed since the reviewer saw it. */
+export type FieldValue = Partial<Record<string, unknown>>
 
 /** Layer 1 — a single atomic, cited claim extracted from one deal's sources. */
 export interface Claim {
@@ -45,6 +74,8 @@ export interface Claim {
   source: {
     file: string
     quote_or_paraphrase: string
+    /** False when the text is a paraphrase: it must not be shown in quote marks. */
+    quoted?: boolean
     grounding: Grounding
   }
   confidence: number
@@ -58,11 +89,10 @@ export interface CoachingInsight {
   deals: string[]
   what_happened: string
   why_it_matters: string
-  coaching_move: string
   category: Category
   confidence: number
   grounding: Grounding
-  sources: Array<{ file: string; quote_or_paraphrase: string }>
+  sources: Array<{ file: string; quote_or_paraphrase: string; quoted?: boolean }>
 }
 
 // Matches the real extraction pipeline's vocabulary exactly (good/mixed/concerning) — the same
@@ -116,6 +146,10 @@ export interface Deal {
   // band (previously '?? mixed') fabricates a qualitative sales signal and inflates the mixed count in
   // every chart/summary. Views render null as an explicit "ungraded" state.
   win_likelihood_band: WinLikelihoodBand | null
+  /** A band nobody reviewed yet: a suggestion, never a fact. */
+  /** What the suggestion rests on, shown beside Accept. */
+  win_likelihood_band_pending_evidence?: string
+  win_likelihood_band_pending?: WinLikelihoodBand | null
   // MI-4 render-gate invariant (src/shared/brain.ts's RENDERABLE_PROVENANCE_STATES): a bare LLM
   // extraction must NEVER render as a real figure, no matter how confident. `amount`/`close_date` are
   // populated ONLY once a human has verified/pinned/edited the value (field_state.amount/close_date would
@@ -124,6 +158,12 @@ export interface Deal {
   // At most one of the pair (amount, amount_pending) is non-null at a time — same for close_date.
   amount: DealAmount | null
   amount_pending: DealAmount | null
+  /** The meeting each value above or below was taken from ('' or absent when a person typed it). */
+  amount_meeting?: string
+  stage_meeting?: string
+  band_meeting?: string
+  close_date_meeting?: string
+  close_date_quote?: string
   close_date: string | null
   close_date_pending: { value: string; quote: string } | null
   stage: string
@@ -135,6 +175,7 @@ export interface Deal {
   }
   claims: Claim[]
   call_grades: Array<{
+    file?: string
     date: string
     label: string
     // 'not-applicable' is a real, expected value — internal-only calls (prep, dry-runs, debriefs) are
@@ -143,18 +184,22 @@ export interface Deal {
     // real extraction pipeline actually produces.
     grade: 'good' | 'mixed' | 'concerning' | 'not-applicable'
     note: string
-    // true when the meeting's extraction named an account. ABSENT, not false, when it did not: the
-    // bundled model often returns a null account name (MQA-112) and the whole sidecar is nulled, so a
-    // missing account is missing attribution — never evidence the call was internal. Same contract as
-    // GraphNode.is_client_facing below, which callers already gate with `!== undefined`.
+    // true when the extraction named an account and somebody from outside was invited. ABSENT, not false,
+    // otherwise: an unnamed account or a missing invite is never evidence that the call was internal. Same
+    // contract as GraphNode.is_client_facing below, which callers already gate with `!== undefined`.
     is_client_facing?: boolean
   }>
   commitments: Commitment[]
   // Every meeting ref this deal was tagged in, including ones extraction hasn't landed for yet — a
   // superset of call_grades (which only shows refs already joined to a landed extraction).
   meetings: MeetingRef[]
+  /** The deal's meeting dates as YYYY-MM-DD, ascending (one entry per meeting ref with a valid date). */
+  meetingDays: string[]
+  /** The recorded human decision; absent when none was recorded (or the sidecar is unavailable). */
+  decision?: DealDecisionView
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
+  field_value?: FieldValue
 }
 
 /** account_graph node/edge shape for the relationship-graph view. */
@@ -252,6 +297,7 @@ export interface Account {
   meetings: MeetingRef[]
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
+  field_value?: FieldValue
 }
 
 export interface StanceTrailEntry {
@@ -272,6 +318,7 @@ export interface Person {
   meetings: MeetingRef[]
   // See FieldState's doc comment above. Absent entirely for the standalone data.json build.
   field_state?: FieldState
+  field_value?: FieldValue
 }
 
 /** One row of the meetings feed — every ingested meeting, newest first. */
@@ -284,6 +331,21 @@ export interface MeetingFeedRow {
   account: string | null
   sentiment: WinLikelihoodBand
   topics: string[]
+}
+
+/** A meeting no model has read: only what is certain about it. */
+export interface UnreadMeeting {
+  file: string
+  title: string
+  date: string
+  attendees: string[]
+  state: 'waiting' | 'failed'
+}
+
+/** Two account records whose names differ only by legal form. */
+export interface CompanySuggestion {
+  a: { id: string; name: string }
+  b: { id: string; name: string }
 }
 
 /** A transcript that failed extraction — surfaced honestly instead of silently vanishing from counts. */
@@ -328,5 +390,14 @@ export interface DashboardData {
   // Brain-wide health, surfaced honestly instead of dropped on the floor.
   warnings: string[]
   ingest_errors: IngestError[]
+  /** Absent only in older fixtures. */
+  unread_meetings?: UnreadMeeting[]
+  /** Every unread meeting; the list above stops at the newest ones. */
+  unread_total?: Record<UnreadMeeting['state'], number>
+  ai_ready?: boolean
+  company_suggestions?: CompanySuggestion[]
   status: StatusCounts
+  /** True when the decisions sidecar could not be read on this device, so no deal carries a decision
+   *  (different from "none recorded"). Absent in a standalone data.json. */
+  decisionsUnavailable?: boolean
 }

@@ -62,11 +62,7 @@ describe('optional component failure matrix (G87)', () => {
   })
 
   it('non-removable rows declare provider and privacy and are never removable', () => {
-    expect(NON_REMOVABLE_COMPONENTS.map((item) => item.id).sort()).toEqual([
-      'mac-helper',
-      'mcp-servers',
-      'system-voices'
-    ])
+    expect(NON_REMOVABLE_COMPONENTS.map((item) => item.id).sort()).toEqual(['mac-helper', 'mcp-servers'])
     for (const item of NON_REMOVABLE_COMPONENTS) {
       expect(item.removable).toBe(false)
       expect(item.provider.length).toBeGreaterThan(0)

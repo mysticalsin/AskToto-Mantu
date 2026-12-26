@@ -1,5 +1,4 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
-import { registerWalkthroughIpc, type WalkthroughIpcSurface } from './walkthrough-ipc'
 import { DICTATION_STATUS_IPC, type DictationStatus } from '@shared/dictation-status'
 import { VOICE_ACTIONS_IPC, type VoiceStateSnapshot } from '@shared/voice/voice-turn'
 
@@ -9,7 +8,6 @@ interface VoiceActionsIpcRuntime {
   setChordRecorderActive(raw: unknown): { ok: boolean }
   /** G30: the read-only dictation status for the activity pill. */
   dictationStatus?(): DictationStatus
-  walkthrough?: WalkthroughIpcSurface | null
 }
 
 /**
@@ -41,5 +39,4 @@ export function registerVoiceActionsIpc(
       return status()
     })
   }
-  if (runtime.walkthrough) registerWalkthroughIpc(ipcMain, assertMainWindow, runtime.walkthrough)
 }

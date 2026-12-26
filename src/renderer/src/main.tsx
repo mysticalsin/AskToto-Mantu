@@ -1,11 +1,16 @@
 import React, { Component, useEffect, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
+import 'streamdown/styles.css'
 import './styles.css'
 import { App } from './App'
 import { useAutoResize } from './state'
 import { crashReport } from './lib/crash-context'
 import { createCrashReportLimiter, createReloadBudget, installGlobalCrashHandlers } from './lib/renderer-crash-guard'
+import { attemptChunkReload, isChunkLoadError } from './lib/preloadable-lazy'
 import { installVoiceTurnCapture } from './lib/voice-turn-capture'
+import { installQualityTier } from './lib/quality-tier'
+
+installQualityTier()
 
 /**
  * The boundary's fallback replaces the ENTIRE App tree — including App's useAutoResize instance, the
@@ -70,6 +75,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
       '\ncomponentStack:',
       info?.componentStack
     )
+    if (isChunkLoadError(error) && attemptChunkReload()) return
     try {
       // .catch, not just the surrounding try: window.toto.reportCrash returns a promise (ipcRenderer.invoke) —
       // a rejection (e.g. the main handler itself throwing) surfaces as an unhandled rejection, not a sync throw.
@@ -79,7 +85,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
     }
   }
   private reload(): void {
-    if (this.reloadBudget() === 'reload') window.location.reload()
+    if (isChunkLoadError(this.state.error) || this.reloadBudget() === 'reload') window.location.reload()
     else this.setState({ error: null })
   }
   render(): ReactNode {

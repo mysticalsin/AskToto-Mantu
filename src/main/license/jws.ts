@@ -1,7 +1,7 @@
 /**
  * Compact Ed25519 JWS (alg: EdDSA) for Métis offline-first licenses.
- * Verify only in the main process. Sign is exported for tests and the future
- * license-server minting path — the production renderer never imports this file.
+ * Verify only in the main process. Sign is exported for tests.
+ * The self-hosted server tree is removed. The production renderer never imports this file.
  */
 import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import {

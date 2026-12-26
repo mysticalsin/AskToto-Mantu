@@ -4,8 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
-import { PROVIDER_IDS } from '@shared/providers'
-import { PORTAL_CF_DEEPSEEK_PRO } from '@shared/ask-routing'
+import { PROVIDER_IDS, resolveModelTier } from '@shared/providers'
 import { clearApiKey, getApiKey, getSettings, setSettings } from '../store'
 import type { StreamOptions } from '../llm/shared'
 import { brainBackfillProgress, startBackfill } from './ingest'
@@ -19,7 +18,7 @@ import { TEST_SPEECH_READ_LIMITS, installSpeechReadPolicy } from './__fixtures__
 
 vi.mock('electron')
 const hosted = vi.hoisted(() => ({
-  providers: vi.fn(() => ['cloudflare']),
+  providers: vi.fn(() => ['deepseek']),
   transport: vi.fn<() => { url: string; secret: string } | null>(() => ({
     url: 'https://operator.test',
     secret: 'synthetic-seat-license'
@@ -59,8 +58,8 @@ describe('license-funded meeting extraction', () => {
     vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? profile : join(profile, name)))
     for (const key of Object.keys(process.env)) if (key.endsWith('_API_KEY')) vi.stubEnv(key, undefined)
     for (const provider of PROVIDER_IDS) clearApiKey(provider)
-    setSettings({ meetingsFolder: meetings, provider: 'cloudflare', redactSensitive: false })
-    hosted.providers.mockReturnValue(['cloudflare'])
+    setSettings({ meetingsFolder: meetings, provider: 'deepseek', redactSensitive: false })
+    hosted.providers.mockReturnValue(['deepseek'])
     hosted.transport.mockReturnValue({ url: 'https://operator.test', secret: 'synthetic-seat-license' })
     localReady.mockReturnValue(false)
     createStream.mockClear()
@@ -155,7 +154,7 @@ describe('license-funded meeting extraction', () => {
   it.each([
     'backfill',
     'intelligence pass'
-  ] as const)('indexes through %s with a license and no device API key or Cloudflare endpoint', async (path) => {
+  ] as const)('indexes through %s with a license and no device API key or endpoint', async (path) => {
     meeting()
     const result = path === 'backfill' ? await startBackfill() : await startIntelligencePass()
     expect(result).toEqual({ queued: 1 })
@@ -163,13 +162,13 @@ describe('license-funded meeting extraction', () => {
     expect(readIndex(getSettings()).ingested['funded.md']?.ok).toBe(true)
     expect(createStream).toHaveBeenCalledTimes(1)
     expect(createStream.mock.calls[0][0]).toMatchObject({
-      providerId: 'cloudflare',
+      providerId: 'deepseek',
       apiKey: '',
       viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'synthetic-seat-license' },
-      model: PORTAL_CF_DEEPSEEK_PRO
+      model: resolveModelTier('deepseek', {}, {}, 'deep', {})
     })
-    expect(getApiKey('cloudflare')).toBe('')
+    expect(getApiKey('deepseek')).toBe('')
   })
 
   it('does not use an advertised provider when license transport is unavailable', async () => {
@@ -183,24 +182,6 @@ describe('license-funded meeting extraction', () => {
     writeFileSync(join(profile, 'managed-config.json'), JSON.stringify({ allowedProviders: ['local'] }))
     meeting()
     expect(await startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
-    expect(createStream).not.toHaveBeenCalled()
-  })
-
-  it('keeps explicit on-device summaries private when the local runtime is unavailable', async () => {
-    setSettings({
-      localLlm: { ...getSettings().localLlm, enabled: true, useFor: { suggest: false, summary: true, vision: false } }
-    })
-    meeting()
-    expect(await startBackfill()).toEqual({ queued: 0, deferred: 'no-provider' })
-    expect(createStream).not.toHaveBeenCalled()
-  })
-
-  it('explains the local-only policy when an Intelligence click cannot use the available license', async () => {
-    setSettings({ routingMode: 'local' })
-    meeting()
-    const result = await startIntelligencePass()
-    expect(result.queued).toBe(0)
-    expect(result.error).toMatch(/local.only.*not ready/i)
     expect(createStream).not.toHaveBeenCalled()
   })
 })

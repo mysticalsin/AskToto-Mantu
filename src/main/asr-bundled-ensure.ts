@@ -6,7 +6,9 @@
  * not yet been provisioned.
  */
 import { app, net } from 'electron'
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs'
+import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   BUNDLE_GOT_LOGIN_HTML,
@@ -25,7 +27,12 @@ import {
   whisperMetadataStatusReady
 } from './asr-metadata-readiness'
 import { selectedAsrEngine, setSelectedAsrEngineOverride } from './asr-selected-engine'
-import { readSpeechPackProfile, legacyRuntimeClosureAvailable } from './features/components'
+import {
+  readSpeechPackProfile,
+  legacyRuntimeClosureAvailable,
+  packagedParakeetRuntimeAvailable
+} from './features/components'
+import { resetSpeechPackProfileCacheForTests } from './features/components/speech-pack/profile'
 
 import {
   ASR_SPEECH_PACK_MISSING,
@@ -36,6 +43,8 @@ import {
   resolveSelectedSpeechPack,
   userDataSpeechPackRoot
 } from './asr-lean-pack'
+import { renameWhenFree } from './infra/storage/durable-write'
+import { forgetKnownFiles, knownFile, statLater } from './infra/storage/known-files'
 
 // The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
 // archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
@@ -69,6 +78,9 @@ export const WHISPER_FLOOR_REQUIRED_FILES = [
 ] as const
 
 const MAX_REDIRECTS = 8
+
+/** Not `net.fetch`: the pinned downloader follows redirects itself, and `net.fetch` throws when asked not to. */
+const systemProxyFetch = createSystemProxyFetch({ request: (options) => net.request(options) })
 
 /** Follow https hops. Access 302 HTML is never a bundle. */
 export async function fetchBundleResponse(
@@ -132,6 +144,7 @@ let state: AsrAssetsProgress = { status: 'idle', progress: 0, label: '' }
 export function setAsrEnsureTestHooks(hooks: AsrEnsureTestHooks | null): void {
   testHooks = hooks
   setSelectedAsrEngineOverride(hooks?.selectedAsrEngine ?? null)
+  resetSpeechPackProfileCacheForTests()
 }
 
 export function resetAsrEnsureStateForTests(): void {
@@ -139,6 +152,7 @@ export function resetAsrEnsureStateForTests(): void {
   parakeetInFlight = null
   whisperInFlight = null
   state = { status: 'idle', progress: 0, label: '' }
+  resetSpeechPackProfileCacheForTests()
 }
 
 export function asrAssetsProgress(): AsrAssetsProgress {
@@ -191,13 +205,35 @@ export function filePresent(path: string): boolean {
   }
 }
 
+/** filePresent without holding the main process. Rejects while the disk cannot tell. */
+async function filePresentLater(path: string): Promise<boolean> {
+  const st = await statLater(path)
+  if (st === null || st.size <= 0) return false
+  const file = await open(path, 'r')
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(512), 0, 512, 0)
+    return !looksLikeHtmlBytes(buffer.subarray(0, bytesRead))
+  } finally {
+    await file.close()
+  }
+}
+
+/** An installed app asks this for every imported window and spoken command: remembered, looked at in the background. */
+const modelFilePresent = (path: string): boolean =>
+  knownFile(
+    'speech model file',
+    path,
+    () => filePresent(path),
+    () => filePresentLater(path)
+  )
+
 async function parakeetFilesReadyForProfile(
   dir: string,
   profile: Awaited<ReturnType<typeof speechPackBuildProfile>>
 ): Promise<boolean> {
   if (profile.profile === null) return false
   if (profile.profile === 'lean') return (await resolveSelectedSpeechPack('parakeet')).readiness?.status === 'ready'
-  return PARAKEET_REQUIRED_FILES.every((name) => filePresent(join(dir, name)))
+  return PARAKEET_REQUIRED_FILES.every((name) => modelFilePresent(join(dir, name)))
 }
 
 export async function parakeetFilesReady(dir: string): Promise<boolean> {
@@ -307,9 +343,14 @@ async function importAsrAssetsReadyForProfile(
   )
 }
 
+async function leanAsrRuntimeAvailable(): Promise<boolean> {
+  if (selectedAsrEngine() === 'apple') return process.platform === 'darwin'
+  return packagedParakeetRuntimeAvailable()
+}
+
 export async function importAsrAssetsReady(): Promise<boolean> {
   const profile = await speechPackBuildProfile()
-  if (profile.profile === 'lean' && !(await legacyRuntimeClosureAvailable())) return false
+  if (profile.profile === 'lean' && !(await leanAsrRuntimeAvailable())) return false
   return asrMetadataStatusReady(asrMetadataOptions(profile))
 }
 
@@ -360,7 +401,8 @@ export async function asrAssetsStatusSnapshot(): Promise<AsrAssetsProgress & { r
       reason: 'invalid-profile'
     }
   }
-  const runtimeReady = await legacyRuntimeClosureAvailable()
+  const runtimeReady =
+    profile.profile === 'lean' ? await leanAsrRuntimeAvailable() : await legacyRuntimeClosureAvailable()
   const ready = runtimeReady && (await asrMetadataStatusReady(asrMetadataOptions(profile)))
   if (profile.profile === 'lean' && !ready) {
     return {
@@ -405,6 +447,7 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
   if (await parakeetFilesReady(destDir)) return
   if (testHooks?.fetchParakeet) {
     await testHooks.fetchParakeet(destDir, onProgress)
+    forgetKnownFiles(destDir)
     if (!(await parakeetFilesReady(destDir))) throw new Error(ASR_ASSETS_MISSING)
     return
   }
@@ -420,15 +463,17 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
       component: PARAKEET_TDT_V3_INT8,
       destRoot: stagingRoot,
       only: [...PARAKEET_REQUIRED_FILES],
-      fetchImpl: net.fetch as typeof fetch,
+      fetchImpl: systemProxyFetch,
       onProgress: (fraction) =>
         publish({ status: 'downloading', progress: fraction * 0.95, label: 'Getting transcription files…' }, onProgress)
     })
+    forgetKnownFiles(stagingRoot)
     if (!(await parakeetFilesReady(stagingRoot))) throw new Error(ASR_ASSETS_MISSING)
     // Only replace the incomplete fallback after the complete verified staged model passes the same
     // readiness predicate as the live engine.
     rmSync(destDir, { recursive: true, force: true })
-    renameSync(stagingRoot, destDir)
+    await renameWhenFree(stagingRoot, destDir)
+    forgetKnownFiles(destDir)
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
   }
@@ -449,7 +494,7 @@ async function fetchWhisperFloorToUserData(onProgress?: AsrProgressReporter): Pr
     component: WHISPER_BASE_Q8,
     destRoot,
     only: WHISPER_FLOOR_REQUIRED_FILES.map((rel) => `${WHISPER_FLOOR_ID}/${rel}`),
-    fetchImpl: net.fetch as typeof fetch,
+    fetchImpl: systemProxyFetch,
     onProgress: (fraction) =>
       publish({ status: 'downloading', progress: fraction, label: 'Getting transcription files…' }, onProgress)
   })
@@ -592,16 +637,18 @@ export function ensureImportAsrAssets(onProgress?: (pct: number) => void): Promi
 }
 
 async function runEnsure(onProgress?: (pct: number) => void): Promise<void> {
-  if (!(await legacyRuntimeClosureAvailable())) {
-    throw new Error('An ASR runtime is not configured for this package.')
-  }
   const profile = await speechPackBuildProfile()
   if (profile.profile === null) throw new AsrSpeechPackNotReadyError('invalid-profile')
+  // A lean package carries its sherpa runtime itself (and installs the model through the speech-pack backup), so the
+  // legacy-closure check below is only meaningful for a full package; running it first mislabelled every lean launch.
   if (profile.profile === 'lean') {
     if (!(await importAsrAssetsReadyForProfile(profile)))
       throw new AsrSpeechPackNotReadyError('lean-pack-not-installed')
     publish({ status: 'ready', progress: 1, label: 'Transcription files ready' }, onProgress)
     return
+  }
+  if (!(await legacyRuntimeClosureAvailable())) {
+    throw new Error('An ASR runtime is not configured for this package.')
   }
   const initiallyReady = await importAsrAssetsReadyForProfile(profile)
   if (app.isPackaged && !initiallyReady) throw new Error(ASR_PACKAGED_ASSETS_MISSING)

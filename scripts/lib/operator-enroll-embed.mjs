@@ -21,7 +21,7 @@ export const PACKAGED_BLOB = 'operator-embed/enroll.json'
 /** DEFAULT_OPERATOR_URL, read from the one place it is defined so the two can never drift. */
 export function defaultOperatorUrl() {
   const source = readFileSync(join(REPO_ROOT, 'src', 'shared', 'operator.ts'), 'utf8')
-  const match = /export const DEFAULT_OPERATOR_URL\s*=\s*'(https:\/\/[^']+)'/.exec(source)
+  const match = /export const DEFAULT_OPERATOR_URL\s*=\s*'([^']*)'/.exec(source)
   if (!match) throw new Error('could not read DEFAULT_OPERATOR_URL from src/shared/operator.ts')
   return match[1]
 }

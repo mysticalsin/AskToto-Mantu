@@ -92,7 +92,7 @@ export function CallTypeMenu({
   if (!canSetCallType()) {
     // Standalone/dev: show the label, but there is nothing to change it with.
     return (
-      <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-white/50" title={chip.title}>
+      <span className="rounded-full bg-white/5 px-2 py-0.5 text-xs text-white/60" title={chip.title}>
         {chip.label}
       </span>
     )
@@ -110,7 +110,7 @@ export function CallTypeMenu({
         title={chip.title}
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
-        className={`flex max-w-[190px] items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-mantu-light disabled:opacity-60 ${
+        className={`flex max-w-[190px] items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-mantu-light disabled:opacity-60 ${
           message?.error
             ? 'bg-rose-500/10 text-rose-200 ring-1 ring-rose-400/40'
             : needs
@@ -120,9 +120,9 @@ export function CallTypeMenu({
       >
         <span className="truncate">{busy ? 'Updating…' : chip.label}</span>
         {!needs && !message?.error && !busy && (
-          <span className="flex-shrink-0 text-[9px] text-white/35">{CALL_SOURCE_LABEL[item.source]}</span>
+          <span className="flex-shrink-0 text-xs text-white/60">{CALL_SOURCE_LABEL[item.source]}</span>
         )}
-        <span aria-hidden="true" className="flex-shrink-0 text-[8px]">
+        <span aria-hidden="true" className="flex-shrink-0 text-xs">
           ▾
         </span>
       </button>
@@ -149,7 +149,7 @@ export function CallTypeMenu({
           >
             {GROUPS.map((g) => (
               <div key={g.group} role="group" aria-label={g.group} className="py-0.5">
-                <div className="px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-white/40">{g.group}</div>
+                <div className="px-2 pb-0.5 pt-1 text-xs font-semibold uppercase tracking-wide text-white/60">{g.group}</div>
                 {g.choices.map((c) => (
                   <button
                     key={c.value}

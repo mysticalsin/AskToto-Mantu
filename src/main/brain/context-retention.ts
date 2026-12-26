@@ -28,7 +28,27 @@ export function excludeConfidentialFromEntity<T extends { meetings: MeetingRef[]
       (key.endsWith('_provenance') || key === 'amount' || key === 'close_date')
     ) {
       const file = (value as Sourced).source_file
-      if (typeof file === 'string' && confidential.has(file)) out[key] = undefined
+      if (typeof file === 'string' && confidential.has(file)) {
+        out[key] = undefined
+        if (key === 'role_provenance') out.role = undefined
+        else if (key === 'org_provenance') out.account = undefined
+        else if (key === 'stage_provenance') out.stage = undefined
+        else if (key === 'sector_provenance') out.sector = undefined
+        else if (key === 'win_likelihood_band_provenance' || key === 'band_provenance') {
+          out.win_likelihood_band = undefined
+          out.band_evidence = undefined
+        } else if (key === 'velocity_provenance') {
+          out.velocity = undefined
+        }
+      } else if (Array.isArray((value as { superseded?: unknown }).superseded)) {
+        const prov = value as unknown as { superseded: Array<{ source_file?: unknown }> }
+        const filteredSuperseded = prov.superseded.filter(
+          (entry) => typeof entry?.source_file !== 'string' || !confidential.has(entry.source_file)
+        )
+        if (filteredSuperseded.length !== prov.superseded.length) {
+          out[key] = { ...prov, superseded: filteredSuperseded }
+        }
+      }
     }
   }
   return out as T

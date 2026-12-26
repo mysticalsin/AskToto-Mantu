@@ -146,6 +146,30 @@ describe('recordRetentionSkip', () => {
       expect.objectContaining({ skip_reason: 'unclassified' })
     )
   })
+
+  it('a meeting the user marked Personal is recorded as Personal, not as needing a call type', async () => {
+    const idx = { ingested: {}, revision: 0 } as unknown as BrainIndex
+    const marker = policySkipMarker('personal', { category: 'personal', source: 'user', confidence: 1 })
+    await recordRetentionSkip(marker, 'p.md', 'v1', [undefined, undefined], async (m) => m(idx))
+    expect(idx.ingested['p.md']).toMatchObject({
+      ok: true,
+      skipped: 'personal',
+      callType: { category: 'personal', source: 'user' }
+    })
+    expect(idx.ingested['p.md']?.needsClassification).toBeUndefined()
+  })
+
+  it('a Personal verdict from the model is recorded as Personal too', async () => {
+    const idx = { ingested: {}, revision: 0 } as unknown as BrainIndex
+    const marker = policySkipMarker('personal', { category: 'personal', source: 'model', confidence: 0.9 })
+    await recordRetentionSkip(marker, 'q.md', 'v1', [undefined, undefined], async (m) => m(idx))
+    expect(idx.ingested['q.md']).toMatchObject({
+      ok: true,
+      skipped: 'personal',
+      callType: { category: 'personal', source: 'model' }
+    })
+    expect(idx.ingested['q.md']?.needsClassification).toBeUndefined()
+  })
 })
 
 describe('reclassifyMeeting', () => {
@@ -185,15 +209,15 @@ describe('reclassifyMeeting', () => {
 describe('classifier feed: title, attendee domains and own domains', () => {
   const OWN = ['mantu.com']
   it('reads the title and the attendee domains from the meeting record', () => {
-    const md = fm({ title: '"Q3 renewal review"', attendees: '"Ana <ana@acme.com>, user@mantu.com"' }, 'x')
-    expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({
+    const md = fm({ title: '"Q3 renewal review"', attendees: '"Ana <ana@acme.com>, tony@mantu.com"' }, 'x')
+    expect(classifyMeetingDeterministic(md, OWN)).toEqual({
       category: 'sales',
-      subtype: 'renewal',
-      source: 'calendar'
+      source: 'calendar',
+      confidence: 0.8
     })
   })
   it('an internal-only invite is internal even with a customer keyword in the title', () => {
-    const md = fm({ title: '"Demo prep"', attendees: '"a@mantu.com, user@mantu.com"' }, 'x')
+    const md = fm({ title: '"Demo prep"', attendees: '"a@mantu.com, b@mantu.com"' }, 'x')
     expect(classifyMeetingDeterministic(md, OWN)).toMatchObject({ category: 'internal', source: 'calendar' })
     expect(classifyMeetingDeterministic(md, [])).not.toMatchObject({ category: 'internal' })
   })
@@ -213,6 +237,14 @@ describe('classifier feed: title, attendee domains and own domains', () => {
     expect(retentionGate(s, fm({ title: '"Candidate interview: Dev"' }, 'x'))?.retention_skipped).toBe(
       'employment_excluded'
     )
+  })
+
+  it('a generic stored mode yields to an interview title, and an explicit sales mode does not', () => {
+    setAdminBrainRetentionPolicy({ employment: 'exclude' })
+    const title = '"Candidate interview: Dev"'
+    expect(retentionGate(s, fm({ mode: '"general"', title }, 'x'))?.retention_skipped).toBe('employment_excluded')
+    expect(retentionGate(s, fm({ mode: '"meeting"', title }, 'x'))?.retention_skipped).toBe('employment_excluded')
+    expect(retentionGate(s, fm({ mode: '"sales"', title }, 'x'))).toBeNull()
   })
 })
 

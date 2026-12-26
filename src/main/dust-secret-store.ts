@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { localKeystoreExplicitlyForced } from './secrets'
 import { WINDOWS_POWERSHELL } from './win-security'
 
 const exec = promisify(execFile)
@@ -7,9 +8,10 @@ const exec = promisify(execFile)
 /**
  * Read the Dust CLI's OAuth session out of the OS secret store, cross-platform.
  *
- * The Dust CLI (`@dust-tt/dust-cli`) persists its session via keytar under service `dust-cli`, accounts
- * `access_token` / `workspace_sid` / `region` (also `refresh_token`, which we don't need — `dust status`
- * refreshes for us). keytar uses a different native store per OS, so the read is per-OS but always a
+ * The Dust CLI persists its session via keytar under service `dust-cli`, accounts
+ * `access_token` / `workspace_sid` / `region`. Connect CLI reads the first two and returns a boolean.
+ * It does not copy the token out, and it does not run `dust status` (that command rotates a refresh
+ * token). keytar uses a different native store per OS, so the read is per-OS but always a
  * native-module-free shell-out (exactly like the original macOS-only `security` path):
  *   - macOS   → Keychain generic password           → `security find-generic-password`
  *   - Windows → Credential Manager (CRED_TYPE_GENERIC, target "dust-cli/<account>") → PowerShell CredRead
@@ -37,14 +39,7 @@ function macAccessDenied(error: unknown): boolean {
 
 async function readMac(account: string, service: string): Promise<DustSecretRead> {
   try {
-    const { stdout } = await exec('security', [
-      'find-generic-password',
-      '-s',
-      service,
-      '-a',
-      account,
-      '-w'
-    ])
+    const { stdout } = await exec('security', ['find-generic-password', '-s', service, '-a', account, '-w'])
     return { value: stdout.trim() || null, accessDenied: false }
   } catch (error) {
     return { value: null, accessDenied: macAccessDenied(error) }
@@ -114,15 +109,24 @@ async function readWin(account: string, service: string): Promise<DustSecretRead
 
 async function readLinux(account: string, service: string): Promise<DustSecretRead> {
   try {
-    const { stdout } = await exec(
-      'secret-tool',
-      ['lookup', 'service', service, 'account', account],
-      { timeout: 15_000 }
-    )
+    const { stdout } = await exec('secret-tool', ['lookup', 'service', service, 'account', account], {
+      timeout: 15_000
+    })
     return { value: stdout.trim() || null, accessDenied: false }
   } catch {
     return { value: null, accessDenied: false }
   }
+}
+
+/**
+ * Whether the Dust CLI already has a usable session. Connect CLI uses this boolean only.
+ * The token stays in this module.
+ */
+export async function dustCliSignedIn(service: string = DUST_KEYCHAIN_SERVICE): Promise<boolean> {
+  const token = await readDustSecret('access_token', service)
+  if (token.accessDenied || !token.value) return false
+  const workspace = await readDustSecret('workspace_sid', service)
+  return !workspace.accessDenied && !!workspace.value
 }
 
 /** Read one field of the Dust CLI session (access_token / workspace_sid / region) from the OS store. */
@@ -130,6 +134,8 @@ export async function readDustSecret(
   account: string,
   service: string = DUST_KEYCHAIN_SERVICE
 ): Promise<DustSecretRead> {
+  // Dev/QA honour only the exact value 1. Production ignores it and still reads the OS store.
+  if (localKeystoreExplicitlyForced()) return { value: null, accessDenied: false }
   switch (process.platform) {
     case 'darwin':
       return readMac(account, service)

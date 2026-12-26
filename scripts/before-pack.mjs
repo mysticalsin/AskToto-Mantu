@@ -3,6 +3,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { leanSherpaForeignExcludes } from './lib/lean-sherpa-runtime.mjs'
+import {
+  ELECTRON_VITE_5_RUN_AS_NODE,
+  mainProcessBytecodeEnabled,
+  unsafeMainBytecodeExcludes
+} from './lib/bytecode-snapshot-policy.mjs'
+import { readFileSync } from 'node:fs'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
@@ -11,7 +17,7 @@ let leanPackageConfigured = false
 
 const ARCH_NAMES = { 0: 'ia32', 1: 'x64', 2: 'armv7l', 3: 'arm64', 4: 'universal' }
 // LS-2: the lean installer keeps sherpa-onnx-node, its own target's sherpa-onnx-<platform>-<arch> package and
-// out/main/parakeet-asr-host.* (the on-device Parakeet backup runtime). Foreign sherpa packages are excluded per target.
+// out/main/parakeet-asr-host.js (the on-device Parakeet backup runtime; never its .jsc). Foreign sherpa packages are excluded per target.
 const LEAN_EXCLUDES = [
   '!node_modules/@huggingface/transformers{,/**/*}',
   '!node_modules/@xenova/transformers{,/**/*}',
@@ -53,6 +59,25 @@ function appendExcludes(config, key, leanExcludes) {
   })
 }
 
+function excludeUnsafeMainBytecode(context) {
+  const electronVersion = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).devDependencies.electron
+  if (
+    mainProcessBytecodeEnabled({
+      electronVersion,
+      universal: process.env.ASKTOTO_MAC_UNIVERSAL === '1',
+      compiler: ELECTRON_VITE_5_RUN_AS_NODE
+    })
+  ) {
+    return
+  }
+  const config = context?.packager?.config
+  if (!config) return
+  const excludes = unsafeMainBytecodeExcludes()
+  appendExcludes(config, 'files', excludes)
+  if (config.mac) appendExcludes(config.mac, 'files', excludes)
+  if (config.win) appendExcludes(config.win, 'files', excludes)
+}
+
 function configureLeanBuilder(context, stageRoot, platform, arch) {
   const leanExcludes = [...LEAN_EXCLUDES, ...leanSherpaForeignExcludes(platform, arch)]
   const config = context.packager.config
@@ -92,6 +117,7 @@ export default async function beforePack(context) {
         stdio: 'inherit'
       })
       configureLeanBuilder(context, join(REPO_ROOT, 'build', 'lean-stage', 'resources'), platform, arch)
+      excludeUnsafeMainBytecode(context)
       leanPackageConfigured = true
     } else if (process.env.METIS_PACKAGE_ARCH !== arch) {
       throw new Error('One lean build invocation cannot mix package architectures')
@@ -119,6 +145,7 @@ export default async function beforePack(context) {
       throw new Error('The tracked full package profile marker must remain exactly {"schema":1,"profile":"full"}')
     }
   }
+  excludeUnsafeMainBytecode(context)
   if (runtimeAssetsChecked) return
   execFileSync(process.execPath, [join(SCRIPTS_DIR, 'check-runtime-assets.mjs')], {
     cwd: REPO_ROOT,

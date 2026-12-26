@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { chromium, type Browser } from 'playwright'
-import { createServer, type ViteDevServer } from 'vite'
+import type { ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loadTestPage, startTestServer } from '../../../test-helpers/vite-test-server'
 
 // Opt-in installed-browser check: run with ASKTOTO_BROWSER_QA=1 on a machine with Playwright Chromium.
 // This mounts the real onboarding component without launching Electron or touching a user profile.
@@ -19,16 +20,18 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const indexHtml = readFileSync(resolve(rendererRoot, 'index.html'), 'utf8')
     const bootChrome = indexHtml.match(/<div id="act1-boot-chrome">[\s\S]*?<\/div>/)?.[0]
     if (!bootChrome) throw new Error('Onboarding browser fixture cannot find the real static boot chrome')
-    server = await createServer({
-      root: rendererRoot,
-      configFile: false,
-      server: { host: '127.0.0.1', port: 0 },
-      plugins: [
-        {
-          name: 'onboarding-browser-test-entry',
-          configureServer(vite) {
-            vite.middlewares.use('/__onboarding_browser_test', async (_req, res) => {
-              const html = `<!doctype html><html class="exclusive-onboarding-boot"><head><meta charset="utf-8"></head><body>
+    const started = await startTestServer(
+      {
+        root: rendererRoot,
+        configFile: false,
+        // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+        cacheDir: '../../node_modules/.vite-tests/onboarding',
+        plugins: [
+          {
+            name: 'onboarding-browser-test-entry',
+            configureServer(vite) {
+              vite.middlewares.use('/__onboarding_browser_test', async (_req, res) => {
+                const html = `<!doctype html><html class="exclusive-onboarding-boot"><head><meta charset="utf-8"></head><body>
                 ${bootChrome}<div id="root"></div><script src="/act1-boot.js" defer></script><script type="module">
                 import React from 'react'
                 import { createRoot } from 'react-dom/client'
@@ -38,26 +41,106 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
                   React.createElement(OnboardingExperience, { onDone: () => {}, authReady: true, ...(window.__onboardingTestProps || {}) }))
                 if (!new URLSearchParams(location.search).has('manualMount')) window.__mountOnboardingBrowserTest()
                 </script></body></html>`
-              res.setHeader('content-type', 'text/html; charset=utf-8')
-              res.end(await vite.transformIndexHtml('/__onboarding_browser_test', html))
-            })
-          }
-        },
-        react(),
-        tailwindcss()
-      ],
-      resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    if (!address || typeof address === 'string') throw new Error('Vite browser test did not bind a port')
-    url = `http://127.0.0.1:${address.port}/__onboarding_browser_test`
+                res.setHeader('content-type', 'text/html; charset=utf-8')
+                res.end(await vite.transformIndexHtml('/__onboarding_browser_test', html))
+              })
+            }
+          },
+          react(),
+          tailwindcss()
+        ],
+        resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
+      },
+      ['/src/components/OnboardingExperience', '/src/styles.css']
+    )
+    server = started.server
+    url = `${started.origin}/__onboarding_browser_test`
     browser = await chromium.launch({ headless: true })
-  }, 30_000)
+  }, 180_000)
+
+  /** The page's own module sets the mount hook once all of its imports arrived. */
+  const openDemo = (page: import('playwright').Page, target: string): Promise<void> =>
+    loadTestPage(page, target, async () => {
+      await page.waitForLoadState('load')
+      await page.waitForFunction(() => '__mountOnboardingBrowserTest' in window, null, { timeout: 14_000 })
+    })
 
   afterAll(async () => {
     await browser?.close()
     await server?.close()
+  }, 30_000)
+
+  async function welcomeStays(page: import('playwright').Page): Promise<void> {
+    await page.getByRole('button', { name: 'Next', exact: true }).waitFor({ state: 'visible' })
+    await page.getByRole('button', { name: 'Next', exact: true }).click()
+    await page.getByText("You're in the meeting.").waitFor({ state: 'visible' })
+  }
+
+  /** Other bridge methods answer. Only speechPackState and interview load are the case under test. */
+  function installPartialBridge(page: import('playwright').Page, failing: boolean): Promise<void> {
+    return page.addInitScript((shouldThrow: boolean) => {
+      const ready = { status: 'ready', ready: true, progress: 100, label: 'Ready' }
+      const nothing = () => {
+        const done = Promise.resolve(undefined)
+        return Object.assign(() => undefined, {
+          then: done.then.bind(done),
+          catch: done.catch.bind(done),
+          finally: done.finally.bind(done)
+        })
+      }
+      const base: Record<string, unknown> = {
+        asrAssetsEnsure: async () => ready,
+        asrAssetsStatus: async () => ready,
+        onImportAssetsProgress: () => () => undefined
+      }
+      if (shouldThrow) {
+        base.speechPackState = () => {
+          throw new Error('speech pack down')
+        }
+        base.onboardingInterview = {
+          load: () => {
+            throw new Error('interview down')
+          }
+        }
+      } else {
+        base.onboardingInterview = {}
+      }
+      ;(window as unknown as { toto: unknown }).toto = new Proxy(base, {
+        get(target, key) {
+          if (key === 'speechPackState' && !('speechPackState' in target)) return undefined
+          if (key in target) return target[key]
+          return nothing
+        }
+      })
+    }, failing)
+  }
+
+  it('keeps Welcome mounted when speechPackState and onboardingInterview.load are missing', async () => {
+    const page = await browser.newPage()
+    page.on('pageerror', (error) => {
+      console.log('PAGEERROR ' + error.message)
+    })
+    try {
+      await installPartialBridge(page, false)
+      await openDemo(page, url)
+      await welcomeStays(page)
+    } finally {
+      await page.close()
+    }
+  }, 30_000)
+
+  it('keeps Welcome mounted when speechPackState and onboardingInterview.load throw', async () => {
+    const page = await browser.newPage()
+    page.on('pageerror', (error) => {
+      console.log('PAGEERROR ' + error.message)
+    })
+    try {
+      await installPartialBridge(page, true)
+      await openDemo(page, url)
+      await welcomeStays(page)
+    } finally {
+      await page.close()
+    }
   }, 30_000)
 
   it('removes the static Next when React mounts, so it cannot be clicked behind the real Next', async () => {
@@ -68,12 +151,10 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
-          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).waitFor({ state: 'visible' })
       expect(await page.locator('#act1-boot-next').count()).toBe(0)
       expect(await page.locator('button.onboard-cta').count()).toBe(1)
@@ -92,12 +173,10 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
-          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(`${url}?manualMount`)
+      await openDemo(page, `${url}?manualMount`)
       await page.locator('#act1-boot-next').click()
       expect(await page.locator('#act1-boot-next').count()).toBe(0)
       await page.evaluate(() =>
@@ -124,12 +203,10 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
-          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).click()
       await page.getByRole('button', { name: 'Continue' }).click()
       await page
@@ -154,12 +231,10 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
           ;(window as unknown as { toto: unknown }).toto = {
             asrAssetsEnsure: async () => ready,
             asrAssetsStatus: async () => ready,
-            // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-            speechPackState: async () => ({}),
             onImportAssetsProgress: () => () => {}
           }
         })
-        await page.goto(url)
+        await openDemo(page, url)
         await page.getByRole('button', { name: 'Next', exact: true }).click()
         await page.getByText("You're in the meeting.").waitFor({ state: 'visible' })
         await page.getByRole('button', { name: 'Continue' }).click()
@@ -174,7 +249,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         }
         await page.getByRole('button', { name: 'Next', exact: true }).click()
         await page
-          .getByRole('heading', { name: 'Where should Métis sit?' })
+          .getByRole('heading', { name: 'How should Métis look?' })
           .waitFor({ state: 'visible', timeout: 5_000 })
       } finally {
         await page.close()
@@ -206,16 +281,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         const base: Record<string, unknown> = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
-          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {},
-          // G56: the role interview asks main whether it can run; signed out it answers "unavailable".
-          onboardingInterview: {
-            load: async () => ({ ok: false, reason: 'unavailable' }),
-            save: async () => ({ ok: false, reason: 'unavailable' }),
-            discard: async () => ({ ok: false, reason: 'unavailable' }),
-            setupEnded: async () => ({ ok: false, reason: 'unavailable' })
-          },
           localModelsList: async () => [],
           getPermissions: async () => {
             calls.reads += 1
@@ -247,7 +313,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
       })
       type Calls = { requests: (string | null)[]; reads: number; micOpens: number }
       const calls = (): Promise<Calls> => page.evaluate(() => (window as unknown as { __c26: Calls }).__c26)
-      await page.goto(url)
+      await openDemo(page, url)
       const rowContinue = page.getByRole('button', { name: 'Continue', exact: true })
       // Microphone, then Meeting audio & screen (the rows land staggered).
       await rowContinue.nth(1).waitFor({ state: 'visible', timeout: 10_000 })
@@ -275,12 +341,10 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ;(window as unknown as { toto: unknown }).toto = {
           asrAssetsEnsure: async () => ready,
           asrAssetsStatus: async () => ready,
-          // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-          speechPackState: async () => ({}),
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).click()
       await page.getByRole('button', { name: 'Continue' }).click()
       await page.getByRole('heading', { name: 'Here’s what that looks like.' }).waitFor({ state: 'visible' })
@@ -291,7 +355,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
       })
 
       for (let i = 0; i < 4; i++) await page.getByRole('button', { name: 'Next', exact: true }).click()
-      await page.getByRole('heading', { name: 'Where should Métis sit?' }).waitFor({ state: 'visible', timeout: 5_000 })
+      await page.getByRole('heading', { name: 'How should Métis look?' }).waitFor({ state: 'visible', timeout: 5_000 })
     } finally {
       await page.close()
     }
@@ -318,16 +382,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const base: Record<string, unknown> = {
       asrAssetsEnsure: async () => ready,
       asrAssetsStatus: async () => ready,
-      // The scene reads the package profile on mount; an absent projection is the historical (full) UI.
-      speechPackState: async () => ({}),
       onImportAssetsProgress: () => () => {},
-      // G56: the role interview asks main whether it can run; signed out it answers "unavailable".
-      onboardingInterview: {
-        load: async () => ({ ok: false, reason: 'unavailable' }),
-        save: async () => ({ ok: false, reason: 'unavailable' }),
-        discard: async () => ({ ok: false, reason: 'unavailable' }),
-        setupEnded: async () => ({ ok: false, reason: 'unavailable' })
-      },
       localModelsList: async () => [],
       getPermissions: async () => perms,
       requestPermissionsUpfront: async () => perms
@@ -359,7 +414,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     managedKeys: [] as string[],
     mode: 'general',
     providerReady: true,
-    provider: 'cloudflare',
+    provider: 'anthropic',
     asrEngine: 'auto',
     localSpeechPack: 'offered',
     localLlm: { enabled: false, modelId: 'x' },
@@ -374,7 +429,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     try {
       await page.addInitScript(SETUP_INIT, null)
       await page.addInitScript(() => localStorage.removeItem('metis.onboarding.resumeSetup'))
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).click()
       await page.getByText("You're in the meeting.").waitFor({ state: 'visible' })
       await page.waitForFunction(() => document.activeElement?.closest('.onboard-tour-slot') != null)
@@ -393,7 +448,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const page = await browser.newPage({ viewport: { width: 1280, height: 400 }, reducedMotion: 'reduce' })
     try {
       await page.addInitScript(SETUP_INIT, SETTINGS)
-      await page.goto(url)
+      await openDemo(page, url)
       const cont = page.getByRole('button', { name: /^Continue( anyway)?$/ }).last()
       await cont.waitFor({ state: 'attached', timeout: 10_000 })
       await page.waitForTimeout(1_500)
@@ -426,80 +481,13 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
     try {
       await page.addInitScript(SETUP_INIT, { ...SETTINGS, managedKeys: ['screenAsk'] })
-      await page.goto(url)
+      await openDemo(page, url)
       const toggle = page.getByRole('switch', { name: 'Let Métis see your screen when you ask' })
       await toggle.waitFor({ state: 'visible', timeout: 10_000 })
       expect(await toggle.isDisabled()).toBe(true)
       await page.getByText('Managed by your organization.').first().waitFor({ state: 'visible' })
       await toggle.click({ force: true })
       expect(await page.evaluate(() => (window as unknown as { __patches: unknown[] }).__patches.length)).toBe(0)
-    } finally {
-      await page.close()
-    }
-  }, 30_000)
-
-  it('G56: the role interview sits between personalize and Ready, and Skip setup leaves it cleanly', async () => {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
-    try {
-      await page.addInitScript(SETUP_INIT, SETTINGS)
-      await page.addInitScript(() => {
-        // Signed in with an open memory partition: main answers the interview's load with a fresh, unanswered doc.
-        const w = window as unknown as {
-          toto: Record<string, unknown>
-          __onboardingTestProps: Record<string, unknown>
-          __interview: { discards: number; done: number }
-        }
-        const calls = { discards: 0, done: 0 }
-        w.__interview = calls
-        const api = {
-          load: async () => ({
-            ok: true,
-            view: { status: 'in-progress', step: 0, answers: {}, drafts: [], createdIds: [] }
-          }),
-          save: async () => ({ ok: true }),
-          discard: async () => {
-            calls.discards += 1
-            return { ok: true }
-          },
-          setupEnded: async () => ({ ok: true })
-        }
-        const inner = w.toto
-        w.toto = new Proxy(inner, { get: (t, k: string) => (k === 'onboardingInterview' ? api : t[k]) })
-        w.__onboardingTestProps = {
-          ...w.__onboardingTestProps,
-          onDone: async () => {
-            calls.done += 1
-          }
-        }
-      })
-      await page.goto(url)
-      // Setup -> personalize (consent required) -> the interview scene instead of Ready.
-      await page
-        .getByRole('button', { name: /^Continue( anyway)?$/ })
-        .last()
-        .click({ timeout: 10_000 })
-      await page.getByRole('checkbox').check()
-      await page.getByRole('button', { name: 'Continue', exact: true }).click()
-      await page.getByRole('heading', { name: 'What do you do?' }).waitFor({ state: 'visible', timeout: 10_000 })
-      expect(await page.getByText('A few quick questions').count()).toBe(1)
-      expect(await page.getByLabel(/^1 of \d+$/).count()).toBe(1)
-      // Continue is held until the question is answered; answering moves to the next question.
-      expect(await page.getByRole('button', { name: 'Continue', exact: true }).isDisabled()).toBe(true)
-      await page.getByRole('button', { name: 'Consulting', exact: true }).click()
-      await page.getByRole('button', { name: 'Continue', exact: true }).click()
-      await page.getByRole('heading', { name: 'Which meetings fill your week?' }).waitFor({ state: 'visible' })
-      // The interview is not a trap: Skip setup is offered here, clears the interview and finishes.
-      await page.getByRole('button', { name: 'Skip setup' }).click()
-      await page.getByRole('button', { name: 'Skip', exact: true }).click()
-      await page.waitForFunction(
-        () => (window as unknown as { __interview: { done: number } }).__interview.done === 1,
-        undefined,
-        { timeout: 10_000 }
-      )
-      const discards = await page.evaluate(
-        () => (window as unknown as { __interview: { discards: number } }).__interview.discards
-      )
-      expect(discards).toBe(1)
     } finally {
       await page.close()
     }

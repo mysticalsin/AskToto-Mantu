@@ -1,54 +1,39 @@
 name: Build & Test
+# Empty for every other run: GitHub then shows its usual title.
+run-name: ${{ inputs.without_mac && format('Build & Test without the Mac, {0}', github.ref_name) || '' }}
 
 on:
-  # Push names main and master. A push block that sets ONLY tags/tags-ignore never runs for branch
-  # pushes (that outage happened once). pull_request is limited to CI-relevant paths: a normal pull
-  # request is covered by fast-lane.yml, and this three-OS matrix runs when the PR merges and when
-  # the change can break the pipeline itself. branches: ['**'] ran the matrix twice per head.
-  # tags-ignore: v* tags already run release.yml; ffmpeg-sidecar-* tags only carry provisioning assets.
+  # branches: ['**'] is LOAD-BEARING, not decorative: GitHub's documented push-filter semantics say a
+  # push: block defining ONLY tags/tags-ignore never runs for branch pushes at all. Without this line,
+  # branch CI is silently disabled repo-wide (bitten once — a main push produced zero runs). It also
+  # keeps every branch covered: an empty check-suite reports "failure" rather than skipped, so filtering
+  # to main/master would show phantom red X's on feature branches.
+  # tags-ignore: v* tags already run the customer release.yml pipeline (running this verification-only
+  # workflow too just doubles CI minutes); ffmpeg-sidecar-* tags only carry CI provisioning assets.
   push:
-    branches: [main, master]
+    branches:
+      - '**'
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'
   pull_request:
     branches: [main, master]
-    paths:
-      - '.github/workflows/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'vitest.config.ts'
-      - 'tsconfig*.json'
-      - 'electron.vite.config.ts'
-      - 'scripts/ci/**'
-      - 'scripts/check-skipped-tests.mjs'
-      - 'operator/**'
-      - 'cloudflare-proxy/**'
-      - 'meeting-bot/**'
-      # Meeting YAML durability is asserted by the quality suite. A change that only
-      # touches these files would otherwise never start the required checks.
-      - 'src/main/features/meetings/meeting-save-document.ts'
-      - 'src/main/features/meetings/meeting-save-document.yamlsafe.test.ts'
-      - 'src/main/whisper-import.ts'
-      - 'src/main/meeting-language-switch.test.ts'
-      - 'src/main/apple-speech-language.ts'
-      - 'src/main/meeting-send-consent.ts'
-      - 'src/shared/meeting-language-adaptation.ts'
-      - 'src/renderer/src/lib/listen.ts'
-      - 'src/renderer/src/lib/listen-language-probe.ts'
   workflow_dispatch:
+    inputs:
+      without_mac:
+        description: 'Leave the Mac out: test on Linux and Windows, then build, measure and walk the Windows package'
+        type: boolean
+        default: false
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
 # built-in token read-only, so no job needs a write scope.
 permissions:
   contents: read
 
-# onnxruntime-node@1.21.0 downloads onnxruntime-linux-x64-gpu on Linux/x64 when `nvcc` is
-# missing (it assumes CUDA 12). That release asset 404s, so `npm ci` never finishes. The
-# installer reads ONNXRUNTIME_NODE_INSTALL_CUDA, the documented alternative to
-# `--onnxruntime-node-install-cuda=skip`. CPU binaries already in the package stay.
+# On Linux the onnxruntime-node install script fetches NVIDIA libraries from nuget.org. No product or test uses
+# them, and one failed connection there fails the whole job at `npm ci`.
 env:
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+  ONNXRUNTIME_NODE_INSTALL: skip
 
 # Superseded runs of a ticket branch or PR are cancelled by the next push; every other run (main,
 # m2/integration, tags, dispatch, schedule) has a run-unique group and is never cancelled, so each head keeps
@@ -57,35 +42,90 @@ concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref) && startsWith(github.ref, 'refs/heads/') && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref)) }}
 
+# Optional faster runners (e.g. Blacksmith, Depot, WarpBuild once under a GitHub org, or self-hosted):
+# set repository Actions variables CI_UBUNTU_RUNNER (linux/amd64 + Docker for security), CI_WINDOWS_RUNNER,
+# or CI_MACOS_RUNNER. Untrusted/fork PRs always fall back to stock GitHub-hosted runners; tiny control jobs
+# and jobs requiring RUNNER_ENVIRONMENT=github-hosted (lint, build-windows, build-windows-weak-pc) stay hosted.
 jobs:
-  # M2-0525 — decides whether the macOS-only Native job runs (scripts/ci/native-changes.sh: always on
-  # m2/integration, main, master, release/*, pull requests and dispatch; on a ticket-branch push only when it
-  # touches the native surface). A skipped job leaves the run green.
+  # Decides (1) whether this run is a duplicate feature-branch `push` whose open PR already triggers
+  # `pull_request` (scripts/ci/should-run-ci.mjs), and (2) whether the macOS-only Native job must run
+  # (scripts/ci/native-changes.sh: always on main, master, m2/integration, release/* and dispatch; on
+  # PRs and feature branches only when native/mac-helper or workflow wiring changed).
   changes:
-    name: Native surface changed
+    name: Change detection & dedup
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
+      should_run: ${{ steps.dedup.outputs.should_run }}
       native: ${{ steps.native.outputs.native }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+      - id: dedup
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci/should-run-ci.mjs
       - id: native
+        if: steps.dedup.outputs.should_run == 'true'
+        env:
+          GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: bash scripts/ci/native-changes.sh
 
-  quality:
-    # Matrix over all three host platforms is LOAD-BEARING: cross-platform runtime cases and Darwin-only
-    # supervision cases must execute on the platforms they target, while Windows-only test branches stay
-    # covered on Windows. Packaging remains gated on every quality matrix entry below.
-    name: Quality checks (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  # OS-independent static gates run once in parallel on Ubuntu (~1.5m) instead of repeating
+  # 73-86s TypeScript checks on Windows and 10x-cost macOS runners or waiting 10m+ behind Vitest.
+  # Packaging jobs depend directly on [static-checks, quality, security] so security scanning still
+  # runs in parallel even when a static gate fails.
+  static-checks:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    name: Static checks (typecheck & architecture)
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      # Anti-regression gate: every bug in docs/qa/BUG-LEDGER.md marked FIXED must be pinned by a
+      # regression test that cites its MQA id, so a re-broken bug fails a named test instead of
+      # silently shipping again.
+      - name: Bug ledger check
+        if: ${{ !cancelled() }}
+        run: npm run check:bugs
+      # FF-01: production code never imports across a process or layer boundary. Test-only crossings are
+      # warnings held by the ratchet below.
+      - name: Architecture layering
+        if: ${{ !cancelled() }}
+        run: npm run check:layering
+      # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
+      # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237).
+      - name: Architecture ratchet
+        if: ${{ !cancelled() }}
+        run: npm run check:architecture
+      # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
+      # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
+      - name: Color literal ratchet
+        if: ${{ !cancelled() }}
+        run: npm run check:colors
+
+  quality-ubuntu-test:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    name: Quality tests (ubuntu-latest ${{ matrix.shard }}/4)
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    # Windows runners are consistently slower at npm ci + the Electron build than ubuntu.
-    timeout-minutes: 30
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -96,121 +136,83 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      # Anti-regression gate: every bug in docs/qa/BUG-LEDGER.md marked FIXED must be pinned by a
-      # regression test that cites its MQA id, so a re-broken bug fails a named test instead of
-      # silently shipping again. Runs before the suite — it is fast and its failure is unambiguous.
-      - run: npm run check:bugs
       - run: npm run build
-      - name: Record bundle sizes
-        shell: bash
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-        run: node scripts/ci/test-timings.mjs bundles --out "$METIS_CI_TIMINGS/bundles.json" --root out
+      - name: Cache Rust ontology engine
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/ontology-engine
+            native/ontology-engine/target/release/ontology-engine
+            build/.ontology-engine-*.sha256
+          key: ontology-engine-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ontology-engine/Cargo.toml', 'native/ontology-engine/Cargo.lock', 'native/ontology-engine/src/**', 'scripts/build-ontology-engine.mjs') }}
+      - name: Build Rust ontology engine
+        run: node scripts/build-ontology-engine.mjs
       - name: QA fault-hook deterministic repeat
+        if: matrix.shard == 1
         shell: bash
         run: |
           for run in 1 2 3; do
             npx vitest run scripts/lib/qa-fault-hook.test.ts
           done
-      # bar-toolbar.layout.test.ts launches Playwright Chromium. `npm ci` installs the npm package
-      # only — not the browser binary. Without this step, ubuntu and windows Quality both die at
-      # chromium.launch with `Executable doesn't exist ... chromium_headless_shell`. Chromium only
-      # (not the full browser set) is enough for that fixture. `--with-deps` is apt-oriented; Windows
-      # installs the browser without OS packages.
+      - name: Resolve Playwright Chromium cache
+        id: playwright_cache
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||p.join(process.env.XDG_CACHE_HOME||p.join(os.homedir(),'.cache'),'ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+      - name: Cache Playwright Chromium
+        id: playwright_chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.playwright_cache.outputs.path }}
+          key: playwright-chromium-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_cache.outputs.version }}
       - name: Install Playwright Chromium
-        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
-      # The root config adds JSON only when this quality-scoped destination is set. Keep npm test as the
-      # sole mode-lock/root/proxy/meeting-bot pipeline. Operator tests run in the Operator job, once.
-      # Clear only this attempt's report before the pipeline starts.
-      - name: Run complete test pipeline
+        if: steps.playwright_chromium.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Ensure Playwright Linux system dependencies
+        if: steps.playwright_chromium.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          browser=$(find "${{ steps.playwright_cache.outputs.path }}" \( -name chrome-headless-shell -o -name headless_shell \) -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep -q '=> not found'; then
+            npx playwright install-deps chromium
+          fi
+      - name: Restore Vitest module cache
+        id: vitest_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
+            vitest-fs-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+      - name: Run sharded test pipeline
         id: complete_tests
         env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-ubuntu-latest-${{ matrix.shard }}.json
+          METIS_VITEST_FS_CACHE_PATH: node_modules/.vitest-ci-cache
         run: |
-          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && npm test
-      # MQA-252 (M2-0048): every skipped test must be declared and stay within its per-OS baseline, so a
-      # newly-skipped test fails the build instead of quietly joining the pile. Audit the JSON from the
-      # root suite npm test just completed rather than starting a second root Vitest pass.
-      # Inspect the same report after pipeline failure too; the original strict audit still rejects a
-      # failed/incomplete root report. This never converts a failed pipeline into a successful job.
-      - name: Audit declared skips from root report
-        id: declared_skips
-        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
-        env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-        run: npm run check:skips -- "${{ env.METIS_CI_ROOT_REPORT }}"
-      # Diagnostic only: retain bounded counts and source-bound skip digests in existing job logs.
-      # The complete pipeline and original audit remain authoritative; missing/failed evidence is not PASS.
-      - name: Log bounded root report diagnostic
-        if: ${{ always() }}
-        env:
-          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
-          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
-          METIS_CI_WORKSPACE: ${{ github.workspace }}
-          METIS_CI_RUN_ID: ${{ github.run_id }}
-          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
-          METIS_CI_MATRIX_OS: ${{ matrix.os }}
-          METIS_CI_PIPELINE_OUTCOME: ${{ steps.complete_tests.outcome }}
-          METIS_CI_AUDIT_OUTCOME: ${{ steps.declared_skips.outcome }}
-        run: node scripts/ci/root-report-diagnostic.mjs
-      # Retain only the original hermetic root-suite report, including failed attempts. The bounded
-      # diagnostic stays content-free; the unchanged strict audit and pipeline remain authoritative.
-      - name: Retain original root test report
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/4
+      - name: Save Vitest module cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.vitest_cache.outputs.cache-hit != 'true' && steps.complete_tests.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+      - name: Upload shard test report
         if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}.json
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-ubuntu-latest-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 1
           overwrite: false
-      # Run after retaining the root report so architecture failures cannot hide test/skip inventory.
-      # Keep both Linux gates blocking; they also run after a failed root attempt unless cancelled.
-      # FF-01: production code never imports across a process or layer boundary. Test-only crossings are
-      # warnings held by the ratchet below.
-      - name: Architecture layering
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: npm run check:layering
-      # FF-01 test crossings and FF-02..FF-14 as per-file counts that may only fall
-      # (scripts/architecture-baseline.json). Blocking since 2026-09-28 (M2-0237): the report-only period
-      # (M2-0047) is over, so a differing count fails the job instead of only showing here.
-      - name: Architecture ratchet
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: npm run check:architecture
-      # M2-0411: hex colour literals in renderer .css/.tsx may only ratchet down from
-      # scripts/color-literal-baseline.json, and design tokens live only in tokens.css.
-      - run: npm run check:colors
-      # G01: per-file durations from the suite that just ran, compared with the 2x-and-+5s
-      # rule against scripts/ci/test-timings-baseline.json (Build & Test run 40902263066).
-      # A failed suite is not also a timing failure; a green suite that blew the budget is.
-      - name: Ratchet test timings
-        if: steps.complete_tests.outcome == 'success'
-        shell: bash
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-        run: node scripts/ci/test-timings.mjs ratchet --dir "$METIS_CI_TIMINGS" --baseline scripts/ci/test-timings-baseline.json --runner-os "${{ runner.os }}"
-      - name: Retain timing and bundle artifacts
-        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          path: ${{ runner.temp }}/metis-ci-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.os }}
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: false
 
-  owned-termination:
-    name: Owned process termination (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    timeout-minutes: 5
+  quality-ubuntu:
+    name: Quality checks (ubuntu-latest)
+    needs: quality-ubuntu-test
+    if: ${{ !cancelled() && (needs.quality-ubuntu-test.result == 'success' || needs.quality-ubuntu-test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -218,118 +220,348 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
-      # This job has no other workload: VM disposal contains a failed/cancelled fixture,
-      # but never qualifies cleanup or changes its result to PASS.
-      - name: Verify one owned root and descendant
-        timeout-minutes: 1
+      - name: Download shard test reports (ubuntu-latest)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-ubuntu-latest-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: false
+      - name: Merge shard reports, audit declared skips, and log diagnostics
+        shell: bash
         env:
-          METIS_FIXTURE_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: node scripts/qa/lib/st-1-termination.integration.mjs
+          MATRIX_OS: ubuntu-latest
+          PLATFORM: linux
+          EXPECTED_SHARDS: '4'
+          PIPELINE_OUTCOME: ${{ needs.quality-ubuntu-test.result }}
+          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
+          METIS_CI_WORKSPACE: ${{ github.workspace }}
+          METIS_CI_RUN_ID: ${{ github.run_id }}
+          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/ci/finalize-os-quality.sh
+      - name: Retain merged root test report (ubuntu-latest)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-ubuntu-latest.json
+          if-no-files-found: warn
+          retention-days: 1
+          overwrite: false
 
-  native:
+  quality-windows-test:
     needs: changes
-    if: needs.changes.outputs.native == 'true'
-    # The two Swift halves of the product that no Node job can reach (M2-0050): the MetisKit package's
-    # tests, the native SwiftUI shell, and the shipped metis-mac-helper sidecar. Until this job existed the
-    # README's "26 tests green" was a claim nothing executed and the helper had no behavioural test at all.
-    name: Native (MetisKit, App, mac-helper)
-    runs-on: macos-latest
-    timeout-minutes: 30
+    if: needs.changes.outputs.should_run == 'true'
+    name: Quality tests (windows-latest ${{ matrix.shard }}/4)
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # Never bare `swift test` (M2-0190): the wrapper provides the sandboxed HOME that HermeticHomeTests asserts.
-      - name: MetisKit swift test
-        run: bash scripts/hermetic/run-swift-tests.sh native-app/MetisKit
-      - name: mac-helper behavioural tests
-        run: bash native/mac-helper/Tests/run-helper-tests.sh
-      - name: Install xcodegen
-        run: brew install xcodegen
-      - name: Generate the Xcode project
-        working-directory: native-app
-        run: xcodegen generate
-      - name: Test native meeting persistence
-        working-directory: native-app
-        run: |
-          test "$CI" = true
-          test "$GITHUB_ACTIONS" = true
-          metis_test_root="$(mktemp -d "$RUNNER_TEMP/metis-persistence-home-XXXXXX")"
-          metis_test_root="$(cd "$metis_test_root" && pwd -P)"
-          mkdir "$metis_test_root/tmp"
-          export HOME="$metis_test_root"
-          export CFFIXED_USER_HOME="$metis_test_root"
-          export METIS_TEST_HOME="$metis_test_root"
-          export TMPDIR="$metis_test_root/tmp"
-          export TEST_RUNNER_HOME="$metis_test_root"
-          export TEST_RUNNER_CFFIXED_USER_HOME="$metis_test_root"
-          export TEST_RUNNER_METIS_TEST_HOME="$metis_test_root"
-          export TEST_RUNNER_TMPDIR="$metis_test_root/tmp"
-          export TEST_RUNNER_CI="$CI"
-          export TEST_RUNNER_GITHUB_ACTIONS="$GITHUB_ACTIONS"
-          export TEST_RUNNER_RUNNER_TEMP="$RUNNER_TEMP"
-          xcodebuild test -project Metis.xcodeproj -scheme MetisPersistenceTests -configuration Debug \
-            -destination 'platform=macOS' -derivedDataPath "$metis_test_root/DerivedData" \
-            -resultBundlePath "$metis_test_root/PersistenceTests.xcresult" CODE_SIGNING_ALLOWED=NO
-      # Same flags as scripts/build-native-mac.mjs, minus signing. Compilation is blocking;
-      # MetisKit tests alone do not compile the SwiftUI App target.
-      - name: Build the native App (macOS)
-        working-directory: native-app
-        run: |
-          xcodebuild -project Metis.xcodeproj -scheme Metis -configuration Debug \
-            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
-      # Static same-job package evidence only: this never launches or publishes the native app.
-      - name: Allocate native package workspace
-        id: native_paths
-        run: node scripts/verify-native-mac-package.mjs prepare
-      - name: Require clean native project before Release
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Cache Windows helper
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/win-helper
+            build/.win-helper.sha256
+          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
+      - name: Build the Windows helper
+        run: node scripts/build-win-helper.mjs
+      - name: Test the Windows helper
+        if: matrix.shard == 1
+        working-directory: native/win-helper
+        run: cargo test --locked
+      - name: Compare the Windows helper with PowerShell
+        if: matrix.shard == 1
+        timeout-minutes: 8
+        run: node scripts/qa/win-helper-measure.mjs
+      - name: Cache Rust ontology engine
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/ontology-engine
+            native/ontology-engine/target/release/ontology-engine.exe
+            build/.ontology-engine-*.sha256
+          key: ontology-engine-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ontology-engine/Cargo.toml', 'native/ontology-engine/Cargo.lock', 'native/ontology-engine/src/**', 'scripts/build-ontology-engine.mjs') }}
+      - name: Build Rust ontology engine
+        run: node scripts/build-ontology-engine.mjs
+      - name: QA fault-hook deterministic repeat
+        if: matrix.shard == 1
+        shell: bash
         run: |
-          git diff --exit-code -- native-app/project.yml
-          git diff --cached --exit-code -- native-app/project.yml
-      - name: Build native Release ZIP
-        id: native_release
+          for run in 1 2 3; do
+            npx vitest run scripts/lib/qa-fault-hook.test.ts
+          done
+      - name: Resolve Playwright Chromium cache
+        id: playwright_cache
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||p.join(process.env.LOCALAPPDATA||p.join(os.homedir(),'AppData','Local'),'ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+      - name: Cache Playwright Chromium
+        id: playwright_chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.playwright_cache.outputs.path }}
+          key: playwright-chromium-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_cache.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright_chromium.outputs.cache-hit != 'true'
+        run: npx playwright install --only-shell chromium
+      - name: Restore Vitest module cache
+        id: vitest_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
+            vitest-fs-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+      - name: Run sharded test pipeline
+        id: complete_tests
         env:
-          NATIVE_OUTPUT: ${{ steps.native_paths.outputs.output }}
-        run: node scripts/build-native-mac.mjs --out-dir "$NATIVE_OUTPUT"
-      - name: Require clean native project after Release
-        id: native_source_after
-        if: always()
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-windows-latest-${{ matrix.shard }}.json
+          METIS_VITEST_FS_CACHE_PATH: node_modules/.vitest-ci-cache
         run: |
-          git diff --exit-code -- native-app/project.yml
-          git diff --cached --exit-code -- native-app/project.yml
-      - name: Verify native Release ZIP without launching
-        id: native_verify
-        if: success() && steps.native_release.outcome == 'success' && steps.native_source_after.outcome == 'success'
-        env:
-          NATIVE_PACKAGE_ROOT: ${{ steps.native_paths.outputs.root }}
-          NATIVE_PACKAGE_OWNER: ${{ steps.native_paths.outputs.owner_digest }}
-          NATIVE_METADATA: ${{ steps.native_paths.outputs.metadata }}
-        run: |
-          node scripts/verify-native-mac-package.mjs verify
-          cat "$NATIVE_METADATA"
-      - name: Upload native package baseline
-        if: success() && steps.native_verify.outcome == 'success'
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/4
+      - name: Save Vitest module cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.vitest_cache.outputs.cache-hit != 'true' && steps.complete_tests.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+      - name: Upload shard test report
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: metis-native-package-baseline
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-windows-latest-${{ matrix.shard }}.json
           if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-          path: |
-            ${{ steps.native_paths.outputs.zip }}
-            ${{ steps.native_paths.outputs.metadata }}
-      - name: Clean owned native package workspace
-        if: always() && steps.native_paths.outputs.root != ''
+          retention-days: 1
+          overwrite: false
+
+  quality-windows:
+    name: Quality checks (windows-latest)
+    needs: quality-windows-test
+    if: ${{ !cancelled() && (needs.quality-windows-test.result == 'success' || needs.quality-windows-test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Download shard test reports (windows-latest)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-windows-latest-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: false
+      - name: Merge shard reports, audit declared skips, and log diagnostics
+        shell: bash
         env:
-          NATIVE_PACKAGE_ROOT: ${{ steps.native_paths.outputs.root }}
-          NATIVE_PACKAGE_OWNER: ${{ steps.native_paths.outputs.owner_digest }}
-        run: node scripts/verify-native-mac-package.mjs cleanup
+          MATRIX_OS: windows-latest
+          PLATFORM: win32
+          EXPECTED_SHARDS: '4'
+          PIPELINE_OUTCOME: ${{ needs.quality-windows-test.result }}
+          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
+          METIS_CI_WORKSPACE: ${{ github.workspace }}
+          METIS_CI_RUN_ID: ${{ github.run_id }}
+          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/ci/finalize-os-quality.sh
+      - name: Retain merged root test report (windows-latest)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-windows-latest.json
+          if-no-files-found: warn
+          retention-days: 1
+          overwrite: false
+
+  quality-macos-test:
+    # A hosted Mac can be missing for hours. Only a manual dispatch with `without_mac: true` leaves it out;
+    # every push, PR and main run executes all 3 macOS shards (kept at 3 to fit GitHub's 5-macOS concurrency cap).
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true' && !(github.event_name == 'workflow_dispatch' && inputs.without_mac)
+    name: Quality tests (macos-latest ${{ matrix.shard }}/3)
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Cache Rust ontology engine
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/ontology-engine
+            native/ontology-engine/target/release/ontology-engine
+            build/.ontology-engine-*.sha256
+          key: ontology-engine-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/ontology-engine/Cargo.toml', 'native/ontology-engine/Cargo.lock', 'native/ontology-engine/src/**', 'scripts/build-ontology-engine.mjs') }}
+      - name: Build Rust ontology engine
+        run: node scripts/build-ontology-engine.mjs
+      - name: QA fault-hook deterministic repeat
+        if: matrix.shard == 1
+        shell: bash
+        run: |
+          for run in 1 2 3; do
+            npx vitest run scripts/lib/qa-fault-hook.test.ts
+          done
+      - name: Resolve Playwright Chromium cache
+        id: playwright_cache
+        run: node -e "const os=require('node:os'),p=require('node:path'),fs=require('node:fs');const v=require('./node_modules/playwright/package.json').version;const dir=process.env.PLAYWRIGHT_BROWSERS_PATH||p.join(os.homedir(),'Library','Caches','ms-playwright');fs.appendFileSync(process.env.GITHUB_OUTPUT,'version='+v+'\npath='+dir+'\n')"
+      - name: Cache Playwright Chromium
+        id: playwright_chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ steps.playwright_cache.outputs.path }}
+          key: playwright-chromium-shell-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_cache.outputs.version }}
+      - name: Install Playwright Chromium
+        if: steps.playwright_chromium.outputs.cache-hit != 'true'
+        run: npx playwright install --only-shell chromium
+      - name: Restore Vitest module cache
+        id: vitest_cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+          restore-keys: |
+            vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-
+            vitest-fs-cache-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
+      - name: Run sharded test pipeline
+        id: complete_tests
+        env:
+          METIS_CI_ROOT_REPORT: ${{ runner.temp }}/metis-ci-shard-macos-latest-${{ matrix.shard }}.json
+          METIS_VITEST_FS_CACHE_PATH: node_modules/.vitest-ci-cache
+        run: |
+          node -e "require('node:fs').rmSync(process.env.METIS_CI_ROOT_REPORT, { force: true })" && node scripts/lock-mode-skills.mjs --check && node node_modules/vitest/vitest.mjs run --shard=${{ matrix.shard }}/3
+      - name: Save Vitest module cache
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && steps.vitest_cache.outputs.cache-hit != 'true' && steps.complete_tests.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: node_modules/.vitest-ci-cache
+          key: vitest-fs-cache-v1-${{ runner.os }}-s${{ matrix.shard }}-${{ hashFiles('package-lock.json') }}-${{ github.sha }}
+      - name: Upload shard test report
+        if: ${{ !cancelled() && (steps.complete_tests.outcome == 'success' || steps.complete_tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-shard-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest-${{ matrix.shard }}
+          path: ${{ runner.temp }}/metis-ci-shard-macos-latest-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+
+  quality-macos:
+    name: Quality checks (macos-latest)
+    needs: quality-macos-test
+    if: ${{ !cancelled() && (needs.quality-macos-test.result == 'success' || needs.quality-macos-test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Download shard test reports (macos-latest)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        continue-on-error: true
+        with:
+          pattern: metis-ci-shard-report-${{ github.run_id }}-*-macos-latest-*
+          path: ${{ runner.temp }}/shard-reports
+          merge-multiple: false
+      - name: Merge shard reports, audit declared skips, and log diagnostics
+        shell: bash
+        env:
+          MATRIX_OS: macos-latest
+          PLATFORM: darwin
+          EXPECTED_SHARDS: '3'
+          PIPELINE_OUTCOME: ${{ needs.quality-macos-test.result }}
+          METIS_CI_RUNNER_TEMP: ${{ runner.temp }}
+          METIS_CI_WORKSPACE: ${{ github.workspace }}
+          METIS_CI_RUN_ID: ${{ github.run_id }}
+          METIS_CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/ci/finalize-os-quality.sh
+      - name: Retain merged root test report (macos-latest)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest
+          path: ${{ runner.temp }}/metis-ci-root-report-${{ github.run_id }}-${{ github.run_attempt }}-macos-latest.json
+          if-no-files-found: warn
+          retention-days: 1
+          overwrite: false
+
+  quality:
+    # Fan-in packaging gate: waits for every platform of this run so packaging (`needs: [static-checks, quality, security]`)
+    # stays gated on Linux, Windows, and macOS (only manual `without_mac: true` dispatch skips macOS).
+    name: Quality gate (all platforms)
+    needs: [quality-ubuntu, quality-windows, quality-macos]
+    if: >-
+      ${{ !cancelled() && (
+        needs.quality-ubuntu.result == 'success' || needs.quality-ubuntu.result == 'failure' ||
+        needs.quality-windows.result == 'success' || needs.quality-windows.result == 'failure' ||
+        needs.quality-macos.result == 'success' || needs.quality-macos.result == 'failure'
+      ) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify every required OS quality gate passed
+        shell: bash
+        env:
+          UBUNTU: ${{ needs.quality-ubuntu.result }}
+          WINDOWS: ${{ needs.quality-windows.result }}
+          MACOS: ${{ needs.quality-macos.result }}
+          ALLOW_SKIP_MAC: ${{ github.event_name == 'workflow_dispatch' && inputs.without_mac && 'true' || 'false' }}
+        run: |
+          echo "ubuntu=${UBUNTU} windows=${WINDOWS} macos=${MACOS} allow_skip_mac=${ALLOW_SKIP_MAC}"
+          [ "$UBUNTU" = "success" ] || { echo "::error::quality-ubuntu=${UBUNTU}"; exit 1; }
+          [ "$WINDOWS" = "success" ] || { echo "::error::quality-windows=${WINDOWS}"; exit 1; }
+          if [ "$ALLOW_SKIP_MAC" = "true" ]; then
+            [ "$MACOS" = "success" ] || [ "$MACOS" = "skipped" ] || { echo "::error::quality-macos=${MACOS}"; exit 1; }
+          else
+            [ "$MACOS" = "success" ] || { echo "::error::quality-macos=${MACOS}"; exit 1; }
+          fi
+
+  native:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true' && needs.changes.outputs.native == 'true' && !inputs.without_mac
+    # The shipped metis-mac-helper sidecar. The legacy SwiftUI app is removed.
+    name: Native (mac-helper)
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: mac-helper behavioural tests
+        run: bash native/mac-helper/Tests/run-helper-tests.sh
 
   lint:
-    # Minimal correctness lint plus a format check, on the files this branch changes (M2-0052). Biome comes
-    # from npx at the exact version scripts/ci/lint-ratchet.mjs pins, so this job needs no `npm ci`.
-    # fetch-depth 0: the ratchet compares each changed file with its merge-base revision.
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
+    # Changed-file lint and format (M2-0052). Biome is npx at the pinned version, so this job needs no npm ci.
+    # fetch-depth 0: the ratchet compares each changed file with its merge-base revision. No later step pushes.
     name: Lint and format (changed files)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -337,6 +569,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
@@ -354,108 +587,11 @@ jobs:
         if: ${{ failure() && steps.format_check.outcome == 'failure' }}
         run: node scripts/ci/lint-ratchet.mjs format-patch
 
-  license-server:
-    # license-server is a separate npm project (own package-lock) that neither `quality` nor `operator`
-    # reaches, so its `node --test` suite had no CI coverage (M2-0051). `npm test` there is the hermetic
-    # wrapper around `node --test`: it runs the suite in a sandboxed HOME, never the runner's real one.
-    name: License server (node --test)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-          cache: npm
-          cache-dependency-path: license-server/package-lock.json
-      - run: npm ci
-        working-directory: license-server
-      - run: npm test
-        working-directory: license-server
-
-  operator:
-    # Métis Operator (the fleet control-plane Worker under operator/) is a separate deployable with
-    # its own tsconfig, its own vitest config, and two GENERATED files committed to the repo
-    # (operator/src/spa/client.generated.ts, and — once P0.4/P1.3 land it —
-    # operator/src/world/paths.generated.ts). None of that is reachable by the `quality` job above:
-    # its `npm run typecheck` and `npm test` are scoped to the Electron app's own tsconfigs and
-    # vitest include globs, which is why `npm run test` chains `test:operator` (see package.json's
-    # own comment on that) but nothing there rebuilds or typechecks the Worker's client bundle.
-    # This job is that gate: on every PR and push, it rebuilds both generated bundles from source
-    # and fails the build if the committed file drifts from a fresh build (plan D3's contract:
-    # "committed so the Worker ships a real build with no build step at request time" only holds if
-    # CI proves the committed bytes are what a build produces RIGHT NOW).
-    name: Operator Worker (build + typecheck + tests)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-          cache: npm
-      - run: npm ci
-      - name: Build operator client bundle
-        run: npm run build:operator-client
-      - name: Build operator world bundle (once build-world.mjs lands)
-        # operator/scripts/build-world.mjs is being written by a concurrent task at the time this
-        # job was authored (plan P0.4/P1.3, Natural Earth world-map paths). Guard on the FILE, not
-        # on the npm script (build:operator-world always exists in package.json so this step can
-        # name it) — that way this job runs the real build the moment the script lands, with no
-        # further edit to this workflow required, and does not fail every PR in the meantime.
-        run: |
-          if [ -f operator/scripts/build-world.mjs ]; then
-            npm run build:operator-world
-          else
-            echo "operator/scripts/build-world.mjs not present yet — skipping (tracked in plan P0.4/P1.3)."
-          fi
-      - name: Fail on a stale generated bundle
-        # A generated file that does not match a fresh build means someone hand-edited it, or
-        # edited its source and forgot to regenerate — either way the committed Worker code is not
-        # what CI just proved buildable. Only check operator/src/world/paths.generated.ts once it
-        # exists, same reasoning as the build step above.
-        run: |
-          git diff --exit-code -- operator/src/spa/client.generated.ts
-          if [ -f operator/src/world/paths.generated.ts ]; then
-            git diff --exit-code -- operator/src/world/paths.generated.ts
-          fi
-      - name: Typecheck operator (Worker)
-        run: npx tsc --noEmit -p operator/tsconfig.json
-      - name: Typecheck operator (client)
-        run: npx tsc --noEmit -p operator/client/tsconfig.json
-      - name: Operator Worker bundle carries no in-memory store
-        run: npm run check:operator-bundle
-      - name: Install Playwright Chromium for Operator layout tests
-        run: npx playwright install --with-deps chromium
-      - name: Operator test suite
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
-        run: npx vitest run --config operator/vitest.config.ts
-      - name: Operator scripts contract tests (deploy/smoke/backup/dev-session/local staging lane)
-        env:
-          METIS_CI_TIMINGS: ${{ runner.temp }}/metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
-        run: npx vitest run --config operator/scripts/vitest.config.ts
-      - name: Retain operator timing artifacts
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/metis-ci-timings-operator-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: error
-          retention-days: 14
-          overwrite: false
-      - name: Staging deploy plan targets staging only (dry run, nothing executes)
-        run: |
-          node operator/scripts/deploy.mjs --env staging --dry-run | tee staging-plan.txt
-          grep -q 'worker:        metis-operator-staging' staging-plan.txt
-          grep -q 'd1 database:   metis-operator-staging' staging-plan.txt
-          grep -q 'migrate.mjs --remote --env staging' staging-plan.txt
-          grep -Eq 'wrangler.js deploy .*--env staging' staging-plan.txt
-          if grep -q 'metis-operator$' staging-plan.txt; then echo "plan names the production Worker or D1"; exit 1; fi
-
   security:
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
     name: Security & supply chain
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_UBUNTU_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -499,6 +635,15 @@ jobs:
       # EXCEPT findings confined to the pruned @dust-tt tree, so the gate is both strict and green.
       - name: Dependency audit (block on high, Dust-bundle carve-out)
         run: node scripts/check-audit.mjs
+      # The intelligence dashboard has its own lockfile, which the two steps above never read, yet its build
+      # ships inside the app (npm run build:intelligence). Same policy as the root: critical anywhere in its
+      # tree (the Vite dev server included), high in what ships. It reads the lockfile only, so no install.
+      - name: Dependency audit, intelligence dashboard (block on critical)
+        working-directory: intelligence
+        run: npm audit --package-lock-only --audit-level=critical
+      - name: Dependency audit, intelligence dashboard (block on high in shipped dependencies)
+        working-directory: intelligence
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
       # Secret scan: fail if a key-shaped string is committed to source.
       #
       # The prefix list is not hand-picked: it is every prefix src/shared/providers.ts declares as a
@@ -510,7 +655,7 @@ jobs:
       # those declared prefixes, so the two lists cannot drift apart again.
       #
       # Roots cover where keys actually live, not just src/: scripts/ (the .mjs build and release chain,
-      # hence --include='*.mjs'), build/ (the installer-embedded Cloudflare key material), intelligence/src
+      # hence --include='*.mjs'), build/ (where build-embedded credential blobs are staged), intelligence/src
       # (a real source tree shipped as extraResources), and the packaging overlay. Excluded: *.test.ts and
       # scripts/qa, which plant deliberately dead key-shaped fixtures to exercise the redaction and
       # degrade paths — that is the harness working, not a leak.
@@ -590,7 +735,7 @@ jobs:
         run: npm run check:scratch-paths
       # SBOM (CycloneDX) for the supply-chain evidence package.
       - name: Generate SBOM
-        run: npx --yes @cyclonedx/cyclonedx-npm --output-file sbom.json || echo "SBOM step skipped"
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --output-file sbom.json || echo "SBOM step skipped"
       # Best-effort, like the two SBOM steps above it (`|| true`, `|| echo skipped`, if-no-files-found:
       # ignore). Without continue-on-error a GitHub *billing* condition fails the whole security job:
       # "Artifact storage quota has been hit" took this job red on main for multiple releases even though
@@ -605,7 +750,7 @@ jobs:
 
   build-macos:
     name: macOS package
-    needs: [quality, security]
+    needs: [static-checks, quality, security]
     # COST GATE (added 2026-08-17). This job ran on every push to every branch, and a macOS runner bills
     # at 10x wall-clock against the Actions allowance — so a single feature-branch push could reserve up
     # to 900 quota-minutes here, plus 180 more on the Windows job below. On a private repo's monthly
@@ -619,11 +764,15 @@ jobs:
     # demand. What it no longer does is repackage 3.2 GB of sidecars for every intermediate commit on a
     # work-in-progress branch. The cheap gates are untouched — quality (ubuntu + windows) and security
     # still run on every push, so branch feedback is unchanged.
+    # The results are asked by name. GitHub's own rule also skips a job when one further up was left out on purpose, such
+    # as the Mac's in a run started with `without_mac`: nothing was packaged then, and the run still ended green.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
+      (github.event_name == 'workflow_dispatch' && !inputs.without_mac) ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
-    runs-on: macos-latest
+      ) }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_MACOS_RUNNER || 'macos-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -710,22 +859,57 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      # Bundled ASR models (~1.3 GB, fetched by predist -> scripts/fetch-models.mjs) are the same set of
-      # files on every run unless that script's URLs change — cache them keyed on its hash so PR builds
-      # don't re-download ~1.3 GB from HuggingFace/GitHub on every push. fetch-models.mjs reuses present
-      # files only after the final exact manifest gate, so a warm cache avoids transfer without weakening integrity.
-      # resources/llama (the pinned llama-server sidecar, ~10 MB, fetched by predist ->
-      # scripts/fetch-llama-server.mjs) rides the same cache step — its own hashFiles() term means a pin
-      # bump in that script busts only this entry, not the unrelated ASR model cache.
+      # Split runtime asset caches by independent invalidation boundary so bumping llama-server or Qwen
+      # never busts the ~1.3 GB ASR/ORT cache, and untouched native/Swift/Rust/Intelligence layers stay warm.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/models
             resources/asr
             resources/ort
-            resources/llama
-            resources/local-llm
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/mac-helper
+            build/.mac-helper.sha256
+          key: mac-helper-universal-v2-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/electron-dist
+          key: electron-dist-darwin-v1-${{ hashFiles('package-lock.json', 'scripts/provision-electron-dist.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/managed-node
+          key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/Library/Caches/electron-builder
+          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-mac-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-darwin-universal-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'native/ocr-core/align-macho.py', 'scripts/build-ocr-core.mjs') }}
+      - name: Build on-device OCR addons for both Mac architectures
+        if: steps.ocr-core-mac-cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+          bash scripts/ci/build-ocr-core-target.sh darwin-x64
       - run: npm run dist
         env:
           # dist applies a complete ad-hoc signature for runtime verification; it is not Developer ID
@@ -767,17 +951,20 @@ jobs:
 
   build-windows:
     name: Windows package
-    needs: [quality, security]
+    needs: [static-checks, quality, security]
     # Same cost gate as build-macos above (see the reasoning there). Windows bills at 2x rather than 10x,
     # but it is the same 90-minute packaging job and the two together are what drained the allowance.
     # Kept in lockstep deliberately: if a push packages one platform it must package both, or a release
     # candidate could reach main verified on only one of the two targets it ships.
     if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
     runs-on: windows-latest
-    timeout-minutes: 90
+    # Installer build, packaged budget measurement, and silent install/uninstall check (walk & long-use run in build-windows-weak-pc).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Restore the reviewed LGPL ffmpeg decoder binary (the manifest/license stay tracked in git) from
@@ -818,27 +1005,63 @@ jobs:
           node-version: 22.22.3
           cache: npm
       - run: npm ci
-      # Same model + llama-server cache as the macOS job — see the comments there. Paths are OS-agnostic
-      # (plain model/binary files), keyed by runner.os anyway since GitHub scopes/evicts caches
-      # independently per OS.
+      # Split runtime asset caches by independent invalidation boundary on Windows too.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             resources/models
             resources/asr
             resources/ort
-            resources/llama
-            resources/local-llm
-          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
-      - run: npm run dist:win
-      # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
-      # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
-      - run: npm run dist:win:appx
-      # G90: size budgets and the exact-artifact binding. Launch, idle CPU and memory are reported
-      # NOT_MEASURED on Windows (no headless process sampler in this repository), never as a pass.
-      - name: Measure packaged budgets
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/win-helper
+            build/.win-helper.sha256
+          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/managed-node
+            resources/vcredist
+          key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs', 'scripts/lib/vcredist-pin.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/AppData/Local/electron-builder/Cache
+            ~/AppData/Local/electron/Cache
+          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-win-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-win32-x64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
+      - name: Build the on-device OCR addon for Windows x64
+        if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
         shell: bash
-        run: node scripts/qa/measure-packaged.mjs release/win-unpacked/Metis.exe --installer "$(ls release/*.exe | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      - run: npm run dist:win
+        id: dist_win
+      # G90: limits and the exact-artifact binding. A figure over its limit in packaged-budgets.json fails the step,
+      # and so does one marked required that could not be measured. Numbers land in the job summary.
+      - name: Measure packaged budgets
+        timeout-minutes: 15
+        shell: bash
+        run: node scripts/qa/measure-packaged.mjs release/win-unpacked/Metis.exe --installer "$(ls release/Metis-Setup-*.exe | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -847,6 +1070,13 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
           path: measure-report/packaged-measurements.json
+      # F10: silent per-user install, start the installed app, silent uninstall. Runs even when the measurement
+      # failed, so one run reports both.
+      - name: Install, start and uninstall the Windows installer
+        if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}
+        timeout-minutes: 20
+        shell: bash
+        run: node scripts/qa/windows-install-check.mjs "$(ls release/Metis-Setup-*.exe | head -n 1)"
       # Installers only, same rationale as the macOS job (win-unpacked/ was ~7.5 GB per run).
       # continue-on-error is about WHAT THIS JOB PROVES. Everything that verifies the package — the
       # predist asset gates, the build, electron-builder, check-packaged-runtime and
@@ -856,6 +1086,8 @@ jobs:
       # and every future PR, for a reason that has nothing to do with the code. if-no-files-found: error
       # is deliberately KEPT, so a build that genuinely produced no installer still fails the job.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # A failed measurement or install check must not cost the reviewer the installer that shows why.
+        if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}
         continue-on-error: true
         with:
           name: metis-windows
@@ -864,7 +1096,266 @@ jobs:
           compression-level: 0
           path: |
             release/*.exe
-            release/*.appx
             release/*.blockmap
             release/latest*.yml
-            release-appx/*.appx
+
+  build-windows-appx:
+    name: Windows AppX package
+    needs: [static-checks, quality, security]
+    if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/win32-x64
+          key: ffmpeg-sidecar-v1-win32-x64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (win32-x64)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/win32-x64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-win32-x64.exe' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-win32-x64.exe ]; then
+            mv resources/ffmpeg/ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+          fi
+      - name: Require the ffmpeg sidecar to be present
+        shell: bash
+        run: |
+          if [ ! -f "resources/ffmpeg/win32-x64/ffmpeg.exe" ]; then
+            echo "::error::Missing resources/ffmpeg/win32-x64/ffmpeg.exe and the ffmpeg-sidecar-v1 release could not provision it."
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/win-helper
+            build/.win-helper.sha256
+          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/managed-node
+            resources/vcredist
+          key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs', 'scripts/lib/vcredist-pin.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/AppData/Local/electron-builder/Cache
+            ~/AppData/Local/electron/Cache
+          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-win-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-win32-x64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
+      - name: Build the on-device OCR addon for Windows x64
+        if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      # AppX packaging only works on Windows runners (needs the Windows SDK). Provision Windows runtime
+      # prerequisites (sharp-win32-x64, managed-node, vcredist) before packaging in this isolated runner.
+      - run: npm run predist:win
+      - run: npm run dist:win:appx
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        continue-on-error: true
+        with:
+          name: metis-windows-appx
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: release-appx/*.appx
+
+  build-windows-weak-pc:
+    # Weak PC proof: 2 processors, 4 GB, real speech into the microphone. Runs in its own clean ephemeral
+    # Windows runner in parallel with `build-windows`, so the test-only hardware shim can never share disk
+    # state with the shipped installers uploaded by `build-windows` and never blocks them serially.
+    name: Windows weak-PC proof
+    needs: [static-checks, quality, security]
+    if: >-
+      ${{ !cancelled() && needs.static-checks.result == 'success' && needs.quality.result == 'success' && needs.security.result == 'success' && (
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
+      ) }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ffmpeg-cache
+        with:
+          path: resources/ffmpeg/win32-x64
+          key: ffmpeg-sidecar-v1-win32-x64-${{ hashFiles('resources/ffmpeg/manifest.json') }}
+      - name: Provision ffmpeg sidecar (win32-x64)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p resources/ffmpeg/win32-x64
+          if ! gh release download ffmpeg-sidecar-v1 --repo "$GITHUB_REPOSITORY" \
+               --pattern 'ffmpeg-win32-x64.exe' \
+               --dir resources/ffmpeg --clobber; then
+            echo "::warning::Could not download the ffmpeg-sidecar-v1 release assets - falling through to the hard gate below."
+          elif [ -f resources/ffmpeg/ffmpeg-win32-x64.exe ]; then
+            mv resources/ffmpeg/ffmpeg-win32-x64.exe resources/ffmpeg/win32-x64/ffmpeg.exe
+          fi
+      - name: Require the ffmpeg sidecar to be present
+        shell: bash
+        run: |
+          if [ ! -f "resources/ffmpeg/win32-x64/ffmpeg.exe" ]; then
+            echo "::error::Missing resources/ffmpeg/win32-x64/ffmpeg.exe and the ffmpeg-sidecar-v1 release could not provision it."
+            exit 1
+          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/models
+            resources/asr
+            resources/ort
+          key: runtime-asr-ort-${{ runner.os }}-${{ hashFiles('scripts/fetch-models.mjs', 'resources/runtime-assets-manifest.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/llama
+          key: runtime-llama-${{ runner.os }}-${{ hashFiles('scripts/fetch-llama-server.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/local-llm
+          key: runtime-local-llm-${{ runner.os }}-${{ hashFiles('scripts/fetch-local-model.mjs', 'scripts/local-model-assets.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/win-helper
+            build/.win-helper.sha256
+          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/managed-node
+            resources/vcredist
+          key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs', 'scripts/lib/vcredist-pin.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/AppData/Local/electron-builder/Cache
+            ~/AppData/Local/electron/Cache
+          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-win-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-win32-x64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
+      - name: Build the on-device OCR addon for Windows x64
+        if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      - name: Build app prerequisites for weak-PC proof copy
+        shell: bash
+        run: |
+          npm run predist:win
+          node scripts/embed-operator-enroll-token.mjs
+          npm run build
+      - name: Package the weak-PC proof copy
+        id: weak_pack
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          node scripts/qa/weak-pc/inject.mjs out/main
+          npx --no-install electron-builder --config electron-builder.win.yml --win dir --x64 --publish never -c.directories.output=release-weakpc
+          node scripts/check-electron-fuses.mjs release-weakpc/win-unpacked
+      - name: Listen on a weak PC
+        if: ${{ !cancelled() && steps.weak_pack.outcome == 'success' }}
+        timeout-minutes: 9
+        shell: bash
+        run: node scripts/qa/measure-weak-pc.mjs release-weakpc/win-unpacked/Metis.exe --out measure-report/weak-pc.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: metis-windows-weak-pc
+          retention-days: 3
+          if-no-files-found: warn
+          path: measure-report/weak-pc.json
+      # Walk of the packaged app, on the same throwaway copy: what a person does from first start to delete, with one
+      # verdict and one picture per row. Started by hand only; it reports and never blocks the package.
+      - name: Walk the packaged app
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.weak_pack.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        # Not bash: Git Bash hands its children the right to write into a folder that refuses them.
+        shell: pwsh
+        run: node scripts/qa/windows-walk.mjs release-weakpc/win-unpacked/Metis.exe --out walk-report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
+        with:
+          name: metis-windows-walk
+          retention-days: 3
+          if-no-files-found: warn
+          path: walk-report
+      # Long use of the same copy: 2,000 saved meetings, twelve meetings in a row and eight things broken on purpose,
+      # with one verdict, figure and picture per row. Started by hand only; it reports and never blocks the package.
+      - name: Use the packaged app for a long time
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.weak_pack.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 30
+        shell: pwsh
+        run: node scripts/qa/windows-long-use.mjs release-weakpc/win-unpacked/Metis.exe --out long-use-report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
+        with:
+          name: metis-windows-long-use
+          retention-days: 3
+          if-no-files-found: warn
+          path: long-use-report

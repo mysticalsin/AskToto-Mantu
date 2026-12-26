@@ -42,19 +42,56 @@ window.toto = {
 const root = createRoot(document.getElementById('root'))
 root.render(createElement(MicLevelMeter, { deviceId: '', onPermissionGranted: () => { state.granted += 1 } }))
 window.__unmountMeter = () => root.unmount()
+window.__rerenderMeter = (permissionNonce) => root.render(createElement(MicLevelMeter, { deviceId: '', permissionNonce, onPermissionGranted: () => { state.granted += 1 } }))
 `
 
 // The real admission asks main for a lease before getUserMedia; here every open is recorded and served by a
 // silent WebAudio stream, so the test sees exactly when the meter opens the microphone.
 const ADMISSION_MODULE = `
+// The predicates are the real ones: the stub only replaces the lease.
+export { isAdmissionRefusal, isHeldByAnotherLease, isTransientAdmissionFailure, isTransientLeaseEnd } from ${modulePath('lib/input-mic-admission.ts')}
 export async function acquireInteractiveMic(constraints, purpose, source) {
-  window.__micState.opens.push(source)
+  const state = window.__micState
+  state.opens.push(source)
+  if (state.refuse > 0) {
+    state.refuse -= 1
+    const refusal = state.refusal ?? {}
+    const message = refusal.message ?? 'Microphone admission denied: busy'
+    // A name makes it a getUserMedia failure; otherwise it is one of the admission's own errors, with its cause.
+    if (refusal.name) throw new DOMException(message, refusal.name)
+    throw new Error(message, { cause: refusal.cause })
+  }
   const ctx = new AudioContext()
   const stream = ctx.createMediaStreamDestination().stream
   return {
     stream,
-    admission: { sessionId: 'test', revoked: false, onRevoke: () => () => {}, release: async () => { window.__micState.releases += 1 } },
+    admission: (() => {
+      const cleanups = []
+      let released = false
+      return {
+        sessionId: 'test',
+        revoked: false,
+        onRevoke: (cleanup) => { cleanups.push(cleanup); state.revokers.push(cleanup); return () => {} },
+        // Like the real release: runs this admission's cleanups once, so a revoke callback that releases
+        // inside itself is re-entered exactly as it is in the app.
+        release: async () => {
+          if (released) return
+          released = true
+          state.releases += 1
+          for (const cleanup of cleanups) cleanup()
+        }
+      }
+    })(),
     stopMedia: () => stream.getTracks().forEach((t) => t.stop())
+  }
+}
+// The real subscription is driven by the real lease map; here the test ends the other lease by hand.
+export function onInteractiveLeaseEnded(listener) {
+  const state = window.__micState
+  state.leaseEnds.push(listener)
+  return () => {
+    const at = state.leaseEnds.indexOf(listener)
+    if (at >= 0) state.leaseEnds.splice(at, 1)
   }
 }
 `
@@ -104,12 +141,17 @@ type MicState = {
   opens: string[]
   releases: number
   granted: number
+  revokers: Array<(reason?: string) => void>
+  leaseEnds: Array<(reason?: string) => void>
+  refuse: number
+  refusal: { message?: string; cause?: string; name?: string } | null
 }
 
 declare global {
   interface Window {
     __micState: MicState
     __unmountMeter?: () => void
+    __rerenderMeter?: (permissionNonce: number) => void
   }
 }
 
@@ -137,11 +179,16 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     await browser?.close()
   })
 
-  async function mount(microphone: MicStatus, answer: MicStatus = 'granted'): Promise<void> {
+  async function mount(
+    microphone: MicStatus,
+    answer: MicStatus = 'granted',
+    refuse = 0,
+    refusal: MicState['refusal'] = null
+  ): Promise<void> {
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>')
     // Pin a non-Windows platform: the Windows branch is covered by the pure micMeterMode table.
     await page.evaluate(
-      ({ mic, ans }) => {
+      ({ mic, ans, refuse: refusals, refusal: refused }) => {
         Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' })
         window.__micState = {
           microphone: mic,
@@ -151,17 +198,50 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
           opened: [],
           opens: [],
           releases: 0,
-          granted: 0
+          granted: 0,
+          revokers: [],
+          leaseEnds: [],
+          refuse: refusals,
+          refusal: refused
         }
       },
-      { mic: microphone, ans: answer }
+      { mic: microphone, ans: answer, refuse, refusal }
     )
     await page.addScriptTag({ content: bundle })
     await page.waitForFunction(() => window.__micState.reads > 0)
   }
 
   // No stylesheet in this harness, so the meter has no height: wait for it to be attached, never visible.
-  const state = (): Promise<MicState> => page.evaluate(() => structuredClone(window.__micState))
+  // The revoke callbacks are functions and cannot cross the evaluate boundary, so the snapshot leaves them out.
+  const state = (): Promise<MicState> =>
+    page.evaluate(() =>
+      structuredClone({
+        ...window.__micState,
+        revokers: [] as Array<(reason?: string) => void>,
+        leaseEnds: [] as Array<(reason?: string) => void>
+      })
+    )
+
+  // A refusal the meter must treat as final: no hint, no restart, and no lease-end subscription, so a later
+  // lease end with no reason (the next voice turn after an unlock or a wake) cannot reopen the microphone.
+  async function staysOffAfter(refusal: MicState['refusal']): Promise<void> {
+    await mount('granted', 'granted', 1, refusal)
+    await page.waitForFunction(() => window.__micState.opens.length === 1)
+    // Long enough for the 800 ms restart the meter must not schedule.
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    await page.evaluate(() => {
+      for (const ended of [...window.__micState.leaseEnds]) ended()
+    })
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    const s = await state()
+    expect(s.opens).toEqual(['application-probe'])
+    expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(0)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+  }
 
   it('not determined: shows Test Microphone and never opens or asks on mount', async () => {
     await mount('unknown')
@@ -219,5 +299,181 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
     await page.waitForFunction(() => window.__micState.opens.length === 1)
     expect((await state()).requests).toEqual([])
+  })
+
+  it('comes back after its lease ends under it (a voice turn took the mic, or a device changed)', async () => {
+    await mount('granted')
+    await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
+    await page.waitForFunction(() => window.__micState.opens.length === 1 && window.__micState.revokers.length === 1)
+    // The stale level must not survive the loss: set one, end the lease, read the bar back in the same task.
+    const widthAfterLoss = await page.evaluate(() => {
+      const bar = document.querySelector('[role="meter"] > div') as HTMLDivElement
+      bar.style.width = '55%'
+      for (const revoke of window.__micState.revokers) revoke()
+      return bar.style.width
+    })
+    expect(widthAfterLoss).toBe('')
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 5_000 })
+      .catch(() => undefined)
+    const s = await state()
+    expect(s.opens).toEqual(['application-probe', 'application-probe'])
+    expect(s.releases).toBeGreaterThanOrEqual(1)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+  })
+
+  it('stays off after main ends its lease for a hard stop, such as a locked screen', async () => {
+    await mount('granted')
+    await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
+    await page.waitForFunction(() => window.__micState.opens.length === 1 && window.__micState.revokers.length === 1)
+    const widthAfterLoss = await page.evaluate(() => {
+      const bar = document.querySelector('[role="meter"] > div') as HTMLDivElement
+      bar.style.width = '55%'
+      for (const revoke of window.__micState.revokers) revoke('screen-locked')
+      return bar.style.width
+    })
+    expect(widthAfterLoss).toBe('')
+    // Long enough for the 800 ms restart the meter must not schedule.
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    const s = await state()
+    expect(s.opens).toEqual(['application-probe'])
+    expect(s.releases).toBe(1)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+  })
+
+  it('comes back after a voice turn preempts its lease', async () => {
+    await mount('granted')
+    await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
+    await page.waitForFunction(() => window.__micState.opens.length === 1 && window.__micState.revokers.length === 1)
+    await page.evaluate(() => {
+      for (const revoke of window.__micState.revokers) revoke('arbitration-preempted')
+    })
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 5_000 })
+      .catch(() => undefined)
+    expect((await state()).opens).toEqual(['application-probe', 'application-probe'])
+  })
+
+  it('waits quietly while another lease holds the microphone, then comes back when that lease ends', async () => {
+    await mount('granted', 'granted', 1)
+    // Long enough for the 800 ms restart the meter must not schedule on its own.
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+    expect((await state()).opens).toEqual(['application-probe'])
+    expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(1)
+    await page.evaluate(() => {
+      for (const ended of [...window.__micState.leaseEnds]) ended()
+    })
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 5_000 })
+      .catch(() => undefined)
+    const s = await state()
+    expect(s.opens).toEqual(['application-probe', 'application-probe'])
+    expect(s.requests).toEqual([])
+    expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(0)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+  })
+
+  it('a voice turn longer than the restart pause: one busy restart, no hint, back when the turn ends', async () => {
+    await mount('granted')
+    await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
+    await page.waitForFunction(() => window.__micState.opens.length === 1 && window.__micState.revokers.length === 1)
+    await page.evaluate(() => {
+      window.__micState.refuse = 1
+      for (const revoke of window.__micState.revokers) revoke('arbitration-preempted')
+    })
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 3, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+    expect((await state()).opens).toEqual(['application-probe', 'application-probe'])
+    expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(1)
+    await page.evaluate(() => {
+      for (const ended of [...window.__micState.leaseEnds]) ended()
+    })
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 3, undefined, { timeout: 5_000 })
+      .catch(() => undefined)
+    expect((await state()).opens).toEqual(['application-probe', 'application-probe', 'application-probe'])
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+  })
+
+  it('stays off when the lease that held the microphone ended for a hard stop', async () => {
+    await mount('granted', 'granted', 1)
+    await page
+      .waitForFunction(() => window.__micState.leaseEnds.length === 1, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+    await page.evaluate(() => {
+      for (const ended of [...window.__micState.leaseEnds]) ended('screen-locked')
+    })
+    await page
+      .waitForFunction(() => window.__micState.opens.length >= 2, undefined, { timeout: 2_500 })
+      .catch(() => undefined)
+    const s = await state()
+    expect(s.opens).toEqual(['application-probe'])
+    expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(0)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+  })
+
+  it('never comes back after its own lease was hard-stopped while the stream was starting', async () => {
+    await staysOffAfter({ message: 'Microphone admission ended during capture startup.', cause: 'screen-locked' })
+  })
+
+  it('never comes back after its own lease was hard-stopped while the capture was being confirmed', async () => {
+    await staysOffAfter({ message: 'Microphone capture could not be confirmed by main.', cause: 'system-suspend' })
+  })
+
+  it('stays off after a window-hidden refusal until a device is picked or the tab is left', async () => {
+    await staysOffAfter({ message: 'Microphone admission denied: window_hidden' })
+  })
+
+  it('stays off when admission is unavailable for this window', async () => {
+    await staysOffAfter({ message: 'Microphone admission is unavailable for this window.' })
+  })
+
+  it('a quiet refusal clears the hint an earlier run left', async () => {
+    await mount('granted', 'granted', 1, { message: 'Requested device not found', name: 'NotFoundError' })
+    await page.waitForFunction(() => window.__micState.opens.length === 1)
+    await page
+      .getByText('Device unavailable, choose another mic, or reconnect it and retry.')
+      .waitFor({ state: 'attached' })
+    await page.evaluate(() => {
+      window.__micState.refuse = 1
+      window.__micState.refusal = null
+      window.__rerenderMeter?.(1)
+    })
+    await page.waitForFunction(() => window.__micState.opens.length === 2)
+    await page
+      .getByRole('meter', { name: 'Microphone input level' })
+      .waitFor({ state: 'attached', timeout: 2_500 })
+      .catch(() => undefined)
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+    expect(await page.getByText('Device unavailable, choose another mic, or reconnect it and retry.').count()).toBe(0)
+    expect(await page.evaluate(() => window.__micState.leaseEnds.length)).toBe(1)
+  })
+
+  it('a quiet refusal after a re-run leaves the bar dark, not frozen at the last level', async () => {
+    await mount('granted')
+    await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
+    await page.waitForFunction(() => window.__micState.opens.length === 1 && window.__micState.revokers.length === 1)
+    await page.evaluate(() => {
+      const bar = document.querySelector('[role="meter"] > div') as HTMLDivElement
+      bar.style.width = '55%'
+      window.__micState.refuse = 1
+      window.__rerenderMeter?.(1)
+    })
+    // The re-render is scheduled, not synchronous: the second open is refused, and nothing ticks after it.
+    await page.waitForFunction(() => window.__micState.opens.length === 2)
+    const widthAfterRefusal = await page.evaluate(
+      () => (document.querySelector('[role="meter"] > div') as HTMLDivElement).style.width
+    )
+    expect(widthAfterRefusal).toBe('')
+    expect(await page.getByRole('meter', { name: 'Microphone input level' }).count()).toBe(1)
+    expect((await state()).releases).toBe(1)
   })
 })

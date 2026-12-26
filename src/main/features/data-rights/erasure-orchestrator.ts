@@ -6,6 +6,9 @@
  * credential row:
  *  - the erasure fence is written first and, if it cannot be written, nothing is erased (an erasure that a late
  *    writer could undo is not an erasure);
+ *  - the owner it was confirmed for must still be in force before each eraser starts and each probe runs; once another
+ *    owner is in force (a sign-out, another account) every remaining row is `failed` with `owner-changed`, because a
+ *    store resolved under the next owner is that owner's;
  *  - one failing eraser never stops the rest, and a `delete` row without an eraser is reported as failed;
  *  - an eraser shared by several rows (the brain, its backup and its escrow are one purge) runs once;
  *  - after the last phase every row whose eraser can probe is probed again, and a row still present is `failed`
@@ -38,6 +41,11 @@ export interface ErasureDeps {
   writeFence(receiptId: string, erasedAt: number): Promise<boolean>
   /** Phase 1 work that is not a store: cancel ingest, backfill, graph rebuild and import jobs, drop pending proposals. */
   quiesce(): Promise<void>
+  /**
+   * True while the owner the erasure was confirmed for is still the one in force. Absent when the owner cannot change
+   * (tests, tools).
+   */
+  ownerCurrent?(): boolean
   now(): number
   newId(): string
   audit(record: Record<string, unknown>): void
@@ -75,6 +83,17 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
     }
     return receipt
   }
+  const ownerCurrent = (): boolean => {
+    try {
+      return deps.ownerCurrent?.() ?? true
+    } catch {
+      return false
+    }
+  }
+  const ownerChanged = (store: DataStoreId): void => {
+    stores.push({ store, outcome: 'failed' })
+    exceptions.push({ store, code: 'owner-changed' })
+  }
 
   let fenced = false
   try {
@@ -97,6 +116,10 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
   const probed: Array<{ entry: DataStoreEntry; eraser: StoreEraser }> = []
   for (const phase of PHASES) {
     for (const entry of erasablePhase(phase)) {
+      if (!ownerCurrent()) {
+        ownerChanged(entry.id)
+        continue
+      }
       const eraser = deps.erasers[entry.id]
       let run = eraser ? settled.get(eraser) : undefined
       if (!run) {
@@ -117,17 +140,20 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
   }
 
   for (const { entry, eraser } of probed) {
+    const current = ownerCurrent()
     let present = true
-    try {
-      present = (await eraser.present?.()) ?? false
-    } catch {
-      present = true
+    if (current) {
+      try {
+        present = (await eraser.present?.()) ?? false
+      } catch {
+        present = true
+      }
     }
     if (!present) continue
     const at = stores.findIndex((s) => s.store === entry.id)
     if (at >= 0 && stores[at]?.outcome !== 'failed') {
       stores[at] = { store: entry.id, outcome: 'failed' }
-      exceptions.push({ store: entry.id, code: 'still-present' })
+      exceptions.push({ store: entry.id, code: current ? 'still-present' : 'owner-changed' })
     }
   }
 

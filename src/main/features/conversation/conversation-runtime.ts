@@ -3,7 +3,6 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import {
   CONVERSATION_IPC,
-  ConversationAskSchema,
   ConversationCaptureBeginSchema,
   ConversationCaptureCancelSchema,
   ConversationCaptureFailureSchema,
@@ -14,12 +13,10 @@ import {
   ConversationSnapshotSchema,
   ConversationStartResultSchema,
   ConversationStopResultSchema,
-  type ConversationCaptureBinding,
-  type ConversationReason,
-  type ConversationSnapshot
+  type ConversationCaptureBinding
 } from '@shared/conversation/conversation-session'
 import { resolveConversationEnabled } from '@shared/conversation/conversation-options'
-import { AskStartSchema, type AskStart } from '@shared/ipc'
+import { type AskStart } from '@shared/ipc'
 import { resolveVoiceActionsEnabled, type VoiceActionsSettings } from '@shared/voice-actions-settings'
 import type {
   InputSessionContext,
@@ -31,8 +28,7 @@ import type { CommandMicAvailabilityResult } from '@shared/command-speech'
 import {
   CommandSpeechCapture,
   COMMAND_SPEECH_FINALIZATION_GRACE_MS,
-  COMMAND_SPEECH_SAMPLE_RATE,
-  type CommandSpeechResult
+  COMMAND_SPEECH_SAMPLE_RATE
 } from '../../command-speech-capture'
 import {
   CommandMicActivationAuthority,
@@ -40,8 +36,26 @@ import {
   type CommandMicActivationFrame
 } from '../../command-mic-activation-authority'
 import type { InputSessionAuthority } from '../../input-session-authority'
-import type { ReplyLifecycleEvent } from '../spoken-replies'
 import type { AskTurnObservation } from '../session-context'
+
+export type ReplyLifecycleOutcome =
+  | 'finished'
+  | 'off'
+  | 'unavailable'
+  | 'meeting'
+  | 'empty'
+  | 'failed'
+  | 'cancelled'
+  | 'superseded'
+
+export type ReplyLifecycleEvent =
+  | { readonly phase: 'pending' | 'started'; readonly askId: string; readonly generation: number }
+  | {
+      readonly phase: 'settled'
+      readonly askId: string
+      readonly generation: number
+      readonly outcome: ReplyLifecycleOutcome
+    }
 import {
   ConversationSession,
   type ConversationReplyToken,
@@ -424,7 +438,7 @@ export function createConversationRuntime(deps: ConversationRuntimeDeps) {
     now: Date.now,
     audit: deps.audit,
     onEnded(sessionId) {
-      for (const [token, record] of windows) {
+      for (const [, record] of windows) {
         if (record.dispatch.sessionId === sessionId) {
           closeWindow(record, undefined, true, true)
         }
@@ -635,7 +649,7 @@ export function createConversationRuntime(deps: ConversationRuntimeDeps) {
     askTokens.set(request.id, token)
     tokenAsks.set(key, request.id)
     // This timeout only bounds delivery of the recognized Ask to main. Once
-    // accepted, normal Ask lifecycle events own timeout/cancellation; synthesis
+    // accepted, normal Ask lifecycle events own timeout/cancellation; the answer
     // can legitimately take longer than the handoff window.
     if (pending.timer) clearTimeout(pending.timer)
     pending.timer = null
@@ -653,7 +667,9 @@ export function createConversationRuntime(deps: ConversationRuntimeDeps) {
 
   function observeAsk(event: AskTurnObservation): void {
     if (event.type === 'cancel') failAsk(event.id)
-    else if (event.type === 'event' && event.channel.endsWith(':error')) failAsk(event.id)
+    else if (event.type === 'event' && (event.channel.endsWith(':error') || event.channel.endsWith(':done'))) {
+      failAsk(event.id)
+    }
   }
 
   function onReplyLifecycle(event: ReplyLifecycleEvent): void {

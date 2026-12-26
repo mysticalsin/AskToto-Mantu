@@ -42,6 +42,16 @@ describe('planPlainTail', () => {
     expect(plan.status === 'merge' && transcriptOf(plan.text)).toBe(transcriptOf(draft([...renamed, ...local(4, 5)])))
   })
 
+  it('matches an anchor whose text had a line break, in a draft written before or after they were removed', () => {
+    const lines = local(1, 5)
+    lines[2] = { ...lines[2], text: 'first part\nsecond part' }
+    const written = draft(lines.slice(0, 3))
+    for (const stored of [written, written.replace('first part second part', 'first part\nsecond part')]) {
+      const plan = planPlainTail(stored, records(lines))
+      expect(plan.status === 'merge' && plan.added).toBe(2)
+    }
+  })
+
   it('has nothing to add when the draft already ends at the newest record', () => {
     expect(planPlainTail(draft(local(1, 3)), records(local(1, 3)))).toEqual({ status: 'nothing-to-add' })
   })

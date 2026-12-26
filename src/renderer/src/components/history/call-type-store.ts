@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
-import type { CallTypeListResult } from '@shared/call-type-ipc'
+import type { CatalogCategory } from '@shared/call-type-catalog'
+import type { CallTypeListItem, CallTypeListResult } from '@shared/call-type-ipc'
 import { currentValue } from '@shared/call-type-menu'
 
 /**
@@ -17,6 +18,8 @@ export interface CallTypeSnapshot {
   notes: Readonly<Record<string, string>>
   /** After a meeting is marked Personal: the type it had, so one click can put it back (S4). */
   undo?: UndoOffer | null
+  /** Types the user chose that the list does not carry yet: main drops the row while it re-extracts the meeting. */
+  pending?: Readonly<Record<string, CallTypeListItem>>
 }
 
 export interface UndoOffer {
@@ -28,8 +31,74 @@ const EMPTY: CallTypeSnapshot = { map: {}, busy: new Set(), errors: {}, notes: {
 let snapshot: CallTypeSnapshot = EMPTY
 const listeners = new Set<() => void>()
 
+function sameCallTypeItem(a: CallTypeListItem | undefined, b: CallTypeListItem | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.category === b.category &&
+    a.subtype === b.subtype &&
+    a.source === b.source &&
+    a.needsClassification === b.needsClassification &&
+    a.title === b.title &&
+    a.date === b.date
+  )
+}
+
+function sameCallTypeRecord(
+  a: Readonly<Record<string, CallTypeListItem>> | undefined,
+  b: Readonly<Record<string, CallTypeListItem>> | undefined
+): boolean {
+  if (a === b) return true
+  const aKeys = a ? Object.keys(a) : []
+  const bKeys = b ? Object.keys(b) : []
+  if (aKeys.length !== bKeys.length) return false
+  for (const k of aKeys) {
+    if (!b || !Object.prototype.hasOwnProperty.call(b, k) || !sameCallTypeItem(a![k], b[k])) return false
+  }
+  return true
+}
+
+function sameStringRecord(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
+  if (a === b) return true
+  const aKeys = Object.keys(a)
+  const bKeys = Object.keys(b)
+  if (aKeys.length !== bKeys.length) return false
+  for (const k of aKeys) {
+    if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) return false
+  }
+  return true
+}
+
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true
+  if (a.size !== b.size) return false
+  for (const v of a) {
+    if (!b.has(v)) return false
+  }
+  return true
+}
+
+function sameUndo(a: UndoOffer | null | undefined, b: UndoOffer | null | undefined): boolean {
+  if (a === b) return true
+  if (!a || !b) return !a && !b
+  return a.file === b.file && a.previous === b.previous
+}
+
+function sameSnapshot(a: CallTypeSnapshot, b: CallTypeSnapshot): boolean {
+  return (
+    sameCallTypeRecord(a.map, b.map) &&
+    sameStringSet(a.busy, b.busy) &&
+    sameStringRecord(a.errors, b.errors) &&
+    sameStringRecord(a.notes, b.notes) &&
+    sameUndo(a.undo, b.undo) &&
+    sameCallTypeRecord(a.pending, b.pending)
+  )
+}
+
 function publish(next: Partial<CallTypeSnapshot>): void {
-  snapshot = { ...snapshot, ...next }
+  const candidate: CallTypeSnapshot = { ...snapshot, ...next }
+  if (sameSnapshot(snapshot, candidate)) return
+  snapshot = candidate
   for (const l of listeners) l()
 }
 
@@ -47,11 +116,31 @@ export function resetCallTypes(next: CallTypeSnapshot = EMPTY): void {
 
 export async function refreshCallTypes(): Promise<void> {
   try {
-    const map = await window.toto.callTypeList()
-    publish({ map })
+    publish(withPending(await window.toto.callTypeList(), snapshot.pending ?? {}))
   } catch {
     /* keep the last list; a failed read must not blank the labels */
   }
+}
+
+/** The list, plus every choice it does not carry yet. A choice the list now carries is done, whatever the list says. */
+function withPending(
+  list: CallTypeListResult,
+  chosen: Readonly<Record<string, CallTypeListItem>>
+): Pick<CallTypeSnapshot, 'map' | 'pending'> {
+  const map: CallTypeListResult = { ...list }
+  const pending: Record<string, CallTypeListItem> = {}
+  for (const [file, item] of Object.entries(chosen)) {
+    if (list[file]) continue
+    map[file] = item
+    pending[file] = item
+  }
+  return { map, pending }
+}
+
+/** What the chip shows for a label main has just accepted; `value` comes from the menu's closed vocabulary. */
+function chosenItem(value: string): CallTypeListItem {
+  const [category, subtype] = value.split('/') as [CatalogCategory, string?]
+  return { category, ...(subtype ? { subtype } : {}), source: 'user' }
 }
 
 /** Sets a call type, then re-reads the list. Returns the user-facing error, or null on success. */
@@ -65,10 +154,15 @@ export async function changeCallType(file: string, value: string): Promise<strin
   })
   let error: string | null = null
   let note: string | null = null
+  let chosen: CallTypeListItem | null = null
   try {
     const r = await window.toto.callTypeSet(file, value)
     if (!r.ok) error = r.error
-    else if (r.deferred) note = 'Saved. It will update when your AI provider is ready.'
+    else {
+      // A changed row leaves the list until the meeting is extracted again; show the choice meanwhile.
+      if (r.changed) chosen = chosenItem(value)
+      if (r.deferred) note = 'Saved. It will update when your AI provider is ready.'
+    }
   } catch {
     error = 'Could not change the call type.'
   }
@@ -77,7 +171,8 @@ export async function changeCallType(file: string, value: string): Promise<strin
   publish({
     busy,
     errors: error ? { ...snapshot.errors, [file]: error } : snapshot.errors,
-    notes: note ? { ...snapshot.notes, [file]: note } : snapshot.notes
+    notes: note ? { ...snapshot.notes, [file]: note } : snapshot.notes,
+    ...(chosen ? { map: { ...snapshot.map, [file]: chosen }, pending: { ...snapshot.pending, [file]: chosen } } : {})
   })
   if (!error && value === 'personal' && previous && previous !== 'personal') publish({ undo: { file, previous } })
   else if (snapshot.undo?.file === file) publish({ undo: null })

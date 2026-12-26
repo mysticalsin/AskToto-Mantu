@@ -3,10 +3,6 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import {
-  AccountEntitySchema,
-  DealEntitySchema,
-  MeetingExtractionSchema,
-  PersonEntitySchema,
   type AccountEntity,
   type DealEntity,
   type EntityKind,
@@ -14,12 +10,16 @@ import {
   type PersonEntity
 } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
-import { readSavedFile } from '../transcripts'
-import { readAliasMap, resolveEntitySlug } from './corrections'
+import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
+import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
+import { resolveEntitySlug } from './corrections'
 import { slugify } from './entity-values'
-import { addSuppressedForms } from './forget-suppress'
-import { makeMatcher, scrubDeep, tallyTotal, type Matcher, type ScrubTally } from './forget-scrub'
+import { addSuppressedForms, erasureFinished, SuppressionListUnreadableError } from './forget-suppress'
+import { makeMatcher, scrubEntity, scrubExtractionOf } from './forget-scrub'
+import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
+import { updateIndex } from './ingest'
+import { forgetPersonFromAgendaMemory } from './agenda-memory'
 import { invalidateMatchKeyDir } from './match-key-cache'
 import {
   publishEntity,
@@ -27,14 +27,28 @@ import {
   publishMeetingCard,
   readConfidentialMeetings,
   removeFromWiki,
-  removeMeetingCard
+  removeMeetingCard,
+  wikiDir
 } from './publish'
+import { removeGeneratedPage } from './wiki-files'
 import { scrubCopies } from './retract-copies'
 import { commitmentKey } from './entity-values'
-import { deadFp, keyFp, scrubHumanMarks, scrubLiveJournal, type JournalScope } from './retract-journal'
+import {
+  deadFp,
+  keyFp,
+  scrubDealDecisions,
+  scrubHumanMarks,
+  scrubLiveJournal,
+  type JournalScope
+} from './retract-journal'
 import { pruneGraph } from './retract-graph'
+import { anyUnseen, type StoredFile } from './unseen-files'
+import { isUsersEntry } from './who-said'
+import { SELF_PERSON_SLUG } from './merge-extraction'
 import {
   brainDir,
+  countBrainRemoval,
+  indexUnavailableAsync,
   listEntities,
   listMeetingExtractions,
   readAccount,
@@ -50,6 +64,9 @@ import {
   writePerson
 } from './store'
 
+// The rule Forget applies to a stored extraction lives with the other pure helpers; re-exported here as Forget's own.
+export { scrubExtractionOf } from './forget-scrub'
+
 /**
  * "Forget a person" (enterprise plan S4): erase ONE data subject from everything the brain derived, on request.
  *
@@ -58,19 +75,20 @@ import {
  *  1. the suppression list learns the person's name forms (salted hashes), so re-extraction cannot bring them back;
  *  2. every stored meeting extraction loses what mentions them: people, commitments, signals, quotes, the opportunity
  *     block's items, recruiting evidence when they are the candidate, and the call metrics of a call that had them
- *     as its only counterpart;
+ *     as its only counterpart (the rule is `scrubExtractionOf` in forget-scrub.ts, given the transcript when it is still
+ *     on disk, the same call the suppression gate makes on every later write);
  *  3. every OTHER entity (accounts, deals, people) loses the items and list entries that mention them;
  *  4. the correction journal and the human marks, then every journal / index / marks copy (conflict copies, preserved
  *     copies, escrow, the v1 backup), through S1's scrubbers: an entry naming them becomes a content-free tombstone;
- *  5. the graph node and its edges; 6. the published wiki pages; 7. their entity file and merge tombstones, then the
- *     wiki indexes. A wiki failure keeps the entity and reports complete:false, so running the erasure again finishes it.
+ *  5. the graph node and its edges, and the notes in the index that name them; 6. the published wiki pages;
+ *  7. their entity file and merge tombstones, then the wiki indexes. A wiki failure keeps the entity and reports
+ *     complete:false, so running the erasure again finishes it.
  * The receipt is counts and a short hash of the entity id, never a name. The meeting TRANSCRIPTS are the user's own
  * records and are not touched here: delete a meeting to delete its transcript.
  */
 
 const SENTINEL_FILE = '\u0000person-erasure'
 const KINDS = ['person', 'account', 'deal'] as const
-const IDENTITY_KEYS = new Set(['id', 'name', 'account', 'schema_version'])
 
 export interface ForgetCounts {
   extractions: number
@@ -81,6 +99,8 @@ export interface ForgetCounts {
   copies: number
   graph: number
   wiki_pages: number
+  /** Saved copies that could not be read, so they may still name the person. Absent when there are none. */
+  unverifiable?: number
 }
 
 export type ForgetResult =
@@ -119,45 +139,14 @@ function tombstonePointingAt(s: Settings, slug: string): string[] {
   return out
 }
 
-/** The extraction without the person (pure). `soleCounterpart`: they were the only other participant on the call. */
-export function scrubExtractionOf(x: MeetingExtraction, m: Matcher): { x: MeetingExtraction; items: number } {
-  const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const soleCounterpart = x.people.length > 0 && x.people.every((p) => m(p.name))
-  const candidate = x.recruiting?.candidate ?? ''
-  const wasCandidate = (candidate !== '' && m(candidate)) || (soleCounterpart && x.call_type?.category === 'recruiting')
-  const base: MeetingExtraction = { ...x }
-  if (wasCandidate) {
-    delete base.recruiting
-    delete base.retain_until
-    tally.removed += 1
+/** The transcript of a stored extraction when it is still on disk: it says who the counterparts were once `people` cannot. */
+function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
+  if (!x.source_file) return undefined
+  try {
+    return readSavedFile(join(resolveMeetingsFolder(s), x.source_file))
+  } catch {
+    return undefined // the transcript was deleted; the stored people list is all the rule has
   }
-  if (wasCandidate || soleCounterpart) {
-    if (base.call_metrics) tally.removed += 1
-    delete base.call_metrics
-  }
-  const scrubbed = scrubDeep(base, m, tally)
-  if (tallyTotal(tally) === 0) return { x, items: 0 }
-  for (const candidateValue of [scrubbed, { ...scrubbed, account: null, deal: null }]) {
-    const parsed = MeetingExtractionSchema.safeParse(candidateValue)
-    if (parsed.success)
-      return {
-        x: { ...parsed.data, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId },
-        items: tallyTotal(tally)
-      }
-  }
-  const minimal = MeetingExtractionSchema.parse({ source_file: x.source_file, date: x.date })
-  return { x: { ...minimal, sourceDigest: x.sourceDigest, sourceRootId: x.sourceRootId }, items: tallyTotal(tally) }
-}
-
-type AnyEntity = PersonEntity | AccountEntity | DealEntity
-
-function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number } {
-  const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
-  if (tallyTotal(tally) === 0) return { e, items: 0 }
-  const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
-  const parsed = schema.safeParse(scrubbed)
-  return parsed.success ? { e: parsed.data as AnyEntity, items: tallyTotal(tally) } : { e, items: 0 }
 }
 
 export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
@@ -168,18 +157,25 @@ export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetRe
   } catch (error) {
     mainLog.warn(`[brain] forget person failed: ${error instanceof Error ? error.message : String(error)}`)
     return { ok: false, error: 'The person could not be fully erased. Nothing was lost; try again.' }
+  } finally {
+    countBrainRemoval() // however far it got: the last step removes files and writes nothing after them
   }
 }
 
 async function forgetLocked(s: Settings, requested: string): Promise<ForgetResult> {
-  const slug = resolveEntitySlug(readAliasMap(s), 'person', requested)
+  const names = await aliasMapForRemoval(s)
+  const slug = resolveEntitySlug(names.map, 'person', requested)
   const person = readPerson(s, slug) ?? readPerson(s, slugify(requested))
   if (!person) {
+    if (!names.complete) throw new AliasMapUnavailableError() // a silent record may be this person's: not "unknown"
     // A previous run may have deleted the entity and then failed to refresh the wiki indexes; finish that here.
     if (s.publishBrainPages) await publishIndexes(s).catch(() => undefined)
     return { ok: true, found: false, idHash: personIdHash(slugify(requested)) }
   }
   const id = person.id || slug
+  // The user's own ledger is named "You": erasing that word would erase nearly every record.
+  if (id === SELF_PERSON_SLUG || isUsersEntry(person, s))
+    return { ok: false, error: 'This is your own list of promises, not a contact.' }
   const counts = emptyCounts()
   const tombIds = tombstonePointingAt(s, id)
   const forms = [person.name, id, slug, ...person.aliases, ...tombIds]
@@ -190,13 +186,28 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   for (const mt of person.meetings) files.add(mt.file)
 
   // 1. Suppress first, so a concurrent ingest cannot resurrect while the rest runs.
-  await addSuppressedForms(s, forms)
+  try {
+    await addSuppressedForms(s, forms, [id, slug])
+  } catch (error) {
+    if (!(error instanceof SuppressionListUnreadableError)) throw error
+    // Nothing has been written yet. The receipt names no one: only the short id hash.
+    auditLog('brain.person_forgotten', {
+      idHash: personIdHash(id),
+      complete: false,
+      refused: 'suppression_list_unreadable'
+    })
+    return { ok: false, error: 'Try again shortly.' }
+  }
 
   // 2. Stored meeting extractions.
+  const notRead: StoredFile[] = []
   for (const fileSlug of listMeetingExtractions(s)) {
     const x = readMeetingExtraction(s, fileSlug)
-    if (!x) continue
-    const r = scrubExtractionOf(x, m)
+    if (!x) {
+      notRead.push(['meeting', fileSlug])
+      continue
+    }
+    const r = scrubExtractionOf(x, m, transcriptOf(s, x))
     if (r.items === 0) continue
     await writeMeetingExtraction(s, fileSlug, r.x)
     counts.extractions += 1
@@ -206,15 +217,22 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
 
   // 3. Every other entity.
   const removedKeys = new Set<string>()
+  let unscrubbed = false // an entity that could not be rewritten
+  const unread: string[] = [] // merged away, or a record that gives no answer: its page may name the person
   for (const c of person.commitments) removedKeys.add(keyFp(c.text))
   for (const kind of KINDS) {
     for (const other of listEntities(s, kind)) {
       if (kind === 'person' && (other === slug || tombIds.includes(other))) continue
       const e =
         kind === 'person' ? readPerson(s, other) : kind === 'account' ? readAccount(s, other) : readDeal(s, other)
-      if (!e) continue
+      if (!e) {
+        unread.push(`${kind}:${other}`)
+        notRead.push([kind, other])
+        continue
+      }
       const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
       const r = scrubEntity(kind, e, m)
+      if (r.kept) unscrubbed = true
       if (r.items === 0) continue
       if ('commitments' in r.e) {
         const kept = new Set(r.e.commitments.map((c) => commitmentKey(c.text)))
@@ -230,6 +248,8 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     }
   }
 
+  if (await anyUnseen(s, notRead)) unscrubbed = true // it may still name the person
+
   // 4. Journal, marks and copies through S1's scrubbers.
   const dead = new Set<string>([
     deadFp('person', id),
@@ -241,10 +261,11 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     dead,
     removedKeys,
     survivingKeys: new Set(),
-    matches: (json) => m(json)
+    matches: (json) => m(json),
+    resolveDeal: (key) => resolveEntitySlug(names.map, 'deal', key)
   }
   const journal = await scrubLiveJournal(s, scope)
-  let complete = journal.ok
+  let complete = journal.ok && !unscrubbed && names.complete
   counts.journal = journal.tombstoned + journal.redacted
   try {
     const marks = scrubHumanMarks(await readHumanMarks(s), scope)
@@ -254,10 +275,24 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     mainLog.warn(`[brain] human marks could not be scrubbed after an erasure: ${String(error)}`)
     complete = false
   }
+  try {
+    const decisions = scrubDealDecisions(await readDealDecisionsFile(s), scope)
+    if (decisions.removed + decisions.redacted > 0) await writeDealDecisionsFile(s, decisions.decisions)
+  } catch (error) {
+    mainLog.warn(`[brain] deal decisions could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  try {
+    await forgetPersonFromAgendaMemory(s, forms)
+  } catch (error) {
+    mainLog.warn(`[brain] agenda memory could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
+  }
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)
   const copies = await scrubCopies(s, scope, needles, '__no-extraction__.json')
   counts.copies = copies.scrubbed + copies.deleted
-  if (copies.unverifiable > 0) complete = complete && true // unreadable copies are reported by count, not failed
+  // Not a failure: a permanently unreadable copy would block the erasure for ever. It is reported instead.
+  if (copies.unverifiable > 0) counts.unverifiable = copies.unverifiable
 
   // 5. Graph.
   const personNodes = new Set([id, slug, ...tombIds].map((v) => `person:${v}`))
@@ -269,38 +304,60 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   })
   counts.graph = graph.removedNodes + graph.removedEdges
   if (counts.graph > 0) await writeGraph(s, graph.graph)
-
-  if (!complete) {
-    // Keep the entity: it still names the forms, so running the erasure again can finish the job.
-    auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
-    return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
-  }
-
-  // 6. Published wiki pages, BEFORE the entity goes: a wiki failure must leave the entity in place (it still names the
-  // forms), so the caller sees complete:false and running the erasure again finishes the job.
-  const confidential = await readConfidentialMeetings(s).catch(() => null)
-  let wikiOk = confidential !== null
-  if (confidential) {
-    try {
-      for (const v of new Set([slug, id, ...tombIds])) await removeFromWiki(s, 'person', v)
-      counts.wiki_pages += 1 + tombIds.length
-      for (const key of changed) {
-        const i = key.indexOf(':')
-        const kind = key.slice(0, i) as EntityKind
-        if (s.publishBrainPages) await publishEntity(s, kind, key.slice(i + 1), confidential)
-        else await removeFromWiki(s, kind, key.slice(i + 1))
-        counts.wiki_pages += 1
-      }
-      for (const file of files) {
-        if (s.publishBrainPages) await publishMeetingCard(s, file, confidential)
-        else await removeMeetingCard(s, file)
-      }
-    } catch (error) {
-      mainLog.warn(`[brain] wiki pages could not be refreshed after an erasure: ${String(error)}`)
-      wikiOk = false
+  // "… is linked to multiple accounts": such a note would stand in the index, and on the page, until the next reading.
+  try {
+    const cause = await indexUnavailableAsync(s)
+    // One this version can never read would block the erasure for ever: reported, like an unreadable copy.
+    if (cause && cause !== 'io') counts.unverifiable = (counts.unverifiable ?? 0) + 1
+    else {
+      let asked = false // an index that gives no answer drops the change without a word
+      await updateIndex(s, (idx) => {
+        asked = true
+        idx.warnings = idx.warnings.filter((note) => !m(note))
+      })
+      complete = asked && complete
     }
+  } catch (error) {
+    mainLog.warn(`[brain] the notes in the index could not be scrubbed after an erasure: ${String(error)}`)
+    complete = false
   }
-  if (!wikiOk) {
+
+  // 6. Published wiki pages, whatever happened above. A page that cannot be written again now (nothing says which
+  // meetings are confidential, or the names cannot be matched) is removed: none may go on naming the person.
+  const confidential = s.publishBrainPages ? await readConfidentialMeetings(s).catch(() => null) : null
+  if (s.publishBrainPages && !confidential) complete = false
+  try {
+    for (const v of new Set([slug, id, ...tombIds])) {
+      const done = await removeFromWiki(s, 'person', v)
+      if (done) counts.wiki_pages += 1
+      complete = done && complete
+    }
+    for (const key of [...changed, ...unread]) {
+      const i = key.indexOf(':')
+      const [kind, page] = [key.slice(0, i) as EntityKind, key.slice(i + 1)]
+      const written = confidential && (await publishEntity(s, kind, page, confidential))
+      const done = written || (await removeFromWiki(s, kind, page))
+      if (done && changed.has(key)) counts.wiki_pages += 1
+      complete = done && complete
+    }
+    for (const file of files) {
+      const written = confidential && (await publishMeetingCard(s, file, confidential))
+      complete = (written || (await removeMeetingCard(s, file))) && complete
+    }
+  } catch (error) {
+    mainLog.warn(`[brain] wiki pages could not be refreshed after an erasure: ${String(error)}`)
+    complete = false
+  }
+  if (!complete) {
+    // Keep the entity: it still names the forms, so running the erasure again can finish the job. The index lists
+    // people, so it is written again without them (publish.ts) now, or goes.
+    const listed =
+      !confidential ||
+      (await publishIndexes(s, confidential).then(
+        () => false,
+        () => true
+      ))
+    if (s.publishBrainPages && listed) await removeGeneratedPage(join(wikiDir(s), 'index.md'))
     auditLog('brain.person_forgotten', { idHash: personIdHash(id), complete: false, ...counts })
     return { ok: true, found: true, complete: false, idHash: personIdHash(id), counts }
   }
@@ -311,6 +368,10 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     await rm(join(brainDir(s), 'entities', 'person', `${v}.json`), { force: true })
   }
   invalidateMatchKeyDir(join(brainDir(s), 'entities', 'person'))
+  // A mark left behind only costs time when pages are written.
+  await erasureFinished(s, [id, slug]).catch((error) =>
+    mainLog.warn(`[brain] an erasure could not be marked as finished: ${String(error)}`)
+  )
   if (s.publishBrainPages) {
     try {
       await publishIndexes(s, confidential ?? undefined)

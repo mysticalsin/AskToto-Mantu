@@ -1,6 +1,23 @@
 import { basename } from 'node:path'
 import { RENDERABLE_PROVENANCE_STATES, type ProvenanceState, type Confidence, type ProvenantField } from '@shared/brain'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { slugify } from './store'
+import {
+  appendDeterministicChangeLog,
+  applyIdKeyedListOps,
+  detectPlaceholderLeaks,
+  extractBracketCitations,
+  normalizeDeterministicChangeLog,
+  validateSectionPatch
+} from './section-patch-validator'
+
+export {
+  appendDeterministicChangeLog,
+  applyIdKeyedListOps,
+  detectPlaceholderLeaks,
+  extractBracketCitations,
+  validateSectionPatch
+}
 
 function passesSoftGate(state: ProvenanceState, confidence: Confidence): boolean {
   return RENDERABLE_PROVENANCE_STATES.has(state) || (state === 'extracted' && confidence === 'EXTRACTED')
@@ -11,6 +28,8 @@ interface RenderInfo<T> {
   value?: T
   sourceFile?: string
   date?: string
+  /** A person typed or pinned this value. */
+  typed?: boolean
 }
 
 export const NOT_CONFIDENTIAL = (sf: string, confidential: Set<string>): boolean => !sf || !confidential.has(sf)
@@ -23,12 +42,15 @@ export const NOT_CONFIDENTIAL = (sf: string, confidential: Set<string>): boolean
  *  store.ts), so it is always treated as machine-extracted tier, gated by its own recorded confidence. */
 export function renderNonNumeric<T>(field: ProvenantField<T> | undefined, confidential: Set<string>): RenderInfo<T> {
   if (!field) return { renders: false }
+  // Feature 001: a dismissed suggestion is never published, and never replaced by an older sighting either.
+  if (isDismissedSuggestion(field)) return { renders: false }
   if (NOT_CONFIDENTIAL(field.source_file, confidential)) {
     return {
       renders: passesSoftGate(field.state, field.confidence),
       value: field.value,
       sourceFile: field.source_file,
-      date: field.date
+      date: field.date,
+      typed: field.state === 'edited' || field.state === 'pinned'
     }
   }
   for (const e of field.superseded) {
@@ -56,12 +78,16 @@ export function renderNumeric<T>(field: ProvenantField<T> | undefined, confident
     renders: RENDERABLE_PROVENANCE_STATES.has(field.state),
     value: field.value,
     sourceFile: field.source_file,
-    date: field.date
+    date: field.date,
+    typed: field.state === 'edited' || field.state === 'pinned'
   }
 }
 
-function citeSource(sourceFile?: string, date?: string): string {
-  if (!sourceFile) return date ? `edited by you (${date})` : 'edited by you'
+/** What stands where a meeting would, for a value that records none. */
+export const sourcelessLabel = (typed?: boolean): string => (typed ? 'edited by you' : 'source not recorded')
+
+function citeSource({ sourceFile, date, typed }: RenderInfo<unknown>): string {
+  if (!sourceFile) return date ? `${sourcelessLabel(typed)} (${date})` : sourcelessLabel(typed)
   const slug = slugify(basename(sourceFile))
   return `[${sourceFile}${date ? `, ${date}` : ''}](../meetings/${slug}.md)`
 }
@@ -70,7 +96,7 @@ export function factRow<T>(label: string, info: RenderInfo<T>, format: (v: T) =>
   if (!info.renders || info.value === undefined || info.value === null) {
     return `| ${label} | not established | — |`
   }
-  return `| ${label} | ${format(info.value)} | ${citeSource(info.sourceFile, info.date)} |`
+  return `| ${label} | ${format(info.value)} | ${citeSource(info)} |`
 }
 
 export function plainFactRow(label: string, value: string): string {
@@ -104,7 +130,7 @@ export function changelogEntries(
       rows.push({ date: entry.date, text: `${label} was ${format(entry.value)}${source}` })
     }
   }
-  return rows.sort((a, b) => (a.date === b.date ? a.text.localeCompare(b.text) : a.date > b.date ? -1 : 1)).slice(0, 10)
+  return normalizeDeterministicChangeLog(rows, 10)
 }
 
 // ── Changelog (superseded history, capped 10, confidential entries excluded) ───────────────────────────

@@ -12,7 +12,6 @@ import type { MeetingsFolderPickResult, TeamFolderRefusal } from '@shared/contra
 import { getLockedKeys, getSettings, setSettings } from '../store'
 import { readEvalMetrics, aggregateMetrics } from '../metrics'
 import { RESPONSIVENESS_IPC } from '@shared/responsiveness-ipc'
-import { interventionCountersFor, parseInterventionShadowRecord } from '@shared/intervention-shadow'
 import { boundedAnswerAskId } from '../ask-stream-registry'
 import {
   askTiming,
@@ -25,6 +24,7 @@ import { graphifyStatus, buildGraph, relatedNotes, graphHtml } from '../graphify
 import { wikiDir } from '../brain/publish'
 import { probeFolderWritable } from '../infra/storage/folder-writable'
 import { checkTeamFolder, teamFolderRefusal } from '../infra/storage/team-folder-check'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 
 export interface WorkspaceIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -56,7 +56,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
   })
 
   // G12: the responsiveness report (first partial, useful suggestion, display receipt, cancellation, queue
-  // health, intervention counters). Counts and latencies only, kept on this device; a metric nobody has
+  // health). Counts and latencies only, kept on this device; a metric nobody has
   // measured reads "not measured". Surfaced in Settings → About → Diagnostics.
   ipcMain.handle(RESPONSIVENESS_IPC.report, async (e) => {
     assertMainWindow(e)
@@ -82,17 +82,6 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     if (!requireAuth()) return
     const id = boundedAnswerAskId(askId)
     if (id && typeof outcome === 'string') askTiming.cardOutcome(id, outcome as CardOutcomeName)
-  })
-
-  // G70: one content-free shadow record per intervention decision. Closed enums and integers only; anything
-  // else (a text field, an unknown enum) is dropped whole, so no meeting content can ride this channel.
-  ipcMain.handle(RESPONSIVENESS_IPC.interventionShadow, (e, value: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return
-    const record = parseInterventionShadowRecord(value)
-    if (!record) return
-    const recorder = getResponsivenessRecorder()
-    for (const counter of interventionCountersFor(record)) recorder.increment(counter)
   })
 
   // Parse a recap's markdown into a structured object (decisions + action-items-with-owners) the renderer
@@ -193,7 +182,7 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
 
   ipcMain.handle(IPC.openPath, (e) => {
     assertMainWindow(e)
-    return requireAuth() ? openPath(resolveMeetingsFolder(getSettings())) : ''
+    return requireAuth() ? openPath(withoutVerbatimPrefix(resolveMeetingsFolder(getSettings()))) : ''
   })
 
   // "Open brain folder for Claude" (the handshake): reveal the published wiki — a plaintext, self-describing
@@ -205,8 +194,8 @@ export function registerWorkspaceIpc(deps: WorkspaceIpcDependencies): void {
     if (!requireAuth()) return { ok: false, path: '' }
     const s = getSettings()
     const dir = wikiDir(s)
-    if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: dir }
+    if (!s.publishBrainPages || !pathExists(dir)) return { ok: false, path: withoutVerbatimPrefix(dir) }
     await openPath(dir)
-    return { ok: true, path: dir }
+    return { ok: true, path: withoutVerbatimPrefix(dir) }
   })
 }

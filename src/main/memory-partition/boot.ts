@@ -3,7 +3,8 @@ import {
   createMemoryPartitions,
   type MemoryIdentity,
   type MemoryPartitionChange,
-  type MemoryPartitions
+  type MemoryPartitions,
+  type MemoryPartitionsDeps
 } from './memory-partitions'
 import type { LedgerIo } from './partition-ledger'
 
@@ -19,6 +20,7 @@ export interface MemoryPartitionBootDeps {
   /** True when no sign-in is required on this installation (authentication is not configured). */
   unsignedAllowed(): boolean
   ledger: LedgerIo
+  firstAccount?: MemoryPartitionsDeps['firstAccount']
   legacyOwnerHint(): Promise<string | null>
   audit(event: 'memory.partition_adopted', detail: Record<string, never>): void
   /** The conversation and cache carriers that must not outlive the partition they were built under. */
@@ -41,6 +43,14 @@ export function memoryIdentitySource(
 ): () => MemoryIdentity {
   const now = deps.now ?? Date.now
   let cached: { generation: number; at: number; identity: MemoryIdentity } | null = null
+  let former: MemoryIdentity = { kind: 'signed-out' }
+  let asking = false
+  const ask = (): MemoryIdentity => {
+    if (!deps.signedIn()) return deps.unsignedAllowed() ? { kind: 'local-unsigned' } : { kind: 'signed-out' }
+    const ownerKey = deps.ownerSession.currentOwnerKey()
+    const tenantKey = deps.ownerSession.currentTenantKey()
+    return ownerKey && tenantKey ? { kind: 'verified', scope: { tenantKey, ownerKey } } : { kind: 'unverified' }
+  }
   return () => {
     const generation = deps.authGeneration()
     if (
@@ -48,19 +58,19 @@ export function memoryIdentitySource(
       (cached.identity.kind === 'verified' || now() - cached.at < UNVERIFIED_IDENTITY_TTL_MS)
     )
       return cached.identity
+    // How to sign in is itself a setting, and reading a setting asks here whose it is. While the new answer is worked
+    // out the former one holds: without that the two ask each other until the stack is full.
+    if (asking) return former
     cached = null
-    let identity: MemoryIdentity
-    if (!deps.signedIn()) {
-      identity = deps.unsignedAllowed() ? { kind: 'local-unsigned' } : { kind: 'signed-out' }
-    } else {
-      const ownerKey = deps.ownerSession.currentOwnerKey()
-      const tenantKey = deps.ownerSession.currentTenantKey()
-      // Not cached while a key is missing (the per-install salt loads in the background): the next read tries again.
-      if (!ownerKey || !tenantKey) return { kind: 'unverified' }
-      identity = { kind: 'verified', scope: { tenantKey, ownerKey } }
+    asking = true
+    try {
+      former = ask()
+    } finally {
+      asking = false
     }
-    cached = { generation, at: now(), identity }
-    return identity
+    // Not cached while a key is missing (the per-install salt loads in the background): the next read tries again.
+    if (former.kind !== 'unverified') cached = { generation, at: now(), identity: former }
+    return former
   }
 }
 
@@ -69,6 +79,7 @@ export function bootMemoryPartitions(deps: MemoryPartitionBootDeps): MemoryParti
   const partitions = createMemoryPartitions({
     source: { identity: memoryIdentitySource(deps), settle: deps.settleIdentity },
     ledger: deps.ledger,
+    firstAccount: deps.firstAccount,
     legacyOwnerHint: deps.legacyOwnerHint,
     audit: deps.audit
   })

@@ -1,9 +1,9 @@
-import { app } from 'electron'
+import { app, net } from 'electron'
+import { cpus, totalmem } from 'node:os'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
-import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
-import { getPublishedSettingsObservation } from './settings-observation'
+import { getPublishedSettingsObservation, getSettingsObservationEpoch } from './settings-observation'
 import { registerHighTierAsrModelFetch } from './ipc/asr-model-download'
 import { registerExplicitLocalModelEnsure } from './ipc/local-model-provisioning'
 import {
@@ -15,10 +15,13 @@ import {
   getSpeechPackSelectionIdentity,
   readSettingsAtAuthorityBoundary
 } from './store'
+import { getCohereDeviceState } from './cohere-device-provisioner'
+import { bestInstalledWhisperTier, getWhisperDeviceTierState } from './whisper-device-provisioner'
+import { parakeetModelReady } from './parakeet'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
-import { speechPolicyIsConfigured } from './speech-policy-authority'
-import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
+import { resolveTrustedSpeechPackPolicy } from './speech-downloads-blocked'
+import { getPackageRuntimeContract, onPackageDamaged } from './features/components/speech-pack/package-runtime-state'
 import { engineRuntimeClosureReady } from './features/components/speech-pack/runtime-components'
 import {
   configurePackageRuntimeContractProvider,
@@ -27,31 +30,111 @@ import {
 } from './features/components'
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
+import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
+import { parakeetWanted, registerSpeechModels } from './lifecycle/speech-models-wiring'
+import { speechStandInReady } from './lifecycle/speech-stand-in'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
+import { createSpeechPackEngine } from './features/components/speech-pack/engine'
+import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
 import {
-  AUTO_BACKUP_MAX_BYTES_PER_SECOND,
   createAutoBackup,
   shouldArmAutoBackup,
+  engineModelSettled,
+  speechBackupIsSecondModel,
+  speechBackupHoldsForEngine,
   type AutoBackup,
   type BackupAction,
   type BackupBlockReason
 } from './features/components/speech-pack/auto-backup'
 import { availableBytesAtPath, nearestExistingPath } from './features/components/speech-pack/download'
-import { PARAKEET_TDT_V3_INT8, componentBytes } from './features/components/speech-pack/manifest'
-import { componentManifestIdentity, resolveSpeechPack } from './features/components/speech-pack/resolver'
+import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, componentBytes } from './features/components/speech-pack/manifest'
+import { componentManifestIdentity, resolveInstalledSpeechPack } from './features/components/speech-pack/resolver'
 import { AUTO_BACKUP_HOST } from './features/components/speech-pack/service-auto-backup'
 import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
+import { availableMemoryGB } from './llm/available-memory'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
+import { QUIT_FLUSH_CEILING_MS } from './lifecycle/app-quit-lifecycle'
 import type { QuitTrace } from './lifecycle/quit-trace'
+
+const speechHardware = () => ({
+  totalMemoryBytes: totalmem(),
+  availableMemoryBytes: availableMemoryGB() * 1024 ** 3,
+  cpuCount: cpus().length
+})
+
+const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), speechHardware())
+
+/** Only a weak PC with Whisper or Cohere selected ever asks the provisioners. */
+async function engineModelPending(): Promise<boolean> {
+  if (!holdsForEngine()) return false
+  const engine = getSettings().asrEngine
+  const model = engine === 'cohere' ? await getCohereDeviceState() : await getWhisperDeviceTierState()
+  return !engineModelSettled(model)
+}
+
+/** Backup states that still need the authority poll: it is waiting to start, transferring, or about to retry. */
+const BACKUP_WATCHED_STATES: ReadonlySet<string> = new Set(['waiting', 'downloading', 'verifying', 'retrying'])
+
+/** Short TTL for per-chunk download authorization; epoch changes and refresh() invalidate immediately. */
+export const TRANSFER_POLICY_CACHE_TTL_MS = 250
+
+export interface SpeechTransferPolicySnapshot {
+  allows: boolean
+  identity: string
+  selectedEngine: 'whisper' | 'parakeet' | 'apple'
+  selectionIdentity: string
+  cloudOnlyParakeetBlocked: boolean
+}
+
+/**
+ * Coalesces per-chunk `transferStillAuthorized` policy reads during active 600 MB+ downloads so each TCP
+ * chunk does not re-stat settings and throw ENOENT on absent managed-config.json thousands of times/sec.
+ * Invalidates synchronously on any settings observation epoch change, explicit `invalidate()`, or TTL expiry.
+ */
+export function createSpeechTransferPolicyCache(deps: {
+  readEpoch: () => number
+  now?: () => number
+  ttlMs?: number
+  evaluate: () => SpeechTransferPolicySnapshot
+}): {
+  policyAllowsTransfer: () => boolean
+  policyIdentity: () => string
+  selectedEngine: () => 'whisper' | 'parakeet' | 'apple'
+  selectionIdentity: () => string
+  cloudOnlyParakeetBlocked: () => boolean
+  invalidate: () => void
+} {
+  const now = deps.now ?? Date.now
+  const ttlMs = deps.ttlMs ?? TRANSFER_POLICY_CACHE_TTL_MS
+  let cached: { at: number; epoch: number; value: SpeechTransferPolicySnapshot } | null = null
+  const read = (): SpeechTransferPolicySnapshot => {
+    const t = now()
+    const epoch = deps.readEpoch()
+    if (cached && cached.epoch === epoch && t - cached.at < ttlMs) return cached.value
+    const value = deps.evaluate()
+    cached = { at: t, epoch: deps.readEpoch(), value }
+    return value
+  }
+  return {
+    policyAllowsTransfer: () => read().allows,
+    policyIdentity: () => read().identity,
+    selectedEngine: () => read().selectedEngine,
+    selectionIdentity: () => read().selectionIdentity,
+    cloudOnlyParakeetBlocked: () => read().cloudOnlyParakeetBlocked,
+    invalidate: () => {
+      cached = null
+    }
+  }
+}
 
 export function registerOptionalModelProvisioningIpc(options: {
   ipcMain: Electron.IpcMain
@@ -84,7 +167,6 @@ export function registerOptionalModelProvisioningIpc(options: {
   registerExplicitLocalModelEnsure({
     ipcMain: options.ipcMain,
     assertMainWindow: options.assertMainWindow,
-    requireAuth: options.requireAuth,
     runtimeAvailable: packageRuntimeAvailable,
     captureActive: options.captureActive,
     captureIdentity: options.captureIdentity,
@@ -134,19 +216,32 @@ export function startSpeechPackDesktopFromMain(options: {
   >
   captureActive: () => boolean
   captureIdentity: () => string
+  requireAuth: () => boolean
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerSpeechPackIpc>[0]['assertMainWindow']
-  requireAuth: () => boolean
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
 }) {
-  const policyAllowsTransfer = (): boolean => {
-    const settings = getSettings()
-    return (
-      getPublishedSettingsObservation()?.readable === true &&
-      resolveTrustedSpeechPackPolicy(settings, getAdminLocalSpeechPackPolicy()) !== 'blocked'
-    )
-  }
+  const policyCache = createSpeechTransferPolicyCache({
+    readEpoch: getSettingsObservationEpoch,
+    evaluate: () => {
+      const settings = getSettings()
+      const allows =
+        getPublishedSettingsObservation()?.readable === true &&
+        resolveTrustedSpeechPackPolicy(settings, getAdminLocalSpeechPackPolicy()) !== 'blocked'
+      return {
+        allows,
+        identity: `${getSpeechPackPolicyIdentity()}:${getSpeechPolicyAuthorityStatus(settings).identity}`,
+        selectedEngine: settings.asrEngine === 'cohere' ? 'parakeet' : settings.asrEngine,
+        selectionIdentity: getSpeechPackSelectionIdentity(),
+        cloudOnlyParakeetBlocked: !assertCloudOnlyAllowsEngine(
+          resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {}),
+          'parakeet'
+        ).ok
+      }
+    }
+  })
+  const policyAllowsTransfer = policyCache.policyAllowsTransfer
   const lean = shouldArmAutoBackup(options.verifiedPackageContract)
   let egressChecked = { at: 0, allowed: true }
   const egressAllowed = (): boolean => {
@@ -158,16 +253,17 @@ export function startSpeechPackDesktopFromMain(options: {
   const blockReason = (): BackupBlockReason | null =>
     !policyAllowsTransfer()
       ? 'policy'
-      : !assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(getSettings().enterpriseLive ?? {}), 'parakeet').ok
+      : policyCache.cloudOnlyParakeetBlocked()
         ? 'cloud-only'
         : !egressAllowed()
           ? 'egress'
           : null
   return startSpeechPackDesktop({
     ...options,
-    // The lean installer carries the runtime and downloads only the pinned model data, at a capped rate (LS-2).
+    onBeforeRefresh: () => policyCache.invalidate(),
+    // The lean installer carries the runtime and downloads only the pinned model data. Parakeet is the default engine, so
+    // the first download runs at full speed; a meeting pauses it (capture fence) and it resumes from the partial.
     ...(lean ? { backupStatus: speechBackupStatus } : {}),
-    ...(lean ? { engineTiming: { maxBytesPerSecond: AUTO_BACKUP_MAX_BYTES_PER_SECOND } } : {}),
     hostAllowed: (host) => hostAllowed(host, getEgressAllowlist()),
     autoBackup: lean
       ? (service) => {
@@ -183,12 +279,23 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
+            secondModel: () => !parakeetWanted() && speechBackupIsSecondModel(getSettings(), speechHardware()),
+            engineModelPending,
+            holdsForEngine,
+            standInReady: speechStandInReady,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
+            // A person who asked for the update no longer counts the earlier build as done.
             isReady: async () =>
               engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
-              (await resolveSpeechPack(options.rootDir, component)).status === 'ready',
+              (
+                await resolveInstalledSpeechPack(
+                  options.rootDir,
+                  component,
+                  parakeetWanted() ? undefined : PARAKEET_ULTRA_INT8
+                )
+              ).readiness.status === 'ready',
             freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
             discardPartial: async () => {
               await service.action({ componentId: component.id, action: 'cancel', manifestIdentity })
@@ -196,6 +303,7 @@ export function startSpeechPackDesktopFromMain(options: {
             },
             subscribe: (listener) => service.subscribe(listener),
             onStatus: publishSpeechBackupStatus,
+            onDeferred: (queued) => publishSpeechBackupStatus(null, queued),
             audit: (event, detail) => auditLog(event, detail)
           })
           publishSpeechBackupStatus(backup.status())
@@ -204,16 +312,21 @@ export function startSpeechPackDesktopFromMain(options: {
         }
       : undefined,
     localModelFacts: localModelFactsFromMain,
-    offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
-    selectedEngine: () => getSettings().asrEngine,
-    selectionIdentity: getSpeechPackSelectionIdentity,
-    policyAllowsTransfer,
-    policyIdentity: () => {
-      const settings = getSettings()
-      return `${getSpeechPackPolicyIdentity()}:${getSpeechPolicyAuthorityStatus(settings).identity}`
+    modelsOnDisk: async () => {
+      const found = new Set<'whisper' | 'parakeet'>()
+      if (await parakeetModelReady().catch(() => false)) found.add('parakeet')
+      if (await bestInstalledWhisperTier().catch(() => null)) found.add('whisper')
+      return found
     },
+    offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
+    selectedEngine: policyCache.selectedEngine,
+    selectionIdentity: policyCache.selectionIdentity,
+    policyAllowsTransfer,
+    policyIdentity: policyCache.policyIdentity,
     refreshAuthority: async () => {
+      policyCache.invalidate()
       const authority = await readSettingsAtAuthorityBoundary()
+      policyCache.invalidate()
       return (
         authority.readable &&
         resolveTrustedSpeechPackPolicy(authority.settings, authority.localSpeechPack) !== 'blocked'
@@ -232,23 +345,6 @@ export function startSpeechPackDesktopFromMain(options: {
   })
 }
 
-function resolveTrustedSpeechPackPolicy(
-  settings: ReturnType<typeof getSettings>,
-  localSpeechPack: ReturnType<typeof getAdminLocalSpeechPackPolicy>
-): LocalSpeechPackPolicy {
-  const authority = getSpeechPolicyAuthorityStatus(settings)
-  if (authority.status === 'unverified') return 'blocked'
-  if (
-    authority.status === 'unconfigured' &&
-    (speechPolicyIsConfigured(settings) ||
-      settings.enterpriseLive?.managed !== false ||
-      settings.enterpriseLive.inferenceMode !== 'legacy' ||
-      settings.enterpriseLive.summaryOnly !== false)
-  )
-    return 'blocked'
-  return effectiveLocalSpeechPackPolicy(authority.status === 'managed' ? authority.policy : null, localSpeechPack)
-}
-
 export function startSpeechPackDesktop(options: {
   resourcesRoot: string
   packaged: boolean
@@ -263,10 +359,13 @@ export function startSpeechPackDesktop(options: {
   rollbackAuthorityCurrent?: Parameters<typeof createSpeechPackService>[0]['rollbackAuthorityCurrent']
   captureActive: () => boolean
   captureIdentity?: () => string
+  /** Signed-in gate for the meeting-bar mark IPC; the marks handler is registered only when given. */
+  requireAuth?: () => boolean
   packageRuntimeContract?: Parameters<typeof createSpeechPackService>[0]['packageRuntimeContract']
   engineModelReady?: Parameters<typeof createSpeechPackService>[0]['engineModelReady']
   engineRuntimeReady?: Parameters<typeof createSpeechPackService>[0]['engineRuntimeReady']
   localModelFacts?: Parameters<typeof createSpeechPackService>[0]['localModelFacts']
+  modelsOnDisk?: Parameters<typeof createSpeechPackService>[0]['modelsOnDisk']
   engineTiming?: Parameters<typeof createSpeechPackService>[0]['engineTiming']
   backupStatus?: Parameters<typeof createSpeechPackService>[0]['backupStatus']
   hostAllowed?: Parameters<typeof createSpeechPackService>[0]['hostAllowed']
@@ -274,9 +373,10 @@ export function startSpeechPackDesktop(options: {
   autoBackup?: (service: ReturnType<typeof createSpeechPackService>) => AutoBackup | null
   /** Optional-component offload (G87); absent in tests that only exercise the speech-pack surface. */
   offload?: { receiptsPath: string }
+  /** Optional hook run before each authority poll or explicit refresh (e.g. invalidate cached policy reads). */
+  onBeforeRefresh?: () => void
   ipcMain: Parameters<typeof registerSpeechPackIpc>[0]['ipcMain']
   assertMainWindow: Parameters<typeof registerSpeechPackIpc>[0]['assertMainWindow']
-  requireAuth: () => boolean
   sendProgress: Parameters<typeof registerSpeechPackIpc>[0]['sendProgress']
   quitTrace?: QuitTrace
 }) {
@@ -290,8 +390,10 @@ export function startSpeechPackDesktop(options: {
   configurePackageRuntimeContractProvider(packageRuntimeContract)
   // Package facts are read once at this explicit startup boundary and reused by status and runtime consumers.
   void packageRuntimeContract().catch(() => undefined)
+  const downloadFetch = createSystemProxyFetch({ request: (requestOptions) => net.request(requestOptions) })
   const service = createSpeechPackService({
     ...options,
+    createEngine: (engineOptions) => createSpeechPackEngine({ ...engineOptions, fetch: downloadFetch }),
     packageRuntimeContract,
     policyAllowsTransfer: () => {
       try {
@@ -308,6 +410,7 @@ export function startSpeechPackDesktop(options: {
   const refresh = (): void => {
     if (closing) return
     try {
+      options.onBeforeRefresh?.()
       service.policyChanged()
       service.selectionChanged()
       service.captureActivityChanged(options.captureActive())
@@ -318,6 +421,14 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  // It starts on the first answer about the package. If its files then turn out to be damaged, nobody may count on it.
+  if (backup)
+    onPackageDamaged(() => {
+      void backup.stop()
+      publishSpeechBackupStatus(null)
+    })
+  const requireAuth = options.requireAuth
+  if (requireAuth) registerSpeechModels({ ...options, requireAuth, backup })
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,
@@ -333,6 +444,14 @@ export function startSpeechPackDesktop(options: {
     backupUsable: speechBackupUsable,
     captureEpoch: options.captureIdentity
   })
+  const requireAuthForMarks = options.requireAuth
+  const unregisterMarks = requireAuthForMarks
+    ? registerMeetingMarksIpc({
+        ipcMain: options.ipcMain,
+        assertMainWindow: options.assertMainWindow,
+        requireAuth: requireAuthForMarks
+      })
+    : (): void => {}
   const offload = options.offload
     ? startComponentOffload({
         service,
@@ -340,21 +459,28 @@ export function startSpeechPackDesktop(options: {
         receiptsPath: options.offload.receiptsPath,
         captureActive: options.captureActive,
         ipcMain: options.ipcMain,
-        assertMainWindow: options.assertMainWindow,
-        requireAuth: options.requireAuth
+        assertMainWindow: options.assertMainWindow
       })
     : null
   const unregister = (): void => {
     offload?.stop()
+    unregisterMarks()
     unregisterRoute()
     unregisterSpeech()
   }
-  const stopPoll = startSpeechPackPoll(refresh)
+  // Poll only while there is something to watch: an engine exists, or the backup is waiting, transferring or retrying.
+  const watching = (): boolean => service.hasEngine() || BACKUP_WATCHED_STATES.has(backup?.status()?.state ?? 'off')
+  const poll = startSpeechPackPoll(refresh, watching)
+  const unsubscribeProgress = service.subscribe(() => poll.wake()) // an install or repair starting reports progress
   const desktop = {
-    refresh,
+    refresh: (): void => {
+      refresh()
+      poll.wake() // the settings, policy and capture events that call this may have started work
+    },
     shutdown(): Promise<void> {
       if (closing) return closing
-      stopPoll()
+      poll.stop()
+      unsubscribeProgress()
       let cleanupFailed = false
       try {
         unregister()
@@ -410,10 +536,21 @@ export function startSpeechPackDesktop(options: {
           quit()
         }
       }
+      // allSettled waits for shutdown with no cap, so a hung pack used to preventDefault every later
+      // quit and the process never reached will-quit. The ceiling resumes quit on its own.
+      let resumed = false
+      let deadline: ReturnType<typeof setTimeout> | undefined
+      const resumeOnce = (): void => {
+        if (resumed) return
+        resumed = true
+        if (deadline) clearTimeout(deadline)
+        resume()
+      }
       void Promise.allSettled([
         desktop.shutdown(),
         meetingFlushPending ? waitForSpeechPackQuitFlush() : Promise.resolve()
-      ]).then(resume)
+      ]).then(resumeOnce)
+      deadline = setTimeout(resumeOnce, QUIT_FLUSH_CEILING_MS)
     }
   }
   return desktop

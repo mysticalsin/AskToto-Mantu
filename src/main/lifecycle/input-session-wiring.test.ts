@@ -14,9 +14,14 @@ const request = { source: 'push-to-talk', purpose: 'command', activation: 'expli
 function setup(windowId = owner.webContentsId) {
   const events: string[] = []
   let trackedLeaseId: string | null = null
-  let voiceActions: { onHardStop: (reason: InputSessionStopReason) => void; onMeetingReserved: () => void } | null = {
+  let voiceActions: {
+    onHardStop: (reason: InputSessionStopReason) => void
+    onMeetingReserved: () => void
+    onMeetingReleased: () => void
+  } | null = {
     onHardStop: vi.fn<(reason: InputSessionStopReason) => void>(),
-    onMeetingReserved: vi.fn<() => void>()
+    onMeetingReserved: vi.fn<() => void>(),
+    onMeetingReleased: vi.fn<() => void>()
   }
   const commandSpeechCapture = { cancelForLease: vi.fn(() => events.push('capture')) }
   const window = {
@@ -28,7 +33,6 @@ function setup(windowId = owner.webContentsId) {
   }
   const wiring = createMainInputSessionWiring({
     voiceActions: () => voiceActions,
-    revokeSpokenReplies: () => events.push('revoke'),
     commandMicActivationLeaseId: () => trackedLeaseId,
     clearCommandMicActivationLeaseId: () => {
       events.push(`lease-cleared-with-${vi.getTimerCount()}-timers`)
@@ -61,7 +65,7 @@ beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 describe('main input-session lifecycle wiring', () => {
-  it('revokes playback, clears a matching lease timer, cancels capture, then notifies only its owner', () => {
+  it('clears a matching lease timer, cancels capture, then notifies only its owner', () => {
     const context = setup()
     const started = context.inputSessionAuthority.start(owner, request)
     expect(started.ok).toBe(true)
@@ -72,7 +76,7 @@ describe('main input-session lifecycle wiring', () => {
 
     context.inputSessionAuthority.hardStop('auth-revoked')
 
-    expect(context.events).toEqual(['revoke', 'lease-cleared-with-0-timers', 'capture', 'notify'])
+    expect(context.events).toEqual(['lease-cleared-with-0-timers', 'capture', 'notify'])
     expect(context.getTrackedLeaseId()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     expect(context.commandSpeechCapture.cancelForLease).toHaveBeenCalledExactlyOnceWith(started.lease.sessionId)
@@ -107,7 +111,7 @@ describe('main input-session lifecycle wiring', () => {
 
     context.inputSessionAuthority.hardStop('owner-replaced')
 
-    expect(context.events).toEqual(['revoke', 'lease-cleared-with-0-timers', 'capture'])
+    expect(context.events).toEqual(['lease-cleared-with-0-timers', 'capture'])
     expect(context.window.webContents.send).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -117,7 +121,8 @@ describe('main input-session lifecycle wiring', () => {
     context.setVoiceActions(null)
     const lateVoiceActions = {
       onHardStop: vi.fn<(reason: InputSessionStopReason) => void>(),
-      onMeetingReserved: vi.fn<() => void>()
+      onMeetingReserved: vi.fn<() => void>(),
+      onMeetingReleased: vi.fn<() => void>()
     }
     context.setVoiceActions(lateVoiceActions)
 
@@ -130,5 +135,16 @@ describe('main input-session lifecycle wiring', () => {
     // A no-mic hard stop still reaches the voice runtime that owns non-capture speech.
     expect(context.getVoiceActions()).toBe(lateVoiceActions)
     expect(lateVoiceActions.onHardStop).toHaveBeenCalledExactlyOnceWith('auth-revoked')
+  })
+
+  it('tells voice actions when a meeting is reserved and when it is over', () => {
+    const context = setup()
+
+    context.inputSessionAuthority.reserveMeeting(500)
+    expect(context.getVoiceActions()?.onMeetingReleased).not.toHaveBeenCalled()
+    context.inputSessionAuthority.releaseMeeting(500)
+
+    expect(context.getVoiceActions()?.onMeetingReserved).toHaveBeenCalledOnce()
+    expect(context.getVoiceActions()?.onMeetingReleased).toHaveBeenCalledOnce()
   })
 })

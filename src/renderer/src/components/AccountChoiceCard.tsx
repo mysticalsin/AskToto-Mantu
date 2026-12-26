@@ -72,7 +72,7 @@ export function AccountChoiceCard({
         data-account-choice="1"
         className="glass-strong relative w-full max-w-[420px] rounded-2xl border border-white/15 p-4 shadow-2xl"
       >
-        <h2 id={titleId} className="m-0 text-[14px] font-semibold text-[color:var(--color-ink)]">
+        <h2 id={titleId} className="m-0 text-[15px] font-semibold text-[color:var(--color-ink)]">
           {card.title}
         </h2>
         <p id={detailId} className="m-0 mt-1 text-[12px] leading-snug text-[color:var(--color-ink-2)]">

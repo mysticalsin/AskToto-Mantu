@@ -9,7 +9,7 @@ export type SpeechPackState =
   | { status: 'self-testing' }
   | { status: 'ready' }
   | { status: 'paused' }
-  | { status: 'error'; kind: SpeechPackErrorKind; requiredBytes?: number; freeBytes?: number }
+  | { status: 'error'; kind: SpeechPackErrorKind; detail?: string; requiredBytes?: number; freeBytes?: number }
 
 export interface SpeechPackStateEvent {
   id: SpeechPackComponentId

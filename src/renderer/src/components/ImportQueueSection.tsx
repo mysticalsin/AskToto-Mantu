@@ -8,6 +8,7 @@ export function ImportQueueSection({
   inventoryOverflow,
   policyHoldOverflow,
   error,
+  notice,
   assets,
   dragOver,
   onCancel,
@@ -21,6 +22,7 @@ export function ImportQueueSection({
   inventoryOverflow: boolean
   policyHoldOverflow: boolean
   error: string | null
+  notice?: string | null
   assets: ImportAssetsProgress | null
   dragOver: boolean
   onCancel: (jobId: string) => void
@@ -56,6 +58,7 @@ export function ImportQueueSection({
         assets={assets}
         dragOver={dragOver}
         error={error}
+        notice={notice}
         onCancel={onCancel}
         onResume={onResume}
         resumeDisabled={policyBlocked}

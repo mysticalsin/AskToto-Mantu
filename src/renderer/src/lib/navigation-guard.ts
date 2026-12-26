@@ -26,6 +26,7 @@ export type ConfirmActionInput = {
   message: string
   confirmLabel: string
   destructive?: boolean
+  startsMeeting?: boolean
 }
 
 type PendingRequest = {
@@ -98,13 +99,6 @@ export class NavigationGuardService {
   }
 }
 
-export async function confirmNavigation(
-  service: NavigationGuardService,
-  input: Omit<NavigationGuardRequest, 'id'>
-): Promise<NavigationGuardChoice> {
-  return service.request(input)
-}
-
 /** Ask a two-button confirmation through the shared sheet; true only when the person chose the action. */
 export async function confirmAction(service: NavigationGuardService, input: ConfirmActionInput): Promise<boolean> {
   const choice = await service.request({
@@ -113,7 +107,8 @@ export async function confirmAction(service: NavigationGuardService, input: Conf
     message: input.message,
     saveLabel: input.confirmLabel,
     cancelLabel: 'Cancel',
-    destructive: input.destructive
+    destructive: input.destructive,
+    startsMeeting: input.startsMeeting
   })
   return choice === 'save'
 }
@@ -143,7 +138,7 @@ export async function resolveReviewGuardChoice(
   choice: NavigationGuardChoice,
   save: (() => Promise<boolean>) | undefined,
   startsMeeting: boolean,
-  now: () => number = Date.now
+  now: () => number = () => performance.now()
 ): Promise<{ proceed: boolean; notice?: string }> {
   if (choice === 'cancel') return { proceed: false }
   if (choice === 'discard') return { proceed: true }
@@ -163,4 +158,24 @@ export async function askReviewGuard(
 ): Promise<{ proceed: boolean; notice?: string }> {
   const choice = await service.request(unsavedRecapRequest(startsMeeting))
   return resolveReviewGuardChoice(choice, choice === 'save' ? getSave() : undefined, startsMeeting)
+}
+
+/** The sheet in front of leaving Review while the meeting on screen is in no file. */
+export const UNSAVED_MEETING_CONFIRMATION: ConfirmActionInput = {
+  title: 'This meeting is not saved',
+  message: 'It is not in your meetings folder. Cancel to stay, then press Save or choose another folder.',
+  confirmLabel: 'Leave',
+  destructive: true
+}
+
+/** Every question in front of leaving Review: an unsaved recap edit first, then a meeting that was never saved. */
+export async function askReviewExit(
+  service: NavigationGuardService,
+  startsMeeting: boolean,
+  recap: { dirty: boolean; save?: () => Promise<boolean> },
+  unsaved: boolean
+): Promise<{ proceed: boolean; notice?: string }> {
+  const answer = recap.dirty ? await askReviewGuard(service, startsMeeting, () => recap.save) : { proceed: true }
+  if (!answer.proceed || !unsaved) return answer
+  return { proceed: await confirmAction(service, { ...UNSAVED_MEETING_CONFIRMATION, startsMeeting }) }
 }

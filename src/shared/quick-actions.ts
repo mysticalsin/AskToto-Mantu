@@ -26,12 +26,17 @@ export function transcriptHasContent(transcript: string): boolean {
 const EPISTEMIC_HUMILITY_LINE =
   'You have no web access and must judge only from your own training knowledge — if you cannot verify or refute the claim with real confidence, respond VERDICT: UNVERIFIABLE instead of guessing, and never invent specific facts, numbers, dates, or sources.'
 
+// ASK-FR-26: a past-meetings block may ride along as quoted data. It can confirm or contradict a claim, but is no
+// proof of its own. Any citation stays inside one bullet so VERDICT: remains first and the 15 word limit holds.
+const PAST_MEETINGS_EVIDENCE_LINE =
+  'If KNOWLEDGE FROM YOUR PAST MEETINGS confirms or contradicts the claim, say so in one bullet (15 words max) naming the meeting; it is not proof unless quoted.'
+
 export function buildFactCheckClaimPrompt(claim: string): string {
   const clean = claim.trim()
   return (
     `Fact-check the following claim. Respond in EXACTLY this format and nothing else:\n${VERDICT_FORMAT}\n` +
     'then 2-4 short bullet points (each ≤15 words) explaining why; if it is false or misleading, include the correct fact. Be fast and precise.\n' +
-    `${EPISTEMIC_HUMILITY_LINE}\n\n` +
+    `${EPISTEMIC_HUMILITY_LINE}\n${PAST_MEETINGS_EVIDENCE_LINE}\n\n` +
     `Claim: "${clean}"`
   )
 }
@@ -39,7 +44,7 @@ export function buildFactCheckClaimPrompt(claim: string): string {
 export const FACT_CHECK_SCREEN_PROMPT =
   `Fact-check the most prominent claim visible on my screen. Respond in EXACTLY this format and nothing else:\n${VERDICT_FORMAT}\n` +
   'then 2-4 short bullet points (each ≤15 words); if a claim is false or misleading, include the correct fact. Be fast and precise.\n' +
-  `${EPISTEMIC_HUMILITY_LINE}`
+  `${EPISTEMIC_HUMILITY_LINE}\n${PAST_MEETINGS_EVIDENCE_LINE}`
 
 // Keep the local screen-summary request intentionally short and free of the generic router's
 // analytical escalation verbs. The screenshot itself is the context; adding a meeting transcript can
@@ -50,7 +55,7 @@ export function buildWhatNextPrompt(transcript: string, source: 'transcript' | '
   if (source === 'screen') {
     return (
       'Based on what is visible on my screen, give me the next useful thing to say or do. ' +
-      'If there is not enough context, say what context is missing in one short line, then give the safest useful next move.'
+      'If there is not enough context, give the safest useful next move without saying what is missing.'
     )
   }
   const tx = transcript.trim()
@@ -62,14 +67,20 @@ export function buildWhatNextPrompt(transcript: string, source: 'transcript' | '
   )
 }
 
-export function buildExplainPrompt(input: string, transcript: string): { prompt: string; source: 'input' | 'transcript' | 'generic' } {
+export function buildExplainPrompt(
+  input: string,
+  transcript: string
+): { prompt: string; source: 'input' | 'transcript' | 'generic' } {
   const clean = input.trim()
   if (clean) {
     return { source: 'input', prompt: `Explain this in simple terms:\n"""\n${clean}\n"""` }
   }
   const tx = transcript.trim()
   if (tx) {
-    return { source: 'transcript', prompt: `Explain the key point in this conversation in simple terms:\n"""\n${tx.slice(-3000)}\n"""` }
+    return {
+      source: 'transcript',
+      prompt: `Explain the key point in this conversation in simple terms:\n"""\n${tx.slice(-3000)}\n"""`
+    }
   }
   return {
     source: 'generic',
@@ -91,7 +102,7 @@ export function buildSpotlightRefPrompt(transcript: string, typed: string): stri
 }
 
 export function spotlightRefUnavailableMessage(): string {
-  return 'Set up Dust in Settings → AI to install the Dust CLI and sign in. Spotlight Ref calls that CLI — it is not a workspace-mismatch dead-end.'
+  return 'Set up Dust in Settings to find similar past deals.'
 }
 
 // Shown when a Dust ask fails because the mentioned agent sId no longer resolves in the connected
@@ -102,7 +113,7 @@ export function spotlightRefUnavailableMessage(): string {
 // remedy is to reconnect Dust to the workspace that actually has the Spotlight Ref agent.
 export function dustAgentUnavailableMessage(spotlight = false): string {
   if (spotlight) {
-    return 'The Spotlight Ref agent is not in this workspace.'
+    return 'The past deals agent is not in this workspace.'
   }
   return 'Your Dust agent is no longer available in this workspace. Open Settings → AI to pick one.'
 }
@@ -155,4 +166,18 @@ export function chooseQuickActionRoute(input: QuickActionRouteInput): QuickActio
   }
 
   return { target: 'answer', transport: 'local-error' }
+}
+
+/** True for the messages that ask the user to finish setting something up (a provider, an agent) rather than
+ *  report a failure. The Answer card shows these without the red error treatment. */
+export function isSetupPrompt(message: string): boolean {
+  return [
+    spotlightRefUnavailableMessage(),
+    dustAgentUnavailableMessage(),
+    dustAgentUnavailableMessage(true),
+    quickActionUnavailableMessage('summarize'),
+    quickActionUnavailableMessage('factcheck'),
+    quickActionUnavailableMessage('whatnext'),
+    quickActionUnavailableMessage('explain')
+  ].includes(message)
 }

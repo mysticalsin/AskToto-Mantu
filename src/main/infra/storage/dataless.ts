@@ -6,8 +6,9 @@
  * The probes read placeholder metadata only, in a child process, and never open file data:
  *   - macOS: `metis-mac-helper stat-flags` returns each path's st_flags; SF_DATALESS marks a cloud-only
  *     file. Node's fs.Stats has no st_flags, and `blocks === 0` also matches APFS-compressed local files.
- *   - Windows: one PowerShell process returns each path's FILE_ATTRIBUTE_* word; OFFLINE, RECALL_ON_OPEN
- *     and RECALL_ON_DATA_ACCESS mark a placeholder whose data is not local.
+ *   - Windows: `metis-win-helper stat-attributes` returns each path's FILE_ATTRIBUTE_* word; OFFLINE,
+ *     RECALL_ON_OPEN and RECALL_ON_DATA_ACCESS mark a placeholder whose data is not local. When that program
+ *     is missing or fails, one PowerShell process returns the same words.
  * Both read NUL-separated UTF-8 paths on stdin and answer ONE JSON array: the word per path, in order, or
  * null where that path's metadata query failed.
  *
@@ -20,6 +21,7 @@ import { z } from 'zod'
 import { auditLog, mainLog } from '../../logger'
 import { macStatFlagsSpawnSpec } from '../../mac-helper'
 import { WINDOWS_POWERSHELL } from '../../win-security'
+import { refuseWinHelper, winHelperSpec } from '../process/win-helper'
 
 /** Whether a file's content is on this device. Handle 'unknown' exactly like 'dataless'. */
 export type ContentPresence = 'local' | 'dataless' | 'unknown'
@@ -74,8 +76,9 @@ const WIN_ATTRIBUTES_SCRIPT = [
   "[Console]::Out.Write('[' + ($words -join ',') + ']')"
 ].join('\n')
 
-/** Pinned System32 binary and -EncodedCommand, as win-security.ts requires for every PowerShell spawn. */
-const WIN_ATTRIBUTES_SPAWN_SPEC = {
+/** Pinned System32 binary and -EncodedCommand, as win-security.ts requires for every PowerShell spawn. Exported for
+ *  the test that holds the program's answers against PowerShell's. */
+export const WIN_ATTRIBUTES_SPAWN_SPEC = {
   command: WINDOWS_POWERSHELL,
   args: [
     '-NoProfile',
@@ -120,6 +123,29 @@ async function runAttributeProbe(
   return AttributeWordsSchema.parse(JSON.parse(stdout)).map(decode)
 }
 
+/** Métis's own program first. Any failure refuses it for the run, and PowerShell answers the same call, except after
+ *  the time limit: the caller has already waited that long once. */
+async function probeWinPaths(
+  paths: readonly string[],
+  powershell: { command: string; args: string[] },
+  timeoutMs: number
+): Promise<ContentPresence[] | null> {
+  const ask = (spec: { command: string; args: string[] }): Promise<ContentPresence[] | null> =>
+    runAttributeProbe(spec, paths, timeoutMs, presenceFromWinAttributes)
+  const program = winHelperSpec('stat-attributes')
+  if (program) {
+    try {
+      const verdicts = await ask(program)
+      if (verdicts?.length === paths.length) return verdicts
+      refuseWinHelper('stat-attributes', 'unexpected output')
+    } catch (error) {
+      refuseWinHelper('stat-attributes', failureCode(error))
+      if ((error as Error).name === 'AbortError') throw error
+    }
+  }
+  return ask(powershell)
+}
+
 /** The probe for `platform`. Platforms other than macOS and Windows have no cloud-placeholder mechanism
  *  the app supports, so every file there is local.
  *
@@ -136,7 +162,7 @@ export function presenceProbeFor(
     case 'win32': {
       const spec = win32Override.spawnSpec ?? WIN_ATTRIBUTES_SPAWN_SPEC
       const timeoutMs = win32Override.timeoutMs ?? WIN_PROBE_TIMEOUT_MS
-      return (paths) => runAttributeProbe(spec, paths, timeoutMs, presenceFromWinAttributes)
+      return (paths) => probeWinPaths(paths, spec, timeoutMs)
     }
     default:
       return async (paths) => paths.map((): ContentPresence => 'local')
@@ -157,9 +183,14 @@ export function createDatalessDetector(probe: PresenceProbe = presenceProbeFor(p
 
   function cachedPresence(file: FileVersion): ContentPresence | undefined {
     const hit = cache.get(file.path)
-    if (!hit || hit.mtimeMs !== file.mtimeMs || hit.ctimeMs !== file.ctimeMs || hit.size !== file.size) {
-      return undefined
+    if (!hit) return undefined
+    // Eviction to cloud-only changes attributes and ctime, never mtime: a file already known local whose content was
+    // just rewritten (mtime moved forward) is still local. Spares a PowerShell spawn after every write on Windows.
+    if (hit.presence === 'local' && file.mtimeMs > hit.mtimeMs) {
+      remember(file, 'local')
+      return 'local'
     }
+    if (hit.mtimeMs !== file.mtimeMs || hit.ctimeMs !== file.ctimeMs || hit.size !== file.size) return undefined
     return hit.presence
   }
 

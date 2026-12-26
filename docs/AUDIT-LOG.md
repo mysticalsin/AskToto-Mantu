@@ -7,9 +7,19 @@ Métis keeps a security audit log separate from the diagnostic log: one JSON rec
 ## What a record carries
 
 Metadata only, never content: event type (`transcript.deleted`, `key.set`, `capture.screen`, …), a
-timestamp, the signed-in actor's email (security and data events), and event-specific metadata (file
-basename, provider id, counts). Transcript text, prompts, and key material are never written —
+timestamp, the signed-in actor's email (security and data events), and event-specific metadata (a meeting's
+date and time stamp, provider id, counts). Transcript text, prompts, and key material are never written —
 `auditLog`'s contract and the crash path's `redactSecrets` enforce it.
+
+## When a record is written
+
+A record is on the disk when the action goes on. The exception is a disk that hangs: while it lets a small
+question of the app wait for a tenth of a second or more, records wait in memory, in order and with the
+time they happened. They are written once it answers, after about five minutes without an answer, or when
+the app or the Windows session ends. Writing them at once would stop the whole app for as long as the disk
+hangs. An app that was itself busy for that long cannot tell the difference, so a record made right after
+that, and every `app.stall` record, waits for one quick answer first: a few milliseconds on a healthy disk.
+An app that is killed while records wait loses them; the chain below stays unbroken.
 
 ## Diagnostic events
 
@@ -53,8 +63,8 @@ policy, not a per-user setting a compromised session could shrink.
 actions — including the erasure itself — and destroying it on request would defeat its purpose as a
 control (and break the chain's evidentiary value). The balance with data-protection obligations:
 
-- Records are metadata-only; the identifying payload is limited to the actor email and file basenames
-  derived from meeting titles.
+- Records are metadata-only; the identifying payload is limited to the actor email and the date and time
+  stamps of meetings. Meeting titles and file names are not recorded.
 - Retention is bounded by the generation cap above — nothing is kept indefinitely.
 - A data-subject request that genuinely requires purging audit records is an operator action (delete
   the `logs/` directory), consciously outside the in-app erasure flow.

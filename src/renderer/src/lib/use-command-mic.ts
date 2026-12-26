@@ -135,8 +135,23 @@ const DEFAULT_MAX_DURATION_MS = 8_000
 /** The hard cap main enforces; a caller (the voice turn) may ask for up to this much, never more. */
 export const COMMAND_MIC_HARD_MAX_DURATION_MS = COMMAND_SPEECH_MAX_SECONDS * 1_000
 const DEFAULT_FINALIZATION_MS = 1_500
-const COMMAND_MIC_CONSTRAINTS: MediaStreamConstraints = {
-  audio: { autoGainControl: true, channelCount: 1, echoCancellation: true, noiseSuppression: true }
+/** Exact processing is mandatory. Windows stereo and hands-free devices reject it and get a preference. */
+export function commandMicTrackConstraints(windows: boolean): MediaTrackConstraints {
+  if (windows) {
+    return {
+      autoGainControl: { ideal: true },
+      channelCount: { ideal: 1 },
+      echoCancellation: { ideal: true },
+      noiseSuppression: { ideal: true }
+    }
+  }
+  return { autoGainControl: true, channelCount: 1, echoCancellation: true, noiseSuppression: true }
+}
+
+// Read at call time. isWindows throws when a test stub omits navigator.platform.
+function commandMicUsesWindows(): boolean {
+  const platform = typeof navigator === 'undefined' ? undefined : navigator.platform
+  return typeof platform === 'string' && platform.toLowerCase().includes('win')
 }
 /**
  * What a failed getUserMedia means (G18): no input device, or another app holds it. A refusal (NotAllowedError)
@@ -212,10 +227,16 @@ export class CommandMicController {
         throw new Error(currentAvailability?.ok ? 'activation_required' : currentAvailability?.reason)
       }
       // A device change is not a revocation: speech already captured must still be recognized (G18).
-      capture = await acquireInteractiveMic(COMMAND_MIC_CONSTRAINTS, purpose, inputSource, abort.signal, {
-        conversationCaptureToken: begin?.captureToken,
-        onDeviceChange: () => void this.deviceLost(generation)
-      })
+      capture = await acquireInteractiveMic(
+        { audio: commandMicTrackConstraints(commandMicUsesWindows()) },
+        purpose,
+        inputSource,
+        abort.signal,
+        {
+          conversationCaptureToken: begin?.captureToken,
+          onDeviceChange: () => void this.deviceLost(generation)
+        }
+      )
       sessionId = capture.admission.sessionId
       if (this.disposed || generation !== this.generation || capture.admission.revoked) throw new Error('cancelled')
       context = new AudioContext()

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
@@ -8,6 +9,7 @@ vi.mock('./logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog
 
 import {
   buildOcrContext,
+  ocrResultToScreenText,
   macHelperPath,
   macHelperPresent,
   macScreenMetricsSpawnSpec,
@@ -23,15 +25,13 @@ import {
   parseBundleCopies,
   macTccStatusSpawnSpec,
   macWatchModifiersSpawnSpec,
-  macSpeakArgs,
-  macSpeakSpawnSpec,
-  macSpeakVoicesSpawnSpec,
   watchModifiersArgs,
   parseTccStatus,
   getTccStatus,
   type OcrResult
 } from './mac-helper'
 import { formatCommand, releasePlans } from '../../scripts/release/orchestrate.mjs'
+import { SCREEN_TEXT_MAX_CHARS } from './features/screen-ocr/screen-layout'
 
 const REPO_ROOT = process.cwd()
 
@@ -51,8 +51,24 @@ describe('buildOcrContext', () => {
       ]
     })
     expect(ctx).not.toBeNull()
-    const body = ctx!.split('\n').slice(1)
-    expect(body).toEqual(['Top Title Of Document', 'middle paragraph text', 'bottom line of the page'])
+    const texts = ['Top Title Of Document', 'middle paragraph text', 'bottom line of the page']
+    const order = texts.map((t) => ctx!.indexOf(t))
+    expect(order.every((i) => i > 0)).toBe(true)
+    expect([...order].sort((a, b) => a - b)).toEqual(order)
+  })
+
+  it('moves Vision boxes (normalized, bottom-left origin) to pixel boxes with a top-left origin', () => {
+    const screen = ocrResultToScreenText({
+      width: 1000,
+      height: 500,
+      lines: [{ text: 'Top line', confidence: 0.9, box: [0.1, 0.8, 0.5, 0.1] }]
+    })
+    expect(screen.lines).toHaveLength(1)
+    const [l] = screen.lines
+    expect(l.x).toBeCloseTo(100)
+    expect(l.y).toBeCloseTo(50)
+    expect(l.w).toBeCloseTo(500)
+    expect(l.h).toBeCloseTo(50)
   })
 
   it('filters low-confidence fragments and whitespace-only lines', () => {
@@ -69,6 +85,24 @@ describe('buildOcrContext', () => {
     expect(ctx).not.toContain('noise')
   })
 
+  it('keeps unscored Vision lines (confidence 0) when the text itself is real', () => {
+    const ctx = buildOcrContext({
+      width: 1000,
+      height: 500,
+      lines: [
+        line('Quarterly revenue review notes visible on the primary display', 0.8, 0),
+        line('   ', 0.2, 0)
+      ]
+    })
+    expect(ctx).toContain('Quarterly revenue review')
+    const screen = ocrResultToScreenText({
+      width: 1000,
+      height: 500,
+      lines: [line('Quarterly revenue review notes visible on the primary display', 0.8, 0)]
+    })
+    expect(screen.lines).toHaveLength(1)
+  })
+
   it('returns null for a text-poor screen (caller falls back to the VLM caption)', () => {
     expect(buildOcrContext({ width: 1, height: 1, lines: [] })).toBeNull()
     expect(buildOcrContext({ width: 1, height: 1, lines: [line('OK', 0.5)] })).toBeNull()
@@ -77,7 +111,7 @@ describe('buildOcrContext', () => {
   it('caps a dense extract and marks the truncation', () => {
     const lines = Array.from({ length: 200 }, (_, i) => line(`row ${i} — some cell content here`, 1 - i / 200))
     const ctx = buildOcrContext({ width: 1, height: 1, lines })
-    expect(ctx!.length).toBeLessThan(1700)
+    expect(ctx!.length).toBeLessThan(SCREEN_TEXT_MAX_CHARS + 400)
     expect(ctx).toContain('[…]')
   })
 
@@ -87,13 +121,54 @@ describe('buildOcrContext', () => {
       height: 1,
       lines: [line('a sufficiently long single line of screen text content', 0.5)]
     })
-    expect(ctx!.startsWith("Text visible on the user's screen (OCR extract")).toBe(true)
+    expect(ctx!.startsWith("Text visible on the user's screen (on-device OCR")).toBe(true)
   })
 })
 
 describe('macHelperPath / macHelperPresent', () => {
   it('resolves inside the repo checkout when unpackaged', () => {
     expect(macHelperPath().endsWith(join('resources', 'mac-helper', 'metis-mac-helper'))).toBe(true)
+  })
+
+  it('resolves packaged resources path when isPackaged is undefined and app.asar exists in resourcesPath', () => {
+    const resDir = mkdtempSync(join(tmpdir(), 'mac-helper-packaged-'))
+    try {
+      writeFileSync(join(resDir, 'app.asar'), '')
+      expect(macHelperPath({ isPackaged: undefined, resourcesPath: resDir })).toBe(
+        join(resDir, 'mac-helper', 'metis-mac-helper')
+      )
+    } finally {
+      rmSync(resDir, { recursive: true, force: true })
+    }
+  })
+
+  it('resolves repo checkout path when isPackaged is undefined and app.asar is absent', () => {
+    const resDir = mkdtempSync(join(tmpdir(), 'mac-helper-dev-'))
+    try {
+      expect(macHelperPath({ isPackaged: undefined, resourcesPath: resDir }).endsWith(
+        join('resources', 'mac-helper', 'metis-mac-helper')
+      )).toBe(true)
+    } finally {
+      rmSync(resDir, { recursive: true, force: true })
+    }
+  })
+
+  it('never throws when electron app is undefined (utilityProcess environment)', async () => {
+    const resDir = mkdtempSync(join(tmpdir(), 'mac-helper-utility-'))
+    const prevResourcesPath = process.resourcesPath
+    try {
+      writeFileSync(join(resDir, 'app.asar'), '')
+      vi.resetModules()
+      vi.doMock('electron', () => ({ app: undefined }))
+      Object.defineProperty(process, 'resourcesPath', { value: resDir, configurable: true })
+      const mod = await import('./mac-helper')
+      expect(mod.macHelperPath()).toBe(join(resDir, 'mac-helper', 'metis-mac-helper'))
+    } finally {
+      Object.defineProperty(process, 'resourcesPath', { value: prevResourcesPath, configurable: true })
+      vi.doUnmock('electron')
+      vi.resetModules()
+      rmSync(resDir, { recursive: true, force: true })
+    }
   })
 
   it('is never present on non-darwin platforms', () => {
@@ -370,49 +445,6 @@ describe('watch-modifiers (V01 — the voice hold chord helper)', () => {
     try {
       Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
       expect(macWatchModifiersSpawnSpec()).toBeNull()
-    } finally {
-      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
-    }
-  })
-})
-
-describe('speak (G27 — spoken replies through AVSpeechSynthesizer)', () => {
-  it('builds argv with an explicit installed voice and a clamped rate, and never any text', () => {
-    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 1)).toEqual([
-      'speak',
-      '--voice',
-      'com.apple.voice.compact.en-US.Samantha',
-      '--rate',
-      '1'
-    ])
-    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 1.25)).toEqual([
-      'speak',
-      '--voice',
-      'com.apple.voice.compact.en-US.Samantha',
-      '--rate',
-      '1.25'
-    ])
-    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 0.1)[4]).toBe('0.5')
-    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', 9)[4]).toBe('1.5')
-    expect(macSpeakArgs('com.apple.voice.compact.en-US.Samantha', Number.NaN)[4]).toBe('1')
-  })
-
-  it('has spawn specs that degrade to null where the helper cannot exist', () => {
-    const present = existsSync(macHelperPath())
-    expect(macSpeakSpawnSpec('com.apple.voice.compact.en-US.Samantha', 1)).toEqual(
-      present
-        ? {
-            command: macHelperPath(),
-            args: ['speak', '--voice', 'com.apple.voice.compact.en-US.Samantha', '--rate', '1']
-          }
-        : null
-    )
-    expect(macSpeakVoicesSpawnSpec()).toEqual(present ? { command: macHelperPath(), args: ['speak-voices'] } : null)
-    const originalPlatform = process.platform
-    try {
-      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
-      expect(macSpeakSpawnSpec('com.apple.voice.compact.en-US.Samantha', 1)).toBeNull()
-      expect(macSpeakVoicesSpawnSpec()).toBeNull()
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }

@@ -294,6 +294,28 @@ describe('G28 main capture and Ask binding', () => {
     expect(h.runtime.session.snapshot().state).toBe('replying')
   })
 
+  it('resumes listening when the answer stream ends, with no spoken playback', async () => {
+    const h = harness()
+    const ask = await captureOneUtterance(h)
+    const request = AskStartSchema.parse({
+      id: 'answer-stream-done',
+      mode: 'answer',
+      prompt: ask.text,
+      inputOrigin: 'user-spoken-by-owner',
+      conversationReply: { sessionId: ask.sessionId, replyGeneration: ask.replyGeneration }
+    })
+    expect(h.runtime.authorizeAsk(event, request)).toBe(true)
+    expect(h.runtime.session.snapshot()).toMatchObject({ active: true, state: 'thinking' })
+
+    h.runtime.observeAsk({ type: 'event', id: request.id, channel: IPC.streamDone, payload: { id: request.id } })
+    h.runtime.observeAsk({ type: 'event', id: request.id, channel: IPC.streamDone, payload: null })
+    h.runtime.observeAsk({ type: 'event', id: 'missing-ask', channel: IPC.streamDone, payload: { text: '' } })
+    vi.advanceTimersByTime(400)
+
+    expect(h.cancelAsk).not.toHaveBeenCalled()
+    expect(h.runtime.session.snapshot()).toMatchObject({ active: true, state: 'listening' })
+  })
+
   it('returns to listening after an accepted spoken Ask fails before the handoff deadline without later cancellation', async () => {
     const h = harness()
     const ask = await captureOneUtterance(h)

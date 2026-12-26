@@ -20,7 +20,6 @@ function fakeDeps(overrides: Partial<HkMDeps> = {}): HkMDeps & { order: string[]
     audit: vi.fn((event) => void order.push(`audit:${event}`)),
     startLocalModel: vi.fn(async () => void order.push('model-healthy')),
     beginInference: vi.fn(() => void order.push('inference-dispatched')),
-    holdFfmpegDecode: vi.fn(async () => void order.push('ffmpeg-producing')),
     writeRegistryUntilKilled: vi.fn(() => void order.push('registry-loop')),
     onError: vi.fn(),
     ...overrides
@@ -66,12 +65,6 @@ describe('runHkMScenario', () => {
     expect(deps.order).toEqual(['model-healthy', 'inference-dispatched', 'audit:hk-m.active-inference'])
   })
 
-  it('ffmpeg-import marks only once the decoder is producing', async () => {
-    const deps = fakeDeps()
-    await runHkMScenario('ffmpeg-import', deps)
-    expect(deps.order).toEqual(['ffmpeg-producing', 'audit:hk-m.ffmpeg-import'])
-  })
-
   it('registry-write marks, then keeps writing', async () => {
     const deps = fakeDeps()
     await runHkMScenario('registry-write', deps)
@@ -79,11 +72,11 @@ describe('runHkMScenario', () => {
   })
 
   it('reports a failed row instead of stamping its marker', async () => {
-    const failure = new Error('bundled ffmpeg missing')
-    const deps = fakeDeps({ holdFfmpegDecode: vi.fn(async () => Promise.reject(failure)) })
-    await runHkMScenario('ffmpeg-import', deps)
+    const failure = new Error('model failed to start')
+    const deps = fakeDeps({ startLocalModel: vi.fn(async () => Promise.reject(failure)) })
+    await runHkMScenario('active-inference', deps)
     expect(deps.audit).not.toHaveBeenCalled()
-    expect(deps.onError).toHaveBeenCalledWith('ffmpeg-import', failure)
+    expect(deps.onError).toHaveBeenCalledWith('active-inference', failure)
   })
 })
 
@@ -114,8 +107,6 @@ async function modelStartArgs(): Promise<unknown[]> {
   const modules = {
     ensureLocalRuntimeStarted,
     localRuntime: { markActivity: vi.fn(), baseURL: vi.fn(), sessionKey: vi.fn() },
-    bundledFfmpegPath: vi.fn(),
-    startFfmpegDecode: vi.fn(),
     recordSidecarIntent: vi.fn()
   } as unknown as HkMModules
   await productionHkMDeps(modules, vi.fn(), vi.fn(), '/qa-profile', '/resources').startLocalModel()
@@ -134,9 +125,8 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('starts the bundled model through ensureLocalRuntimeStarted with a minted override, text-only and ungated', async () => {
-    const [modelId, vision, canStartSpeculatively, override] = await modelStartArgs()
-    expect(modelId).toBe('qwen3.5-0.8b')
-    expect(vision).toBe(false)
+    const [modelId, canStartSpeculatively, override] = await modelStartArgs()
+    expect(modelId).toBe('superwhisper-s1-mini')
     expect(canStartSpeculatively).toBeUndefined()
     // The token counts only through the one gate: never before it is armed, and once it holds for an HK-M row.
     expect(hkMRamFloorOverrideActive(override, HK_M_ENV, true)).toBe(false)
@@ -146,7 +136,7 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('is inert unless packaged, on an isolated profile, and naming a known row', async () => {
-    const [, , , override] = await modelStartArgs()
+    const [, , override] = await modelStartArgs()
     const cases: Array<[NodeJS.ProcessEnv, boolean]> = [
       [HK_M_ENV, false],
       [{ METIS_HK_M_SCENARIO: 'model-starting' }, true],
@@ -161,14 +151,14 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('counts no token outside an HK-M row, even with the gate armed by the explicit override env', async () => {
-    const [, , , override] = await modelStartArgs()
+    const [, , override] = await modelStartArgs()
     const env = { ASKTOTO_USERDATA: '/qa-profile', METIS_QA_HOST_FLOOR_OVERRIDE: '1' }
     expect(armQaHostFloorOverride(env, true, DEFAULT_USER_DATA)).toBe(true)
     expect(hkMRamFloorOverrideActive(override, env, true)).toBe(false)
   })
 
   it('cannot be passed by any other caller: a look-alike or missing token is ignored even inside the HK-M gate', async () => {
-    const [, , , minted] = await modelStartArgs()
+    const [, , minted] = await modelStartArgs()
     armQaHostFloorOverride(HK_M_ENV, true, DEFAULT_USER_DATA)
     expect(hkMRamFloorOverrideActive({ ...(minted as object) }, HK_M_ENV, true)).toBe(false)
     expect(hkMRamFloorOverrideActive({ kind: 'hk-m-ram-floor' }, HK_M_ENV, true)).toBe(false)
@@ -177,7 +167,7 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('cannot be passed by any other caller: without the armed gate no floor is lifted, whatever the env says', async () => {
-    const [, , , minted] = await modelStartArgs()
+    const [, , minted] = await modelStartArgs()
     const audit = vi.fn()
     armQaHostFloorOverride({ ...HK_M_ENV, METIS_QA_HOST_FLOOR_OVERRIDE: '1' }, false, DEFAULT_USER_DATA)
     expect(hostFloorOverridden('advertised-ram', audit, HOST)).toBe(false)

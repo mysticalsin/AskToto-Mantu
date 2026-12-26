@@ -11,7 +11,7 @@ import type { ConnectorEffectClass } from './connector-effects'
  */
 
 /** Connector kinds that have fixed, built-in operations. */
-export const CONNECTOR_KINDS = ['outlook', 'apple_calendar', 'odoo', 'github', 'slack', 'gitlab'] as const
+export const CONNECTOR_KINDS = ['outlook', 'apple_calendar'] as const
 export type ConnectorKind = (typeof CONNECTOR_KINDS)[number]
 
 /** Kinds the executor can run. `custom-mcp` (G63) is registered by the owner at runtime, so it is not in CONNECTOR_KINDS. */
@@ -59,30 +59,6 @@ const AppleEventInput = z.object({
   startIso: z.string().max(40),
   endIso: z.string().max(40)
 })
-const GitlabUserInput = z.object({
-  baseUrl: z.string().min(1).max(2_000),
-  token: z.string().min(1).max(500)
-})
-/** A username is returned only when GitLab's current-user call included one. */
-const GitlabUserOutput = z.object({ username: z.string().min(1) })
-const SlackAuthInput = z.object({
-  token: z.string().min(1).max(500)
-})
-/** A workspace name is returned only when auth.test answered ok with a team. */
-const SlackAuthOutput = z.object({ team: z.string().min(1) })
-const GithubConnectInput = z.object({
-  token: z.string().min(1).max(500)
-})
-/** Tool names come from the server's tools/list result, never from a local stand-in. */
-const GithubConnectOutput = z.object({ tools: z.array(z.string()) })
-const OdooSessionInput = z.object({
-  baseUrl: z.string().min(1).max(2_000),
-  db: z.string().min(1).max(200),
-  login: z.string().min(1).max(200),
-  password: z.string().min(1).max(200)
-})
-/** A session is returned only when authenticate included a real numeric uid. */
-const OdooSessionOutput = z.object({ uid: z.number().int().positive() })
 const CreatedId = z.object({ id: z.string().min(1) })
 /** A created event is returned only after the provider has read it back as requested (G65). */
 const CreatedEvent = z.object({
@@ -136,46 +112,6 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
     scopes: ['EventKit.FullAccess'],
     input: AppleEventInput,
     output: CreatedEvent
-  },
-  {
-    opId: 'odoo.session.authenticate',
-    kind: 'odoo',
-    effect: 'read',
-    effectClass: 'read',
-    summary: 'Authenticate an Odoo JSON-RPC session',
-    scopes: ['jsonrpc'],
-    input: OdooSessionInput,
-    output: OdooSessionOutput
-  },
-  {
-    opId: 'github.mcp.connect',
-    kind: 'github',
-    effect: 'read',
-    effectClass: 'read',
-    summary: 'Connect to the GitHub MCP server and list its tools',
-    scopes: ['read:user'],
-    input: GithubConnectInput,
-    output: GithubConnectOutput
-  },
-  {
-    opId: 'slack.auth.test',
-    kind: 'slack',
-    effect: 'read',
-    effectClass: 'read',
-    summary: 'Verify a Slack bot token with auth.test',
-    scopes: ['auth.test'],
-    input: SlackAuthInput,
-    output: SlackAuthOutput
-  },
-  {
-    opId: 'gitlab.user.current',
-    kind: 'gitlab',
-    effect: 'read',
-    effectClass: 'read',
-    summary: 'Read the current GitLab user',
-    scopes: ['read_user'],
-    input: GitlabUserInput,
-    output: GitlabUserOutput
   }
 ])
 
@@ -184,7 +120,7 @@ export const CONNECTOR_CATALOG: readonly ConnectorOperation[] = Object.freeze([
  * effect, scopes or input shape changed). `CONNECTOR_CATALOG_DIGEST` is pinned by a test so a change without a
  * bump fails CI.
  */
-export const CONNECTOR_CATALOG_REVISION = 8
+export const CONNECTOR_CATALOG_REVISION = 4
 
 /** Stable description of the parts of an operation a plan depends on. */
 export function describeOperation(op: ConnectorOperation): string {

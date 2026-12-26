@@ -23,6 +23,7 @@ import {
   configUpdateFeedUrl,
   initAutoUpdate,
   isNewerVersion,
+  stopUpdaterForQuit,
   latestReleaseIsOfferable,
   latestReleaseHasApprovedInstallers,
   parseLatestRelease,
@@ -223,7 +224,7 @@ describe('parseLatestRelease — GitHub latest-release payload → UpdateCheckRe
         expect(result.url).toBe('https://github.com/mysticalsin/Metis-Releases/releases/latest')
       } else {
         expect(result.available).toBeUndefined()
-        expect(result.error).toMatch(/not yet fully published for this platform/)
+        expect(result.error).toMatch(/being prepared for this computer/)
       }
     } finally {
       restore()
@@ -598,6 +599,34 @@ describe('MQA-164 — a failed update download reaches the renderer', () => {
     expect(send.mock.calls.some((c) => c[0] === IPC.updateError)).toBe(false)
   })
 
+  it('stopUpdaterForQuit clears the 6h recheck that will-quit would clear', () => {
+    vi.mocked(app.on).mockClear()
+    initAutoUpdate(() => win)
+    const started = fake.checkForUpdates.mock.calls.length
+    expect(started).toBeGreaterThan(0)
+
+    stopUpdaterForQuit()
+    vi.advanceTimersByTime(6 * 60 * 60 * 1000)
+
+    expect(fake.checkForUpdates.mock.calls.length).toBe(started)
+  })
+
+  it('will-quit still clears the 6h recheck', () => {
+    vi.mocked(app.on).mockClear()
+    initAutoUpdate(() => win)
+    const started = fake.checkForUpdates.mock.calls.length
+    const listeners = vi
+      .mocked(app.on)
+      .mock.calls.filter((call) => String(call[0]) === 'will-quit')
+      .map((call) => call[1] as () => void)
+    expect(listeners.length).toBeGreaterThan(0)
+
+    for (const listener of listeners) listener()
+    vi.advanceTimersByTime(6 * 60 * 60 * 1000)
+
+    expect(fake.checkForUpdates.mock.calls.length).toBe(started)
+  })
+
   // Dropping checkForUpdatesAndNotify (it leaked the unhandled rejection above) must not cost the OS
   // notification it used to raise for a download the user never asked for.
   it('MQA-164 — a background download still shows the OS "update ready" notification', async () => {
@@ -636,15 +665,17 @@ describe('enterprise private update feed (admin managed-config `updateFeedUrl`)'
 
   it('is applied at BOTH updater entry points, and only from the ACL-trusted ADMIN policy path', async () => {
     // Whoever controls the feed controls what binary gets offered — a user-writable config must never
-    // redirect the channel. applyAdminUpdateFeed reads readTrustedAdminManaged(), the same fd-pinned
-    // path disableAutoUpdate trusts, and both require('electron-updater') sites call it.
+    // redirect the channel. applyAdminUpdateFeed reads adminPolicyText() (sign-in-files.ts), the
+    // administrator-only policy disableAutoUpdate trusts, and both require('electron-updater') sites call it.
+    // sign-in-files.test.ts proves that text never comes from the person's own file.
     // node:fs is MOCKED at the top of this file — reach for the real one to read the source.
     const { readFileSync } = await vi.importActual<typeof import('node:fs')>('node:fs')
     const { join } = await vi.importActual<typeof import('node:path')>('node:path')
     const src = readFileSync(join(__dirname, 'updater.ts'), 'utf8')
     const fn = src.slice(src.indexOf('function applyAdminUpdateFeed'), src.indexOf('export type BlockedUpdateChannel'))
-    expect(fn).toMatch(/readTrustedAdminManaged\(\)/)
-    expect(fn).not.toMatch(/userData/)
+    expect(fn).toMatch(/const content = adminPolicyText\(\)/)
+    expect(fn).not.toMatch(/userData|userPolicyText|signInText/)
+    expect(src).toContain("import { adminPolicyText } from './sign-in-files'")
     const callSites = src.split('applyAdminUpdateFeed(autoUpdater)').length - 1
     expect(callSites, 'the manual check AND initAutoUpdate must both apply the feed').toBe(2)
   })

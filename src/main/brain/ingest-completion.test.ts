@@ -50,6 +50,9 @@ vi.mock('./publish', async (original) => {
   }
 })
 
+// A publication is several file writes away; a loaded Windows disk needs more than the 1s default.
+const SLOW_DISK = { timeout: 15_000 }
+
 function gate() {
   let release!: () => void
   const promise = new Promise<void>((resolve) => {
@@ -88,7 +91,13 @@ describe('backfill run completion observes real work', () => {
     folder = mkdtempSync(join(tmpdir(), 'metis-completion-meetings-'))
     vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? profile : join(profile, name)))
     for (const name of Object.keys(process.env)) if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
-    setSettings({ meetingsFolder: folder, teamTranscriptFolders: [], publishBrainPages: false })
+    // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+    setSettings({
+      meetingsFolder: folder,
+      teamTranscriptFolders: [],
+      publishBrainPages: false,
+      providerModels: { anthropic: 'claude-sonnet-4-6' }
+    })
     setApiKey('anthropic', 'synthetic-test-key')
     vi.mocked(createStream).mockReset().mockImplementation(success)
     vi.mocked(publish.publishIndexes).mockClear()
@@ -132,9 +141,12 @@ describe('backfill run completion observes real work', () => {
   it('waits for final index publication after durable extraction and merge', async () => {
     meeting('one.md')
     const finalPublication = trackedGate()
-    let publishing = false
+    let reached!: () => void
+    const publishing = new Promise<void>((done) => {
+      reached = done
+    })
     vi.mocked(publish.publishIndexes).mockImplementationOnce(async () => {
-      publishing = true
+      reached()
       await finalPublication.promise
     })
     const run = await requestBackfillRun({ force: true })
@@ -142,7 +154,8 @@ describe('backfill run completion observes real work', () => {
     void run.completion.then(() => {
       settled = true
     })
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    // Awaits the publication itself: a polled deadline is missed on a slow Windows disk.
+    await publishing
     expect(brainStore.readIndex(getSettings()).ingested['one.md']?.ok).toBe(true)
     expect(settled).toBe(false)
     finalPublication.release()
@@ -333,7 +346,7 @@ describe('backfill run completion observes real work', () => {
       await publication.promise
     })
     const run = await requestBackfillRun({ force: true })
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    await vi.waitFor(() => expect(publishing).toBe(true), SLOW_DISK)
     writeFileSync(file, 'Synthetic changed transcript while publication was pending.\n')
     publication.release()
     await expect(run.completion).resolves.toEqual({ ok: false, error: 'incomplete', total: 1, failed: 0 })
@@ -434,7 +447,7 @@ describe('backfill run completion observes real work', () => {
     void run.completion.then(() => {
       settled = true
     })
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    await vi.waitFor(() => expect(publishing).toBe(true), SLOW_DISK)
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void extraction.promise.then(() => success(opts))
       return { abort: () => {} }
@@ -492,7 +505,7 @@ describe('backfill run completion observes real work', () => {
     resumeBackfillIfPending()
     resumeBackfillIfPending()
     const run = await requestBackfillRun({ force: true })
-    await vi.waitFor(() => expect(retrying).toBe(true))
+    await vi.waitFor(() => expect(retrying).toBe(true), SLOW_DISK)
     expect(brainStore.readIndex(getSettings())).toMatchObject({ replayPending: true, sourceRefreshRequested: true })
     publication.release()
     await expect(run.completion).resolves.toEqual({ ok: true, total: 0, failed: 0 })
@@ -542,7 +555,7 @@ describe('backfill run completion observes real work', () => {
     })
     const purge = vi.spyOn(brainStore, 'purgeBrain')
     await startRebuild(getSettings())
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    await vi.waitFor(() => expect(publishing).toBe(true), SLOW_DISK)
     await expect(startRebuild(getSettings())).resolves.toMatchObject({ queued: 0, error: expect.any(String) })
     expect(purge).toHaveBeenCalledTimes(1)
     const run = await requestBackfillRun({ force: true })
@@ -686,5 +699,35 @@ describe('backfill run completion observes real work', () => {
     expect(createStream).not.toHaveBeenCalled()
     expect(publish.publishAll).not.toHaveBeenCalled()
     expect(purge).not.toHaveBeenCalled()
+  })
+
+  it('re-extracts a previously indexed meeting whose sourceVersion drifted on disk during a forced update', async () => {
+    const file = meeting('drifted.md')
+    await expect((await requestBackfillRun({ force: true, trigger: 'user' })).completion).resolves.toEqual({
+      ok: true,
+      total: 1,
+      failed: 0
+    })
+    await vi.waitFor(() => expect(brainBackfillProgress().running).toBe(false))
+    await settleBrainWritesForTests()
+    const beforeVersion = brainStore.readIndex(getSettings()).ingested['drifted.md']?.sourceVersion
+    expect(beforeVersion).toBeTruthy()
+
+    writeFileSync(file, '---\ndate: 2026-01-01\n---\nSynthetic meeting transcript updated with a saved recap.\n')
+    const afterStats = statSync(file)
+    const afterVersion = `${Math.round(afterStats.mtimeMs)}:${afterStats.size}`
+    expect(afterVersion).not.toBe(beforeVersion)
+
+    vi.mocked(createStream).mockClear()
+    await expect((await requestBackfillRun({ force: true, trigger: 'user' })).completion).resolves.toEqual({
+      ok: true,
+      total: 1,
+      failed: 0
+    })
+    expect(createStream).toHaveBeenCalledTimes(1)
+    const updatedIndex = brainStore.readIndex(getSettings())
+    expect(updatedIndex.ingested['drifted.md']?.ok).toBe(true)
+    expect(updatedIndex.ingested['drifted.md']?.sourceVersion).toBe(afterVersion)
+    expect(updatedIndex.backfillRequested).toBe(false)
   })
 })

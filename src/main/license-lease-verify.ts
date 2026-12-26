@@ -1,6 +1,6 @@
 /**
  * license-lease-verify.ts — pure Ed25519 verification of the license server's compact offline "lease"
- * token (license-server/lib/lease.mjs, README.md's "Offline leases and license-gate flags" section).
+ * token. The self-hosted server tree is removed. This verifier stays for leases already on the device.
  *
  * Deliberately Electron-free (no `app`, no settings, no I/O) so this is trivially unit-testable and
  * usable from a plain `node --test` script if the server side ever wants to share it. `license.ts` is
@@ -10,7 +10,7 @@
  * WIRE FORMAT (must match the server byte-for-byte — this is not our format to change unilaterally):
  *   `<base64url(JSON payload)>.<base64url(signature)>`
  * where payload is `{ licenseKey, machineId, companyName, seatCap, issuedAt, notAfter }` (all set by the
- * server; see license-server/lib/app.mjs's `issueLease`). The signature covers the exact base64url
+ * server). The signature covers the exact base64url
  * PAYLOAD BYTES (not the re-serialized JSON), so a byte-identical re-derivation is required before the
  * parsed object is ever trusted — verifyLeaseToken checks the signature first and only parses JSON after
  * it passes.
@@ -23,7 +23,7 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 
 export const LEASE_ALGORITHM = 'ed25519'
 
-/** The exact shape the server signs (license-server/lib/app.mjs `issueLease`). */
+/** The exact shape a lease signer produces. */
 export interface LeasePayload {
   licenseKey: string
   machineId: string
@@ -61,9 +61,7 @@ export function rawToPublicKey(raw: string): KeyObject {
  * payload on success, or `null` on ANY failure — wrong shape, bad base64, a signature that doesn't match
  * (wrong key, tampered payload, tampered signature), or JSON that parses but isn't a lease payload.
  * Deliberately NEVER throws on attacker-controlled input: every caller gets one boolean-ish surface
- * (`const payload = verifyLeaseToken(token, key); if (!payload) { ...reject... }`), exactly mirroring
- * the server's own `verifyLease` (license-server/lib/lease.mjs) so the two sides can't disagree on what
- * counts as valid.
+ * (`const payload = verifyLeaseToken(token, key); if (!payload) { ...reject... }`).
  */
 export function verifyLeaseToken(token: string, publicKeyRaw: string): LeasePayload | null {
   if (typeof token !== 'string' || !token) return null

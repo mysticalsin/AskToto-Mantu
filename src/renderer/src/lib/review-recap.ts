@@ -1,9 +1,12 @@
 import type { RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
+import { recapFileIdentity } from './recap-write-coordinator'
 
 export interface ReviewRecapInput {
   /** The past meeting open in Review, or null for a just-ended live session. */
-  pastMeeting: { file: string; recapStatus?: RecapStatus } | null
+  pastMeeting: { file: string; recap?: string; recapStatus?: RecapStatus } | null
+  /** The just-ended meeting's own file, once it has one. */
+  savedPath?: string | null
   /** The saved-meeting file an in-flight recapGen run will persist its result to. */
   recapGenTargetFile: string | null | undefined
   /** recapGen's current answer. */
@@ -12,23 +15,52 @@ export interface ReviewRecapInput {
   recapGenRunId: string
   /** recapGen's text at the moment the current run started. */
   recapGenPrevText: string
-  /** The live session's recap answer (ask.answer). */
+  /** The summary slot. It may still hold an earlier meeting's recap. */
   liveAnswer: AnswerState | null
+  /** Answer id recorded when this meeting's recap run started. Empty when it did not start one. */
+  liveRecapRunId: string
+  /** True when the live transcript has no speech. The caller trims, matching maybeFireRecap. */
+  transcriptEmpty: boolean
 }
 
 export interface ReviewRecap {
   generatingThisPm: boolean
   recapGenDisplay: AnswerState | null
   displayedRecapStatus: RecapStatus | undefined
+  /** This meeting's recap, or null when the slot is not that recap or the transcript is empty. */
+  liveRecap: AnswerState | null
+  /** The past meeting on screen is the one just ended and its summary is not in its file yet: `liveRecap` is it. */
+  ownRecap: boolean
+}
+
+/** This meeting's summary run, and only when there is speech to summarize. */
+function liveMeetingRun(input: ReviewRecapInput): AnswerState | null {
+  const answer = input.liveAnswer
+  if (input.transcriptEmpty || !answer || !input.liveRecapRunId || answer.id !== input.liveRecapRunId) {
+    return null
+  }
+  // run() keeps the previous answer's text until the first token, and only while that run is streaming.
+  // A settled run has already dropped that text, so its error or incomplete status still shows.
+  return answer.streaming && answer.awaitingFirst ? { ...answer, text: '' } : answer
 }
 
 /**
  * What Review shows for the recap of a past meeting mid-generation, plus the recap status it displays.
  * Pure derivation of the inputs: a stale or foreign recapGen answer is replaced by a neutral pending
  * placeholder, and a hollow completion is turned into a readable error with the usual Retry.
+ * The live summary is separate, so a previous ask cannot become this meeting's summary.
  */
 export function resolveReviewRecap(input: ReviewRecapInput): ReviewRecap {
-  const { pastMeeting: pm, recapGenAnswer, recapGenRunId, recapGenPrevText, liveAnswer } = input
+  const { pastMeeting: pm, recapGenAnswer, recapGenRunId, recapGenPrevText } = input
+  const run = liveMeetingRun(input)
+  // While it is written nothing on the page may be edited or generated again: the file gets this text at the end.
+  const ownRecap =
+    !!pm &&
+    !!run &&
+    (run.streaming || !pm.recap) &&
+    !!input.savedPath &&
+    recapFileIdentity(pm.file) === recapFileIdentity(input.savedPath)
+  const liveRecap = !ownRecap && run?.streaming && run.awaitingFirst ? null : run
   // A past meeting mid-generation (button click or an import that just landed) shows recapGen's
   // streaming answer in place instead of the still-empty static recap — once it settles and persists,
   // recapGenTarget clears and this falls back to the now-populated pastMeeting.recap on the next render.
@@ -58,6 +90,10 @@ export function resolveReviewRecap(input: ReviewRecapInput): ReviewRecap {
     ? recapGenDisplay?.completion === 'incomplete'
       ? 'incomplete'
       : undefined
-    : (pm?.recapStatus ?? (!pm && liveAnswer?.completion === 'incomplete' ? 'incomplete' : undefined))
-  return { generatingThisPm, recapGenDisplay, displayedRecapStatus }
+    : pm && !ownRecap
+      ? pm.recapStatus
+      : liveRecap?.completion === 'incomplete'
+        ? 'incomplete'
+        : undefined
+  return { generatingThisPm, recapGenDisplay, displayedRecapStatus, liveRecap, ownRecap }
 }

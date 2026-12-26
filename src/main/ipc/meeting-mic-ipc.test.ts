@@ -173,6 +173,29 @@ describe('meeting-start activation IPC', () => {
     expect(noFrame.handler(IPC.meetingStartActivationObserved)(invokeEvent())).toBe(false)
   })
 
+  it('tells main a renderer start is under way when a click is observed, and not when it is refused', () => {
+    const { deps, handler } = setup({ onStartRequested: vi.fn() })
+    handler(IPC.meetingStartActivationObserved)(invokeEvent())
+    expect(deps.onStartRequested).toHaveBeenCalledOnce()
+    const denied = setup({ onStartRequested: vi.fn(), isMainWindowVisible: () => false })
+    denied.handler(IPC.meetingStartActivationObserved)(invokeEvent())
+    expect(denied.deps.onStartRequested).not.toHaveBeenCalled()
+    const refused = setup({ onStartRequested: vi.fn() })
+    vi.mocked(refused.deps.activation.mint).mockReturnValue(false)
+    refused.handler(IPC.meetingStartActivationObserved)(invokeEvent())
+    expect(refused.deps.onStartRequested).not.toHaveBeenCalled()
+  })
+
+  it('tells main a renderer start is under way when a start asks for its grant, only if one is pending', () => {
+    const { deps, handler } = setup({ onStartRequested: vi.fn() })
+    handler(IPC.meetingStartActivationReady)(invokeEvent())
+    expect(deps.onStartRequested).toHaveBeenCalledOnce()
+    const none = setup({ onStartRequested: vi.fn() })
+    vi.mocked(none.deps.activation.hasPending).mockReturnValue(false)
+    none.handler(IPC.meetingStartActivationReady)(invokeEvent())
+    expect(none.deps.onStartRequested).not.toHaveBeenCalled()
+  })
+
   it('cancels only when the sender frame holds a pending grant', () => {
     const { deps, handler } = setup({ requireAuth: () => false, isMainWindowVisible: () => false })
     expect(handler(IPC.meetingStartActivationCancel)(invokeEvent())).toBe(true)

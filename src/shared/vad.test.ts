@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { makeVad, isSpeechLikeWindow, vadWindowsFromPcm } from './vad'
+import { makeVad, isSpeechLikeWindow, hasVoice, vadWindowsFromPcm } from './vad'
 
 const SR = 16000
 const FRAME = 128 // one AudioWorklet quantum
@@ -114,6 +114,84 @@ describe('makeVad — voice-activity endpointing', () => {
     expect(emits[0].sinceResetSec).toBeLessThanOrEqual(6.5)
   })
 
+  it('keeps a steady monologue in one turn until the real pause', () => {
+    // A constant level is what the live AGC produces on a long answer. The floor used to creep up to
+    // that level and endpoint the turn about 12s in, then stay there so the rest of the answer was deaf
+    // until a pause. One emit, and only after the real trailing silence.
+    const emits = run([
+      { rms: SPEECH, sec: 20 },
+      { rms: SILENCE, sec: 1 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(20 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(20 + 0.75)
+  })
+
+  it('endpoints when a loud bed returns in the moment the floor catches the voice', () => {
+    // A 0.2× park leaves the exit under the bed until the creep climbs back. An answer that stops in
+    // that moment never ends. This one stops there: the bed must close it once, ~0.6s later.
+    const BED = 0.04
+    const emits = run([
+      { rms: BED, sec: 2 },
+      { rms: 0.12, sec: 12 },
+      { rms: BED, sec: 2 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(14 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(14 + 0.75)
+  })
+
+  it('endpoints when a slightly quieter bed arrives in the moment the floor is parked', () => {
+    // The first park leaves the exit just under the voice. A bed only a little quieter then sits in the
+    // caught band, is parked again, and the turn never ends. It has to close once, ~0.6s after the drop.
+    const emits = run([
+      { rms: 0.02, sec: 1 },
+      { rms: 0.12, sec: 12.5 },
+      { rms: 0.08, sec: 2 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(13.5 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(13.5 + 0.9)
+  })
+
+  it('ignores a non-finite quantum instead of sticking the floor', () => {
+    const emits = run([
+      { rms: 0.08, sec: 1.2 },
+      { rms: Number.NaN, sec: 0.05 },
+      { rms: 0.08, sec: 0.4 },
+      { rms: 0.001, sec: 1 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(1.65 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(1.65 + 0.75)
+  })
+
+  it('keeps the turn across a deep dip after the floor has caught the voice', () => {
+    // Exiting on that dip used to leave the floor up at the voice, so the rest of the answer could not
+    // re-enter. One emit, and only after the real trailing silence.
+    const emits = run([
+      { rms: 0.12, sec: 12.5 },
+      { rms: 0.07, sec: 0.4 },
+      { rms: 0.12, sec: 1 },
+      { rms: 0.001, sec: 1 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(13.9 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(13.9 + 0.75)
+  })
+
+  it('endpoints a quiet answer when the bed returns before the floor climbs back', () => {
+    const BED = 0.009
+    const emits = run([
+      { rms: BED, sec: 2 },
+      { rms: 0.02, sec: 8 },
+      { rms: BED, sec: 2 }
+    ])
+    expect(emits).toHaveLength(1)
+    expect(emits[0].sinceResetSec).toBeGreaterThanOrEqual(10 + 0.58)
+    expect(emits[0].sinceResetSec).toBeLessThanOrEqual(10 + 0.75)
+  })
+
   it('leaves a quiet-room turn exactly where it was (the adaptive floor stays out of the way)', () => {
     // The mic channel never carries a bed above the absolute floor, so nothing about its endpointing may
     // move: same single emit, same ~0.6s trailing silence as before the floor existed.
@@ -136,6 +214,17 @@ describe('makeVad — voice-activity endpointing', () => {
     for (let i = 0; i < frames(0.15); i++) emitted ||= vad.step(SPEECH, FRAME)
     for (let i = 0; i < frames(1.0); i++) emitted ||= vad.step(SILENCE, FRAME)
     expect(emitted).toBe(false)
+  })
+
+  it('keeps hasSpeech() after a short burst so batch windows do not move', () => {
+    const vad = makeVad()
+    expect(vad.hasSpeech()).toBe(false)
+    expect(vad.transientEnded()).toBe(false)
+    for (let i = 0; i < frames(0.15); i++) vad.step(SPEECH, FRAME)
+    expect(vad.hasSpeech()).toBe(true)
+    for (let i = 0; i < frames(0.7); i++) expect(vad.step(SILENCE, FRAME)).toBe(false)
+    expect(vad.hasSpeech()).toBe(true)
+    expect(vad.transientEnded()).toBe(true)
   })
 })
 
@@ -183,6 +272,17 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
     expect(isSpeechLikeWindow(buf, buf.length)).toBe(true)
   })
 
+  it('keeps a 0.2s reply that cannot move the p90 of a bed-dominated window', () => {
+    // "Yes." is about 0.2s. In a window the bed already filled, that is under a tenth of the frames, so
+    // p90 stays on the bed. The held-run check has to see those 0.2s or the reply is dropped with the bed.
+    const buf = envelope([
+      { rms: 0.009, sec: 4 },
+      { rms: 0.08, sec: 0.2 },
+      { rms: 0.009, sec: 0.6 }
+    ])
+    expect(isSpeechLikeWindow(buf, buf.length)).toBe(true)
+  })
+
   it('keeps a short reply that fills under a tenth of a bed-dominated window (MQA-044)', () => {
     // A bed emits nothing on its own, so the window that finally closes around a brief remote reply opened
     // seconds earlier and is ~90% bed. The p90 frame then lands on the bed, the ratio reads ~1, and the
@@ -198,7 +298,7 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
   it('a lone transient over a bed is still not enough to pass (no run, no speech)', () => {
     const buf = envelope([
       { rms: 0.009, sec: 4 },
-      { rms: 0.08, sec: 0.1 }, // click/keystroke: 2 frames, under the 0.3s held-speech floor
+      { rms: 0.08, sec: 0.1 }, // click/keystroke: 2 frames, under the 0.2s held-speech floor
       { rms: 0.009, sec: 0.6 }
     ])
     expect(isSpeechLikeWindow(buf, buf.length)).toBe(false)
@@ -211,10 +311,12 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
 
   it('is scale-invariant: the 3.0× channel gain cannot change the verdict', () => {
     const bed = envelope([BED])
-    const speech = envelope([0, 0, 0, 0].flatMap(() => [
-      { rms: 0.08, sec: 0.4 },
-      { rms: 0.001, sec: 0.2 }
-    ]))
+    const speech = envelope(
+      [0, 0, 0, 0].flatMap(() => [
+        { rms: 0.08, sec: 0.4 },
+        { rms: 0.001, sec: 0.2 }
+      ])
+    )
     const boost = (b: Float32Array): Float32Array => b.map((v) => v * 3)
     expect(isSpeechLikeWindow(boost(bed), bed.length)).toBe(false)
     expect(isSpeechLikeWindow(boost(speech), speech.length)).toBe(true)
@@ -368,8 +470,14 @@ describe('MQA-309 batch caps preserve speech at observed pauses', () => {
 
   it('prefers the latest qualifying pause, not an earlier one or a near-cap 40ms dip', () => {
     const pcm = concat(
-      continuousSpeech(12.1), silence(0.2), continuousSpeech(1), silence(0.2),
-      continuousSpeech(1.2), silence(0.04), continuousSpeech(2), silence(1)
+      continuousSpeech(12.1),
+      silence(0.2),
+      continuousSpeech(1),
+      silence(0.2),
+      continuousSpeech(1.2),
+      silence(0.04),
+      continuousSpeech(2),
+      silence(1)
     )
     const windows = vadWindowsFromPcm(pcm, SR)
     expect(windows[0].end / SR).toBeGreaterThanOrEqual(13.3)
@@ -415,5 +523,93 @@ describe('MQA-309 batch caps preserve speech at observed pauses', () => {
       if (index) expect(window.start).toBeGreaterThanOrEqual(windows[index - 1].end)
     }
     expectSpeechCoveredOnce(pcm, windows)
+  })
+
+  it('batch windows are unchanged by the live transient rule', () => {
+    const word = sineBurst(0.2, 0.3)
+    const gap = silence(0.8)
+    const pcm = concat(word, gap, word, gap, word, gap, sineBurst(1, 0.3), silence(1))
+    // Pinned from the pre-STT4 state machine (af541de1): short words accumulate instead of being zeroed.
+    expect(vadWindowsFromPcm(pcm, SR)).toEqual([
+      { start: 0, end: 21600 },
+      { start: 29600, end: 66400 }
+    ])
+  })
+})
+
+// --- a voice, not a bump --------------------------------------------------------------------------------
+
+/** Dull knocks on a quiet microphone: 0.35 s of low-passed noise dying away, every 2.3 s. No pitch anywhere. */
+function knocks(sec: number): Float32Array {
+  let seed = 7
+  const next = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
+  let low = 0
+  const pcm = new Float32Array(Math.round(sec * SR))
+  for (let i = 0; i < pcm.length; i++) {
+    const at = (i / SR) % 2.3
+    low += (next() - low) * 0.05
+    pcm[i] = at < 0.35 ? low * 1.2 * Math.exp(-at * 9) : next() * 0.0004
+  }
+  return pcm
+}
+
+describe('a window needs a voice before it is transcribed', () => {
+  it('finds no voice in knocks, and no window in an imported file that holds only knocks', () => {
+    const pcm = knocks(12)
+    expect(hasVoice(pcm, pcm.length)).toBe(false)
+    expect(vadWindowsFromPcm(pcm, SR)).toEqual([])
+  })
+
+  // What Chromium's noise suppression hands the worklet for a desk knock: a clean decaying tone in digital silence.
+  it('finds no voice in a ringing knock, which repeats at a pitch only while it dies away', () => {
+    for (const [hz, ms] of [
+      [90, 18],
+      [130, 18],
+      [260, 18],
+      [130, 40]
+    ]) {
+      const pcm = new Float32Array(2 * SR)
+      for (const at of [0.5, 0.76, 1.06, 1.4]) {
+        const s = Math.round(at * SR)
+        for (let i = 0; i < 0.15 * SR; i++) {
+          pcm[s + i] += 0.45 * Math.exp(-i / (SR * (ms / 1000))) * Math.sin((2 * Math.PI * hz * i) / SR)
+        }
+      }
+      expect(hasVoice(pcm, pcm.length), `${hz} Hz, ${ms} ms`).toBe(false)
+      expect(vadWindowsFromPcm(pcm, SR)).toEqual([])
+    }
+  })
+
+  it('finds the voice in a short word among knocks', () => {
+    const pcm = concat(knocks(2.3), sineBurst(0.2, 0.1), silence(1))
+    expect(hasVoice(pcm, pcm.length)).toBe(true)
+  })
+
+  it('keeps a whispered word, which has no pitch but sits high', () => {
+    let seed = 11
+    const next = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
+    let last = 0
+    const hiss = (sec: number): Float32Array =>
+      new Float32Array(Math.round(sec * SR)).map(() => {
+        const white = next()
+        const high = white - last
+        last = white
+        return high * 0.03
+      })
+    const word = concat(silence(1), hiss(0.3), silence(1))
+    expect(hasVoice(word, word.length)).toBe(true)
+    const click = concat(silence(1), hiss(0.012), silence(1))
+    expect(hasVoice(click, click.length)).toBe(false)
+  })
+
+  it('does not add up pitched frames that are seconds apart into a voice', () => {
+    const chanceHits = new Float32Array(7 * SR)
+    for (let k = 0; k < 6; k++) chanceHits.set(sineBurst(0.02, 0.2, 200), Math.round((0.3 + k * 1.1) * SR))
+    expect(hasVoice(chanceHits, chanceHits.length)).toBe(false)
+  })
+
+  it('does not judge a flat signal or a window too short to hold a pitch', () => {
+    expect(hasVoice(new Float32Array(SR).fill(0.2), SR)).toBe(true)
+    expect(hasVoice(knocks(0.05), Math.round(0.05 * SR))).toBe(true)
   })
 })

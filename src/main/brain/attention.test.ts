@@ -125,12 +125,12 @@ describe('computeAttention (Task MI-3 needs-attention aggregation)', () => {
   it('flags a lintBrain multi-account person, entity-linked to the person', async () => {
     const x1 = MeetingExtractionSchema.parse({
       account: { name: 'Acme', sector: 'banking', confidence: 'EXTRACTED' },
-      people: [{ name: 'Jamie Fox', role: null, org: null, confidence: 'EXTRACTED' }]
+      people: [{ name: 'Jamie Fox', role: null, org: 'Acme', confidence: 'EXTRACTED' }]
     })
     await ingestExtraction(s, x1, transcriptMd('2026-01-01'), join(folder, 'a1.md'))
     const x2 = MeetingExtractionSchema.parse({
       account: { name: 'Globex', sector: 'retail', confidence: 'EXTRACTED' },
-      people: [{ name: 'Jamie Fox', role: null, org: null, confidence: 'EXTRACTED' }]
+      people: [{ name: 'Jamie Fox', role: null, org: 'Globex', confidence: 'EXTRACTED' }]
     })
     await ingestExtraction(s, x2, transcriptMd('2026-02-01'), join(folder, 'a2.md'))
 
@@ -352,7 +352,7 @@ describe('render-gate property — no unverified NUMBER ever reaches the Attenti
     expect(items.filter((i) => i.entityKind === 'deal' && i.id === slug)).toEqual([]) // nothing contradicts it — not flagged
 
     // The redaction lives ONLY in the attention feed; every other reader of the record (money card,
-    // Mars, formatDeal) still shows the real, legitimately-verified figure untouched.
+    // formatDeal) still shows the real, legitimately-verified figure untouched.
     const stored = readDeal(s, slug)!
     expect(containsValue(formatDeal(stored), CLEAN_VERIFIED_AMOUNT)).toBe(true)
   })

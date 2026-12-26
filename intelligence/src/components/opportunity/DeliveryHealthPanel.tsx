@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { deliveryHealth, type DeliveryStatus } from '../../lib/opportunity/deliveryHealth'
+import { slug } from '../../lib/slug'
 import type { CallInsight } from '../../lib/opportunity/types'
 import { CoverageNote, EmptyNote, EvidenceLine, Pill, SectionTitle } from './parts'
 import { card } from './style'
@@ -14,27 +15,50 @@ const STATUS: Record<DeliveryStatus, { tone: 'good' | 'warn' | 'bad' | 'neutral'
 const KIND: Record<string, string> = { escalation: 'Escalation', satisfaction: 'Satisfaction', scope_change: 'Scope change', risk: 'Risk', praise: 'Praise' }
 
 /** Delivery health of one account, from its analysed delivery calls. Customer context only, never people. */
-export function DeliveryHealthPanel({ accountSlug, calls }: { accountSlug: string; calls: readonly CallInsight[] }) {
-  const h = useMemo(() => deliveryHealth(accountSlug, calls), [accountSlug, calls])
-  const mine = calls.filter((c) => c.category === 'delivery')
+export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
+  accountSlug,
+  accountName,
+  accountMeetingFiles,
+  calls
+}: {
+  accountSlug: string
+  accountName?: string
+  accountMeetingFiles?: ReadonlySet<string>
+  calls: readonly CallInsight[]
+}) {
+  const accountNameSlug = accountName ? slug(accountName) : ''
+  const mine = useMemo(() => {
+    const matched: CallInsight[] = []
+    for (const c of calls) {
+      if (c.category !== 'delivery') continue
+      const cSlug = c.account ? slug(c.account) : ''
+      const matches =
+        (cSlug !== '' && (cSlug === accountSlug || (accountNameSlug !== '' && cSlug === accountNameSlug))) ||
+        (accountMeetingFiles !== undefined && accountMeetingFiles.has(c.file))
+      if (matches) {
+        matched.push(cSlug === accountSlug ? c : { ...c, account: accountSlug })
+      }
+    }
+    return matched
+  }, [accountSlug, accountNameSlug, accountMeetingFiles, calls])
+  const h = useMemo(() => deliveryHealth(accountSlug, mine), [accountSlug, mine])
   const s = STATUS[h.status]
   return (
     <div className={card} aria-label="Delivery health">
       <SectionTitle>Delivery health</SectionTitle>
+      {h.status === 'no_data' && mine.length === 0 ? (
+        <EmptyNote>No delivery call is recorded for this account.</EmptyNote>
+      ) : (
+        <>
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone={s.tone}>{s.label}</Pill>
         {h.deliveryCalls > 0 && (
-          <span className="text-xs text-white/45">
+          <span className="text-xs text-white/60">
             {h.analysedCalls} of {h.deliveryCalls} delivery call{h.deliveryCalls === 1 ? '' : 's'} analysed
           </span>
         )}
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-white/50">Rule: {h.rule}</p>
-      {h.status === 'no_data' && mine.length === 0 && (
-        <div className="mt-3">
-          <EmptyNote>No kickoff, status, steering, support or retrospective call is recorded for this account.</EmptyNote>
-        </div>
-      )}
+      <p className="mt-2 text-xs leading-relaxed text-white/60">Why: {h.rule}</p>
       {h.signals.length > 0 && (
         <ul className="mt-4 space-y-3">
           {h.signals.map((sig) => (
@@ -44,7 +68,7 @@ export function DeliveryHealthPanel({ accountSlug, calls }: { accountSlug: strin
                 <span className="text-sm text-white/80">{sig.statement}</span>
               </div>
               <div className="mt-2">
-                <EvidenceLine evidence={sig.evidence} />
+                <EvidenceLine evidence={sig.evidence} said={sig.statement} />
               </div>
             </li>
           ))}
@@ -55,6 +79,8 @@ export function DeliveryHealthPanel({ accountSlug, calls }: { accountSlug: strin
           <CoverageNote calls={mine} />
         </div>
       )}
+        </>
+      )}
     </div>
   )
-}
+})

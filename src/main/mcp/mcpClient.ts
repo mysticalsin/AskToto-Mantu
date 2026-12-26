@@ -18,7 +18,7 @@
  * anything (that's main/index.ts's job) and never renders UI. Lives in the main process alongside
  * src/main/llm/* — the renderer never talks to an MCP endpoint directly.
  *
- * DEFENSIVE-CODING CONVENTIONS (mirrors src/main/llm/dust.ts + src/main/dustcli.ts):
+ * DEFENSIVE-CODING CONVENTIONS (mirrors src/main/llm/dust.ts):
  *   - every network call is wrapped so a failure returns { ok: false, error } — never throws into
  *     an unhandled rejection, never crashes the main process.
  *   - a hard timeout bounds every call (a remote MCP server may be unreachable, slow, or hung) via
@@ -168,7 +168,7 @@ async function resolveAllowed(hostname: string, guard?: AddressGuard): Promise<L
  * forms are handled. A pinned tunnel calls this for an IP-literal host as well, and `lookup` returns the
  * literal unchanged — validateEndpointUrl has already refused a metadata literal before this ever runs.
  */
-function sessionLookup(guard?: AddressGuard): LookupFunction {
+export function sessionLookup(guard?: AddressGuard): LookupFunction {
   const pinned = new Map<string, Promise<LookupAddress[]>>()
   return (hostname, options, callback) => {
     let answer = pinned.get(hostname)
@@ -237,12 +237,7 @@ function classifyError(e: unknown, endpointUrl: string, label: string): string {
   if (blob.includes('invalid url') || blob.includes('failed to parse url')) {
     return `"${endpointUrl}" is not a valid URL.`
   }
-  // Unclassified failure shape — never return stack traces or module paths. ClickUp tool validation
-  // (invalid parameters, missing list_id) must stay ClickUp's own sentence, not "unknown reason".
-  if (label === 'ClickUp') {
-    const trimmed = raw.replace(/\s+/g, ' ').trim().slice(0, 500)
-    if (trimmed && !/node_modules|at Object\.|at async /.test(trimmed)) return trimmed
-  }
+  // Unclassified failure shape — never return the server's own sentence, a stack, or a module path.
   return `${label} connection failed for an unknown reason. Check the endpoint and API key.`
 }
 
@@ -302,7 +297,7 @@ async function withClient<T>(
   // MCP SDK statically imported (NOT `await import()`): the main process is bytecode-compiled and dynamic
   // import throws "A dynamic import callback was not specified" under bytecode, which broke every BidStack
   // action. The SDK ships a CJS build (dist/cjs), so the static import is bytecode-safe.
-  const client = new Client({ name: 'asktoto', version: '1.0.0' }, { capabilities: {} })
+  const client = new Client({ name: 'metis', version: '1.0.0' }, { capabilities: {} })
   // One dispatcher for this one MCP session: sessionLookup() resolves this session's
   // endpoint host ONCE and pins the answer for every connection the session opens, closing the
   // DNS-rebinding window between validateEndpointUrl's literal-host check and the real connect.
@@ -315,7 +310,7 @@ async function withClient<T>(
   // creates a fresh DustAPI per stream.
   const transport = new StreamableHTTPClientTransport(new URL(endpointUrl), {
     requestInit: {
-      headers: options.headers ?? { Authorization: `Bearer ${apiKey}`, ...extraHeaders }
+      headers: options.headers ?? { ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}), ...extraHeaders }
     },
     // Every request on this transport, including the SDK's own event-stream GET (which never sees
     // `requestInit` above), refuses a redirect — forced here, not left to `requestInit`, so it actually
@@ -449,12 +444,13 @@ export async function connectMcp(
   endpointUrl: string,
   apiKey: string,
   extraHeaders: Record<string, string>,
-  label: string
+  label: string,
+  options?: { allowEmptyKey?: boolean }
 ): Promise<McpConnectResult> {
   const url = (endpointUrl || '').trim()
   const key = (apiKey || '').trim()
   if (!url) return { ok: false, error: `Enter the ${label} MCP endpoint URL first.` }
-  if (!key) return { ok: false, error: `Enter the ${label} API key first.` }
+  if (!key && !options?.allowEmptyKey) return { ok: false, error: `Enter the ${label} API key first.` }
   const urlError = validateEndpointUrl(url, label)
   if (urlError) return { ok: false, error: urlError }
 
@@ -471,6 +467,8 @@ export interface McpPushResult {
   ok: boolean
   error?: string
   result?: unknown
+  /** The tool answered and said no. Any other failure may still have reached it. */
+  toolRefused?: true
 }
 
 /**
@@ -484,13 +482,16 @@ export async function pushToMcp(
   extraHeaders: Record<string, string>,
   toolName: string,
   args: Record<string, unknown>,
-  label: string
+  label: string,
+  options?: { allowEmptyKey?: boolean }
 ): Promise<McpPushResult> {
   const url = (endpointUrl || '').trim()
   const key = (apiKey || '').trim()
   const tool = (toolName || '').trim()
   if (!url) return { ok: false, error: `${label} endpoint is not configured. Set it up in Settings first.` }
-  if (!key) return { ok: false, error: `${label} API key is not configured. Set it up in Settings first.` }
+  if (!key && !options?.allowEmptyKey) {
+    return { ok: false, error: `${label} API key is not configured. Set it up in Settings first.` }
+  }
   if (!tool) return { ok: false, error: `No ${label} tool selected to push to.` }
   const urlError = validateEndpointUrl(url, label)
   if (urlError) return { ok: false, error: urlError }
@@ -503,7 +504,8 @@ export async function pushToMcp(
       const text = content?.find((c) => c.type === 'text')?.text
       // The tool's own error text comes from the external MCP server — untrusted content, so it's
       // capped before ever reaching the renderer, matching this module's short-actionable-message policy.
-      return { ok: false, error: (text || `${label} reported an error running the tool.`).slice(0, 500) }
+      const error = (text || `${label} reported an error running the tool.`).slice(0, 500)
+      return { ok: false, error, toolRefused: true }
     }
     return { ok: true, result }
   } catch (e) {

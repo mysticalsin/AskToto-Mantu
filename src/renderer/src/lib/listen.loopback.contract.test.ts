@@ -506,9 +506,9 @@ describe('device recovery uses current ownership and positive death evidence', (
     await vi.advanceTimersByTimeAsync(3000)
     expect(attempts).toEqual([3000, 6000, 9000, 12000])
     deviceChange?.()
-    await vi.advanceTimersByTimeAsync(800)
-    expect(attempts.at(-1)).toBe(12800) // the real device change resets pacing for an immediate attempt
-    await vi.advanceTimersByTimeAsync(2200)
+    await vi.advanceTimersByTimeAsync(250)
+    expect(attempts.at(-1)).toBe(12250) // the real device change resets pacing for an immediate attempt
+    await vi.advanceTimersByTimeAsync(2750)
     expect(attempts.at(-1)).toBe(15000) // reset also makes the next watcher tick immediately eligible
 
     stopWatching()

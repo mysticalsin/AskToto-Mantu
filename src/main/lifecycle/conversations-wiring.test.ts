@@ -17,7 +17,11 @@ afterEach(() => {
   while (roots.length) roots.pop()?.remove()
 })
 
-function wiring(state: { owner: string | null; tenant: string | null; partition: string | null }) {
+/** `savedChats` false leaves the real default in place (the published settings, absent here, mean off). */
+function wiring(
+  state: { owner: string | null; tenant: string | null; partition: string | null },
+  savedChats = true
+) {
   const root = makeTempRoot('synthetic-conversations-')
   roots.push(root)
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
@@ -29,6 +33,7 @@ function wiring(state: { owner: string | null; tenant: string | null; partition:
     ownerSession: { currentOwnerKey: () => state.owner, currentTenantKey: () => state.tenant },
     userDataPath: () => root.path,
     partition: () => state.partition,
+    ...(savedChats ? { saveEnabled: () => true } : {}),
     seal,
     open,
     assistants: {
@@ -81,6 +86,20 @@ describe('conversations wiring (G49)', () => {
     expect(open(turns)).toContain('synthetic-private-turn')
     expect(open(readFileSync(join(dir, `${PARTITION}.bin`)))).toContain(KEY_A)
     expect(JSON.stringify(w.audits)).not.toContain('synthetic')
+  })
+
+  it('keeps nothing on disk while the save setting is at its default (off): no thread, no turn, no draft', async () => {
+    const w = wiring({ owner: KEY_A, tenant: TENANT, partition: PARTITION }, false)
+    const refused = { ok: false, reason: 'unavailable' }
+    expect(await w.call(CONVERSATION_IPC.open, { assistantId: 'sys-general' })).toEqual(refused)
+    const id = `c_${'a'.repeat(32)}`
+    const turns = [{ role: 'user', text: 'synthetic-private-turn' }]
+    expect(
+      await w.call(CONVERSATION_IPC.append, { conversationId: id, assistantId: 'sys-general', runId: 'r1', turns })
+    ).toEqual(refused)
+    expect(await w.call(CONVERSATION_IPC.draftSet, { conversationId: id, text: 'synthetic-draft' })).toEqual(refused)
+    expect(await w.call(CONVERSATION_IPC.list)).toEqual({ ok: true, conversations: [] })
+    expect(readdirSync(w.root.path)).toEqual([])
   })
 
   it('has no scope without both keys and a partition in force, and answers signed-out', async () => {

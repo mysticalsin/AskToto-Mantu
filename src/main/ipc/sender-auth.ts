@@ -1,6 +1,7 @@
 import { AuditEventRecordSchema } from '@shared/contracts/audit-event'
 import type { AuditEventRecord } from '@shared/contracts/audit-event'
 import type { OwnerSessionRef } from '@shared/contracts/owner-session'
+import { sameFileDocument } from '../file-url'
 import type { OwnerSessionAuthority, OwnerSessionValidation } from '../lifecycle/owner-session-authority'
 
 export interface SenderAuthOptions {
@@ -111,4 +112,86 @@ export function createSenderAuthorizer<E extends SenderEventLike = SenderEventLi
   }
 
   return authorize as AuthorizeSender
+}
+
+export type MainWindowSenderDenial = 'no_window' | 'sender' | 'frame'
+
+/** Shared main-window sender and top-frame decision. `no_window` does not read the frame URL. */
+export function mainWindowSenderDenial(input: {
+  windowReady: boolean
+  senderId: number
+  mainContentsId: number | null
+  sameSender: boolean
+  frame: { parent: unknown; url: string } | null | undefined
+  mainUrl: () => string
+}): MainWindowSenderDenial | null {
+  if (!input.windowReady) return 'no_window'
+  if (!input.sameSender && input.senderId !== input.mainContentsId) return 'sender'
+  const frame = input.frame
+  if (!frame) return 'frame'
+  const urlMatches = frame.url === input.mainUrl()
+  if (frame.parent !== null || !urlMatches) return 'frame'
+  return null
+}
+
+const MAIN_WINDOW_DENIAL_MESSAGES = new Set([
+  'Main window not available',
+  'IPC denied: sender is not the main window',
+  'IPC denied: not main frame'
+])
+
+export function isMainWindowDenial(error: unknown): boolean {
+  return error instanceof Error && MAIN_WINDOW_DENIAL_MESSAGES.has(error.message)
+}
+
+/** One overlay gate: the audited authorizer when it is wired, otherwise the main-window check. */
+export function gateOverlaySender<E extends SenderEventLike>(
+  event: E,
+  deps: {
+    authorizeSender?: (
+      event: E,
+      options: { surface: string; requireOwner: false; allowedFrames: 'main-window-top' }
+    ) => void
+    assertMainWindow: (event: E) => void
+    surface: string
+  }
+): void {
+  if (deps.authorizeSender) {
+    deps.authorizeSender(event, {
+      surface: deps.surface,
+      requireOwner: false,
+      allowedFrames: 'main-window-top'
+    })
+    return
+  }
+  deps.assertMainWindow(event)
+}
+
+export type BrainReaderDenial = 'frame' | 'main'
+
+/** Intelligence top frame is allowed. Every other sender falls through to the main-window gate. */
+export function brainReaderDenial(input: {
+  intelligence: boolean
+  frame: { parent: unknown } | null | undefined
+}): BrainReaderDenial | null {
+  if (!input.intelligence) return 'main'
+  if (!input.frame || input.frame.parent !== null) return 'frame'
+  return null
+}
+
+export type DecoderSenderDenial = 'sender' | 'frame'
+
+/** The import decoder is its own top frame at the expected document, or the invoke is refused. The URL is compared
+ *  as a file path (sameFileDocument): Chromium keeps a `~` that Node writes as `%7E`, so a string compare refused every
+ *  decoded chunk from an install path with an 8.3 short name. */
+export function decoderSenderDenial(input: {
+  decoderReady: boolean
+  sameSender: boolean
+  frame: { parent: unknown; url: string } | null | undefined
+  expectedUrl: string
+}): DecoderSenderDenial | null {
+  if (!input.decoderReady || !input.sameSender) return 'sender'
+  const frame = input.frame
+  if (!frame || frame.parent !== null || !input.expectedUrl || !sameFileDocument(frame.url, input.expectedUrl)) return 'frame'
+  return null
 }

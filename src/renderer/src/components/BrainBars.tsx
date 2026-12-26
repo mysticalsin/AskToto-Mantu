@@ -92,7 +92,7 @@ export function WeeklyBars({ meetings }: { meetings: MeetingSummary[] }): JSX.El
                   y={H - h - 4}
                   textAnchor="middle"
                   className="fill-[color:var(--color-ink-2)]"
-                  fontSize={10}
+                  fontSize={11}
                   fontWeight={600}
                 >
                   {n}
@@ -102,7 +102,7 @@ export function WeeklyBars({ meetings }: { meetings: MeetingSummary[] }): JSX.El
           )
         })}
       </svg>
-      <div className="mt-0.5 flex justify-between text-[9px] text-[color:var(--color-ink-3)]">
+      <div className="mt-0.5 flex justify-between text-[11px] text-[color:var(--color-ink-3)]">
         <span>{fmt(weeks[0].w)}</span>
         <span>this week</span>
       </div>

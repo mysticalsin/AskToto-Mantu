@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { idleMetisCommandSession, reduceMetisCommandSession } from './metis-command-session'
-import { METIS_PILL_HI, METIS_PILL_LISTENING } from './metis-wake'
+import {
+  idleMetisCommandSession,
+  METIS_PILL_HI,
+  METIS_PILL_LISTENING,
+  reduceMetisCommandSession
+} from './metis-command-session'
 
 describe('command proposal session', () => {
   it('meeting audio cannot activate, propose, or execute', () => {
@@ -65,14 +69,52 @@ describe('command proposal session', () => {
     expect(state.proposal).toBeUndefined()
   })
 
-  it('keeps wake and listening pill behavior without action authority', () => {
-    let state = reduceMetisCommandSession(idleMetisCommandSession(), {
+  it('a name by itself stays idle, and a command shows the listening pill', () => {
+    const named = reduceMetisCommandSession(idleMetisCommandSession(), {
       type: 'transcript',
       text: 'Métis',
+      channel: 'command'
+    })
+    expect(named).toEqual(idleMetisCommandSession())
+    let state = reduceMetisCommandSession(idleMetisCommandSession(), {
+      type: 'transcript',
+      text: 'open notes',
       channel: 'command'
     })
     expect(state).toMatchObject({ active: true, pillCopy: METIS_PILL_HI, chime: 'single' })
     state = reduceMetisCommandSession(state, { type: 'tick_listening_copy' })
     expect(state.pillCopy).toBe(METIS_PILL_LISTENING)
+  })
+
+  it('ignores an end phrase while idle: no deactivating phase, no chime', () => {
+    for (const text of ['thanks', 'thank you', 'that will be all']) {
+      const state = reduceMetisCommandSession(idleMetisCommandSession(), {
+        type: 'transcript',
+        text,
+        channel: 'command'
+      })
+      expect(state).toEqual(idleMetisCommandSession())
+    }
+  })
+
+  it('chimes once when an active session ends; a repeated stop, cancel or end phrase stays silent', () => {
+    const active = reduceMetisCommandSession(idleMetisCommandSession(), {
+      type: 'transcript',
+      text: 'open notes',
+      channel: 'command'
+    })
+    expect(active.active).toBe(true)
+    const ended = reduceMetisCommandSession(active, { type: 'transcript', text: 'thanks', channel: 'command' })
+    expect(ended).toMatchObject({ phase: 'deactivating', chime: 'double' })
+    for (const again of [
+      reduceMetisCommandSession(ended, { type: 'stop' }),
+      reduceMetisCommandSession(ended, { type: 'cancel' }),
+      reduceMetisCommandSession(ended, { type: 'transcript', text: 'thank you', channel: 'command' })
+    ]) {
+      expect(again).toMatchObject({ phase: 'deactivating', chime: 'none' })
+    }
+    const stopped = reduceMetisCommandSession(active, { type: 'stop' })
+    expect(stopped.chime).toBe('double')
+    expect(reduceMetisCommandSession(stopped, { type: 'stop' }).chime).toBe('none')
   })
 })

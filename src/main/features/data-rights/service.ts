@@ -34,8 +34,8 @@ export interface DataRightsServiceDeps {
   hasOpenSession(): boolean
   /** Counts shown in the preview, by store. Counts only: never a name. */
   counts(): Promise<Partial<Record<DataStoreId, number>>>
-  /** Runs the erasure for the verified owner and returns its receipt. */
-  erase(): Promise<ErasureReceipt>
+  /** Runs the erasure for the partition `confirm` verified and returns its receipt; the erasure stays pinned to it. */
+  erase(partitionId: string): Promise<ErasureReceipt>
   appendReceipt(receipt: ErasureReceipt): Promise<void>
   readLastReceipt(): Promise<ErasureReceipt | null>
   exportData(): Promise<DataExportResult>
@@ -120,7 +120,7 @@ export function createDataRightsService(deps: DataRightsServiceDeps): DataRights
       running = true
       proposals.delete(input.proposalId)
       try {
-        const receipt = await deps.erase()
+        const receipt = await deps.erase(scope.partitionId)
         try {
           await deps.appendReceipt(receipt)
         } catch {

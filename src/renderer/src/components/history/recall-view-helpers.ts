@@ -1,5 +1,7 @@
 import type { MeetingSummary, RecallHit } from '@shared/ipc'
 
+export { meetingLengthLabel } from '@shared/meeting-length'
+
 // ---------------------------------------------------------------------------
 // Helpers duplicated from Review.tsx — DO NOT edit Review.tsx; it owns these.
 // Exception: the local-date-grouping helpers below (localDateKey / groupByLocalDate / friendlyDate)

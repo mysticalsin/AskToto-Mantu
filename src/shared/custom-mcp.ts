@@ -18,8 +18,15 @@ export const CUSTOM_MCP_IPC = {
   disable: 'custom-mcp:disable',
   remove: 'custom-mcp:remove',
   /** Owner opt-in "Use for Ask" for read tools. Main validates class and shape; the renderer decides nothing. */
-  setResearchTools: 'custom-mcp:set-research-tools'
+  setResearchTools: 'custom-mcp:set-research-tools',
+  /** Content-free list of the servers the admin policy admits. */
+  catalog: 'custom-mcp:catalog',
+  /** Draft one admitted server. Main builds the transport; the renderer sends a key, not a path or URL. */
+  draftFromCatalog: 'custom-mcp:draft-from-catalog'
 } as const
+
+/** Admin catalog id. Not an identity: `serverKey` stays the URL or the pinned command. */
+export const CUSTOM_MCP_CATALOG_ID = /^[a-z][a-z0-9-]{1,31}$/
 
 export const CUSTOM_MCP_REFUSALS = [
   'auth_required',
@@ -106,48 +113,9 @@ export function isEntraResourceScope(scope: unknown): scope is string {
 }
 
 const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
-/**
- * AUDIT3-X2: a deliberately small built-in list of public-suffix-style hosting domains, where every first label
- * under the suffix belongs to a DIFFERENT tenant (`a.workers.dev` and `b.workers.dev` are strangers). It is NOT the
- * full Public Suffix List; it names the shared hosts an attacker can rent for free. Extend it here when needed.
- */
-const SHARED_HOSTING_SUFFIXES: readonly string[] = [
-  'workers.dev',
-  'pages.dev',
-  'github.io',
-  'githubusercontent.com',
-  'gitlab.io',
-  'vercel.app',
-  'netlify.app',
-  'herokuapp.com',
-  'azurewebsites.net',
-  'azurestaticapps.net',
-  'cloudfront.net',
-  'amazonaws.com',
-  'appspot.com',
-  'web.app',
-  'firebaseapp.com',
-  'onrender.com',
-  'fly.dev',
-  'railway.app',
-  'ngrok.io',
-  'ngrok-free.app',
-  'trycloudflare.com',
-  'glitch.me',
-  'repl.co',
-  'replit.app',
-  'deno.dev',
-  'surge.sh'
-]
-
-/** Approximate registrable domain: one label under a SHARED_HOSTING_SUFFIXES entry, else last two labels (three under a short second-level label). */
+/** Approximate registrable domain (no public-suffix list): last two labels, three under a short second-level label. */
 function registrableDomain(host: string): string {
-  const lower = host.toLowerCase()
-  const labels = lower.split('.')
-  for (const suffix of SHARED_HOSTING_SUFFIXES) {
-    if (lower === suffix) return lower
-    if (lower.endsWith(`.${suffix}`)) return labels.slice(-(suffix.split('.').length + 1)).join('.')
-  }
+  const labels = host.toLowerCase().split('.')
   const n = labels[labels.length - 1].length === 2 && SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2
   return labels.slice(-n).join('.')
 }
@@ -208,6 +176,15 @@ export const CustomMcpDraftPayloadSchema = z
   .strict()
 export type CustomMcpDraftPayload = z.infer<typeof CustomMcpDraftPayloadSchema>
 
+export const CustomMcpDraftFromCatalogPayloadSchema = z
+  .object({
+    key: z.string().regex(/^[a-f0-9]{24}$/),
+    auth: CustomMcpAuthSchema.optional(),
+    secret: z.string().max(4096).optional()
+  })
+  .strict()
+export type CustomMcpDraftFromCatalogPayload = z.infer<typeof CustomMcpDraftFromCatalogPayloadSchema>
+
 export const CustomMcpIdPayloadSchema = z.object({ id: CustomMcpIdSchema }).strict()
 
 export const CustomMcpRequestEnablePayloadSchema = z
@@ -232,9 +209,22 @@ export interface CustomMcpToolView {
   researchable: boolean
 }
 
+/** What Settings may show for one admitted server. No path, hash, arguments, env, URL path, query or scope. */
+export interface CustomMcpCatalogEntry {
+  key: string
+  label: string
+  transport: 'https' | 'stdio'
+  /** URL host, or the literal `This device` for a pinned stdio server. */
+  target: string
+  catalogId?: string
+  auth: 'none' | 'entra' | 'choose'
+}
+
 export interface CustomMcpView {
   id: string
   label: string
+  /** Set when this registration was drafted from an admin catalog entry. */
+  catalogId?: string
   transport: 'https' | 'stdio'
   /** Host only for https; never path, query or credentials. */
   target: string

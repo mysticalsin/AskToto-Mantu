@@ -11,7 +11,7 @@ owns:
 does-not-own:
   - overlay chrome / Settings CF tile (KineticGrid b8a677b)
   - installer pack / Latest / EXE / DMG
-  - Fly license-server
+  - a separate license host
   - CF OAuth polish (LAST)
   - MCP gateway-token
   - Goldberg Aria
@@ -462,7 +462,7 @@ This FRAME PR ships the doc only.
   rows (paste or a prior connect) are enough. Missing OAuth must not block
   Generate license (already law).
 - Overlay chrome, Hide / Island / Bar, KineticGrid CF Settings tile.
-- Fly license-server, ATK- keys, `LICENSE_ACTIVATION_OPEN`.
+- A separate license host, ATK- keys, `LICENSE_ACTIVATION_OPEN`.
 - MCP `gateway-token`, connector OAuth, ClickUp / Plane.
 - Native Swift app.
 - Merging `cloudflare-proxy` into Operator.

@@ -3,9 +3,6 @@
   "files": {
     "includes": [
       "src/**",
-      "operator/**",
-      "cloudflare-proxy/**",
-      "license-server/**",
       "scripts/**",
       "!**/*.generated.*",
       "!**/node_modules",
@@ -45,5 +42,8 @@
   },
   "javascript": {
     "formatter": { "quoteStyle": "single", "semicolons": "asNeeded", "trailingCommas": "none" }
+  },
+  "css": {
+    "parser": { "tailwindDirectives": true }
   }
 }

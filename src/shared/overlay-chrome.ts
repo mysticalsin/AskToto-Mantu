@@ -1,5 +1,5 @@
 import { CIRCLE_REST_HOST_PX, CIRCLE_REST_SHADOW_PAD_PX } from './overlay-orb'
-import type { OverlayPlacement } from './overlay-placement'
+import { migrateOverlayPlacement, type OverlayPlacement } from './overlay-placement'
 import { SETTINGS_SURFACE_BACKGROUND, SETTINGS_WINDOW_MIN } from './settings-bounds'
 
 /**
@@ -105,6 +105,19 @@ export function shouldForceParkOnBecameIdle(input: { becameIdle: boolean; usesHo
 }
 
 /**
+ * The page opened a full surface (History, Review, Settings, a capture) while Hide/Island sat parked as the 8x2
+ * hairline, with the pointer nowhere near it: a hotkey, the tray, a link. main ignores a parked hide window's
+ * resizes, so the surface stayed 8x2. Reveal it. A pointer reveal has already opened the window, so skip that.
+ */
+export function shouldRevealParkedOnLeftIdle(input: {
+  wasIdle: boolean
+  usesHover: boolean
+  surfaceRevealed: boolean
+}): boolean {
+  return input.wasIdle && input.usesHover && !input.surfaceRevealed
+}
+
+/**
  * Hide/Island stay hover-idle on the answer surface and on the live meeting
  * (copilot) surface, with a live answer or listening chrome (Tony 2026-09-06), so
  * a meeting can still be hidden and parks on leave. A leftover Circle minimized
@@ -179,7 +192,8 @@ export function isSettingsTallHeight(height: number): boolean {
 export function rememberBarContentHeight(height: number, fallback = BAR_IDLE_HEIGHT_PX): number {
   if (!Number.isFinite(height) || height <= 0) return fallback
   if (isSettingsTallHeight(height)) return fallback
-  return Math.round(height)
+  const rounded = Math.round(height)
+  return rounded > 0 ? rounded : fallback
 }
 
 /**
@@ -225,7 +239,8 @@ export function isSettingsSlabInsteadOfAsk(input: {
 
 /**
  * Tony live FAIL: Overlay=Bar, Settings closed, gray Settings-like slab under the bar
- * (window still settings-tall and/or SETTINGS_SURFACE_BACKGROUND leftover).
+ * (window still settings-tall and/or SETTINGS_SURFACE_BACKGROUND leftover; the window itself is never filled
+ * with it any more, so a window fill of that colour is always a leftover).
  */
 export function isBarIdleGhostPanel(input: {
   layout: string
@@ -304,4 +319,12 @@ export function migrateOverlayLayout(raw: Record<string, unknown>): OverlayLayou
   if (raw.autoHideOverlay === false) return 'bar'
   if (raw.autoHideOverlay === true) return 'island'
   return undefined
+}
+
+/** Read-time overlay migrations for one settings layer (user or managed); writes the results into `raw`. */
+export function applyOverlayMigrations(raw: Record<string, unknown>): void {
+  const overlayLayout = migrateOverlayLayout(raw)
+  if (overlayLayout) raw.overlayLayout = overlayLayout
+  const overlayPlacement = migrateOverlayPlacement(raw)
+  if (overlayPlacement) raw.overlayPlacement = overlayPlacement
 }

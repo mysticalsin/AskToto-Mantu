@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * embed-operator-enroll-token.mjs — build step that turns the Operator enrolment token into the ENCRYPTED
- * blob electron-builder packages (src/main/embedded-operator-enroll.ts reads it at runtime). Same pattern as
- * scripts/embed-cloudflare-key.mjs, and it reuses scripts/lib/embedded-cloudflare-crypto.mjs.
+ * blob electron-builder packages (src/main/embedded-operator-enroll.ts reads it at runtime). The encryption
+ * is scripts/lib/embedded-cloudflare-crypto.mjs.
  *
  * Reads the token ONLY from the environment, never from a file or from source:
  *   - METIS_OPERATOR_ENROLL_TOKEN        `METIS-ENR-1.<kid>.<secret>`
- *   - METIS_OPERATOR_ENROLL_URL          optional; defaults to DEFAULT_OPERATOR_URL (src/shared/operator.ts)
+ *   - METIS_OPERATOR_ENROLL_URL          https Operator; required when DEFAULT_OPERATOR_URL is empty
  *   - with `--qa`, METIS_OPERATOR_ENROLL_TOKEN_QA and METIS_OPERATOR_ENROLL_URL_QA instead (the QA lane's
  *     staging-channel token, bound to the staging URL).
  *
@@ -61,7 +61,7 @@ export function embedOperatorEnrollToken(options = {}) {
       `[embed:operator-enroll] ${tokenVar} is not a METIS-ENR-1.<kid>.<secret> token; refusing to embed it`
     )
   }
-  const operatorUrl = normalizeOperatorUrl(env[urlVar]) || defaultOperatorUrl()
+  const operatorUrl = normalizeOperatorUrl(env[urlVar] || env.METIS_OPERATOR_URL) || defaultOperatorUrl()
   if (!/^https:\/\//i.test(operatorUrl)) {
     throw new Error(`[embed:operator-enroll] ${urlVar} must be an https:// URL`)
   }

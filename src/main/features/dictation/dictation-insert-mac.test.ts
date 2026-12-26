@@ -4,6 +4,8 @@ import type { DictationInsertRequest } from '../desktop-contract'
 import type { ChordWatcherEvent } from '../../voice/chord-watcher'
 import type { AxFocusSnapshot, AxHelperClient, AxInsertRequest, AxInsertResult } from '../../mac-ax-helper'
 import { DictationSession } from './dictation-session'
+import { createAssistTurnContext } from './dictation-assist-hooks'
+import { parseAxFocusSnapshot } from '../../mac-ax-helper'
 import {
   createMacDictationPorts,
   helperRequestFor,
@@ -84,6 +86,27 @@ describe('targetFromSnapshot process identity (G23 review P2)', () => {
   })
 })
 
+describe('window title for the writing style', () => {
+  it('reaches the style rules and is not part of the bound target', () => {
+    const title = 'Inbox - synthetic@example.com - Gmail'
+    const parsed = parseAxFocusSnapshot(JSON.stringify(snapshot({ windowTitle: title })))
+    expect(parsed?.windowTitle).toBe(title)
+    const observation = targetFromSnapshot(parsed, NOW)
+    expect(observation).toMatchObject({ kind: 'target', windowTitle: title })
+    if (observation.kind !== 'target') return
+    expect(JSON.stringify(observation.target)).not.toContain('Gmail')
+    const context = createAssistTurnContext('turn-1', NOW, observation.target, 'en', observation)
+    expect(context.appSurface).toBe('email')
+    expect(JSON.stringify(context)).not.toContain('Gmail')
+  })
+
+  it('drops a title that does not fit and keeps the field', () => {
+    const parsed = parseAxFocusSnapshot(JSON.stringify(snapshot({ windowTitle: 'x'.repeat(2001) })))
+    expect(parsed).not.toBeNull()
+    expect(parsed?.windowTitle).toBeNull()
+  })
+})
+
 describe('targetFromSnapshot (G23)', () => {
   it('binds process, window, element, value and selection without the text of the field', () => {
     const observation = targetFromSnapshot(snapshot(), NOW)
@@ -152,8 +175,31 @@ describe('helperRequestFor (G23)', () => {
       selectionLocation: 29,
       selectionLength: 0,
       text: TEXT,
-      allowPaste: true
+      allowPaste: true,
+      preferPaste: false
     })
+  })
+
+  it('allowPaste follows the insert mode: only an explicit false keeps the clipboard out of it', () => {
+    expect(helperRequestFor(request(), false)?.allowPaste).toBe(false)
+    expect(helperRequestFor(request(), true)?.allowPaste).toBe(true)
+    expect(helperRequestFor(request())?.allowPaste).toBe(true)
+  })
+
+  it('the port reads the insert mode at every insertion, so a settings change applies to the next dictation', async () => {
+    const { client, requests } = fakeClient()
+    let allow = true
+    const port = createMacDictationPorts({
+      client,
+      platform: 'darwin',
+      helperPresent: () => true,
+      now: () => NOW,
+      allowPaste: () => allow
+    })
+    await port.insertion.insert(request())
+    allow = false
+    await port.insertion.insert(request())
+    expect(requests.map((r) => r.allowPaste)).toEqual([true, false])
   })
 
   it('a target that is not one of this adapter is refused before the helper is asked', () => {
@@ -443,5 +489,71 @@ describe('DictationSession over the macOS ports (G23)', () => {
     const { session, begins } = sessionOver(client)
     await dictate(session, begins)
     expect(session.snapshot()).toMatchObject({ state: 'failed' })
+  })
+
+  it('preserves bounded surrounding chars and surfaces secureInputApp on secure refusal (V8)', async () => {
+    const withSurrounding = targetFromSnapshot(snapshot({ beforeCaret: 'a,', afterCaret: 'at' }), NOW)
+    expect(withSurrounding.kind).toBe('target')
+    if (withSurrounding.kind === 'target') {
+      expect(withSurrounding.surrounding).toEqual({ before: 'a,', after: 'at' })
+    }
+
+    const { client } = fakeClient({ snapshots: [snapshot({ secure: true, secureInputApp: '1Password' })] })
+    const { session, begins } = sessionOver(client)
+    session.onChordEvent(armed)
+    await flush()
+    expect(begins).toEqual([])
+    expect(session.snapshot()).toMatchObject({
+      state: 'failed',
+      reason: 'secure_field',
+      secureInputApp: '1Password'
+    })
+  })
+})
+
+describe('createMacDictationPorts delivery strategy memory (V7)', () => {
+  it('learns preferPaste after 2 consecutive ignored AX writes and self-heals on paste failure', async () => {
+    const requests: AxInsertRequest[] = []
+    const answers: AxInsertResult[] = [
+      inserted({ outcome: 'verified', method: 'paste' }),
+      inserted({ outcome: 'verified', method: 'paste' }),
+      inserted({ outcome: 'verified', method: 'paste' }),
+      inserted({ outcome: 'unverified', method: 'paste' }),
+      inserted({ outcome: 'verified', method: 'ax' })
+    ]
+    const client: AxHelperClient = {
+      snapshot: async () => snapshot(),
+      insert: vi.fn(async (req) => {
+        requests.push(req)
+        return answers.shift() ?? inserted()
+      })
+    }
+    const p = ports(client)
+    const obs = targetFromSnapshot(snapshot(), NOW)
+    if (obs.kind !== 'target') throw new Error('expected target')
+    const mkReq = () => ({
+      kind: 'dictation.insert' as const,
+      argsHash: 'h'.repeat(64),
+      args: {
+        operationId: 'op-1',
+        text: TEXT,
+        textHash: sha(TEXT),
+        target: obs.target,
+        targetFingerprint: 'fp',
+        transcriptRevision: 1
+      }
+    })
+
+    // 1st and 2nd writes try AX first (preferPaste: false) and fall back to paste
+    await p.insertion.insert(mkReq())
+    await p.insertion.insert(mkReq())
+    // 3rd write automatically skips AX (preferPaste: true)
+    await p.insertion.insert(mkReq())
+    // 4th write still prefers paste, but paste returns unverified -> resets memory
+    await p.insertion.insert(mkReq())
+    // 5th write probes AX again (preferPaste: false)
+    await p.insertion.insert(mkReq())
+
+    expect(requests.map((r) => r.preferPaste)).toEqual([false, false, true, true, false])
   })
 })

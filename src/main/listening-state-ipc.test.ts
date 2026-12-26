@@ -1,5 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createListeningStateHandler } from './listening-state-ipc'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createCoachConsentStore } from './features/live-coach/consent-store'
+import { consentForRecording, noteRecording, recordingStartedAt } from './features/live-coach/recording-session'
+import { createListeningStateHandler, noteListening } from './listening-state-ipc'
 
 function harness(
   releaseParakeet: () => Promise<void>,
@@ -216,5 +218,68 @@ describe('listening-state Start audit (Q14)', () => {
     stop.deps.acceptTransition.mockReturnValue(false)
     await stop.handler({}, { on: false, startedAt: 5 })
     expect(stop.deps.startAudit).not.toHaveBeenCalled()
+  })
+})
+
+describe('the recording session main owns', () => {
+  afterEach(() => {
+    noteRecording(false)
+    vi.useRealTimers()
+  })
+
+  it('an accepted start records main clock, whatever time the page names, and an accepted stop clears it', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(2_000_000)
+    const { handler } = harness(async () => undefined)
+    expect(recordingStartedAt()).toBeNull()
+    await handler({}, { on: true, startedAt: 1_000 })
+    expect(recordingStartedAt()).toBe(2_000_000)
+    await handler({}, { on: false, startedAt: 1_000 })
+    expect(recordingStartedAt()).toBeNull()
+  })
+
+  it('main listening state going off by itself, as in crash recovery, ends the recording and refuses its old key', async () => {
+    const files = new Map<string, Buffer>()
+    const scope = { partitionId: 'a1'.repeat(12), ownerKey: 'a'.repeat(64), tenantKey: 'b'.repeat(64) }
+    const consent = consentForRecording(
+      createCoachConsentStore({
+        io: { read: async (pid) => files.get(pid) ?? null, write: async (pid, data) => void files.set(pid, data) },
+        seal: (plain) => Buffer.from(plain, 'utf8'),
+        open: (sealed) => sealed.toString('utf8'),
+        scope: () => scope,
+        now: () => Date.now()
+      })
+    )
+    const { handler } = harness(async () => undefined)
+    await handler({}, { on: true, startedAt: 7 })
+    await expect(consent.set('7', 'accepted')).resolves.toBe(true)
+    await expect(consent.get('7')).resolves.toBe('accepted')
+
+    expect(noteListening(false)).toBe(false)
+    expect(recordingStartedAt()).toBeNull()
+    await expect(consent.get('7')).resolves.toBe('unset')
+    await expect(consent.set('7', 'accepted')).resolves.toBe(false)
+  })
+
+  it('a listening state that turns on leaves the recording session to the accepted start', () => {
+    expect(noteListening(true)).toBe(true)
+    expect(recordingStartedAt()).toBeNull()
+  })
+
+  it('a rejected, signed-out or malformed start records nothing, and a rejected stop leaves the session alone', async () => {
+    const rejected = harness(async () => undefined)
+    rejected.deps.acceptTransition.mockReturnValue(false)
+    await rejected.handler({}, { on: true, startedAt: 5 })
+    const signedOut = harness(async () => undefined)
+    signedOut.deps.requireAuth.mockReturnValue(false)
+    await signedOut.handler({}, { on: true, startedAt: 5 })
+    await harness(async () => undefined).handler({}, { on: true, startedAt: 'x' })
+    expect(recordingStartedAt()).toBeNull()
+
+    await harness(async () => undefined).handler({}, { on: true, startedAt: 5 })
+    const started = recordingStartedAt()
+    expect(started).not.toBeNull()
+    await rejected.handler({}, { on: false, startedAt: 5 })
+    expect(recordingStartedAt()).toBe(started)
   })
 })

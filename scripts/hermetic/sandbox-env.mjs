@@ -1,6 +1,6 @@
 // W0-HERMETIC (M2-0190) — the same per-run sandbox vitest.config.ts's `hermeticHomeEnv` gives every
 // vitest worker (see M2-0001), for anything that spawns a plain process INSTEAD of running inside a
-// vitest worker and therefore has no `test.env` hook: license-server's `node --test` (wrapped by
+// vitest worker and therefore has no `test.env` hook: a plain `node --test` (wrapped by
 // run-with-sandbox.mjs) and operator's wrangler-local-sandbox test (via hermeticWranglerEnv below). The
 // sandbox is built here and layered onto the child process's environment before it starts.
 //
@@ -10,7 +10,7 @@
 // env-builder module either. Neither imports this file.
 //
 // Zero external dependencies (node:fs/os/path only) and one small module, so every consumer that DOES
-// build its sandbox from here (root vitest.config.ts, license-server, operator's wrangler test) gets the
+// build its sandbox from here (root vitest.config.ts, operator's wrangler test) gets the
 // exact same shape from a single source, rather than drifting independent copies.
 import { mkdtempSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'

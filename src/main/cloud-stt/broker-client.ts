@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import WebSocket from 'ws'
 import { z } from 'zod'
 import { parseOperatorLicense } from '../../shared/operator-license'
+import { getActiveEgressAllowlist, hostAllowed, notifyEgressBlocked, requestHostname } from '../net/egress-policy'
 import { operatorHmacHeaders } from '../operator-hmac-sign'
 
 export const SPEECH_BROKER_MAX_REQUEST_BYTES = 8_192
@@ -181,6 +182,8 @@ const CancelSchema = z
     cancellationRequested: z.boolean()
   })
   .strict()
+/** The one field read from a 2xx create body that failed `CreatedSessionSchema`: the session to cancel. */
+const UntrustedCreatedSessionSchema = z.object({ sessionId: z.guid() })
 
 export type SpeechTrack = z.infer<typeof TrackSchema>
 export type SpeechCapability = z.infer<typeof CapabilitySchema>
@@ -199,7 +202,7 @@ export type BrokerFailureCode =
   | 'TIMEOUT'
   | 'CANCELLED'
   | 'UNKNOWN_ALLOCATION'
-export type BrokerResult<T> = { ok: true; value: T } | { ok: false; code: BrokerFailureCode }
+export type BrokerResult<T> = { ok: true; value: T } | { ok: false; code: BrokerFailureCode; error?: string }
 
 export function normalizeSpeechOperatorOrigin(raw: string): string | null {
   try {
@@ -224,6 +227,8 @@ export type SpeechBrokerClientOptions = {
   operatorUrl: string
   operatorLicenseToken: string
   deviceIdHash: string
+  /** Optional managed egress allowlist override; defaults to the active policy installed by egress-guard.ts. */
+  egressAllowlist?: readonly string[] | null
   fetchImpl?: typeof fetch
   WebSocketImpl?: typeof WebSocket
   now?: () => number
@@ -407,20 +412,29 @@ export class SpeechBrokerClient {
       return { ok: false, code: 'SCHEMA' }
     const response = await this.postJson('/v1/speech/sessions', request.data, false, 12_000, operation)
     if (!response.ok) return response
+    // A 2xx body the client cannot trust still names a session the broker may hold: cancel it, and report the
+    // failure only once the cancel confirms.
     const parsed = CreatedSessionSchema.safeParse(response.value)
-    if (!parsed.success) return { ok: false, code: 'SCHEMA' }
+    if (!parsed.success) {
+      const untrusted = UntrustedCreatedSessionSchema.safeParse(response.value)
+      return this.abandonCreated(untrusted.success ? untrusted.data.sessionId : null, 'SCHEMA')
+    }
     if (
       parsed.data.captureGeneration !== request.data.captureGeneration ||
       parsed.data.grants.length !== request.data.tracks.length ||
       request.data.tracks.some((track, index) => parsed.data.grants[index]?.track !== track)
     )
-      return { ok: false, code: 'SCHEMA' }
+      return this.abandonCreated(parsed.data.sessionId, 'SCHEMA')
     const lateFailure = response.lateFailure ?? this.operationFailure(operation)
-    if (lateFailure) {
-      await this.cancel(parsed.data.sessionId, 1_000)
-      return { ok: false, code: lateFailure }
-    }
+    if (lateFailure) return this.abandonCreated(parsed.data.sessionId, lateFailure)
     return { ok: true, value: parsed.data }
+  }
+
+  /** Cancels a created session the client will not use; `code` holds only once the broker confirms the cancel. */
+  private async abandonCreated(sessionId: string | null, code: BrokerFailureCode): Promise<BrokerResult<never>> {
+    if (!sessionId) return { ok: false, code: 'UNKNOWN_ALLOCATION' }
+    const cancelled = await this.cancel(sessionId, 1_000)
+    return { ok: false, code: cancelled.ok && cancelled.value.cancelled ? code : 'UNKNOWN_ALLOCATION' }
   }
 
   async openTrack(
@@ -457,6 +471,17 @@ export class SpeechBrokerClient {
     }
     const url = new URL(`/v1/speech/sessions/${session.sessionId}/tracks/${track}`, this.origin!)
     url.protocol = 'wss:'
+    const targetHost = requestHostname(url)
+    const allowlist = this.options.egressAllowlist ?? getActiveEgressAllowlist()
+    if (targetHost === null || !hostAllowed(targetHost, allowlist)) {
+      if (targetHost !== null) notifyEgressBlocked(targetHost, 'websocket')
+      scope.value.cleanup()
+      return {
+        ok: false,
+        code: 'WS_CONNECT',
+        error: 'Cloud STT connection is blocked by the managed network policy.'
+      }
+    }
     return new Promise((resolve) => {
       let socket: WebSocket
       try {

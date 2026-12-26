@@ -1,0 +1,16 @@
+[package]
+name = "okf-organizer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "UNLICENSED"
+
+[[bin]]
+name = "okf-organizer"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

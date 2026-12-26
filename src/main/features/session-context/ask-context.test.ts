@@ -286,3 +286,20 @@ describe('context manifest collector (G46)', () => {
     expect(added).toEqual([])
   })
 })
+
+describe('prior turns of the conversation', () => {
+  it('ride along bounded and redacted for a request with no declared context', () => {
+    const req = parse({
+      history: [
+        { role: 'user', content: `first ${KEY}` },
+        { role: 'assistant', content: 'a'.repeat(50_000) },
+        { role: 'user', content: 'latest question' }
+      ]
+    })
+    expect(apply(req)).toBeNull()
+    const text = req.history.map((t) => t.content).join('\n')
+    expect(text).not.toContain(KEY)
+    expect(req.history.at(-1)?.content).toBe('latest question')
+    expect(text.length).toBeLessThan(8_000)
+  })
+})

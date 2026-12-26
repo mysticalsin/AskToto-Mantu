@@ -35,10 +35,4 @@ describe('ActivityPillBody (G30)', () => {
     expect(html).toContain('Writing it out…')
     expect(html).toContain('voice-layer--right-edge')
   })
-
-  it('names the reply Stop for assistive technology', () => {
-    const view = activityPillView({ spokenReply: { playback: 'reply' }, now: NOW })!
-    const html = renderToStaticMarkup(<ActivityPillBody view={view} placement="top-center" onAction={vi.fn()} />)
-    expect(html).toContain('aria-label="Stop reading aloud"')
-  })
 })

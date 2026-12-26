@@ -1,9 +1,7 @@
-import { configDefaults, defineConfig, mergeConfig } from 'vitest/config'
-import { homedir } from 'node:os'
+import { availableParallelism, homedir } from 'node:os'
 import { join, resolve } from 'path'
-import electronViteConfig from './electron.vite.config'
+import { defineConfig } from 'vitest/config'
 import { createHermeticSandbox, hermeticEnv } from './scripts/hermetic/sandbox-env.mjs'
-import { timingReporters } from './scripts/ci/timing-reporters.mjs'
 
 // W0-HERMETIC / MQA-348 — every test worker gets a fresh, empty home directory. Production code derives
 // real user locations from the home directory (detectOneDrive → ~/Library/CloudStorage/OneDrive-*, then
@@ -29,33 +27,32 @@ function playwrightBrowsersPath(realHome: string): string {
   return join(process.env.XDG_CACHE_HOME || join(realHome, '.cache'), 'ms-playwright')
 }
 // scripts/hermetic/sandbox-env.mjs is the single implementation every non-vitest runner that shares this
-// mechanism (license-server, operator's wrangler test — scripts/qa and swift test build their sandboxes a
+// mechanism (operator's wrangler test — scripts/qa and swift test build their sandboxes a
 // different way, see that file's own header) builds its own sandbox from (M2-0190); building this vitest
 // worker's own env from the same two functions, rather than an independent literal copy, makes that
 // true rather than merely documented.
 const sandbox = createHermeticSandbox()
 const hermeticHomeEnv = hermeticEnv(sandbox, {
-  PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(homedir())
+  PLAYWRIGHT_BROWSERS_PATH: playwrightBrowsersPath(homedir()),
+  // Nested child Vitest invocations spawned by tests must never read/invalidate the root run's
+  // persistent fsModuleCache (prevents concurrent ENOENT cache races in Vitest 4.x).
+  METIS_VITEST_FS_CACHE_DISABLE: '1',
+  METIS_VITEST_FS_CACHE_PATH: ''
 })
 
 // Quality CI supplies a unique runner-temp destination for the root suite only. Configuring custom
 // reporters replaces Vitest's defaults, so retain readable output and GitHub annotations alongside JSON.
 // With no destination this object is empty, leaving local reporter behavior exactly as Vitest configures it.
 const ciRootReportPath = process.env.METIS_CI_ROOT_REPORT?.trim()
-const ciTimingReporters = timingReporters('root')
 const ciRootReporterOptions = ciRootReportPath
   ? {
-      reporters: [
-        ...(process.env.GITHUB_ACTIONS
-          ? ['default', 'json', 'github-actions']
-          : ['default', 'json']),
-        ...ciTimingReporters
-      ],
+      reporters: process.env.GITHUB_ACTIONS ? ['default', 'json', 'github-actions'] : ['default', 'json'],
       outputFile: { json: ciRootReportPath }
     }
-  : ciTimingReporters.length > 0
-    ? { reporters: ['default', ...ciTimingReporters] }
-    : {}
+  : {}
+
+const fsModuleCacheEnabled = process.env.METIS_VITEST_FS_CACHE_DISABLE !== '1'
+const fsModuleCachePath = process.env.METIS_VITEST_FS_CACHE_PATH?.trim()
 
 // A `#!/usr/bin/env node` shebang is valid in a file Node's own loader reads directly, but esbuild's
 // transform (which Vitest runs on served modules) PRESERVES it, and Vitest then evaluates the
@@ -79,13 +76,25 @@ const vitestConfig = defineConfig({
   // tsconfig.web.json, so Vite's standalone test transform does not inherit that JSX option.
   esbuild: { jsx: 'automatic' },
   // Tests see the shipping value; the QA branch is exercised directly (scripts/lib/qa-fault-hook.test.ts).
-  // electron.vite.config.ts's own `main.define` does not reach here: mergeConfig below merges the
-  // electron-vite config's top-level main/preload/renderer keys verbatim, it does not hoist their nested
-  // Vite sub-config into this flat one.
   define: { __METIS_QA_IDENTITY__: 'false' },
   test: {
     globals: true,
     environment: 'node',
+    // Keep Vitest's default `forks` pool (worker_threads break MQA-348 os.homedir(), TZ= tests,
+    // and native addon isolation). In CI, use all available cores instead of `cpus - 1` so 3-core
+    // macOS runners jump from 2 -> 3 workers (+50%) and 4-core Linux jumps from 3 -> 4 (+33%). Windows keeps one core
+    // free: with a worker on every core, three tests with a time limit failed by chance in three runs.
+    ...(process.env.CI && process.platform !== 'win32' ? { maxWorkers: availableParallelism() } : {}),
+    // Persist transformed modules across runs (Vitest 4.0.11+). Disabled automatically for nested
+    // child Vitest fixtures via hermeticHomeEnv so concurrent invocations never race the cache.
+    ...(fsModuleCacheEnabled
+      ? {
+          experimental: {
+            fsModuleCache: true,
+            ...(fsModuleCachePath ? { fsModuleCachePath } : {})
+          }
+        }
+      : {}),
     // Also covers intelligence/ (the standalone dashboard sub-project) — its lib/ files are pure TS
     // with no DOM dependency at module-load time, so the shared node environment above is fine for them.
     include: [
@@ -94,10 +103,6 @@ const vitestConfig = defineConfig({
       'scripts/**/*.{test,spec}.{ts,tsx}',
       'eval/**/*.{test,spec}.{ts,tsx}'
     ],
-    // configDefaults.exclude is Vitest's own list (node_modules, .git). Setting `exclude` replaces
-    // it, so the spread stays. The freeze-repro matrix is about 90s of sleeps; freeze-repro.yml runs
-    // it on Ubuntu when that directory changes. An explicit CLI path still runs it there.
-    exclude: [...configDefaults.exclude, 'scripts/qa/freeze-repro/run-matrix.contract.test.ts'],
     // MQA-007 — a run's verdict must not depend on what else the machine is doing.
     //
     // Vitest's 5s default is sized for pure in-memory unit tests. A large part of this suite is not
@@ -129,9 +134,10 @@ const vitestConfig = defineConfig({
   },
   resolve: {
     alias: {
-      '@shared': resolve(__dirname, 'src/shared')
+      '@shared': resolve(__dirname, 'src/shared'),
+      '@settings-tabs': resolve(__dirname, 'src/test-helpers/settings-tabs-sync.tsx')
     }
   }
 })
 
-export default mergeConfig(electronViteConfig, vitestConfig)
+export default vitestConfig

@@ -126,6 +126,8 @@ export const InputSessionFailureReasonSchema = z.enum([
   'busy',
   'meeting_reserved',
   'window_hidden',
+  'screen_locked',
+  'system_suspend',
   'stale_session',
   'shutdown'
 ])

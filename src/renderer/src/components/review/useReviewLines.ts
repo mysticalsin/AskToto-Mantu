@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import type { TranscriptLine } from '@shared/ipc'
+import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
+import { useCarefulPass } from './useCarefulPass'
+import { recapOwed, recapWritten, takeLandedRecap } from '../../lib/recap-write-coordinator'
+
+/** Names reach a saved meeting after Stop (voices are told apart then, sometimes minutes later). */
+export const NAME_READ_DELAYS_MS = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000, 900_000, 1_800_000]
+
+let version = 0
+const listeners = new Set<() => void>()
+/** Said after the person renamed a speaker, so the Review on screen reads the file again at once. */
+export const savedLinesChanged = {
+  notify: (): void => {
+    version++
+    for (const listener of [...listeners]) listener()
+  },
+  get: (): number => version,
+  subscribe: (listener: () => void): (() => void) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
+}
+
+// A summary written to the file carries owners the text on screen may not have yet.
+recapWritten.add(savedLinesChanged.notify)
+
+const namesOf = (lines: readonly TranscriptLine[]): string => JSON.stringify(lines.map((line) => line.name ?? ''))
+
+/** The lines to show: the saved file's once it names speakers differently from the lines already on screen. */
+export function namedLines(shown: TranscriptLine[], saved: TranscriptLine[] | undefined): TranscriptLine[] {
+  if (!saved?.some((line) => line.name) || namesOf(saved) === namesOf(shown)) return shown
+  return saved
+}
+
+/** While the person edits, the file is read this often, so owners it gains are on screen when they save. */
+const EDITING_READ_MS = 3_000
+
+type SavedRead = { file: string; changed: number; summary?: string; recap?: string; lines?: TranscriptLine[] }
+
+/**
+ * The summary as the file held it, only while nothing has happened since: a read from before a save, a new summary
+ * or a summary being written (no `summary`) would put old owners back.
+ */
+export function freshSavedRecap(
+  read: SavedRead | null,
+  file: string | null,
+  changed: number,
+  summary: string | undefined
+): string | undefined {
+  const fresh = summary !== undefined && read?.file === file && read.changed === changed && read.summary === summary
+  return fresh ? read.recap : undefined
+}
+
+const OWED_RECAP_COPY = 'This summary is still being written. You can edit it once it is finished.'
+
+/** What an editor saves, with the owners the file holds now: a name can be given between two reads of the file. */
+export async function draftWithFileOwners(file: string, draft: string, opened: string, shown: string): Promise<string> {
+  let held: string | undefined
+  try {
+    const saved = await window.toto.recallRead(file)
+    if (saved?.ok) held = saved.recap
+  } catch {
+    /* the owners on screen are used */
+  }
+  return keepGainedOwners(draft, opened, withSavedOwners(shown, held))
+}
+
+/**
+ * What to say while this meeting's summary is still being written after it was left: nothing may be edited from the
+ * cut copy on screen. Once it has landed, `reopen` reads the meeting again.
+ */
+export function useOwedRecap(
+  savedPath: string | null | undefined,
+  reopen: ((file: string) => void) | false | undefined
+): string | undefined {
+  useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
+  const owed = recapOwed(savedPath)
+  useEffect(() => {
+    if (!owed && savedPath && reopen && takeLandedRecap(savedPath)) reopen(savedPath)
+  }, [owed, savedPath, reopen])
+  return owed ? OWED_RECAP_COPY : undefined
+}
+
+/** The careful pass, then the names the saved meeting has gained since. `recap` is the summary on screen. */
+export function useReviewLines(
+  savedPath: string | null | undefined,
+  liveLines: TranscriptLine[],
+  editing?: boolean,
+  recap?: { streaming?: boolean; text?: string } | null
+): { note: string | null; lines: TranscriptLine[]; better: TranscriptLine[] | undefined; savedRecap?: string } {
+  const careful = useCarefulPass(savedPath, liveLines)
+  const summary = recap?.streaming ? undefined : recap?.text
+  const changed = useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
+  const [read, setRead] = useState<SavedRead | null>(null)
+  const file = savedPath ? (savedPath.split(/[\\/]/).pop() ?? null) : null
+
+  const readSaved = useCallback(async (): Promise<void> => {
+    if (!file) return
+    try {
+      const saved = await window.toto?.recallRead(file)
+      if (saved?.ok && saved.lines) setRead({ file, changed, summary, recap: saved.recap, lines: saved.lines })
+    } catch {
+      /* quiet: the lines on screen stay */
+    }
+  }, [file, changed, summary])
+
+  useEffect(() => {
+    // A rename is already in the file; otherwise wait, then look a few times and stop.
+    const delays = changed ? [0, ...NAME_READ_DELAYS_MS] : NAME_READ_DELAYS_MS
+    const timers = delays.map((delay) => setTimeout(() => void readSaved(), delay))
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+    }
+  }, [readSaved, changed, careful.better])
+
+  useEffect(() => {
+    if (!editing) return
+    void readSaved()
+    const timer = setInterval(() => void readSaved(), EDITING_READ_MS)
+    return () => clearInterval(timer)
+  }, [editing, readSaved])
+
+  const current = read && read.file === file ? read : undefined
+  const lines = namedLines(careful.lines, current?.lines)
+  const better = lines === careful.lines ? careful.better : lines
+  return { note: careful.note, lines, better, savedRecap: freshSavedRecap(read, file, changed, summary) }
+}

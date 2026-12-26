@@ -68,12 +68,14 @@ const SUBTYPE_LABEL: Record<string, string> = {
 export const CALL_SOURCE_LABEL: Record<CatalogSource, string> = {
   user: 'set by you',
   mode: 'from the mode',
-  calendar: 'from the calendar',
+  calendar: 'from the title or invite',
   model: 'model guess'
 }
 
 export const subtypeLabel = (subtype: string): string =>
-  SUBTYPE_LABEL[subtype] ?? subtype.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
+  Object.prototype.hasOwnProperty.call(SUBTYPE_LABEL, subtype)
+    ? SUBTYPE_LABEL[subtype]
+    : subtype.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
 /** "Sales · Negotiation" */
 export function callTypeName(ct: Pick<CallTypeView, 'category' | 'subtype'>): string {
@@ -81,7 +83,7 @@ export function callTypeName(ct: Pick<CallTypeView, 'category' | 'subtype'>): st
   return ct.subtype ? `${base} · ${subtypeLabel(ct.subtype)}` : base
 }
 
-/** "Sales · Negotiation (from the calendar)". An unclassified meeting reads "Needs a call type". */
+/** "Sales · Negotiation (from the title or invite)". An unclassified meeting reads "Needs a call type". */
 export function callTypeText(ct: CallTypeView): string {
   if (ct.needsClassification || ct.category === 'unknown') return 'Needs a call type'
   return `${callTypeName(ct)} (${CALL_SOURCE_LABEL[ct.source]})`
@@ -116,7 +118,7 @@ export function canonicalCallTypeLabel(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const [cat, sub, extra] = raw.trim().toLowerCase().split('/')
   if (extra !== undefined || !cat || cat === 'unknown') return null
-  if (!(cat in CALL_TYPE_SUBTYPES)) return null
+  if (!Object.prototype.hasOwnProperty.call(CALL_TYPE_SUBTYPES, cat)) return null
   if (sub === undefined || sub === '') return cat
   return (CALL_TYPE_SUBTYPES[cat as CatalogCategory] as readonly string[]).includes(sub) ? `${cat}/${sub}` : null
 }

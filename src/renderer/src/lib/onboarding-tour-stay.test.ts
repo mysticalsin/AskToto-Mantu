@@ -7,18 +7,17 @@ import {
   ONBOARDING_PORTAL_CLOSE_GAIN,
   ONBOARDING_PORTAL_OPEN_GAIN
 } from './onboarding-portal'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import { shouldMountKineticGrid } from './onboarding-kinetic-grid'
-import { shouldMountStarfield } from './onboarding-starfield-spec'
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const demo = readFileSync(join(__dirname, '../components/OnboardingDemoScene.tsx'), 'utf8')
+const footerLib = readModuleSource(__dirname, './onboarding-demo-footer').text
 const css = readAppCss()
 const portal = readFileSync(join(__dirname, './onboarding-portal.ts'), 'utf8')
 
 describe('Mac-show tour stay-visible + quieter bar land', () => {
   it('KineticGrid mounts after the lady beat, never starfield', () => {
-    expect(shouldMountStarfield('hero')).toBe(false)
-    expect(shouldMountStarfield('problem')).toBe(false)
     expect(shouldMountKineticGrid('hero')).toBe(false)
     expect(shouldMountKineticGrid('problem')).toBe(true)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)
@@ -43,9 +42,11 @@ describe('Mac-show tour stay-visible + quieter bar land', () => {
     expect(css).toMatch(/\.fade-up \{\s*animation: fade-up 180ms[^;]*forwards/)
   })
 
-  it('demo Next and Set me up stay mounted after beats', () => {
-    expect(demo).toMatch(/>\s*Next\s*</)
-    expect(demo).toMatch(/>\s*Set me up\s*</)
+  it('demo Next and Replay the step stay mounted on every part', () => {
+    expect(demo).toMatch(/<OnboardingDemoFooter/)
+    expect(footerLib).toContain("'Next'")
+    expect(footerLib).toContain("'Replay the step'")
+    expect(demo).not.toMatch(/>\s*Set me up\s*</)
     expect(demo).not.toMatch(/\{hasNext && \(/)
     expect(demo).toMatch(/demoNextLeavesTour\(beat\)/)
     expect(demo).toMatch(/onContinue\(\)/)

@@ -1,7 +1,7 @@
 /**
  * modifier-mask.ts — the wire protocol of the global hold-chord helpers (V01), shared by main and the tests.
  *
- * Both platform helpers (`metis-mac-helper watch-modifiers`, and the unbuilt Windows `metis-keywatch.exe`) print
+ * Both platform helpers (`metis-mac-helper watch-modifiers`, and the Windows `resources/win-ax/metis-keywatch.ps1`) print
  * one line only when something changed:
  *
  *     m <modifierMask> <otherInputSeq>

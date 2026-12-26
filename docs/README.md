@@ -1,28 +1,37 @@
-# Public documentation index
+# Documentation
 
-Deployment-specific records, approvals and private operational history stay outside this repository.
-Each reference describes its own source version, not current hosted state or release acceptance.
+Start with the row that fits you. Records of a deployment, approvals and private history stay outside this repository. Each
+page describes the version it is in, not a hosted state or a release approval.
 
-- [README.md](../README.md)
-- [docs/ENTERPRISE-DEPLOY-WINDOWS.md](ENTERPRISE-DEPLOY-WINDOWS.md)
-- [docs/ENTERPRISE_RELEASE.md](ENTERPRISE_RELEASE.md)
-- [docs/MANTU-IT-REQUEST.md](MANTU-IT-REQUEST.md)
-- [docs/NETWORK-EGRESS.md](NETWORK-EGRESS.md)
-- [docs/runbooks/custom-mcp-m365-admin.md](runbooks/custom-mcp-m365-admin.md)
-- [docs/RELEASE-NOTES-2.12.md](RELEASE-NOTES-2.12.md)
-- [docs/release-2.12/dispositions.json](release-2.12/dispositions.json)
-- [docs/decisions/D-18-teams-auto-join.md](decisions/D-18-teams-auto-join.md)
-- [docs/license-platform-plan.md](license-platform-plan.md)
-- [license-server/HANDBOOK.md](../license-server/HANDBOOK.md)
-- [license-server/MIGRATION.md](../license-server/MIGRATION.md)
-- [license-server/README.md](../license-server/README.md)
-- [license-server/deploy/README.md](../license-server/deploy/README.md)
-- [docs/compliance/README.md](compliance/README.md)
-- [docs/compliance/ai-act-checklist.md](compliance/ai-act-checklist.md)
-- [docs/compliance/article-30-record.md](compliance/article-30-record.md)
-- [docs/compliance/data-flow-onepager.md](compliance/data-flow-onepager.md)
-- [docs/compliance/dpia.md](compliance/dpia.md)
-- [docs/compliance/legitimate-interest-assessment.md](compliance/legitimate-interest-assessment.md)
-- [docs/compliance/recording-policy.md](compliance/recording-policy.md)
-- [docs/compliance/tenant-checklist.md](compliance/tenant-checklist.md)
-- [docs/plans/2026-07-11-meeting-intelligence-100x-plan.md](plans/2026-07-11-meeting-intelligence-100x-plan.md)
+## I use Métis
+- [Quick start](QUICK-START.md), [Prise en main](QUICK-START.fr.md)
+- [Install](INSTALL.md)
+- [Privacy policy](PRIVACY-POLICY.md), [terms of service](TERMS-OF-SERVICE.md)
+
+## I run it for a company
+- [Administrator guide](ADMIN-GUIDE.md) and [policy keys](POLICY-KEYS.md)
+- [Deploy on Windows](ENTERPRISE-DEPLOY-WINDOWS.md), [Métis on Windows](WINDOWS.md), [worksheet for a deployment](MANTU-IT-REQUEST.md)
+- [Enterprise readiness](ENTERPRISE-READINESS.md): what is checked, how, the last results, and what is not checked
+- [Security overview](SECURITY-OVERVIEW.md), [threat model](security/THREAT-MODEL.md), [contacted hosts](NETWORK-EGRESS.md), [audit log](AUDIT-LOG.md)
+- [What Métis uses Cloudflare for](CLOUDFLARE.md)
+- [Compliance records](compliance/README.md): data flow, impact assessment, recording policy, AI Act checklist
+- Runbooks: [update](runbooks/update.md), [diagnostics](runbooks/diagnostics.md), [operations](runbooks/operations.md),
+  [disaster recovery](runbooks/disaster-recovery.md), [Microsoft 365 through MCP](runbooks/custom-mcp-m365-admin.md)
+- The Operator dashboard: [set up](runbooks/operator-setup.md), [staging](runbooks/staging.md)
+
+## I change the code
+- [Development](DEVELOPMENT.md) and the rules in [AGENTS.md](../AGENTS.md)
+- [Architecture](asktoto-architecture.md), [where things live](PLATFORM-MAP.md), [invariants and their proofs](INVARIANTS-AND-PROOFS.md)
+- [Which AI model answers](PROVIDER-ROUTING-POLICY.md), [which speech model a computer gets](design/SPEECH-MODEL-CHOICE.md), [speech quality](asr/QUALITY.md)
+- [QA runbook](runbooks/qa.md), [defect ledger](qa/BUG-LEDGER.md), [quality scorecard](qa/QUALITY-SCORECARD.md)
+- Design notes, one for each part of the screen or decision: [`design/`](design/). Newest:
+  [ticks, imports, deletes and corrections](design/results-that-stay.md), [forget a person](design/forget-person-result.md),
+  [thousands of meetings](design/many-meetings.md), [listening reminder](design/listening-reminder.md),
+  [summary and last question](design/SUMMARY-AND-LAST-QUESTION.md), [a window that died](design/WINDOW-CRASH-RECOVERY.md),
+  [guesses shown as guesses](design/labels-of-certainty.md)
+
+## I release it
+- [Release build](ENTERPRISE_RELEASE.md), [signing](SIGNING.md), [Mac build](MAC-BUILD-RUNBOOK.md)
+- Release notes: [2.22 (draft)](RELEASE-NOTES-2.22.md), [2.12](RELEASE-NOTES-2.12.md) with its
+  [list of capabilities](release-2.12/dispositions.json)
+- [Decision: Teams auto-join](decisions/D-18-teams-auto-join.md), [licence platform plan](license-platform-plan.md)

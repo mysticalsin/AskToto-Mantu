@@ -1,71 +1,110 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { PaceNotice } from './PaceNotice'
 import { OtherModeNote } from './OtherModeNote'
-import { Eye, EyeOff, AudioLines, Copy, Check, AlertTriangle } from 'lucide-react'
+import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
+import { VoiceNamesLaterLine } from './VoiceNamesLaterLine'
+import { SpeakerNameChoices, useStableSpeakerChoices } from './SpeakerNameChoices'
+import { useMeetingAttendeeNames } from '../lib/use-meeting-attendees'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { isMeetingAudioNote } from '../lib/listen-preflight'
+import { ListenRightsFix } from './ListenRightsFix'
 import type { AnswerState } from '../state'
 import { Markdown } from './Markdown'
-import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
-import { useFlash } from '../lib/useFlash'
+import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { translationFor, useLiveTranslation, type TranslationEntry } from '../lib/live-translation'
+import { CopilotCopyControl, resolveCopilotCopy, type CopilotCopyFeedback } from './CopilotCopyControl'
+import { groupTranscriptParagraphs } from '../lib/transcript-paragraphs'
+import { isScrolledToEnd } from '../lib/scroll-at-end'
 
 // Cap on how many transcript lines render live in the copilot panel — see the comment above transcriptRows.
 const TRANSCRIPT_RENDER_LIMIT = 150
 
-/** One transcript bubble. Memoized so appending a new line only mounts/renders the new row — React.memo's
- *  default shallow-prop comparison is enough here because `line` is a stable object once committed (see
- *  listen.ts's commitLine), so every already-rendered row's props are referentially unchanged and its
- *  render is skipped entirely. Two exceptions, both REPLACE the line with a new object rather than
- *  mutating it in place, so the identity change is exactly what tells this row to re-render: a provisional
- *  "…" placeholder gets swapped for the real committed line (listen.ts's clearProvisional/commitLine), and
- *  a Speaker Intelligence name can attach to an already-committed 'them' line slightly later (listen.ts's
- *  attachSpeakerName, Whisper-engine only). */
-const TranscriptRow = memo(function TranscriptRow({
-  line,
-  youLabel,
-  translation
-}: {
-  line: TranscriptLine
-  youLabel?: string | null
-  /** G73: the translation of this exact revision of the line, a separate channel that never rewrites `line.text`. */
-  translation?: TranslationEntry | null
-}): JSX.Element {
-  const label = transcriptDisplayName(line, { youLabel })
-  return (
-    <div className={line.speaker === 'you' ? 'flex justify-end' : 'flex justify-start'}>
-      <div
-        className={[
-          'max-w-[82%] rounded-[var(--radius-xl)] px-3 py-1.5 text-[13px] leading-snug break-words',
-          line.speaker === 'you'
-            ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-ink)]'
-            : 'bg-white/[0.06] text-[color:var(--color-ink)]',
-          // ASR quality (1B.2b) — a provisional line is a "…" placeholder standing in for a window still
-          // decoding (see shared/ipc.ts's TranscriptLineSchema.provisional); fade it so it visibly reads
-          // as pending rather than a real, final transcribed line — it's replaced (not restyled) once
-          // the real text commits, so this class never lingers on an actual line.
-          line.provisional ? 'opacity-40' : ''
-        ].join(' ')}
-      >
-        <span className="mr-1.5 text-[10px] font-semibold uppercase text-[color:var(--color-ink-3)]">{label}</span>
-        {line.text}
-        {translation && (
-          <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">
-            <span className="sr-only">Translation: </span>
-            {translation.text}
-            {translation.lowConfidence && (
-              <>
-                <span className="sr-only">, </span>
-                <span className="ml-1.5 not-italic">Low confidence</span>
-              </>
-            )}
-          </div>
-        )}
+/** One speaker-turn bubble: the paragraph's committed lines joined with a space, then the in-progress text
+ *  dimmed inline. Display only; `lines` state and the saved transcript are untouched. Memoized with a custom
+ *  comparator: committed lines are stable objects (see listen.ts's commitLine), so a paragraph re-renders only
+ *  when one of its lines, its pending line or one of its translations is replaced by a new object. A line is
+ *  replaced (never mutated) when a provisional placeholder commits or a Speaker Intelligence name attaches. */
+const TranscriptParagraphRow = memo(
+  function TranscriptParagraphRow({
+    lines,
+    pending,
+    youLabel,
+    translations,
+    choiceLabels
+  }: {
+    lines: readonly TranscriptLine[]
+    pending: TranscriptLine | null
+    youLabel?: string | null
+    /** G73: the translation of each committed line's exact revision, a separate channel that never rewrites `line.text`. */
+    translations: readonly (TranslationEntry | null)[]
+    choiceLabels?: readonly string[]
+  }): JSX.Element {
+    // The label comes from the first committed line that carries a name (a name attaches after the line
+    // commits), else the first committed line; the pending line only labels a pending-only paragraph.
+    const first = lines.find((l) => l.name) ?? lines[0] ?? pending
+    const speaker = first?.speaker ?? 'them'
+    const label = first ? transcriptDisplayName(first, { youLabel }) : ''
+    const translated = translations.filter((entry): entry is TranslationEntry => entry !== null)
+    return (
+      <div className={speaker === 'you' ? 'flex justify-end' : 'flex justify-start'}>
+        <div
+          className={[
+            'max-w-[82%] rounded-[var(--radius-xl)] px-3 py-1.5 text-[13px] leading-snug break-words',
+            speaker === 'you'
+              ? 'bg-[var(--color-accent-soft)] text-[color:var(--color-ink)]'
+              : 'bg-white/[0.06] text-[color:var(--color-ink)]',
+            // ASR quality (1B.2b): a paragraph with only a provisional line is a "…" placeholder or partial
+            // for a window still decoding; fade the whole bubble so it reads as pending. Once a committed
+            // line exists only the trailing pending text is dimmed (below).
+            lines.length === 0 ? 'opacity-40' : ''
+          ].join(' ')}
+        >
+          <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">
+            {label}
+            <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />
+          </span>
+          {/* One span per committed line, like the Reader. No live region wraps this list, so the dimmed partial
+              stays readable to assistive tech; the Reader, which is a live region, hides its partial instead. */}
+          {lines.map((line, i) => (
+            <span key={line.t}>
+              {i > 0 ? ' ' : ''}
+              {transcriptDisplayText(line)}
+            </span>
+          ))}
+          {pending && (
+            <>
+              {lines.length > 0 ? ' ' : ''}
+              <span className="opacity-50">{transcriptDisplayText(pending)}</span>
+            </>
+          )}
+          {translated.length > 0 && (
+            <div className="mt-0.5 text-[12px] italic text-[color:var(--color-ink-3)]">
+              <span className="sr-only">Translation: </span>
+              {translated.map((entry) => entry.text).join(' ')}
+              {translated.some((entry) => entry.lowConfidence) && (
+                <>
+                  <span className="sr-only">, </span>
+                  <span className="ml-1.5 not-italic">Low confidence</span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
-  )
-})
+    )
+  },
+  (prev, next) =>
+    prev.youLabel === next.youLabel &&
+    prev.choiceLabels === next.choiceLabels &&
+    prev.pending === next.pending &&
+    prev.lines.length === next.lines.length &&
+    prev.lines.every((line, i) => line === next.lines[i]) &&
+    prev.translations.length === next.translations.length &&
+    prev.translations.every((entry, i) => entry === next.translations[i])
+)
 
 export const Copilot = memo(function Copilot({
   lines,
@@ -78,6 +117,7 @@ export const Copilot = memo(function Copilot({
   autosaveWarning,
   showTranscript,
   youLabel,
+  onSystemAudioReady,
   onEnd: _onEnd
 }: {
   lines: TranscriptLine[]
@@ -97,51 +137,69 @@ export const Copilot = memo(function Copilot({
    *  free disk / fix permissions before the meeting ends and the recap save also fails. */
   autosaveWarning?: boolean
   showTranscript: boolean
+  /** Meeting audio turned Ready from the banner's own fix: re-attach system audio without a manual restart. */
+  onSystemAudioReady?: () => void
   onEnd: () => void
 }): JSX.Element {
   const scroller = useRef<HTMLDivElement>(null)
-  const [copied, flashCopied] = useFlash(1500)
+  const [copyFeedback, setCopyFeedback] = useState<CopilotCopyFeedback>('idle')
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const translations = useLiveTranslation()
 
-  // The transcript only ever grows — remapping the WHOLE array to JSX on every render (a array-index key,
-  // no memoization) meant every parent re-render (e.g. the old 1Hz `seconds` tick) re-diffed the entire
-  // history instead of just the newest line. `l.t` (a Date.now() timestamp, set once per line — see
-  // shared/ipc.ts TranscriptLine) is a stable identity for an existing line; `-${i}` guards the
-  // theoretical case of two lines sharing the same millisecond without weakening the stability for the
-  // common case (t never changes for an already-committed line).
+  // Rendering the WHOLE array on every parent render would re-diff the entire history instead of just the
+  // newest paragraph. Rows are therefore memoized paragraphs keyed by their first committed line's `t`
+  // (a committed `t` is unique and never changes; see groupTranscriptParagraphs), or by speaker for a
+  // pending-only paragraph. When the pipeline trims the front of `lines` at its cap, only the top
+  // same-speaker run can re-chunk, so at most that one row changes key; every later row keeps its key.
   //
   // A long call can accumulate thousands of lines — rendering/diffing all of them live is dead weight
   // once the panel can only ever show a scrollable tail of it. Cap the LIVE render to the most recent
   // TRANSCRIPT_RENDER_LIMIT lines; the full transcript is still saved and viewable in the Review screen.
   const truncated = lines.length > TRANSCRIPT_RENDER_LIMIT
+  const meetingAttendees = useMeetingAttendeeNames(listening)
+  const choiceLabels = useStableSpeakerChoices(lines, meetingAttendees)
   const transcriptRows = useMemo(() => {
-    const start = Math.max(0, lines.length - TRANSCRIPT_RENDER_LIMIT)
-    const visible = lines.slice(start)
-    // Each row is a memoized TranscriptRow keyed by its stable `t` timestamp plus its ABSOLUTE position in
-    // `lines` (see the comment above) — keying by the slice-relative index instead would reshuffle every
-    // row's key as the render-limit window slides forward, defeating TranscriptRow's memoization and
-    // remounting the whole visible slice on every new line. `start + i` never changes for an
-    // already-committed line, so React skips re-rendering every row whose `line` prop is unchanged.
-    return visible.map((l, i) => (
-      <TranscriptRow
-        key={`${l.t}-${start + i}`}
-        line={l}
+    const visible = lines.slice(-TRANSCRIPT_RENDER_LIMIT)
+    // Each row is a memoized TranscriptParagraphRow keyed by its first committed line's `t` (or by voice for a
+    // pending-only paragraph), see groupTranscriptParagraphs. Array positions are not used: `lines` is trimmed
+    // at the front, so an index would shift every key and remount every row on each new line.
+    return groupTranscriptParagraphs(visible).map((paragraph) => (
+      <TranscriptParagraphRow
+        key={paragraph.key}
+        lines={paragraph.lines}
+        pending={paragraph.pending}
         youLabel={youLabel}
-        translation={translationFor(translations, l)}
+        choiceLabels={choiceLabels}
+        translations={paragraph.lines.map((l) => translationFor(translations, l))}
       />
     ))
-  }, [lines, translations])
+  }, [lines, translations, choiceLabels, youLabel])
 
   // Transcript is hidden during the call; the bar's "Transcript" button drives showTranscript on demand.
   const showTx = showTranscript
 
-  // The scroller section only mounts while showTx is true — depending on `lines` alone means opening it
-  // mid-call (showTx flipping true with no new line arriving) leaves it scrolled to wherever it happened
-  // to mount instead of the bottom. Re-run on showTx too so opening it always jumps to the latest line.
+  // Follow the live edge only while the reader sits at the end: scrolling up to read stops the follow, and
+  // scrolling back to the bottom resumes it. `onScroll` on the scroller keeps this flag current.
+  const followRef = useRef(true)
   useEffect(() => {
     const el = scroller.current
+    if (el && followRef.current) el.scrollTop = el.scrollHeight
+  }, [lines, translations])
+
+  // The scroller section only mounts while showTx is true, so opening it mid-call (no new line arriving)
+  // must jump to the latest line and follow from there.
+  useEffect(() => {
+    if (!showTx) return
+    followRef.current = true
+    const el = scroller.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [lines, showTx])
+  }, [showTx])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+    }
+  }, [])
 
   // Real flag (state.ts AnswerState.usedScreen), not a label string-match — robust even if a future
   // caller passes a different label alongside a screenshot-grounded answer.
@@ -149,15 +207,17 @@ export const Copilot = memo(function Copilot({
   // Card wears accent fill/border only when there is actual content to show
   const cardHasContent = Boolean(suggestion?.text || suggestion?.streaming)
 
-  const copyText = (): void => {
-    const txt = suggestion?.text
-    if (!txt) return
-    navigator.clipboard
-      .writeText(txt)
-      .then(() => {
-        flashCopied()
-      })
-      .catch(() => {})
+  const copySuggestion = (): void => {
+    void resolveCopilotCopy(suggestion?.text, navigator.clipboard).then((result) => {
+      setCopyFeedback(result.feedback)
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+      copyTimer.current = null
+      if (result.ms <= 0) return
+      copyTimer.current = setTimeout(() => {
+        copyTimer.current = null
+        setCopyFeedback('idle')
+      }, result.ms)
+    })
   }
 
   return (
@@ -231,19 +291,17 @@ export const Copilot = memo(function Copilot({
               </div>
             )}
             <div className="flex items-center gap-1.5">
-              {suggestion?.text && suggestion?.streaming && <AgentStatus kind="working" size="inline" caption />}
-              {suggestion?.text && (
-                <TextButton ariaLabel={copied ? 'Copied' : 'Copy suggestion'} onClick={copyText}>
-                  {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
-                </TextButton>
+              {suggestion?.text && suggestion?.streaming && (
+                <AgentStatus kind="working" size="inline" caption="Answering" />
               )}
+              {suggestion?.text && <CopilotCopyControl feedback={copyFeedback} onClick={copySuggestion} />}
             </div>
           </div>
         )}
         {suggestion?.error ? (
           <div className="text-[13px] text-[var(--color-danger)] break-words">{suggestion.error}</div>
         ) : suggestion?.text ? (
-          <Markdown>{suggestion.text}</Markdown>
+          <Markdown streaming={suggestion.streaming}>{suggestion.text}</Markdown>
         ) : suggestion?.streaming ? (
           <AgentStatus kind="thinking" size="hero" />
         ) : (
@@ -252,8 +310,8 @@ export const Copilot = memo(function Copilot({
               'Pick an action below, or type a question.'
             ) : (
               <>
-                Press the <AudioLines size={12} className="inline-block align-middle" /> in the toolbar to start
-                listening to your call.
+                Press the <AudioLines size={12} aria-hidden="true" className="inline-block align-middle" />
+                <span className="sr-only">Start listening button</span> in the toolbar to start listening to your call.
               </>
             )}
           </div>
@@ -267,30 +325,9 @@ export const Copilot = memo(function Copilot({
       {error && (
         <div className="flex flex-col gap-1.5 text-[13px] text-[var(--color-danger)] break-words">
           <span>{error}</span>
-          {/* Make a screen-capture permission error actionable. On macOS the IPC opens the System
-              Settings pane; on Windows it opens the relevant system privacy settings. */}
-          {isScreenCapturePermissionError(error) &&
-            (needsAppRelaunchForScreenCapture(error) ? (
-              <button
-                type="button"
-                onClick={() => void window.toto.relaunch()}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Restart Métis
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void window.toto.openPermissionSettings('screenRecording')}
-                className="no-drag focus-ring w-fit rounded-full bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-danger)] hover:bg-[var(--color-danger)]/25"
-              >
-                Open Screen Recording settings
-              </button>
-            ))}
-          {/* Mirrors the Screen-Recording branch above for the mic-denied message (listen.ts's "Couldn't
-              start the microphone…" / "Could not start the microphone…" / "mic access") —
-              window.toto.openPermissionSettings is already wired for 'microphone' (used in Onboarding). */}
-          {/start the microphone|microphone|mic access/i.test(error) && (
+          {/* Meeting audio missing (or Screen Recording refused): ONE action, the same flow as onboarding. */}
+          {isMeetingAudioNote(error) && <ListenRightsFix onReady={onSystemAudioReady} />}
+          {!isMeetingAudioNote(error) && /start the microphone|microphone|mic access/i.test(error) && (
             <button
               type="button"
               onClick={() => void window.toto.openPermissionSettings('microphone')}
@@ -301,19 +338,43 @@ export const Copilot = memo(function Copilot({
           )}
         </div>
       )}
-      {loading && <AgentStatus kind="loading-model" size="inline" caption percent={loadingPct} />}
+      {listening && <PaceNotice />}
+      {loading && (
+        <AgentStatus
+          kind="loading-model"
+          size="inline"
+          caption="Getting speech ready, your words are kept"
+          percent={loadingPct}
+        />
+      )}
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (
         <section>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            Transcript
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
+            <span>Transcript</span>
+            {meetingAttendees.length > 0 && (
+              <span
+                data-outlook-attendees=""
+                className="max-w-[75%] truncate rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-[color:var(--color-ink-2)]"
+                title={`Outlook invite: ${meetingAttendees.join(', ')}`}
+              >
+                In invite: {meetingAttendees.join(', ')}
+              </span>
+            )}
           </div>
+          <VoiceNamesLaterLine />
           {truncated && (
             <div className="mb-1.5 text-[11px] text-[color:var(--color-ink-3)]">
               Earlier lines are in the Review transcript
             </div>
           )}
-          <div ref={scroller} className="scroll-thin flex max-h-[240px] flex-col gap-1.5 overflow-y-auto pr-1">
+          <div
+            ref={scroller}
+            onScroll={(e) => {
+              followRef.current = isScrolledToEnd(e.currentTarget)
+            }}
+            className="scroll-thin flex max-h-[240px] flex-col gap-1.5 overflow-y-auto pr-1"
+          >
             {lines.length === 0 ? (
               <div className="py-2 text-[13px] text-[color:var(--color-ink-2)]">
                 {listening ? 'Waiting for speech…' : 'No audio yet.'}

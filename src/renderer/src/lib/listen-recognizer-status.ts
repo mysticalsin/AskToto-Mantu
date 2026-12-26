@@ -1,6 +1,13 @@
 export interface RecognizerStatus {
-  engine: 'whisper' | 'parakeet' | 'apple' | 'cloud'
-  model: 'whisper-base' | 'whisper-large-v3-turbo' | 'parakeet' | 'apple-speech' | 'cloud-stt' | null
+  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
+  model:
+    | 'whisper-base'
+    | 'whisper-large-v3-turbo'
+    | 'parakeet'
+    | 'apple-speech'
+    | 'cohere-transcribe-2-nano'
+    | 'cloud-stt'
+    | null
   /** Effective engine behavior, which can differ from the user's requested language. */
   languageMode: 'explicit' | 'detecting' | 'pinned' | 'engine-auto'
   language: string | null
@@ -24,7 +31,9 @@ export function recognizerStatusFor(
         ? 'parakeet'
         : engine === 'apple'
           ? 'apple-speech'
-          : 'cloud-stt'
+          : engine === 'cohere'
+            ? 'cohere-transcribe-2-nano'
+            : 'cloud-stt'
   const requestedLanguage = language === 'auto' ? null : language
   // Parakeet's live recognizer auto-detects regardless of the configured preference. Keep the preference
   // separately for supportability, but never present it as an engine-enforced language.
@@ -37,14 +46,17 @@ export function recognizerStatusFor(
 }
 
 /**
- * Status after a Settings language change while a session is running. Cloud included: the open
- * sockets are retargeted, so the status names the language just applied.
+ * Status after a Settings language change while a session is running. A live cloud session keeps the status
+ * it was opened with (Q03/D2-2): the provider socket is not reopened, so claiming the new language would
+ * report something the recognizer is not doing.
  */
 export function statusAfterLanguageChange(
   current: RecognizerStatus | null,
   engine: RecognizerStatus['engine'],
-  language: string
+  language: string,
+  cloudLive: boolean
 ): RecognizerStatus | null {
+  if (cloudLive) return current
   if (current?.engine !== engine) return recognizerStatusFor(engine, null, language, null)
   const requestedLanguage = language === 'auto' ? null : language
   return engine === 'parakeet'

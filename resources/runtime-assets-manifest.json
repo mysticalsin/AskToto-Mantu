@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "assets": {
-    "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx": { "bytes": 11845275, "sha256": "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e" },
-    "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx": { "bytes": 652184281, "sha256": "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247" },
-    "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx": { "bytes": 6355277, "sha256": "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3" },
+    "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx": { "bytes": 11845274, "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5" },
+    "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx": { "bytes": 653312901, "sha256": "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8" },
+    "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx": { "bytes": 6355277, "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98" },
     "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/de.wav": { "bytes": 121388, "sha256": "36d3c4845b9808a1656a2a2e92d884590e2db94389e6fe559643291ae0cd3710" },
     "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/en.wav": { "bytes": 184608, "sha256": "148b936b43ce7c546a866e64da059f0458aee2d65e617f16e9d94f06e8d99ed6" },
     "resources/asr/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/test_wavs/es.wav": { "bytes": 235052, "sha256": "49fd2cfa4b62db7068143c582b35de9d31ec2733495ece3611105131d21de06c" },
@@ -20,7 +20,7 @@
     "resources/models/Xenova/whisper-base/tokenizer.json": { "bytes": 2480466, "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566" },
     "resources/models/Xenova/whisper-base/tokenizer_config.json": { "bytes": 282683, "sha256": "2a4c4281cf9f51ac6ccc406fdc711a087afe6530f671fa7b80953edc498275ce" },
     "resources/models/Xenova/whisper-base/vocab.json": { "bytes": 1036584, "sha256": "50d6a919f0a0601d56a04eb583c780d18553aa388254ba3158eb6a00f13e2c1a" },
-    "resources/models/speaker/embedding.onnx": { "bytes": 29596978, "sha256": "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b" },
+    "resources/models/speaker/embedding.onnx": { "bytes": 29596979, "sha256": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5" },
     "resources/ort/ort-wasm-simd-threaded.jsep.mjs": { "bytes": 44484, "sha256": "08fb86ec433c78bfb032c5d84a68b8e8e5a8d81268fa39e24314179a5767a5b9" },
     "resources/ort/ort-wasm-simd-threaded.jsep.wasm": { "bytes": 21596019, "sha256": "c46655e8a94afc45338d4cb2b840475f88e5012d524509916e505079c00bfa39" }
   }

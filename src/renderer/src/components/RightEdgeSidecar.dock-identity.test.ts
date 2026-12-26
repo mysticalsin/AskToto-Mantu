@@ -19,6 +19,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { RightEdgeSidecar } from ${modulePath('components/RightEdgeSidecar.tsx')}
 import ${modulePath('styles/right-edge-sidecar.css')}
+import ${modulePath('styles/coach-card.css')}
 
 const AnswerBody = () => createElement('div', { className: 'develop-in' }, 'Synthetic dock answer.')
 const root = createRoot(document.getElementById('root'))
@@ -44,7 +45,14 @@ async function bundleHarness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': rendererSrc, '@shared': resolve(rendererRoot, '../shared') } },
+    worker: { format: 'es' }, // as in electron.vite.config.ts; the code highlighter runs in a worker
+    resolve: {
+      alias: {
+        '@': rendererSrc,
+        '@shared': resolve(rendererRoot, '../shared'),
+        '@settings-tabs': resolve(rendererSrc, 'features/settings/settings-tabs-lazy.tsx')
+      }
+    },
     plugins: [
       react(),
       {

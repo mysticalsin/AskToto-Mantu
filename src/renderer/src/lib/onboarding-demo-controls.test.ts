@@ -5,9 +5,12 @@ import {
   demoClockCommand,
   demoOrchestratorSnapshot,
   demoPlaybackStatus,
+  demoPreviousAction,
+  demoPreviousEnabled,
   initialDemoOrchestratorState,
   previousDemoBeat,
   readDemoEnvironment,
+  runDemoPrevious,
   replayDemoBeat,
   runOptionalDemoMedia,
   toggleDemoPause,
@@ -212,6 +215,30 @@ describe('demo orchestrator — the one owner of pause/replay/previous/advance',
   it('replay keeps the step, clears any pause, and bumps replayKey so the caller recreates its clock', () => {
     const state = { beat: 2, replayKey: 0, paused: true }
     expect(replayDemoBeat(state)).toEqual({ beat: 2, replayKey: 1, paused: false })
+  })
+
+  it('enables Previous for a later coach step, and for the first step only when the tour can go back', () => {
+    expect(demoPreviousEnabled(0, false)).toBe(false)
+    expect(demoPreviousAction(0, false)).toBe('none')
+    expect(demoPreviousEnabled(0, true)).toBe(true)
+    expect(demoPreviousAction(0, true)).toBe('leave')
+    expect(demoPreviousEnabled(2, false)).toBe(true)
+    expect(demoPreviousAction(2, true)).toBe('previous-beat')
+    expect(demoPreviousEnabled(Number.NaN, false)).toBe(false)
+    expect(demoPreviousAction(Number.NaN, true)).toBe('leave')
+    expect(demoPreviousAction(-1, false)).toBe('none')
+    expect(demoPreviousEnabled(Number.POSITIVE_INFINITY, false)).toBe(false)
+
+    const calls: string[] = []
+    const effects = {
+      leaveShowcase: () => void calls.push('leave'),
+      previousBeat: () => void calls.push('beat')
+    }
+    runDemoPrevious(0, true, effects)
+    runDemoPrevious(2, true, effects)
+    runDemoPrevious(0, false, effects)
+    runDemoPrevious(Number.NaN, false, effects)
+    expect(calls).toEqual(['leave', 'beat'])
   })
 
   it('previous is a no-op (same instance) on step 0, else steps back and clears any pause', () => {

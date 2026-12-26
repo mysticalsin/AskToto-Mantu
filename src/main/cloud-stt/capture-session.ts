@@ -7,7 +7,7 @@ import {
   type CloudSpeechEpochTransitionAck,
   type CloudSpeechEpochTransitionEvent
 } from '../../shared/cloud-speech'
-import { scheduleCaptureDeadline, type CaptureDeadlineScheduler } from '../infra/scheduler/capture-deadline'
+import { scheduleTimeout, type DelayScheduler } from '../infra/scheduler/timers'
 import type { SpeechTrack } from './broker-client'
 
 export const CLOUD_SPEECH_CAPTURE_MAX_MS = 4 * 60 * 60 * 1_000
@@ -35,7 +35,7 @@ export type MainSpeechCaptureSessionOptions = {
   startedAt: number
   maxDurationMs?: number
   monotonicNow?: () => number
-  schedule?: CaptureDeadlineScheduler
+  schedule?: DelayScheduler
 }
 
 type PendingReceipt = {
@@ -74,11 +74,11 @@ export class MainSpeechCaptureSession {
   private lastCeiling: CloudSpeechCaptureCeilingAck | null = null
   private readonly pendingFrames = new Map<SpeechTrack, PendingCaptureFrame>()
   private readonly monotonicNow: () => number
-  private readonly schedule: CaptureDeadlineScheduler
+  private readonly schedule: DelayScheduler
 
   constructor(private readonly options: MainSpeechCaptureSessionOptions) {
     this.monotonicNow = options.monotonicNow ?? (() => performance.now())
-    this.schedule = options.schedule ?? scheduleCaptureDeadline
+    this.schedule = options.schedule ?? scheduleTimeout
     this.deadlineAt = options.startedAt + (options.maxDurationMs ?? CLOUD_SPEECH_CAPTURE_MAX_MS)
   }
 

@@ -5,7 +5,6 @@ import {
   globalShortcut,
   ipcMain,
   screen,
-  desktopCapturer,
   session,
   shell,
   dialog,
@@ -20,25 +19,20 @@ import {
   powerMonitor,
   systemPreferences
 } from 'electron'
-import { join, dirname, resolve, basename } from 'node:path'
+import { join, dirname } from 'node:path'
+import { applyLowSpecChromiumSwitches } from './low-spec-switches'
+import { guardLaunch } from './launch-guard'
+import { registerAppTray } from './tray/tray-registry'
 import {
-  readFileSync,
-  existsSync,
-  writeFileSync,
-  createReadStream,
-  statSync,
-  renameSync,
-  rmdirSync,
-  mkdirSync,
-  copyFileSync
-} from 'node:fs'
-
-// DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
-const DEVTOOLS_ENABLED = devToolsEnabled()
+  applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
+  refineLiveSavedSpeakersWithPyAnnote as refineLiveSavedSpeakersWithPyAnnoteWithDeps
+} from './speaker-post-stop-refine'
+import { existsSync, writeFileSync, renameSync, rmdirSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { bindReadinessThenNavigate } from './renderer-readiness'
 import { bindAct1DomProbe } from './act1-dom-probe'
+import { handoffCoachEdge } from './lifecycle/coach-edge-handoff'
 import {
   createRevealController,
   legacyRevealWindow,
@@ -46,9 +40,63 @@ import {
   type PresenterState,
   type RevealReason
 } from './lifecycle/reveal'
-import { captureActiveForWindowRestart as captureActiveForWindowRestartState } from './lifecycle/window-restart'
+import {
+  captureActiveForDownloads as captureActiveForDownloadsState,
+  captureActiveForWindowRestart as captureActiveForWindowRestartState
+} from './lifecycle/window-restart'
+import {
+  acceptLiveSpeakerTransition as acceptMeetingPhaseTransition,
+  bindMeetingPhaseRuntime,
+  type MeetingPhaseTransitionDeps
+} from './lifecycle/meeting-phase-wiring'
+import { registerAsrFeedIpc } from './ipc/asr-feed-ipc'
+import { registerWhisperTierIpc } from './ipc/whisper-tier-ipc'
+import { getVoxtralDeviceState, installVoxtralModel, removeVoxtralModel } from './voxtral-provisioner'
+import { registerMeetingAttendeesIpc } from './ipc/meeting-attendees-ipc'
+import { registerMeetingPhaseIpc } from './ipc/meeting-phase-ipc'
+import { registerLicenseMemberIpc } from './ipc/license-member-ipc'
+import { registerConnectorsTimeIpc } from './ipc/connectors-time-ipc'
+import { registerProviderUtilityIpc } from './ipc/provider-utility-ipc'
+import { registerImportDecoderIpc } from './ipc/import-decoder-ipc'
+import { registerOverlayUtilityIpc } from './ipc/overlay-utility-ipc'
+import { applyPostOcrScreenEnrichment } from './lifecycle/ask-screen-grounding'
+import { finalizeSuccessfulAskStream, recordOperatorCacheHitAsk } from './lifecycle/ask-completion-telemetry'
+import { captureAndEncodeDisplayFrame } from './lifecycle/capture-screenshot-pipeline'
+import {
+  createOperatorCrmRetry,
+  removeLegacyPushQueue,
+  resolveMcpEndpoint,
+  runMcpPush
+} from './lifecycle/mcp-push-queue-runtime'
+import { verifyImportSourceFile } from './lifecycle/import-jobs-callbacks'
+import {
+  confirmEncryptWithPublishedWikiConsent,
+  confirmPublishBrainPagesConsent,
+  removePublishedCopies
+} from './lifecycle/settings-set-effects'
+import {
+  applyBootOperatorEnvOverrides,
+  createBootStepRunner,
+  createBrainBootSync
+} from './lifecycle/boot-sequence-helpers'
+import {
+  ACT1_SHELL_READY_SCRIPT,
+  createAct1PaintPoller,
+  createMeetingPhaseLifecycleCallbacks,
+  formatApprovedProviderBlockedMessage
+} from './lifecycle/overlay-window-lifecycle'
+import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
+import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
+import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
+import * as commandSpeech from './lifecycle/command-speech-wiring'
+import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
+import {
+  installAsrVocabularySnapshot,
+  noteAsrVocabularyInputsChanged,
+  noteMeetingListening
+} from './asr-vocabulary-snapshot'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
-import { operatorVisionModel } from '@shared/operator-vision'
+import { loadDotEnv } from './dotenv'
 import { createMainTranscriptSaveReceipts, type TranscriptSaveSideEffect } from './features/meetings/main-save-receipts'
 import { installInputMicPermissionHandlers } from './input-mic-permissions'
 import { MeetingMicCaptureAuthority } from './meeting-mic-capture-authority'
@@ -59,7 +107,6 @@ import { InputSessionStopRequestSchema } from '@shared/input-session'
 import {
   IPC,
   LiveMeetingStartedAtSchema,
-  DiscardSavedTranscriptPayloadSchema,
   CommandSpeechStartSchema,
   CommandSpeechFrameSchema,
   CommandSpeechFinishSchema,
@@ -73,15 +120,9 @@ import {
   McpDisconnectPayloadSchema,
   McpPushPayloadSchema,
   McpConnectionKindSchema,
-  TimeSavedRecordPayloadSchema,
-  OutlookDraftPayloadSchema,
-  OutlookEventPayloadSchema,
   type McpConnection,
   type McpConnectionKind,
   LicenseActivatePayloadSchema,
-  MemberActivatePayloadSchema,
-  LicenseConfigPayloadSchema,
-  ImportDecoderChunkSchema,
   ImportDecoderCompleteSchema,
   ImportDecoderFailedSchema,
   LocalPrewarmPayloadSchema,
@@ -92,16 +133,15 @@ import {
   type ShortcutFailure,
   type PublicSettings,
   type Settings,
-  type AskStart,
   type ImportAssetsProgress,
   type ListeningStatePayload,
   type ScreenContextResult,
-  type DiagnosticsExportResult,
   ScreenCaptureCheckPayloadSchema,
   MetisCommandConfirmationSchema,
   RendererCrashContextSchema,
   type RendererCrashContext
 } from '@shared/ipc'
+import { bindExclusiveMainWindow, profileNameFromSettings, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
   getSettings,
   setSettings,
@@ -116,19 +156,24 @@ import {
   hasKeysMap,
   archiveEncryptedProfile,
   listDustAgents,
-  dustSelectedAgentVision,
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
   getLocalModelProvisioningIdentity,
-  readSettingsAtAuthorityBoundary,
-  getSonioxApiKey,
-  setSonioxApiKey,
-  clearSonioxApiKey,
   migrateSettingsFileOnBoot
 } from './store'
-import { encryptionView } from './secrets'
+import { keyTailMap } from './api-key-tails'
+import { detectAndFetchModels } from './api-key-detect'
+import {
+  decryptSecret,
+  encryptSecret,
+  encryptionView,
+  localKeystoreEnabled,
+  noteUserDataLocalKeystore
+} from './secrets'
 import { createStream } from './llm'
-import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
+import { cappedNotice } from './llm/capped-notice'
+import { NO_SCREEN_TEXT_MESSAGE, settleScreenAsk } from './features/screen-ocr/empty-screen'
+import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker, transientSentence } from './llm/retry'
 import { classifyExhaustion, type ExhaustionSignal } from './llm/exhaustion'
 import { isBudgetExhausted, resetHeadroom } from './llm/usage-headroom'
 import {
@@ -141,37 +186,35 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
+import { markCliConnected, restoreCliLimits, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
-export function peekLastFailoverNotice(): typeof lastFailoverNotice {
-  return lastFailoverNotice
-}
 export function dismissLastFailoverNotice(): void {
   lastFailoverNotice = null
 }
 import * as localRuntime from './llm/local-runtime'
 import {
-  localEligibleFor,
   localFallbackEligibleFor,
   localAnswerFloorEligibleFor,
   localBaseReady,
   setLocalModelGate,
   localPrewarmEligible,
-  localVisionPrivacyRequired,
   localPrimaryEligibleFor,
   pickPrimaryProvider,
   allowCrossProviderFailover,
   resolveRoutingMode
 } from './llm/local-routing'
+import { createAskStepUp } from './llm/ask-step-up'
+import { failoverOrder } from './llm/failover-order'
 import {
   CLI_PROVIDER_IDS,
-  isCliProviderId,
   isDustChatForbidden,
   nextAskRoute,
+  nothingConnected,
+  CONNECT_AI_NOTICE,
   nextLastClickedCli,
   pickWorkingCliPrimary,
-  portalFundedCloudflareModel,
   workingCliOrder
 } from '@shared/ask-routing'
 import {
@@ -185,28 +228,45 @@ import {
 import { localModelAllowedByPolicy } from '@shared/model-policy'
 import { ensureLocalRuntimeStarted, prewarmLocal } from './llm/local'
 import { registerWriteupIpc } from './ipc/writeup'
+import { registerDustLoginCancelIpc } from './ipc/dust-login-cancel-ipc'
 import * as fmRuntime from './llm/fm-runtime'
 import { macStallWatchCommand } from './mac-helper'
-import { diagnosticsIdentity, screenOcr } from './features/screen-ocr/host'
+import {
+  diagnosticsIdentity,
+  ocrCapture,
+  ocrCheckEngine,
+  screenOcr,
+  stopAllOcrHelpers,
+  type OcrCopy
+} from './features/screen-ocr/host'
+import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
-import { applyLoginItem, registerSettingsSystemIpc } from './ipc/settings-system-ipc'
+import { applyLoginItem, registerSettingsSystemIpc, sendToLiveMain } from './ipc/settings-system-ipc'
 import { notifyImportComplete, quietActionForAsk, showQuietNotification } from './quiet-output'
 import { QUIET_IPC } from '@shared/quiet-ipc'
 import { claimStartup } from './lifecycle/startup-gate'
-import { chromiumProfilePath } from './lifecycle/profile-path'
+import { applyResolvedChromiumProfile, withoutVerbatimPrefix } from './lifecycle/profile-path'
 import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
 import { startAvailableMemorySampler } from './infra/scheduler/memory-sampler'
-import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId, type SpeakerLabel } from './speaker-id'
+import {
+  createSpeakerId,
+  ensureSegmentationModel,
+  type SpeakerEnrollmentSnapshot,
+  type SpeakerId,
+  type SpeakerLabel
+} from './speaker-id'
+import { voiceNamesAfterStop } from './speaker-after-stop'
+import { createLiveSpeakerSpool, type SpooledRemote } from './live-speaker-spool'
+import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
-  clampAxisMargin,
   clampHeight as islandClampHeight,
   isReachable as islandIsReachable,
   recenterXForWidth,
@@ -218,7 +278,6 @@ import {
   firstPaintOverlayBounds,
   overlayWindowChrome,
   OVERLAY_TRANSPARENT_BACKGROUND,
-  hoverRestTop,
   hoverWatchRestRect,
   overlayRestSize,
   overlayPlacementPosition,
@@ -231,24 +290,23 @@ import {
   hideParkWindowOpacity,
   settingsOpenRect,
   shouldIgnoreResizeWhilePeekResting,
-  shouldParkHoverRestAfterLeavingSurface,
-  topClamp
+  shouldParkHoverRestAfterLeavingSurface
 } from './island/geometry'
+import { circleRestActive, circleRestAt, createUserAnchor, resizeTopY, resolveDragBounds } from './island/orb-placement'
+import { createOrbDrag } from './island/orb-drag'
 import { observeExclusiveBounds, sameRect } from './island/exclusive-bounds-repair'
 import {
   applyRestChrome,
+  applySettingsSurfaceChrome,
   fitSettingsSurface,
   openOverlaySettingsSurface,
   revealOverlaySurface,
   skipUnchangedChrome
 } from './island/overlay-surface'
 import { createOverlayRevealLog, type OverlayTransitionCause } from './island/overlay-reveal-log'
-import {
-  OVERLAY_REST_BACKGROUND,
-  SETTINGS_SURFACE_BACKGROUND,
-  SETTINGS_WINDOW_MIN,
-  settingsContentHeight
-} from '@shared/settings-bounds'
+import { OVERLAY_REST_BACKGROUND, settingsOpenedHeight } from '@shared/settings-bounds'
+import { COACH_EDGE_SYNC_CP_EVENT } from '@shared/coach-edge'
+import { windowPolicy } from '@shared/window-layering'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
 import { createRightEdgeSession } from './island/right-edge-session'
@@ -259,15 +317,24 @@ import {
   OVERLAY_LEAVE_PARK_MS,
   RIGHT_EDGE_UNHOVERED_REVEAL_GRACE_MS,
   cursorRevealDwellMs,
+  cursorWatchSchedule,
   decideCursorWatch,
   overlayWatchStep,
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
-import { pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
-import { installLinkPolicy, settleFireAndForget } from './features/links'
+import { lowerOverlayWindow, pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
-import { getDisplayMetrics, registerDisplayMetricsInvalidation } from './island/metrics'
+import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
+import { getDisplayMetrics } from './island/metrics'
+import { clampToDisplayBounds, containOnOneDisplay, displayTarget, followDisplayTarget } from './display-target-runtime'
+import {
+  createPointerDisplayFollower,
+  shouldWatchForPointerDisplayFollow,
+  syncOverlayToPointerDisplay
+} from './display-pointer-follow'
+import { createOrbPositionMemory, shouldParkHideLayoutOnBlur } from './island/orb-position-memory'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   BAR_IDLE_HEIGHT_PX,
@@ -285,12 +352,11 @@ import {
   rememberBarContentHeight,
   type OverlayLayout
 } from '@shared/overlay-chrome'
-import { minimizedCircleRestBounds, overlayOrbRestIsCircle, parseOverlayOrbStyle } from '@shared/overlay-orb'
+import { minimizedCircleRestBounds, overlayRestReportedHeight, parseOverlayOrbStyle } from '@shared/overlay-orb'
 import { parseOverlayPlacement, type OverlayPlacement } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 
 // --- Speaker session ownership (Task 7-P2b) ---
-
 // Lazy Speaker Intelligence: building it probes sherpa + the embedding model, so defer until a session needs it.
 let speakerIdInstance: SpeakerId | null = null
 function getSpeakerId(): SpeakerId {
@@ -299,38 +365,29 @@ function getSpeakerId(): SpeakerId {
   }
   return speakerIdInstance
 }
-
 type LiveSpeakerReceipt = {
   key: string
   closedAt?: number
   savedFile?: string
 }
-
 type ImportSpeakerOwner = {
   attemptId: number
   key: string
 }
-
 const LIVE_SPEAKER_RECEIPT_TTL_MS = 30 * 60_000
-let activeLiveSpeakerStartedAt: number | null = null
-let legacyListeningActive = false
 let speechPackCaptureRevision = 0
-function setLegacyListeningActive(on: boolean): void {
-  if (legacyListeningActive === on) return
-  legacyListeningActive = on
-  speechPackCaptureRevision += 1
-  speechPackDesktop?.refresh()
-  rebuildTrayMenu()
-}
 let liveSpeakerStartedAtHighWater = 0
 const liveSpeakerReceipts = new Map<number, LiveSpeakerReceipt>()
 const importSpeakerOwners = new Map<string, ImportSpeakerOwner>()
 
+const liveThemSpool = createLiveSpeakerSpool()
+let liveSegmentationWarmed = false
+
 function warnSpeakerFailure(message: string, error: unknown): void {
   mainLog.warn(`[speaker-id] ${message}`, error instanceof Error ? error.message : String(error))
 }
-
 function disposeSpeakerKey(key: string): void {
+  if (typeof liveThemSpool !== 'undefined') liveThemSpool.clear(key)
   try {
     speakerIdInstance?.disposeSession(key)
   } catch (error) {
@@ -351,10 +408,9 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
-  // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a
-  // replacement. snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in,
-  // which speaker-id.ts enforces; encrypting that store remains Task 7-P3.
+  // Deleted before any fallible work (no replay). snapshotSession flushes the operator buffer only when opted in.
   liveSpeakerReceipts.delete(startedAt)
+  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   try {
     if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
@@ -364,9 +420,47 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     disposeSpeakerKey(receipt.key)
   }
 
-  void backfillSpeakerNames(receipt.savedFile, snapshot ?? undefined).catch((error) => {
-    warnSpeakerFailure('post-save speaker backfill failed', error)
-  })
+  const savedFile = receipt.savedFile
+  // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
+  void applyLocalSpeakerNameResolution(startedAt, savedFile)
+    .then(() => {
+      if (spooledRemote && speakerIdProcessingEnabled()) {
+        return refineLiveSavedSpeakersWithPyAnnote(startedAt, savedFile, spooledRemote)
+      }
+      return 0
+    })
+    .catch((error) => {
+      warnSpeakerFailure('local speaker name/diarization refinement failed', error)
+    })
+  void backfillSpeakerNames(savedFile, snapshot ?? undefined)
+    .then((r) => r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedFile)))
+    .catch((error) => {
+      warnSpeakerFailure('post-save speaker backfill failed', error)
+    })
+}
+
+const speakerPostStopDeps = (startedAt: number) => ({
+  speakerIdProcessingEnabled,
+  getSettings,
+  safeMeetingBasename,
+  getSpeakerId,
+  recallRead,
+  getActiveMeetingContext: () => recordingContext(startedAt),
+  requireAuth,
+  authStatus,
+  updateMeetingTranscript,
+  auditLog,
+  enqueueIngest,
+  resolveMeetingsFolder,
+  releaseSpeakerEmbedding
+})
+
+function refineLiveSavedSpeakersWithPyAnnote(startedAt: number, file: string, spooled: SpooledRemote) {
+  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
+}
+
+function applyLocalSpeakerNameResolution(startedAt: number, file: string): Promise<number> {
+  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(startedAt), file)
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -377,8 +471,7 @@ function closeLiveSpeakerReceipt(startedAt: number): void {
   completeLiveSpeakerReceipt(startedAt)
 }
 
-/** Record only a path returned by saveMeeting. True means the save belongs to an admitted receipt, even
- *  when it is a duplicate; every matched active save must defer name backfill until the exact close. */
+/** A path saveMeeting returned. True: it belongs to an admitted receipt (duplicates too), so backfill waits. */
 function recordLiveSpeakerSave(startedAt: number, file: string): boolean {
   cleanupExpiredLiveSpeakerReceipts()
   const receipt = liveSpeakerReceipts.get(startedAt)
@@ -388,77 +481,53 @@ function recordLiveSpeakerSave(startedAt: number, file: string): boolean {
   return true
 }
 
-/** Synchronous meeting identity plus separate main-owned meeting microphone admission. */
+function admitLiveSpeakerSession(startedAt: number): void {
+  if (!speakerIdProcessingEnabled()) return
+  const key = `live:${startedAt}`
+  try {
+    if (getSpeakerId().createSession(key)) liveSpeakerReceipts.set(startedAt, { key })
+  } catch (error) {
+    warnSpeakerFailure('live session admission failed', error)
+  }
+}
+
+function meetingPhaseTransitionDeps(): MeetingPhaseTransitionDeps {
+  return {
+    isClosing: () => inputSessionAuthority.isClosing,
+    powerHooksReady: () => inputPowerLifecycleHooksReady,
+    hasMeetingReservation: () => inputSessionAuthority.hasMeetingReservation,
+    meetingStartedAt: () => inputSessionAuthority.meetingStartedAt,
+    reserveMeeting: (startedAt) => inputSessionAuthority.reserveMeeting(startedAt),
+    releaseMeeting: (startedAt, options) => inputSessionAuthority.releaseMeeting(startedAt, options),
+    hardStopMeetingCapture: (reason) => hardStopMeetingCapture(reason),
+    bumpContextRevision: () => void (inputSessionContextRevision += 1),
+    setCaptureOwnerWebContentsId: (id) => {
+      meetingCaptureOwnerWebContentsId = id
+    },
+    currentWebContentsId: () => win?.webContents.id ?? null,
+    revokeMeetingStartGrants: () => meetingStartActivationAuthority.meetingReleased(),
+    revokeMeetingMicGrants: (startedAt, reason) => revokeMeetingMicCaptureGrants(startedAt, reason),
+    closeLiveSpeakerReceipt,
+    cleanupExpiredLiveSpeakerReceipts,
+    admitLiveSpeaker: admitLiveSpeakerSession,
+    highWater: () => liveSpeakerStartedAtHighWater,
+    setHighWater: (startedAt) => {
+      liveSpeakerStartedAtHighWater = startedAt
+    }
+  }
+}
+
+/** Synchronous meeting identity. Release is confirmed before grants are revoked (A2-5). */
 function acceptLiveSpeakerTransition(
   change: ListeningStatePayload,
   authorizeStart: () => boolean = () => true
 ): boolean {
-  cleanupExpiredLiveSpeakerReceipts()
-  // Quit has closed admission to new capture sessions, but an exact current meeting may still stop/flush.
-  if (change.on && (inputSessionAuthority.isClosing || !inputPowerLifecycleHooksReady)) return false
-  const startedAt = change.startedAt
-
-  if (startedAt === undefined) {
-    if (activeLiveSpeakerStartedAt !== null) return false
-    if (change.on === legacyListeningActive) return false
-    if (change.on) {
-      if (!authorizeStart()) return false
-      if (inputSessionAuthority.hasMeetingReservation) hardStopMeetingCapture('owner-replaced')
-      if (!inputSessionAuthority.reserveMeeting(null)) return false
-      inputSessionContextRevision += 1
-      meetingCaptureOwnerWebContentsId = win?.webContents.id ?? null
-    } else {
-      meetingStartActivationAuthority.revokeAll()
-      revokeMeetingMicCaptureGrants(null, 'user-stop')
-      if (!inputSessionAuthority.releaseMeeting(null)) return false
-      inputSessionContextRevision += 1
-      meetingCaptureOwnerWebContentsId = null
-    }
-    setLegacyListeningActive(change.on)
-    return true
-  }
-
-  if (change.on) {
-    if (startedAt <= liveSpeakerStartedAtHighWater) return false
-    if (!authorizeStart()) return false
-    if (inputSessionAuthority.hasMeetingReservation) hardStopMeetingCapture('owner-replaced')
-    if (!inputSessionAuthority.reserveMeeting(startedAt)) return false
-    inputSessionContextRevision += 1
-    meetingCaptureOwnerWebContentsId = win?.webContents.id ?? null
-    const previous = activeLiveSpeakerStartedAt
-    if (previous !== null) closeLiveSpeakerReceipt(previous)
-    activeLiveSpeakerStartedAt = startedAt
-    setLegacyListeningActive(false)
-    liveSpeakerStartedAtHighWater = startedAt
-
-    if (!speakerIdProcessingEnabled()) return true
-    const key = `live:${startedAt}`
-    try {
-      if (getSpeakerId().createSession(key)) liveSpeakerReceipts.set(startedAt, { key })
-    } catch (error) {
-      warnSpeakerFailure('live session admission failed', error)
-    }
-    return true
-  }
-
-  if (activeLiveSpeakerStartedAt !== startedAt) return false
-  meetingStartActivationAuthority.revokeAll()
-  // Capture and close the prior exact owner synchronously before clearing authority. The async native
-  // release that follows in listening-state-ipc therefore cannot resolve against a replacement.
-  revokeMeetingMicCaptureGrants(startedAt, 'user-stop')
-  closeLiveSpeakerReceipt(startedAt)
-  if (!inputSessionAuthority.releaseMeeting(startedAt)) return false
-  inputSessionContextRevision += 1
-  activeLiveSpeakerStartedAt = null
-  meetingCaptureOwnerWebContentsId = null
-  setLegacyListeningActive(false)
-  return true
+  return acceptMeetingPhaseTransition(meetingPhaseTransitionDeps(), change, authorizeStart)
 }
 
-/** Validate and capture the exact currently-admitted live key before a feed handler's first ASR await. */
 function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
   const parsed = LiveMeetingStartedAtSchema.safeParse(rawStartedAt)
-  if (!parsed.success || activeLiveSpeakerStartedAt !== parsed.data) return null
+  if (!parsed.success || inputSessionAuthority.meetingStartedAt !== parsed.data) return null
   const receipt = liveSpeakerReceipts.get(parsed.data)
   if (!receipt || !speakerIdProcessingEnabled()) return null
   return receipt.key
@@ -466,10 +535,8 @@ function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
 
 /** Crash cleanup is discard-only: never snapshot, flush operator audio, or create an enrollment token. */
 function discardActiveLiveSpeakerSession(): void {
-  const startedAt = activeLiveSpeakerStartedAt
-  activeLiveSpeakerStartedAt = null
-  inputSessionAuthority.releaseMeeting(startedAt)
-  setLegacyListeningActive(false)
+  const startedAt = inputSessionAuthority.meetingStartedAt
+  inputSessionAuthority.releaseMeeting(startedAt, { hardStop: true, reason: 'owner-replaced' })
   if (startedAt === null) return
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt) return
@@ -493,6 +560,8 @@ function beginImportSpeakers(attempt: ImportSpeakerAttempt): boolean {
   try {
     if (!getSpeakerId().createSession(key)) return false
     importSpeakerOwners.set(attempt.jobId, { attemptId: attempt.attemptId, key })
+    // Warm PyAnnote 3.0 segmentation ONNX (5.99 MB) quietly in background while ASR runs (0 ms live lag).
+    void ensureSegmentationModel().catch(() => {})
     return true
   } catch (error) {
     warnSpeakerFailure('import session admission failed', error)
@@ -526,13 +595,13 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
+/** The Speaker Intelligence privacy policy, without constructing the lazy identifier: off drops every token and
+ *  transient buffer, unsaved. The active recording identity stays so its keyed Stop releases capture. */
 function applySpeakerIdPolicy(enabled: boolean): boolean {
   if (!enabled) {
     liveSpeakerReceipts.clear()
     importSpeakerOwners.clear()
+    if (typeof liveThemSpool !== 'undefined') liveThemSpool.clear()
     speakerIdInstance?.discardSession()
   }
   return enabled
@@ -542,10 +611,23 @@ function speakerIdProcessingEnabled(): boolean {
   return applySpeakerIdPolicy(getSettings().speakerId.enabled)
 }
 
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
 function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
   const settings = setSettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
+  if (settings.privateView) {
+    try {
+      if (app.isReady()) liveScreenIntel().clear()
+    } catch {
+      /* non-fatal during early boot */
+    }
+  }
+  if (
+    patch &&
+    ('asrCorrections' in patch || 'asrEntityBias' in patch) &&
+    typeof noteAsrVocabularyInputsChanged === 'function'
+  ) {
+    noteAsrVocabularyInputsChanged()
+  }
   return settings
 }
 
@@ -555,14 +637,26 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
+/** Keyed speaker label. No admitted key: returns before any work; every failure is just no name. */
 async function labelThemAudio(
   samples: Float32Array,
   key: string | null,
   owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
+  if (owner === 'live' && typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) {
+    liveThemSpool.append(key, samples) // lowest tier: named after Stop
+    return null
+  }
+  if (owner === 'live') {
+    if (typeof liveThemSpool !== 'undefined') liveThemSpool.append(key, samples)
+    if (typeof liveSegmentationWarmed !== 'undefined' && !liveSegmentationWarmed) {
+      liveSegmentationWarmed = true
+      if (typeof ensureSegmentationModel === 'function') {
+        void ensureSegmentationModel().catch(() => undefined)
+      }
+    }
+  }
   try {
     const label = await getSpeakerId().labelSessionWindow(key, samples, owner)
     return speakerIdProcessingEnabled() ? label : null
@@ -574,6 +668,7 @@ async function labelThemAudio(
 
 /** Keyed operator observation; capture callers pass only an admitted live key. */
 async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
+  if (typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) return
   if (!key || !speakerIdProcessingEnabled()) return
   try {
     await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')
@@ -588,9 +683,11 @@ import { buildPrewarmMessages } from './llm/prewarm'
 import { listModels as listLocalModels, isDownloaded as localModelDownloaded } from './llm/local-models'
 import { ensureLocalModel, localModelDownloadState } from './llm/local-model-download'
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
+import { getLiveScreenIntelligence, isSensitiveScreenTarget } from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
+import { stopTrackedChildren } from './infra/process/tracked-child-process'
 import { createStopAll } from './infra/process/stop-all'
-import { installExitPaths } from './lifecycle/exit-paths'
+import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
 import { createQuitTrace, observeClosedCleanup, observeQuitWindow } from './lifecycle/quit-trace'
 import { createFatalHandler } from './lifecycle/fatal-handler'
 import {
@@ -600,20 +697,20 @@ import {
   type CloudSttWindowOwner
 } from './lifecycle/cloud-stt-window-owner'
 import { installAppQuitLifecycle } from './lifecycle/app-quit-lifecycle'
+import { settleWithin } from './lifecycle/settle-within'
 import { registerQuitIpc } from './ipc/quit-ipc'
-import { PAYLOAD, parseIpcPayload } from './ipc/payload-schemas'
-import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-hooks'
-import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-runtime'
-import { createMainVoiceTurns } from './voice/voice-turns-main'
+import { QA_IDENTITY_BUILD, installQaFaultHook } from './qa-identity'
+import './qa-hooks'
+import { portableShortcutIo, portableToastShortcut, toastAppUserModelId } from './windows-toast-identity'
+import { createCommandMicAvailability, createVoiceActionsRuntime } from './voice/voice-actions-wiring'
+import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-main'
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
-import { createSpokenRepliesWiring } from './spoken-replies-wiring'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
-import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
-import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
-import { cropNormalizedRegion } from './features/screen-observation/crop'
+import { resetDustConversation, isDustAuthError } from './llm/dust'
+import { postTeamsRecordingStoppedNotice, tellTeamsMeetingChat } from './teams-meeting-notice'
+import { teamsMeetingPresence } from './teams-meeting-presence'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
-import { createScreenMarksRuntime } from './features/screen-marks/runtime'
 import { captureReasonForPhase, createScreenObservation } from './features/screen-observation/screen-observation'
 import { ScreenScopeSchema, type ScreenRegion, type ScreenScope } from '@shared/screen-observation'
 import {
@@ -625,56 +722,40 @@ import {
   reconcileMeetingsInBackground
 } from './brain/ingest'
 import { runConsolidationIfDue } from './brain/consolidate'
-import { isJournalCorruptionBlocked } from './brain/corrections'
-import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
+import { publishAll, publishMeetingCard } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
-import { homeHandlesActivate, openHome, syncHomeAfterSettings } from './features/home'
-import {
-  writeIndex as writeBrainIndex,
-  writeGraph as writeBrainGraph,
-  readPerson as readBrainPerson,
-  writePerson as writeBrainPerson,
-  readAccount as readBrainAccount,
-  writeAccount as writeBrainAccount,
-  writeDeal as writeBrainDeal,
-  listEntities as listBrainEntities
-} from './brain/store'
-import { areBrainContextSourcesCurrent, buildBrainContextWithSources } from './brain/context'
-import { createBrainContextDispatch } from './brain/context-dispatch'
+import { syncCoachContentProtection } from './windows/coach-capture'
+import { buildBrainContextWithSources, lookAtBrainIndex, prewarmBrainMatchKeys } from './brain/context'
+import { createAnswerProofs } from './brain/answer-basis'
+import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
+import { askBrainLookup, askBrainLookupText, askBrainPolicy } from './brain/ask-brain-policy'
 import { createBrainContextOwner } from './brain/context-owner'
-import { followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
+import { currentPartitionId, followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
   createBrainContextEnvelope,
   unavailableBrainContextEnvelope,
   type BrainContextOwner
 } from './brain/context-envelope'
-import { buildSystem, buildSystemParts } from './personas'
+import { buildSystemParts } from './personas'
 import { applyCaveman } from '@shared/caveman-ask'
-import { isBuiltinConversationMode } from '@shared/mode-skills'
 import {
   isOpenAICloudCacheEligible,
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { cloudflareConnectTarget } from './cloudflare-connect'
-import { loadVerifiedSkill, setModeSkillsOverlayRoot, skillLockHashForMode } from './mode-skills'
+import { skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
   operatorFundedProviders,
-  recordOperatorAsk,
-  pathTagForSeatProvider,
-  recordOperatorCrmSend,
   recordOperatorRating,
   startOperatorRuntime
 } from './operator-ingest'
-import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, meetingFileHash, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
-import { enrollmentOnSignedIn, operatorReportingSnapshot, startOperatorEnrollment } from './operator-enrollment-runtime'
+import { enrollmentOnSignedIn, operatorReportingSnapshot } from './operator-enrollment-runtime'
 import { operatorManaged } from './operator-seat'
 import { OPERATOR_REPORTING_SETTINGS_DEFAULTS } from '@shared/operator-reporting-settings'
 import { operatorGate, operatorPlanSnapshot } from './operator-entitlements-state'
@@ -683,10 +764,10 @@ import { initLogging, mainLog, auditLog, auditLogPath } from './logger'
 import { CommandConfirmation } from './command-confirmation'
 import { createCommandConfirmRuntime } from './voice/command-confirm-runtime'
 import { registerCommandConfirmIpc } from './ipc/command-confirm-ipc'
-import { shortcutClaimKey } from './shortcut-claim-key'
+import { bindAskAlias, shortcutClaimKey } from './ask-shortcut-alias'
 import { ensureMetisCommandRuntime, getMetisCommandRuntime } from './metis-command-register'
 import { smokeReopenAction } from './smoke-reopen-action'
-import { installHandoff } from './features/handoff/handoff-wiring'
+import { dropRemovedConnectorStores } from './lifecycle/removed-store-drop'
 import {
   consumeSecurityLimit,
   RATE_LIMIT_USER_MESSAGE,
@@ -695,7 +776,8 @@ import {
   type SecurityLimitBucket
 } from './security-limits'
 import { safeMeetingBasename } from './meeting-path'
-import { asrModelDownloadState, isHighTierAsrModelReady, removeHighTierAsrModel } from './asr-model-download'
+import { isHighTierAsrModelReady, removeHighTierAsrModel } from './asr-model-download'
+import { asrImportModelState } from './asr-import-model-state'
 import { asrModelBytes } from './asr-model-manifest'
 import { hasHighMemoryWhisperImportHeadroom } from '@shared/asr-hardware-preference'
 import { beginBootWatch, endBootWatch, describeEarlyDeath } from './boot-sentinel'
@@ -718,6 +800,8 @@ import {
 import {
   isBootFirstShowDeferred,
   navigateWindow,
+  presentExclusiveOnboarding,
+  exclusiveFirstFrameOpacity,
   scheduleCurrentFirstShow,
   withBootFirstShowDeferred
 } from './lifecycle/first-show'
@@ -728,11 +812,16 @@ import { registerRecoveredDraftCountIpc } from './ipc/recovered-draft-count-ipc'
 import { registerDiscardSavedTranscriptIpc } from './ipc/discard-saved-transcript-ipc'
 import { registerMeetingMicIpc } from './ipc/meeting-mic-ipc'
 import { registerBrainIpc } from './ipc/brain-ipc'
-import { OPERATOR_STATUS_SIGNED_OUT, registerOperatorReportingIpc } from './ipc/operator-reporting-ipc'
+import { registerOperatorReportingIpc } from './ipc/operator-reporting-ipc'
 import { registerRecallIpc } from './ipc/recall-ipc'
+import { registerTeamsIpc } from './ipc/teams-ipc'
 import { createExportService } from './features/export/export-service'
-import { registerExportIpc } from './ipc/export-ipc'
+import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
+import { createProductionNextWaveWiring, type NextWaveRuntime } from './lifecycle/next-wave-wiring'
+let nextWaveRuntime: NextWaveRuntime | null = null
 import { registerHistoryIpc } from './ipc/history-ipc'
+import { registerSignedOutProfileIpc } from './ipc/signed-out-profile-ipc'
+import { revokeCoachSurface, setCoachOverlayVisible } from './windows/coach-visibility'
 import { registerWorkspaceIpc } from './ipc/workspace-ipc'
 import { registerImportAudioIpc } from './ipc/import-audio-ipc'
 import { RecoveredDraftCount } from './recovered-draft-count'
@@ -754,10 +843,11 @@ import { applyAskContext, createAskContextGate, prewarmText } from './features/s
 import { askStartFailureMessage, createAskTurns } from './features/session-context/ask-turn'
 import { applyAmbientScreenContext, composeContextGrants, createManifestCollector } from './features/context-grants'
 import type { ContextGrants } from './features/context-grants'
-import { recoverOrphanDrafts } from './features/meetings/draft-recovery'
 import { writeMeetingOnce } from './features/meetings/save-identity'
-import { holdAppSuspensionWhileVisible } from './lifecycle/overlay-suspension-hold'
+import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint } from './transcript-save-receipts'
+import { bindOverlayShownState } from './lifecycle/overlay-visibility'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
+import { whenUnattendedMayRun } from './infra/scheduler/meeting-quiet'
 import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
 import { crashDetail, type CrashKind } from './infra/observability/crash-taxonomy'
@@ -777,39 +867,58 @@ import {
   setSessionClearedHandler,
   resetSpeechAuthProfile,
   completeSpeechAuthProfileReset,
-  ssoBootstrapAllowed
+  authProfileBoundary,
+  ssoBootstrapAllowed,
+  stopAuthRevalidationForQuit
 } from './auth'
-import { calendarToday } from './calendar'
-import { createMeetingAlert } from './calendar/meeting-alert'
+import { handoffAfterSignIn } from './auth-sign-in-handoff'
+import { calendarToday, calendarTodayForAlert } from './calendar'
+import {
+  buildExternalPreBrief,
+  externalPreBriefNotice,
+  loadExternalPreBriefContext
+} from './calendar/external-prebrief'
+import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting-alert'
+import { sendMeetingRecordPrompt } from './calendar/meeting-record-prompt'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
+import { pullTeamsTranscripts } from './teams-transcript-sync'
+import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
 import {
   parakeetModelReady,
   ensureParakeetModel,
   parakeetTranscribe,
+  importParakeetLanguage,
+  whisperSherpaTranscribe,
+  cohereSherpaTranscribe,
   parakeetRelease,
-  parakeetAddonError,
+  peekParakeetHostFault,
   killParakeetHostForQuit
 } from './parakeet'
-import { createListeningStateHandler } from './listening-state-ipc'
-import { appleSpeechTranscribe, sweepAppleSpeechTemp } from './apple-speech'
 import {
-  appleSpeechLocaleForWindow,
-  noteAppleSpeechTranscript,
-  resetAppleSpeechLanguage
-} from './apple-speech-language'
+  bestInstalledWhisperTier,
+  getWhisperDeviceTierState,
+  installRecommendedWhisperTier,
+  maybeAutoInstallBestWhisperForDevice,
+  removeWhisperDeviceModels
+} from './whisper-device-provisioner'
+import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
+import { noteListening } from './listening-state-ipc'
+import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
+  pushCloudSttPcm,
   startCloudSttLive,
   stopCloudSttLive,
-  pushCloudSttPcm,
   updateCloudSttLiveLanguage
 } from './cloud-stt/live-session'
-import { cloudSttRequestBelongsToOwner, replaceCloudSttSessionIfCurrent } from './cloud-stt/session-replacement'
-import { runCloudflareLegacyMigrationOnBoot } from './cloudflare-legacy-boot'
+import { createCloudSttIpcLifecycle } from './cloud-stt/ipc-lifecycle'
+import { cloudSttRequestBelongsToOwner } from './cloud-stt/session-replacement'
+import { legacyDirectTokenGated, readLegacyCloudflareToken, resolveCloudSttGatewayId } from './cloud-stt/credentials'
 import { resolveEnterpriseLiveProfile } from '../shared/enterprise-live-profile'
 import { cloudSttStartAcknowledgement, resolveCloudSttStartProvider } from '../shared/cloud-stt-start'
-import { shouldRecoverCompletedOnboardingExit } from './onboarding-exit-fallback'
+import { scheduleOnboardingExitWakeup } from './infra/scheduler/onboarding-exit-wakeup'
+import { createCompletedOnboardingExitFallback } from './onboarding-exit-fallback'
 
 import {
   resetLanguageFollow as resetImportLanguageFollow,
@@ -817,7 +926,6 @@ import {
   whisperImportTranscribe,
   stopWhisperHost
 } from './whisper-import'
-import { buildPolishPrompt, parsePolishResponse, polishBatches, type PolishLine } from './polish'
 import { detectLanguage as detectTextLanguage } from '@shared/lang-id'
 import { assertBrokerSpeechSettingsPatch } from '@shared/broker-speech-settings'
 import { SpeechCaptureGrantRegistry } from './capture-permissions/speech-capture-grant'
@@ -827,28 +935,17 @@ import { speechDesktopBoundaryOptions } from './speech-desktop-boundary'
 import {
   ImportJobManager,
   MAX_CONCURRENT_DECODES,
+  armDecoderReadyWait,
+  catchFailDecoder,
   decoderSlotIsStale,
   decodeSkipThrough,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
   type ImportJob,
   type ImportSpeakerAttempt
 } from './import-jobs'
-import {
-  runImportedRecap as runImportedRecapJob,
-  importedTranscriptText as formatImportedTranscriptText,
-  pickImportRecapCandidates
-} from './import-recap'
-import {
-  aliasMeetingSend,
-  armMeetingSend,
-  declineArmedMeetingSends,
-  ensureMeetingSendConsentFile,
-  holdImportUntilAgree,
-  meetingSendAgreed,
-  meetingSendDeclined,
-  noteIngestWaiting
-} from './meeting-send-consent'
-import { buildPublicSettings } from './public-settings'
-import { registerMeetingSendConsentIpc } from './ipc/meeting-send-consent-ipc'
+import { brainReaderDenial, decoderSenderDenial, isMainWindowDenial, mainWindowSenderDenial } from './ipc/sender-auth'
+import { runImportedRecap as runImportedRecapJob } from './import-recap'
 import {
   scheduleIntelligenceIndex,
   catchUpIntelligenceIndexIfNeeded,
@@ -861,7 +958,6 @@ import {
   registerOptionalModelProvisioningIpc,
   startSpeechPackDesktopFromMain
 } from './speech-pack-bootstrap'
-import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
 import { registerAsrAssetsIpc } from './ipc/asr-assets-ipc'
 import { registerParakeetAssetsIpc } from './ipc/parakeet-assets-ipc'
 import {
@@ -874,10 +970,12 @@ import {
   asrModelProtocolSpeechPackOptions
 } from './asr-bundled-ensure'
 import { saveNoteWithEffects } from './note-save'
-import { EncryptedImportJobStore } from './import-job-store'
+import { AccountImportJobStore } from './import-job-account-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
+import { overlayAppWindow } from './windows/overlay-app-window'
+import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
-import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
+import { sameFileDocument } from './file-url'
 import {
   saveMeeting,
   meetingDurationMin,
@@ -888,17 +986,10 @@ import {
   recapMarkdownToHtml,
   resolveMeetingsFolder,
   ensureMeetingsFolder,
-  sweepStaleTempFiles
+  cleanupDecryptedTemps
 } from './transcripts'
-import {
-  getPlatformPermissions,
-  permissionAskTargets,
-  probeScreenCapture,
-  noteScreenCaptureOutcome,
-  windowsScreenStatus
-} from './platform-perms'
-import { collectVisionStream, runScreenCaptureCheck } from './screen-capture-check'
-import { VISION_CHECK_PROMPT, VISION_CHECK_SYSTEM } from '@shared/screen-capture-check'
+import { getPlatformPermissions, permissionAskTargets, probeScreenCapture, windowsScreenStatus } from './platform-perms'
+import { runScreenCaptureCheck } from './screen-capture-check'
 import { visionCheckContextFromSettings } from './screen-check-context'
 import {
   listMeetingsNeedingRecap,
@@ -912,57 +1003,48 @@ import {
 } from './recall'
 import * as updater from './updater'
 import { registerUpdateIpc } from './ipc/update-ipc'
+import { brandedAppName } from '@shared/brand-name'
+import { createOnboardingWindowModeController } from './windows/onboarding-window-mode'
+import { registerOverlayAirIpc, registerWindowControlsIpc } from './ipc/overlay-air-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
-import './local-keystore-env-boot' // SEC-212 W3: strips a planted keystore-downgrade variable before the darwin default below
-import { importDustCliSession, refreshDustCliSession } from './dustcli'
-import { ensureManagedDustCli } from './dust-cli-chat'
 import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
-import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
+import { abortAllAskStreams, askTiming, boundedAnswerAskId, SIGNED_OUT_ANSWER } from './ask-stream-registry'
+import { answerInstantly } from './instant-answer-ask'
+import { createSsoOverlayHandoff } from './auth-browser-focus'
+import { createAskMemory, createGeneralAnswerCache } from './features/answer-cache'
+import { GENERAL_CACHE_MAX_ANSWER_CHARS } from '@shared/general-answer-cache'
 import {
   beginDustDeviceLogin,
   pollDustDeviceLoginOnce,
   listDustWorkspacesForToken,
   completeDustOAuthLogin,
+  cancelDustDeviceLogin,
   refreshDustOAuthSession,
   retireDustOAuthSession
 } from './dust-oauth'
 import { asrManifestComplete } from './asr-manifest'
 import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
-import { connectMcp, type McpPushResult } from './mcp/mcpClient'
-import { mcpCallRuntime, mcpTargetFor } from './features/connectors/mcp-call-runtime'
-import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
+import { autoSelectCliSessions } from './cli-autoselect-wiring'
+import { connectMcp } from './mcp/mcpClient'
 import { resolveWriteTargets } from './mcp/write-tools'
-import {
-  discoverClickupList,
-  loudClickupError,
-  parseTaskUrl,
-  prepareClickupPush,
-  savedClickupList,
-  upsertClickupDestination,
-  type ClickupList
-} from './mcp/clickupPush'
+import { isReadOnlyMcpKind, redactConnectorToken } from '@shared/brain-connectors'
+import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
+import { registerPipedreamConnectIpc } from './ipc/pipedream-connect-ipc'
+import { cancelActivePipedreamOAuth } from './mcp/pipedream-oauth'
 import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
-import {
-  estimateEmailSummaryMinutes,
-  estimateMcpPushMinutes,
-  estimateNoteTakingMinutes,
-  estimateSecondBrainMinutes,
-  wordsFromTexts
-} from '@shared/time-saved-events'
+import { estimateEmailSummaryMinutes, estimateNoteTakingMinutes, wordsFromTexts } from '@shared/time-saved-events'
 import { outlookWriteStatus, runConnectorWrite } from './features/connectors/connector-runtime'
-import { outboundActionId, pushQueue, type OutboundAction, type OutboundActionKind } from './mcp/pushQueue'
 import {
   activateLicenseForRenderer,
   activateMemberLicense,
   checkLicenseGrace,
   deactivateMemberLicense,
   fetchLicenseConfig,
-  heartbeat,
   identitySnapshot,
   importLicenseMetis,
   licenseDisplayStatus,
@@ -970,54 +1052,39 @@ import {
   noteQualifyingUse,
   verifyCachedMemberLicense
 } from './license'
-import {
-  setMcpApiKey,
-  getMcpApiKey,
-  clearMcpApiKey,
-  hasMcpApiKey,
-  setMcpRefreshToken,
-  clearMcpRefreshToken
-} from './mcp/mcpSecrets'
-import { runClickupOAuth, CLICKUP_MCP_ENDPOINT } from './mcp/clickupOAuth'
-import {
-  runPlaneOAuth,
-  savePlaneClientAndTokens,
-  PLANE_MCP_OAUTH_ENDPOINT,
-  PLANE_MCP_PAT_ENDPOINT
-} from './mcp/planeOAuth'
+import { setMcpApiKey, hasMcpApiKey, clearMcpRefreshToken } from './mcp/mcpSecrets'
 import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence } from './graphify'
-import { SaveMeetingSchema, SaveNoteSchema, stripProvisionalLines, type TranscriptLine } from '@shared/ipc'
+import { SaveMeetingSchema, stripProvisionalLines } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
+  SPEECH_TOKEN_ID,
   providerBaseUrl,
   requiresUserBaseUrl,
   resolveModelTier,
   applyInteractiveGuardrail,
+  holdTierClass,
+  pinsDustBaseAgent,
   reasoningEffortFor,
-  type ProviderId,
-  type ProviderDef
+  type ProviderId
 } from '@shared/providers'
-import { askMetrics, planAsk } from './ask-route'
-import { HedgeRace, HEDGE_DELAY_MS, HEDGE_DELAY_SUGGEST_MS, type HedgeLeg } from './llm/hedge'
+import { askMetrics, planAsk, isLocalOnlyOrg } from './ask-route'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
-import { isSafeAccelerator } from '@shared/accelerator'
+import { adaptAcceleratorForPlatform, isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
-import {
-  importEmbeddedCloudflareKey,
-  embeddedCloudflareKeyAvailable,
-  restoreEmbeddedCloudflareKey
-} from './embedded-cloudflare-key'
+import { retireCloudflareAiKey } from './removed-cloudflare-key'
+import { isFromUnreadableSettings } from './settings-origin'
+
+// DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
+const DEVTOOLS_ENABLED = devToolsEnabled()
 
 /**
- * Builds the `refreshDustAuth` callback a Dust-routed stream/recap call hands to createStream — branches
- * on which login path minted the CURRENT session (dustSessionOrigin) so a mid-stream 401 always re-mints
- * through the SAME flow the token came from. Mixing the native-OAuth and CLI-import refresh paths for one
- * session would recreate the single-use-rotating-refresh-token race each refresh function individually
- * guards against (see dust-oauth.ts's and dustcli.ts's own single-flight comments).
+ * Builds the `refreshDustAuth` callback a Dust-routed stream hands to createStream. Only a native OAuth
+ * session can be re-minted. Origin 'cli' is a pasted key or a retired session, and a stale imported
+ * session is left alone so it cannot be overwritten.
  */
 function makeRefreshDustAuth(current: {
   dustSessionOrigin: 'oauth' | 'cli'
@@ -1025,29 +1092,21 @@ function makeRefreshDustAuth(current: {
   dustBaseUrl: string
 }): () => Promise<{ apiKey: string; workspaceId: string; baseURL: string } | null> {
   return async () => {
-    if (current.dustSessionOrigin === 'oauth') {
-      const fresh = await refreshDustOAuthSession()
-      if (!fresh.ok || !fresh.token) return null
-      return { apiKey: fresh.token, workspaceId: current.dustWorkspaceId, baseURL: current.dustBaseUrl }
-    }
-    const fresh = await refreshDustCliSession()
-    if (!fresh.ok || !fresh.token || !fresh.workspaceId) return null
-    setApiKey('dust', fresh.token)
-    const baseURL = fresh.baseUrl || 'https://dust.tt'
-    setSettings({ dustWorkspaceId: fresh.workspaceId, dustBaseUrl: baseURL, dustTokenMintedAt: Date.now() })
-    auditLog('dust.token.refreshed', { at: 'cli-mid-stream' })
-    return { apiKey: fresh.token, workspaceId: fresh.workspaceId, baseURL }
+    if (current.dustSessionOrigin !== 'oauth') return null
+    const fresh = await refreshDustOAuthSession()
+    if (!fresh.ok || !fresh.token) return null
+    return { apiKey: fresh.token, workspaceId: current.dustWorkspaceId, baseURL: current.dustBaseUrl }
   }
 }
 
 // KEYSTORE BACKEND — the default is PLATFORM-SPECIFIC, not global.
 //
-// macOS (forced file keystore): on a self-signed / un-notarized build the Keychain ACL is not stably
-// trusted, so safeStorage prompts for the login-keychain password on launch — AND because the first
-// getSettings() decrypt runs synchronously during boot, BEFORE the overlay window paints, that modal
-// prompt blocks the entire UI behind it (the "load forever" / "I only see the keychain box" report).
-// The AES-256-GCM file backend boots with zero OS prompt; its key sits in the login Keychain via /usr/bin/security
-// (ASKTOTO_MAC_KEYCHAIN_KEY, set only by this default; see secrets.ts) or in secret-key.bin. Remove once signed.
+// macOS production does not force the file keystore. Packaged darwin sets ASKTOTO_MAC_KEYCHAIN_KEY so
+// the master key stays in the login Keychain via /usr/bin/security, and safeStorage recovery stays
+// available. Only an isolated profile (ASKTOTO_USERDATA: the Mac test, or self-test)
+// defaults ASKTOTO_LOCAL_KEYSTORE, and only the exact string 1 enables it. "true" does not.
+// USERDATA is the gate rather than ASKTOTO_MAC_KEYCHAIN_KEY: production sets that keychain flag on
+// every darwin launch, so keying the default off it would turn the file keystore on for every Mac user.
 //
 // Windows (NOT forced): none of the above applies. safeStorage there is DPAPI-backed, tied to the
 // signed-in Windows account rather than to the binary's code signature, and never shows a prompt.
@@ -1058,11 +1117,12 @@ function makeRefreshDustAuth(current: {
 // the userData folder is no longer decryptable. TRADEOFF: the profile becomes bound to this Windows
 // user account — see the DPAPI note in secrets.ts and the recoverEncryptedProfile IPC.
 //
-// `??=` keeps an explicit QA-identity/dev override (forcing the file keystore on Windows for isolated QA); a packaged non-QA build already stripped a planted one.
+// `??=` runs only when ASKTOTO_USERDATA is set, so an explicit override already in the environment
+// stays untouched — including forcing the file keystore on Windows for isolated QA.
+guardLaunch(app) // before the app is ready and before it appends switches of its own
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
-if (process.platform === 'darwin' && !process.env.ASKTOTO_LOCAL_KEYSTORE) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
-if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
+if (process.platform === 'darwin' && !localKeystoreEnabled()) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
 
 // Self-test must own a throwaway userData before anything resolves userData; no-op unless
 // devEnv(ASKTOTO_SELFTEST). Setting ASKTOTO_USERDATA lets the ASKTOTO_USERDATA handling immediately
@@ -1070,9 +1130,9 @@ if (process.platform === 'darwin') process.env.ASKTOTO_LOCAL_KEYSTORE ??= '1'
 // directory through the one QA-isolation mechanism instead of a second, self-test-only one (M2-0004).
 redirectSelfTestUserData()
 
-// Final user-data profile, set before crashReporter resolves a default; long Windows paths get the \\?\ prefix.
-if (process.env.ASKTOTO_USERDATA) app.setPath('userData', chromiumProfilePath(process.env.ASKTOTO_USERDATA))
-
+// Isolated QA notes the file keystore. The path, env or default, is prefixed once below after -dev.
+if (process.env.ASKTOTO_USERDATA) noteUserDataLocalKeystore()
+if (process.platform === 'darwin' && localKeystoreEnabled()) app.commandLine.appendSwitch('use-mock-keychain')
 // Unpackaged (npm run dev / QA) runs must never share the packaged app's userData: its settings.json
 // is safeStorage-encrypted under the packaged binary's keychain identity, so a dev process can't
 // decrypt it — reads fall back to defaults (onboarding reappears) and the write guard refuses to
@@ -1080,55 +1140,47 @@ if (process.env.ASKTOTO_USERDATA) app.setPath('userData', chromiumProfilePath(pr
 if (!app.isPackaged && !process.env.ASKTOTO_USERDATA) {
   app.setPath('userData', `${app.getPath('userData')}-dev`)
 }
+applyResolvedChromiumProfile(app, process.env.ASKTOTO_USERDATA)
 
-// Unpackaged Electron.app still ships CFBundleName "Electron". setName changes
-// app.getName() / About / some menus to Métis. The macOS menu-bar process name
-// stays Electron unless a wrapper .app overrides Info.plist — do not invent
-// a second product name for unpackaged builds. Packaged Metis.app already
-// uses CFBundleDisplayName Métis.
 if (!app.isPackaged) {
   try {
+    const ud = app.getPath('userData')
     app.setName('Métis')
+    app.setPath('userData', ud)
   } catch {
     /* headless */
   }
 }
-
-// Profile-dir migration across product-name changes. userData follows CFBundleName, so each rename
-// moved the packaged dir: "AskToto" → "Métis" (rebrand) → "Metis" (ASCII bundle name — the accented
-// "Métis Helper" child-process bundles crashed Chromium at launch on macOS 26+/Tahoe; see the
-// productName note in electron-builder.yml). Adopt the newest existing prior profile once so settings,
-// transcripts, and secret-key.bin survive the rename. Must run before anything opens userData.
+// Profile-dir migration across product-name changes; runs before anything opens userData.
 if (app.isPackaged && !process.env.ASKTOTO_USERDATA) {
   try {
     const ud = app.getPath('userData')
     if (!existsSync(join(ud, 'settings.json'))) {
-      // Newest-first: adopt the most recent prior name that actually holds a profile.
       const legacy = ['Métis', 'AskToto']
         .map((n) => join(dirname(ud), n))
         .find((p) => existsSync(join(p, 'settings.json')))
       if (legacy) {
-        // Electron may have pre-created the new dir empty; clear it so rename can land.
         if (existsSync(ud)) rmdirSync(ud)
         renameSync(legacy, ud)
       }
     }
   } catch {
-    // Non-fatal: worst case is a fresh profile; never block launch on a migration.
+    /* non-fatal */
+  }
+}
+if (app.isPackaged && /^asktoto/i.test(app.getName())) {
+  try {
+    const ud = app.getPath('userData')
+    app.setName(brandedAppName(app.getName(), QA_IDENTITY_BUILD))
+    app.setPath('userData', ud)
+  } catch {
+    /* headless */
   }
 }
 
-// LOCAL-ONLY native crash capture (zero telemetry — uploadToServer:false means minidumps land in
-// app.getPath('crashDumps') under userData and are NEVER transmitted anywhere; consistent with the
-// no-crashReporter-upload design note near the uncaught-exception dialog below). Without this, a native
-// Chromium CHECK crash (observed once: Electron 39.8.10 startup thread-pool SIGTRAP on the macOS 27
-// beta, no app frames in the stack) dies invisibly — the OS crash log is the only trace and nothing in
-// the app's own diagnostics can even count it. Must run before app ready.
-crashReporter.start({ uploadToServer: false })
-
-// Belt-and-braces with the per-meeting powerSaveBlocker below: keep Chromium itself from ever
-// deprioritizing the (hidden) renderer that hosts the transcription worker. Must run before app ready.
-app.commandLine.appendSwitch('disable-renderer-backgrounding')
+crashReporter.start({ uploadToServer: false }) // local minidumps only (zero telemetry); before ready
+app.commandLine.appendSwitch('disable-renderer-backgrounding') // the hidden transcription worker; before ready
+applyLowSpecChromiumSwitches(app.commandLine)
 // QA-identity builds only (compiled out of shipping bytes): a profile WAV may feed Chromium's fake mic. Before ready.
 if (QA_IDENTITY_BUILD) installQaCaptureSource(app, auditLog)
 
@@ -1146,17 +1198,27 @@ const PILL_WIDTH = 220 // narrow width for the collapsed control mini-pill (so i
 /** Content protection hides the window from screen capture. Disable via env for dev-only inspection ONLY —
  *  devEnv() gates it to unpackaged builds so a packaged process can never have capture protection
  *  stripped by `setx ASKTOTO_DISABLE_CP 1` + relaunch (see dev-env.ts).
- * Onboarding is part of the user-visible app and receives the same protection decision; release
- * diagnostics prove readiness from bounded metadata rather than by making setup capturable. */
+ * Onboarding is part of the user-visible app and receives the same protection decision. The setting
+ * defaults off, so setup stays in a screen share until the user turns the eye on. Release
+ * diagnostics prove readiness from bounded metadata rather than by forcing setup capturable. */
 function contentProtectionOn(): boolean {
   if (devEnv('ASKTOTO_DISABLE_CP')) return false
   return getSettings().contentProtection
 }
 
-// Private View — the user's "don't look at my screen" switch (bar eye button / Settings → Privacy).
-// Distinct from contentProtection above, which only hides the WINDOW from other apps' capture:
-// contentProtection defaults ON (the overlay should be invisible in screen-shares), so using it to
-// also gate our own capture killed screen-asks on every fresh install.
+function syncPermissionHelperContentProtection(): void {
+  const on = contentProtectionOn()
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL().includes('permission-helper.html')) {
+      w.setContentProtection(on)
+    }
+  }
+}
+
+// Private View — the user's "don't look at my screen" switch (Settings → Privacy).
+// Distinct from contentProtection above, which only hides the WINDOW from other apps' capture.
+// The two promises used to share one flag. While that flag defaulted ON it also killed screen-asks
+// on every fresh install, which is why they were split. contentProtection now defaults OFF.
 // Private View is the STRONGER of the two promises — it stops us capturing at all — so the same
 // dev-only env gate applies (MQA-148): this is the single authority behind getScreenshot()'s pre- and
 // post-capture checks and screen-preprocess's describe pass, so an ungated `setx ASKTOTO_DISABLE_CP 1`
@@ -1168,8 +1230,9 @@ function privateViewOn(): boolean {
 
 let win: BrowserWindow | null = null
 let tray: Tray | null = null
-let audioArmed = false // loopback capture only granted during an explicit user-initiated Listen
-const speechCaptureGrants = new SpeechCaptureGrantRegistry()
+let openFeedbackReporter = (): void => {}
+let audioSelfTest = false // the arm is a setup self-test (a tone, nothing recorded), not a meeting
+const speechCaptureGrants = new SpeechCaptureGrantRegistry(onAudioArmedChanged)
 let speechNavigationEpoch = 1
 const commandConfirm = createCommandConfirmRuntime({
   isAuthenticated: requireAuth,
@@ -1182,7 +1245,7 @@ const commandControl = new CommandConfirmation({
   isAuthenticated: requireAuth,
   hasListenEntitlement: () => operatorGate('listen').allowed,
   getOwner: () => win,
-  isOnboardingExclusive: () => onboardingExclusiveLive() || islandResting,
+  isOnboardingExclusive: () => onboardingExclusiveLive() || islandResting(),
   audit: (event, metadata) => auditLog(event as Parameters<typeof auditLog>[0], metadata)
 })
 
@@ -1249,6 +1312,13 @@ function setCloudSttIpcOwner(owner: CloudSttIpcOwner | null): void {
   rebuildTrayMenu()
 }
 
+const cloudSttIpc = createCloudSttIpcLifecycle<CloudSttIpcOwner>({
+  getOwner: () => cloudSttIpcOwner,
+  setOwner: setCloudSttIpcOwner,
+  startLive: startCloudSttLive,
+  stopLive: stopCloudSttLive
+})
+
 /** Only the renderer that opened the current live-STT session may receive its tail callbacks. */
 function isCurrentCloudSttOwner(owner: CloudSttIpcOwner, sender: { id: number; isDestroyed: () => boolean }): boolean {
   return cloudSttIpcOwner === owner && isCurrentCloudSttSender(win, owner.webContentsId, sender)
@@ -1265,68 +1335,85 @@ function invalidateCloudSttOwner(owner?: CloudSttWindowOwner<BrowserWindow, Elec
   }
   if (!shouldClearCloudSttIpcOwner(cloudSttIpcOwner?.webContentsId, owner)) return
   cloudSttIpcGeneration += 1
-  setCloudSttIpcOwner(null)
-  void stopCloudSttLive()
+  cloudSttIpc.invalidate()
 }
-// Fresh-question boundary state (written by IPC.listeningState / IPC.askResetContext / IPC.askStart, all
-// registered below). Module-level rather than closed over the IPC registration so the render-process-gone
-// recovery can re-sync it: main can never observe the listeningState(false) a dead renderer owed it, and a
-// stuck `listeningActive` disables the boundary for the rest of the app session (MQA-038).
-let listeningActive = false
 let speechPackDesktop: ReturnType<typeof startSpeechPackDesktopFromMain> | null = null
 let speechDesktop: ReturnType<typeof startSpeechDesktopBootstrap> | null = null
+let brainBootDeferredForSignIn = false
+let brainBootSafeStart = false
 
+function isMeetingListening(): boolean {
+  return inputSessionAuthority.hasMeetingReservation
+}
+
+const meetingAutoStart = bindMeetingAutoStartHost(
+  isMeetingListening,
+  () => inputSessionAuthority.activeLease !== null,
+  sendHotkey,
+  reveal
+)
 function setListeningActive(on: boolean): void {
-  if (on && win && !win.isDestroyed() && activeLiveSpeakerStartedAt !== null) {
-    const prior = speechCaptureGrants.getAcceptedListenContext()
-    if (
-      prior &&
-      (prior.webContents !== win.webContents ||
-        prior.frame !== win.webContents.mainFrame ||
-        prior.navigationEpoch !== speechNavigationEpoch ||
-        prior.listenStartedAt !== activeLiveSpeakerStartedAt)
-    )
-      speechDesktop?.runtime.invalidateCurrent()
-    speechCaptureGrants.reconcileListenContext({
-      webContents: win.webContents,
-      frame: win.webContents.mainFrame,
-      navigationEpoch: speechNavigationEpoch,
-      listenStartedAt: activeLiveSpeakerStartedAt
-    })
-  } else if (!on) {
-    const context = speechCaptureGrants.getAcceptedListenContext()
-    if (context) speechCaptureGrants.normalStop(context)
-    speechDesktop?.runtime.closeInput()
-  }
+  const listeningActive = isMeetingListening()
+  meetingAutoStart.noteListening(on)
+  nextWaveRuntime?.noteListening(on)
   if (listeningActive === on) return
-  listeningActive = on
-  if (on) resetAppleSpeechLanguage()
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
   speechPackDesktop?.refresh()
   rebuildTrayMenu()
 }
 
+function bindMeetingPhaseSideEffects(): void {
+  bindMeetingPhaseRuntime({
+    grants: speechCaptureGrants,
+    markCapturing: (startedAt) => inputSessionAuthority.markMeetingCapturing(startedAt),
+    bindObserver: (observer) => inputSessionAuthority.bindMeetingPhaseObserver(observer),
+    getWindow: () => win,
+    getSpeechDesktop: () => speechDesktop,
+    navigationEpoch: () => speechNavigationEpoch,
+    noteRecordingOff: () => noteListening(false),
+    revokeScreen: () => screenObservation.revoke('session-ended'),
+    bumpSpeechPack: () => {
+      speechPackCaptureRevision += 1
+    },
+    refreshSpeechPack: () => speechPackDesktop?.refresh(),
+    setTrayRecording,
+    setRecordingPowerSaveBlock,
+    rebuildTrayMenu,
+    phaseChannel: IPC.meetingPhaseChanged
+  })
+}
+
+function onAudioArmedChanged(): void {
+  if (!audioSelfTest) {
+    speechPackCaptureRevision += 1
+    queueMicrotask(() => speechPackDesktop?.refresh())
+  }
+  queueMicrotask(() => rebuildTrayMenu())
+}
+
 function setAudioArmed(on: boolean): void {
   speechCaptureGrants.setArmed(on)
-  if (audioArmed === on) return
-  audioArmed = on
-  speechPackCaptureRevision += 1
-  speechPackDesktop?.refresh()
-  rebuildTrayMenu()
 }
 
 function presenterState(): PresenterState {
   if (!win || win.isDestroyed() || !win.isVisible()) return { kind: 'HIDDEN' }
-  if (islandResting) return { kind: 'PARKED', layout: liveOverlayLayout() }
+  if (islandResting()) return { kind: 'PARKED', layout: liveOverlayLayout() }
   return { kind: 'REVEALED' }
 }
+const captureActiveForDownloads = (): boolean =>
+  // real capture pauses optional downloads; a setup self-test does not
+  captureActiveForDownloadsState({
+    meetingPhase: inputSessionAuthority.meetingPhase,
+    loopbackArmed: speechCaptureGrants.isArmed(),
+    audioSelfTest,
+    cloudSttActive: cloudSttIpcOwner !== null
+  })
 
 function captureActiveForWindowRestart(): boolean {
   return captureActiveForWindowRestartState({
-    listeningActive,
-    audioArmed,
-    legacyListeningActive,
+    meetingPhase: inputSessionAuthority.meetingPhase,
+    loopbackArmed: speechCaptureGrants.isArmed(),
     cloudSttActive: cloudSttIpcOwner !== null
   })
 }
@@ -1337,21 +1424,32 @@ let lastBarHeight = BAR_HEIGHT // remember the bar's content height to restore o
 // the raised y back as the new position, and shrinking never undid it. One long answer therefore walked a
 // bar parked near the bottom all the way to the top of the screen, 24px at a time, and it stayed there.
 // Keeping the anchor separate lets the slide be temporary — up to fit, back down when the content shrinks.
-let userAnchorY: number | null = null
+const userAnchor = createUserAnchor(() => win, screen)
+const orbPositionMemory = createOrbPositionMemory()
 let currentWidth = BAR_WIDTH // window width; narrows to PILL_WIDTH while collapsed to the control mini-pill
-// True while collapsed to the control mini-pill. Guards lastBarHeight below: the pill's own (much shorter)
-// content height must never overwrite the remembered full-bar height, or expanding back out would apply
-// the tiny pill height first and squish/flash before the renderer's next resize report corrects it.
-let isMinimized = false
-// Hide/island rest after exclusive onboarding. Stale exclusive / 880×816 measures must not grow the park.
-let islandResting = false
-// Settings is a full surface, not Hide 8×2 / Island peek. Cursor watch and park must not crush it.
-let settingsSurfaceOpen = false
-let overlayCursorWatchTimer: ReturnType<typeof setInterval> | null = null
+// Session chrome lives in overlay-state.ts. These read it; applyOverlayChrome is the only writer.
+// Mini-pill. Its short height must not replace lastBarHeight, or expanding flashes that tiny height.
+function isMinimized(): boolean {
+  return readOverlayChrome().minimized
+}
+function islandResting(): boolean {
+  return readOverlayChrome().islandResting
+}
+function overlayPinned(): boolean {
+  return readOverlayChrome().pinned
+}
+function settingsSurfaceOpen(): boolean {
+  return readOverlayChrome().settingsSurfaceOpen
+}
+function overlayParkLatched(): boolean {
+  return readOverlayChrome().parkLatched
+}
+let overlayCursorWatchTimer: ReturnType<typeof setTimeout> | null = null
+let overlayCursorWatchLastPoint: { x: number; y: number } | null = null
+let overlayCursorWatchLastGeometryAt = 0
 let overlayCursorWatchEnteredAt: number | null = null
 let overlayCursorWatchHovering = false
 let overlayCursorWatchHeldCursor: { x: number; y: number } | null = null // latched pointer on the last tick that kept the bar open
-let overlayParkLatched = false // explicit Hide: no reopen from the zone the pointer is in until it leaves
 let rightEdgeUnhoveredRevealAt: number | null = null // right-edge reveal the pointer has not visited yet
 // Electron can accept an onboarding setBounds request and then let the compositor clamp it into a
 // normal-window card. Keep this narrowly scoped to the opaque onboarding owner; normal overlay layouts
@@ -1371,8 +1469,7 @@ let decoderExpectedUrl = ''
 let closingDecoderJobId: string | null = null
 let sourceAck: { jobId: string; resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null =
   null
-let decoderReady: { resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null = null
-const ffmpegDecoders = new Map<string, FfmpegDecoder>()
+const decoderReadySlot: { current: DecoderReadyWait | null } = { current: null }
 
 /** Imports retain memory ahead of all unattended local starts; active user requests stay untouched. */
 function speculativeLocalWorkAllowed(): boolean {
@@ -1394,12 +1491,10 @@ function publishRecoveredDraftCount(): void {
 let commandMicActivationLeaseId: string | null = null
 let commandSpeechCapture: CommandSpeechCapture | null = null
 let voiceActions: ReturnType<typeof createVoiceActionsRuntime> | null = null
-let revokeSpokenReplies: (() => void) | null = null
 const conversation = createConversationWiring()
 const { inputSessionAuthority, clearCommandMicLeaseTimer, armCommandMicLeaseTimeout } = createMainInputSessionWiring({
   voiceActions: () => voiceActions,
   conversation: () => conversation.runtime,
-  revokeSpokenReplies: () => revokeSpokenReplies?.(),
   commandMicActivationLeaseId: () => commandMicActivationLeaseId,
   clearCommandMicActivationLeaseId: () => {
     commandMicActivationLeaseId = null
@@ -1420,7 +1515,12 @@ function currentInputSessionContext(): { authSessionGeneration: number; contextR
   return { authSessionGeneration: authSessionGeneration(), contextRevision: inputSessionContextRevision }
 }
 const currentBrainContextOwner = createBrainContextOwner({ inputContext: currentInputSessionContext })
-const micGate = createCommandMicAvailability({ requireAuth, getSettings, modelReady: parakeetModelReady })
+const micGate = createCommandMicAvailability({
+  requireAuth,
+  getSettings,
+  modelReady: parakeetModelReady,
+  cohereReady: commandSpeech.liveSpeechModelReady
+})
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
 const currentMainActivationFrame = mainActivationFrame(() => win)
@@ -1433,6 +1533,7 @@ const meetingStartActivationAuthority = new MeetingStartActivationAuthority({
       isWindowVisible: Boolean(win && !win.isDestroyed() && win.isVisible()),
       isAuthenticated: requireAuth(),
       isStartAllowed: !inputSessionAuthority.isClosing,
+      isMeetingStopping: inputSessionAuthority.meetingPhase === 'stopping',
       currentUrl: win && !win.isDestroyed() ? win.webContents.getURL() : '',
       context: currentInputSessionContext()
     }
@@ -1474,9 +1575,9 @@ commandSpeechCapture = new CommandSpeechCapture({
   transcribe: async (samples) => {
     const sessionId = commandMicActivationLeaseId
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    await ensureParakeetModel()
+    await commandSpeech.ensureCommandSpeechModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples)
+    return commandSpeech.transcribeCommandSpeech(samples, { priority: 'dictation' })
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1486,13 +1587,6 @@ commandSpeechCapture = new CommandSpeechCapture({
     inputSessionAuthority.activeLease?.sessionId === sessionId && inputSessionAuthority.hardStop('cancelled'),
   onFinished: (sessionId, result) => voiceActions?.onSpeechFinished(sessionId, result)
 })
-const spokenRepliesWiring = createSpokenRepliesWiring({
-  getSettings,
-  meetingLive: () => inputSessionAuthority.hasMeetingReservation || listeningActive,
-  window: () => win,
-  onReplyLifecycle: conversation.onReplyLifecycle
-})
-revokeSpokenReplies = spokenRepliesWiring.onOwnerRevoked
 conversation.init({
   frameFromEvent: activationFrameFromEvent,
   mainFrame: currentMainActivationFrame,
@@ -1501,16 +1595,16 @@ conversation.init({
   qaIdentity: QA_IDENTITY_BUILD,
   requireAuth,
   isClosing: () => inputSessionAuthority.isClosing,
-  meetingReserved: () => inputSessionAuthority.hasMeetingReservation || listeningActive,
+  meetingReserved: () => isMeetingListening(),
   onboardingActive: onboardingExclusiveLive,
   window: () => win,
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
-  ensureParakeet: ensureParakeetModel,
-  transcribe: parakeetTranscribe
+  ensureParakeet: commandSpeech.ensureCommandSpeechModel,
+  transcribe: commandSpeech.transcribeCommandSpeech
 })
+installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({
-  spokenReplies: spokenRepliesWiring.runtime,
   qaIdentity: QA_IDENTITY_BUILD,
   getSettings,
   requireAuth,
@@ -1521,8 +1615,14 @@ voiceActions = createVoiceActionsRuntime({
   onboardingActive: onboardingExclusiveLive,
   availability: commandMicAvailability,
   parakeet: { refreshPresence, ensure: ensureParakeetModel, release: parakeetRelease },
-  speechBusy: () => listeningActive || importJobs?.hasMemoryHeavyWork() === true,
-  turns: createMainVoiceTurns({ commandControl, authority: inputSessionAuthority, window: () => win })
+  speechBusy: () => isMeetingListening() || importJobs?.hasMemoryHeavyWork() === true,
+  revealOwner: createOwnerReveal({ ensureWindow, reveal }),
+  turns: createMainVoiceTurns({
+    commandControl,
+    authority: inputSessionAuthority,
+    window: () => win,
+    onOutcome: (outcome, turnId) => voiceActions?.notifyOutcome(outcome, turnId)
+  })
 })
 const meetingMicCaptureAuthority = new MeetingMicCaptureAuthority({
   currentState: () => ({
@@ -1561,20 +1661,15 @@ const inputSessionLifecycleController = new InputSessionLifecycleController({
   setMeetingCaptureOwnerWebContentsId: (id) => {
     meetingCaptureOwnerWebContentsId = id
   },
-  getActiveLiveSpeakerStartedAt: () => activeLiveSpeakerStartedAt,
-  setActiveLiveSpeakerStartedAt: (startedAt) => {
-    activeLiveSpeakerStartedAt = startedAt
-  },
   discardActiveLiveSpeakerSession,
   closeLiveSpeakerReceipt,
-  setLegacyListeningActive,
-  setListeningActive,
   setTrayRecording,
   setRecordingPowerSaveBlock,
   parakeetRelease,
   releaseSpeakerEmbedding
 })
 function hardStopInputSession(reason: import('@shared/input-session').InputSessionStopReason): void {
+  void teamsMeetingPresence.onStop()
   inputSessionLifecycleController.hardStopInputSession(reason)
 }
 
@@ -1583,7 +1678,7 @@ function installInputPowerLifecycleHooks(): boolean {
   return inputSessionLifecycleController.installInputPowerLifecycleHooks(
     (event, callback) => {
       if (event === 'suspend') powerMonitor.on('suspend', callback)
-      else powerMonitor.on('lock-screen', callback)
+      else (powerMonitor as NodeJS.EventEmitter).on(event, callback)
     },
     (ready) => {
       inputPowerLifecycleHooksReady = ready
@@ -1618,17 +1713,67 @@ function noteIpcDenied(reason: 'no_window' | 'sender' | 'frame'): void {
 
 /** Security: every privileged IPC handler must come from the main window's top frame.
  *  Compromised subframes, devtools, or unexpected webContents are rejected here. */
+/** The exclusive onboarding window is the main window, even if `win` still points at another overlay. */
+function rebindExclusiveMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
+  let senderUrl = ''
+  let senderContentsId = -1
+  try {
+    senderUrl = event.sender.getURL()
+    senderContentsId = event.sender.id
+  } catch {
+    return
+  }
+  const frame = event.senderFrame
+  const host = BrowserWindow.fromWebContents(event.sender)
+  const hostOk = !!host && !host.isDestroyed()
+  let registeredWindowId: number | null = null
+  let registeredContentsId: number | null = null
+  if (win && !win.isDestroyed()) {
+    registeredWindowId = win.id
+    try {
+      registeredContentsId = win.webContents.id
+    } catch {
+      registeredContentsId = null
+    }
+  }
+  const decision = bindExclusiveMainWindow({
+    exclusiveLive: exclusiveStageLive(),
+    senderUrl,
+    topFrame: !!frame && frame.parent === null,
+    senderContentsId,
+    hostWindowId: hostOk ? host.id : null,
+    registeredWindowId,
+    registeredContentsId
+  })
+  if (decision === 'adopt' && hostOk) win = host
+}
+
 function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
+  rebindExclusiveMainWindow(event)
   if (!win || win.isDestroyed()) {
     noteIpcDenied('no_window')
     throw new Error('Main window not available')
   }
-  if (event.sender !== win.webContents) {
+  let contents: Electron.WebContents
+  try {
+    contents = win.webContents
+  } catch {
+    noteIpcDenied('no_window')
+    throw new Error('Main window not available')
+  }
+  const denial = mainWindowSenderDenial({
+    windowReady: true,
+    senderId: event.sender.id,
+    mainContentsId: contents.id,
+    sameSender: event.sender === contents,
+    frame: event.senderFrame,
+    mainUrl: () => contents.getURL()
+  })
+  if (denial === 'sender' || (event.sender !== contents && event.sender.id !== contents.id)) {
     noteIpcDenied('sender')
     throw new Error('IPC denied: sender is not the main window')
   }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null || frame.url !== win.webContents.getURL()) {
+  if (denial === 'frame') {
     noteIpcDenied('frame')
     throw new Error('IPC denied: not main frame')
   }
@@ -1637,20 +1782,14 @@ function assertMainWindow(event: Electron.IpcMainInvokeEvent | Electron.IpcMainE
 // Non-throwing twin of assertMainWindow for ipcMain.on listeners. Electron does not route a synchronous
 // throw from a one-way listener back to its renderer; it becomes a main-process uncaught exception.
 function isMainWindowSender(event: Electron.IpcMainEvent): boolean {
-  if (!win || win.isDestroyed()) {
-    noteIpcDenied('no_window')
-    return false
+  rebindExclusiveMainWindow(event)
+  try {
+    assertMainWindow(event)
+    return true
+  } catch (error) {
+    if (isMainWindowDenial(error)) return false
+    throw error
   }
-  if (event.sender !== win.webContents) {
-    noteIpcDenied('sender')
-    return false
-  }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null || frame.url !== win.webContents.getURL()) {
-    noteIpcDenied('frame')
-    return false
-  }
-  return true
 }
 
 /** Native confirm dialog, sheeted onto the overlay while it exists. */
@@ -1666,17 +1805,14 @@ function denyIfLimited(bucket: SecurityLimitBucket): boolean {
 }
 
 /** brain:status/brain:read (pure reads) and brain:backfill/brain:intelligencePass/brain:field-decision
- *  (narrow, guarded writes — a backfill request, the Update Intelligence pass, and promoting one
- *  already-`extracted` field the human reviewed) are ALSO callable from the Mantu Intelligence window's
+ *  (narrow, guarded writes — a backfill request, the Update Intelligence pass, and accepting or dismissing
+ *  one already-`extracted` field the human reviewed) are ALSO callable from the Mantu Intelligence window's
  *  top frame; that preload exposes nothing beyond these (see src/preload/intelligence.ts). Every other
  *  privileged write stays main-window-only via assertMainWindow. */
 function assertBrainReader(event: Electron.IpcMainInvokeEvent): void {
-  const frame = event.senderFrame
-  if (isIntelligenceSender(event.sender)) {
-    if (!frame || frame.parent !== null) throw new Error('IPC denied: not main frame')
-    return
-  }
-  assertMainWindow(event)
+  const denial = brainReaderDenial({ intelligence: isIntelligenceSender(event.sender), frame: event.senderFrame })
+  if (denial === 'frame') throw new Error('IPC denied: not main frame')
+  if (denial === 'main') assertMainWindow(event)
 }
 
 const importJobView = importJobsSnapshotIpc.createImportJobView(() => importJobs?.list() ?? [])
@@ -1703,13 +1839,16 @@ function publishImportJob(job: ImportJob): void {
 }
 
 function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): void {
-  if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) {
-    throw new Error('IPC denied: sender is not the import decoder')
-  }
-  const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) {
-    throw new Error('IPC denied: import decoder is not its expected main frame')
-  }
+  const ready = !!decoderWin && !decoderWin.isDestroyed()
+  // The pure helper is the decision; this wrapper only throws the existing denial text.
+  const denial = decoderSenderDenial({
+    decoderReady: ready,
+    sameSender: ready && !!decoderWin && event.sender === decoderWin.webContents,
+    frame: event.senderFrame,
+    expectedUrl: decoderExpectedUrl
+  })
+  if (denial === 'sender') throw new Error('IPC denied: sender is not the import decoder')
+  else if (denial === 'frame') throw new Error('IPC denied: import decoder is not its expected main frame')
 }
 
 // Non-throwing twin of assertDecoderSender, for use inside ipcMain.on listeners. A synchronous throw in an
@@ -1719,7 +1858,8 @@ function assertDecoderSender(event: Electron.IpcMainInvokeEvent | Electron.IpcMa
 function isDecoderSender(event: Electron.IpcMainEvent): boolean {
   if (!decoderWin || decoderWin.isDestroyed() || event.sender !== decoderWin.webContents) return false
   const frame = event.senderFrame
-  if (!frame || frame.parent !== null || !decoderExpectedUrl || frame.url !== decoderExpectedUrl) return false
+  if (!frame || frame.parent !== null || !decoderExpectedUrl || !sameFileDocument(frame.url, decoderExpectedUrl))
+    return false
   return true
 }
 
@@ -1731,30 +1871,17 @@ function rejectSourceAck(error: Error): void {
 }
 
 function rejectDecoderReady(error: Error): void {
-  if (!decoderReady) return
-  clearTimeout(decoderReady.timer)
-  decoderReady.reject(error)
-  decoderReady = null
+  const pending = decoderReadySlot.current
+  if (!pending) return
+  clearTimeout(pending.timer)
+  decoderReadySlot.current = null
+  pending.reject(error)
 }
-
 function waitForDecoderReady(): Promise<void> {
-  return new Promise<void>((resolveReady, rejectReady) => {
-    const timer = setTimeout(() => {
-      decoderReady = null
-      rejectReady(new Error('Import decoder did not start.'))
-    }, 15_000)
-    decoderReady = { resolve: resolveReady, reject: rejectReady, timer }
-  })
+  return armDecoderReadyWait(decoderReadySlot)
 }
 
 async function closeImportDecoder(jobId: string): Promise<void> {
-  const ffmpeg = ffmpegDecoders.get(jobId)
-  if (ffmpeg) {
-    ffmpeg.cancel()
-    await ffmpeg.completed.catch(() => {})
-    ffmpegDecoders.delete(jobId)
-    return
-  }
   if (!decoderWin || decoderJobId !== jobId) return
   const win = decoderWin
   closingDecoderJobId = jobId
@@ -1785,89 +1912,22 @@ async function closeImportDecoder(jobId: string): Promise<void> {
   })
 }
 
-function bundledImportFfmpeg(): string | null {
-  const resourcesDir = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
-  return bundledFfmpegPath(resourcesDir)
-}
-
-async function sendSourceChunk(jobId: string, bytes: Uint8Array, done: boolean): Promise<void> {
-  if (!decoderWin || decoderWin.isDestroyed() || decoderJobId !== jobId)
-    throw new Error('Import decoder is unavailable.')
-  await new Promise<void>((resolveAck, rejectAck) => {
-    const timer = setTimeout(() => {
-      if (sourceAck?.jobId === jobId) sourceAck = null
-      rejectAck(new Error('Import decoder did not acknowledge source audio.'))
-    }, 30_000)
-    sourceAck = { jobId, resolve: resolveAck, reject: rejectAck, timer }
-    decoderWin!.webContents.send('import-decoder:source-chunk', { jobId, bytes, done })
+async function streamSourceToDecoder(job: ImportJob): Promise<void> {
+  await streamSourceAudioToDecoder(job, {
+    getDecoderWindow: () => decoderWin,
+    getDecoderJobId: () => decoderJobId,
+    getSourceAck: () => sourceAck,
+    setSourceAck: (slot) => {
+      sourceAck = slot
+    },
+    reportProgress: (pct) => importJobs?.reportProgress(job.jobId, pct)
   })
 }
 
-async function streamSourceToDecoder(job: ImportJob): Promise<void> {
-  for await (const chunk of createReadStream(job.sourcePath, { highWaterMark: 1024 * 1024 })) {
-    const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
-    await sendSourceChunk(job.jobId, bytes, false)
-  }
-  await sendSourceChunk(job.jobId, new Uint8Array(0), true)
-}
-
 async function startImportDecoder(job: ImportJob): Promise<void> {
-  let stat: ReturnType<typeof statSync>
-  try {
-    stat = statSync(job.sourcePath)
-  } catch {
-    throw new Error('The selected recording is no longer available. Choose it again to restart the import.')
-  }
-  if (stat.size !== job.sourceSizeBytes || stat.mtimeMs !== job.sourceMtimeMs) {
-    throw new Error('The selected recording changed after import started. Choose it again to restart.')
-  }
+  await verifyImportSourceFile(job)
   const skipThrough = decodeSkipThrough(job)
-  const ffmpeg = bundledImportFfmpeg()
-  if (ffmpeg) {
-    // A transcription failure inside acceptDecodedChunk marks the job terminal and pumps the next FIFO
-    // job synchronously (fail() -> pump() -> here), before this decoder's own onError callback — which
-    // normally deletes the map entry — has had a chance to run. Reap any decoder whose job already
-    // finished so it can't block the next job with a false "already active".
-    for (const [id, stale] of ffmpegDecoders) {
-      if (id === job.jobId) continue
-      const staleState = importJobs?.get(id)?.state
-      if (decoderSlotIsStale(staleState)) {
-        stale.cancel()
-        ffmpegDecoders.delete(id)
-      }
-    }
-    if (ffmpegDecoders.size >= MAX_CONCURRENT_DECODES) throw new Error('Another audio decoder is already active.')
-    // vad-v2 jobs: cursor counts WINDOWS (phase 2); a resume re-decodes the whole file (seconds of
-    // ffmpeg) and the deterministic re-segmentation + window cursor skip the already-transcribed part.
-    const decoder = startFfmpegDecode(ffmpeg, job.sourcePath, skipThrough, {
-      onChunk: async (seq, samples) => {
-        await importJobs?.acceptDecodedChunk(job.jobId, seq, 0, samples)
-      },
-      onProgress: async (pct) => {
-        await importJobs?.reportProgress(job.jobId, pct)
-      },
-      onComplete: async (totalChunks) => {
-        // Release the process slot before finishDecoding pumps the next FIFO job.
-        ffmpegDecoders.delete(job.jobId)
-        await importJobs?.releaseDecodeSlot(job.jobId)
-        await importJobs?.finishDecoding(job.jobId, totalChunks)
-      },
-      onError: async (error) => {
-        // A transcription failure inside onChunk (acceptDecodedChunk throwing) reaches here via the
-        // decoder's own uncaught-rejection path with the ffmpeg child still alive and blocked on
-        // write() (nothing is reading its stdout anymore) — cancel() kills it so it cannot leak as
-        // an orphaned OS process. Read from the map rather than closing over `decoder` directly: in the
-        // rare case spawn() itself throws synchronously, onError can fire before `decoder` is assigned.
-        ffmpegDecoders.get(job.jobId)?.cancel()
-        ffmpegDecoders.delete(job.jobId)
-        await importJobs?.failDecoder(job.jobId, error.message)
-      }
-    })
-    ffmpegDecoders.set(job.jobId, decoder)
-    return
-  }
-  // MQA-090: the ffmpeg branch above reaps a finished job's decoder for exactly this reason, and the
-  // hidden-window fallback needs the same reap. A transcription failure inside acceptDecodedChunk marks
+  // MQA-090: reap a finished job's decoder window. A transcription failure inside acceptDecodedChunk marks
   // its job terminal and pumps the next FIFO job synchronously (fail() -> pump() -> here) long before the
   // failing job's renderer learns of it and reports back through importDecoderFailed — which is the only
   // thing that would otherwise free this window. Without the reap the next queued job, and every job
@@ -1878,6 +1938,7 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
       await closeImportDecoder(decoderJobId)
     }
   }
+  const listeningActive = isMeetingListening()
   if (listeningActive) throw new Error('Another audio decoder is already active.')
   if (decoderWin && !decoderWin.isDestroyed()) throw new Error('Another audio decoder is already active.')
 
@@ -1912,13 +1973,17 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
     rejectSourceAck(new Error('Import decoder closed.'))
     rejectDecoderReady(new Error('Import decoder closed.'))
     if (closedJobId && closingDecoderJobId !== closedJobId)
-      void importJobs?.failDecoder(closedJobId, 'Audio decoder stopped unexpectedly.')
+      catchFailDecoder(importJobs?.failDecoder(closedJobId, 'Audio decoder stopped unexpectedly.'), (message, error) =>
+        mainLog.warn(message, error)
+      )
     closingDecoderJobId = null
   })
   active.webContents.on('render-process-gone', () => {
     if (decoderWin === active && decoderJobId === job.jobId) {
       closeImportDecoder(job.jobId)
-      void importJobs?.failDecoder(job.jobId, 'Audio decoder stopped unexpectedly.')
+      catchFailDecoder(importJobs?.failDecoder(job.jobId, 'Audio decoder stopped unexpectedly.'), (message, error) =>
+        mainLog.warn(message, error)
+      )
     }
   })
 
@@ -1930,11 +1995,9 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
       : pathToFileURL(join(__dirname, '../renderer/decoder.html')).toString()
     decoderExpectedUrl = decoderUrl
     const ready = waitForDecoderReady()
-    // Observe the rejection immediately so a loadURL/loadFile failure below can't surface as an
-    // unhandled rejection before `await ready` runs; the real error still propagates at that await.
-    ready.catch(() => {})
-    if (viteDev) await active.loadURL(decoderUrl)
-    else await active.loadFile(join(__dirname, '../renderer/decoder.html'))
+    const load = viteDev ? active.loadURL(decoderUrl) : active.loadFile(join(__dirname, '../renderer/decoder.html'))
+    void load.catch(() => {})
+    await Promise.race([load, ready])
     if (active.isDestroyed() || decoderWin !== active) throw new Error('Import decoder closed before it started.')
     await ready
     active.webContents.send('import-decoder:source-start', { jobId: job.jobId, skipThrough })
@@ -1945,156 +2008,9 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
   }
 }
 
-function importedTranscriptText(lines: ImportJob['lines']): string {
-  // Diarization lands on line.name (enrolled profile or "Speaker N") — the recap prompt asks the model
-  // to attribute by those labels, so erasing them here made every import look like one anonymous SPEAKER.
-  return formatImportedTranscriptText(lines)
-}
-
 /** Text-side language name for one probe window's Parakeet decode, or null when inconclusive. */
 function detectImportLanguage(text: string): string | null {
   return detectTextLanguage(text).lang ?? null
-}
-
-/**
- * MQA-235: the Plaud-style polish pass over a finished import's lines — stutter/punctuation cleanup,
- * never a paraphrase, per-line, order-preserving (src/main/polish.ts owns the prompt + strict parsing).
- *
- * Redaction rule, decided not defaulted: with `redactSensitive` ON, a cloud polish would ship the raw
- * transcript off-device, and redacting first would write REDACTED text into the saved transcript (the
- * polish output replaces the lines — unlike the recap, which only derives from them). So under
- * redaction the pass runs on-device or not at all. Fail-open everywhere: any fault keeps the raw lines.
- */
-async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[]> {
-  const settings = getSettings()
-  const allowed = narrowAllowedForCapability(settings, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  const localReady =
-    localEligibleFor({ mode: 'summary' }, settings, 'base', allowed) ||
-    localFallbackEligibleFor({ mode: 'summary' }, settings, 'base', allowed)
-  const cloudReady =
-    (!allowed || allowed.includes(settings.provider)) &&
-    (PROVIDERS[settings.provider]?.kind === 'cli'
-      ? !!settings.cliConnected[settings.provider]
-      : getApiKey(settings.provider).length > 0) &&
-    (!requiresUserBaseUrl(settings.provider) || !!providerBaseUrl(settings.provider, settings))
-  const candidates: ProviderId[] = settings.redactSensitive
-    ? localReady
-      ? (['local'] as ProviderId[])
-      : []
-    : [...(cloudReady ? [settings.provider] : []), ...(localReady ? (['local'] as ProviderId[]) : [])]
-  if (!candidates.length) return lines
-
-  const out = [...lines]
-  const asPolish = (l: TranscriptLine): PolishLine => ({
-    speaker: l.name || l.speaker,
-    t: new Date(l.t).toISOString().slice(11, 19),
-    text: l.text
-  })
-  // polishBatches slices are contiguous and ordered — track the running offset directly.
-  let offset = 0
-  // MQA-239: the org's known people/account names, so the polish can correct near-miss transcriptions
-  // ("Coer" -> "Cohere") — the decode-time alternative was spiked and rejected (it splices names into
-  // unrelated speech; see polish.ts). Capped small on purpose: a kitchen-sink list dilutes the rule.
-  const entityNames = (() => {
-    try {
-      const s2 = getSettings()
-      const people = listBrainEntities(s2, 'person').map((slug) => readBrainPerson(s2, slug)?.name)
-      const accounts = listBrainEntities(s2, 'account').map((slug) => readBrainAccount(s2, slug)?.name)
-      return Array.from(new Set([...people, ...accounts].filter((n): n is string => !!n))).slice(0, 60)
-    } catch {
-      return []
-    }
-  })()
-  // Batches of 8, not the module default 24: live runs showed a 24-line French batch's JSON answer
-  // (3000+ chars) frequently arrives truncated/malformed, and strict parsing rightly rejects it.
-  // Short outputs parse; a batch that still fails is split in half and each half retried once, and
-  // ONLY the finally-unparseable slice keeps its raw lines — one bad batch no longer costs the meeting.
-  const polishOne = async (batch: PolishLine[]): Promise<string[] | null> => {
-    const prompt = buildPolishPrompt(batch, entityNames)
-    for (const provider of candidates) {
-      const def = PROVIDERS[provider]
-      const local = provider === 'local'
-      const preManagedModel = local
-        ? settings.localLlm.modelId
-        : applyInteractiveGuardrail(
-            provider,
-            'base',
-            resolveModelTier(
-              provider,
-              settings.providerModels,
-              settings.providerModelsThinking,
-              'base',
-              settings.providerModelsDeep
-            ) || def.defaultModel
-          )
-      const model =
-        !local && def.kind !== 'cli'
-          ? resolveManagedModel(settings, 'recap', provider, preManagedModel)
-          : preManagedModel
-      try {
-        const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
-          let text = ''
-          createStream({
-            providerId: provider,
-            kind: def.kind,
-            apiKey: local ? '' : getApiKey(provider),
-            baseURL: local ? undefined : providerBaseUrl(provider, settings),
-            workspaceId: settings.dustWorkspaceId,
-            model,
-            temperature: 0,
-            idleMs: 120_000,
-            freshConversation: true,
-            system:
-              'You clean up raw speech-to-text transcript lines. Follow the instructions in the user message exactly and output only the JSON array.',
-            // mode 'answer', deliberately: 'summary' makes userText() build a summarize-the-transcript
-            // scaffold and DISCARD the prompt — both candidates answered an empty summary request
-            // (cloudflare: "[", local: '["Summarize it as instructed."]'). 'answer' passes the prompt
-            // through verbatim, which is the whole job here.
-            req: { id: `import-polish-${Date.now()}`, mode: 'answer', prompt, history: [] },
-            handlers: {
-              onDelta: (delta) => {
-                text += delta
-              },
-              onDone: () => resolvePolish(text),
-              onError: (error) => rejectPolish(new Error(String(error)))
-            }
-          })
-        })
-        const cleaned = parsePolishResponse(raw, batch.length)
-        if (cleaned) return cleaned
-        mainLog.warn(
-          `[polish] ${provider} answered but the response did not parse (len ${raw.length}): ${raw.slice(0, 160)}`
-        )
-      } catch (e) {
-        mainLog.warn(`[polish] ${provider} failed: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-    return null
-  }
-  const applyCleaned = (cleaned: string[], at: number, count: number): void => {
-    for (let i = 0; i < count; i++) {
-      const next = cleaned[i]?.trim()
-      if (next) out[at + i] = { ...out[at + i], text: next }
-    }
-  }
-  for (const batch of polishBatches(lines.map(asPolish), 8)) {
-    const cleaned = await polishOne(batch)
-    if (cleaned) {
-      applyCleaned(cleaned, offset, batch.length)
-    } else if (batch.length > 1) {
-      const mid = Math.ceil(batch.length / 2)
-      const first = await polishOne(batch.slice(0, mid))
-      if (first) applyCleaned(first, offset, mid)
-      const second = await polishOne(batch.slice(mid))
-      if (second) applyCleaned(second, offset + mid, batch.length - mid)
-      if (!first || !second) mainLog.warn('[polish] a split batch still failed — its lines stay raw')
-    } else {
-      mainLog.warn('[polish] single-line batch unparseable — line stays raw')
-    }
-    offset += batch.length
-  }
-  auditLog('transcript.imported', { polished: true, lines: out.length })
-  return out
 }
 
 const transcriptProviderDeps = () => ({
@@ -2110,40 +2026,8 @@ const transcriptProviderDeps = () => ({
   logWarn: (message: string) => mainLog.warn(message),
   getPolicy: () => getActiveModelPolicy(getSettings())
 })
-function importMeetingSendId(job: ImportJob): string {
-  if (job.file) return basename(job.file)
-  if (job.jobId.startsWith('index-')) return job.jobId.slice('index-'.length)
-  return `import:${job.jobId}`
-}
-
-function notifyMeetingSendNeeded(id: string): void {
-  if (!id) return
-  ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
-  armMeetingSend(id)
-  if (win && !win.isDestroyed()) win.webContents.send(IPC.meetingSendConsentNeeded, { id })
-}
-
-async function finishHeldImportRecap(job: ImportJob, id: string): Promise<void> {
-  const deps = { ...transcriptProviderDeps(), meetingSendAgreed, meetingId: id }
-  const recap = await runImportedRecapJob(job, deps)
-  if (recap?.trim() && job.file) await updateMeetingRecap(getSettings(), job.file, recap, 'complete')
-  if (job.file && meetingSendAgreed(id)) await enqueueIngest(job.file, { deferred: true })
-}
-
 async function runImportedRecap(job: ImportJob): Promise<string | undefined> {
-  ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
-  const id = importMeetingSendId(job)
-  const deps = { ...transcriptProviderDeps(), meetingSendAgreed, meetingId: id }
-  const candidates = pickImportRecapCandidates(deps.getSettings(), deps)
-  const cloud = candidates.some((candidate) => candidate !== 'local')
-  if (cloud && !meetingSendAgreed(id)) {
-    if (!meetingSendDeclined(id)) {
-      holdImportUntilAgree(id, () => finishHeldImportRecap(job, id))
-      notifyMeetingSendNeeded(id)
-    }
-    throw new Error('Waiting for you to agree before sending this meeting.')
-  }
-  return runImportedRecapJob(job, deps)
+  return runImportedRecapJob(job, transcriptProviderDeps())
 }
 
 function wireIntelligenceIndexWork(): void {
@@ -2158,11 +2042,10 @@ function wireIntelligenceIndexWork(): void {
             mode: meeting.mode
           } as ImportJob),
         save: (file, recap, status) => updateMeetingRecap(getSettings(), file, recap, status),
+        onRecapSaved: (file) =>
+          enqueueIngest(join(resolveMeetingsFolder(getSettings()), file), { force: true, reingest: true }),
         backfill: requestBackfillRun,
-        logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error),
-        meetingSendAgreed,
-        meetingSendDeclined,
-        onConsentNeeded: (file) => notifyMeetingSendNeeded(file)
+        logFailure: (error) => mainLog.error('[intelligence-index] recap failed:', error)
       },
       reason
     )
@@ -2173,13 +2056,13 @@ function initializeImportJobs(): void {
   if (importJobs) return
   wireIntelligenceIndexWork()
   importJobs = new ImportJobManager({
-    store: new EncryptedImportJobStore(getSettings),
+    store: new AccountImportJobStore(getSettings),
     onDecodeAdmission: async (_job, memory) => {
-      // This is the actual decoder-admission point, not setup or queue time. Reserve the optional tier
-      // only when its full digest verification and current hardware gate both pass; otherwise select base.
       let highTierVerified = false
+      const asrEngine = getSettings().asrEngine
       if (
-        getSettings().asrEngine !== 'parakeet' &&
+        asrEngine !== 'parakeet' &&
+        asrEngine !== 'cohere' &&
         hasHighMemoryWhisperImportHeadroom(memory.totalMemoryBytes, memory.freeMemoryBytes)
       ) {
         try {
@@ -2192,8 +2075,6 @@ function initializeImportJobs(): void {
       await setWhisperImportTierAdmission(memory.totalMemoryBytes, memory.freeMemoryBytes, highTierVerified)
     },
     decode: (job) => {
-      // One reset per job, at decode start — a new import must never inherit the previous one's
-      // converged language (same reasoning as the live worker's session-start resetFollow).
       resetImportLanguageFollow(getSettings().asrLanguage)
       return startImportDecoder(job)
     },
@@ -2201,22 +2082,24 @@ function initializeImportJobs(): void {
       const engine = getSettings().asrEngine
       if (engine === 'parakeet') {
         await ensureParakeetModel()
-        return parakeetTranscribe(samples)
+        return parakeetTranscribe(samples, importParakeetLanguage(opts?.language))
       }
-      // 'whisper' and 'apple' both route to the bundled Whisper transcriber for imports. Apple's
-      // SFSpeechRecognizer sidecar (apple-speech.ts) is a per-call, lazily-spawned, macOS-only process
-      // built for live Listen's streaming windows, not a batch decoder — using Whisper for imports on
-      // every platform (including when the live engine is 'apple') is the honest cross-platform choice
-      // rather than making imports mac-only or silently changing accuracy profile by OS.
+      if (engine === 'cohere') {
+        try {
+          const cohere = await cohereTierIpcDeps.bestInstalledCohere()
+          if (cohere) {
+            const lang = getSettings().asrLanguage
+            return await cohereSherpaTranscribe(samples, cohere.files, {
+              language: lang !== 'auto' ? lang : (opts?.language ?? undefined)
+            })
+          }
+        } catch (err) {
+          mainLog.warn(
+            `[import] cohere transcriber unavailable, falling back: ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
       try {
-        // Probe hook: whisperImportTranscribe calls this at most once per job (auto language, window 1
-        // only — see probeLanguage in whisper-import.ts) to pin the recording's language off a Parakeet
-        // decode of that same first window, before whisper-base's own unreliable per-window auto-detect
-        // gets a chance to hallucinate a wrong one. Wired here rather than inside whisper-import.ts so
-        // that module stays decoupled from parakeet.ts — a plain callback, easy to fake in tests.
-        // MQA-235: the manager's whole-recording majority vote outranks both the per-window guess and
-        // the single window-0 probe (a greeting in the other language mis-pinned a whole meeting on
-        // 2026-08-05). The user's explicit Settings pin still outranks the vote.
         const userPin = getSettings().asrLanguage
         const language = userPin !== 'auto' ? userPin : (opts?.language ?? 'auto')
         return await whisperImportTranscribe(samples, language, async (probeSamples) => {
@@ -2224,11 +2107,6 @@ function initializeImportJobs(): void {
           return parakeetTranscribe(probeSamples)
         })
       } catch (err) {
-        // An engine choice must never fail an import (T14 guardrail). Whisper's Node runtime can be
-        // unavailable for packaging reasons on a given platform (its transformers backend needs native
-        // addons — e.g. sharp ships per-OS binaries); Parakeet's sherpa addon is provisioned per target
-        // by the build gates, so it is the reliable floor. One warn, then degrade — worse language
-        // routing beats a dead import.
         mainLog.warn(
           `[import] whisper transcriber unavailable, falling back to Parakeet: ${err instanceof Error ? err.message : String(err)}`
         )
@@ -2236,9 +2114,6 @@ function initializeImportJobs(): void {
         return parakeetTranscribe(samples)
       }
     },
-    // MQA-235: one language-ID vote sample — Parakeet decodes the window (language-agnostic), text-side
-    // lang-id classifies it. Same signal probeLanguage uses, but the manager votes across windows spread
-    // over the whole recording instead of trusting window 0.
     probeLanguageName: async (samples) => {
       try {
         await ensureParakeetModel()
@@ -2249,50 +2124,55 @@ function initializeImportJobs(): void {
         return null
       }
     },
-    // Each manager-admitted fresh attempt owns one exact keyed session. A stale callback cannot label,
-    // finalize, or dispose a replacement attempt that happens to reuse the same durable job ID.
     beginSpeakers: beginImportSpeakers,
     speakerFor: async (samples, attempt) =>
       (await labelThemAudio(samples, captureImportSpeakerKey(attempt), 'import'))?.name ?? null,
+    diarizeFullAudio: async (pcm, attempt) => {
+      const key = captureImportSpeakerKey(attempt)
+      if (!key || !speakerIdProcessingEnabled()) return null
+      try {
+        const refined = await getSpeakerId().diarizeAudio(pcm, { owner: 'import', sessionKey: key })
+        return speakerIdProcessingEnabled() && refined ? refined.segments : null
+      } catch (error) {
+        warnSpeakerFailure('import full-audio diarization failed', error)
+        return null
+      }
+    },
     finalizeSpeakers: finalizeImportSpeakers,
     disposeSpeakers: disposeImportSpeakers,
     // Polish is skipped on import: sequential batches of 8 with a 120s idle made one meeting take
     // forever before the summary. Recap writes first. Cheap polish can be run later if needed.
-    // Free the ASR and speaker helpers' model memory between imports; the next job spawns fresh children.
-    // Import idle may start one Intelligence pass (not a BrainView mount timer).
     onIdle: () => {
-      // Keep the high-tier reservation until the killed utility process actually exits. Killing it only
-      // requests termination; clearing this marker earlier would let unattended local work overlap its
-      // still-resident 1.61 GB model.
       void stopWhisperHost()
         .catch((e) => mainLog.warn('[whisper-host] could not stop after import idle:', e))
         .finally(() => {
           highMemoryWhisperImportReserved = false
         })
-      // A live meeting may share the Parakeet helper after the import queue empties. Do not tear it
-      // down out from under that owner; if listening begins during release, the generation gate makes
-      // the first live request wait for the exact old child exit before starting a replacement.
-      if (!listeningActive) {
+      if (!isMeetingListening()) {
         void parakeetRelease().catch((e) => mainLog.error('[parakeet] import-idle release failed:', e))
         void releaseSpeakerEmbedding('import').catch((e) =>
           mainLog.error('[speaker-embedding] import-idle release failed:', e)
         )
       }
-      void runIntelligenceIndex('import-idle').catch((e) =>
-        mainLog.error('[intelligence-index] import-idle pass failed:', e)
-      )
+      void runIntelligenceIndex('import-idle')
+        .then(() => syncDeterministicBrainAndGraphOnBoot())
+        .then(() => scheduleRebuild().catch(() => undefined))
+        .catch((e) => mainLog.error('[intelligence-index] import-idle pass failed:', e))
     },
     ...createImportMeetingWriteAdapters({ getSettings, saveMeeting, updateMeetingRecap }),
     deleteMeeting,
-    enqueueIngest,
+    enqueueIngest: async (file, opts, assertAdmission) => {
+      await enqueueIngest(file, opts, assertAdmission)
+      void scheduleRebuild(assertAdmission).catch((e) =>
+        mainLog.warn('[graphify] rebuild after imported meeting failed:', e instanceof Error ? e.message : e)
+      )
+    },
     recordMeetingSummarized,
     recordTimeSavedNote: (words, file) => {
       const mins = estimateNoteTakingMinutes(words)
       if (mins > 0) appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: mins, ids: { meeting: file } })
     },
     generateRecap: runImportedRecap,
-    meetingSendAgreed,
-    onMeetingSendNeeded: (id) => notifyMeetingSendNeeded(id),
     onChange: publishImportJob,
     onCancel: closeImportDecoder,
     personaMode: () => getSettings().mode,
@@ -2304,7 +2184,10 @@ function initializeImportJobs(): void {
     void ensureImportAsrAssets((pct) => {
       publishAsrAssetsProgress({ ...asrAssetsProgress(), progress: pct / 100 })
     }).catch((err) => {
-      mainLog.warn('[asr-assets] background ensure failed:', err instanceof Error ? err.message : err)
+      mainLog[(err as { code?: string } | null)?.code === 'ASR_SPEECH_PACK_NOT_READY' ? 'info' : 'warn'](
+        '[asr-assets] background ensure failed:',
+        err instanceof Error ? err.message : err
+      )
       publishAsrAssetsProgress()
     })
   }
@@ -2323,22 +2206,6 @@ const updateDeps = createUpdaterDeps({
   leasePurpose: () => inputSessionAuthority.activeLease?.purpose ?? null,
   importStates: () => importJobs?.list().map((job) => job.state) ?? []
 })
-
-/** Minimal .env loader (no dep) — dev convenience; prod uses in-app key. */
-function loadDotEnv(): void {
-  for (const p of [join(process.cwd(), '.env'), join(app.getAppPath(), '.env')]) {
-    if (!existsSync(p)) continue
-    try {
-      for (const line of readFileSync(p, 'utf8').split('\n')) {
-        const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/)
-        if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
-      }
-    } catch {
-      /* ignore */
-    }
-    break
-  }
-}
 
 /**
  * MQA-062: a CLI provider holds no key of ours, so a credential rejection from one means the LOCAL CLI
@@ -2364,10 +2231,9 @@ function retireCli(provider: ProviderId, message: string): void {
 /**
  * MQA-062: retiring on a credential rejection only fires once the user has already ASKED something and
  * watched it fail. Until then Settings shows the card as Connected/Active, providerReady is true and the
- * Bar's setup CTA stays hidden — the app asserting a session it has not checked. Dust's rule for this
- * exact credential class (renderer/lib/dust-live-check.ts) is that opening Settings must verify the real
- * session rather than trust "already connected"; this is that check for the two CLI providers, run once
- * at startup and whenever the AI settings tab opens.
+ * Bar's setup CTA stays hidden — the app asserting a session it has not checked. A saved Connected flag
+ * is not proof the session still works, so this check runs for the CLI providers once at startup and
+ * whenever the AI settings tab opens.
  *
  * Throttled per provider because the probe spawns a (cheap, zero-token) child process and the settings
  * panel can be opened repeatedly. Only an explicit 'signed-out' or 'missing' retires the flag — a
@@ -2434,23 +2300,115 @@ function reconcileLaunchAtLogin(): boolean {
 }
 
 function publicSettings(): PublicSettings {
-  return buildPublicSettings({
-    loginItemOpenAtLogin: publicLoginItemOpenAtLogin,
-    contentProtectionOn,
-    privateViewOn,
-    lastFailover: lastFailoverNotice,
-    screenCanRun: () => screenPreprocess.canRun(),
-    localRuntimeRunning: () => localRuntime.isRunning(),
-    localRuntimeState: () => localRuntime.getState()
-  })
+  const s = getSettings()
+  const loginItemOpenAtLogin = publicLoginItemOpenAtLogin(s)
+  // Is the active provider usable? Drives the add-key CTA, so another provider's key does not count.
+  const activeDef = PROVIDERS[s.provider]
+  // Org allowlist (null = unrestricted), the one attempt() and failover() enforce. Unreadable settings count as
+  // ready, so the ask reaches main and is refused in words instead of turning into a setup prompt.
+  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
+  const funded = operatorFundedProviders()
+  // No provider receives pixels. A screen ask is available when some provider can take the OCR text.
+  const screenAnswerReady = (p: ProviderId): boolean => {
+    if (p === 'local') return false
+    const connected = PROVIDERS[p].kind === 'cli' ? !!s.cliConnected[p] : hasApiKey(p) || funded.includes(p)
+    if (!connected) return false
+    return !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s)
+  }
+  const providerReady =
+    isFromUnreadableSettings(s) ||
+    ((!allowed || allowed.includes(s.provider)) &&
+      (activeDef.kind === 'cli'
+        ? !!s.cliConnected[s.provider]
+        : hasApiKey(s.provider) &&
+          (s.provider === 'dust'
+            ? !!s.dustWorkspaceId.trim() && !!s.providerModels.dust
+            : s.provider === 'custom'
+              ? /^https:\/\//i.test(s.customBaseUrl) && !!s.providerModels.custom
+              : true))) ||
+    nextAskRoute({
+      cliConnected: s.cliConnected,
+      lastClickedCli: s.lastClickedCli,
+      allowed,
+      fundedProviders: operatorFundedProviders()
+    }).tier !== 'fail'
+  // Métis Local readiness (PLAN.md §4.3) — task-independent base, then one per in-scope task. Derived by
+  // local-routing.ts's localBaseReady() so this snapshot and the live routing decision (attempt()/
+  // pickFailover below) can never drift apart.
+  const localReady = localBaseReady(s, allowed)
+  // routingMode:'local' is a standing opt-in for every in-scope mode (see localPrimaryEligibleFor) —
+  // the per-task useFor toggles are only required under 'auto'. Without this, Settings → Routing mode
+  // → Local left the readiness chips and requireProvider() gates claiming Local was off.
+  const routingLocal = resolveRoutingMode(s) === 'local'
+  const localSuggestReady = localReady && (s.localLlm.useFor.suggest || routingLocal)
+  const localSummaryReady = localReady && (s.localLlm.useFor.summary || routingLocal)
+  // Screen asks are OCR text. There is no local vision model, so this flag stays false.
+  const localVisionReady = false
+  // "Local as safety net" is live: with zero cloud/CLI configured, meeting indexing and — through the
+  // absolute floor — asks of ANY mode still run on-device (askStart's fallback seams + brain/ingest.ts's
+  // last-resort candidate). Surfaced so renderer readiness gates match what routing will actually do:
+  // this one flag is what tells the renderer not to demand an API key it does not need (MQA-242).
+  const localFallbackReady = localReady && s.localLlm.fallback
+  const reporting = operatorReportingSnapshot()
+  return {
+    ...redactCredentialSettings(s), // every secret in the inventory is blanked; presence flags follow below
+    // Wave-8 reads profileName. The stored display name is profile.name; blank stays null.
+    profileName: profileNameFromSettings(s),
+    operatorConfigured: operatorManaged(s),
+    operatorReporting: reporting.status,
+    operatorAddressCleared: reporting.operatorAddressCleared,
+    operatorLegacyCredentialConfigured: !!s.operatorIngestSecret.trim(),
+    hasApiKey: hasApiKey(s.provider),
+    // Reflect the value actually applied to the window, not the raw stored setting.
+    contentProtection: contentProtectionOn(),
+    // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
+    privateView: privateViewOn(),
+    providerReady,
+    // Screen ask is OCR text sent to a reachable provider. No provider is vision-capable. A missing
+    // endpoint still hides the control, so the app does not capture a screen it cannot send.
+    visionReady: providerReady || localVisionReady || localFallbackReady,
+    visionAvailable:
+      (Object.keys(PROVIDERS) as ProviderId[]).some((p) => screenAnswerReady(p) && (!allowed || allowed.includes(p))) ||
+      localVisionReady ||
+      localFallbackReady,
+    localReady,
+    localSuggestReady,
+    localSummaryReady,
+    localVisionReady,
+    localFallbackReady,
+    // MQA-004: the honest counterpart to providerReady — which providers actually REJECTED their
+    // credentials recently, so the UI can say "your key stopped working" instead of claiming ready.
+    unhealthyProviders: unhealthyProviders(),
+    lastFailover: withParkReason(lastFailoverNotice),
+    // Background on-device screen pre-analysis can actually run. Asked of the ENGINE, never recomputed
+    // here: the old `s.backgroundScreenContext && localReady` copy missed the macOS OCR engine (Settings
+    // said "not running" while it captured every 6s) and could not see a dead foreground watcher at all.
+    backgroundScreenReady: screenPreprocess.canRun(),
+    // Live sidecar state for the Local AI card: stopped, starting, running, or unavailable.
+    // localRuntimeRunning stays for callers that only need the boolean.
+    // A session-long unavailable lockout clears only when the app relaunches.
+    localRuntimeRunning: localRuntime.isRunning(),
+    localRuntimeState: localRuntime.getState(),
+    hasKeys: hasKeysMap(),
+    keyTails: keyTailMap(),
+    ...encryptionView(),
+    resolvedMeetingsFolder: withoutVerbatimPrefix(resolveMeetingsFolder(s)),
+    managedKeys: getLockedKeys(),
+    envKeys: getEnvKeyProviders(),
+    loginItemOpenAtLogin,
+    version: app.getVersion(),
+    allowedProviders: allowed, // org allowlist (null = unrestricted); surfaced so the picker matches enforcement
+    modelPolicyCapabilities: modelPolicyCapabilitiesForSettings(s),
+    localSpeechPack: resolveLocalSpeechPackPolicy(s, getAdminLocalSpeechPackPolicy())
+  }
 }
 
-/** Wiped-profile / mid-tour: exclusive fullscreen owns the display until onboardingDone. */
+let onboardingReplayOverride = false
 function onboardingExclusiveLive(): boolean {
+  if (!onboardingReplayOverride && devEnv('ASKTOTO_DEMO') && devEnv('ASKTOTO_DEMO') !== 'onboarding') return false
   try {
     return !getSettings().onboardingDone
   } catch {
-    // Fail closed to exclusive — parking Hide/Island 8×2 then jumping is the flash.
     return true
   }
 }
@@ -2470,13 +2428,27 @@ function overlayRendererUrl(): string {
     params.set('tab', 'ai')
   }
   const demo = devEnv('ASKTOTO_DEMO')
-  if (demo) params.set('demo', demo)
+  if (demo && !onboardingLive) params.set('demo', demo)
   if (!params.size) return rendererUrl
 
   const url = new URL(rendererUrl)
   for (const [key, value] of params) url.searchParams.set(key, value)
   rendererUrl = url.href
   return rendererUrl
+}
+
+/** Post-onboarding SSO SignInWall: also owns full-screen display whenever auth is required and signed out. */
+function ssoGateExclusiveLive(): boolean {
+  try {
+    return getSettings().onboardingDone === true && !requireAuth()
+  } catch {
+    return false
+  }
+}
+
+/** True whenever EITHER Onboarding OR the SSO SignInWall owns full-screen exclusive display. */
+function exclusiveStageLive(): boolean {
+  return onboardingExclusiveLive() || ssoGateExclusiveLive()
 }
 
 /**
@@ -2492,7 +2464,6 @@ let bootWorkGate: BootWork | null = null
 /** Consumed by the next transparent window created when Act 6 finishes. Never persisted. */
 let postOnboardingDestination: 'answer' | 'settings' = 'answer'
 const ONBOARDING_EXIT_FALLBACK_MS = 5_000
-let completedOnboardingExitFallback: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> } | null = null
 
 function leaveExclusiveOsFullscreen(w: BrowserWindow): void {
   try {
@@ -2527,15 +2498,14 @@ function recreateOverlayWindow(): void {
     return
   }
 
-  // Keep `win` pointing at the retiring trusted renderer until its `closed` event. A few renderer
-  // invokes can already be in Electron's queue when the onboarding constructor swap starts; clearing
-  // the owner first turns those harmless, already-authorized reads into noisy IPC-denied errors. The
-  // existing `closed` listener clears `win` before this listener runs, so the replacement still starts
-  // only after the old renderer is gone and every new IPC must pass the normal sender check.
+  // Keep `win` until `closed`. destroy() can mark the window destroyed without that event.
   let recreated = false
+  let ceiling: ReturnType<typeof setTimeout> | null = null
   const finishRecreate = (): void => {
     if (recreated) return
     recreated = true
+    if (ceiling) clearTimeout(ceiling)
+    ceiling = null
     if (win === dying) win = null
     createWindow()
   }
@@ -2543,11 +2513,13 @@ function recreateOverlayWindow(): void {
   rememberRetiringOverlaySender(dying)
   lockOnboardingAudioInRenderer(dying)
   leaveExclusiveOsFullscreen(dying)
+  ceiling = setTimeout(() => {
+    if (dying.isDestroyed()) finishRecreate()
+  }, 2_000)
+  if (typeof ceiling.unref === 'function') ceiling.unref()
   try {
     dying.destroy()
   } catch {
-    // BrowserWindow.destroy can report an already-closing window. Do not leave the app with no
-    // recovery path; the guarded finisher is idempotent if `closed` arrives immediately afterward.
     finishRecreate()
   }
 }
@@ -2581,10 +2553,8 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
   const previousWindowState = {
     currentWidth,
     lastBarHeight,
-    isMinimized,
-    islandResting,
-    settingsSurfaceOpen,
-    userAnchorY,
+    chrome: readOverlayChrome(),
+    userAnchor: userAnchor.save(),
     postOnboardingDestination
   }
   win = null
@@ -2607,10 +2577,8 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
     overlayWindowTransparent = previousTransparent
     currentWidth = previousWindowState.currentWidth
     lastBarHeight = previousWindowState.lastBarHeight
-    isMinimized = previousWindowState.isMinimized
-    islandResting = previousWindowState.islandResting
-    settingsSurfaceOpen = previousWindowState.settingsSurfaceOpen
-    userAnchorY = previousWindowState.userAnchorY
+    applyOverlayChrome({ type: 'restore-session', ...previousWindowState.chrome })
+    userAnchor.restore(previousWindowState.userAnchor)
     postOnboardingDestination = previousWindowState.postOnboardingDestination
     stopExclusiveBoundsWatch()
     try {
@@ -2636,7 +2604,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
   leaveExclusiveOsFullscreen(dying)
   commandControl.revokeForLifecycleEvent('window_replaced')
   clearCompletedOnboardingExitFallback(dying)
-  abortAllAskStreams(streams)
+  abortAllAskStreams(streams, null)
   const dyingWebContents = dying.webContents
   invalidateCloudSttOwner({ window: dying, webContents: dyingWebContents, webContentsId: dyingWebContents.id })
   try {
@@ -2650,19 +2618,18 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
 function applyOverlaySurfaceChrome(): void {
   if (!win || win.isDestroyed()) return
   const chrome = skipUnchangedChrome(win) // runs on every reveal, park and surface change
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     try {
       chrome.setBackgroundColor(EXCLUSIVE_ONBOARDING_BACKGROUND)
-      chrome.setOpacity(1)
+      chrome.setOpacity(exclusiveFirstFrameOpacity(win))
     } catch {
       /* headless */
     }
     return
   }
-  if (settingsSurfaceOpen) {
+  if (settingsSurfaceOpen()) {
     try {
-      chrome.setBackgroundColor(SETTINGS_SURFACE_BACKGROUND)
-      chrome.setOpacity(1)
+      applySettingsSurfaceChrome(chrome)
     } catch {
       /* headless */
     }
@@ -2670,7 +2637,7 @@ function applyOverlaySurfaceChrome(): void {
   }
   try {
     const layout = parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(win.getBounds()))
-    applyRestChrome(chrome, OVERLAY_REST_BACKGROUND, hideParkWindowOpacity(layout, islandResting && !isMinimized))
+    applyRestChrome(chrome, OVERLAY_REST_BACKGROUND, hideParkWindowOpacity(layout, islandResting() && !isMinimized()))
   } catch {
     /* headless */
   }
@@ -2685,6 +2652,7 @@ function commitParkedOverlayBounds(park: { x: number; y: number; width: number; 
     return
   }
   win.setBounds(park, false)
+  if (process.platform === 'win32') win.setBounds(park, false)
   try {
     const after = win.getBounds()
     if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
@@ -2712,9 +2680,14 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
     expected: () => {
       const display =
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-      return exclusiveOnboardingBounds(display.bounds, display.workArea)
+      return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
-    ownsDisplay: () => onboardingExclusiveLive() && !overlayWindowTransparent && win === w
+    ownsDisplay: () =>
+      exclusiveStageLive() &&
+      !overlayWindowTransparent &&
+      win === w &&
+      !w.isMinimized() &&
+      !onboardingWindowMode.isWindowed()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2725,7 +2698,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
     if (w.isDestroyed() || !w.isVisible()) return false
     const bounds = w.getBounds()
     const display = expectedDisplay ?? screen.getDisplayMatching(bounds)
-    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea))
+    return sameRect(bounds, exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform))
   } catch {
     return false
   }
@@ -2733,13 +2706,14 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 
 /** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  if (onboardingWindowMode.isWindowed()) return
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
+    if (sameRect(w.getBounds(), stage)) return
     w.setBounds(stage, false)
-    if (!sameRect(w.getBounds(), stage)) {
-      w.setBounds(stage, false)
-      w.setPosition(stage.x, stage.y, false)
-    }
+    if (sameRect(w.getBounds(), stage)) return
+    w.setBounds(stage, false)
+    w.setPosition(stage.x, stage.y, false)
   } catch {
     /* headless / already destroyed */
   }
@@ -2751,13 +2725,14 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
   const expiresAt = Date.now() + EXCLUSIVE_BOUNDS_WATCH_DURATION_MS
   let reconciliations = 0
   exclusiveBoundsWatchTimer = setInterval(() => {
-    if (!onboardingExclusiveLive() || w.isDestroyed() || win !== w) {
+    if (!exclusiveStageLive() || w.isDestroyed() || win !== w) {
       stopExclusiveBoundsWatch()
       return
     }
+    if (w.isMinimized() || onboardingWindowMode.isWindowed()) return // user minimized or windowed onboarding
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
-    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+    const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     try {
       if (sameRect(w.getBounds(), stage)) {
         if (Date.now() >= expiresAt) stopExclusiveBoundsWatch()
@@ -2786,13 +2761,12 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
     if (w === win) replaceTransparentOverlayWithExclusiveOnboarding()
     return false
   }
+  if (onboardingWindowMode.isWindowed()) return true
   stopOverlayCursorWatch()
-  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea)
+  const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   currentWidth = stage.width
   lastBarHeight = stage.height
-  isMinimized = false
-  islandResting = false
-  settingsSurfaceOpen = false
+  applyOverlayChrome({ type: 'exclusive-onboarding' })
   try {
     w.setIgnoreMouseEvents(false)
   } catch {
@@ -2806,7 +2780,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
   try {
     w.setFullScreenable?.(true)
     w.setBackgroundColor(EXCLUSIVE_ONBOARDING_BACKGROUND)
-    w.setOpacity(1)
+    w.setOpacity(exclusiveFirstFrameOpacity(w))
   } catch {
     /* headless / already destroyed */
   }
@@ -2836,6 +2810,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
 
 /** After onboardingDone only: leave exclusive fullscreen and park hide/island peek (never 880×816). */
 function exitExclusiveOnboardingStage(): void {
+  onboardingWindowMode.reset()
   stopExclusiveBoundsWatch()
   stopExclusiveBoundsEventGuard()
   if (!win || win.isDestroyed()) return
@@ -2853,7 +2828,7 @@ function exitExclusiveOnboardingStage(): void {
     /* ignore */
   }
   applyOverlayAlwaysOnTop(win)
-  isMinimized = false
+  applyOverlayChrome({ type: 'clear-minimized' })
   lastBarHeight = BAR_HEIGHT
   const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
@@ -2868,58 +2843,73 @@ function exitExclusiveOnboardingStage(): void {
           liveOverlayPlacement()
         )
   currentWidth = park.width
-  islandResting = overlayUsesHover(layout)
-  userAnchorY = park.y
+  applyOverlayChrome({ type: 'set-resting', islandResting: overlayUsesHover(layout) })
   commitParkedOverlayBounds(park)
   startOverlayCursorWatch()
   applyHideClickThrough()
   applyOverlaySurfaceChrome()
 }
 
-/** Cancel only the fallback owned by this exact onboarding window. */
-function clearCompletedOnboardingExitFallback(overlay?: BrowserWindow): void {
-  const fallback = completedOnboardingExitFallback
-  if (!fallback || (overlay && fallback.overlay !== overlay)) return
-  clearTimeout(fallback.timer)
-  completedOnboardingExitFallback = null
-}
-
 /**
  * `settings:set` replies before the renderer can send onboarding:exit. If that renderer wedges after
  * its durable save, finish the already-authorized opaque-to-transparent handoff from main instead of
- * leaving a completed setup screen frozen forever. Never run this recovery around live audio or STT.
+ * leaving a completed setup screen frozen forever. Live capture defers the recovery until it stops.
  */
-function armCompletedOnboardingExitFallback(overlay: BrowserWindow): void {
-  clearCompletedOnboardingExitFallback()
-  let fallback!: { overlay: BrowserWindow; timer: ReturnType<typeof setTimeout> }
-  const timer = setTimeout(() => {
-    if (completedOnboardingExitFallback !== fallback) return
-    completedOnboardingExitFallback = null
-    if (
-      !shouldRecoverCompletedOnboardingExit({
-        sameOverlay: win === overlay,
-        overlayDestroyed: overlay.isDestroyed(),
-        onboardingLive: onboardingExclusiveLive(),
-        overlayTransparent: overlayWindowTransparent,
-        listeningActive,
-        audioArmed,
-        cloudSttActive: cloudSttIpcOwner !== null
-      })
-    )
-      return
-    postOnboardingDestination = 'answer'
-    mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
-    auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
-    exitExclusiveOnboardingStage()
-  }, ONBOARDING_EXIT_FALLBACK_MS)
-  fallback = { overlay, timer }
-  completedOnboardingExitFallback = fallback
-  timer.unref?.()
+const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboardingExitFallback } =
+  createCompletedOnboardingExitFallback<BrowserWindow, ReturnType<typeof setTimeout>>({
+    schedule: scheduleOnboardingExitWakeup,
+    cancel: clearTimeout,
+    delayMs: ONBOARDING_EXIT_FALLBACK_MS,
+    readState: (overlay) => ({
+      sameOverlay: win === overlay,
+      overlayDestroyed: overlay.isDestroyed(),
+      onboardingLive: exclusiveStageLive(),
+      overlayTransparent: overlayWindowTransparent,
+      listeningActive: isMeetingListening(),
+      audioArmed: speechCaptureGrants.isArmed(),
+      cloudSttActive: cloudSttIpcOwner !== null
+    }),
+    recover: () => {
+      postOnboardingDestination = 'answer'
+      mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
+      auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
+      onboardingReplayOverride = false
+      exitExclusiveOnboardingStage()
+    }
+  })
+
+const onboardingWindowMode = createOnboardingWindowModeController({
+  getWindow: () => win,
+  isOnboardingLive: exclusiveStageLive,
+  getDisplayForWindow: (w) => screen.getDisplayMatching(w.getBounds()),
+  stopExclusiveLocks: () => {
+    stopExclusiveBoundsWatch()
+    stopExclusiveBoundsEventGuard()
+  },
+  restoreExclusiveStage: (w) => {
+    applyExclusiveOnboardingStage(w as BrowserWindow, screen.getDisplayMatching(w.getBounds()))
+  },
+  applyAlwaysOnTop: (w) => applyOverlayAlwaysOnTop(w as BrowserWindow),
+  onBoundsChange: (rect) => {
+    currentWidth = rect.width
+    lastBarHeight = rect.height
+  }
+})
+function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
+  return overlayAppWindow({
+    platform: process.platform,
+    onboardingLive: exclusiveStageLive(),
+    transparent,
+    keepOnTop: getSettings().keepOnTop === true,
+    onboardingWindowed: onboardingWindowMode.isWindowed()
+  })
 }
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
+  if (!currentOverlayAppWindow().pinnedOnTop) return void lowerOverlayWindow(w)
   try {
-    w.setAlwaysOnTop(true, 'screen-saver')
+    if (w === win) win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
+    else w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
     pinWindowOnAllWorkspaces(w)
   } catch {
     /* headless / already destroyed */
@@ -2955,42 +2945,45 @@ function createWindow(targetDisplay?: Electron.Display): void {
     settlePriorExit(observability.priorShutdown)
     emittedAppStarted = true
   }
-  // Crash/recovery guard: render-process-gone recovery and the boot-retry path both rebuild the window
-  // from scratch, but isMinimized/currentWidth are module-level state that otherwise survives from before
-  // the crash. If the overlay had been collapsed to the mini-pill (currentWidth === PILL_WIDTH) at the
-  // moment it died, the freshly-recreated full-size window's mount effect calls setWindowMode() ->
-  // setBounds({ width: currentWidth }), squeezing the recovered Bar down to the 220px pill width — with
-  // resizable:false blocking any manual fix. Reset both so a recovered window always starts full-size.
-  isMinimized = false
+  // Crash/recovery guard: render-process-gone recovery and the boot-retry path both rebuild the window, but
+  // the pill flag and currentWidth survive the crash. A mini-pill (currentWidth === PILL_WIDTH) at the moment
+  // it died would make the new window's mount effect call setWindowMode() -> setBounds({ width: currentWidth }),
+  // squeezing the recovered Bar to the 220px pill width, and resizable:false blocks any manual fix. Reset both.
+  applyOverlayChrome({ type: 'clear-minimized' })
   currentWidth = BAR_WIDTH
   // Wiped-profile onboarding owns the display (exclusiveOnboardingBounds) — never the 880×816 card
   // that overlapped Tony's work. Auto-resize must not shrink this until onboardingDone; exit then
   // parks hide/island at bounds.y (notch strip) so the hardware island can hit. getSettings() is file-keystore-safe here.
-  const placementDisplay = targetDisplay ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const onboardingLive = onboardingExclusiveLive()
+  const placementDisplay = targetDisplay ?? displayTarget.current()
+  const onboardingLive = exclusiveStageLive()
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(placementDisplay)
   const placementMetrics = getDisplayMetrics(placementDisplay)
-  const firstPaint = firstPaintOverlayBounds({
-    onboardingDone: !onboardingLive,
-    bounds: placementDisplay.bounds,
-    workArea: placementDisplay.workArea,
-    layout: parkLayoutForDisplay(layout, placementDisplay),
-    metrics: placementMetrics,
-    topMargin: ISLAND_TOP_MARGIN,
-    placement,
-    anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
-  })
+  const firstPaint = clampToDisplayBounds(
+    firstPaintOverlayBounds({
+      onboardingDone: !onboardingLive,
+      bounds: placementDisplay.bounds,
+      workArea: placementDisplay.workArea,
+      layout: parkLayoutForDisplay(layout, placementDisplay),
+      metrics: placementMetrics,
+      platform: process.platform,
+      topMargin: ISLAND_TOP_MARGIN,
+      placement,
+      anchor: placement === 'right-edge' ? rightEdgeAnchors.fraction(placementDisplay) : undefined
+    }),
+    placementDisplay
+  )
   if (onboardingLive) {
     currentWidth = firstPaint.width
     lastBarHeight = firstPaint.height
-    islandResting = false
+    applyOverlayChrome({ type: 'set-resting', islandResting: false })
   } else {
     currentWidth = firstPaint.width
     lastBarHeight = BAR_HEIGHT
-    islandResting = overlayUsesHover(layout)
+    applyOverlayChrome({ type: 'set-resting', islandResting: overlayUsesHover(layout) })
   }
   const chrome = overlayWindowChrome(onboardingLive)
+  const tourChrome = currentOverlayAppWindow(chrome.transparent)
   overlayWindowTransparent = chrome.transparent
   const deferFirstShow = isBootFirstShowDeferred()
   const constructStartedMs = performance.now()
@@ -3005,23 +2998,19 @@ function createWindow(targetDisplay?: Electron.Display): void {
     hasShadow: false, // panel paints its own shadow; window shadow would box the transparent area
     resizable: false,
     movable: !onboardingLive,
-    skipTaskbar: true,
+    skipTaskbar: tourChrome.skipTaskbar,
     fullscreenable: chrome.fullscreenable,
     maximizable: false,
-    minimizable: false,
+    minimizable: tourChrome.minimizable,
     roundedCorners: chrome.roundedCorners,
     // macOS default min height can be ~44. Hide park is 8×2; without this, a display
     // move reports 8×44 (Tony listwins) even after clampHeight lets 2px through.
     minWidth: 1,
     minHeight: 1,
-    // Hide park is at bounds.y (0 on primary). Without this, darwin clamps
-    // setBounds into workArea.y≈39 — the visible purple 8×2 hairline.
+    ...(process.platform === 'win32' && chrome.transparent ? { thickFrame: false } : {}),
     enableLargerThanScreen: true,
-    // FITO-185-Z: exclusive MUST show immediately with the no-JS Act1 shell in index.html.
-    // 185-Y hid exclusive until paint (ctor show gated off while onboarding live) and left
-    // the window off-screen ~5s (WINDOW_AT≈5s) — Ultron stamp bar FAIL: Act1 ≤300ms from
-    // PROCESS START. Shell (CSS poster + Métis + Next) is in first HTML parse; never wait.
-    show: !deferFirstShow, // M2-0031: the boot window is built hidden and shown next task, never gated on 'ready-to-show'
+    // FITO-185-Z: show immediately with the no-JS Act1 shell in index.html.
+    show: !deferFirstShow, // M2-0031: boot window built hidden and shown next task, never gated on 'ready-to-show'
     paintWhenInitiallyHidden: false, // M2-0031: its first frame is painted in the show task, not the constructor's
     backgroundColor: chrome.backgroundColor,
     acceptFirstMouse: true, // macOS: first click activates + hits the target without needing a second click
@@ -3061,6 +3050,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     } catch {
       /* headless */
     }
+    onboardingWindowMode.reset()
     if (onboardingLive) applyExclusiveOnboardingStage(win, placementDisplay)
     applyOverlayAlwaysOnTop(win)
     overlayReconciler.bindWindow(win)
@@ -3079,13 +3069,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
     win.setContentProtection(contentProtectionOn())
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
-    // Windows: the constructor's skipTaskbar:true is not durable — Electron/Windows re-adds the taskbar
-    // button after certain show/restore/focus transitions (long-standing upstream quirk). Re-assert on
-    // every transition that can resurrect it so the overlay NEVER appears in the taskbar (Tony, 2026-07-16:
-    // an overlay in the taskbar is pointless). Tray remains the discoverable affordance.
+    // Windows: skipTaskbar is not durable (Electron/Windows re-evaluate it on show/restore/focus), so re-assert
+    // the policy on every such transition to keep Métis out of the Windows Taskbar at all times.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
-      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(true)
+      const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
+      reassertSkipTaskbar()
+      overlay.on('restore', () => islandResting() && overlay === win && reveal('activate', { focus: true }))
       overlay.on('show', reassertSkipTaskbar)
       overlay.on('restore', reassertSkipTaskbar)
       overlay.on('focus', reassertSkipTaskbar)
@@ -3111,11 +3101,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // freshly-recreated one (render-process-gone recovery reassigns `win` before the old one's 'closed'
   // may fire). Only clear the module ref when it still points at the window that closed.
   const self = win
-  // M2-0518: App Nap must not throttle the shown overlay once the boot power-save hold ends.
-  holdAppSuspensionWhileVisible(self, powerSaveBlocker)
+  // M2-0518 App Nap hold, plus the orbs' hidden signal (backgroundThrottling is off, so the page never reports hidden).
+  bindOverlayShownState(self, powerSaveBlocker)
   // `closed` fires after Electron destroys WebContents. Capture the exact wrappers and owner ID while
   // live so cleanup never reads a destroyed getter or revokes a replacement renderer.
   const selfWebContents = self.webContents
+  const muteTestAudio = devEnv('ASKTOTO_MUTE_AUDIO') === '1'
+  if (muteTestAudio || !self.isVisible()) selfWebContents.setAudioMuted(true)
   const selfOwner: CloudSttWindowOwner<BrowserWindow, Electron.WebContents> = {
     window: self,
     webContents: selfWebContents,
@@ -3128,38 +3120,35 @@ function createWindow(targetDisplay?: Electron.Display): void {
   )
   win.on('blur', () => commandControl.onWindowBlurred(win === self, parkRightEdgeReaderOnBlur))
   win.on('hide', () => {
+    if (!self.isDestroyed()) selfWebContents.setAudioMuted(true)
     if (win === self) {
+      setCoachOverlayVisible(false)
       hardStopInputSession('window-hidden')
       revokePendingMeetingMicCaptureGrants('window-hidden')
     }
     commandControl.onWindowHidden(win === self)
   })
   const revalidateInputSessionAfterShow = (): void => {
-    // A renderer must fetch a fresh context after becoming visible; no pre-hide lease can be revived.
+    if (!self.isDestroyed()) selfWebContents.setAudioMuted(muteTestAudio)
     if (win === self) {
+      setCoachOverlayVisible(true)
       hardStopInputSession('cancelled')
       revokePendingMeetingMicCaptureGrants('cancelled')
     }
   }
+  win.on('minimize', () => {
+    if (!self.isDestroyed()) selfWebContents.setAudioMuted(true)
+  })
   win.on('show', revalidateInputSessionAfterShow)
   win.on('restore', revalidateInputSessionAfterShow)
-  win.on('close', () => {
-    if (win === self) void declineArmedMeetingSends()
-  })
   win.on('closed', () =>
     observeClosedCleanup(quitTrace, () => {
       clearCompletedOnboardingExitFallback(self)
-      // Import jobs belong to main plus the hidden decoder window, so closing the overlay never abandons
-      // a selected recording. Their checkpointed state resumes even if the entire app exits. A retiring
-      // window can close after an opaque replacement has already become `win`; it must not cancel work
-      // owned by that replacement.
       if (win !== self) return
-      // Window destruction ends the meeting renderer owner. Ordinary hide preserves it.
       hardStopMeetingCapture('owner-replaced')
       hardStopInputSession('window-hidden')
       commandControl.revokeForLifecycleEvent('window_closed')
-      // Abort any in-flight LLM streams so their callbacks don't fire against a destroyed window.
-      abortAllAskStreams(streams)
+      abortAllAskStreams(streams, null)
       invalidateCloudSttOwner(selfOwner)
       stopOverlayCursorWatch()
       stopExclusiveBoundsWatch()
@@ -3169,28 +3158,21 @@ function createWindow(targetDisplay?: Electron.Display): void {
   )
 
   // Security: never let model-output links navigate the trusted renderer or open child windows
-  // that inherit the privileged preload. External https links open in the real browser instead.
   installLinkPolicy(win.webContents)
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (win === self && isMainFrame && !isInPlace) hardStopInputSession('owner-replaced')
+    if (win === self && isMainFrame && !isInPlace)
+      resetOverlayAir(() => (overlayPointerOverAir = false), applyHideClickThrough)
   })
   bindRendererResets(win.webContents, meetingMicCaptureAuthority)
   voiceActions?.bindWebContents(win.webContents)
-  // Debug aid (opt-in via ASKTOTO_DEBUG_RENDERER): mirror renderer console warnings/errors into the
-  // main-process log so a crash-to-error-boundary can be diagnosed without opening the renderer devtools.
   if (process.env.ASKTOTO_DEBUG_RENDERER) {
     win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
-      // console.* is a no-op in a packaged GUI build with no console — route to the real sink so this
-      // debug mirror actually produces diagnosable output.
       if (level >= 2) mainLog.info(`[renderer] ${message}  (${sourceId}:${line})`)
     })
   }
-  // A renderer that is wedged (event loop stuck) never fires render-process-gone below, so the island can
-  // sit blank with no trace in any log. Record it, and record the recovery. No automatic reload: Chromium
-  // recovers most stalls on its own, and a forced reload mid-meeting would drop the live transcript.
-  // M2-0006: when the overlay recovers on its own, pair it with how long it was wedged — 'app.unresponsive'
-  // alone cannot tell a stall Chromium recovered from a wedge that never did.
   const responsiveness = createResponsivenessTracker()
+  orbDrag.endOnRendererLoss(win.webContents, () => win === self)
   win.on('unresponsive', () => {
     if (win !== self) return
     responsiveness.markUnresponsive()
@@ -3203,9 +3185,6 @@ function createWindow(targetDisplay?: Electron.Display): void {
     const stallMs = responsiveness.markResponsive()
     if (stallMs !== null) auditLog('app.responsive', { kind: 'overlay', stallMs })
   })
-  // M2-0037 (B3-RC2): bounds the render-process-gone reload below to 3 reloads/60s instead of reloading
-  // forever. did-finish-load is the "this reload actually worked" signal the budget resets on once the
-  // content stays up for its own alive window — see lifecycle/reload-budget.ts.
   const reloadBudget = createReloadBudget()
   self.webContents.on('did-finish-load', () => {
     if (win !== self) return
@@ -3231,17 +3210,12 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // A dead/reloading renderer cannot receive final STT messages or issue Stop. Force-close the live
     // socket before reload so provider callbacks cannot bleed into the new renderer session.
     invalidateCloudSttOwner(selfOwner)
-    // MQA-038: recovery reloads the SAME window, so createWindow()'s crash/recovery guard above never
-    // runs and the renderer-OWNED module state survives the renderer that set it. The remounted renderer
-    // starts idle and never sends the listeningState(false) it owed us, so `listeningActive` would stay
-    // true for the rest of the session — permanently suspending the fresh-question boundary, so every
-    // later plain ask keeps the dead meeting's Dust conversation and its replayed history. The tray dot
-    // and the power-save block would likewise stay stuck on "meeting in progress" (before-quit reads
-    // them as exactly that). Reset the whole set here, mirroring the meeting-start boundary.
+    // MQA-038: the reloaded window never sends listeningState(false). Reset Dust, the tray, and power save here.
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
     lastPlainAskAt = 0
+    audioSelfTest = false
     setAudioArmed(false)
     setTrayRecording(false)
     setRecordingPowerSaveBlock(false)
@@ -3250,9 +3224,14 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // mount-effect windowMode('bar') would setBounds({ width: currentWidth }) with the surviving pill
     // width — squeezing the recovered bar into a ~130px sliver that resizable:false makes unfixable. Same
     // two lines createWindow's crash guard uses, for the reload path that never reaches it.
-    isMinimized = false
+    applyOverlayChrome({ type: 'renderer-gone' })
     currentWidth = BAR_WIDTH
-    if (onboardingExclusiveLive() && !self.isDestroyed()) {
+    try {
+      resetOverlayAir(() => (overlayPointerOverAir = false), applyHideClickThrough)
+    } catch {
+      /* still reload */
+    }
+    if (exclusiveStageLive() && !self.isDestroyed()) {
       const retainedOwnership = applyExclusiveOnboardingStage(self)
       // A transparent renderer can crash after Settings durably re-arms onboarding but before its
       // replay IPC runs. The exclusive helper then creates the opaque successor itself; this retiring
@@ -3265,8 +3244,6 @@ function createWindow(targetDisplay?: Electron.Display): void {
           /* headless */
         }
       }
-    } else {
-      currentWidth = BAR_WIDTH
     }
     if (win !== self || self.isDestroyed()) return
     // M2-0037 (B3-RC2): consumed only once we know this crash will actually be handled — computing it
@@ -3284,12 +3261,9 @@ function createWindow(targetDisplay?: Electron.Display): void {
         {
           reload: () => reloadOverlay(self),
           quit: () => app.quit(),
-          // Mirrors the openPath IPC handler's requireAuth() gate for the same
-          // shell.openPath(resolveMeetingsFolder(...)) call, so a locked session gets no button rather
-          // than one whose click silently does nothing.
           openMeetingsFolder: requireAuth()
             ? async () => {
-                const openError = await shell.openPath(resolveMeetingsFolder(getSettings()))
+                const openError = await shell.openPath(withoutVerbatimPrefix(resolveMeetingsFolder(getSettings())))
                 if (openError) mainLog.warn('[render-loop-halted] open meetings folder failed:', openError)
               }
             : undefined,
@@ -3325,13 +3299,16 @@ function createWindow(targetDisplay?: Electron.Display): void {
     () => win,
     (win) =>
       timeBootStage(observability, 'createWindow.navigate', () => {
-        // Bounded launch evidence only. Normal onboarding never serializes renderer state to disk.
-        if (process.env.ASKTOTO_MAC_LAUNCH_GATE === '1') {
-          bindAct1DomProbe(win.webContents, {
-            expectedUrl: rendererUrl,
-            outPath: join(app.getPath('userData'), 'logs', 'act1-dom.json'),
-            audit: (summary) => auditLog('app.act1.dom', summary)
-          })
+        // QA-identity builds only. The launch-gate probe is compiled out of a release bundle.
+        if (QA_IDENTITY_BUILD) {
+          // Bounded launch evidence only. Normal onboarding never serializes renderer state to disk.
+          if (process.env.ASKTOTO_MAC_LAUNCH_GATE === '1') {
+            bindAct1DomProbe(win.webContents, {
+              expectedUrl: rendererUrl,
+              outPath: join(app.getPath('userData'), 'logs', 'act1-dom.json'),
+              audit: (summary) => auditLog('app.act1.dom', summary)
+            })
+          }
         }
         // MQA-318 / M2-0006: unconditional — never gated on ASKTOTO_MAC_LAUNCH_GATE, unlike bindAct1DomProbe
         // above. A session with app.started but no renderer.ready must always be visible in the audit log.
@@ -3349,13 +3326,14 @@ function createWindow(targetDisplay?: Electron.Display): void {
       (firstShown) =>
         timeBootStage(observability, 'createWindow.firstShow', () =>
           onboardingLive ? showForExclusiveOnboarding(firstShown) : firstShown.isVisible() || firstShown.show()
-        )
+        ),
+      containOnOneDisplay // F11: the last setBounds of the first run, before the show
     )
   const overlay = win
   let exclusiveRevealed = false
   const revealExclusiveWhenPainted = (): void => {
     if (win !== overlay || overlay.isDestroyed()) return
-    if (!onboardingExclusiveLive()) return
+    if (!exclusiveStageLive()) return
     if (exclusiveRevealed) return
     exclusiveRevealed = true
     // FITO-185-T: Electron 43+ never SFS (185-S). showInactive left Act 1 behind Finder while
@@ -3366,32 +3344,18 @@ function createWindow(targetDisplay?: Electron.Display): void {
       /* headless */
     }
   }
-  // FITO-185-Z: reassert activating show on ready-to-show / dom-ready / did-finish-load.
-  // Do NOT gate on poster decode or act1-first-paint — that was 185-Y's ~5s hide FAIL.
-  // Shell chrome (Métis + Next) is enough; poster CSS paints with first HTML frame.
-  const ACT1_SHELL_READY = `(() => {
-    try {
-      if (document.documentElement.classList.contains('act1-first-paint')) return true
-      const chrome = document.getElementById('act1-boot-chrome')
-      const next = document.getElementById('act1-boot-next') || document.querySelector('button.onboard-cta')
-      const word = document.getElementById('act1-boot-wordmark') || document.querySelector('.hero-wordmark')
-      return !!(chrome || next || word)
-    } catch {
-      return false
-    }
-  })()`
-  const pollAct1Paint = (): void => {
-    if (exclusiveRevealed || win !== overlay || overlay.isDestroyed()) return
-    // Always reassert show for exclusive — never wait on img.complete.
-    revealExclusiveWhenPainted()
-    void overlay.webContents.executeJavaScript(ACT1_SHELL_READY, true).catch(() => {
-      /* about:blank / destroyed */
-    })
-  }
+  const ACT1_SHELL_READY = ACT1_SHELL_READY_SCRIPT
+  const pollAct1Paint = createAct1PaintPoller({
+    overlay,
+    script: ACT1_SHELL_READY,
+    isCurrentOverlay: () => win === overlay,
+    isExclusiveRevealed: () => exclusiveRevealed,
+    revealExclusiveWhenPainted
+  })
   overlay.webContents.on('dom-ready', () => {
     pollAct1Paint()
   })
-  overlay.once('ready-to-show', pollAct1Paint) // never fires under paintWhenInitiallyHidden:false; the other triggers reveal Act1
+  overlay.once('ready-to-show', pollAct1Paint)
   overlay.webContents.once('did-finish-load', pollAct1Paint)
   // FITO-185-G-SHOW: hard reassert at 2s (already shown; belt-and-suspenders).
   if (onboardingLive) {
@@ -3409,45 +3373,41 @@ function createWindow(targetDisplay?: Electron.Display): void {
   applyOverlaySurfaceChrome()
 }
 
+function resizeTopFor(display: Electron.Display, layout: OverlayLayout, resting: boolean, height: number): number {
+  const metrics = getDisplayMetrics(display)
+  const margins = { topMargin: ISLAND_TOP_MARGIN, edgeMargin: RESIZE_EDGE_MARGIN }
+  return resizeTopY({ layout, islandResting: resting, anchorY: userAnchor.on(display.id), height, metrics, ...margins })
+}
+
 function resizeTo(height: number): void {
   if (!win) return
-  // Exclusive onboarding owns the display. Auto-resize must not shrink to the 880×816 card.
-  if (onboardingExclusiveLive()) {
-    applyExclusiveOnboardingStage(win)
+  // Exclusive onboarding or SSO SignInWall owns the display. Auto-resize must not shrink to a small card.
+  if (exclusiveStageLive()) {
+    if (!onboardingWindowMode.isWindowed()) applyExclusiveOnboardingStage(win)
     return
   }
-  // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
-  // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
-  // 880×1017 gray Settings sheet under the Ask bar.
-  if (settingsSurfaceOpen && !isMinimized) {
-    const display = screen.getDisplayMatching(win.getBounds())
-    const open = settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN)
-    const rect = fitSettingsSurface(open, display.workArea.height, BAR_MIN_HEIGHT, settingsContentHeight(height))
-    currentWidth = SETTINGS_WINDOW_MIN.width
-    const b = win.getBounds()
-    if (b.width === rect.width && b.height === rect.height && b.y === rect.y) return
-    win.setBounds(rect, false)
-    return
-  }
+  // Settings bounds are owned exclusively by applySettingsSurface(); skip renderer auto-resize churn.
+  if (settingsSurfaceOpen() && !isMinimized()) return
   const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(display)
   if (placement === 'right-edge') return
   const rest = overlayRestSize(layout, getDisplayMetrics(display))
   // Hide rest is a 1–8px hairline. BAR_MIN_HEIGHT (44) must never grow it into Tony's slab.
-  if (!settingsSurfaceOpen && islandResting && layout === 'hide') return
-  if (!settingsSurfaceOpen && shouldIgnoreResizeWhilePeekResting(islandResting, height, rest.height)) return
+  if (!settingsSurfaceOpen() && islandResting() && layout === 'hide') return
+  if (!settingsSurfaceOpen() && shouldIgnoreResizeWhilePeekResting(islandResting(), height, rest.height)) return
   // Clamp + reposition against the display the OVERLAY is actually on (not the cursor's). Otherwise, on a
   // laptop + external monitor of different heights, a streaming answer clamps to the wrong monitor and the
   // window jumps vertically while the cursor sits on the other screen.
   const { workArea } = display
   // OverlayPeek can still report 2–20px after restoreBarWidth. clampHeight would floor that
   // to BAR_MIN_HEIGHT 44 (880×44 Show Métis). Revealed Hide/Island stays the Ask bar.
+  const circleRest = circleRestAt(isMinimized(), layout, getSettings().overlayOrbStyle, currentWidth)
   const lifted = overlayRevealedContentHeight({
-    islandResting,
-    minimized: isMinimized,
-    settingsOpen: settingsSurfaceOpen,
-    reportedHeight: height,
+    islandResting: islandResting(),
+    minimized: isMinimized(),
+    settingsOpen: settingsSurfaceOpen(),
+    reportedHeight: overlayRestReportedHeight(height, circleRest),
     minBarHeight: ASK_REVEAL_MIN_HEIGHT_PX,
     usesHover: overlayUsesHover(layout)
   })
@@ -3456,32 +3416,32 @@ function resizeTo(height: number): void {
   if (h === b.height && currentWidth === b.width) {
     // Only remember this height for restore-on-expand when it's the real bar, not the mini-pill's
     // much shorter content — see isMinimized comment above. Never store Settings 800+ (ghost slab).
-    if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
+    if (!isMinimized() && !islandResting()) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
     return // idempotent — skip a no-op setBounds (belt-and-braces with the renderer-side resize dedup)
   }
-  if (!isMinimized && !islandResting) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
+  if (!isMinimized() && !islandResting()) lastBarHeight = rememberBarContentHeight(h, lastBarHeight)
   // Resting hide/island stay at hoverRestTop (island hit). Revealed chrome sits at islandSafeTop
-  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick.
-  const metrics = getDisplayMetrics(display)
-  const y = islandResting ? hoverRestTop(metrics) : topClamp(layout, metrics, ISLAND_TOP_MARGIN)
+  // (below the notch). Do not fight macOS by writing y=0 on the full bar every tick. A dragged Bar keeps userAnchorY.
+  const y = resizeTopFor(display, layout, islandResting(), h)
   // When the width changes (collapse to / expand from the mini-pill), recenter around the old midpoint
   // so the overlay stays put; otherwise keep the left edge. Clamp x into the work area either way.
   const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, RESIZE_EDGE_MARGIN)
   win.setBounds({ x, y, width: currentWidth, height: h }, false)
+  if (circleRest) orbDrag.resized()
 }
 
 /** Collapse to / expand from the control mini-pill by switching the window width; the renderer's
  *  auto-resize then settles the height to whichever surface is shown. */
 function setMinimizedWidth(narrow: boolean): void {
-  if (onboardingExclusiveLive()) return
+  orbDrag.end() // a collapse/expand is a non-drag window change: it clears a lost drag end
+  if (exclusiveStageLive()) return
   // Hide/Island: ignore collapse. Do not grow a pill and do not jump layout to Bar.
   if (narrow && !overlayAllowsMinimize(liveOverlayLayout())) return
   // Flip BEFORE resizeTo so the pill's own resize reports (while narrow) never clobber lastBarHeight,
   // and so expanding restores the last real bar height instead of the pill's tiny one.
   if (narrow) {
-    if (settingsSurfaceOpen) leaveSettingsSurface()
-    islandResting = false
-    isMinimized = true
+    if (settingsSurfaceOpen()) leaveSettingsSurface()
+    applyOverlayChrome({ type: 'minimize' })
     applyHideClickThrough()
     // Circle rest is the 41 host. A Settings-tall lastBarHeight was the gray box under Jarvis.
     const circleRest = minimizedCircleRestBounds({
@@ -3490,6 +3450,18 @@ function setMinimizedWidth(narrow: boolean): void {
     })
     if (circleRest) {
       currentWidth = circleRest.width
+      const r = orbPositionMemory.restore(
+        screen.getAllDisplays(),
+        circleRest.width,
+        circleRest.height,
+        RESIZE_EDGE_MARGIN
+      )
+      if (r && win && !win.isDestroyed()) {
+        userAnchor.set(r.y, r.displayId)
+        win.setBounds({ x: r.x, y: r.y, width: circleRest.width, height: circleRest.height }, false)
+        orbDrag.resized()
+        return
+      }
       resizeTo(circleRest.height)
       return
     }
@@ -3497,8 +3469,8 @@ function setMinimizedWidth(narrow: boolean): void {
     resizeTo(rememberBarContentHeight(lastBarHeight, BAR_IDLE_HEIGHT_PX))
     return
   }
-  const leavingPill = isMinimized
-  isMinimized = false
+  const leavingPill = isMinimized()
+  applyOverlayChrome({ type: 'expand-pill' })
   // Leaving the pill on Hide/island with the pointer outside the island/bar must PARK the rest
   // (Tony live: 560×103 stub at Y=39). The pill itself is not the bar.
   if (
@@ -3523,10 +3495,6 @@ function setMinimizedWidth(narrow: boolean): void {
  */
 // Top margin (px) for BAR chrome. Hide/island ignore this and park at bounds.y (hover rest).
 const ISLAND_TOP_MARGIN = 8
-// Top margin (px) for the ONE-TIME initial window placement in createWindow — deliberately larger than
-// ISLAND_TOP_MARGIN so a freshly-launched window doesn't appear jammed against the very top edge before
-// the user has ever triggered the auto-hide anchor.
-const TOP_CENTER_MARGIN_PX = 24
 // Edge margin (px) resizeTo keeps clear on every side while sliding/recentering a growing or narrowing
 // bar — small breathing room from the raw screen edge, distinct from ISLAND_TOP_MARGIN (the auto-hide
 // anchor's OWN resting position, which intentionally sits closer to y=0).
@@ -3631,7 +3599,7 @@ function applyRightEdgeBounds(
 ): Electron.Rectangle {
   const rect = rightEdgeBounds(surface, display, layout)
   currentWidth = rect.width
-  userAnchorY = rect.y
+  userAnchor.set(null) // the sidecar's y is not a top-center anchor
   if (!win || win.isDestroyed()) return rect
   if (surface === 'open') {
     const b = win.getBounds()
@@ -3650,10 +3618,20 @@ function applyRightEdgeBounds(
   return rect
 }
 
+const pointerDisplayFollower = createPointerDisplayFollower<Electron.Display>()
 function overlayCursorWatchWanted(): boolean {
-  if (onboardingExclusiveLive()) return false
+  if (exclusiveStageLive()) return false
   try {
-    return shouldWatchOverlayCursor(process.platform, getSettings().onboardingDone, liveOverlayLayout())
+    const d = getSettings().onboardingDone
+    return (
+      shouldWatchOverlayCursor(process.platform, d, liveOverlayLayout()) ||
+      shouldWatchForPointerDisplayFollow({
+        platform: process.platform,
+        onboardingDone: d,
+        pinnedDisplay: displayTarget.pinned(),
+        displayCount: screen.getAllDisplays().length
+      })
+    )
   } catch {
     return false
   }
@@ -3661,20 +3639,66 @@ function overlayCursorWatchWanted(): boolean {
 
 function stopOverlayCursorWatch(): void {
   if (overlayCursorWatchTimer) {
-    clearInterval(overlayCursorWatchTimer)
+    clearTimeout(overlayCursorWatchTimer)
     overlayCursorWatchTimer = null
   }
   overlayCursorWatchHovering = false
   overlayCursorWatchHeldCursor = null
   overlayCursorWatchEnteredAt = null
+  overlayCursorWatchLastPoint = null
+  overlayCursorWatchLastGeometryAt = 0
+  pointerDisplayFollower.reset()
   cancelOverlayLeavePark()
+}
+
+/** One cursor sample. A still pointer returns the next delay without getBounds or getSettings. */
+function sampleOverlayCursorWatch(): number | null {
+  if (!win || win.isDestroyed()) {
+    stopOverlayCursorWatch()
+    return null
+  }
+  let cursor: { x: number; y: number }
+  try {
+    cursor = screen.getCursorScreenPoint()
+  } catch {
+    return CURSOR_WATCH_INTERVAL_MS
+  }
+  const now = performance.now()
+  const schedule = cursorWatchSchedule({
+    cursor,
+    previous: overlayCursorWatchLastPoint,
+    now,
+    lastGeometryAt: overlayCursorWatchLastGeometryAt,
+    dwellArmed: overlayCursorWatchEnteredAt !== null
+  })
+  overlayCursorWatchLastPoint = cursor
+  if (!schedule.geometry) return schedule.delayMs
+  overlayCursorWatchLastGeometryAt = now
+  try {
+    tickOverlayCursorWatch()
+  } catch {
+    /* one bad sample must not retire the watch */
+  }
+  if (!win || win.isDestroyed() || !overlayCursorWatchWanted()) {
+    stopOverlayCursorWatch()
+    return null
+  }
+  return schedule.delayMs
+}
+
+function armOverlayCursorWatch(delayMs: number): void {
+  overlayCursorWatchTimer = setTimeout(() => {
+    overlayCursorWatchTimer = null
+    const next = sampleOverlayCursorWatch()
+    if (next !== null) armOverlayCursorWatch(next)
+  }, delayMs)
+  overlayCursorWatchTimer.unref?.()
 }
 
 function startOverlayCursorWatch(): void {
   stopOverlayCursorWatch()
   if (!overlayCursorWatchWanted() || !win || win.isDestroyed()) return
-  overlayCursorWatchTimer = setInterval(() => tickOverlayCursorWatch(), CURSOR_WATCH_INTERVAL_MS)
-  overlayCursorWatchTimer.unref?.()
+  armOverlayCursorWatch(CURSOR_WATCH_INTERVAL_MS)
 }
 
 function tickOverlayCursorWatch(): void {
@@ -3682,9 +3706,10 @@ function tickOverlayCursorWatch(): void {
     stopOverlayCursorWatch()
     return
   }
+  if (win.isMinimized()) return // a window the person minimized is not revealed by hovering the top edge
   // The Reader is a document the user opened (spec v3 §6): no leave-park, unhovered auto-park or dwell park
   // applies to it. It parks only on an explicit Hide, Escape, the hotkey, the tray or a window blur.
-  if (!islandResting && rightEdgeSession.readerPending()) {
+  if (!islandResting() && rightEdgeSession.readerPending()) {
     overlayCursorWatchEnteredAt = null
     return
   }
@@ -3692,27 +3717,58 @@ function tickOverlayCursorWatch(): void {
   // pointer is in the top-edge strip, fall through: that pointer is a hover, so
   // reveal instead of stalling on the ghost until the mouse leaves.
   if (healHideGhostSlab()) return noteOverlay('cursor-watch')
-  if (settingsSurfaceOpen) {
+  // A parked strip is never Settings: let it re-expand.
+  if (settingsSurfaceOpen() && islandResting()) leaveSettingsSurface()
+  if (settingsSurfaceOpen()) {
     overlayCursorWatchEnteredAt = null
     return
   }
-  const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
+  const windowVisible = win.isVisible()
+  const cursor = screen.getCursorScreenPoint()
+  let bounds = win.getBounds()
+  const display = syncOverlayToPointerDisplay({
+    follower: pointerDisplayFollower,
+    now: performance.now(),
+    screen,
+    pinnedDisplay: displayTarget.pinned(),
+    windowDisplay: screen.getDisplayMatching(bounds),
+    cursor,
+    layout,
+    islandResting: islandResting(),
+    windowVisible,
+    settingsSurfaceOpen: settingsSurfaceOpen(),
+    windowMinimized: win.isMinimized(),
+    bounds,
+    moveParked: (d) => {
+      const p = parkedOverlayBounds(layout, d)
+      currentWidth = p.width
+      commitParkedOverlayBounds(p)
+      if (win) bounds = win.getBounds()
+    },
+    moveBar: (d, b) => {
+      const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN)
+      const r = { ...pos, width: b.width, height: b.height }
+      if (win) {
+        win.setBounds(r, false)
+        win.setBounds(r, false)
+        bounds = win.getBounds()
+      }
+    }
+  })
+  if (!overlayUsesHover(layout)) return
   const placement = resolvedOverlayPlacementForDisplay(display)
   const rest = overlayHoverRestRect(layout, display)
-  const windowVisible = win.isVisible()
-  const bounds = win.getBounds()
-  const cursor = screen.getCursorScreenPoint()
   // An explicit Hide parks under the pointer. Reopening from the zone it is still in would undo the Hide.
-  if (overlayParkLatched && islandResting && pointInRect(cursor, rest)) return
-  overlayParkLatched = false
+  if (overlayParkLatched() && islandResting() && pointInRect(cursor, rest)) return
+  applyOverlayChrome({ type: 'clear-latch' })
   // overlayCursorWatchHovering is the OS-hover latch: main saw the cursor in the
   // strip or on the bar since the last park. Only a latched reveal parks on leave.
   const step = overlayWatchStep({
     cursor,
     restRect: rest,
     revealedRect: bounds,
-    islandResting,
+    islandResting: islandResting(),
     windowVisible,
     osHoverSeen: overlayCursorWatchHovering,
     hugStub: isIncompleteAskReveal(bounds),
@@ -3720,19 +3776,31 @@ function tickOverlayCursorWatch(): void {
     holdRegion: placement === 'right-edge' ? rightEdgeAnchors.hold(display, cursor) : undefined,
     placement
   })
-  if (islandResting || step.osHoverSeen) rightEdgeUnhoveredRevealAt = null
+  if (islandResting() || step.osHoverSeen) rightEdgeUnhoveredRevealAt = null
   // Polling previously bypassed the renderer's 150ms dwell and sent reveal-now on the first tick.
   // A quick menu-bar crossing therefore flashed the whole bar open. Measure continuous native
   // hover before latching it; a leave resets this below. Already-visible reentry stays immediate. OD-23 dwell.
-  if (step.action === 'restore' && (islandResting || !windowVisible)) {
+  if (step.action === 'restore' && (islandResting() || !windowVisible)) {
+    // On the interactive top-center Liquid-Morph Pill, hovering the right satellite record circle must
+    // never auto-expand the full bar so the user can calmly click the circle to start/stop recording.
+    if (
+      islandResting() &&
+      placement !== 'right-edge' &&
+      layout === 'island' &&
+      cursor.x >= bounds.x + Math.round(bounds.width * 0.7) &&
+      cursor.x <= bounds.x + bounds.width + 8
+    ) {
+      overlayCursorWatchEnteredAt = null
+      return
+    }
     const now = performance.now()
     overlayCursorWatchEnteredAt ??= now
-    if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement)) return
+    if (now - overlayCursorWatchEnteredAt < cursorRevealDwellMs(placement, layout)) return
   }
   overlayCursorWatchEnteredAt = null
   overlayCursorWatchHovering = step.osHoverSeen
   if (step.action === 'restore') {
-    const restoredFromParkedRail = islandResting
+    const restoredFromParkedRail = islandResting()
     cancelOverlayLeavePark()
     // A pointer reveal opens the island, never a parked Reader: the Reader ignores the pointer, so it would
     // stay open with nothing to park it. The page keeps the Reader for the next explicit reveal.
@@ -3770,7 +3838,7 @@ function tickOverlayCursorWatch(): void {
     rightEdgeUnhoveredRevealAt = null
     notifyOverlayCursorHover(false)
   }
-  overlayCursorWatchHeldCursor = overlayCursorWatchHovering && !islandResting ? cursor : null
+  overlayCursorWatchHeldCursor = overlayCursorWatchHovering && !islandResting() ? cursor : null
   /* stay / leave-ignored: never setBounds on a stay tick — that was the 40fps hide/reveal stutter */
 }
 
@@ -3794,7 +3862,7 @@ function scheduleOverlayLeavePark(): void {
   if (overlayLeaveParkTimer) return
   overlayLeaveParkTimer = setTimeout(() => {
     overlayLeaveParkTimer = null
-    if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen) return
+    if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen()) return
     if (pointerInIslandOrBar()) return
     parkOverlayAfterHideSpring()
     noteOverlay('cursor-watch')
@@ -3811,10 +3879,10 @@ function pointerInIslandOrBar(opts?: { ignoreWindow?: boolean }): boolean {
   const cursor = screen.getCursorScreenPoint()
   if (pointInRect(cursor, rest)) return true
   // The pill window is not the bar. Expanding it must not count as "pointer in bar".
-  if (opts?.ignoreWindow || isMinimized || islandResting) return false
+  if (opts?.ignoreWindow || isMinimized() || islandResting()) return false
   const bounds = win.getBounds()
   // A Settings-tall ghost is not the Ask bar. (900, 600) over 880×1017 must still park 8×2.
-  if (isSettingsTallHeight(bounds.height) && !settingsSurfaceOpen) return false
+  if (isSettingsTallHeight(bounds.height) && !settingsSurfaceOpen()) return false
   const placement = resolvedOverlayPlacementForDisplay(display)
   return (
     decideCursorWatch({
@@ -3833,18 +3901,18 @@ function pointerInIslandOrBar(opts?: { ignoreWindow?: boolean }): boolean {
  * Fresh launch and mouse-away park 8×2. Expand Métis is Bar-only.
  */
 function healHideGhostSlab(): boolean {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return false
   const layout = liveOverlayLayout()
   if (!overlayUsesHover(layout)) return false
   // Circle pill is Bar-only. Hide + Expand Métis is the 880×1017 ghost.
-  if (isMinimized) {
-    if (settingsSurfaceOpen) leaveSettingsSurface()
-    isMinimized = false
+  if (isMinimized()) {
+    if (settingsSurfaceOpen()) leaveSettingsSurface()
+    applyOverlayChrome({ type: 'clear-minimized' })
     return parkOverlayAfterHideSpring()
   }
   // Parked Hide/Island with a leftover Settings-tall window (launch activate slab).
   // A refused park (pointer in the strip) returns false so the tick can reveal.
-  if (!settingsSurfaceOpen && islandResting && isSettingsTallHeight(win.getBounds().height)) {
+  if (!settingsSurfaceOpen() && islandResting() && isSettingsTallHeight(win.getBounds().height)) {
     return parkOverlayAfterHideSpring()
   }
   return false
@@ -3852,15 +3920,16 @@ function healHideGhostSlab(): boolean {
 
 /** Returns true only when the window was actually parked on this call. */
 function parkOverlayAfterHideSpring(force = false): boolean {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return false
-  if (settingsSurfaceOpen) return false
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return false
+  if (settingsSurfaceOpen() || (overlayPinned() && !force)) return false
+  if (force) applyOverlayChrome({ type: 'drop-pin' })
   // Do not refuse park because the hover latch is stuck. If the pointer is
   // still on the bar or the top-edge strip, stay. An explicit dock close is the exception: its cursor
   // remains inside the disappearing drawer until after the exit spring, so refusing to park would leave
   // a 360px transparent hit target on screen despite the renderer showing only the 52px rail.
   if (!force && pointerInIslandOrBar()) return false
   if (
-    !islandResting &&
+    !islandResting() &&
     resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge' &&
     !rightEdgeSession.parkAllowed(force ? 'explicit' : 'pointer-leave')
   )
@@ -3872,8 +3941,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   const before = win.getBounds()
   const park = parkedOverlayBounds(layout, display)
   currentWidth = park.width
-  islandResting = true
-  userAnchorY = park.y
+  applyOverlayChrome({ type: 'begin-park' })
   try {
     win.setMinimumSize(1, 1)
   } catch {
@@ -3883,9 +3951,10 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   commitParkedOverlayBounds(park)
   overlayCursorWatchHovering = false
   rightEdgeUnhoveredRevealAt = null
-  // A forced park is an explicit Hide. It latches only while the pointer is in the reveal band: a pointer
-  // already elsewhere has left the band, so its next approach reveals at once.
-  overlayParkLatched = force && pointInRect(screen.getCursorScreenPoint(), overlayHoverRestRect(layout, display))
+  applyOverlayChrome({
+    type: 'latch-park',
+    latched: force && pointInRect(screen.getCursorScreenPoint(), overlayHoverRestRect(layout, display))
+  })
   applyHideClickThrough()
   // Hide rest is an always-on invisible hairline. Tray hide() must not leave
   // the LSUIElement window gone — hover still needs a live window + watch.
@@ -3894,6 +3963,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
   } catch {
     /* headless */
   }
+  setCoachOverlayVisible(false)
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') notifyOverlayCursorHover(false, false, true)
   if (before.width !== park.width || before.height !== park.height || before.y !== park.y) {
     mainLog.info(
@@ -3907,23 +3977,30 @@ function parkOverlayAfterHideSpring(force = false): boolean {
 function applyHideClickThrough(): void {
   if (!win || win.isDestroyed()) return
   try {
-    win.setIgnoreMouseEvents(overlayClickThrough())
+    const pointer = overlayPointerNow()
+    win.setIgnoreMouseEvents(pointer.ignore, pointer.forward ? { forward: true } : undefined)
   } catch {
     /* headless */
   }
 }
-
-function overlayClickThrough(): boolean {
-  return (
-    !!win &&
-    !settingsSurfaceOpen &&
-    islandResting &&
-    parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(win.getBounds())) === 'hide' &&
-    !isMinimized &&
-    !onboardingExclusiveLive()
-  )
+const overlayClickThrough = (): boolean => overlayPointerNow().ignore
+const overlayClickThroughForward = (): boolean => overlayPointerNow().forward
+function overlayPointerNow(): ReturnType<typeof overlayMouseIgnore> {
+  const live = win && !win.isDestroyed() ? win : null
+  const hide =
+    !!live &&
+    !settingsSurfaceOpen() &&
+    islandResting() &&
+    !isMinimized() &&
+    !exclusiveStageLive() &&
+    parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(live.getBounds())) === 'hide'
+  return overlayMouseIgnore({
+    platform: process.platform,
+    hideClickThrough: hide,
+    pointerOverAir: overlayPointerOverAir,
+    onboardingLive: exclusiveStageLive()
+  })
 }
-
 /**
  * Re-park after a layout switch. It is not an explicit Hide, so it never carries an earlier Hide's park
  * latch: a pointer that reaches the new park's reveal band before any watch tick sampled it away reveals.
@@ -3933,10 +4010,8 @@ function parkOverlayForLayoutChange(): void {
   const display = screen.getDisplayMatching(win.getBounds())
   const park = parkedOverlayBounds(liveOverlayLayout(), display)
   overlayCursorWatchHovering = false
-  overlayParkLatched = false
   currentWidth = park.width
-  islandResting = true
-  userAnchorY = park.y
+  applyOverlayChrome({ type: 'layout-park' })
   commitParkedOverlayBounds(park)
   notifyOverlayCursorHover(false, false, resolvedOverlayPlacementForDisplay(display) === 'right-edge')
 }
@@ -3945,44 +4020,39 @@ function parkOverlayForLayoutChange(): void {
  * remains for renderer compatibility; top-center preserves the existing notch-aware behavior. */
 function anchorTopCenter(): void {
   if (!win) return
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     applyExclusiveOnboardingStage(win)
     return
   }
   // Hide/island already parked: re-apply the rest rect. Do not slide a hide rest down to
   // islandSafeTop (~39) — that was the 560×103 stub at Y=39.
-  if (islandResting && overlayUsesHover(liveOverlayLayout())) {
+  if (islandResting() && overlayUsesHover(liveOverlayLayout())) {
     overlayCursorWatchHovering = false
     parkOverlayAfterHideSpring()
     return
   }
   const display = screen.getDisplayMatching(win.getBounds())
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
-    applyRightEdgeBounds(islandResting ? 'rest' : 'open', display)
+    applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
   const b = win.getBounds()
   const { x, y } = overlayPositionForDisplay(b.width, b.height, liveOverlayLayout(), display, ISLAND_TOP_MARGIN)
-  userAnchorY = y // resizeTo slides against this, so a growing bar returns to the top edge when it shrinks
+  userAnchor.set(y) // resizeTo slides against this, so a growing bar returns to the top edge when it shrinks
   win.setBounds({ x, y, width: b.width, height: b.height }, false)
 }
 
 /** Reveal from the auto-hide peek: widen to the full bar and grow height downward from the same
  *  safe Y. Leave collapse is the inverse (resizeTo with peek height, same Y). */
 function restoreBarWidth(): void {
-  if (!win || onboardingExclusiveLive()) return
+  if (!win || exclusiveStageLive()) return
   // Do not un-park Hide just to bounce off Settings. That left islandResting
   // false on a 880×1017 slab so mouse-away could not park 8×2.
-  if (settingsSurfaceOpen) return
+  if (settingsSurfaceOpen()) return
   cancelOverlayLeavePark()
-  overlayParkLatched = false
-  islandResting = false
+  applyOverlayChrome({ type: 'reveal' })
   applyHideClickThrough()
-  try {
-    win.setAlwaysOnTop(true, 'screen-saver')
-  } catch {
-    /* headless */
-  }
+  applyOverlayAlwaysOnTop(win)
   const display = screen.getDisplayMatching(win.getBounds())
   const b = win.getBounds()
   const layout = liveOverlayLayout()
@@ -4000,22 +4070,24 @@ function restoreBarWidth(): void {
       : rememberBarContentHeight(Math.max(lastBarHeight, BAR_HEIGHT), BAR_IDLE_HEIGHT_PX)
     if (isSettingsTallHeight(revealedHeight))
       revealedHeight = overlayUsesHover(layout) ? ASK_REVEAL_MIN_HEIGHT_PX : BAR_IDLE_HEIGHT_PX
-    const wasBarWidth = currentWidth === BAR_WIDTH
-    currentWidth = BAR_WIDTH
-    const y = topClamp(liveOverlayLayout(), getDisplayMetrics(display), ISLAND_TOP_MARGIN)
-    const x = wasBarWidth ? b.x : recenterXForWidth(b.x, b.width, BAR_WIDTH, display.workArea, 0)
-    next = { x, y, width: BAR_WIDTH, height: revealedHeight }
+    const barWidth = Math.min(BAR_WIDTH, Math.max(320, display.workArea.width - 16))
+    const wasBarWidth = currentWidth === barWidth
+    currentWidth = barWidth
+    const y = resizeTopFor(display, liveOverlayLayout(), false, revealedHeight)
+    const x = wasBarWidth ? b.x : recenterXForWidth(b.x, b.width, barWidth, display.workArea, 0)
+    next = { x, y, width: barWidth, height: revealedHeight }
   }
+  setCoachOverlayVisible(true)
   revealOverlaySurface(win, next, applyOverlaySurfaceChrome)
 }
 
 function repairOverlayBoundsForReveal(): void {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return
   const b = win.getBounds()
   const display = screen.getDisplayMatching(b)
   // Right-edge rects lie inside the work area by construction; a generic height clamp would cut the drawer.
-  if (!settingsSurfaceOpen && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
-    applyRightEdgeBounds(islandResting ? 'rest' : 'open', display)
+  if (!settingsSurfaceOpen() && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
+    applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
   const { workArea } = display
@@ -4038,33 +4110,28 @@ function repairOverlayBoundsForReveal(): void {
  * Closing Settings calls leaveSettingsSurface then setWindowMode, which re-parks Hide/Island.
  */
 function applySettingsSurface(): void {
-  if (!win || win.isDestroyed() || onboardingExclusiveLive()) return
-  settingsSurfaceOpen = true
-  islandResting = false
-  isMinimized = false
-  currentWidth = SETTINGS_WINDOW_MIN.width
-  try {
-    win.setMinimumSize(SETTINGS_WINDOW_MIN.width, SETTINGS_WINDOW_MIN.height)
-  } catch {
-    /* headless */
-  }
-  const display = screen.getDisplayMatching(win.getBounds())
-  const rect = fitSettingsSurface(
+  if (!win || win.isDestroyed() || exclusiveStageLive()) return
+  applyOverlayChrome({ type: 'open-settings' })
+  const display = displayTarget.current()
+  const base = fitSettingsSurface(
     settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN),
     display.workArea.height,
     BAR_MIN_HEIGHT
   )
-  openOverlaySettingsSurface(win, rect, applyOverlaySurfaceChrome)
+  const rect = {
+    ...base,
+    height: settingsOpenedHeight(960, base.height, Math.max(base.height, display.workArea.height - 48))
+  }
+  currentWidth = rect.width
+  openOverlaySettingsSurface(win, rect, applyOverlaySurfaceChrome, display.workArea.height)
   applyHideClickThrough()
 }
 
 function leaveSettingsSurface(): void {
-  settingsSurfaceOpen = false
+  const hover = overlayUsesHover(liveOverlayLayout())
+  applyOverlayChrome({ type: 'leave-settings', hover })
   lastBarHeight = rememberBarContentHeight(lastBarHeight, BAR_IDLE_HEIGHT_PX)
-  if (overlayUsesHover(liveOverlayLayout())) {
-    islandResting = true
-    startOverlayCursorWatch()
-  }
+  if (hover) startOverlayCursorWatch()
   if (!win || win.isDestroyed()) return
   try {
     win.setMinimumSize(1, 1)
@@ -4078,15 +4145,14 @@ function leaveSettingsSurface(): void {
 // settings renders as a panel under the bar now, so the window only ever lives in 'bar' mode.
 function setWindowMode(): void {
   if (!win) return
-  if (onboardingExclusiveLive()) {
+  if (exclusiveStageLive()) {
     applyExclusiveOnboardingStage(win)
     return
   }
-  if (islandResting) {
+  if (islandResting()) {
     const display = screen.getDisplayMatching(win.getBounds())
     const park = parkedOverlayBounds(liveOverlayLayout(), display)
     currentWidth = park.width
-    userAnchorY = park.y
     commitParkedOverlayBounds(park)
     applyHideClickThrough()
     applyOverlaySurfaceChrome()
@@ -4107,7 +4173,7 @@ function setWindowMode(): void {
     /* headless */
   }
   try {
-    win.setOpacity(hideParkWindowOpacity(liveOverlayLayout(), islandResting && !isMinimized))
+    win.setOpacity(hideParkWindowOpacity(liveOverlayLayout(), islandResting() && !isMinimized()))
   } catch {
     /* headless / lifted placement stub */
   }
@@ -4116,15 +4182,16 @@ function setWindowMode(): void {
     return
   }
   const nextHeight = clampHeight(height, workArea.height)
-  const position = { x: recenterXForWidth(b.x, b.width, currentWidth, workArea, 16), y: b.y }
-  win.setBounds({ ...position, width: currentWidth, height: nextHeight }, false)
+  const y = resizeTopFor(display, liveOverlayLayout(), islandResting(), nextHeight) // not Settings' b.y
+  const x = recenterXForWidth(b.x, b.width, currentWidth, workArea, 16)
+  win.setBounds({ x, y, width: currentWidth, height: nextHeight }, false)
 }
 
 const reveals = createRevealTrace({
   audit: auditLog,
   window: () => win,
   layout: liveOverlayLayout,
-  parked: () => islandResting
+  parked: () => islandResting()
 })
 
 /** Self-heal a null `win` (e.g. a one-time createWindow() throw during boot) by retrying the window
@@ -4160,7 +4227,7 @@ const rightEdgeSession = createRightEdgeSession({
  *  the page crossfades once its report is answered (spec v3 §6). A parked window keeps its rest. */
 function applyRightEdgeReaderBounds(reader: boolean): void {
   if (reader) cancelOverlayLeavePark()
-  if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen) return
+  if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen()) return
   const display = screen.getDisplayMatching(win.getBounds())
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') applyRightEdgeBounds('open', display)
 }
@@ -4168,7 +4235,18 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
 /** A window blur parks an open Reader, like an explicit Hide. A tray click blurs the window first, so the tray
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
-  if (!win || win.isDestroyed() || islandResting || !rightEdgeSession.readerPending()) return
+  if (!win || win.isDestroyed() || islandResting()) return
+  const topCenterHide =
+    resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) !== 'right-edge' &&
+    shouldParkHideLayoutOnBlur({
+      layout: liveOverlayLayout(),
+      islandResting: islandResting(),
+      settingsOpen: settingsSurfaceOpen(),
+      exclusiveStage: exclusiveStageLive(),
+      listening: isMeetingListening(),
+      minimized: isMinimized()
+    })
+  if (!rightEdgeSession.readerPending() && !topCenterHide) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
@@ -4186,7 +4264,7 @@ function currentRightEdgeSurface(): RightEdgeSurfaceState {
   const state = rightEdgeSurfaceState({
     placement: liveOverlayPlacement(),
     layout: liveOverlayLayout(),
-    resting: islandResting,
+    resting: islandResting(),
     metrics,
     otherDisplays: others,
     anchor
@@ -4214,7 +4292,7 @@ function noteOverlay(cause: OverlayTransitionCause): void {
     layout: liveOverlayLayout()
   }
   const detail = `bounds=${b.width}x${b.height}@(${b.x},${b.y}) cursor=(${c.x},${c.y})`
-  if (islandResting || !win.isVisible()) overlayRevealLog.parked(cause, context, detail)
+  if (islandResting() || !win.isVisible()) overlayRevealLog.parked(cause, context, detail)
   else overlayRevealLog.revealed(cause, context, detail)
 }
 
@@ -4245,26 +4323,24 @@ function showForConfirm(w: BrowserWindow): void {
 }
 
 /**
- * FITO-185-P / FITO-185-T: first-run exclusive tour must activate. Bounds-only exclusive
- * (no SFS on Electron 43+, FITO-185-S) stayed behind Finder with showInactive — Tony FAIL
- * cf2f67d: music + forever Loading, desktop visible, no lady+planet. Allowed second
- * exception beside showForAsk; enforced by no-show-steals-focus.contract.test.ts.
+ * FITO-185: exclusive tour must activate (cf2f67d). Second show() beside showForAsk.
  */
+// biome-ignore format: index.ts is at its line ceiling
 function showForExclusiveOnboarding(w: BrowserWindow): void {
   applyOverlayAlwaysOnTop(w)
-  try {
-    w.setOpacity(1)
-    w.moveTop()
-  } catch {
-    /* headless */
-  }
-  w.show()
-  w.focus()
+  if (onboardingWindowMode.isWindowed()) { try { w.show(); w.focus() } catch {} return }
+  try { w.moveTop() } catch { /* headless */ }
+  presentExclusiveOnboarding(w, () => { w.show(); w.focus() }, () => {
+    const display = screen.getDisplayMatching(w.getBounds())
+    reconcileExclusiveOnboardingBounds(w, display)
+    return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
+  })
 }
 
 function sendHotkey(action: HotkeyAction): void {
   const w = ensureWindow()
-  if (!w) return
+  if (!w || (action === 'toggle-listen' && !isMeetingListening() && !meetingAutoStart.acceptToggle())) return
+  const listeningActive = isMeetingListening()
   if (action === 'settings') applySettingsSurface()
   if (action === 'settings') {
     if (!w.isVisible()) w.showInactive()
@@ -4285,10 +4361,10 @@ function sendHotkey(action: HotkeyAction): void {
       if (timeout) clearTimeout(timeout)
       w.removeListener('show', routeAfterShow)
       w.removeListener('restore', routeAfterShow)
-      if (listeningActive) return
+      if (isMeetingListening()) return
       const frame = currentMainActivationFrame()
       if (!frame || !meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)) return
-      w.webContents.send(IPC.hotkey, action)
+      w.webContents.send(IPC.hotkey, action), meetingAutoStart.noteDelivered()
     }
     w.once('show', routeAfterShow)
     w.once('restore', routeAfterShow)
@@ -4303,16 +4379,16 @@ function sendHotkey(action: HotkeyAction): void {
     }
     return
   }
-  if (!w.isVisible() || islandResting) {
+  if (!w.isVisible() || islandResting()) {
     // The ask hotkey opens the composer, so it reveals the island even over a parked Reader.
-    if (action === 'ask' && islandResting) rightEdgeSession.noteIslandReveal()
+    if (action === 'ask' && islandResting()) rightEdgeSession.noteIslandReveal()
     reveal('hotkey', { focus: action === 'ask' })
   }
   if (action === 'toggle-listen' && !listeningActive) {
     const frame = currentMainActivationFrame()
     if (frame) meetingStartActivationAuthority.mint(frame, MEETING_START_ACTION)
   }
-  w.webContents.send(IPC.hotkey, action)
+  w.webContents.send(IPC.hotkey, (action === 'toggle-listen' && meetingAutoStart.noteDelivered(), action))
 }
 
 // Tie-breaker for persistCrash's filename: two crashes landing in the same millisecond (e.g. a renderer
@@ -4383,7 +4459,7 @@ function legacyReveal(reason: RevealReason, options: { focus: boolean }): void {
 /** A keyboard/tray/relaunch reveal of the right-edge dock opens the page's drawer too (never a stretched
  *  rail) and parks again once the pointer stays away. Top-center reveals are unchanged. */
 function revealRightEdgeDockInPage(): void {
-  if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen || !overlayUsesHover(liveOverlayLayout()))
+  if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen() || !overlayUsesHover(liveOverlayLayout()))
     return
   if (resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) !== 'right-edge') return
   if (!overlayCursorWatchTimer) startOverlayCursorWatch()
@@ -4393,8 +4469,13 @@ function revealRightEdgeDockInPage(): void {
 }
 
 /** Keyboard/tray/relaunch reveal of top-center Hide/Island: the page paints it; main holds it until a pointer visits and leaves. */
+function handoffVisibleCoachEdge(): void {
+  if (!authStatus().signedIn || getSettings().liveCoach !== true) return
+  handoffCoachEdge(BrowserWindow.getAllWindows())
+}
+
 function revealTopCenterHoverInPage(): void {
-  if (!win || win.isDestroyed() || islandResting || settingsSurfaceOpen || !overlayUsesHover(liveOverlayLayout()))
+  if (!win || win.isDestroyed() || islandResting() || settingsSurfaceOpen() || !overlayUsesHover(liveOverlayLayout()))
     return
   if (resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge') return
   if (!overlayCursorWatchTimer) startOverlayCursorWatch()
@@ -4407,9 +4488,10 @@ const revealController = createRevealController({
   legacyReveal,
   presenterState,
   cancelPendingRepark: cancelOverlayLeavePark,
+  handoffCoachEdge: handoffVisibleCoachEdge,
   restoreInteractiveLayout: () => {
-    if (settingsSurfaceOpen) leaveSettingsSurface()
-    isMinimized = false
+    if (settingsSurfaceOpen()) leaveSettingsSurface()
+    applyOverlayChrome({ type: 'clear-minimized' })
     restoreBarWidth()
     revealRightEdgeDockInPage()
     revealTopCenterHoverInPage()
@@ -4417,6 +4499,7 @@ const revealController = createRevealController({
   repairOffscreenBounds: repairOverlayBoundsForReveal,
   disableClickThrough: () => {
     try {
+      overlayPointerOverAir = false
       win?.setIgnoreMouseEvents(false)
     } catch {
       /* headless */
@@ -4429,6 +4512,8 @@ function reveal(reason: RevealReason, options: { focus?: boolean } = {}): void {
   reveals.trace(reason, () => {
     revealController.reveal(reason, options)
   })
+  // Only follow a reveal that actually showed the overlay (a boot-time or missing-window reveal is ignored).
+  setCoachOverlayVisible(Boolean(win && !win.isDestroyed() && win.isVisible()))
   noteOverlay(reason === 'hotkey' ? 'hotkey' : 'toggle') // tray, relaunch, activate, notification: a show request
 }
 
@@ -4438,7 +4523,7 @@ function writeSmokeParkState(w: Electron.BrowserWindow): void {
       join(app.getPath('userData'), 'smoke-park-state.json'),
       JSON.stringify({
         at: Date.now(),
-        parked: islandResting === true,
+        parked: islandResting() === true,
         visible: !w.isDestroyed() && w.isVisible(),
         layout: liveOverlayLayout()
       })
@@ -4457,7 +4542,7 @@ function handleSmokeReopenProbe(commandLine: readonly string[]): boolean {
   const w = ensureWindow()
   if (!w) return true
   // HIST leaves Settings/History surfaces that refuse park; clear before force-park.
-  if (settingsSurfaceOpen) leaveSettingsSurface()
+  if (settingsSurfaceOpen()) leaveSettingsSurface()
   if (action === 'park-window' || action === 'hide-window') {
     if (!parkOverlayAfterHideSpring(true)) w.hide()
     noteOverlay('toggle')
@@ -4479,88 +4564,29 @@ function handleSmokeReopenProbe(commandLine: readonly string[]): boolean {
 // --- Screen capture (identity, revocation and reuse live in features/screen-observation) --------------------
 type CapturedScreen = { image: string; width: number; height: number; dispId: number; displayMismatch: boolean }
 
-async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen> {
-  const disp = screen.getAllDisplays().find(({ id }) => id === displayId)
-  if (!disp) throw new Error('The selected display changed before Métis could capture it. Try again.')
-  const sf = disp.scaleFactor || 1
-  // Render the thumbnail already capped at VISION_MAX_EDGE (smaller = faster capture + ~50% smaller upload
-  // + ~33% less model prefill). 1280px keeps dense on-screen text legible; q72 JPEG.
-  const VISION_MAX_EDGE = 1280
-  const VISION_JPEG_Q = 72
-  const fullW = Math.round(disp.size.width * sf)
-  const fullH = Math.round(disp.size.height * sf)
-  const capScale = region ? 1 : Math.min(1, VISION_MAX_EDGE / Math.max(fullW, fullH)) // a region is cropped at full resolution first
-  const thumbnailSize = {
-    width: Math.max(1, Math.round(fullW * capScale)),
-    height: Math.max(1, Math.round(fullH * capScale))
-  }
-  // `not-determined` must still reach desktopCapturer: on macOS the tiny ScreenCaptureKit probe is what
-  // registers this app with TCC and lets the system show its first permission prompt. A known denial,
-  // however, cannot recover by retrying and must never fall through to a text-only vision answer.
-  const accessStatus = process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
-  if (process.platform === 'darwin' && accessStatus !== 'granted' && accessStatus !== 'not-determined') {
-    throw new Error(screenCaptureUnavailableMessage(process.platform, accessStatus))
-  }
-  const sources = await getScreenSourcesWithRetry(
-    () => desktopCapturer.getSources({ types: ['screen'], thumbnailSize }),
-    isUsableScreenSource,
-    {
-      onError: (error, attempt) =>
-        mainLog.warn(
-          `[capture] getSources failed (attempt ${attempt}): ${error instanceof Error ? error.message : String(error)}`
-        )
-    }
-  )
-  // Match the source to the display under the cursor. With one available source it is necessarily the
-  // requested display. With several, never fall back to an arbitrary one: sending another monitor to a
-  // provider is worse than asking the user to retry after a display-topology change.
-  // MQA-110: this real capture just proved whether screen recording works right now — fold that back
-  // into the readiness cache so a permission revoked after the boot probe stops reporting stale 'granted'.
-  noteScreenCaptureOutcome(sources.length > 0)
-  screenPerm.screenPermission().noteOutcome(sources.length > 0)
-  const matched = sources.find((s) => String(s.display_id) === String(disp.id))
-  if (!matched && sources.length > 1) {
-    auditLog('capture.display_mismatch', {
-      requested: String(disp.id),
-      available: sources.map((s) => String(s.display_id))
-    })
-    throw new Error('Métis could not identify the selected display. Check your display connection and try again.')
-  }
-  const src = matched ?? sources[0]
-  if (!src) {
-    // Diagnose WHY before failing: a missing/revoked Screen Recording grant is by far the most common
-    // cause, and it needs a specific, actionable message (macOS also requires an app RESTART after
-    // granting — a fresh grant doesn't reach an already-running ScreenCaptureKit session).
-    const status = process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted'
-    throw new Error(screenCaptureUnavailableMessage(process.platform, status))
-  }
-  let img = src.thumbnail
-  if (region) img = cropNormalizedRegion(img, region)
-  const sz = img.getSize()
-  const maxEdge = Math.max(sz.width, sz.height)
-  if (maxEdge > VISION_MAX_EDGE) {
-    const scale = VISION_MAX_EDGE / maxEdge
-    img = img.resize({ width: Math.round(sz.width * scale), height: Math.round(sz.height * scale) })
-  }
-  const jpeg = img.toJPEG(VISION_JPEG_Q)
-  const size = img.getSize()
-  if (size.width < 1 || size.height < 1 || jpeg.length < 1) {
-    throw new Error('Screen capture returned an empty image. Try again in a moment.')
-  }
-  // MQA-081: the single-source case is NOT proof that the source is the requested display — getScreenSources
-  // WithRetry drops zero-pixel sources, so the cursor's own monitor can be filtered out (asleep/waking, HDR
-  // switch, protected content) while another one survives. The old `sources.length > 1` test read that as
-  // "necessarily the requested display" and sent the other monitor to the vision provider with no signal at
-  // all. Flag it instead — this is the field CaptureResult documents and the renderer's soft "captured a
-  // different monitor" notice already consumes. A blank display_id (some platforms report none) proves
-  // nothing either way, so it is not treated as a mismatch.
+let interactiveCaptureDepth = 0
+
+async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): Promise<CapturedScreen & OcrCopy> {
+  const { disp, src, matched, switchedDisplay, encoded } = await captureAndEncodeDisplayFrame(displayId, region, {
+    ocrCapture,
+    screenOcr,
+    notePermissionOutcome: (ok) => screenPerm.screenPermission().noteOutcome(ok),
+    interactiveCaptureDepth: () => interactiveCaptureDepth,
+    logWarn: (message) => mainLog.warn(message),
+    auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
+  })
   const capturedId = String(src.display_id ?? '')
-  const displayMismatch = !matched && capturedId !== ''
-  // Report the display actually captured, not the one requested. This is what makes getScreenshot's
-  // "captured a different display" guard a real check rather than a comparison of disp.id with itself, and
-  // it keeps a wrong-monitor frame from being cached under the cursor's display for the capture TTL.
-  const dispId = /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
-  return { image: jpeg.toString('base64'), width: size.width, height: size.height, dispId, displayMismatch }
+  const displayMismatch = !matched && (capturedId !== '' || (typeof switchedDisplay === 'boolean' && switchedDisplay))
+  const dispId = matched ? disp.id : /^\d+$/.test(capturedId) ? Number(capturedId) : disp.id
+  return {
+    image: encoded.image,
+    width: encoded.width,
+    height: encoded.height,
+    dispId,
+    displayMismatch,
+    ocrImage: encoded.ocrImage,
+    print: encoded.print ?? undefined
+  }
 }
 
 /** The one wording for the one promise. getScreenshot() throws it when Private View blocks a LIVE capture;
@@ -4580,11 +4606,9 @@ class PrivateViewBlockedError extends Error {
 
 let contextGrants: ContextGrants | null = null
 
-const screenMarks = createScreenMarksRuntime((m) => mainLog.warn(m), assertMainWindow) // G43 marks + annotation windows
 /** Admission, identity, reuse and revocation of every screen capture (G16, features/screen-observation). */
 const screenObservation = createScreenObservation({
-  ...screenMarks.hooks,
-  captureOnce: (request) => captureScreenshotOnce(request.displayId, request.region),
+  captureOnce: (request) => captureScreenshotOnce(request.displayId, request.region).then(ocrCapture.remember),
   cursorDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,
   privateViewBlockedError: () => new PrivateViewBlockedError(),
@@ -4592,8 +4616,8 @@ const screenObservation = createScreenObservation({
     process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
   backgroundAllowed: () => getSettings().backgroundScreenContext === true,
   prewarmAllowed: () => getSettings().screenHoverPrewarm === true,
-  onSourceChange: (sourceId, at) => {
-    currentMeetingContexts()?.observeScreen(sourceId, at)
+  onSourceChange: (sourceId, at, revoked) => {
+    currentMeetingContexts()?.observeScreen(sourceId, at, revoked)
     if (sourceId === null) void contextGrants?.revokeAll('screen_revoked') // stop, sign-out, lock, Private View
   },
   audit: (event, data) => auditLog(event, data)
@@ -4601,7 +4625,13 @@ const screenObservation = createScreenObservation({
 
 /** The one way to take a frame. The phase names the trigger; an unknown phase is not admitted (idle = no capture). */
 function getScreenshot(phase?: string, scope?: ScreenScope) {
-  return screenObservation.capture({ reason: captureReasonForPhase(phase) ?? 'unadmitted', phase, scope })
+  const interactive = phase === undefined || phase === 'screen-check'
+  if (interactive) interactiveCaptureDepth += 1
+  return screenObservation
+    .capture({ reason: captureReasonForPhase(phase) ?? 'unadmitted', phase, scope })
+    .finally(() => {
+      if (interactive) interactiveCaptureDepth = Math.max(0, interactiveCaptureDepth - 1)
+    })
 }
 
 /** Fill the cache + warm the OS capture pipeline ahead of a real ask. Fire-and-forget; auth-gated. */
@@ -4612,87 +4642,20 @@ function prewarmCapture(): void {
   })
 }
 
-/** Isolated vision ask for the Settings self-check. Never askStart, never overlay chat, never a teammate push. */
-function askVisionForScreenCheck(backend: 'local' | 'api', image: string): Promise<{ text: string; label: string }> {
-  const s = getSettings()
-  const req: AskStart = {
-    id: `screen-check-${Date.now()}`,
-    mode: 'vision',
-    prompt: VISION_CHECK_PROMPT,
-    image,
-    history: []
-  }
-  if (backend === 'local') {
-    if (!localModelAllowedByPolicy(getActiveModelPolicy(s), s.localLlm.modelId)) {
-      return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-    }
-    return collectVisionStream((handlers) =>
-      createStream({
-        providerId: 'local',
-        kind: 'local',
-        apiKey: '',
-        model: s.localLlm.modelId,
-        temperature: 0,
-        idleMs: 90_000,
-        maxOutputTokens: 80,
-        system: VISION_CHECK_SYSTEM,
-        req,
-        handlers: {
-          onDelta: handlers.onDelta,
-          onDone: () => handlers.onDone(),
-          onError: handlers.onError
-        }
-      })
-    ).then((text) => ({ text, label: PROVIDERS.local.label }))
-  }
-  const provider = s.provider
-  if (provider === 'local') {
-    return Promise.reject(new Error('No API provider is selected.'))
-  }
-  const def = PROVIDERS[provider]
-  const key = def.kind === 'cli' ? '' : getApiKey(provider)
-  const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
-  if (allowed && !allowed.includes(provider)) {
-    return Promise.reject(new Error('The selected provider is not allowed by the fleet model policy.'))
-  }
-  const preManagedModel =
-    provider === 'dust'
-      ? (s.providerModels['dust'] || '').trim() || def.defaultModel
-      : applyInteractiveGuardrail(
-          provider,
-          'base',
-          resolveModelTier(provider, s.providerModels, s.providerModelsThinking, 'base', s.providerModelsDeep) ||
-            def.fastModel
-        )
-  const model = def.kind === 'cli' ? preManagedModel : resolveManagedModel(s, 'askChat', provider, preManagedModel)
-  return collectVisionStream((handlers) =>
-    createStream({
-      providerId: provider,
-      kind: def.kind,
-      apiKey: key,
-      baseURL: providerBaseUrl(provider, s),
-      workspaceId: s.dustWorkspaceId,
-      refreshDustAuth: provider === 'dust' ? makeRefreshDustAuth(s) : undefined,
-      model,
-      temperature: 0,
-      idleMs: 45_000,
-      maxOutputTokens: 80,
-      freshConversation: true,
-      system: VISION_CHECK_SYSTEM,
-      req,
-      handlers: {
-        onDelta: handlers.onDelta,
-        onDone: () => handlers.onDone(),
-        onError: handlers.onError
-      }
-    })
-  ).then((text) => ({ text, label: def.label }))
+/** Settings self-check. On-device OCR of the test frame. No model sees the pixels. */
+function askVisionForScreenCheck(_backend: 'local' | 'api', image: string): Promise<{ text: string; label: string }> {
+  return screenCheckFromOcr(image, (frame) => screenOcr.read?.(frame) ?? Promise.resolve(null), ocrCheckEngine)
 }
 
 // --- Background screen preprocessing (M13) ---------------------------------------------------------------
 // On-device pre-analysis of the screen on window/content change, so a "what's on my screen" ask answers from
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
+const liveScreenIntel = () =>
+  getLiveScreenIntelligence({
+    store: { dbPath: ':memory:', maxEvents: 500 }
+  })
+
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
   getSettings: () => {
@@ -4717,7 +4680,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     startForegroundWatcher(onChange, {
       onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
     }),
-  // macOS Vision OCR is tried before the VLM caption; undefined on Windows (no OCR engine, VLM-only).
+  ...ocrCapture.preprocessDeps(() => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()),
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.
@@ -4729,23 +4692,41 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     return screenObservation.generation()
   },
   log: (level, message) => (level === 'warn' ? mainLog.warn(message) : mainLog.info(message)),
-  audit: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
+  audit: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data),
+  onScreenObserved: (obs) => {
+    try {
+      liveScreenIntel().observe(obs)
+    } catch {
+      /* bounded non-fatal telemetry/delta store */
+    }
+  },
+  onScreenCleared: () => {
+    try {
+      liveScreenIntel().clear()
+    } catch {
+      /* non-fatal */
+    }
+  }
 })
 
-/**
- * The ONE place that reconciles background screen preprocessing with reality. Call it from every event
- * that can change canRun(): boot, a settings write, sign-in, session clear, the local-model download
- * landing, and the onboarding permission request (on macOS the Screen Recording grant is part of
- * eligibility — MQA-209). Safe to call repeatedly — it's a no-op when the running state already matches.
- *
- * Auth is not re-checked here: it is a dep of the engine's own eligibility (screen-preprocess.ts), so the
- * lifecycle and the `backgroundScreenReady` flag Settings renders read one expression instead of two that
- * drifted apart (MQA-178/MQA-179).
- */
+/** Reconcile background screen preprocessing with canRun() on boot, settings, sign-in, session clear,
+ *  model download, and the macOS Screen Recording grant (MQA-209). Repeat calls no-op when the running
+ *  state matches. Auth stays in screen-preprocess.ts so lifecycle and backgroundScreenReady cannot drift
+ *  (MQA-178/MQA-179). */
 function refreshScreenPreprocess(): void {
   screenObservation.reconcile() // Private View and the Screen Recording grant, before the engine re-reads them
+  if (privateViewOn()) {
+    try {
+      liveScreenIntel().clear()
+    } catch {
+      /* non-fatal */
+    }
+  }
   screenPreprocess.refresh()
 }
+
+/** Active general-question answer cache handle so sign-out and G82 erasure can drop in-memory entries immediately. */
+let activeGeneralAnswerCache: { dropMemory(): void } | null = null
 
 /** Revoke every privileged surface that outlives one IPC call at a session boundary. */
 function revokePrivilegedSurface(): void {
@@ -4754,7 +4735,9 @@ function revokePrivilegedSurface(): void {
   refreshScreenPreprocess() // stops the watcher child, the 6s tick and the cached description
   invalidateCloudSttOwner() // closes authenticated live-speech sockets and invalidates their callbacks
   closeIntelligenceWindow() // account-scoped state belongs to the session being cleared or replaced
-  abortAllAskStreams(streams) // askCancel is auth-gated, so a running answer would outlive the sign-out
+  revokeCoachSurface() // coach window and its session; no coach IPC until the next sign-in
+  abortAllAskStreams(streams, (id) => win?.webContents.send(IPC.streamError, { id, message: SIGNED_OUT_ANSWER })) // askCancel is auth-gated
+  activeGeneralAnswerCache?.dropMemory() // drop hot in-memory general answer cache on sign-out
   reconcileMemoryAccess() // G19: the owner's memory partition ends with the session
   credentialLifecycle.onSessionCleared() // G20: the inventory's sign-out cleanup, on every way a session ends
 }
@@ -4762,6 +4745,8 @@ setSessionClearedHandler(commandControl.wrapLifecycleListener('auth_session_clea
 
 // How much of the window must stay visibly reachable on some display while it's being dragged — enough
 // to grab it back, not the whole thing. Below this it's treated as flung off-screen and pulled back in.
+let overlayPointerOverAir = false
+const moveSizeLatch = createMoveSizeLatch()
 const DRAG_VISIBLE_MARGIN = 40
 
 /** Ceiling a window height to a display's work area, keeping the 48px reserve. Lives here rather than
@@ -4799,46 +4784,50 @@ function refitToDisplay(next: Electron.Rectangle, fromDisplayId: number): Electr
   return islandRefitToDisplay(next, id, workArea, fromDisplayId, BAR_MIN_HEIGHT, DRAG_VISIBLE_MARGIN)
 }
 
-function moveBy(dx: number, dy: number): void {
-  // Exclusive onboarding owns the display. Click-hold / scroll-nudge must not drag it off-screen.
+const orbDrag = createOrbDrag({
+  window: () => win,
+  enabled: () => circleRestActive(isMinimized(), liveOverlayLayout(), getSettings().overlayOrbStyle),
+  workAreas: () => screen.getAllDisplays().map((d) => d.workArea),
+  onMoved: () => overlayReconciler.captureDesired(),
+  onSettled: (b) => {
+    userAnchor.set(b.y, screen.getDisplayMatching(b).id)
+    overlayReconciler.captureDesired()
+  }
+})
+
+function moveBy(dx: number, dy: number, fromKeyboard = false): void {
   if (onboardingExclusiveLive()) return
-  // Self-heal a null win (e.g. a one-time createWindow() throw during boot) — mirrors sendHotkey/
-  // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
+  if (ssoGateExclusiveLive()) return
   const w = ensureWindow()
   if (!w) return
-  const b = w.getBounds()
-  const fromDisplayId = screen.getDisplayMatching(b).id
-  // Right edge is a vertical-only sidecar. Keeping ownership on its current display avoids a
-  // misleading cross-display drag while preserving a stable per-display anchor A, which every rect follows.
+  const b = moveSizeLatch.hold(w.getBounds())
+  const cursor =
+    !fromKeyboard && typeof screen.getCursorScreenPoint === 'function' ? screen.getCursorScreenPoint() : null
+  if (!fromKeyboard) ({ dx, dy } = moveSizeLatch.resolveStep?.(b, dx, dy, cursor) ?? { dx, dy })
   const display = screen.getDisplayMatching(b)
-  if (!settingsSurfaceOpen && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
+  if (!settingsSurfaceOpen() && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
     if (dy !== 0) rightEdgeAnchors.drag(display, rightEdgeAnchors.y(display) + dy)
-    applyRightEdgeBounds(islandResting ? 'rest' : 'open', display)
+    applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
-  // Top-center Hide/Island stays anchored under the notch; a drag would move its park position (M2-0431).
-  if (!settingsSurfaceOpen && overlayUsesHover(liveOverlayLayout())) return
-  const x = b.x + dx
-  const y = b.y + dy
-  // Free movement anywhere that keeps the window reachable on SOME display — covers dragging clean
-  // across to a neighboring monitor (or over the gap between two of them), not just within the one the
-  // window started on. Clamping against only the "current" display here (the old behavior) is what used
-  // to stick a drag pinned to that display's edge, since the matched display never changed until the
-  // window had already fully crossed onto it — which the clamp itself was preventing.
-  if (isReachable(x, y, b.width, b.height)) {
-    const next = refitToDisplay({ ...b, x, y }, fromDisplayId)
-    userAnchorY = next.y // a deliberate move re-arms the anchor resizeTo slides against
-    w.setBounds(next)
-    return
-  }
-  // Unreachable (flung past every display): pull back onto the display nearest the ATTEMPTED position,
-  // not the window's old bounds, so a fast drag lands on whichever monitor it was actually headed toward.
-  const { workArea } = screen.getDisplayMatching({ x, y, width: b.width, height: b.height })
-  const cx = clampAxisMargin(x, b.width, workArea.x, workArea.width, DRAG_VISIBLE_MARGIN)
-  const cy = clampAxisMargin(y, b.height, workArea.y, workArea.height, DRAG_VISIBLE_MARGIN)
-  const pulled = refitToDisplay({ ...b, x: cx, y: cy }, fromDisplayId)
-  userAnchorY = pulled.y
-  w.setBounds(pulled)
+  if (!settingsSurfaceOpen() && overlayUsesHover(liveOverlayLayout())) return
+  const next = resolveDragBounds({
+    from: b,
+    dx,
+    dy,
+    circle: orbDrag.enabled(),
+    edgeMargin: DRAG_VISIBLE_MARGIN,
+    screen,
+    isReachable,
+    refit: (r) => refitToDisplay(r, display.id)
+  })
+  const targetDisplayId = screen.getDisplayMatching(next).id
+  userAnchor.set(next.y, targetDisplayId)
+  if (orbDrag.enabled()) orbPositionMemory.record(next.x, next.y, targetDisplayId)
+  else if (!settingsSurfaceOpen()) orbPositionMemory.clear()
+  if (settingsSurfaceOpen()) w.setMinimumSize(Math.min(880, next.width), Math.min(800, next.height))
+  if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) w.setBounds(next, false)
+  if (!fromKeyboard && orbDrag.enabled()) orbDrag.moved()
 }
 
 /**
@@ -4853,16 +4842,16 @@ function registerScreenListeners(): void {
 function reanchorOverlayWindow(): void {
   // D10-12: `win` stays non-null (but destroyed) between recreateOverlayWindow()'s destroy() and its closed event.
   if (!win || win.isDestroyed()) return
-  if (onboardingExclusiveLive()) {
-    applyExclusiveOnboardingStage(win)
+  if (exclusiveStageLive()) {
+    applyExclusiveOnboardingStage(win, displayTarget.displayFor(win.getBounds()))
     return
   }
-  const display = screen.getDisplayMatching(win.getBounds())
+  const display = followDisplayTarget(win)
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(display)
-  const park = parkedHoverReanchor(layout, islandResting, getDisplayMetrics(display), ISLAND_TOP_MARGIN, placement)
+  const park = parkedHoverReanchor(layout, islandResting(), getDisplayMetrics(display), ISLAND_TOP_MARGIN, placement)
   if (!park) {
-    if (!settingsSurfaceOpen && placement === 'right-edge') applyRightEdgeBounds('open', display)
+    if (!settingsSurfaceOpen() && placement === 'right-edge') applyRightEdgeBounds('open', display)
     return
   }
   overlayCursorWatchHovering = false
@@ -4881,15 +4870,16 @@ const overlayReconciler = createOverlayReconciler({
   displays: () => screen.getAllDisplays(),
   live: () => ({
     layout: liveOverlayLayout(),
-    parked: islandResting,
+    parked: islandResting(),
     contentProtection: contentProtectionOn(),
     clickThrough: overlayClickThrough(),
-    exclusive: onboardingExclusiveLive(),
+    clickThroughForward: overlayClickThroughForward(),
+    exclusive: exclusiveStageLive(),
     delegateBounds:
       !win ||
-      onboardingExclusiveLive() ||
-      (islandResting && overlayUsesHover(liveOverlayLayout())) ||
-      (!settingsSurfaceOpen &&
+      exclusiveStageLive() ||
+      (islandResting() && overlayUsesHover(liveOverlayLayout())) ||
+      (!settingsSurfaceOpen() &&
         resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) === 'right-edge')
   }),
   delegateReanchor: reanchorOverlayWindow,
@@ -4897,6 +4887,8 @@ const overlayReconciler = createOverlayReconciler({
   topEdgePosition: (width, height, display) =>
     overlayPositionForDisplay(width, height, liveOverlayLayout(), display, ISLAND_TOP_MARGIN),
   barMinHeight: BAR_MIN_HEIGHT,
+  target: displayTarget,
+  isDragging: () => orbDrag.isActive?.() === true,
   powerMonitor,
   screen,
   onError: (where, error) => mainLog.warn(`[overlay-reconcile] ${where}`, error)
@@ -4917,8 +4909,8 @@ function toggleOverlayVisibility(reason: Extract<RevealReason, 'hotkey' | 'tray'
   const w = ensureWindow()
   if (!w) return
   // The tray click that sent this toggle blurred the window first, and that blur already parked the Reader.
-  if (islandResting && rightEdgeSession.toggleAbsorbedByBlur(reason, performance.now())) return
-  if (!hadNoWindow && w.isVisible() && !islandResting) {
+  if (islandResting() && rightEdgeSession.toggleAbsorbedByBlur(reason, performance.now())) return
+  if (!hadNoWindow && w.isVisible() && !islandResting()) {
     // A hidden right-edge window reopens from the band on the next dwell. Park it instead: the forced park
     // latches until the pointer leaves the band. An IME composition refuses it and the window stays.
     const rightEdge = resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(w.getBounds())) === 'right-edge'
@@ -4944,7 +4936,6 @@ const shortcutActions: Record<string, () => void> = {
   hide: () => toggleVisible('hotkey'),
   reset: () => sendHotkey('reset'),
   'toggle-listen': () => sendHotkey('toggle-listen'),
-  'metis-command': () => sendHotkey('metis-command'),
   capture: () => sendHotkey('capture'),
   factcheck: () => sendHotkey('factcheck'),
   whatnext: () => sendHotkey('whatnext'),
@@ -4957,11 +4948,11 @@ const shortcutActions: Record<string, () => void> = {
   // a silent no-op with no failure banner either. The tray's own Settings item already sends this same
   // 'settings' hotkey (sendHotkey('settings') above), so this mirrors that.
   settings: () => sendHotkey('settings'),
-  home: () => openHome('shortcut'), // G51: Home opens beside the overlay; the overlay itself is left as it is
-  'scroll-up': () => moveBy(0, -60),
-  'scroll-down': () => moveBy(0, 60),
-  'scroll-left': () => moveBy(-60, 0),
-  'scroll-right': () => moveBy(60, 0)
+  home: () => sendHotkey('home'),
+  'scroll-up': () => moveBy(0, -60, true),
+  'scroll-down': () => moveBy(0, 60, true),
+  'scroll-left': () => moveBy(-60, 0, true),
+  'scroll-right': () => moveBy(60, 0, true)
 }
 
 // Reserved macOS escape hatch. This intentionally stays outside Settings' configurable shortcuts:
@@ -4983,14 +4974,15 @@ const quitTrace = createQuitTrace(!app.isPackaged && app.commandLine.hasSwitch('
 const stopAllSidecars = createStopAll(
   [
     { name: 'screen-preprocess', stop: () => screenPreprocess.stop() },
-    { name: 'import-decoders', stop: () => ffmpegDecoders.forEach((decoder) => decoder.cancel()) },
+    { name: 'ocr-frame-host', stop: () => stopAllOcrHelpers() },
     { name: 'whisper-import-host', stop: () => void stopWhisperHost().catch(() => undefined) },
     { name: 'parakeet-host', stop: () => killParakeetHostForQuit() },
     { name: 'speaker-embedding-host', stop: () => killSpeakerEmbeddingHostForQuit() },
     { name: 'voice-chord', stop: () => voiceActions?.dispose() },
     { name: 'command-confirm', stop: () => commandConfirm.dispose() },
     { name: 'local-runtime', stop: () => localRuntime.stop() },
-    { name: 'fm-runtime', stop: () => fmRuntime.stop() }
+    { name: 'fm-runtime', stop: () => fmRuntime.stop() },
+    { name: 'one-shot-cli', stop: stopTrackedChildren }
   ],
   (name, error) => mainLog.warn(`[stop-all] ${name} failed to stop`, error)
 )
@@ -5008,6 +5000,16 @@ const { forceQuit: forceQuitMétis, exitAndRelaunch } = installExitPaths(app, {
     setBootPowerSaveBlock(false)
     endBootWatch(app.getPath('userData'))
   },
+  cleanupQuitResources: () =>
+    runQuitCleanups(
+      [
+        cleanupDecryptedTemps,
+        updater.stopUpdaterForQuit,
+        stopAuthRevalidationForQuit,
+        () => void nextWaveRuntime?.dispose()
+      ],
+      (message, error) => mainLog.warn(message, error)
+    ),
   warn: (...args) => mainLog.warn(...args)
 })
 
@@ -5018,7 +5020,9 @@ const { onFatal } = createFatalHandler({
   persistCrash,
   warnCaptureRefusal: () =>
     mainLog.warn('[capture] desktopCapturer rejected a screen-source request (Screen Recording not in effect)'),
-  showMessageBox: (options) => (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)),
+  warnBenignTeardown: (msg) => mainLog.warn('[fatal-ignored] benign teardown error:', msg),
+  showMessageBox: (options) =>
+    win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options),
   exitAndRelaunch
 })
 
@@ -5036,7 +5040,7 @@ function registerEmergencyForceQuitShortcut(): boolean {
 }
 
 function resolveShortcut(action: HotkeyAction, user: Record<string, string>): string {
-  return user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
+  return adaptAcceleratorForPlatform(user[action] ?? DEFAULT_SHORTCUTS[action] ?? '')
 }
 
 // Populated by registerShortcuts() and read by IPC.shortcutFailures — a register() failure (another
@@ -5089,6 +5093,7 @@ function registerShortcuts(): void {
       shortcutFailures.push({ action, accel })
     }
   }
+  bindAskAlias(globalShortcut, claimedBy, shortcutFailures, () => sendHotkey('ask'), mainLog)
   // D10-5: tell the overlay, so a dead hotkey is a toast and not a surprise found later in Settings. Boot may
   // register before the overlay exists; the toast hook pulls IPC.shortcutFailures on mount for that case.
   if (win && !win.isDestroyed()) win.webContents.send(IPC.shortcutFailuresChanged, shortcutFailures)
@@ -5096,49 +5101,82 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, license heartbeat, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background intervals do network or disk work. One firing during teardown can trip a SIGTRAP on a
+// blocking-pool thread, so will-quit cancels all of them first.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
   return t
 }
 
-/**
- * Native notification scheduler: fires a system notification ~1 minute before each calendar event.
- * Polls every 30 s; calendar/meeting-alert.ts owns the cache, edge trigger, dedupe and the 5-minute
- * back-off after an unavailable calendar. Gated on the meetingNotifications setting.
- */
+/** Native notification scheduler: 10-min external pre-brief, T=0 interactive Record prompt, and auto-record. */
 function startMeetingNotifier(): void {
   if (notifTimer) return
+  const ownDomains = (): string[] => brainBootSync.currentOwnDomains()
   const tick = createMeetingAlert({
     now: Date.now,
-    enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
+    autoStartEnabled: meetingAutoStart.enabled,
+    onEventStart: meetingAutoStart.onEventStart,
+    onMeetingRecordPrompt: (ev) =>
+      sendMeetingRecordPrompt(ev, {
+        isRecording: isMeetingListening,
+        getWindow: () => win,
+        onboardingDone: () => getSettings().onboardingDone === true,
+        startRecording: () => sendHotkey('toggle-listen'),
+        reveal: () => reveal('notification-click', { focus: false })
+      }),
+    enabled: () => !!getSettings().meetingNotifications,
     requireAuth,
+    authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
     timeZone: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    fetchToday: calendarToday,
+    fetchToday: calendarTodayForAlert,
+    ownDomains,
+    onExternalPreBrief: async (ev, info) => {
+      const enrichment = await nextWaveRuntime?.getPreBriefEnrichment().catch(() => undefined)
+      const payload = await buildExternalPreBrief(
+        ev,
+        info,
+        (meeting, ext) => loadExternalPreBriefContext(meeting, ext, ownDomains()),
+        Date.now(),
+        enrichment
+      )
+      const targetWin = win && !win.isDestroyed() && getSettings().onboardingDone === true ? win : null
+      if (targetWin) targetWin.webContents.send(IPC.externalPreBrief, payload)
+      if (!targetWin || !targetWin.isVisible() || islandResting()) {
+        try {
+          showQuietNotification({
+            ...externalPreBriefNotice(payload),
+            onClick: () => reveal('notification-click', { focus: false })
+          })
+        } catch {
+          /* OS notifications blocked */
+        }
+      }
+    },
     notify: (title, body) => {
       try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
+        const onClick = (): void => reveal('notification-click', { focus: false })
+        showQuietNotification({ title, body, heldForMs: 600_000, onClick })
       } catch {
-        /* notifications may be blocked by the OS */
+        /* OS notifications blocked */
       }
     },
     warn: (message, error) => mainLog.warn(message, error)
   })
-  notifTimer = setInterval(() => {
-    tick().catch((e) => mainLog.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e)))
-  }, 30_000)
+  const runTick = (): void =>
+    void tick().catch((e) =>
+      mainLog.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e))
+    )
+  runTick()
+  notifTimer = setInterval(runTick, 15_000)
   if (typeof notifTimer.unref === 'function') notifTimer.unref()
 }
 
 /** Builds the tray context menu template, reading shortcuts fresh from settings each call so the
  *  accelerator labels never go stale — see rebuildTrayMenu(). */
 function buildTrayMenu(): Menu {
+  const listeningActive = isMeetingListening()
   const user = getSettings().shortcuts ?? {}
   const label = (base: string, action: HotkeyAction): string => {
     const k = formatTrayAccelerator(resolveShortcut(action, user), process.platform)
@@ -5165,28 +5203,31 @@ function buildTrayMenu(): Menu {
       }
     },
     { label: label('New', 'reset'), click: () => sendHotkey('reset') },
-    { label: label('Open Home', 'home'), click: () => openHome('tray') },
+    { label: label('History', 'home'), click: () => sendHotkey('home') },
     { type: 'separator' },
+    { label: 'Report a problem…', click: () => openFeedbackReporter() },
     {
-      label: 'Copy diagnostics summary',
-      click: () =>
-        void copyDiagnosticsSummary({
-          auditTrailPath: auditLogPath(),
-          identity: diagnosticsIdentity(),
-          writeText: (text) => clipboard.writeText(text)
-        })
-    },
-    {
-      label: 'Restart Métis window',
-      enabled: !captureActiveForWindowRestart(),
-      click: restartMetisWindow
+      label: 'Troubleshooting',
+      submenu: [
+        {
+          label: 'Copy diagnostics summary',
+          click: () =>
+            void copyDiagnosticsSummary({
+              auditTrailPath: auditLogPath(),
+              identity: diagnosticsIdentity(),
+              writeText: (text) => clipboard.writeText(text)
+            })
+        },
+        { label: 'Restart Métis window', enabled: !captureActiveForWindowRestart(), click: restartMetisWindow },
+        { type: 'separator' },
+        {
+          label: 'Force Quit Métis',
+          accelerator: process.platform === 'darwin' ? EMERGENCY_FORCE_QUIT_ACCELERATOR : undefined,
+          click: forceQuitMétis
+        }
+      ]
     },
     { type: 'separator' },
-    {
-      label: 'Force Quit Métis',
-      accelerator: process.platform === 'darwin' ? EMERGENCY_FORCE_QUIT_ACCELERATOR : undefined,
-      click: forceQuitMétis
-    },
     { label: 'Quit Métis', click: () => app.quit() }
   ])
 }
@@ -5203,6 +5244,7 @@ function createTray(): void {
       loadIcon: (time) => loadPresizedTrayIcon(nativeImage, iconPaths, process.platform, time),
       create: (img) => {
         tray = new Tray(img)
+        registerAppTray(tray, img)
       },
       decorate(img) {
         if (!tray) return
@@ -5211,7 +5253,7 @@ function createTray(): void {
         if (process.platform === 'darwin') tray.setTitle(' ◉ Métis')
         tray.setToolTip('Métis')
         // Menu-bar / tray logo click is the Settings entry Tony uses. applySettingsSurface runs inside sendHotkey.
-        tray.on('click', () => sendHotkey('settings'))
+        tray.on('click', () => (exclusiveStageLive() ? reveal('tray', { focus: true }) : sendHotkey('settings')))
         auditLog('tray.created', { emptyIcon })
       },
       buildMenu: buildTrayMenu,
@@ -5243,9 +5285,8 @@ function rebuildTrayMenu(): void {
 // power-save blocker for the duration of a meeting keeps the process at normal priority regardless of
 // window visibility. Module-level id: only one meeting can be active at a time.
 let recordingPowerSaveBlockerId: number | null = null
-// FITO-185-B: hold prevent-app-suspension from beginBootWatch until endBootWatch so the 15s MQA-175
-// clear (and exclusive hidden-window first paint) is not deferred by App Nap while boot-incomplete.json
-// stays stuck. Separate id from the meeting blocker — boot ends long before a meeting starts.
+// FITO-185-B: hold prevent-app-suspension from beginBootWatch until endBootWatch so the 15s MQA-175 clear (and
+// exclusive hidden-window first paint) is not deferred by App Nap. Separate id from the meeting blocker.
 let bootPowerSaveBlockerId: number | null = null
 function setBootPowerSaveBlock(on: boolean): void {
   if (on) {
@@ -5289,12 +5330,11 @@ function setTrayRecording(on: boolean): void {
 }
 
 /**
- * Speaker Intelligence (Phases A/B) — best-effort backfill of resolved human names onto a saved
- * meeting's transcript lines, from the Microsoft Teams transcript of the SAME online meeting (when one
- * exists — see graph-transcript.ts's own doc comment for the tenant prerequisites). Runs fire-and-forget
- * right after a live meeting's normal save (IPC.saveTranscript below); recall:backfillSpeakers has no screen yet, so a
- * first attempt that finds nothing is NOT retried from Review. The Teams transcript can take a few minutes to finish
- * processing after the meeting ends, so that first attempt often legitimately finds nothing yet.
+ * Speaker Intelligence (Phases A/B): best-effort backfill of human names onto a saved meeting's transcript lines,
+ * from the Teams transcript of the SAME online meeting (tenant prerequisites: graph-transcript.ts). Runs
+ * fire-and-forget right after a live meeting's normal save (IPC.saveTranscript below). Teams finishes the transcript
+ * minutes after the meeting, so a first attempt that finds none reports `pending` and the save paths try again later
+ * (infra/scheduler/teams-transcript-retry.ts); retries carry no enrollment snapshot.
  *
  * Every failure path degrades to a quiet, non-throwing result: a missing Graph permission, a meeting with
  * no Teams transcript, no text/time overlap, or being signed out must never surface as an error to the
@@ -5303,7 +5343,7 @@ function setTrayRecording(on: boolean): void {
 async function backfillSpeakerNames(
   file: string,
   snapshot?: SpeakerEnrollmentSnapshot
-): Promise<{ ok: boolean; named?: number; error?: string }> {
+): Promise<{ ok: boolean; named?: number; error?: string; pending?: boolean }> {
   try {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const settings = getSettings()
@@ -5315,7 +5355,8 @@ async function backfillSpeakerNames(
 
     const endedAt = read.lines.length ? read.lines[read.lines.length - 1].t : read.startedAt
     const fetched = await fetchTeamsTranscriptForMeeting({ startedAt: read.startedAt, endedAt })
-    if (!fetched) return { ok: true, named: 0 } // no Teams transcript available yet — quiet no-op
+    // No Teams transcript yet (it takes minutes after the meeting): quiet, and the save paths retry later.
+    if (!fetched) return { ok: true, named: 0, pending: true }
 
     const operatorName = authStatus().name
     const { lines, named } = applySpeakerNames(read.lines, fetched.entries, { operatorName })
@@ -5325,9 +5366,8 @@ async function backfillSpeakerNames(
     const result = await updateMeetingTranscript(settings, safeName, lines)
     if (!result.ok) return { ok: false, error: result.error }
 
-    // Enrollment is authorized only by the one-shot snapshot from this exact closed+saved live owner,
-    // and only after the renamed transcript is durable. Manual/no-token backfill may still improve text
-    // names but can never persist a voiceprint from legacy or another meeting's buffers.
+    // Enrollment needs the one-shot snapshot from this exact closed+saved live owner, and only once the renamed
+    // transcript is durable. Manual/no-token backfill may improve text names but never persists a voiceprint.
     if (snapshot && clusterNamePairs.length && speakerIdProcessingEnabled()) {
       try {
         const enrolled = getSpeakerId().enrollFromSnapshot(snapshot, clusterNamePairs)
@@ -5338,9 +5378,13 @@ async function backfillSpeakerNames(
     }
 
     auditLog('transcript.speakers_backfilled', { named })
-    // Re-run extraction now that the saved transcript names real speakers — the brain prompt already
-    // attributes commitments to "you"/"them"/a name when the speaker is clear (see shared/brain.ts).
+    // Re-run extraction now that the transcript names real speakers (shared/brain.ts attributes commitments by name).
     await enqueueIngest(join(resolveMeetingsFolder(settings), safeName), { force: true, reingest: true })
+    if (typeof scheduleRebuild === 'function') {
+      void scheduleRebuild().catch((e) =>
+        mainLog.warn('[graphify] rebuild after speaker backfill failed:', e instanceof Error ? e.message : e)
+      )
+    }
     return { ok: true, named }
   } catch (e) {
     mainLog.warn('[speaker-backfill] failed:', e instanceof Error ? e.message : String(e))
@@ -5394,7 +5438,10 @@ function operatorRuntimeHooks() {
     onCrmRetry: (ids: string[]) => applyOperatorCrmRetries(ids),
     onReadinessChanged: notifySettingsChanged,
     beforeHeartbeat: () => enrollmentTick('heartbeat'),
-    afterHeartbeat: enrollmentAfterHeartbeat,
+    afterHeartbeat: async (beat: Parameters<typeof enrollmentAfterHeartbeat>[0]) => {
+      await enrollmentAfterHeartbeat(beat)
+      await drainFeedbackOnHeartbeat(beat)
+    },
     beforePolicyRefresh: async () => {
       await speechDesktop?.refresh('policy-refresh')
     }
@@ -5409,13 +5456,14 @@ let ipcRegistered = false
 function registerIpc(): void {
   if (ipcRegistered) return
   ipcRegistered = true
+  bindMeetingPhaseSideEffects()
   const owners = createOwnerSessionWiring({
     ipcMain,
     assertMainWindow,
     currentInputSessionContext,
     privateView: privateViewOn,
     translationProviderDeps: transcriptProviderDeps,
-    listening: () => listeningActive
+    answerCache: { dropMemory: () => activeGeneralAnswerCache?.dropMemory() }
   })
   contextGrants = composeContextGrants({
     ipcMain,
@@ -5424,13 +5472,13 @@ function registerIpc(): void {
     screenObservation,
     readText: screenOcr.read,
     foreground: () => screenPreprocess.foreground(),
-    sessionId: () => String(activeLiveSpeakerStartedAt ?? 'idle')
+    sessionId: () => String(inputSessionAuthority.meetingStartedAt ?? 'idle')
   })
   speechDesktop = startSpeechDesktopBootstrap({
     ipcMain,
     assertMainWindow,
     readListenContext: () => speechCaptureGrants.getAcceptedListenContext(),
-    isListening: () => listeningActive,
+    isListening: () => isMeetingListening(),
     grants: speechCaptureGrants,
     platform: process.platform,
     enabled: () => true,
@@ -5450,7 +5498,9 @@ function registerIpc(): void {
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-      syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
+      syncCoachContentProtection()
+      process.emit(COACH_EDGE_SYNC_CP_EVENT as never) // coach Private View tracks the overlay
+      syncPermissionHelperContentProtection()
       registerShortcuts()
       rebuildTrayMenu()
     }
@@ -5465,9 +5515,11 @@ function registerIpc(): void {
     // business reading — the resume/job-description/notes profile fields and any imported per-mode
     // reference documents (contextDocs), which can contain arbitrary pasted personal/meeting content.
     if (!requireAuth()) {
+      const profile = { ...s.profile, resume: '', jobDescription: '', notes: '' }
       return {
         ...s,
-        profile: { ...s.profile, resume: '', jobDescription: '', notes: '' },
+        profile,
+        profileName: profileNameFromSettings({ profile }),
         contextDocs: {}
       }
     }
@@ -5482,13 +5534,6 @@ function registerIpc(): void {
     assertMainWindow(e)
     return getPlatformPermissions()
   })
-  // A failed globalShortcut.register() (combo already held by another app, or OS-reserved) previously
-  // only reached mainLog — end users never see that. The renderer can poll this after registerShortcuts()
-  // runs (boot, and every settings save) to show the user which binding(s) didn't take.
-  ipcMain.handle(IPC.shortcutFailures, (e) => {
-    assertMainWindow(e)
-    return shortcutFailures
-  })
   ipcMain.handle(IPC.metisCommandConfirm, async (e, raw: unknown) => {
     assertMainWindow(e)
     const parsed = MetisCommandConfirmationSchema.safeParse(raw)
@@ -5502,14 +5547,19 @@ function registerIpc(): void {
     return commandControl.cancel({ ...parsed.data, webContentsId: e.sender.id })
   })
   // Open the Privacy pane, and the M2-0429 Screen Recording Repair / "It's already on" / Show in Finder.
-  registerScreenPermissionIpc(assertMainWindow)
+  registerScreenPermissionIpc(assertMainWindow, {
+    beforeOpenExternal: () => onboardingWindowMode.yieldForExternalApp()
+  })
   registerSettingsSystemIpc({
     assertMainWindow,
     requireAuth,
     refreshLoginItem: refreshLoginItemOpenAtLoginCache,
     getQuietMode: () => getSettings().quietMode,
     isInCall: () => inputSessionAuthority.hasMeetingReservation,
-    onQuietReleased: (batch) => win?.webContents.send(QUIET_IPC.outputReleased, batch)
+    onQuietReleased: (batch) => win?.webContents.send(QUIET_IPC.outputReleased, batch),
+    onQuietPolicyChanged: (policy) => {
+      if (!sendToLiveMain(win, QUIET_IPC.policyChanged, policy)) throw new Error('quiet policy was not delivered')
+    }
   })
   registerRightEdgeIpc(assertMainWindow, rightEdgeSession, currentRightEdgeSurface)
   // OS permission prompts, only from a person's Continue on the row that explains them, never on scene entry
@@ -5587,13 +5637,15 @@ function registerIpc(): void {
   // The renderer only sends these one-way events after that response lands.
   ipcMain.on(IPC.onboardingEnter, (e) => {
     if (!isMainWindowSender(e)) return
-    // This channel is exposed to the trusted renderer, but it must not be able to force a completed
-    // session back into an opaque full-screen constructor swap. A real replay has already persisted
-    // onboardingDone:false before it sends this event. Never while recording: the swap would end the capture.
+    if (devEnv('ASKTOTO_DEMO')) {
+      try {
+        if (!getSettings().onboardingDone) onboardingReplayOverride = true
+      } catch {
+        /* ignore */
+      }
+    }
     if (!onboardingExclusiveLive() || recordingPowerSaveBlockerId !== null) return
-    // The persisted setting already says onboarding is live, so it cannot identify whether this is a
-    // replay from a transparent overlay or a freshly-created opaque onboarding window. The constructor
-    // state can: only the former needs a replacement.
+    // The persisted setting already says onboarding is live; overlayWindowTransparent identifies a replay.
     if (!win || win.isDestroyed() || !overlayWindowTransparent) return
     replaceTransparentOverlayWithExclusiveOnboarding()
   })
@@ -5601,6 +5653,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.onboardingExit, (e, destination: unknown) => {
     if (!isMainWindowSender(e)) return
     if (onboardingExclusiveLive()) return
+    onboardingReplayOverride = false
     if (!win || win.isDestroyed()) return
     clearCompletedOnboardingExitFallback(win)
     postOnboardingDestination = destination === 'settings' ? 'settings' : 'answer'
@@ -5610,18 +5663,16 @@ function registerIpc(): void {
   ipcMain.handle(IPC.settingsSet, async (e, patch) => {
     assertMainWindow(e)
     assertBrokerSpeechSettingsPatch(patch)
-    // Trust boundary is main, not the renderer's SignInWall — block the mutation for an unauthenticated
-    // caller (DevTools/compromised renderer) when auth is enforced. Return the current (unchanged)
-    // settings so the shape matches the normal success return exactly; nothing is persisted.
+    // Trust boundary is main, not the renderer's SignInWall. Block the mutation for an unauthenticated
+    // caller when auth is enforced. Return the current settings unchanged; nothing is persisted.
     //
-    // MQA-066: with ONE exception, and only the exact one that makes the wall escapable. When enforcement
-    // is on but nothing supplies a tenant, the wall's own message tells the user to enter the Entra IDs in
-    // Settings → Calendar — and this line is what made typing them there silently not persist, leaving
-    // the machine unusable with no in-app recovery. ssoBootstrapAllowed() re-checks every gate (no session,
-    // enforcement on, NOTHING resolving a config, and never once sticky-configured), and the patch is
+    // MQA-066: the one exception is bootstrap while signed out. When enforcement is on but nothing
+    // supplies a tenant, the wall tells the user to enter the Entra IDs in Settings, Calendar. This is
+    // what makes those three fields persist. ssoBootstrapAllowed() re-checks every gate (no session,
+    // enforcement on, nothing resolving a config, and never once sticky-configured), and the patch is
     // narrowed here to exactly the three self-serve azure fields, so no other privileged setting rides
     // along. env / machine-wide managed-config still outrank these in readConfig(), so an org deployment
-    // cannot be loosened through this — it can only fill a vacuum.
+    // cannot be loosened through this. It can only fill a vacuum.
     if (!requireAuth()) {
       if (!ssoBootstrapAllowed()) return publicSettings()
       const bootstrap: Partial<Record<'azureClientId' | 'azureTenantId' | 'azureAllowedDomain', string>> = {}
@@ -5658,14 +5709,14 @@ function registerIpc(): void {
     // from saved settings rather than the payload so "a compromised renderer can't redirect the push to an
     // attacker-controlled MCP endpoint" (see that handler's own comment) — but a generic settings patch
     // could rewrite mcpConnections[].endpointUrl and defeat exactly that pin, sending the stored bearer
-    // token (a BidStack/Plane key, or a ClickUp OAuth access token) to any host that passes the SSRF
+    // token (a saved MCP API key) to any host that passes the SSRF
     // guard. Every legitimate write already happens in main, inside a handler that re-verifies the
-    // connection first: mcpSaveConnection, mcpClickupConnect and mcpDisconnect. The renderer's own
+    // connection first: mcpSaveConnection, the Brain connect handlers and mcpDisconnect. The renderer's own
     // patch({ mcpConnections }) calls are redundant echoes of what main just persisted, and state.ts's
     // patch() re-seeds React state from this handler's return value, so dropping the key here costs the
-    // UI nothing. clickupClientId is main-owned too (written only by the DCR step), and so is the M2-0429
-    // Screen Recording history (permissionState): a renderer patch must not fake it to steer the diagnosis.
-    for (const k of ['mcpConnections', 'clickupClientId', 'planeClientId', 'permissionState']) {
+    // UI nothing. Screen Recording history (permissionState) is main-owned too: a renderer patch must not
+    // fake it to steer the diagnosis.
+    for (const k of ['mcpConnections', 'permissionState']) {
       if (k in p) delete (p as Record<string, unknown>)[k]
     }
     // Operator entitlement state (PLAN.md P2.2b #2): only a successful heartbeat
@@ -5693,53 +5744,17 @@ function registerIpc(): void {
     }
     const cur = getSettings()
     const wasEncrypted = cur.encryptTranscripts
-    // Task MI-5 consent gate: turning publishBrainPages ON while transcripts stay encrypted writes
-    // readable meeting intelligence outside the encryption boundary — require an explicit, unmissable
-    // confirmation before it takes effect, the same native-dialog-before-mutation pattern recallDelete
-    // uses ("Confirmed with a native, unmissable modal BEFORE deleting"). Declining silently drops just
-    // that one key from the patch; every other setting in the same patch still saves normally.
     const willEncrypt = 'encryptTranscripts' in p ? !!p.encryptTranscripts : wasEncrypted
     let publishConsentAsked = false
     if ('publishBrainPages' in p && p.publishBrainPages && !cur.publishBrainPages && willEncrypt) {
-      const dialogOpts = {
-        type: 'warning' as const,
-        title: 'Publish meeting intelligence?',
-        message: 'This publishes readable meeting intelligence to your OneDrive folder.',
-        detail:
-          'Plain-text account/people/deal pages and meeting note cards will be written to your meetings folder (wiki/) so Dust and other tools can read them, even though transcript encryption stays on. Meetings flagged confidential are excluded.',
-        buttons: ['Publish', 'Cancel'],
-        defaultId: 1,
-        cancelId: 1
-      }
-      const { response } = win ? await dialog.showMessageBox(win, dialogOpts) : await dialog.showMessageBox(dialogOpts)
-      const granted = response === 0
+      const granted = await confirmPublishBrainPagesConsent(win)
       auditLog('brain.publish.consent', { granted })
       if (!granted) delete (p as Record<string, unknown>).publishBrainPages
       publishConsentAsked = true
     }
-    // MQA-070: the same end state — readable meeting intelligence sitting outside the encryption boundary —
-    // is reachable from the OTHER direction: publishing already on, encryption turned on afterwards. The
-    // gate above justifies its modal by that STATE, not by which toggle happened to arrive last, yet only
-    // one of the two edges into it was gated, so this one flipped silently while the Privacy copy started
-    // promising "contents stay locked to this device" over a folder that still holds a plaintext wiki/ —
-    // and keeps regenerating it on every later merge. Declining drops only encryptTranscripts: nothing is
-    // deleted (the wiki was written under its own explicit consent and stays the user's, per the QA #9
-    // no-side-effect rule), and the rest of the patch still saves. Suppressed when the gate above already
-    // asked about this exact combination in the same patch — one decision, not two modals.
     const willPublish = 'publishBrainPages' in p ? !!p.publishBrainPages : cur.publishBrainPages
     if (!publishConsentAsked && 'encryptTranscripts' in p && p.encryptTranscripts && !wasEncrypted && willPublish) {
-      const dialogOpts = {
-        type: 'warning' as const,
-        title: 'Keep publishing meeting intelligence?',
-        message: 'Encrypting transcripts does not encrypt your published wiki.',
-        detail:
-          'Publish meeting intelligence is on, so plain-text account/people/deal pages and meeting note cards stay in your meetings folder (wiki/) and keep being rewritten there in plain text after every new meeting — outside the at-rest encryption you are turning on. Meetings flagged confidential are excluded. Cancel to leave encryption off, or turn publishing off first.',
-        buttons: ['Turn on encryption', 'Cancel'],
-        defaultId: 1,
-        cancelId: 1
-      }
-      const { response } = win ? await dialog.showMessageBox(win, dialogOpts) : await dialog.showMessageBox(dialogOpts)
-      const granted = response === 0
+      const granted = await confirmEncryptWithPublishedWikiConsent(win)
       auditLog('brain.publish.consent', { granted, at: 'encryption-enabled' })
       if (!granted) delete (p as Record<string, unknown>).encryptTranscripts
     }
@@ -5767,9 +5782,12 @@ function registerIpc(): void {
     }
     const next = setSettingsWithSpeakerPolicy(p)
     speechPackDesktop?.refresh()
+    if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
+      void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
+    } else if (next.asrEngine === 'cohere' && cur.asrEngine !== 'cohere') {
+      void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
+    }
     auditLog('settings.changed', { keys: Object.keys(p) })
-    // Both onboarding transitions replace the window only after this handler replies: `onboarding:enter`
-    // for Replay, `onboarding:exit` for Act 6. Never destroy this renderer in the middle of its invoke.
     if (next.onboardingDone && win && !win.isDestroyed() && !onboardingExclusiveLive()) {
       const layout = resolveOverlayPresentation({
         placement: parseOverlayPlacement(next.overlayPlacement),
@@ -5778,15 +5796,11 @@ function registerIpc(): void {
       const layoutChanged = cur.overlayLayout !== next.overlayLayout
       const placementChanged = cur.overlayPlacement !== next.overlayPlacement
       if (overlayUsesHover(layout)) {
-        // Re-arm on every settings write, not only a layout change. CDP setSettings(Hide)
-        // while already Hide used to leave a dead watch until tray Show/Hide.
         startOverlayCursorWatch()
         if (layoutChanged) {
-          // Switching to Hide/Island must park. A leftover Circle pill or Settings-tall
-          // ghost was Ultron 880×1017 + Expand Métis. Keep a real Settings panel open.
-          isMinimized = false
+          applyOverlayChrome({ type: 'clear-minimized' })
           if (
-            !settingsSurfaceOpen &&
+            !settingsSurfaceOpen() &&
             shouldParkHoverRestAfterLeavingSurface({
               layout,
               pointerInIslandOrBar: pointerInIslandOrBar({ ignoreWindow: true })
@@ -5794,19 +5808,15 @@ function registerIpc(): void {
           ) {
             parkOverlayForLayoutChange()
           }
-          // Re-apply the new layout's opacity and click-through whether or not it parked here.
           applyOverlaySurfaceChrome()
           applyHideClickThrough()
-        } else if (placementChanged && !settingsSurfaceOpen) {
-          // Physical placement changes do not imply a chrome change. Preserve whether the overlay is
-          // parked or revealed, but move it immediately to its valid position.
+        } else if (placementChanged && !settingsSurfaceOpen()) {
           const display = screen.getDisplayMatching(win.getBounds())
-          if (islandResting) {
+          if (islandResting()) {
             const park = parkedOverlayBounds(layout, display)
             currentWidth = park.width
-            userAnchorY = park.y
             overlayCursorWatchHovering = false
-            overlayParkLatched = false // the band moved: an earlier Hide's latch no longer applies
+            applyOverlayChrome({ type: 'placement-moved' })
             applyOverlaySurfaceChrome()
             commitParkedOverlayBounds(park)
             applyHideClickThrough()
@@ -5815,7 +5825,7 @@ function registerIpc(): void {
           } else {
             const b = win.getBounds()
             const position = overlayPositionForDisplay(b.width, b.height, layout, display, ISLAND_TOP_MARGIN)
-            userAnchorY = position.y
+            userAnchor.set(position.y)
             win.setBounds({ ...b, ...position }, false)
           }
         }
@@ -5834,17 +5844,11 @@ function registerIpc(): void {
     ) {
       armCompletedOnboardingExitFallback(win)
     }
-    // Flipping follow-up memory is itself a conversation boundary. Without this, turning it ON would
-    // retroactively inherit the Q&A recorded — and the Dust conversation created — while the user was
-    // being told each question "starts completely fresh" (review finding, 2026-08-04). Zeroing the idle
-    // clock makes the gate's staleness check trip on the very next plain ask, clearing both carriers;
-    // the renderer clears its own history refs on the same transition (App.tsx effect).
+    // Flipping follow-up memory is itself a conversation boundary.
     if ('askFollowUpMemory' in p && next.askFollowUpMemory !== cur.askFollowUpMemory) {
       resetDustConversation()
       lastPlainAskAt = 0
     }
-    // Start/stop background screen pre-analysis to match the new settings (backgroundScreenContext toggle,
-    // or Local AI being enabled/disabled/provisioned) — takes effect immediately, no relaunch.
     refreshScreenPreprocess()
     voiceActions?.refresh()
     conversation.refresh()
@@ -5854,32 +5858,30 @@ function registerIpc(): void {
     if (!wasEncrypted && next.encryptTranscripts && purgeGraphArtifacts()) {
       auditLog('graph.purged', { reason: 'encryption-enabled' })
     }
-    // publishBrainPages turned off → the wiki mirror is derived-never-canonical, so delete it outright
-    // (audit-logged). Turned on → materialize it right away instead of waiting for the next meeting/merge.
     if (cur.publishBrainPages && !next.publishBrainPages) {
-      const r = removeWiki(next)
+      const r = await removePublishedCopies(next, win)
       auditLog('brain.publish.disabled', { ok: r.ok })
     } else if ('publishBrainPages' in p && next.publishBrainPages && !cur.publishBrainPages) {
-      // Materialize the wiki ONLY when the user EXPLICITLY turned publishing on in THIS patch (it has
-      // already passed the consent gate above). Never fire on a derived/side-effect flip of the value
-      // caused by an unrelated setting change — that was the silent-publish path in QA #9.
-      // Deliberately not awaited (a full regen must not hold up the settings save), but the rejection is
-      // observed: escaping as an unhandledRejection writes a crash-*.log + an app.crash audit line for a
-      // failed publish that never crashed anything (MQA-075, same shape as recallSetConfidential).
       void publishAll(next).catch((error) =>
         mainLog.error(`[publish] initial wiki build failed: ${error instanceof Error ? error.message : String(error)}`)
       )
     }
     win?.setContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-    syncHomeAfterSettings() // G51: and the Home window's, with its role and quiet cues
+    syncCoachContentProtection()
+    process.emit(COACH_EDGE_SYNC_CP_EVENT as never) // coach Private View tracks the overlay
+    syncPermissionHelperContentProtection()
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
-    // Shortcuts may have changed — re-register from the new settings, then rebuild the tray menu so its
-    // accelerator labels reflect the new bindings instead of the ones baked in at createTray() boot time.
-    registerShortcuts()
+    if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
+    if ('showOnDisplay' in p) {
+      displayTarget.refresh()
+      startOverlayCursorWatch()
+    }
+    // Only re-register global shortcuts when shortcuts changed; unregisterAll drops active dictation Escape.
+    if ('shortcuts' in p) registerShortcuts()
     rebuildTrayMenu()
     if (cur.operatorUrl !== next.operatorUrl || cur.operatorIngestSecret !== next.operatorIngestSecret) {
       startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
@@ -5894,18 +5896,7 @@ function registerIpc(): void {
   // archiveEncryptedProfile() moves the encrypted files into a hidden, reversible recovery folder.
   ipcMain.handle(IPC.settingsRecoverProfile, async (e) => {
     assertMainWindow(e)
-    const dialogOpts = {
-      type: 'warning' as const,
-      title: 'Create a new local profile?',
-      message: 'Métis cannot unlock your existing encrypted profile.',
-      detail:
-        'Métis will preserve the existing encrypted settings, API keys, and sign-in cache in a hidden recovery folder inside its data folder, then start a fresh local profile. Nothing is deleted. Restore Keychain access later and the archived files can be put back to recover the old profile.',
-      buttons: ['Create new local profile', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1
-    }
-    const { response } = win ? await dialog.showMessageBox(win, dialogOpts) : await dialog.showMessageBox(dialogOpts)
-    if (response !== 0) return { ok: false, canceled: true }
+    if (!(await confirmProfileRecoveryDialog(win))) return { ok: false, canceled: true }
     try {
       speechDesktop?.invalidate('profile-recovery')
       resetSpeechAuthProfile()
@@ -5928,11 +5919,11 @@ function registerIpc(): void {
     }
   })
 
-  // --- Licensing (phone-home activation; see main/license.ts) ---
+  // --- Licensing (compiled-off client; see main/license.ts) ---
   ipcMain.handle(IPC.operatorOpen, (e) => {
     assertMainWindow(e)
     const url = resolveOperatorBaseUrl(getSettings())
-    if (url) settleFireAndForget(shell.openExternal(url))
+    if (url) void shell.openExternal(url).catch(() => undefined)
   })
   // A candidate licence is verified by the service before it replaces a working credential (operator-license-service.ts).
   ipcMain.handle(IPC.operatorLicenseActivate, async (e, payload: unknown) => {
@@ -5946,61 +5937,31 @@ function registerIpc(): void {
     requireAuth,
     planSnapshot: () => operatorPlanSnapshot(Date.now(), operatorFundedProviders())
   })
-  // Read-only Operator status snapshot for Settings (local settings + in-memory integrations state
-  // only, never touches the network) — mirrors licenseStatus's own "local settings only" contract.
-  ipcMain.handle(IPC.operatorStatus, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return OPERATOR_STATUS_SIGNED_OUT
-    const s = getSettings()
-    return {
-      configured: operatorManaged(s),
-      fundedProviders: operatorFundedProviders(),
-      // An auto reporting seat shows as unlicensed here; O12 surfaces its status through operatorReportingStatus.
-      tier: s.operatorTier === 'reporting' ? null : s.operatorTier,
-      entitlements: s.operatorTier === 'reporting' ? null : s.operatorEntitlements,
-      licenseLast4: s.operatorLicenseLast4,
-      licenseExpiresAt: s.operatorLicenseExpiresAt,
-      // Never the raw credential itself — only whether one exists and its last4, same discipline as
-      // every other credential surfaced to the renderer (licenseLast4, vault key last4s).
-      integrations: operatorIntegrationsSnapshot().integrations.map((i) => ({
-        id: i.id,
-        kind: i.kind,
-        label: i.label,
-        hasCredential: !!i.credential,
-        last4: i.credential ? i.credential.slice(-4) : ''
-      })),
-      mcpServers: registeredOperatorMcpServers().map((m) => ({
-        id: m.id,
-        kind: m.kind,
-        label: m.label,
-        tools: m.tools ?? []
-      }))
-    }
+  registerLicenseMemberIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
+    operatorManaged,
+    operatorFundedProviders,
+    operatorIntegrationsSnapshot,
+    registeredOperatorMcpServers,
+    checkLicenseGrace,
+    fetchLicenseConfig,
+    identitySnapshot,
+    activateMemberLicense,
+    memberLicenseStatus,
+    verifyCachedMemberLicense,
+    importLicenseMetis
   })
   ipcMain.handle(IPC.licenseActivate, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (denyIfLimited('license-activate')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
-    // No requireAuth() here on purpose: license enforcement outranks SSO (see the boot-gate ordering in
-    // App.tsx). If activation required a signed-in session, a device blocked by the license gate could
-    // never activate before reaching the SSO screen — a sign-in-to-activate / activate-to-sign-in
-    // deadlock. The license key itself is the credential being checked; there's nothing an SSO session
-    // would additionally protect here.
     const parsed = LicenseActivatePayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    // Anti-self-licensing: when an enterprise pins licenseServerUrl via managed-config (locks the key),
-    // ignore any renderer-supplied URL and activate ONLY against the pinned server. Otherwise a customer
-    // could point activation at a fake localhost server that always returns ok:true and self-license.
-    // With the key unlocked (the default / single-operator case) the supplied URL is used as before.
     const urlLocked = getLockedKeys().includes('licenseServerUrl')
     const serverUrl = urlLocked ? getSettings().licenseServerUrl || parsed.data.serverUrl : parsed.data.serverUrl
     return activateLicenseForRenderer(serverUrl, parsed.data.licenseKey)
-  })
-  ipcMain.handle(IPC.cloudflareConnect, (e) => {
-    assertMainWindow(e)
-    const target = cloudflareConnectTarget(getSettings())
-    if (!target.ok) return target
-    settleFireAndForget(shell.openExternal(target.href))
-    return target
   })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
@@ -6037,77 +5998,15 @@ function registerIpc(): void {
       trialDaysRemaining: display.trialDaysRemaining
     }
   })
-  // Startup-gate verdict for App.tsx's <LicenseGate/>. Deliberately NOT behind requireAuth(): this is
-  // the check that decides whether the app runs at all, so it must be reachable even before an SSO
-  // sign-in — otherwise a revoked/unlicensed customer would be stuck behind (or burn) an SSO round trip
-  // before ever learning why they're blocked. Nothing here is sensitive beyond gateEnabled/allowed/reason.
-  ipcMain.handle(IPC.licenseGate, (e) => {
-    assertMainWindow(e)
-    const verdict = checkLicenseGrace()
-    return { gateEnabled: getSettings().licenseGateEnabled, ...verdict }
-  })
-  // Informational read of the server's declared license-gate intent (GET /license/config) — used by the
-  // onboarding ActLicense scene. No requireAuth(): reachable before sign-in, like licenseGate above, and
-  // the server route itself is unauthenticated (see license-server/lib/license-gate.mjs's header).
-  ipcMain.handle(IPC.licenseConfig, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    const parsed = LicenseConfigPayloadSchema.safeParse(payload)
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    return fetchLicenseConfig(parsed.data.serverUrl)
-  })
-
-  // Member pass (Phase 5). DTOs only — no JWS, no raw serial, no raw key returned.
-  ipcMain.handle(IPC.identitySnapshot, (e) => {
-    assertMainWindow(e)
-    return identitySnapshot()
-  })
-  ipcMain.handle(IPC.memberLicenseActivate, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    const parsed = MemberActivatePayloadSchema.safeParse(payload)
-    if (!parsed.success) {
-      const status = memberLicenseStatus()
-      return { ok: false, error: 'invalid', status: { ...status, error: 'invalid' } }
-    }
-    return activateMemberLicense(parsed.data.licenseKey)
-  })
-  ipcMain.handle(IPC.memberLicenseDeactivate, (e) => {
-    assertMainWindow(e)
-    return deactivateMemberLicense()
-  })
-  ipcMain.handle(IPC.memberLicenseStatus, (e) => {
-    assertMainWindow(e)
-    return memberLicenseStatus()
-  })
-  ipcMain.handle(IPC.memberLicenseVerifyCached, (e) => {
-    assertMainWindow(e)
-    return verifyCachedMemberLicense()
-  })
-  ipcMain.handle(IPC.memberLicenseImportFile, async (e) => {
-    assertMainWindow(e)
-    const win = BrowserWindow.fromWebContents(e.sender)
-    const picked = win
-      ? await dialog.showOpenDialog(win, {
-          title: 'Choose a license.metis file',
-          filters: [{ name: 'Métis license', extensions: ['metis'] }],
-          properties: ['openFile']
-        })
-      : await dialog.showOpenDialog({
-          title: 'Choose a license.metis file',
-          filters: [{ name: 'Métis license', extensions: ['metis'] }],
-          properties: ['openFile']
-        })
-    if (picked.canceled || !picked.filePaths[0]) {
-      const status = memberLicenseStatus()
-      return { ok: false, error: 'invalid', status }
-    }
-    let raw = ''
-    try {
-      raw = readFileSync(picked.filePaths[0], 'utf8')
-    } catch {
-      const status = memberLicenseStatus()
-      return { ok: false, error: 'invalid', status: { ...status, error: 'invalid' } }
-    }
-    return importLicenseMetis(raw, 'file')
+  // Licence deactivate is gated on the profile boundary before any cache delete.
+  registerSignedOutProfileIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    signedIn: () => authStatus().signedIn,
+    profileBoundary: authProfileBoundary,
+    deactivateMemberLicense,
+    memberLicenseStatus
   })
 
   // --- Provider API keys ---
@@ -6123,29 +6022,14 @@ function registerIpc(): void {
     // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
     // it here is what makes pasting a working key feel like it fixed the problem immediately, instead of
     // the provider staying demoted and flagged until the cooldown happened to expire.
-    resetProviderHealth(parsed.provider)
-    resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
+    if (parsed.provider !== SPEECH_TOKEN_ID) {
+      resetProviderHealth(parsed.provider)
+      resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
+    }
     // setApiKey() silently treats an empty/whitespace key as "clear the saved key" (store.ts) — audit the
     // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
     auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
     return { hasKeys: hasKeysMap() }
-  })
-
-  // MQA-261: put the shipped Cloudflare key back. Main-window-gated like every other credential write —
-  // the Intelligence window's reader preload must never reach a key mutation.
-  //
-  // resetProviderHealth is not incidental: the reason a user reaches for this is usually that asks started
-  // failing, and a recorded auth verdict against 'cloudflare' would otherwise keep the restored key
-  // demoted until it happened to succeed. Same pairing setApiKey and clearApiKey already use.
-  ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    const result = restoreEmbeddedCloudflareKey()
-    if (result.ok) {
-      resetProviderHealth('cloudflare')
-      resetHeadroom('cloudflare')
-    }
-    return { ...result, hasKeys: hasKeysMap() }
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -6172,137 +6056,39 @@ function registerIpc(): void {
     return testApiKey(parsed.provider, parsed.key)
   })
 
-  // --- Dust integration ---
-  ipcMain.handle(IPC.dustListAgents, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    // A transient network blip (the raw "Unexpected network error from DustAPI: TypeError: fetch failed"
-    // the user hit while connected) must not surface as a dead end — retry a few times with backoff first.
-    let r = await listDustAgents()
-    for (let i = 0; !r.ok && isTransient(r.error) && i < 3; i++) {
-      await new Promise((res) => setTimeout(res, nextBackoff(i)))
-      r = await listDustAgents()
-    }
-    if (r.ok) return r
-    // On-401 self-heal: the Dust OAuth token lasts ~1h; refresh it once and retry so the picker doesn't
-    // just go empty when the token lapses between sessions. Branches on dustSessionOrigin — a native-OAuth
-    // session must never be refreshed via the CLI path (there is no `dust-cli` keytar item to read) and
-    // vice versa.
-    if (isDustAuthError(r.error)) {
-      const origin = getSettings().dustSessionOrigin
-      if (origin === 'oauth') {
-        const fresh = await refreshDustOAuthSession()
-        if (!fresh.ok || !fresh.token) return r
-      } else {
-        const s = await refreshDustCliSession()
-        if (!s.ok || !s.token || !s.workspaceId) return r
-        setApiKey('dust', s.token)
-        setSettings({
-          dustWorkspaceId: s.workspaceId,
-          dustBaseUrl: s.baseUrl || 'https://dust.tt',
-          dustTokenMintedAt: Date.now()
-        })
-      }
-      return await listDustAgents()
-    }
-    // Still unreachable after retries → a clean, actionable message instead of the raw fetch error.
-    if (isTransient(r.error)) return { ok: false, error: 'Could not reach Dust. Check your connection and try again.' }
-    return r
-  })
-
-  // Connect to Dust locally by importing the Dust CLI's keychain session (token + workspace + region).
-  // refreshDustCliSession first runs `dust status` so the CLI mints a fresh access token before we read
-  // it — without this, a reconnect after the ~1h OAuth token expires imports the stale token (import
-  // "succeeds" but every agent call then 401s). Refresh is cheap when the token is still valid.
-  ipcMain.handle(IPC.dustImportCli, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const s = await refreshDustCliSession()
-    if (!s.ok || !s.token || !s.workspaceId)
-      return { ok: false, error: s.error, accessDenied: s.accessDenied, incomplete: s.incomplete }
-    setApiKey('dust', s.token)
-    setSettings({
-      dustWorkspaceId: s.workspaceId,
-      dustBaseUrl: s.baseUrl || 'https://dust.tt',
-      dustTokenMintedAt: Date.now(),
-      dustSessionOrigin: 'cli'
-    })
-    return { ok: true, workspaceId: s.workspaceId, baseUrl: s.baseUrl }
-  })
-
-  // Read-only session probe for the Settings-open live check. CRITICALLY this does NOT call
-  // refreshDustCliSession: that runs `dust status`, which rotates the single-use OAuth token, and firing
-  // it on mount races the concurrent agent-list load onto a token the rotation just invalidated (a 401
-  // cascade). importDustCliSession only READS the keychain (no rotation, no persist) and returns booleans only;
-  // expired-but-present reports ok:true (refreshable on ask/list). Signed out: no probe at all (SEC-212 W10).
-  ipcMain.handle(IPC.dustInstallCli, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const r = await ensureManagedDustCli((p) => {
-      const line =
-        p.phase === 'downloading' && p.totalBytes
-          ? `Downloading Dust CLI… ${Math.floor(((p.receivedBytes ?? 0) / p.totalBytes) * 100)}%`
-          : p.phase === 'resolving'
-            ? 'Finding the Dust CLI…'
-            : p.phase === 'verifying'
-              ? 'Verifying Dust CLI…'
-              : p.phase === 'extracting'
-                ? 'Installing Dust CLI…'
-                : p.phase === 'error'
-                  ? p.error || 'Dust CLI install failed.'
-                  : 'Dust CLI ready.'
-      win?.webContents.send(IPC.dustInstallCliProgress, { line })
-    })
-    return r.ok ? { ok: true } : { ok: false, error: r.error }
-  })
-
-  ipcMain.handle(IPC.dustProbeSession, async (e) => {
-    assertMainWindow(e)
-    const s = requireAuth() ? await importDustCliSession() : { ok: false, accessDenied: false, incomplete: false }
-    return { ok: s.ok, accessDenied: s.accessDenied, incomplete: s.incomplete }
-  })
-
-  // Native OAuth sign-in (no CLI, no system Node.js — see main/dust-oauth.ts). `pendingDustLogin` bridges
-  // a successful poll to the workspace-pick step: the access/refresh tokens never cross to the renderer,
-  // so they have to live somewhere in main between "we have tokens" and "the user picked a workspace".
-  // Reset on every dustLoginBegin so a second sign-in attempt can never complete against stale tokens
-  // from an earlier, abandoned attempt.
+  // Native OAuth sign-in (see main/dust-oauth.ts). `pendingDustLogin` bridges a successful poll to the workspace
+  // pick: the tokens never cross to the renderer, so they wait here. Reset on every dustLoginBegin so a second
+  // attempt can never complete against the tokens of an earlier, abandoned one.
   let pendingDustLogin: { accessToken: string; refreshToken: string; region: string } | null = null
-  // The device code stays in MAIN and is never handed to the renderer. Polling a renderer-supplied code
-  // would let a caller complete a login against a code minted out-of-band against the public WorkOS
-  // client id (dust-oauth.ts) — installing someone else's Dust tokens as this user's credential. The
-  // renderer only needs the user code and verification URL to show the consent prompt.
+  // The device code stays in main. Polling a renderer-supplied code would let a caller complete a login against
+  // a code minted out-of-band against the public client id, installing someone else's tokens as this user's.
   let pendingDustDeviceCode: string | null = null
   ipcMain.handle(IPC.dustLoginBegin, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     pendingDustLogin = null
     pendingDustDeviceCode = null
-    const r = await beginDustDeviceLogin()
-    pendingDustDeviceCode = r.ok && r.deviceCode ? r.deviceCode : null
+    const r = await beginDustDeviceLogin({ beforeOpenExternal: () => onboardingWindowMode.yieldSettingsForBrowser() })
+    if (r.ok && r.deviceCode) pendingDustDeviceCode = r.deviceCode
     const { deviceCode: _withheld, ...safe } = r
     return safe
   })
   ipcMain.handle(IPC.dustLoginPoll, async (e) => {
     assertMainWindow(e)
-    // Same gate as dustLoginBegin above. Without it the begin-step's check is decorative: this pair is
-    // what actually writes the credential, and pendingDustLogin is set HERE, not by begin. Every mutating
-    // handler in this file gates on requireAuth().
     if (!requireAuth()) return { status: 'error', error: 'Sign in with your Mantu account first.' }
-    // Main's own code — never one supplied by the caller (see pendingDustDeviceCode above).
     const deviceCode = pendingDustDeviceCode
     if (!deviceCode) return { status: 'error', error: 'Start the Dust sign-in again.' }
     const r = await pollDustDeviceLoginOnce(deviceCode)
     if (r.status !== 'ok') return { status: r.status, error: 'error' in r ? r.error : undefined }
     pendingDustLogin = { accessToken: r.accessToken, refreshToken: r.refreshToken, region: r.region }
+    onboardingWindowMode.restoreFromBrowserHandoff()
     const ws = await listDustWorkspacesForToken(r.accessToken, r.region)
     if (!ws.ok) return { status: 'error', error: ws.error }
     return { status: 'ok', workspaces: ws.workspaces }
   })
   ipcMain.handle(IPC.dustLoginPickWorkspace, async (e, workspaceIdRaw: unknown) => {
     assertMainWindow(e)
-    // This is the step that actually persists the tokens (completeDustOAuthLogin below) — gate it too,
-    // not just the begin step. See the dustLoginPoll comment above.
+    // This step persists the tokens (completeDustOAuthLogin), so it is gated too, not just the begin step.
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const workspaceId = typeof workspaceIdRaw === 'string' ? workspaceIdRaw : ''
     if (!workspaceId) return { ok: false, error: 'Missing workspace id.' }
@@ -6317,17 +6103,16 @@ function registerIpc(): void {
     })
     return { ok: true }
   })
+  registerDustLoginCancelIpc({
+    ipcMain,
+    assertMainWindow,
+    cancel: () => {
+      cancelDustDeviceLogin()
+      onboardingWindowMode.restoreFromBrowserHandoff()
+    }
+  })
 
   // --- CLI providers (Claude Code / Codex / Gemini) ---
-  // CLI provider detection/testing/setup (claude-cli, codex-cli).
-  ipcMain.handle(IPC.cliDetect, (e, provider: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    // Validate against the known provider enum (parse, don't blind-cast) — an unrecognized string falls
-    // back to the default CLI provider instead of reaching detectCli() as a bogus id.
-    const parsed = ProviderIdSchema.safeParse(provider)
-    return detectCli(parsed.success ? parsed.data : 'claude-cli')
-  })
   ipcMain.handle(IPC.cliTest, async (e, provider: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
@@ -6336,21 +6121,15 @@ function registerIpc(): void {
     // Zero-token session probe. A billed testCli turn would treat Claude's weekly cap as "not
     // connected" and auto-send a prompt — Connect must never do that. Weekly-limit is ok: true.
     const r = await connectCliSession(p)
-    if (r.ok) {
-      const s = getSettings()
-      const next: Partial<typeof s> = { cliConnected: { ...s.cliConnected, [p]: true } }
-      if (isCliProviderId(p)) next.lastClickedCli = p
-      setSettings(next)
-    }
+    if (r.ok) markCliConnected(p, r.session, r.error)
     return r
   })
-  // MQA-062: the Settings AI tab calls this on open, the way Settings already live-checks Dust. Gated
-  // and shaped like every other settings-writing handler (main window, requireAuth) — it can clear a
-  // cliConnected flag, so an unauthenticated caller must not reach it. Returns the fresh snapshot so a
-  // retired flag lands in the panel that asked, without waiting for the next settings poll.
+  // MQA-062: the Settings AI tab calls this on open (as Settings live-checks Dust): connect a newly signed-in CLI, then
+  // re-verify the flagged ones. Gated like every settings-writing handler; returns the fresh snapshot.
   ipcMain.handle(IPC.cliVerifySessions, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return publicSettings()
+    await autoSelectCliSessions()
     await verifyCliSessions()
     return publicSettings()
   })
@@ -6378,19 +6157,17 @@ function registerIpc(): void {
     return loginCli(cliProviderArg(provider))
   })
 
-  // --- MCP connections: BidStack CRM push + Plane "Book next steps" ---
-  // Generalized from the old single-connection BidStack-only handlers (Settings → Mantu Intelligence
-  // cards + Review's "Push to CRM" / "Book next steps"). `connectionId` identifies WHICH
-  // settings.mcpConnections entry a call targets (id === kind in v1 — see McpConnectionSchema in
-  // shared/ipc.ts). ClickUp OAuth Connect + create-task push live here (docs/design/CLICKUP-PUSH.md).
+  // --- MCP connections: Polo plus the Brain data sources ---
+  // `connectionId` identifies which settings.mcpConnections entry a call targets.
+  // HubSpot's URL is fixed here. Every other non-Polo URL must be https.
 
-  // Default display label for a connection id BEFORE it has ever been saved (so "Test connection" —
-  // which runs before any persistence — still gets a real label for its error/log messages instead of
-  // the bare id). Falls back to a previously saved label (reconnect flow) or the id itself.
   const MCP_KIND_LABELS: Record<McpConnectionKind, string> = {
     bidstack: 'Polo Pre-Sales',
-    clickup: 'ClickUp',
-    plane: 'Plane'
+    odoo: 'Odoo',
+    hubspot: 'HubSpot',
+    'spotlight-ref': 'Spotlight Ref',
+    pipedream: 'Pipedream',
+    custom: 'Custom MCP'
   }
   function mcpLabelFor(connectionId: string): string {
     const existing = getSettings().mcpConnections.find((c) => c.id === connectionId)
@@ -6399,122 +6176,9 @@ function registerIpc(): void {
     return kind.success ? MCP_KIND_LABELS[kind.data] : connectionId
   }
 
-  function persistClickupList(list: ClickupList): void {
-    const s = getSettings()
-    setSettings({ mcpConnections: upsertClickupDestination(s.mcpConnections, list) })
-  }
-
-  async function discoverListForClickup(
-    conn: McpConnection
-  ): Promise<{ ok: true; list: ClickupList } | { ok: false; error: string }> {
-    // Lookups go through the read path, which refuses any tool not classified `read` (G64).
-    return discoverClickupList({
-      tools: conn.tools,
-      saved: savedClickupList(conn),
-      callTool: (toolName, args) =>
-        mcpCallRuntime().read({
-          target: mcpTargetFor(conn),
-          toolName,
-          args,
-          transport: createMcpPushTransport(conn)
-        })
-    })
-  }
-
-  // Wave 4: mcp:push's own MCP tool names are per-connection and user/operator-configured — there is no
-  // registry mapping them to the queue's small action-kind enum. A cheap name heuristic is enough for
-  // this queue's own purposes (it only affects a retry-log label, never routing): most tools are named
-  // for what they do (push_meeting_recap, create_task, log_note, update_deal, …).
-  function inferPushActionKind(toolName: string): OutboundActionKind {
-    const t = toolName.toLowerCase()
-    if (t.includes('deal')) return 'update_deal'
-    if (t.includes('task')) return 'create_task'
-    return 'log_note'
-  }
-
-  // The background half of the retry queue: re-attempts one durable OutboundAction against whatever the
-  // named connection's CURRENT endpoint/key are (a retry may run long after the original attempt, so the
-  // key may have since been rotated or the connection reconnected). Deliberately does not repeat the
-  // interactive handler's ClickUp-401-refresh dance below — that stays exclusive to the live, synchronous
-  // path; a ClickUp token that expired between attempts here simply dead-letters like any other repeated
-  // failure, which is an acceptable (and honest — "reconnect ClickUp") outcome for a background retry.
-  async function retryOutboundAction(action: OutboundAction): Promise<{ ok: boolean; error?: string }> {
-    // Re-check disk on every retry tick — a meeting flagged confidential AFTER enqueue must never leave.
-    if (action.meetingFile && (await isMeetingConfidentialOnDisk(getSettings(), action.meetingFile))) {
-      // Dequeue without sending — returning ok:true removes the entry; a hard error would retry forever.
-      auditLog('mcp.push.skipped_confidential', { kind: action.kind, action: action.action, source: 'disk' })
-      return { ok: true }
-    }
-    const s = getSettings()
-    const conn = s.mcpConnections.find((c) => c.kind === action.kind)
-    if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(conn.id)) {
-      return { ok: false, error: `${mcpLabelFor(action.kind)} is no longer connected.` }
-    }
-    // G64: a background retry has no owner at the keyboard. The runtime repeats a write only with a stored approval
-    // for these exact arguments; the queue carries none yet, so it is refused ("Confirm again in Review").
-    const retried = await mcpCallRuntime().write({
-      target: mcpTargetFor(conn),
-      toolName: action.toolName,
-      args: action.payload,
-      transport: createMcpPushTransport(conn)
-    })
-    return { ok: retried.ok, ...(retried.error ? { error: retried.error } : {}) }
-  }
-
-  applyOperatorCrmRetries = async (ids: string[]) => {
-    const unique = [...new Set(ids.filter(Boolean))]
-    if (!unique.length) return
-    const settings = getSettings()
-    for (const id of unique) {
-      const action = pushQueue.requeue(id)
-      if (!action) continue
-      const title = typeof action.payload.title === 'string' ? action.payload.title : undefined
-      const started = Date.now()
-      await recordOperatorCrmSend(settings, {
-        id,
-        status: 'in_progress',
-        title,
-        connector: action.kind,
-        meetingHash: meetingFileHash(action.meetingFile),
-        action: action.action,
-        attempt: 1
-      })
-      const batch = await pushQueue.processIds([id], retryOutboundAction)
-      const one = batch.results[0]
-      if (!one || one.skippedConfidential) continue
-      await recordOperatorCrmSend(
-        settings,
-        buildCrmIngestEvent({
-          id,
-          ok: one.ok,
-          deadLetter: one.deadLetter,
-          title,
-          connector: action.kind,
-          meetingFile: action.meetingFile,
-          action: action.action,
-          attempt: one.attempts || 1,
-          latencyMs: Date.now() - started,
-          result: one.result,
-          error: one.error
-        })
-      )
-    }
-  }
-
-  // Same minute-ish cadence as the brain reconcile tick (BRAIN_RECONCILE_MS, set up below in
-  // app.whenReady) — cheap enough to poll often, and pushQueue.processDue itself no-ops instantly when
-  // the queue is empty or every due action is still cooling down on backoff. Lives here (registerIpc),
-  // not next to that tick, because retryOutboundAction and mcpLabelFor above are this function's own
-  // locals — pulling the timer out to whenReady's scope would mean hoisting both to module scope for no
-  // real benefit.
-  trackTimer(
-    setInterval(() => {
-      void pushQueue
-        .processDue(retryOutboundAction)
-        .catch((e) => mainLog.warn('[mcp-push-queue] processDue tick failed:', e))
-    }, 60 * 1000)
-  )
-
+  const endpointFor = resolveMcpEndpoint
+  applyOperatorCrmRetries = createOperatorCrmRetry(getSettings)
+  void removeLegacyPushQueue(app.getPath('userData'))
   // Test connection: connects + authenticates + lists tools, persists NOTHING (mirrors BidStack's own
   // "Test endpoint" button). Lets the user verify before committing an endpoint/key to disk.
   ipcMain.handle(IPC.mcpTestConnection, async (e, payload: unknown) => {
@@ -6523,13 +6187,15 @@ function registerIpc(): void {
     if (denyIfLimited('mcp-outbound')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     const parsed = McpTestConnectionPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const testUrl =
-      parsed.data.connectionId === 'clickup'
-        ? CLICKUP_MCP_ENDPOINT
-        : parsed.data.connectionId === 'plane'
-          ? PLANE_MCP_PAT_ENDPOINT
-          : parsed.data.endpointUrl
-    return connectMcp(testUrl, parsed.data.apiKey, parsed.data.extraHeaders, mcpLabelFor(parsed.data.connectionId))
+    const chosen = endpointFor(parsed.data.connectionId, parsed.data.endpointUrl)
+    if (chosen.error) return { ok: false, error: chosen.error }
+    const headers = parsed.data.connectionId === 'hubspot' ? {} : parsed.data.extraHeaders
+    const tested = await connectMcp(chosen.url, parsed.data.apiKey, headers, mcpLabelFor(parsed.data.connectionId))
+    if (!tested.ok) {
+      const refused = redactConnectorToken(tested.error || 'Could not connect. Try again.', parsed.data.apiKey)
+      return { ok: false, error: refused }
+    }
+    return tested
   })
 
   // Save connection: re-verifies (never trust a stale/unverified endpoint+key) then persists the
@@ -6541,19 +6207,17 @@ function registerIpc(): void {
     if (denyIfLimited('mcp-outbound')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     const parsed = McpSaveConnectionPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const { connectionId, apiKey, extraHeaders, label } = parsed.data
+    const { connectionId, apiKey, label } = parsed.data
     const kindParsed = McpConnectionKindSchema.safeParse(connectionId)
-    if (!kindParsed.success) return { ok: false, error: 'Unknown MCP connection id.' }
-    // ClickUp / Plane product-connect: never persist a renderer-supplied URL. Polo (bidstack) still
-    // uses the user's own endpoint. Advanced Plane is the PAT host; OAuth Connect writes the OAuth host.
-    const endpointUrl =
-      connectionId === 'clickup'
-        ? CLICKUP_MCP_ENDPOINT
-        : connectionId === 'plane'
-          ? PLANE_MCP_PAT_ENDPOINT
-          : parsed.data.endpointUrl
+    if (!kindParsed.success || kindParsed.data === 'custom') {
+      return { ok: false, error: 'Unknown MCP connection id.' }
+    }
+    const chosen = endpointFor(connectionId, parsed.data.endpointUrl)
+    if (chosen.error) return { ok: false, error: chosen.error }
+    const extraHeaders = connectionId === 'hubspot' ? {} : parsed.data.extraHeaders
+    const endpointUrl = chosen.url
     const r = await connectMcp(endpointUrl, apiKey, extraHeaders, label)
-    if (!r.ok) return r
+    if (!r.ok) return { ok: false, error: redactConnectorToken(r.error || 'Could not connect. Try again.', apiKey) }
     // MQA-064: mcpSecrets.ts writes user-facing diagnostics for exactly this step ("Encryption is
     // unavailable on this machine…", "Métis can't write to its data folder…"), but they are THROWN. An
     // unhandled throw here rejects the renderer's invoke, and the Settings card has no catch — it sits on
@@ -6562,7 +6226,8 @@ function registerIpc(): void {
     try {
       setMcpApiKey(connectionId, apiKey)
       const s = getSettings()
-      const existing = s.mcpConnections.find((c) => c.id === connectionId)
+      const previous = s.mcpConnections.find((c) => c.id === connectionId)
+      const nextPipedreamApps = parsed.data.pipedreamApps ?? previous?.pipedreamApps
       const entry: McpConnection = {
         id: connectionId,
         kind: kindParsed.data,
@@ -6571,23 +6236,20 @@ function registerIpc(): void {
         connected: true,
         tools: r.tools ?? [],
         extraHeaders,
-        ...(connectionId === 'clickup'
-          ? { clickupListId: existing?.clickupListId, clickupListName: existing?.clickupListName }
-          : {})
+        lastSyncAt: Date.now(),
+        ...(previous?.odooDatabase ? { odooDatabase: previous.odooDatabase } : {}),
+        ...(previous?.odooLogin ? { odooLogin: previous.odooLogin } : {}),
+        ...(previous?.authHeaderName ? { authHeaderName: previous.authHeaderName } : {}),
+        ...(nextPipedreamApps && nextPipedreamApps.length > 0 ? { pipedreamApps: nextPipedreamApps } : {})
       }
       setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== connectionId), entry] })
-      if (connectionId === 'clickup') {
-        const dest = await discoverListForClickup(entry)
-        if (dest.ok) {
-          persistClickupList(dest.list)
-          auditLog('mcp.connected', { connectionId, tools: (r.tools ?? []).length })
-          return { ...r, clickupListId: dest.list.id, clickupListName: dest.list.name }
-        }
-      }
     } catch (error) {
       return {
         ok: false as const,
-        error: error instanceof Error ? error.message : `Could not store the ${label} API key.`
+        error: redactConnectorToken(
+          error instanceof Error ? error.message : `Could not store the ${label} API key.`,
+          apiKey
+        )
       }
     }
     auditLog('mcp.connected', { connectionId, tools: (r.tools ?? []).length })
@@ -6600,10 +6262,9 @@ function registerIpc(): void {
     const parsed = McpDisconnectPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
     const { connectionId } = parsed.data
-    const keyRemoved = clearMcpApiKey(connectionId)
-    // A no-op for a connection kind that never had one (BidStack, Plane) — only ClickUp's OAuth token
-    // pair populates this file, but clearing unconditionally means disconnect never has to know which
-    // kinds are OAuth-based.
+    if (connectionId === 'pipedream') cancelActivePipedreamOAuth()
+    const keyRemoved = releaseBrainConnection(connectionId)
+    // Clears a leftover refresh file when one exists. Current connectors store an API key only.
     const refreshRemoved = clearMcpRefreshToken(connectionId)
     const s = getSettings()
     setSettings({
@@ -6635,210 +6296,71 @@ function registerIpc(): void {
     let args = parsed.data.args
     const s = getSettings()
     // Wave 4 / QA defense-in-depth: never push confidential meetings. Prefer disk frontmatter over the
-    // renderer flag — a buggy UI could omit args.confidential. Unreadable files fail closed.
-    const diskConfidential = meetingFile ? await isMeetingConfidentialOnDisk(s, meetingFile) : false
+    // renderer flag: a buggy UI could omit args.confidential. Unreadable files fail closed. The same read runs
+    // again after the owner's card (T39): the card can stay open while the Review toggle is still live.
     const argConfidential =
       args && typeof args === 'object' && (args as { confidential?: unknown }).confidential === true
-    if (diskConfidential || argConfidential) {
-      auditLog('mcp.push.skipped_confidential', {
-        connectionId,
-        tool: toolName,
-        source: diskConfidential ? 'disk' : 'args'
-      })
-      return { ok: false, error: 'This meeting is marked confidential — push is blocked.' }
+    const confidentialHold = async (): Promise<string | null> => {
+      const onDisk = meetingFile ? await isMeetingConfidentialOnDisk(getSettings(), meetingFile) : false
+      if (!onDisk && !argConfidential) return null
+      auditLog('mcp.push.skipped_confidential', { connectionId, tool: toolName, source: onDisk ? 'disk' : 'args' })
+      return 'This meeting is marked confidential — push is blocked.'
     }
+    const held = await confidentialHold()
+    if (held) return { ok: false, error: held }
     const conn = s.mcpConnections.find((c) => c.id === connectionId)
+    if ((conn && isReadOnlyMcpKind(conn.kind)) || isReadOnlyMcpKind(connectionId)) {
+      return { ok: false, error: 'This connection is read-only.' }
+    }
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
         ok: false,
-        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Mantu Intelligence first.`
+        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Connections first.`
       }
     }
-    let clickupList: ClickupList | undefined
-    if (connectionId === 'clickup') {
-      const dest = await discoverListForClickup(conn)
-      if (!dest.ok) return dest
-      clickupList = dest.list
-      const prepared = prepareClickupPush({
-        tools: conn.tools,
-        list: dest.list,
-        rendererTool: toolName,
-        rendererArgs: args
-      })
-      if (!prepared.ok) return prepared
-      toolName = prepared.toolName
-      args = prepared.args
-    }
-    // Only a tool the user actually saw and picked when the connection was tested/saved may be invoked —
-    // otherwise a compromised or buggy renderer call could reach an unintended (possibly destructive) MCP
-    // tool on the user's live connection. ClickUp create-task is remapped above from the saved tools list.
+    // Only a tool the user actually saw and picked when the connection was tested/saved may be invoked.
     if (!conn.tools.includes(toolName)) {
       return { ok: false, error: `Unknown ${conn.label} tool.` }
     }
-    const consentId = parsed.data.meetingId || meetingFile || ''
-    if (!meetingSendAgreed(consentId)) {
-      return { ok: false, error: 'Agree to send this meeting first. Nothing was sent.' }
-    }
-    const started = Date.now()
-    // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves. The ClickUp /
-    // Plane 401 refresh-and-retry lives inside the transport and reuses that one approval.
-    let r: McpPushResult = await mcpCallRuntime().write({
-      target: mcpTargetFor(conn),
+    // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves.
+    return runMcpPush({
+      conn,
+      connectionId,
       toolName,
       args,
+      meetingFile: meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined,
       ownerWebContentsId: e.sender.id,
-      transport: createMcpPushTransport(conn)
+      recheck: confidentialHold,
+      getSettings
     })
-    auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
-    const crmTitle = typeof args.title === 'string' ? args.title : undefined
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
-    const actionKind = inferPushActionKind(toolName)
-    const crmId = outboundActionId({
-      kind: conn.kind,
-      toolName,
-      meetingFile: meetingBase,
-      payload: args
-    })
-    if (shouldIngestCrm(false)) {
-      void recordOperatorCrmSend(
-        getSettings(),
-        buildCrmIngestEvent({
-          id: crmId,
-          ok: r.ok,
-          title: crmTitle,
-          connector: connectionId,
-          meetingFile: meetingBase,
-          action: actionKind,
-          attempt: 1,
-          latencyMs: Date.now() - started,
-          result: r.result,
-          error: r.error
-        })
-      )
-    }
-    if (r.ok) {
-      appendTimeSavedEvent({
-        kind: 'mcp-push',
-        estimatedMinutes: estimateMcpPushMinutes(),
-        connector:
-          connectionId === 'bidstack' || connectionId === 'plane' || connectionId === 'clickup' ? connectionId : 'none',
-        ids: { tool: toolName }
-      })
-    }
-    // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok && meetingSendAgreed(consentId)) {
-      pushQueue.enqueue({
-        id: crmId,
-        kind: conn.kind,
-        action: actionKind,
-        toolName,
-        payload: args,
-        ...(meetingBase ? { meetingFile: meetingBase } : {}),
-        confidential: argConfidential || diskConfidential
-      })
-      if (connectionId === 'clickup' && r.error) {
-        r = { ...r, error: loudClickupError(r.error, r.error) }
-      }
-    }
-    if (r.ok && connectionId === 'clickup' && clickupList) {
-      persistClickupList(clickupList)
-      return { ...r, destinationName: clickupList.name, taskUrl: parseTaskUrl(r.result) }
-    }
-    return r
   })
 
-  // ClickUp has no endpoint/key form — one button runs the OAuth 2.1 + PKCE consent flow (opens the
-  // system browser), then persists exactly like mcpSaveConnection does for a pasted key.
-  ipcMain.handle(IPC.mcpClickupConnect, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const tokens = await runClickupOAuth()
-    if (!tokens.ok || !tokens.accessToken) return { ok: false, error: tokens.error || 'Could not connect ClickUp.' }
-    const r = await connectMcp(CLICKUP_MCP_ENDPOINT, tokens.accessToken, {}, 'ClickUp')
-    if (!r.ok) return r
-    try {
-      setMcpApiKey('clickup', tokens.accessToken)
-      setMcpRefreshToken('clickup', tokens.refreshToken ?? '')
-      const s = getSettings()
-      const entry: McpConnection = {
-        id: 'clickup',
-        kind: 'clickup',
-        label: 'ClickUp',
-        endpointUrl: CLICKUP_MCP_ENDPOINT,
-        connected: true,
-        tools: r.tools ?? [],
-        extraHeaders: {},
-        clickupListId: savedClickupList(s.mcpConnections.find((c) => c.id === 'clickup'))?.id,
-        clickupListName: savedClickupList(s.mcpConnections.find((c) => c.id === 'clickup'))?.name
-      }
-      setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== 'clickup'), entry] })
-      const dest = await discoverListForClickup(entry)
-      if (dest.ok) {
-        persistClickupList(dest.list)
-        auditLog('mcp.connected', { connectionId: 'clickup', tools: (r.tools ?? []).length })
-        return { ...r, clickupListId: dest.list.id, clickupListName: dest.list.name }
-      }
-    } catch (error) {
-      return {
-        ok: false as const,
-        error: error instanceof Error ? error.message : 'Could not store the ClickUp connection.'
-      }
+  registerBrainConnectorIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
+    setSettings,
+    setMcpApiKey,
+    connectMcp: (url, apiKey, headers, label) =>
+      connectMcp(url, apiKey, headers, label, { allowEmptyKey: apiKey.trim().length === 0 }),
+    auditLog: (event, meta) => {
+      auditLog(event, meta)
     }
-    auditLog('mcp.connected', { connectionId: 'clickup', tools: (r.tools ?? []).length })
-    return r
   })
 
-  // Names the destination without creating a task. Review calls this on Push to ClickUp (user click)
-  // when the seat is already connected but has no stored list — Confirm stays disabled until named.
-  ipcMain.handle(IPC.mcpClickupDiscoverDestination, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    if (denyIfLimited('mcp-outbound')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
-    const s = getSettings()
-    const conn = s.mcpConnections.find((c) => c.id === 'clickup')
-    if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey('clickup')) {
-      return { ok: false, error: 'ClickUp is not connected. Set it up in Settings → Mantu Intelligence first.' }
+  registerPipedreamConnectIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    denyIfLimited,
+    rateLimitMessage: RATE_LIMIT_USER_MESSAGE,
+    getSettings,
+    setSettings,
+    openExternal: (url) => shell.openExternal(url),
+    auditLog: (event, meta) => {
+      auditLog(event, meta)
     }
-    const dest = await discoverListForClickup(conn)
-    if (!dest.ok) return dest
-    persistClickupList(dest.list)
-    return { ok: true as const, clickupListId: dest.list.id, clickupListName: dest.list.name, tools: conn.tools }
-  })
-
-  ipcMain.handle(IPC.mcpPlaneConnect, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const tokens = await runPlaneOAuth()
-    if (!tokens.ok || !tokens.accessToken || !tokens.clientId || !tokens.clientSecret) {
-      return { ok: false, error: tokens.error || 'Could not connect Plane.' }
-    }
-    const r = await connectMcp(PLANE_MCP_OAUTH_ENDPOINT, tokens.accessToken, {}, 'Plane')
-    if (!r.ok) return r
-    try {
-      // Save client + tokens together only now that connectMcp has proven the access token works (P4-F2; see planeOAuth.ts's file header).
-      savePlaneClientAndTokens(
-        { clientId: tokens.clientId, clientSecret: tokens.clientSecret },
-        { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken ?? '' }
-      )
-      const s = getSettings()
-      const entry: McpConnection = {
-        id: 'plane',
-        kind: 'plane',
-        label: 'Plane',
-        endpointUrl: PLANE_MCP_OAUTH_ENDPOINT,
-        connected: true,
-        tools: r.tools ?? [],
-        extraHeaders: {}
-      }
-      setSettings({ mcpConnections: [...s.mcpConnections.filter((c) => c.id !== 'plane'), entry] })
-    } catch (error) {
-      return {
-        ok: false as const,
-        error: error instanceof Error ? error.message : 'Could not store the Plane connection.'
-      }
-    }
-    auditLog('mcp.connected', { connectionId: 'plane', tools: (r.tools ?? []).length })
-    return r
   })
 
   // --- Auth ---
@@ -6848,13 +6370,31 @@ function registerIpc(): void {
   })
   ipcMain.handle(IPC.authSignIn, async (e) => {
     assertMainWindow(e)
-    const status = await authSignIn()
-    if (status.ok && status.configured) await credentialLifecycle.onSignedIn(enrollmentOnSignedIn) // account-switch check first
+    const ssoHandoff = createSsoOverlayHandoff(() => win, windowPolicy('overlay').relativeLevel ?? 0)
+    let status: Awaited<ReturnType<typeof authSignIn>>
+    try {
+      status = await authSignIn({ beforeOpenBrowser: ssoHandoff.beforeOpenBrowser })
+    } finally {
+      ssoHandoff.restoreOverlay()
+    }
+    if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
+    // The session is already saved. Account-switch cleanup still runs before enrolment, but a
+    // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
+    // up after Microsoft has finished.
+    if (status.ok && status.configured) {
+      await handoffAfterSignIn(() => credentialLifecycle.onSignedIn(enrollmentOnSignedIn))
+    }
+    if (status.ok && typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
     // MQA-236: no prewarmCapture() here anymore — it takes a REAL frame, and signing in is not screen
     // intent. The warm rides hovering the Capture button (Bar.tsx), the moment intent is signalled.
     prewarmCli() // warm the CLI binary cache so the first CLI ask doesn't stall on a login-shell lookup
     refreshScreenPreprocess() // start background screen pre-analysis if eligible now that we're signed in
     voiceActions?.onSignedIn()
+    if (status.ok) runDeferredBrainBootIfNeeded()
+    if (status.ok && requireAuth() && !onboardingExclusiveLive() && !overlayWindowTransparent) {
+      onboardingReplayOverride = false
+      exitExclusiveOnboardingStage()
+    }
     return status
   })
   ipcMain.handle(IPC.authSignOut, async (e) => {
@@ -6862,62 +6402,41 @@ function registerIpc(): void {
     hardStopInputSession('sign-out')
     speechDesktop?.invalidate('auth-signout')
     authSignOut()
+    setSettings({ microsoftAuth: 'signedOut' })
+    if (typeof noteAsrVocabularyInputsChanged === 'function') noteAsrVocabularyInputsChanged()
+    await teamsMeetingPresence.finishExit()
     await importJobs?.cancelAll()
-  })
-  // --- Calendar ---
-  ipcMain.handle(IPC.timeSavedRead, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth())
-      return {
-        savedMinutes: 0,
-        byKind: { 'note-taking': 0, 'second-brain': 0, 'email-summary': 0, 'mcp-push': 0 },
-        events: 0,
-        recent: []
-      }
-    return summarizeTimeSaved()
-  })
-  ipcMain.handle(IPC.timeSavedRecord, (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const parsed = TimeSavedRecordPayloadSchema.safeParse(payload)
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid time-saved event.' }
-    return appendTimeSavedEvent({ kind: parsed.data.kind, estimatedMinutes: estimateEmailSummaryMinutes() })
-  })
-  ipcMain.handle(IPC.outlookWriteStatus, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { signedIn: false, canDraft: false, canEvent: false }
-    return outlookWriteStatus()
-  })
-  ipcMain.handle(IPC.outlookCreateDraft, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const parsed = OutlookDraftPayloadSchema.safeParse(payload)
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid draft.' }
-    if (!meetingSendAgreed(parsed.data.meetingId ?? '')) {
-      return { ok: false, error: 'Agree to send this meeting first. Nothing was sent.' }
+    if (ssoGateExclusiveLive() && overlayWindowTransparent) {
+      replaceTransparentOverlayWithExclusiveOnboarding()
+    } else if (
+      typeof exclusiveStageLive === 'function' &&
+      !exclusiveStageLive() &&
+      typeof overlayWindowTransparent === 'boolean' &&
+      !overlayWindowTransparent
+    ) {
+      onboardingReplayOverride = false
+      exitExclusiveOnboardingStage()
     }
-    return runConnectorWrite('outlook.draft.create', parsed.data, { ownerWebContentsId: e.sender.id })
   })
-  ipcMain.handle(IPC.outlookCreateEvent, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
-    const parsed = OutlookEventPayloadSchema.safeParse(payload)
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid event.' }
-    return runConnectorWrite('outlook.event.create', parsed.data, { ownerWebContentsId: e.sender.id })
-  })
-  ipcMain.handle(IPC.mcpWriteTargets, async (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return []
-    const outlook = await outlookWriteStatus()
-    return resolveWriteTargets({
-      connections: getSettings().mcpConnections,
-      outlookSignedIn: outlook.signedIn,
-      outlookCanWrite: outlook.canDraft || outlook.canEvent
-    })
+  // --- Calendar & connectors ---
+  registerConnectorsTimeIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
+    summarizeTimeSaved,
+    appendTimeSavedEvent,
+    estimateEmailSummaryMinutes,
+    outlookWriteStatus,
+    runConnectorWrite,
+    resolveWriteTargets,
+    writeClipboardText: (text) => clipboard.writeText(text),
+    openExternal: (url) => shell.openExternal(url)
   })
 
   ipcMain.handle(IPC.calendarToday, async (e, tz: unknown) => {
     assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') return { ok: false, error: SIGN_IN_TO_ENABLE }
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     if (denyIfLimited('graph-calendar')) return { ok: false, error: RATE_LIMIT_USER_MESSAGE }
     return calendarToday(typeof tz === 'string' ? tz : 'UTC')
@@ -6940,23 +6459,50 @@ function registerIpc(): void {
     backfillSpeakerNames
   })
 
-  registerExportIpc({
+  registerTeamsIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    denyIfLimited,
+    getSettings,
+    signInToEnableMessage: SIGN_IN_TO_ENABLE,
+    rateLimitMessage: RATE_LIMIT_USER_MESSAGE,
+    pullTeamsTranscripts,
+    postTeamsRecordingStoppedNotice
+  })
+  openFeedbackReporter = registerSupportIpc({
     ipcMain,
     assertMainWindow,
     requireAuth,
     exporter,
     receiptLogPath: exportReceiptLogPath,
-    downloadsPath: () => app.getPath('downloads'),
-    userDataPath: () => app.getPath('userData'),
-    appInfo: () => ({
-      version: app.getVersion(),
-      platform: process.platform,
-      arch: process.arch,
-      packaged: app.isPackaged
-    }),
-    openPath: (path) => shell.openPath(path),
-    showItemInFolder: (path) => shell.showItemInFolder(path),
-    audit: auditLog
+    audit: (event, data) => auditLog(event, data),
+    overlay: () => win,
+    priorShutdown: () => observability?.priorShutdown ?? 'unknown',
+    captureActive: () => captureActiveForWindowRestart() || voiceActions?.dictationActive() === true
+  }).openReporter
+  nextWaveRuntime = createProductionNextWaveWiring({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
+    userDataDir: app.getPath('userData'),
+    getMainWindow: () => win,
+    isListening: isMeetingListening,
+    stopListening: (reason) => {
+      if (isMeetingListening()) {
+        mainLog.info('[smart-auto-stop] stopping:', reason)
+        sendHotkey('toggle-listen')
+      }
+    },
+    notify: (title, body) => {
+      try {
+        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
+      } catch {}
+    },
+    getForegroundTitle: () => screenPreprocess.foreground()?.title ?? null,
+    logWarn: (m, d) => mainLog.warn(m, d),
+    logError: (m, d) => mainLog.error(m, d)
   })
 
   registerDiscardSavedTranscriptIpc({
@@ -6987,140 +6533,122 @@ function registerIpc(): void {
     ipcMain,
     assertMainWindow,
     requireAuth,
-    modelReady: parakeetModelReady,
-    addonError: parakeetAddonError,
-    ensureModel: ensureParakeetModel,
+    modelReady: commandSpeech.meetingSpeechReady,
+    addonError: () => peekParakeetHostFault(),
+    ensureModel: commandSpeech.ensureMeetingSpeech,
     publishProgress: (progress) => win?.webContents.send(IPC.parakeetProgress, progress)
   })
-  ipcMain.handle(IPC.parakeetFeed, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return ''
-    if (!takeHotPath('asr-feed')) return ''
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return ''
-    // Cap a single feed chunk generously above the renderer's real ~6s windows (WINDOW_SEC in listen.ts) at
-    // 16kHz mono — every other renderer-supplied blob in this file is bounded the same way (debriefSave,
-    // openMailDraft, McpArgValueSchema); without this a malicious/malfunctioning renderer could force a
-    // synchronous decode of an arbitrarily large buffer and hang or OOM the whole app.
-    if (p.samples.length > 16_000 * 30) return ''
-    const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    const text = await parakeetTranscribe(p.samples)
-    // Speaker Intelligence (SPEAKER-INTELLIGENCE-PLAN §3): label THEM windows with a voice-derived name
-    // ("Jane Doe" from an enrolled profile, else a stable "Speaker N" session label). Same PCM buffer the
-    // ASR just consumed — no extra capture. Strictly additive and best-effort: any failure or the feature
-    // being off/unprovisioned attaches no name and the line renders exactly as before.
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
-      // P2 echo defense: this window is the operator's OWN voice bleeding through the loopback —
-      // drop the transcribed text rather than mislabel the operator's words as THEM.
-      if (label?.echo) return { text: '', echo: true }
-      if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
-    }
-    return { text }
+  registerAsrFeedIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    takeHotPath,
+    parakeetTranscribe: commandSpeech.transcribeMeetingSpeech,
+    appleSpeechTranscribe,
+    appleSpeechLocale,
+    getSettings,
+    captureLiveSpeakerKey,
+    labelThemAudio,
+    observeOperatorAudio
   })
-
-  // --- Apple Speech ASR engine (on-device via the mac-helper sidecar, opt-in, macOS only) ---
-  // Mirrors the parakeet:feed handler exactly (same auth gate, same Float32 check, same cap, same
-  // Speaker Intelligence ride-along) — appleSpeechTranscribe never throws (resolves '' on any failure),
-  // so unlike parakeetTranscribe this needs no try/catch around the call itself.
-  ipcMain.handle(IPC.appleSpeechFeed, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return ''
-    if (!takeHotPath('asr-feed')) return ''
-    const p = payload as { samples?: unknown; speaker?: unknown; startedAt?: unknown }
-    if (!(p?.samples instanceof Float32Array)) return ''
-    // Same defensive cap as parakeetFeed — see its own comment for why.
-    if (p.samples.length > 16_000 * 30) return ''
-    const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    // Explicit Settings language stays pinned. Auto follows the transcript, two windows at a time.
-    const settingsLanguage = getSettings().asrLanguage
-    const text = await appleSpeechTranscribe(p.samples, appleSpeechLocaleForWindow(settingsLanguage))
-    if (text) noteAppleSpeechTranscript(settingsLanguage, text)
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
-      if (label?.echo) return { text: '', echo: true } // see parakeetFeed's identical echo-defense comment above
-      if (text && label) return { text, name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
-    }
-    return { text }
+  registerWhisperTierIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    takeHotPath,
+    getTierState: getWhisperDeviceTierState,
+    installRecommendedTier: (automatic) => installRecommendedWhisperTier({ explicit: !automatic }),
+    removeModels: removeWhisperDeviceModels,
+    getVoxtralState: getVoxtralDeviceState,
+    installVoxtral: installVoxtralModel,
+    removeVoxtral: removeVoxtralModel,
+    ...cohereTierIpcDeps,
+    cohereSherpaTranscribe,
+    bestInstalledTier: bestInstalledWhisperTier,
+    whisperSherpaTranscribe,
+    getSettings,
+    captureLiveSpeakerKey,
+    labelThemAudio,
+    observeOperatorAudio
   })
 
   // M2-0412: every on-device readiness decision consults the fleet policy's `localModel` entry.
   setLocalModelGate((modelId) => localModelAllowedByPolicy(getActiveModelPolicy(getSettings()), modelId))
 
-  // --- Cloud STT live WebSocket (Nova-3 / Soniox): main holds Operator/CF credentials; the renderer streams PCM ---
+  // --- Cloud STT live WebSocket (Nova-3): main holds Operator/CF credentials; the renderer streams PCM ---
   ipcMain.handle(IPC.cloudSttStart, async (e, payload: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Not signed in', code: 'AUTH' }
-    const p = parseIpcPayload(PAYLOAD.cloudSttStart, payload ?? {})
-    if (!p) return { ok: false, error: 'Invalid request', code: 'INVALID_REQUEST' }
-    const settings = getSettings()
-    const profile = resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {})
-    // Provider authority is settings/profile only: the renderer cannot redirect live audio via `payload.provider`.
-    // M2-0412: the fleet policy's `stt` entry narrows this at session start only; live sessions are never rewritten.
-    const provider = resolveCloudSttStartProvider(getActiveModelPolicy(settings), profile, settings.cloudSttProvider)
+    const p = (payload ?? {}) as {
+      asrLanguage?: string
+      pinnedLang?: string | null
+      meetingId?: string
+      captureId?: string
+    }
     // An opaque capture id scopes delayed force-stops to its session; keep the bound modest (renderer IPC input).
     const captureId =
       typeof p.captureId === 'string' && p.captureId.length > 0 && p.captureId.length <= 128 ? p.captureId : undefined
-    const owner: CloudSttIpcOwner = { webContentsId: e.sender.id, generation: ++cloudSttIpcGeneration, captureId }
-    setCloudSttIpcOwner(owner)
-    // A fresh start is an explicit replacement, not a graceful end of the prior capture.
-    const result = await replaceCloudSttSessionIfCurrent({
-      stop: () => stopCloudSttLive(),
-      isCurrent: () => isCurrentCloudSttOwner(owner, e.sender),
+    let startedProvider: ReturnType<typeof resolveCloudSttStartProvider> | undefined
+    const result = await cloudSttIpc.start({
+      createOwner: () => ({ webContentsId: e.sender.id, generation: ++cloudSttIpcGeneration, captureId }),
+      isCurrent: (owner) => isCurrentCloudSttOwner(owner, e.sender),
       stale: () => ({ ok: false as const, error: 'Cloud speech session was replaced.', code: 'STALE' }),
-      start: () =>
-        startCloudSttLive(
-          {
-            provider,
-            asrLanguage: p.asrLanguage ?? settings.asrLanguage,
-            pinnedLang: p.pinnedLang,
-            profile: { name: settings.profile?.name, role: settings.profile?.role },
-            meetingId: p.meetingId,
-            captureId,
-            sonioxApiKey: getSonioxApiKey() || null,
-            egressAllowlist: getEgressAllowlist()
-          },
-          {
-            onFinal: (line) => {
-              if (!isCurrentCloudSttOwner(owner, e.sender)) return
-              e.sender.send(IPC.cloudSttFinal, line)
-            },
-            onInterim: (channel, text) => {
-              if (!isCurrentCloudSttOwner(owner, e.sender)) return
-              e.sender.send(IPC.cloudSttInterim, { channel, text })
-            },
-            onError: (message, info) => {
-              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttError, { message, ...info })
-            },
-            onTrackRecovered: (channel) => {
-              if (isCurrentCloudSttOwner(owner, e.sender)) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
-            }
-          }
+      // Read after any graceful flush, so a waiting start does not open with a revoked owner or stale settings.
+      liveOpts: () => {
+        const settings = getSettings()
+        const profile = resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {})
+        // Provider authority is settings/profile only: the renderer cannot redirect live audio.
+        // M2-0412: the fleet policy's `stt` entry narrows this at session start only.
+        // Live sessions are never rewritten.
+        const provider = resolveCloudSttStartProvider(
+          getActiveModelPolicy(settings),
+          profile,
+          settings.cloudSttProvider
         )
+        startedProvider = provider
+        return {
+          provider,
+          asrLanguage: p.asrLanguage ?? settings.asrLanguage,
+          pinnedLang: p.pinnedLang,
+          profile: { name: settings.profile?.name, role: settings.profile?.role },
+          meetingId: p.meetingId,
+          captureId,
+          managedProfile: legacyDirectTokenGated(settings),
+          cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
+          cloudflareAccountId: settings.cloudflareAccountId,
+          gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
+          egressAllowlist: getEgressAllowlist()
+        }
+      },
+      handlers: (isCurrent) => ({
+        onFinal: (line) => {
+          if (!isCurrent()) return
+          e.sender.send(IPC.cloudSttFinal, line)
+        },
+        onInterim: (channel, text) => {
+          if (!isCurrent()) return
+          e.sender.send(IPC.cloudSttInterim, { channel, text })
+        },
+        onError: (message, info) => {
+          if (isCurrent()) e.sender.send(IPC.cloudSttError, { message, ...info })
+        },
+        onTrackRecovered: (channel) => {
+          if (isCurrent()) e.sender.send(IPC.cloudSttTrackRecovered, { channel })
+        }
+      })
     })
-    if (!result.ok && cloudSttIpcOwner === owner) {
-      setCloudSttIpcOwner(null)
-    }
-    return cloudSttStartAcknowledgement(result, provider)
+    return cloudSttStartAcknowledgement(result, startedProvider)
   })
   ipcMain.handle(IPC.cloudSttStop, async (e, payload: unknown) => {
     assertMainWindow(e)
+    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
+    if (cloudSttIpc.cancelWaitingStart(e.sender.id, p.captureId)) return { timedOut: false }
     const owner = cloudSttIpcOwner
     if (!owner || !isCurrentCloudSttOwner(owner, e.sender)) return { timedOut: false }
-    const p = (payload ?? {}) as { force?: unknown; captureId?: unknown }
     // A stale renderer continuation must never stop a newer cloud session in the same window. Legacy
     // unscoped stops remain accepted only for a legacy owner that was started without an identity.
     if (!cloudSttRequestBelongsToOwner(owner.captureId, p.captureId)) return { timedOut: false }
-    const force = p.force === true
-    const result = await stopCloudSttLive({ graceful: !force, timeoutMs: 5_000 })
-    if (cloudSttIpcOwner === owner) {
-      setCloudSttIpcOwner(null)
-    }
-    return result
+    return cloudSttIpc.stop(owner, p.force === true)
   })
   ipcMain.handle(IPC.cloudSttPush, (e, payload: unknown) => {
     assertMainWindow(e)
@@ -7135,56 +6663,6 @@ function registerIpc(): void {
     if (p.speaker !== 'you' && p.speaker !== 'them') return
     pushCloudSttPcm(p.speaker, p.samples)
   })
-  ipcMain.handle(IPC.cloudSttUpdateLang, (e, payload: unknown) => {
-    assertMainWindow(e)
-    const owner = cloudSttIpcOwner
-    if (!owner || !isCurrentCloudSttOwner(owner, e.sender)) return
-    const p = (payload ?? {}) as { asrLanguage?: string; pinnedLang?: string | null; captureId?: unknown }
-    if (!cloudSttRequestBelongsToOwner(owner.captureId, p.captureId)) return
-    updateCloudSttLiveLanguage(p.asrLanguage, p.pinnedLang)
-  })
-  ipcMain.handle(IPC.cloudSttSetSonioxKey, (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    const key =
-      typeof payload === 'string'
-        ? payload
-        : typeof (payload as { key?: unknown })?.key === 'string'
-          ? (payload as { key: string }).key
-          : ''
-    setSonioxApiKey(key)
-    auditLog(key.trim() ? 'key.set' : 'key.removed', { provider: 'soniox' })
-    return { hasKeys: hasKeysMap() }
-  })
-  ipcMain.handle(IPC.cloudSttClearSonioxKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { hasKeys: hasKeysMap() }
-    clearSonioxApiKey()
-    auditLog('key.removed', { provider: 'soniox' })
-    return { hasKeys: hasKeysMap() }
-  })
-
-  // Speaker Intelligence (SPEAKER-INTELLIGENCE-PLAN §3) — the Whisper engine's speaker-embedding tap.
-  // Whisper runs entirely in a renderer Worker with no main-process round trip of its own (unlike
-  // Parakeet/Apple, which already ride the label along on parakeetFeed/appleSpeechFeed above), so
-  // listen.ts's Whisper commitLine path calls this separately, after the fact, with the SAME window's
-  // audio the worker just transcribed — fire-and-forget, best-effort, never blocking the live decode.
-  ipcMain.handle(IPC.speakerEmbed, async (e, payload: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return {}
-    const p = parseIpcPayload(PAYLOAD.speakerEmbed, payload) // Float32Array, capped at 30 s like parakeetFeed
-    if (!p) return {}
-    const speakerKey = captureLiveSpeakerKey(p.startedAt)
-    if (p.speaker === 'them') {
-      const label = await labelThemAudio(p.samples, speakerKey, 'live')
-      // Echo bleed: Whisper already committed the line — return echo:true so the renderer can drop it.
-      if (label?.echo) return { echo: true as const }
-      if (label) return { name: label.name }
-    } else if (p.speaker === 'you') {
-      await observeOperatorAudio(p.samples, speakerKey)
-    }
-    return {}
-  })
 
   // --- Métis Local (on-device LLM): model readiness metadata ---
   // Paths stay in main; the renderer only learns whether the weights are usable, and — since they are
@@ -7196,21 +6674,13 @@ function registerIpc(): void {
     assertMainWindow(e)
     return listLocalModels(localModelDownloadState())
   })
-  // MQA-247: the high-accuracy transcription model. Same shape as the LLM weights above — paths stay in
-  // main, the renderer learns only readiness, a status word and a fraction.
-  //
-  // Fetch is EXPLICIT. 1.61 GB is not a transfer to begin on someone's behalf, and the bundled floor
-  // model already works, so nothing here runs on a timer or on first import. The user asks.
-  ipcMain.handle(IPC.asrModelState, async (e) => {
-    assertMainWindow(e)
-    return { ...asrModelDownloadState(), ready: await isHighTierAsrModelReady(), bytes: asrModelBytes() }
-  })
+  // MQA-247: the high-accuracy transcription model readiness IPC lives in provider-utility-ipc.ts.
   registerOptionalModelProvisioningIpc({
     ipcMain,
     assertMainWindow,
     requireAuth,
     ensureLocalModel: (modelId, authorized, validateCurrent) => ensureLocalModel(modelId, authorized, validateCurrent),
-    captureActive: captureActiveForWindowRestart,
+    captureActive: captureActiveForDownloads,
     captureIdentity: () => `capture:${speechPackCaptureRevision}`,
     localModelIdentity: getLocalModelProvisioningIdentity,
     currentModelPolicyIdentity: () => getSpeechPolicyAuthorityStatus(getSettings()).identity,
@@ -7218,10 +6688,10 @@ function registerIpc(): void {
     logProvisioningFailure: (error) => mainLog.warn('[localModels:ensure] provisioning failed:', error),
     auditAsrTransfer: () => auditLog('asr.model.fetch_requested', { bytes: asrModelBytes() })
   })
-  ipcMain.handle(IPC.asrModelRemove, (e) => {
+  ipcMain.handle(IPC.asrModelRemove, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false }
-    removeHighTierAsrModel()
+    await removeHighTierAsrModel()
     auditLog('asr.model.removed', {})
     return { ok: true }
   })
@@ -7269,7 +6739,7 @@ function registerIpc(): void {
     assertMainWindow(event)
     if (!requireAuth()) throw new Error('Not signed in.')
     if (!takeHotPath('capture-screen')) throw new Error('Could not capture the screen.')
-    return getScreenshot(undefined, ScreenScopeSchema.parse(rawScope ?? { kind: 'display' }))
+    return getScreenshot(undefined, ScreenScopeSchema.parse(rawScope ?? { kind: 'display' })).then(ocrCapture.strip)
   })
   // Pre-warm: prime the cache + spin up the OS capture pipeline so the next real vision ask is instant.
   ipcMain.handle(IPC.prewarmCapture, (e) => {
@@ -7294,8 +6764,44 @@ function registerIpc(): void {
     send: (channel, payload) => win?.webContents.send(channel, payload),
     streams,
     metrics: askMetrics,
-    observe: conversation.observeAsk(spokenRepliesWiring.runtime.observeAsk),
+    observe: (event) => conversation.observeAsk(event),
     quietAction: quietActionForAsk
+  })
+  const generalAnswerCache = createGeneralAnswerCache(
+    app.getPath('userData'),
+    {
+      currentOwnerKey: () => ownerSessionLifecycle.current()?.currentOwnerKey() ?? null,
+      currentTenantKey: () => ownerSessionLifecycle.current()?.currentTenantKey() ?? null
+    },
+    {
+      seal: encryptSecret,
+      open: decryptSecret
+    }
+  )
+  activeGeneralAnswerCache = generalAnswerCache
+  registerProviderUtilityIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    getSettings,
+    getAllowedProviders,
+    providerBaseUrl,
+    testApiKey,
+    detectAndFetchModels,
+    listDustAgents,
+    isTransient,
+    nextBackoff,
+    isDustAuthError,
+    refreshDustOAuthSession,
+    detectCli,
+    getCloudSttIpcOwner: () => cloudSttIpcOwner,
+    isCurrentCloudSttOwner,
+    cloudSttRequestBelongsToOwner,
+    updateCloudSttLiveLanguage,
+    asrImportModelState,
+    getAnswerCacheStats: () => generalAnswerCache.stats(),
+    clearAnswerCache: () => generalAnswerCache.clear(),
+    saveNoteWithEffects
   })
   conversation.bindAskTurns(askTurns)
   ipcMain.handle(IPC.askStart, async (e, raw) => {
@@ -7374,10 +6880,9 @@ function registerIpc(): void {
         }
       }
       // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory — and even then the memory expires after
-      // ASK_MEMORY_IDLE_MS of inactivity. Pinned/cascaded requests (agentOverride / providerOverride —
-      // Spotlight Ref, follow-up drafting, recap cascades) and mid-meeting asks keep their deliberate
-      // continuity; recap/suggest/summary modes never carried ad-hoc chat history to begin with.
+      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
+      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
+      const listeningActive = isMeetingListening()
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
         !req.agentOverride &&
@@ -7395,7 +6900,13 @@ function registerIpc(): void {
       const manifest = createManifestCollector()
       const contextRefusal = applyAskContext(
         req,
-        { registry: owners.meetingContexts, frame: e.senderFrame, redact: s.redactSensitive, manifest },
+        {
+          registry: owners.meetingContexts,
+          frame: e.senderFrame,
+          redact: s.redactSensitive,
+          manifest,
+          ownerId: ownerSessionLifecycle.current()?.currentOwnerKey() ?? null
+        },
         contextGate
       )
       if (contextRefusal) conversation.failAsk(req.id)
@@ -7403,106 +6914,160 @@ function registerIpc(): void {
       // G14: a live-meeting ask takes its turn on the meeting's SessionQueue; `turn.send` drops stale output.
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
-      // screenContext is a MAIN-ONLY field (like brainContext): never trust a value the renderer sent. Clear
-      // it unconditionally after parse, then set it below strictly from main's own on-device screen cache.
+      if (answerInstantly(req, turn, s)) return
+      // Nothing is asked twice: a saved answer that still holds is served before the brain and screen are read.
+      const askMemory = createAskMemory({
+        req,
+        settings: s,
+        turn,
+        listening: listeningActive,
+        cache: generalAnswerCache,
+        proofs: createAnswerProofs(s, currentBrainContextOwner),
+        holdsContext: () => contextGrants?.runtime.holdsContext(),
+        betterReady: () => s.routingMode !== 'local' && publicSettings().providerReady,
+        audit: (event, detail) => auditLog(event, detail),
+        firstVisible: (askId) => askTiming.firstVisible(askId),
+        operatorHit: (hit) => (noteQualifyingUse(hit.mode, req.prompt), recordOperatorCacheHitAsk(hit))
+      })
+      const saved = askMemory.serve()
+      if ((await brain.held(saved)) || (await saved)) return
+      // screenContext and visionImage are MAIN-ONLY fields (like brainContext): never trust values the
+      // renderer sent. Clear unconditionally after parse, then set strictly from main's own on-device
+      // screen pipeline AFTER all privacy gates pass.
       req.screenContext = undefined
+      req.visionImage = undefined
       // req.redactPrompt marks a prompt that is itself transcript-derived rather than user-typed (e.g. the fact-check
       // fallback): redact it too. Typed-claim asks never set it, so typed prompts are untouched.
       if (s.redactSensitive && req.redactPrompt) req.prompt = redactSecrets(req.prompt)
-      // Overlap local sidecar start with the brain stamp below — when local will serve (or hedge),
+      // Overlap local sidecar start with the brain stamp below — when local will serve,
       // kicking ensure NOW hides cold-load behind Receipt Mode work instead of serializing after it. This
       // overlap remains optional and defers under import pressure; the later user-requested route is ungated.
       if (
         speculativeLocalWorkAllowed() &&
         localPrewarmEligible(s, getAllowedProviders(), publicSettings().providerReady)
       ) {
-        void ensureLocalRuntimeStarted(s.localLlm.modelId, req.mode === 'vision', speculativeLocalWorkAllowed).catch(
-          (err) => mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
+        void ensureLocalRuntimeStarted(s.localLlm.modelId, speculativeLocalWorkAllowed).catch((err) =>
+          mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the
-      // question (which already carries the live transcript tail via the renderer's withContext) and inject
-      // the relevant, meeting-cited slice per-turn. Answer mode only — never the latency-critical spoken
-      // suggest line or the screen-only vision turn. Best-effort: a brain read must never block an answer.
-      // Excludes fact-check (mode:'answer', kind:'factcheck'): personas.ts strips GROUNDING_RAIL for it
-      // (its contract is a VERDICT-only response), so injecting brainContext here would add citable
-      // material with no citation/anti-fabrication guardrail attached — gate identically to the rail.
-      if (req.mode === 'answer' && req.kind !== 'factcheck') {
-        let owner: BrainContextOwner | undefined
+      // Receipt Mode (ASK-FR-26): every ask mode is grounded in the owner's .brain, best-effort; see ask-brain-policy.
+      const brainPolicy = askBrainPolicy(req.mode)
+      if (brainPolicy.lookup) {
+        let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
-          owner = currentBrainContextOwner(s)
-          const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-          brain.set(
-            !hit.matched || (await areBrainContextSourcesCurrent(s, hit.sourceReferences))
-              ? createBrainContextEnvelope(owner, hit)
-              : unavailableBrainContextEnvelope(owner)
+          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: harmless
+          const raced = await askBrainLookup(
+            { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
+            async () => {
+              const owner = await lookAtBrainIndex(s).then(() => (held = currentBrainContextOwner(s))) // true look first
+              const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
+              return createBrainContextEnvelope(owner, hit)
+            }
           )
+          brain.set(askMemory.saw(raced) ?? (held && unavailableBrainContextEnvelope(held)))
         } catch (err) {
-          if (owner) brain.set(unavailableBrainContextEnvelope(owner))
+          if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
         }
         if (hold.release()) return
       }
+      // Privacy-by-design pre-gate: evaluate foreground exclusions BEFORE ambient context, followUp
+      // (`groundScreenAsk` rewrites `req.mode` to 'answer' and deletes `req.image`), or vision OCR.
+      const wasVisionAsk = req.mode === 'vision' || Boolean(req.image)
+      // Keep a local reference ONLY inside main for Step-2 visual escalation AFTER both pre- and post-OCR
+      // privacy gates pass (never attached if excluded, privateView, or text-rich OCR is sufficient).
+      const rawAskImage = typeof req.image === 'string' && req.image.trim().length > 0 ? req.image : undefined
+      const frontBefore = screenPreprocess.foreground()
+      const preScreenExclusion = isSensitiveScreenTarget({
+        appId: frontBefore?.windowId ?? '',
+        appName: frontBefore?.title ?? '',
+        windowTitle: frontBefore?.title ?? '',
+        privateViewOn: privateViewOn()
+      })
+      if (preScreenExclusion.excluded) {
+        ocrCapture.forget()
+        if (preScreenExclusion.reason === 'private-view') liveScreenIntel().clear()
+        if (wasVisionAsk) {
+          req.screenContext = undefined
+          req.image = undefined
+          return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+        }
+      }
       // Screen fast-path (M13, MQA-009, MQA-180): main's own cached description; the manifest names it ambient.
-      const screenGrounded = applyAmbientScreenContext(req, {
-        fresh: () => screenPreprocess.currentFreshContext(),
+      let screenGrounded = applyAmbientScreenContext(req, {
+        fresh: () => (preScreenExclusion.excluded ? null : screenPreprocess.currentFreshContext()),
         redact: s.redactSensitive,
         log: (message) => mainLog.warn(message)
       })
+      if (!screenGrounded && !preScreenExclusion.excluded) {
+        screenGrounded = await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() })
+      }
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
-      await contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
+      const prepared = contextGrants?.runtime.prepareTurn(req, manifest.entries(), {
         redact: s.redactSensitive ? redactSecrets : undefined,
         imageSourceId: sent?.ok ? sent.identity?.sourceId : undefined
       })
+      if (await brain.held(prepared)) return // a cancel or sign-out during the preparation still stops this ask
+      // A pasted, attached or captured frame is read on device. Pixels never reach a model.
+      if (req.mode === 'vision' && req.image) {
+        screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
+      }
+      // Post-OCR privacy gate + Live Screen Intelligence + Step-2 visual escalation.
+      const postOcr = await applyPostOcrScreenEnrichment({
+        req,
+        settings: s,
+        wasVisionAsk,
+        rawAskImage,
+        preScreenExcluded: preScreenExclusion.excluded,
+        noScreenTextMessage: NO_SCREEN_TEXT_MESSAGE,
+        screenPreprocess,
+        privateViewOn,
+        liveScreenIntel,
+        ocrCapture,
+        logInfo: (message, meta) => mainLog.info(message, meta)
+      })
+      if (postOcr.blocked) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+      if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
+      // Second look at the saved answers, now that the brain and screen gates have spoken; then what may be saved.
+      const gates = {
+        hasResearchContext: Boolean(req.researchContext),
+        hasScreenContext: screenGrounded || Boolean(req.screenContext) || Boolean(req.visionImage)
+      }
+      const late = askMemory.serve(gates)
+      if ((await brain.held(late)) || (await late)) return
+      const keyed = askMemory.writeKey(gates)
+      if (await brain.held(keyed)) return
+      const cacheWriteKey = await keyed
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
       // G29: the capability, cost and deadline router picks the tier and whether the on-device model goes first, and
-      // refuses (with copy) what nothing may serve. Hedge, failover order and Private View read its result unchanged.
+      // refuses (with copy) what nothing may serve. Failover order and Private View read its result unchanged.
       const orgAllowed = getAllowedProviders()
       const route = planAsk({ req, settings: s, allowed, orgAllowed, policy: getActiveModelPolicy(s) })
+      const ocrScreenFallbackText = (): string | null => {
+        if (!allowCrossProviderFailover(req)) return null
+        const raw = typeof req.screenContext === 'string' ? req.screenContext.trim() : ''
+        if (!raw || raw === NO_SCREEN_TEXT_MESSAGE) return null
+        if (!screenGrounded && !req.wantsScreenContext) return null
+        return raw
+      }
+      const tryOcrScreenFallback = (): boolean => {
+        const ocrText = ocrScreenFallbackText()
+        if (!ocrText) return false
+        const text = ocrCapture.formatFallback(ocrText, req.prompt)
+        turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true, instant: true })
+        askTiming.firstVisible(req.id)
+        turn.send(IPC.streamDelta, { id: req.id, text })
+        turn.send(IPC.streamDone, { id: req.id })
+        return true
+      }
+      if (route.unavailable && tryOcrScreenFallback()) return
       if (route.unavailable) return askTurns.fail(req.id, route.unavailable)
-
-      // Screen-vision capability. Static per provider, EXCEPT Dust: its ability to read a screenshot depends
-      // on the selected agent's underlying model (it uploads the shot as a content fragment), so consult the
-      // per-agent capability instead of the static flag. Everything else uses PROVIDERS[p].vision.
-      const providerVisionOk = (p: ProviderId): boolean => {
-        if (p === 'dust') return dustSelectedAgentVision(s.providerModels['dust'])
-        if (!getApiKey(p) && operatorFundedProviders().includes(p)) {
-          return !!operatorVisionModel(
-            p,
-            resolveModelTier(p, s.providerModels, s.providerModelsThinking, route.tier, s.providerModelsDeep)
-          )
-        }
-        return PROVIDERS[p].vision
-      }
-
-      // MQA-228: the "can't read screenshots" advice must name a provider the user is actually ALLOWED to
-      // switch to. The static "Switch to Claude or GPT" wording sent org-policy users at providers the
-      // allowlist blocks — following the advice dead-ended on the approved-provider-list error. Prefer a
-      // target that is already keyed/CLI-connected (immediately actionable), else any allowed vision-capable
-      // provider; when the policy leaves none at all, say THAT instead of advising an impossible switch.
-      // 'local' is excluded as a switch target: when it was eligible, the fallback path already answered
-      // before this message could surface, so naming it here would always be advice that just failed.
-      const visionSwitchAdvice = (blocked: ProviderId): string => {
-        const candidates = (Object.keys(PROVIDERS) as ProviderId[]).filter(
-          (p) => p !== blocked && p !== 'local' && providerVisionOk(p) && (!allowed || allowed.includes(p))
-        )
-        const ready = candidates.find((p) =>
-          PROVIDERS[p].kind === 'cli'
-            ? !!s.cliConnected[p]
-            : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)
-        )
-        const target = ready ?? candidates[0]
-        if (target) return `Switch to ${PROVIDERS[target].label} in Settings, or ask without a screen capture.`
-        return allowed
-          ? "Your organization's approved providers can't read screenshots — ask without a screen capture."
-          : 'Ask without a screen capture.'
-      }
-
       // Pick the next eligible keyed provider not yet tried — the waterfall target when the primary (e.g.
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
       // fall over to?" before deciding how long to keep retrying a dead primary.
@@ -7514,40 +7079,16 @@ function registerIpc(): void {
         // failover line), letting the flow fall through to the reconnect-Dust message instead.
         if (!allowCrossProviderFailover(req)) return null
         const tier = route.tier
-        // MQA-269: a user-authored chain IS the priority. When present it replaces both sort keys —
-        // providerPriority's CLI bucket-swap and preferFree's free-tier float — because both exist to GUESS
-        // an order the user has now stated outright. Silently re-sorting a chain the user typed is the
-        // failure mode this field exists to end; preferFree in particular would reorder it at exactly the
-        // moment the order matters most (the primary just ran out). Providers not in the chain are appended
-        // after it, still in declaration order — a chain is a preference, not an allowlist, so a key added
-        // later remains a reachable backup without re-editing the chain.
-        // Ids are filtered through PROVIDERS so a stale profile naming a retired provider cannot crash, and
-        // deduped so a hand-edited settings file cannot make one provider eat two attempts.
-        const userOrder = s.providerFallbackOrder.filter(
-          (p, i, a) => p in PROVIDERS && a.indexOf(p) === i
-        ) as ProviderId[]
-        const all = Object.keys(PROVIDERS) as ProviderId[]
-        // Candidate order (no chain) honors the CLI-vs-API priority: when 'cli', CLI-kind providers sort
-        // first so a failover reaches for another local CLI before a metered API. V8's Array.sort is
-        // stable, so equal-rank providers keep their PROVIDERS declaration order; 'api' (default) leaves
-        // the order unchanged. `preferFree` (set when the primary just ran OUT of credit/tokens, gated on
-        // resilience.preferFreeOnExhaustion) adds a secondary key that floats free-tier providers ahead of
-        // paid ones — "prefer a free backup when the paid one is spent" — without touching the normal order.
-        const order = userOrder.length
-          ? [...userOrder, ...all.filter((p) => !userOrder.includes(p))]
-          : all.slice().sort((a, b) => {
-              const cliRank =
-                s.providerPriority === 'cli'
-                  ? (PROVIDERS[a].kind === 'cli' ? 0 : 1) - (PROVIDERS[b].kind === 'cli' ? 0 : 1)
-                  : 0
-              if (cliRank !== 0) return cliRank
-              if (preferFree) return (PROVIDERS[a].freeTier ? 0 : 1) - (PROVIDERS[b].freeTier ? 0 : 1)
-              return 0
-            })
+        // MQA-269: a user-authored chain IS the priority; without one the cheapest ready provider goes first.
+        const userOrder = s.providerFallbackOrder.filter((p) => p in PROVIDERS)
+        const cliFirst = s.providerPriority === 'cli'
+        const order = failoverOrder({ userOrder, cliFirst })
         const eligible = (p: ProviderId): boolean => {
           if (tried.includes(p)) return false
           // Dust is retrieval only. Never a general-chat failover unless this ask was pinned to Dust.
           if (isDustChatForbidden(p, req.providerOverride === 'dust')) return false
+          // Never fail over to a provider known to be usage-capped or out of credit.
+          if (p !== 'local' && Boolean(cappedNotice(p, PROVIDERS[p].label))) return false
           // Métis Local: routingMode-aware primary eligibility (localPrimaryEligibleFor) so Routing mode
           // → Local can fail over / serve without per-mode useFor toggles. 'api' mode keeps local out of
           // the healthy mid-walk (fallback/floor still catch last-resort below). Out-of-scope modes
@@ -7561,15 +7102,14 @@ function registerIpc(): void {
             (PROVIDERS[p].kind === 'cli'
               ? !!s.cliConnected[p]
               : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)) &&
-            // A provider whose endpoint the USER supplies (Custom, Cloudflare's operator Worker) is only a
-            // candidate once it actually has one. Cloudflare ships a default model, so without this check a
+            // A provider whose endpoint the USER supplies (Custom) is only a
+            // candidate once it actually has one. Without this check a
             // key alone would make it eligible and the walk would hand the request to streamOpenAI with no
             // baseURL — where the SDK's own default is api.openai.com. Failing the candidate here keeps the
             // walk moving to a provider that CAN answer instead of burning the attempt on a guard error.
             ((!getApiKey(p) && operatorFundedProviders().includes(p)) ||
               !requiresUserBaseUrl(p) ||
               !!providerBaseUrl(p, s)) &&
-            (req.mode !== 'vision' || providerVisionOk(p)) &&
             // CLI providers (e.g. codex-cli) may have no configured model at all — attempt() below
             // already exempts kind==='cli' from the "no model" ineligibility check (the CLI just uses
             // its own default), so a failover candidate must be exempted the same way or a fully
@@ -7582,12 +7122,12 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next after last-clicked quota / rate limit.
+        // OPERATOR.md order 2: the other connected CLI is next, unless the person wrote their own order.
         const cliNext = workingCliOrder({
           cliConnected: s.cliConnected,
           lastClickedCli: s.lastClickedCli,
           allowed
-        }).find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
+        }).find((p) => !userOrder.length && eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
         if (cliNext) return cliNext
         const fundedNext = operatorFundedProviders().find(
           (p) =>
@@ -7618,23 +7158,9 @@ function registerIpc(): void {
         if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
         return null
       }
-      // F3 hedge: which race (if any) this call is part of, and which of the two legs it is. See hedge.ts's
-      // HedgeRace doc comment for the full contract.
-      type AttemptRace = { gate: HedgeRace; leg: HedgeLeg }
-      // MQA-161: every provider the PRIMARY leg has actually reached, in order. A leg that fails over keeps
-      // its leg identity, so picking the backup against the id the primary STARTED on would let the hedge
-      // race the provider the primary just moved to — pickFailover is pure, so with identical inputs it
-      // returns exactly that provider: one ask, two byte-identical billed requests (prompt, transcript and,
-      // on a vision ask, the whole screenshot), both sharing a single failure mode. The hedge exists to buy
-      // provider diversity, so it must exclude the whole chain, not one id.
-      const primaryChain: ProviderId[] = []
-
-      // Find the next eligible keyed provider not yet tried and start it — for failover when the primary
-      // can't answer (Dust down → your configured Claude/GPT key takes over). `preferFree` floats free-tier
-      // backups ahead when the just-failed provider ran out of credit/tokens (resilience.preferFreeOnExhaustion).
-      // `race`, when present, is forwarded unchanged — a hedged leg's own failover cascade stays part of the
-      // SAME leg (see AttemptRace's doc comment on attempt() below).
-      const failover = (tried: ProviderId[], preferFree = false, race?: AttemptRace): boolean => {
+      // Next keyed provider when the primary cannot answer. preferFree floats a free-tier
+      // backup ahead after credit or token exhaustion.
+      const failover = (tried: ProviderId[], preferFree = false): boolean => {
         const next = pickFailover(tried, preferFree)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
@@ -7649,10 +7175,17 @@ function registerIpc(): void {
           }
           auditLog('provider.failover', { from, to: next, reason: lastFailoverNotice.reason })
         }
-        attempt(next, tried, 0, race)
+        attempt(next, tried, 0)
         return true
       }
 
+      const stepUp = createAskStepUp({
+        req,
+        settings: s,
+        localOnly: isLocalOnlyOrg(orgAllowed),
+        pinned: (p) =>
+          resolveManagedModel(s, 'askChat', p, '') !== '' || (!getApiKey(p) && operatorFundedProviders().includes(p))
+      })
       // Validate a provider, start the stream, and on a PRE-token (TTFT) failure retry the same provider
       // (transient errors) then fall over to the next one. `retryCount` tracks same-provider transient
       // retries; failover resets it (each provider gets its own retry budget).
@@ -7660,56 +7193,30 @@ function registerIpc(): void {
       // The longest a rate-limit Retry-After we will WAIT OUT in place during a live ask. Beyond this we fail
       // straight over to the backup rather than freezing the answer — the whole point of "always a backup".
       const MAX_ASK_RETRY_WAIT_MS = 12_000
-      // F3 hedge (main/llm/hedge.ts): `race` is set ONLY when this whole request is being hedge-raced (see
-      // the primary dispatch at the bottom of this handler). It rides through every recursive attempt() call
-      // this closure makes — the same-provider retry timer AND every failover() call — so a hedged leg's
-      // entire retry/failover cascade stays gated behind the SAME race the whole way down: once the other
-      // leg wins, every handler below (onDelta/onDone/onError) checks race.gate.isLoser(race.leg) first and
-      // silently returns, so a losing leg's own cascading retries can never reach the renderer.
-      const attempt = (
-        provider: ProviderId,
-        attempted: ProviderId[],
-        retryCount = 0,
-        race?: AttemptRace,
-        refreshed = false
-      ): void => {
-        if (race && race.gate.isLoser(race.leg)) return // a loser's pending retry/failover must not dispatch (D5-3)
-        // Recorded on ENTRY, before any eligibility work: a provider the primary merely bounced off is still
-        // one the hedge must not duplicate. It precedes the brain-context refresh so a proof in flight counts.
-        if (race?.leg === 'primary' && !primaryChain.includes(provider)) primaryChain.push(provider)
-        // Retries, failovers and hedged legs may start after an account/profile/context boundary changed.
-        // Revalidate at every provider dispatch and fail closed by omitting anything no longer current. The
-        // file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
-        if (!refreshed) return brain.dispatch(race?.gate, () => attempt(provider, attempted, retryCount, race, true))
+      // One provider chain per ask. Failover and same-provider retry stay on this closure.
+      // Revalidate at every dispatch and fail closed when the account, profile, or context changed.
+      // The file proofs are async, so the attempt re-enters itself (`refreshed`) once they settle.
+      const attempt = (provider: ProviderId, attempted: ProviderId[], retryCount = 0, refreshed = false): void => {
+        const again = (): void => attempt(provider, attempted, retryCount, true)
+        if (!refreshed) {
+          return brain.dispatch(undefined, again, contextWaitCapMs(PROVIDERS[provider].kind, req.mode))
+        }
         const def = PROVIDERS[provider]
         if (allowed && !allowed.includes(provider)) {
           auditLog('provider.blocked', { provider })
           if (attempted.length === 0) {
-            // Name an actual next step, not just what's wrong: prefer an approved provider that's already
-            // keyed/CLI-connected (so "switch to X" is immediately actionable), falling back to just naming
-            // the first approved provider when none of them are configured yet.
-            const approvedCandidates = allowed
-              .filter((p) => p !== provider)
-              .map((p) => ({ id: p as ProviderId, def: PROVIDERS[p as ProviderId] as ProviderDef | undefined }))
-              .filter((c): c is { id: ProviderId; def: ProviderDef } => !!c.def)
-            const readyApproved = approvedCandidates.find((c) =>
-              c.def.kind === 'cli' ? !!s.cliConnected[c.id] : getApiKey(c.id).length > 0
-            )
-            const approvedLabel = (readyApproved ?? approvedCandidates[0])?.def.label
-            // F3 hedge: this leg is out — only actually surface an error once EVERY leg of the race
-            // (including a backup that hasn't started yet) is confirmed dead. See HedgeRace.markDead.
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, {
-                id: req.id,
-                message: approvedLabel
-                  ? `${def.label} is not on your organization's approved provider list. Switch to ${approvedLabel} in Settings.`
-                  : `${def.label} is not on your organization's approved provider list.`
+            turn.send(IPC.streamError, {
+              id: req.id,
+              message: formatApprovedProviderBlockedMessage({
+                provider,
+                def,
+                allowed,
+                cliConnected: s.cliConnected,
+                getApiKey
               })
-            }
-          } else if (!failover(attempted.concat(provider), undefined, race)) {
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, { id: req.id, message: 'No approved provider could answer.' })
-            }
+            })
+          } else if (!failover(attempted.concat(provider), undefined)) {
+            turn.send(IPC.streamError, { id: req.id, message: 'No approved provider could answer.' })
           }
           return
         }
@@ -7730,79 +7237,59 @@ function registerIpc(): void {
             : req.agentOverride && provider === 'dust'
               ? req.agentOverride
               : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
-        if (viaOperator && provider === 'cloudflare') {
-          model = portalFundedCloudflareModel(tier)
-        }
-        if (viaOperator && req.image) model = operatorVisionModel(provider, model) ?? model
-        // Guardrail (per Tony): CLI is Sonnet-only, Anthropic base/think are pinned to Haiku/Sonnet — both
-        // regardless of what routeTier or a user's providerModels override picked. Opus stays reachable only
-        // through the Graph pipeline (brain/ingest.ts, graphify.ts), which never calls this function.
+        // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
+        // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
-        // M2-0412: once the guardrail's own hard pins are applied, let the fleet policy pin the final
-        // model for a provider it governs (cloud API providers only — CLI kind and 'local' pass through
-        // unchanged, see narrowAllowedForCapability above for why).
         if (def.kind !== 'cli' && provider !== 'local') {
-          model = resolveManagedModel(s, 'askChat', provider, model)
+          model = holdTierClass(provider, tier, model, resolveManagedModel(s, 'askChat', provider, model), viaOperator)
         }
         // Dust interactive speed pin: think/deep Dust AGENTS run server-side orchestration before their
         // first token (measured 6.6-28.3s TTFT vs ~2.6s for the base agent) — unusable mid-conversation.
-        // Interactive asks (chat/vision/suggest) always use the base agent; recaps, summaries, background
+        // Suggest/vision and base-tier chat use the base agent; think/deep chat, recaps, summaries, background
         // jobs, and explicit agentOverride (Spotlight Ref) keep the think/deep agents where depth > speed.
-        if (
-          provider === 'dust' &&
-          !req.agentOverride &&
-          (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest')
-        ) {
+        if (provider === 'dust' && pinsDustBaseAgent({ mode: req.mode, tier, agentOverride: req.agentOverride })) {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
-        // require one (Custom, Cloudflare's operator Worker), the user's Dust region, else the registry's
+        // require one (Custom), the user's Dust region, else the registry's
         // built-in. Resolved BEFORE the eligibility chain because a missing user endpoint is an eligibility
         // failure, not a stream failure.
         const baseURL = providerBaseUrl(provider, s)
         // Métis Local: accept localPrimaryEligibleFor (routingMode-aware) plus the unchanged fallback/floor
-        // nets. Opted-in vision stays local at every tier so prompt complexity cannot silently turn a
-        // screenshot into a cloud upload.
-        const ineligible =
+        // nets. A screen ask is already OCR text in answer mode, so it follows the text route.
+        const ineligibleBase =
           provider === 'local'
             ? localPrimaryEligibleFor(req, s, tier, allowed) ||
               localFallbackEligibleFor(req, s, tier, allowed) ||
-              // The answer-mode floor: pickFailover routes here when every cloud/CLI route is exhausted for an
-              // out-of-scope mode (answer/recap). attempt() must accept it too, or the floor pickFailover
-              // offered would be bounced right back with the "uses your cloud provider" message.
               localAnswerFloorEligibleFor(req, s, allowed)
               ? ''
-              : localVisionRequired
-                ? 'Métis Local could not process this screenshot on this device. Nothing was sent to a cloud provider. Open Settings → AI → Local AI to see whether the on-device model is ready.'
-                : 'Métis Local handles live suggestions, summaries and screenshots — this request type uses your cloud provider.'
+              : 'Métis Local handles live suggestions and summaries. This request type uses your cloud provider.'
             : def.kind === 'cli' && !s.cliConnected[provider]
-              ? `${def.label} is not connected. Open Settings → CLI Integration to set it up.`
+              ? `${def.label} is not connected. Open Settings → AI Models to set it up.`
               : viaOperator && !operatorTransport
                 ? 'Operator is not reachable. Check Operator URL in Settings.'
                 : def.kind !== 'cli' && !key && !viaOperator
-                  ? `No API key for ${def.label}. Open Settings (gear) and add it.`
+                  ? nothingConnected({ hasKeys: hasKeysMap(), cliConnected: s.cliConnected })
+                    ? CONNECT_AI_NOTICE
+                    : `No API key for ${def.label}. Open Settings (gear) and add it.`
                   : def.kind !== 'cli' && !model
                     ? provider === 'dust'
-                      ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → Connect Dust and pick your agents.`
+                      ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → AI Models and pick your agents.`
                       : `No model set for ${def.label}. Pick a model in Settings.`
-                    : // Endpoint-is-yours providers (Custom, Cloudflare's operator-deployed Worker) cannot be
-                      // reached without a URL. Say so HERE, where the message is actionable and the flow can
-                      // still fail over, rather than letting streamOpenAI's own guard surface it mid-stream.
-                      !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
-                      ? `No endpoint URL set for ${def.label}. Open Settings → Advanced and add it.`
-                      : req.mode === 'vision' && !providerVisionOk(provider)
-                        ? `${def.label} can't read screenshots. ${visionSwitchAdvice(provider)}`
-                        : provider === 'dust' && !s.dustWorkspaceId
-                          ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
-                          : ''
+                    : !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
+                      ? `No endpoint URL set for ${def.label}. Open Settings → AI Models and add it.`
+                      : provider === 'dust' && !s.dustWorkspaceId
+                        ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
+                        : ''
+        // A provider known to be capped (usage limit or credit, reset on record) is never asked again until the reset.
+        const isCapped = provider !== 'local' && Boolean(cappedNotice(provider, def.label))
+        const ineligible = (provider !== 'local' && cappedNotice(provider, def.label)) || ineligibleBase
         if (ineligible) {
-          // Vision turn, but the active provider can't read images (e.g. Dust agents). Transparently fail
-          // over to a configured vision-capable provider (Claude/GPT) so a user who captured their screen
-          // still gets an answer — `failover` only picks a provider that has both a key and a model. Surface
-          // the error only when NO vision-capable provider is set up.
-          const visionGap = req.mode === 'vision' && !providerVisionOk(provider)
-          if (visionGap && failover(attempted.concat(provider), undefined, race)) return
           if (attempted.length === 0) {
+            // Capped provider (usage limit or spent credit): fail over immediately to any healthy uncapped LLM.
+            if (isCapped && allowCrossProviderFailover(req) && failover(attempted.concat(provider), true)) {
+              return
+            }
             // Zero-config safety net (localLlm.fallback): the very FIRST provider can't even start — no
             // key, CLI not connected, Dust half-configured. Historically this surfaced the setup error
             // immediately (no failover on a first-attempt ineligibility, unlike runtime failures). With a
@@ -7819,7 +7306,7 @@ function registerIpc(): void {
               allowCrossProviderFailover(req) &&
               localFallbackEligibleFor(req, s, tier, allowed)
             ) {
-              attempt('local', attempted.concat(provider), 0, race)
+              attempt('local', attempted.concat(provider), 0)
               return
             }
             // Out-of-scope modes (answer, recap) used to stop right here and surface "No API key for X.
@@ -7839,27 +7326,32 @@ function registerIpc(): void {
               provider !== 'local' &&
               allowCrossProviderFailover(req) &&
               localAnswerFloorEligibleFor(req, s, allowed) &&
-              failover(attempted.concat(provider), undefined, race)
+              failover(attempted.concat(provider), undefined)
             ) {
               return
             }
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, { id: req.id, message: ineligible })
+            if (ocrScreenFallbackText() !== null && failover(attempted.concat(provider), undefined)) {
+              return
             }
-          } else if (!failover(attempted.concat(provider), undefined, race)) {
-            if (!race || race.gate.markDead(race.leg) === 'surface') {
-              turn.send(IPC.streamError, { id: req.id, message: ineligible })
-            }
+            if (tryOcrScreenFallback()) return
+            turn.send(IPC.streamError, { id: req.id, message: ineligible })
+          } else if (!failover(attempted.concat(provider), undefined)) {
+            if (tryOcrScreenFallback()) return
+            turn.send(IPC.streamError, { id: req.id, message: ineligible })
           }
           return
         }
         auditLog('provider.request', { provider, model, mode: req.mode, tier, retry: attempted.length > 0 })
         // Tell the waiting UI WHO is answering ("Asking your Dust agent…") — re-sent on retry/failover so
         // the display follows the live attempt. Metadata only (provider id + tier), never the model/agent id.
-        // A leg that has already lost the race says nothing: its announcement would overwrite the winner's.
-        if (!race || !race.gate.isLoser(race.leg)) {
-          turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded })
-        }
+        turn.send(IPC.streamMeta, {
+          id: req.id,
+          provider,
+          tier,
+          usedScreen: screenGrounded,
+          deeper: stepUp.taken,
+          brainSkipped: askMemory.skippedNotes() || brain.cut()
+        })
         // Per-tier idle budget: a live suggest gives up fast to stay real-time; recaps + deep answers get the
         // full headroom. Bounds time-to-first-token and triggers failover when a provider stalls before a token.
         const baseIdleMs =
@@ -7871,7 +7363,7 @@ function registerIpc(): void {
                 ? 120_000
                 : tier === 'think'
                   ? 90_000
-                  : req.mode === 'vision'
+                  : wasVisionAsk
                     ? 60_000
                     : 45_000
         // Each failover attempt re-derives a fresh, full idle budget with no shared cross-provider deadline —
@@ -7908,11 +7400,20 @@ function registerIpc(): void {
         // this one onDelta, so the guarantee holds for cloud, CLI, Dust, a custom endpoint and on-device
         // alike, instead of being re-implemented per strategy and drifting.
         const think = new ThinkStripper()
-        // Every visible token goes through here. `gotToken` deliberately tracks VISIBLE output, not raw
-        // deltas: a model part-way through a think block has not answered yet, so it must not win the
-        // hedge race, stop the MQA-020 empty-answer failover, or report a TTFT it hasn't earned. The
-        // provider's own stall watchdog still sees the raw deltas, so a long think can't trip a timeout.
-        const paint = (text: string): void => {
+        // The cheap step may hand the question over: then this leg stops and the same ask runs one step up.
+        const leg = stepUp.leg(provider, tier, () => {
+          streams.delete(req.id)
+          route.tier = 'think'
+          attempt(provider, attempted, 0)
+        })
+        const cacheAnswerChunks: string[] = []
+        let cacheAnswerChars = 0
+        // Every visible token goes through here. `gotToken` tracks VISIBLE output, not raw deltas:
+        // a model part-way through a think block has not answered yet, so it must not stop the
+        // empty-answer failover or report a TTFT it has not earned. The provider stall watchdog still
+        // sees the raw deltas, so a long think cannot trip a timeout.
+        const paint = (raw: string): void => show(leg.push(raw))
+        const show = (text: string): void => {
           if (!text) return
           if (!gotToken) {
             ttftMs = Date.now() - startedAt
@@ -7920,22 +7421,18 @@ function registerIpc(): void {
             // Tokens are flowing, so these credentials demonstrably work — clear any prior auth
             // verdict (MQA-003/MQA-004) rather than leaving a stale "broken" mark on a live provider.
             recordSuccess(provider)
-            // F3 hedge: this leg's first token is its bid to win — aborts whatever the other leg is doing.
-            if (race) {
-              race.gate.declareWinner(race.leg)
-              // Re-assert WHO actually answered. Both legs announce themselves when they start, so if
-              // the backup started second and the primary then won, the UI's last streamMeta named the
-              // loser — the answer would be attributed to a provider that produced none of it.
-              turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded })
-            }
           }
           gotToken = true
+          if (cacheWriteKey && cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS) {
+            cacheAnswerChunks.push(text)
+            cacheAnswerChars += text.length
+          }
           turn.send(IPC.streamDelta, { id: req.id, text })
         }
-        // Both transport errors and explicit incomplete terminals share the same retry/hedge policy.
+        // Transport errors and explicit incomplete terminals share the same retry policy.
         const failAttempt = (message: string): void => {
-          if (race && race.gate.isLoser(race.leg)) return
-          if (!race) streams.delete(req.id)
+          if (leg.handedOver) return
+          streams.delete(req.id)
           auditLog('provider.failed', { provider, gotToken, retry: retryCount })
           // "You ran out" — a rate limit (429), spent credit, or a Claude Pro / Codex subscription
           // usage-cap — is NOT a dead key, and each needs its own cooldown + message. Classify it FIRST
@@ -8007,18 +7504,15 @@ function registerIpc(): void {
           ) {
             const delayMs = nextBackoff(retryCount, { retryAfterMs: rateLimitWaitMs ?? undefined })
             auditLog('provider.retry', { provider, attempt: retryCount + 1, delayMs })
-            const timer = setTimeout(() => attempt(provider, attempted, retryCount + 1, race), delayMs)
-            // Under a race the combined abort registration set up before either leg started already
-            // covers cancellation (see the hedge dispatch below) — track this timer there instead of
-            // overwriting it, so cancelling mid-backoff still clears the pending retry.
-            if (race) race.gate.addCleanup(() => clearTimeout(timer))
-            else streams.set(req.id, { abort: () => clearTimeout(timer) })
+            const timer = setTimeout(() => attempt(provider, attempted, retryCount + 1), delayMs)
+            streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
           // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
           // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
           const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree, race)) return
+          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree)) return
+          if (!gotToken && tryOcrScreenFallback()) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
           // Reaching here means failover found NO backup — so an exhaustion message names the limit and
@@ -8043,7 +7537,7 @@ function registerIpc(): void {
               isProxyOperatorFault(message)
               ? stripProxyFaultMarker(message)
               : isTransient(message)
-                ? "Connection issue — couldn't reach the provider after retrying. Check your network and try again."
+                ? transientSentence(message, def.label)
                 : // MQA-101: use dust.ts's maintained matcher, not a second copy of the phrasing regex —
                   // the inline copy missed the current "authenticated credential" wording, so a dead Dust
                   // session surfaced its raw 401 instead of this reconnect prompt.
@@ -8053,22 +7547,16 @@ function registerIpc(): void {
                     // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
                     // the CLI back in and reconnect it (retireCli has already retired the stale flag).
                     def.kind === 'cli' && isAuthFailure(message)
-                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
+                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → AI Models.`
                     : // MQA-005: a credential rejection used to fall through as the provider's raw string —
                       // users saw literally "403 status code (no body)", which names neither the problem nor
                       // the fix. Say which provider failed and where to go, matching the no-key path's copy.
                       isAuthFailure(message)
                       ? `${def.label} rejected your API key (it may have been revoked, expired, or disabled). Open Settings → AI to re-enter it.`
                       : message
-          if (!race || race.gate.markDead(race.leg) === 'surface') {
-            // Terminal for the whole race, so release the COMBINED abort registration too. The non-race
-            // path already deleted its entry at the top of onError; without this the map kept the
-            // HedgeRace and both handles alive for every hedged ask that ended in an error.
-            if (race) streams.delete(req.id)
-            // The renderer retains partial deltas on error. Visible length is not proof of
-            // completion: never turn a truncated/error response into a successful result.
-            turn.send(IPC.streamError, { id: req.id, message: friendly })
-          }
+          // The renderer retains partial deltas on error. Visible length is not proof of
+          // completion: never turn a truncated/error response into a successful result.
+          turn.send(IPC.streamError, { id: req.id, message: friendly })
         }
         const systemParts = buildSystemParts(
           req,
@@ -8079,13 +7567,16 @@ function registerIpc(): void {
           s.outputLanguage,
           s.summaryLanguage,
           s.systemPrompt,
-          s.askCaveman
+          s.askCaveman,
+          s.codingLevel
         )
+        systemParts.volatile += leg.rule
         const handle = createStream({
           providerId: provider,
           kind: def.kind,
           apiKey: viaOperator ? '' : key,
           viaOperator,
+          modelPinned: def.kind !== 'cli' && resolveManagedModel(s, 'askChat', provider, '') !== '',
           operatorTransport: operatorTransport ?? undefined,
           baseURL,
           workspaceId: s.dustWorkspaceId,
@@ -8109,18 +7600,17 @@ function registerIpc(): void {
           req,
           handlers: {
             onDelta: (text) => {
-              // F3 hedge: a leg that already lost the race is aborted, but a chunk already in flight when
-              // abort() fires can still reach here once — swallow it rather than let two legs both paint.
-              if (race && race.gate.isLoser(race.leg)) return
               paint(think.push(text))
             },
             onDone: (u, completion) => {
-              if (race && race.gate.isLoser(race.leg)) return
               // Release whatever the stripper is still holding: a tail that could have been a partial tag,
               // or — only when the answer would otherwise be blank — an unterminated think block. Must run
               // BEFORE the !gotToken check below, or a response that was entirely one unclosed think block
               // would be judged content-less and fail over despite having something to show.
               paint(think.flush())
+              show(leg.end())
+              // An empty or declined cheap answer is asked once more one step up before any error.
+              if (leg.handedOver || (!gotToken && leg.escalate())) return
               // Terminal transport delivery is not necessarily a completed answer (token ceiling,
               // unexpected EOF, etc.). Keep partial output, but never count it as delivered success.
               // Do not expose the raw provider-controlled reason in feedback or audit logs.
@@ -8128,24 +7618,17 @@ function registerIpc(): void {
                 failAttempt('The provider stopped before completing the response. Try again.')
                 return
               }
-              if (!race) streams.delete(req.id)
+              streams.delete(req.id)
               // MQA-020 (belt-and-braces half): a provider that completes with ZERO content deltas has not
               // answered — the user gets a blank bubble and the waterfall stops, because "done" reads as
               // success. The known instance was claude-cli settling an `is_error: true` terminal line as
               // success (fixed at source in llm/cli.ts), but ANY strategy that reaches onDone pre-token has
               // the same effect, so treat it as a pre-token failure here and let the normal failover run.
               // Only for cloud/CLI: a local no-output must surface rather than silently upload the request.
-              if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), undefined, race)) return
-              // …and when that failover finds NOTHING left to try, this leg is finished without ever having
-              // answered. Falling through to the success path below would be wrong twice over: under a race
-              // it deletes the COMBINED abort registration (see the hedge dispatch) while the other leg is
-              // still streaming — orphaning it past a user cancel, since askCancel then finds no entry — and
-              // it ends the ask with a blank streamDone, the very MQA-020 empty bubble the branch above
-              // exists to prevent. Die quietly if the other leg can still answer; otherwise surface a real
-              // error, exactly as the local branch below does.
+              if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), undefined)) return
+              // Failover found nothing left to try, and this provider never produced a token.
+              // A blank streamDone would be the empty bubble this branch exists to prevent.
               if (!gotToken && provider !== 'local') {
-                if (race && race.gate.markDead(race.leg) !== 'surface') return
-                if (race) streams.delete(req.id)
                 turn.send(IPC.streamError, {
                   id: req.id,
                   message:
@@ -8159,84 +7642,37 @@ function registerIpc(): void {
               // "my key died" end state, where local is what answers). Surface it as an actionable error
               // instead. No failover: a local failure must never silently upload the request to cloud.
               if (!gotToken && provider === 'local') {
-                if (!race || race.gate.markDead(race.leg) === 'surface') {
-                  if (race) streams.delete(req.id) // terminal for the race — same release as the error path
-                  turn.send(IPC.streamError, {
-                    id: req.id,
-                    message:
-                      'Métis Local produced no answer — try again, or add a cloud provider in Settings for longer questions.'
-                  })
-                }
+                turn.send(IPC.streamError, {
+                  id: req.id,
+                  message:
+                    'Métis Local produced no answer — try again, or add a cloud provider in Settings for longer questions.'
+                })
                 return
               }
-              // Latency + token telemetry (metadata only) — feeds the p50/p95 latency + cost evals (H/D/F).
-              auditLog('provider.request', {
+              finalizeSuccessfulAskStream({
+                req,
+                settings: s,
                 provider,
-                model,
-                mode: req.mode,
+                model: completion?.model ?? model,
                 tier,
-                phase: 'done',
+                viaOperator,
+                steppedUp: stepUp.taken,
                 ttftMs,
-                totalMs: Date.now() - startedAt,
-                inputTokens: u.inputTokens,
-                outputTokens: u.outputTokens,
-                cacheRead: u.cacheRead,
-                cacheWrite: u.cacheWrite,
-                cacheUncached: u.cacheUncached,
-                cacheStatus: u.cacheStatus,
-                cacheTtl: u.cacheTtl
+                startedAt,
+                usage: u,
+                cacheWriteKey,
+                cacheAnswerChars,
+                cacheAnswerChunks,
+                generalAnswerCache,
+                auditLog: (event, meta) => auditLog(event as Parameters<typeof auditLog>[0], meta),
+                sendDone: (payload) => turn.send(IPC.streamDone, payload),
+                noteQualifyingUse
               })
-              // Record every completed model request, including live suggestions and meeting recaps.
-              // The mode distinguishes background work from a user question; only metrics and a local
-              // closed-taxonomy classification cross the Operator ingest boundary, never prompt content.
-              let skillId: string | undefined
-              let skillVersion: string | undefined
-              if (req.mode === 'answer' || req.mode === 'vision') {
-                try {
-                  const skill = loadVerifiedSkill(isBuiltinConversationMode(s.mode) ? s.mode : 'humanizer')
-                  skillId = skill.id
-                  skillVersion = skill.version
-                } catch {
-                  /* integrity errors already fail closed on the ask path */
-                }
-              }
-              void recordOperatorAsk(s, {
-                id: req.id,
-                mode: req.mode,
-                skillId,
-                skillVersion,
-                provider,
-                model,
-                ttftMs,
-                totalMs: Date.now() - startedAt,
-                inputTokens: u.inputTokens,
-                outputTokens: u.outputTokens,
-                cacheRead: u.cacheRead,
-                cacheWrite: u.cacheWrite,
-                cacheUncached: u.cacheUncached,
-                cacheStatus: u.cacheStatus,
-                cacheTtl: u.cacheTtl,
-                outcome: 'answered',
-                // Do not pass the prompt to telemetry. Empty/background prompts remain honestly 'unknown'.
-                questionType: classifyQuestionType(req.prompt, { vision: req.mode === 'vision' }),
-                vision: req.mode === 'vision',
-                pathTag: pathTagForSeatProvider(provider, viaOperator)
-              })
-              // The winning leg's success is the whole race's terminal outcome — drop the combined abort
-              // registration set up before either leg started (see the hedge dispatch below).
-              if (race) streams.delete(req.id)
-              turn.send(IPC.streamDone, { id: req.id, ...u })
-              // Act 5 trial hook (MQA-281): the ONE seam that fires on a real, successfully-delivered
-              // result (gotToken is guaranteed true above) — never on install/launch. Cheap no-op unless
-              // this is the very first qualifying (suggest/summary/recap) result this install has ever
-              // produced; the demo-tagged check is belt-and-suspenders (see noteQualifyingUse's header).
-              noteQualifyingUse(req.mode, req.prompt, req.transcript)
             },
             onError: failAttempt
           }
         })
-        if (race) race.gate.setHandle(race.leg, handle)
-        else streams.set(req.id, handle)
+        if (leg.attach(handle)) streams.set(req.id, handle)
       }
 
       // OPERATOR.md: a connected working CLI wins every user question (last-clicked primary).
@@ -8259,14 +7695,7 @@ function registerIpc(): void {
       // Métis Local outranks cliPrimary (never providerOverride) when eligible: see pickPrimaryProvider. The router
       // evaluates localPrimaryEligibleFor (routingMode-aware) at the tier the request really runs at.
       const localPrimaryEligible = route.localPrimaryEligible
-      const localVisionRequired = localVisionPrivacyRequired(req, s)
-      const primary = pickPrimaryProvider(
-        req.providerOverride,
-        localPrimaryEligible,
-        cliPrimary,
-        routedActive,
-        localVisionRequired
-      )
+      const primary = pickPrimaryProvider(req.providerOverride, localPrimaryEligible, cliPrimary, routedActive)
       // MQA-003: when the primary's credentials were just rejected — OR its live budget is nearly spent
       // (resilience.budgetPreempt) — start at the next eligible provider instead of re-paying its round trip
       // on every ask (measured 6.5–9.3s wasted against a 15s live-suggest budget). It stays in `attempted` so
@@ -8275,109 +7704,38 @@ function registerIpc(): void {
       const primaryUnavailable = isCoolingDown(primary) || (s.resilience.budgetPreempt && isBudgetExhausted(primary))
       const skipDeadPrimary = primaryUnavailable ? pickFailover([primary]) : null
 
-      // F3 hedge: a fresh, base-tier interactive ask (answer/vision/suggest) races a backup provider
-      // against the primary if the primary hasn't produced a token within HEDGE_DELAY_MS — see
-      // main/llm/hedge.ts's HedgeRace for the full contract. Scoped to a genuinely fresh first attempt
-      // (never a preempted-primary substitution) and to requests that could actually fail over at all
-      // (a pinned Dust-agent ask has nothing valid to race against).
-      const hedgeEligible =
-        s.resilience.hedge &&
-        !skipDeadPrimary &&
-        // MQA-147: never race a LOCAL primary. The hedge leg is a fresh dispatch, not a failover out of the
-        // local leg, so neither `provider !== 'local'` failover guard ever sees it — a screenshot the user
-        // pinned to on-device (localVisionPrivacyRequired) was POSTed to a keyed cloud provider 3s in, and a
-        // local no-output silently uploaded the request instead of surfacing. This one conjunct subsumes the
-        // vision pin (pickPrimaryProvider returns 'local' whenever it is set) and closes the same hole for an
-        // in-scope local suggest. Without a race, the local leg's own terminals run un-suppressed, so the
-        // "Nothing was sent to a cloud provider" message is actually delivered rather than markDead-swallowed.
-        primary !== 'local' &&
-        route.tier === 'base' &&
-        (req.mode === 'answer' || req.mode === 'vision' || req.mode === 'suggest') &&
-        allowCrossProviderFailover(req)
-      if (hedgeEligible) {
-        const race = new HedgeRace()
-        // TRUE RACE (Tony's call): ANY cloud/CLI provider — Cloudflare or otherwise — and the on-device
-        // model start TOGETHER and
-        // the fastest answer wins. HEDGE_DELAY_MS exists to stop a merely-slow PAID primary being billed
-        // twice for one ask, but an on-device backup has no per-request cost and no quota, so that head
-        // start would be pure latency whenever the cloud turns out to be the slower of the two. Quality is
-        // preserved because HedgeRace declares the winner on FIRST TOKEN, not on start order — a healthy
-        // cloud provider that answers faster still wins and still serves its answer; local only takes the
-        // ask when it genuinely gets there first, which is the cloud-is-slow / cloud-is-down case.
-        // This early pick decides the DELAY only: startHedgeLeg re-picks the provider at fire time against
-        // the live primaryChain, so a primary that fails over in the meantime is still excluded correctly.
-        const hedgeDelayMs =
-          pickFailover([primary]) === 'local' ? 0 : req.mode === 'suggest' ? HEDGE_DELAY_SUGGEST_MS : HEDGE_DELAY_MS
-        let hedgeTimer: NodeJS.Timeout | null = setTimeout(() => {
-          hedgeTimer = null
-          startHedgeLeg()
-        }, hedgeDelayMs)
-        // ONE launcher behind both triggers: the HEDGE_DELAY_MS timer (a primary that is merely slow) and
-        // HedgeRace's own early pull-forward (a primary already dead — nothing left to give it time for).
-        // race.markHedgeStarted() makes whichever fires second a no-op.
-        function startHedgeLeg(): void {
-          if (race.isDecided()) return
-          // Snapshot, not the live array: primaryChain keeps growing under the primary leg while the hedge
-          // runs, and `attempted` rides into every recursive attempt() this leg makes. Passing it on means the
-          // hedge's OWN failover cascade also refuses to walk back onto a provider the primary already holds.
-          const tried = primaryChain.slice()
-          const backup = pickFailover(tried)
-          if (!backup) {
-            race.markHedgeUnavailable()
-            return
-          }
-          race.markHedgeStarted()
-          if (hedgeTimer) {
-            clearTimeout(hedgeTimer)
-            hedgeTimer = null
-          }
-          attempt(backup, tried, 0, { gate: race, leg: 'hedge' })
-        }
-        race.setHedgeStarter(startHedgeLeg)
-        streams.set(req.id, {
-          abort: () => {
-            if (hedgeTimer) clearTimeout(hedgeTimer)
-            race.abortAll()
-          }
-        })
-        attempt(primary, [], 0, { gate: race, leg: 'primary' })
-      } else {
-        attempt(skipDeadPrimary ?? primary, skipDeadPrimary ? [primary] : [])
-      }
+      attempt(skipDeadPrimary ?? primary, skipDeadPrimary ? [primary] : [])
     } catch (err) {
       failAskStart(err)
     }
   })
 
-  ipcMain.handle(IPC.askCancel, (e, raw: unknown) => {
+  ipcMain.handle(IPC.askCancel, (e, id: string) => {
     assertMainWindow(e)
     if (!requireAuth()) return
-    const id = parseIpcPayload(PAYLOAD.askCancel, raw)
-    if (id === undefined) return
     askTiming.cancel(streams, id)
     askTurns.cancel(id)
   })
-
   // Explicit "New chat" from the renderer (History screen button / Cmd+Shift+R). The renderer clears its
-  // own history refs; this clears the main-owned carriers — the server-side Dust conversation (previously
-  // NOT reset here, so "New chat" was a no-op against Dust's accumulated thread) and the follow-up-memory
-  // idle clock.
+  // own history refs; this clears the main-owned carriers: the Dust conversation, the follow-up-memory
+  // idle clock and the last capture held for follow-ups.
   ipcMain.handle(IPC.askResetContext, (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return
     resetDustConversation()
     lastPlainAskAt = 0
+    ocrCapture.forget()
   })
-
   // --- Audio capture arming ---
-  ipcMain.handle(IPC.armAudio, (e, raw: unknown) => {
+  ipcMain.handle(IPC.armAudio, (e, on: boolean, purpose?: unknown) => {
     assertMainWindow(e)
-    if (!requireAuth()) return
-    const on = parseIpcPayload(PAYLOAD.armAudio, raw)
-    if (on === undefined || !takeHotPath('arm-audio')) return
+    if (!requireAuth()) return false
+    if (!takeHotPath('arm-audio')) return false
+    if (on) audioSelfTest = purpose === 'self-test'
     setAudioArmed(!!on)
+    if (!on) audioSelfTest = false
+    return true
   })
-
   // --- Transcript, notes & feedback persistence ---
   ipcMain.handle(IPC.saveTranscript, async (e, raw) => {
     assertMainWindow(e)
@@ -8389,10 +7747,8 @@ function registerIpc(): void {
     m.lines = stripProvisionalLines(m.lines)
     // Fingerprint the exact durable payload before legacy timestamp normalization. A repeated payload
     // with startedAt=0 must resume the same receipt and reuse its first normalized identity.
-    const payloadFingerprint = createHash('sha256')
-      .update(JSON.stringify(m) ?? '')
-      .digest('hex')
     const saveAuthGeneration = authSessionGeneration()
+    const payloadFingerprint = transcriptSaveFingerprint(m)
     const liveStartedAt = LiveMeetingStartedAtSchema.safeParse(m.startedAt)
     const saveOwner = liveStartedAt.success
       ? { startedAt: liveStartedAt.data, authGeneration: saveAuthGeneration }
@@ -8413,8 +7769,10 @@ function registerIpc(): void {
         }
         assertSaveAdmission()
         if (receipt.completed.has('complete') && receipt.durablePath !== undefined) return receipt.durablePath
+        if (!receipt.settings) receipt.settings = getSettings()
+        const saveSettings = receipt.settings
+        if (!transcriptAutoSaveAllowsWrite(saveSettings)) throw new Error('Transcript auto-save is off.')
         if (!takeHotPath('save-transcript')) throw new Error('Could not save the transcript.')
-
         if (receipt.normalizedStartedAt === undefined) {
           // Use the same validity rule as saveMeeting, once per payload receipt. This keeps final save and
           // draft finalization on one identity, including retries of legacy zero timestamps.
@@ -8422,9 +7780,6 @@ function registerIpc(): void {
             m.startedAt && Number.isFinite(m.startedAt) && Math.abs(m.startedAt) <= 8.64e15 ? m.startedAt : Date.now()
         }
         m.startedAt = receipt.normalizedStartedAt
-        if (!receipt.settings) receipt.settings = getSettings()
-        const saveSettings = receipt.settings
-
         // Persist the saved receipt before effects; retries retain its exact file and stage history.
         receipt.durablePath ??= await writeMeetingOnce(receipt, saveSettings, m, transcriptSaveReceipts, saveOwner)
         await transcriptSaveReceipts.journalIdle()
@@ -8435,7 +7790,6 @@ function registerIpc(): void {
           completed.add(stage)
           await transcriptSaveReceipts.journalIdle()
         }
-
         if (!completed.has('summary-credit')) {
           assertSaveAdmission()
           recordMeetingSummarized(meetingDurationMin(m))
@@ -8499,12 +7853,6 @@ function registerIpc(): void {
           assertSaveAdmission()
           // Retry a failed ingest against the durable path without repeating transcript completion effects.
           // Preserve the first attempt's consolidation policy across retries.
-          // Brain ingest is an outbound model pass. The local transcript is already saved above; the
-          // extraction waits for Agree and is dropped on Don't send.
-          ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
-          const startedId = String(m.startedAt)
-          const fileId = basename(savedTranscriptPath)
-          void aliasMeetingSend(startedId, fileId)
           receipt.deferredIngest ??= saveSettings.brainConsolidation.enabled
           let settleIngest!: () => void
           const ingestSettled = new Promise<void>((resolve) => {
@@ -8514,20 +7862,12 @@ function registerIpc(): void {
             ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
-            if (meetingSendAgreed(fileId) || meetingSendAgreed(startedId)) {
-              await enqueueIngest(
-                savedTranscriptPath,
-                { deferred: receipt.deferredIngest },
-                assertSaveAdmission,
-                settleIngest
-              )
-            } else if (!meetingSendDeclined(fileId) && !meetingSendDeclined(startedId)) {
-              noteIngestWaiting(fileId, savedTranscriptPath)
-              noteIngestWaiting(startedId, savedTranscriptPath)
-              settleIngest()
-            } else {
-              settleIngest()
-            }
+            await enqueueIngest(
+              savedTranscriptPath,
+              { deferred: receipt.deferredIngest },
+              assertSaveAdmission,
+              settleIngest
+            )
           } catch (error) {
             settleIngest()
             throw error
@@ -8537,12 +7877,13 @@ function registerIpc(): void {
         }
         if (!completed.has('speaker-save')) {
           assertSaveAdmission()
-          // Matched saves remain registered until their exact live owner closes; unmatched saves get the
-          // existing best-effort text-name improvement, without enrollment.
+          // Matched saves stay registered until their live owner closes; unmatched saves get the text-name pass only.
           const matched = recordLiveSpeakerSave(m.startedAt, savedTranscriptPath)
           if (!matched) {
             const speakerBackfill = backfillSpeakerNames(savedTranscriptPath)
-              .then(() => undefined)
+              .then(
+                (r) => void (r.pending && retryWhileTranscriptPending(() => backfillSpeakerNames(savedTranscriptPath)))
+              )
               .catch((error) => {
                 warnSpeakerFailure('post-save text backfill failed', error)
               })
@@ -8558,20 +7899,17 @@ function registerIpc(): void {
       })
       .then((path) => ({ path }))
   })
-
   registerRecoveredDraftCountIpc({ ipcMain, assertMainWindow, requireAuth, counter: recoveredDraftCount })
-
-  // --- Mantu Intelligence brain (see src/main/brain/) ---
   registerBrainIpc({
     ipcMain,
     assertMainWindow,
     assertBrainReader,
     requireAuth,
     getWindow: () => win,
+    reveal: () => reveal('notification-click', { focus: true }),
     showMessageBox: showMessageBoxOnOverlay,
     barCollapsedMaxHeight: BAR_COLLAPSED_MAX_HEIGHT
   })
-
   registerDraftTranscriptIpc({
     ipcMain,
     assertMainWindow,
@@ -8583,25 +7921,17 @@ function registerIpc(): void {
     preserveDraftTranscript,
     discardDraftTranscript
   })
-
-  ipcMain.handle(IPC.saveNote, async (e, raw) => {
-    assertMainWindow(e)
-    if (!requireAuth()) throw new Error('Not signed in.')
-    // CAP-28: the same save-note path backs artifacts:saveAnswerNote (see note-save.ts).
-    return { path: (await saveNoteWithEffects(SaveNoteSchema.parse(raw))).path }
-  })
-
   // Answer feedback (good/bad) → audit log only. Metadata-only: the rating + answer kind, NEVER the
   // answer text or question (those would be content). Seeds the H-section acceptance-rate eval later.
   ipcMain.handle(IPC.answerFeedback, (e, raw: unknown) => {
     assertMainWindow(e)
-    const r = parseIpcPayload(PAYLOAD.answerFeedback, raw)
-    if (!r) return
-    auditLog('answer.feedback', { rating: r.rating, kind: r.kind })
-    const askId = boundedAnswerAskId(r.askId) // the answer actually rated, not the latest ask
-    void recordOperatorRating(getSettings(), r.rating, askId)
+    const r = raw as { rating?: unknown; kind?: unknown; askId?: unknown } | null
+    const rating = r?.rating === 'up' || r?.rating === 'down' ? r.rating : null
+    if (!rating) return
+    auditLog('answer.feedback', { rating, kind: typeof r?.kind === 'string' ? r.kind : undefined })
+    const askId = boundedAnswerAskId(r?.askId) // the answer actually rated, not the latest ask
+    void recordOperatorRating(getSettings(), rating, askId)
   })
-
   // --- Import audio jobs (main-owned so navigation and overlay closure cannot interrupt them) ---
   registerImportAudioIpc({
     ipcMain,
@@ -8611,16 +7941,15 @@ function registerIpc(): void {
     getImportJobs,
     importJobView
   })
-
   ipcMain.on(IPC.importDecoderReady, (e) => {
     if (!isDecoderSender(e)) {
       mainLog.warn('[import-decoder] rejected importDecoderReady from an unauthorized sender')
       return
     }
-    if (!decoderReady) return
-    clearTimeout(decoderReady.timer)
-    const ready = decoderReady
-    decoderReady = null
+    const ready = decoderReadySlot.current
+    if (!ready) return
+    clearTimeout(ready.timer)
+    decoderReadySlot.current = null
     ready.resolve()
   })
   ipcMain.on(IPC.importDecoderSourceAck, (e, raw: unknown) => {
@@ -8635,20 +7964,16 @@ function registerIpc(): void {
     sourceAck = null
     ack.resolve()
   })
-  ipcMain.handle(IPC.importDecoderChunk, async (e, raw) => {
-    assertDecoderSender(e)
-    const parsed = ImportDecoderChunkSchema.parse(raw)
-    if (parsed.jobId !== decoderJobId || !importJobs) throw new Error('Import decoder job mismatch.')
-    await importJobs.acceptDecodedChunk(parsed.jobId, parsed.seq, parsed.totalChunks, parsed.samples)
+  registerImportDecoderIpc({
+    ipcMain,
+    assertDecoderSender,
+    getDecoderJobId: () => decoderJobId,
+    getImportJobs: () => importJobs
   })
   ipcMain.handle(IPC.importDecoderComplete, async (e, raw) => {
     assertDecoderSender(e)
     const parsed = ImportDecoderCompleteSchema.parse(raw)
     if (parsed.jobId !== decoderJobId || !importJobs) throw new Error('Import decoder job mismatch.')
-    // Free the decoder window BEFORE finishDecoding can pump the next FIFO job — finishDecoding clears
-    // activeJobId and pumps in its own finally, so a closeImportDecoder left for AFTER it (in this
-    // handler's finally) runs too late and startImportDecoder's "already active" guard cascade-fails
-    // every queued job. Mirrors the ffmpeg onComplete path, which frees its slot first for the same reason.
     await closeImportDecoder(parsed.jobId)
     await importJobs.releaseDecodeSlot(parsed.jobId)
     try {
@@ -8661,7 +7986,6 @@ function registerIpc(): void {
     assertDecoderSender(e)
     const parsed = ImportDecoderFailedSchema.parse(raw)
     if (parsed.jobId !== decoderJobId || !importJobs) throw new Error('Import decoder job mismatch.')
-    // Same ordering requirement as importDecoderComplete above: free the slot before failDecoder can pump.
     await closeImportDecoder(parsed.jobId)
     await importJobs.releaseDecodeSlot(parsed.jobId)
     try {
@@ -8670,7 +7994,6 @@ function registerIpc(): void {
       await closeImportDecoder(parsed.jobId)
     }
   })
-
   // --- Metrics, export, graph and folder pickers ---
   registerWorkspaceIpc({
     ipcMain,
@@ -8678,23 +8001,22 @@ function registerIpc(): void {
     requireAuth,
     publicSettings,
     showOpenDialog: (options) => (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options)),
-    openPath: (path) => shell.openPath(path),
+    openPath: (path) => shell.openPath(withoutVerbatimPrefix(path)),
     pathExists: existsSync
   })
-
   // Local, Dust-independent PDF export of a recap — works with zero external prerequisites (no Dust
   // tool config, no Graph scope). Renders a small self-contained HTML doc in a hidden throwaway window
   // and prints it via Electron's own printToPDF; no PDF npm dependency needed for this one job.
-  ipcMain.handle(IPC.recapPdf, async (e, raw: unknown) => {
+  ipcMain.handle(IPC.recapPdf, async (e, input: { markdown?: string; title?: string }) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const input = parseIpcPayload(PAYLOAD.recapPdf, raw)
-    const md = input?.markdown ?? ''
+    const md = typeof input?.markdown === 'string' ? input.markdown : ''
     if (!md.trim()) throw new Error('No recap to export.')
     const safeName = (input?.title || 'Meeting recap').replace(/[\\/:*?"<>|]/g, '-')
     const html = recapMarkdownToHtml(md, input?.title)
     const pdfWin = new BrowserWindow({
       title: 'Métis',
+      skipTaskbar: true,
       show: false,
       webPreferences: {
         sandbox: true,
@@ -8706,32 +8028,37 @@ function registerIpc(): void {
     })
     let buffer: Buffer
     try {
-      await pdfWin.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(html))
-      buffer = await pdfWin.webContents.printToPDF({ printBackground: true })
+      await settleWithin(
+        pdfWin.loadURL('data:text/html;charset=UTF-8,' + encodeURIComponent(html)),
+        20_000,
+        'Recap PDF did not load.'
+      )
+      buffer = await settleWithin(
+        pdfWin.webContents.printToPDF({ printBackground: true }),
+        20_000,
+        'Recap PDF did not render.'
+      )
     } catch {
       return { ok: false as const, error: 'Could not render the recap PDF.' }
     } finally {
-      pdfWin.destroy()
+      try {
+        if (!pdfWin.isDestroyed()) pdfWin.destroy()
+      } catch {
+        /* already gone */
+      }
     }
-    // The shared export service owns the save dialog (anchored to `win`: Métis is an accessory app, so an
-    // unanchored dialog can fail to surface), the destination preview, the conflict policy and the receipt.
     const result = await exporter.exportFile({
       kind: 'recap-pdf',
       bytes: buffer,
       label: 'recap PDF',
       dialog: { defaultPath: `${safeName}.pdf`, filters: [{ name: 'PDF', extensions: ['pdf'] }] }
     })
-    if (result.ok) return { ok: true as const, path: result.receipt.destination, receipt: result.receipt }
-    return 'cancelled' in result
-      ? { ok: false as const, cancelled: true as const }
-      : { ok: false as const, error: result.error }
+    return formatRecapPdfExportResult(result)
   })
-
   // --- Recall (meeting history): list/search/open ---
   const history = createHistoryTracer({ audit: auditLog })
   registerHistoryIpc({ ipcMain, assertMainWindow, requireAuth, history, openPath: (path) => shell.openPath(path) })
   registerHistoryTraceIpc(assertMainWindow, requireAuth, history)
-
   // --- Listening state (tray icon + Dust conversation reset + power-save block) ---
   registerInputCaptureIpc({
     ipcMain,
@@ -8766,7 +8093,6 @@ function registerIpc(): void {
   })
   conversation.registerIpc(ipcMain, assertMainWindow)
   if (voiceActions) registerVoiceActionsIpc(ipcMain, assertMainWindow, voiceActions)
-  spokenRepliesWiring.registerIpc(ipcMain, assertMainWindow)
   registerCommandConfirmIpc(ipcMain, assertMainWindow, commandConfirm, () => win)
   registerMeetingMicIpc({
     ipcMain,
@@ -8777,56 +8103,53 @@ function registerIpc(): void {
     isMainWindowVisible: () => !!win && !win.isDestroyed() && win.isVisible(),
     activationFrameFromEvent,
     activation: meetingStartActivationAuthority,
-    capture: meetingMicCaptureAuthority
+    capture: meetingMicCaptureAuthority,
+    onCapturing: (startedAt) => inputSessionAuthority.markMeetingCapturing(startedAt),
+    onStartRequested: meetingAutoStart.noteStartRequested
   })
-  ipcMain.handle(
-    IPC.listeningState,
-    createListeningStateHandler({
-      assertMainWindow,
-      requireAuth,
-      acceptTransition: acceptLiveSpeakerTransition,
-      consumeMeetingStartActivation: (event) => {
-        const frame = activationFrameFromEvent(event)
-        return !!frame && meetingStartActivationAuthority.consume(frame, MEETING_START_ACTION)
-      },
-      setListeningActive,
-      setTrayRecording,
-      setRecordingPowerSaveBlock,
-      releaseParakeet: parakeetRelease,
-      releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
-      onMeetingStart: () => {
-        if (speakerIdProcessingEnabled()) {
-          speakerIdInstance?.resetSession()
-        }
-        // A new meeting starting is the one clean boundary for Dust conversation continuity — everything
-        // from here until the NEXT meeting starts shares one conversation (see resetDustConversation).
-        resetDustConversation()
-        // Pre-create the new meeting's conversation in the background (fire-and-forget) so the FIRST
-        // quick action / ask of the meeting doesn't pay the createConversation round trip. Keyed to the
-        // base agent — the interactive speed pin in attempt() routes all mid-meeting asks there.
-        const s = getSettings()
-        const dustKey = getApiKey('dust')
-        const baseAgent = (s.providerModels['dust'] || '').trim()
-        if (dustKey && s.dustWorkspaceId && baseAgent) {
-          void prewarmDustConversation(
-            { apiKey: dustKey, workspaceId: s.dustWorkspaceId, baseURL: s.dustBaseUrl },
-            baseAgent
-          )
-        }
-      }
-    })
-  )
-
+  registerMeetingAttendeesIpc({ ipcMain, assertMainWindow, requireAuth })
+  registerMeetingPhaseIpc({
+    ipcMain,
+    assertMainWindow,
+    requireAuth,
+    authority: inputSessionAuthority,
+    acceptTransition: acceptLiveSpeakerTransition,
+    consumeMeetingStartActivation: (event) => {
+      const frame = activationFrameFromEvent(event)
+      return !!frame && meetingStartActivationAuthority.consume(frame, MEETING_START_ACTION)
+    },
+    setListeningActive,
+    setTrayRecording,
+    setRecordingPowerSaveBlock,
+    releaseParakeet: parakeetRelease,
+    releaseSpeakerEmbedding: () => releaseSpeakerEmbedding('live'),
+    ...createMeetingPhaseLifecycleCallbacks({
+      noteMeetingListening,
+      speakerIdProcessingEnabled,
+      getSpeakerId,
+      onTeamsMeetingStop: () => teamsMeetingPresence.onStop()
+    }),
+    onMeetingStart: () => {
+      if (speakerIdProcessingEnabled()) speakerIdInstance?.resetSession()
+      resetDustConversation()
+      const s = getSettings()
+      void tellTeamsMeetingChat(s.teamsChatNotice)
+    }
+  })
   // --- Window management ---
-  ipcMain.handle(IPC.windowResize, (e, raw: unknown) => {
+  registerOverlayAirIpc({
+    ipcMain,
+    assertMainWindow,
+    setPointerOverAir: (air) => ((overlayPointerOverAir = air), applyHideClickThrough())
+  })
+  ipcMain.handle(IPC.windowResize, (e, payload: { height: number; width?: number }) => {
     assertMainWindow(e)
-    const payload = parseIpcPayload(PAYLOAD.windowResize, raw)
-    if (!payload) return
+    moveSizeLatch.release()
     const display = win ? screen.getDisplayMatching(win.getBounds()) : null
     if (display && resolvedOverlayPlacementForDisplay(display) === 'right-edge') return
     // Hide rest stays the 1–8px hairline. The 120px hug floor and BAR_MIN_HEIGHT (44) must not
     // grow it into a visible slab.
-    if (!settingsSurfaceOpen && islandResting && liveOverlayLayout() === 'hide') return
+    if (!settingsSurfaceOpen() && islandResting() && liveOverlayLayout() === 'hide') return
     // A view can opt into reporting its own visible width (the collapsed control mini-pill, and a toast
     // that widens the pill to fit itself while minimized) instead of relying on the fixed
     // BAR_WIDTH/PILL_WIDTH guess. Without this the pill's real content (~170px) sat centered inside the
@@ -8834,7 +8157,7 @@ function registerIpc(): void {
     // was behind it. Floor/ceiling guard against a measurement glitch reporting something absurd — the
     // ceiling is BAR_WIDTH itself since nothing legitimately needs to be wider than the full bar (a lower
     // ceiling here once clipped a wider toast's own content that had genuinely asked for more room).
-    if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && !onboardingExclusiveLive()) {
+    if (typeof payload?.width === 'number' && Number.isFinite(payload.width) && !exclusiveStageLive()) {
       // +10 (not the height report's +2) gives the pill's own box-shadow/glow room to render without
       // being hard-clipped at the window edge — see the .aw-pill / .aw-mark-glow comments in styles.css.
       // Circle/Jarvis rest reports ~41; the old Math.max(120, …) floor left a 120 slab, never 41.
@@ -8842,14 +8165,14 @@ function registerIpc(): void {
       const nextWidth = overlayHugNextWidth({
         reportedWidth: payload.width,
         maxWidth: BAR_WIDTH,
-        circleRest: isMinimized && overlayOrbRestIsCircle(layout, parseOverlayOrbStyle(getSettings().overlayOrbStyle))
+        circleRest: circleRestActive(isMinimized(), layout, getSettings().overlayOrbStyle)
       })
       const rest = overlayRestSize(layout)
       // Revealed Hide/Island keeps BAR_WIDTH. Hug 120 + height 44 was the Ultron Show Métis stub.
       if (
         overlayAllowsHugWidth({
-          minimized: isMinimized,
-          islandResting,
+          minimized: isMinimized(),
+          islandResting: islandResting(),
           restWidth: rest.width,
           nextWidth
         })
@@ -8863,11 +8186,20 @@ function registerIpc(): void {
     const height = typeof payload?.height === 'number' && Number.isFinite(payload.height) ? payload.height : BAR_HEIGHT
     resizeTo(height)
   })
+  const openSurfaceFromSettings = (): void => {
+    cancelOverlayLeavePark()
+    overlayCursorWatchHovering = false
+    overlayCursorWatchHeldCursor = null
+    lastBarHeight = Math.max(lastBarHeight, 560)
+  }
   ipcMain.handle(IPC.windowMode, (e, mode: unknown) => {
     assertMainWindow(e)
     if (mode === 'settings') applySettingsSurface()
     else {
-      if (settingsSurfaceOpen) leaveSettingsSurface()
+      if (settingsSurfaceOpen()) leaveSettingsSurface()
+      // History or Mantu Intelligence took over from Settings: stay open.
+      if (mode === 'surface') applyOverlayChrome({ type: 'surface-open' })
+      if (mode === 'surface') openSurfaceFromSettings()
       setWindowMode()
     }
     noteOverlay('settings')
@@ -8877,16 +8209,19 @@ function registerIpc(): void {
     setMinimizedWidth(!!narrow)
     noteOverlay('renderer')
   })
-  ipcMain.handle(IPC.windowAnchorTop, (e) => {
-    assertMainWindow(e)
-    anchorTopCenter()
-    noteOverlay('renderer')
+  registerOverlayUtilityIpc({
+    ipcMain,
+    assertMainWindow,
+    getShortcutFailures: () => shortcutFailures,
+    anchorTopCenter,
+    restoreBarWidth,
+    noteOverlay,
+    toggleVisible
   })
-  ipcMain.handle(IPC.windowRevealWidth, (e) => {
-    assertMainWindow(e)
-    restoreBarWidth()
-    noteOverlay('renderer')
-  })
+  ipcMain.handle(
+    IPC.overlayPin,
+    (e, on: unknown) => void (assertMainWindow(e), applyOverlayChrome({ type: 'set-pin', pinned: on === true }))
+  )
   ipcMain.handle(IPC.overlayParkAfterHide, (e, force?: unknown) => {
     if (isRecentlyRetiredOverlaySender(e)) return
     assertMainWindow(e)
@@ -8916,8 +8251,14 @@ function registerIpc(): void {
   ipcMain.handle(IPC.windowMoveBy, (e, d: unknown) => {
     assertMainWindow(e)
     if (onboardingExclusiveLive()) return
-    const m = parseIpcPayload(PAYLOAD.windowMoveBy, d)
-    if (m && Number.isFinite(m.dx) && Number.isFinite(m.dy)) moveBy(m.dx, m.dy)
+    if (ssoGateExclusiveLive()) return
+    const { dx, dy, end } = (d ?? {}) as { dx?: number; dy?: number; end?: boolean }
+    if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) {
+      if (end === true) {
+        orbDrag.end()
+        moveSizeLatch.release()
+      } else moveBy(dx, dy)
+    }
   })
   ipcMain.handle(IPC.windowHide, (e) => {
     assertMainWindow(e)
@@ -8925,9 +8266,13 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
-  ipcMain.handle(IPC.windowToggle, (e) => {
-    assertMainWindow(e)
-    toggleVisible()
+  registerWindowControlsIpc({
+    ipcMain,
+    assertMainWindow,
+    getWindow: () => win,
+    onRestore: applyOverlayAlwaysOnTop,
+    toggleOnboardingWindowed: () => onboardingWindowMode.toggle(),
+    getOnboardingWindowed: () => onboardingWindowMode.getState()
   })
   // Quit, Relaunch and the quit-flush ack (Q02); see quit-ipc.ts.
   registerQuitIpc({
@@ -8941,41 +8286,7 @@ function registerIpc(): void {
   })
   // Auto-update: check, download, install (deferred while capture or a task runs) and the lifecycle push; see update-ipc.ts.
   registerUpdateIpc({ ipcMain, assertMainWindow, requireAuth, getWindow: () => win, ...updater })
-  registerMeetingSendConsentIpc({
-    ipcMain,
-    assertMainWindow,
-    consentFile: () => join(app.getPath('userData'), 'meeting-send-consent.json'),
-    meetingsFolder: () => resolveMeetingsFolder(getSettings()),
-    enqueueIngest,
-    runIntelligenceIndex,
-    logError: (message, error) => mainLog.error(message, error)
-  })
-  // --- Mail draft ---
-  // mailto: fallback for the follow-up draft (Phase 1) — opens the user's own default mail client with
-  // a prefilled draft; sending stays entirely manual. No attachments possible via mailto (real Outlook
-  // drafts with attachments are a later phase, gated on Microsoft Graph scope consent). Some mail
-  // clients/OSes cap mailto: URL length, so long bodies are truncated with the full text left on the
-  // clipboard instead of silently cutting content the user can't recover.
-  ipcMain.handle(IPC.openMailDraft, (e, raw: unknown) => {
-    assertMainWindow(e)
-    if (!requireAuth()) throw new Error('Not signed in.')
-    const input = parseIpcPayload(PAYLOAD.openMailDraft, raw)
-    if (!meetingSendAgreed(input?.meetingId ?? '')) {
-      throw new Error('Agree to send this meeting first. Nothing was sent.')
-    }
-    const subject = encodeURIComponent(input?.subject ?? '')
-    const rawBody = input?.body ?? ''
-    const MAX_BODY = 1500
-    const truncated = rawBody.length > MAX_BODY
-    const body = truncated
-      ? rawBody.slice(0, MAX_BODY) + '\n\n[Truncated — full text copied to your clipboard.]'
-      : rawBody
-    if (truncated) clipboard.writeText(rawBody)
-    settleFireAndForget(shell.openExternal(`mailto:?subject=${subject}&body=${encodeURIComponent(body)}`))
-    return { truncated }
-  })
 }
-
 // ─── asr-model:// custom protocol ────────────────────────────────────────────
 // The packaged renderer loads over file://, which cannot fetch from the network.
 // We register a privileged custom scheme so the Whisper worker and transformers.js
@@ -8987,23 +8298,19 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true }
   }
 ])
-
-const handoffDeps = { app, commandControl, getWindow: () => win, audit: auditLog }
 const ctx = { app, dialog, ...startupDiagnostics(app) }
 if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: true }), argv: handleSmokeReopenProbe })) {
   // G85: unsupported OS or lost the single-instance lock; quit requested, nothing booted.
 } else {
-  installHandoff(handoffDeps) // G37: only the lock winner registers metis:// and second-instance forwarding
   app
     .whenReady()
     .then(async () => {
-      await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
-      runCloudflareLegacyMigrationOnBoot() // N1: clear legacy Cloudflare account/gateway ids and any non-proxy-key secret
+      if (process.platform === 'win32') app.setAppUserModelId(toastAppUserModelId(QA_IDENTITY_BUILD))
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
-      const { packageRuntimeContract, verifiedPackageContract } = await prepareSpeechPackRuntime(
-        resourcesRoot,
-        app.isPackaged
-      )
+      const speechPackBoot = prepareSpeechPackRuntime(resourcesRoot, app.isPackaged)
+      speechPackBoot.catch(() => undefined)
+      await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
+      const { packageRuntimeContract, verifiedPackageContract } = await speechPackBoot
       commandControl.initialize(powerMonitor, initLogging, mainLog)
       // Capture admission remains closed unless both suspend and lock-screen invalidation are observed.
       installInputPowerLifecycleHooks()
@@ -9011,15 +8318,23 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       voiceActions?.start()
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
+      if (process.platform === 'win32') {
+        bootWork.run('portableToastShortcut', () =>
+          portableToastShortcut(toastAppUserModelId(QA_IDENTITY_BUILD), portableShortcutIo(app, shell, mainLog))
+        )
+      }
+      bootWork.run('dropRemovedConnectorStores', () => dropRemovedConnectorStores(app.getPath('userData')))
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
-      ensureMeetingSendConsentFile(join(app.getPath('userData'), 'meeting-send-consent.json'))
       // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
       bootWork.run('startAvailableMemorySampler', () => {
         startAvailableMemorySampler()
       }) // M2-0430: vm_stat reading for the local-model memory gate
-      // M2-0033: unattended model work waits for the maintenance gate.
-      startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
+      startMaintenanceGate({
+        meetingListening: isMeetingListening,
+        meetingWindow: () => win?.webContents, // unattended work waits for a meeting only while this still answers
+        interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0
+      })
       app.on('web-contents-created', (_event, contents) => {
         contents.on('input-event', (_inputEvent, input) => {
           noteUserInput(input.type)
@@ -9027,11 +8342,57 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           if (win && !win.isDestroyed() && contents === win.webContents) overlayRevealLog.input(input.type)
         })
       })
-      // FITO-185-Z / AA: exclusive Act1 must appear ≤300ms from process start. Do not await
-      // proxy/CLI/key seeding before first paint — hoist IPC+window for wiped-profile exclusive (tray: M2-0422).
-      // Call registerIpc/createWindow directly (runStep/clearBootWatchOnce are declared later in this whenReady callback — "used before declaration").
-      // Later boot still runs createWindow idempotently (early return if win exists).
-      if (onboardingExclusiveLive()) {
+      const startSpeechPackForBoot = (): void => {
+        if (speechPackDesktop) return
+        speechPackDesktop = startSpeechPackDesktopFromMain({
+          resourcesRoot,
+          packaged: app.isPackaged,
+          rootDir: userDataSpeechPackRoot(),
+          fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
+          packageRuntimeContract,
+          verifiedPackageContract,
+          captureActive: captureActiveForDownloads,
+          captureIdentity: () => `capture:${speechPackCaptureRevision}`,
+          requireAuth,
+          ipcMain,
+          assertMainWindow,
+          sendProgress: (progress) => {
+            if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
+          },
+          quitTrace
+        })
+      }
+      // Speech-pack IPC must exist before the first window. Onboarding asks on first paint.
+      startSpeechPackForBoot()
+      const runBootStep = createBootStepRunner({
+        getObservability: () => observability,
+        logError: (message, error) => mainLog.error(message, error),
+        auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
+      })
+      const runStep = (name: string, fn: () => void): void => {
+        runBootStep(name, fn)
+      }
+      // Before the early onboarding window below: its renderer asks asr:bundled on mount.
+      runStep('asrAssetsIpc', () => {
+        const asrAssetsIpc = registerAsrAssetsIpc({
+          ipcMain,
+          isRecentlyRetiredOverlaySender,
+          assertMainWindow,
+          readBundledStatus: async () => (app.isPackaged ? importAsrAssetsReady() : asrManifestComplete(resourcesRoot)),
+          getStatus: asrAssetsStatusSnapshot,
+          ensureAllowed: () =>
+            verifiedPackageContract.status !== 'invalid' &&
+            verifiedPackageContract.profile !== 'lean' &&
+            getPublishedSettingsObservation()?.readable === true &&
+            resolveLocalSpeechPackPolicy(getSettings(), getAdminLocalSpeechPackPolicy()) !== 'blocked',
+          ensureAssets: ensureImportAsrAssets,
+          getProgress: asrAssetsProgress,
+          publishProgress: publishAsrAssetsProgress,
+          warn: (message, detail) => mainLog.warn(message, detail)
+        })
+        bootWork.run('primeAsrBundledStatus', () => asrAssetsIpc.primeBundledStatus())
+      })
+      if (exclusiveStageLive()) {
         try {
           registerIpc()
           await yieldBeforeBootWindow() // M2-0031: IPC registration, window construction and first show are separate tasks
@@ -9049,41 +8410,21 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       } catch (e) {
         mainLog.warn('[net] egress guard not installed:', e)
       }
-      // Warm the CLI binary cache at boot when a CLI provider is connected, so the session's FIRST CLI ask
-      // doesn't stall on the login-shell PATH lookup (it only ran on sign-in before — i.e. once ever).
-      // M2-0518: both spawn child processes, so they start behind the first show.
-      bootWork.run('warmCliSessions', () => {
+      // At boot (M2-0518, behind the first show): build the brain's match keys, connect the user's own signed-in CLI
+      // (read-only detection, never an install), and when a CLI is connected warm its session.
+      bootWork.run('warmCliSessions', async () => {
+        void prewarmBrainMatchKeys(getSettings())
+        if (await autoSelectCliSessions()) notifySettingsChanged()
         const s0 = getSettings()
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
-          // MQA-062: and check the session those flags claim, once per launch. A `claude logout` between
-          // runs otherwise leaves the app asserting a provider it cannot use until the first ask fails.
+          // MQA-062: check the session those flags claim, once per launch (a `claude logout` between runs).
+          await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'))
           void verifyCliSessions()
         }
       })
-      // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
-      // the default provider can answer with zero paste-a-key setup when the operator chose to embed one.
-      // See embedded-cloudflare-key.ts — a no-op when no bundle was packaged.
-      // M2-0518: the first-launch seed decrypts the bundle and writes the keystore, so it starts behind the first show;
-      // the renderer then re-reads settings, so a seeded provider shows as ready without a relaunch.
-      bootWork.run('importEmbeddedCloudflareKey', () => {
-        importEmbeddedCloudflareKey()
-        notifySettingsChanged()
-      })
-      {
-        setModeSkillsOverlayRoot(join(app.getPath('userData'), 'skills-overrides'))
-        const boot = getSettings()
-        if (
-          !boot.operatorUrl &&
-          process.env.METIS_OPERATOR_URL &&
-          /^https:\/\//i.test(process.env.METIS_OPERATOR_URL)
-        ) {
-          setSettings({ operatorUrl: process.env.METIS_OPERATOR_URL.trim() })
-        }
-        if (!boot.operatorIngestSecret && process.env.METIS_OPERATOR_INGEST_SECRET) {
-          setSettings({ operatorIngestSecret: process.env.METIS_OPERATOR_INGEST_SECRET })
-        }
-      }
+      bootWork.run('retireCloudflareAiKey', () => void retireCloudflareAiKey().then(notifySettingsChanged))
+      applyBootOperatorEnvOverrides(app.getPath('userData'), getSettings, setSettings)
       // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
       // memory checks, but startup never provisions a model on the user's behalf.
       {
@@ -9106,16 +8447,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
         void runAsMaintenance(warmLocalIfReady)
       }
-      // Windows toast attribution: a process's AppUserModelID must match the installed shortcut's AUMID
-      // (electron-builder sets it to appId) or Windows silently drops native Notifications — which breaks
-      // the meeting-reminder toast for portable-build and launch-at-login users (no shortcut in the launch
-      // path). Set it to the exact appId, before createTray/createWindow/any Notification.
-      if (process.platform === 'win32') app.setAppUserModelId('com.mantu.asktoto')
-      // Windows CreateProcess searches the current working directory for a bare-name child executable
-      // before it searches PATH — if AskToto is ever launched from an attacker-writable cwd, a planted
-      // binary (uv/python/npm/where/tar/cmd, etc.) could get executed by any later spawn. Move cwd to our
-      // own userData dir (always exists at startup; nothing in the app relies on process.cwd()) before any
-      // spawn/createTray/createWindow happens, so that class of attack has nothing left to land in.
+      // Windows toast attribution: the id is set at the start of whenReady, before either window.
       if (process.platform === 'win32') {
         try {
           process.chdir(app.getPath('userData'))
@@ -9130,23 +8462,25 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* best-effort — never block startup */
         }
       })
-      // Unpackaged (dev/QA) runs show Electron's default icon in the Dock — brand them with the Mantu M so
-      // a dev window is never mistaken for "the Electron thing". Packaged builds get build/icon.png baked
-      // in by electron-builder (mac .icns / win .ico) and don't need this.
-      if (process.platform === 'darwin' && !app.isPackaged) {
+      bootWork.run('maybeAutoInstallWhisperTier', () =>
+        triggerDefaultPostInstallModels(getSettings, getAllowedProviders, captureActiveForDownloads)
+      )
+      // Keep Métis out of the macOS Dock and Cmd+Tab switcher in both packaged and dev runs.
+      if (process.platform === 'darwin') {
         try {
-          app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
+          app.setActivationPolicy?.('accessory')
+          app.dock?.hide()
         } catch {
-          /* cosmetic only */
+          /* best-effort — never block startup */
         }
       }
-      void pruneCrashLogs(app.getPath('userData')) // stale crash logs: keep the newest 5 (best-effort)
+      bootWork.run('pruneCrashLogs', () => pruneCrashLogs(app.getPath('userData'))) // keeps the newest 5
       // MQA-175: the JS-level handlers below cannot see every death. A native C++ exception — Chromium's
       // OSCrypt raising std::out_of_range on a sync-mangled encrypted file, the shape that killed six
       // consecutive launches of the shipped 1.5.4 Windows build — unwinds past V8 entirely, so nothing in
       // this process ever runs again: no crash-*.log, no audit line, no window, no dialog. Only the NEXT
       // launch can report it, and only if this one left a mark before doing the dangerous work.
-      const earlyDeath = beginBootWatch(app.getPath('userData'), app.getVersion())
+      const earlyDeath = noteBootEarlyDeath(beginBootWatch(app.getPath('userData'), app.getVersion()))
       // FITO-185-B: keep the process unsuspended until the 15s endBootWatch / will-quit clear runs.
       setBootPowerSaveBlock(true)
       // FITO-185-G-SHOW / G-TIMER: idempotent sentinel clear. Purpose of boot-incomplete is early death
@@ -9186,86 +8520,38 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         app.quit()
         return
       }
-      if (!app.isPackaged) loadDotEnv() // dev convenience only; never read a stray .env in production
-      // Remove decrypted-transcript temp copies orphaned by a previous hard-kill after first show; the sweep
-      // can touch the profile filesystem and first paint does not depend on it.
-      bootWork.run('sweepStaleTempFiles', sweepStaleTempFiles)
-      bootWork.run('sweepAppleSpeechTemp', sweepAppleSpeechTemp) // leftover meeting speech in TMPDIR (D9-12)
-      // Promote any orphaned crash-recovery drafts into real meetings BEFORE the retention sweep, so a
-      // recovered meeting is visible in History and immediately subject to the same retention policy.
-      // M2-0518: both read (and decrypt) the meetings root, so they start behind the first show, in this order.
-      bootWork.run('recoverOrphanDrafts', () => {
-        const recoveryRevision = recoveredDraftCount.revisionToken()
-        return recoverOrphanDrafts(getSettings())
-          .then((r) => {
-            if (recoveredDraftCount.recordRecovered(recoveryRevision, r.recovered)) {
-              auditLog('transcript.recovered', { recovered: r.recovered })
-              publishRecoveredDraftCount()
-            }
-          })
-          .catch(() => {
-            /* best-effort — never block startup */
-          })
+      if (!app.isPackaged) await loadDotEnv(app.getAppPath()) // dev only; production never reads .env
+      scheduleBootTempSweepsAndDraftRecovery({
+        bootWork,
+        getSettings,
+        recoveredDraftCount,
+        auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data),
+        publishRecoveredDraftCount
       })
-      // Auto-delete meetings past the configured retention window (off by default — see transcriptRetentionDays).
-      // Runs at launch AND every 6 hours after: this overlay realistically stays up for weeks, so a launch-only
-      // sweep silently stopped enforcing retention the day after boot (storage-limitation promise broken).
+      // Auto-delete meetings past transcriptRetentionDays (off by default), at launch AND every 6 hours: the app
+      // stays up for weeks, so a launch-only sweep stopped enforcing retention the day after boot.
       const runRetentionSweep = (): Promise<void> =>
-        sweepExpiredMeetings(getSettings().transcriptRetentionDays)
+        whenUnattendedMayRun('retention')
+          .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
           .then((r) => {
-            if (r.deleted > 0) {
-              auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
-              // Deliberately not awaited (the sweep must not hold the interval), but the rejection is observed:
-              // `void` attaches no handler, so a transient index.json write failure would escape as an
-              // unhandledRejection and write a crash-*.log + an app.crash audit line for something that never
-              // crashed — same shape as MQA-075. The refresh flag is re-requested by the 60s reconcile tick.
-              void requestSourceRefresh(getSettings()).catch((e) =>
-                mainLog.warn(
-                  '[brain] source refresh after retention sweep failed:',
-                  e instanceof Error ? e.message : String(e)
-                )
-              )
-            }
+            // Each delete took its meeting out of the brain, so nothing is read again. The sweep itself asks for
+            // the full read when a removal could not finish.
+            if (r.deleted > 0) auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
           })
           .catch(() => {
             /* best-effort — never block startup or the interval */
           })
       bootWork.run('runRetentionSweep', runRetentionSweep)
       trackTimer(setInterval(() => void runRetentionSweep(), 6 * 60 * 60 * 1000))
-      // Guarded like the neighboring dock.setIcon / crash-log pruning below — a throw here must never abort
-      // createTray/registerShortcuts/createWindow further down the boot sequence.
+      // Re-assert accessory policy / hidden Dock before creating tray and windows on macOS.
       if (process.platform === 'darwin') {
         try {
+          app.setActivationPolicy?.('accessory')
           app.dock?.hide()
         } catch {
           /* best-effort — never block startup */
         }
       }
-
-      // Boot each subsystem in its own try/catch so a failure in one can't silently abort the rest. Defined
-      // here (ahead of its call sites) so the display-media/permission/asr-model registrations immediately
-      // below — previously registered unguarded — run inside it too: a throw during any of those must not
-      // take out createTray/registerShortcuts/createWindow further down the boot sequence.
-      const runStep = (name: string, fn: () => void): void => {
-        const run = (): void => {
-          try {
-            fn()
-          } catch (e) {
-            // console.error is a no-op in a packaged GUI build with no console — route to the real sinks so a
-            // boot-step failure is actually diagnosable and shows up in the audit trail.
-            mainLog.error(`[boot] ${name} failed:`, e)
-            auditLog('app.error.boot_step', { step: name, message: e, recoveryStatus: 'continued' })
-          }
-        }
-        // M2-0006: timePhase measures how long this step actually took, so a late app.stall tick can name
-        // whichever one really blocked it. Boot steps run synchronously back to back with no await between
-        // them, so no tick can ever fire in the middle of that sequence — only measured duration, never call
-        // order, tells them apart. observability is still null for every boot step ahead of createWindow
-        // (it starts inside createWindow itself); those run un-timed since no heartbeat exists yet to blame.
-        if (observability) observability.timePhase(name, run)
-        else run()
-      }
-
       // System-audio loopback: when the renderer calls getDisplayMedia for audio,
       // hand back the system audio loopback device (the "Them" channel) only.
       // Screenshot capture uses desktopCapturer directly, so no video track is ever returned here.
@@ -9274,7 +8560,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         registerListenDisplayMedia({
           session: session.defaultSession,
           getWindow: () => win,
-          isAudioArmed: () => audioArmed,
+          isAudioArmed: () => speechCaptureGrants.isArmed(),
           acquireScreenSource: screenPerm.acquireListenScreenSource,
           denyDisplayMedia: screenPerm.DENY_DISPLAY_MEDIA,
           warn: (message) => mainLog.warn(message),
@@ -9282,14 +8568,13 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           readContext: () => speechCaptureGrants.getAcceptedListenContext()
         })
       )
-
-      // Deny every web permission by default; only the main window may use media or write sanitized clipboard text.
       runStep('permissionHandlers', () => {
         const allowExistingPermission = (wc: Electron.WebContents | null, permission: string): boolean =>
           (permission === 'media' || permission === 'clipboard-sanitized-write') && !!win && wc === win.webContents
         installInputMicPermissionHandlers({
           session: session.defaultSession,
           getWindow: () => win,
+          isDisplayCaptureArmed: () => speechCaptureGrants.isArmed(),
           isAuthenticated: requireAuth,
           isCaptureLifecycleReady: () => inputPowerLifecycleHooksReady,
           currentContext: currentInputSessionContext,
@@ -9303,47 +8588,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           allowExistingPermission
         })
       })
-
-      // Register ASR IPC before protocol.handle/createWindow; the bundled-status probe is primed after first show.
-      runStep('speechPackIpc', () => {
-        speechPackDesktop = startSpeechPackDesktopFromMain({
-          resourcesRoot,
-          packaged: app.isPackaged,
-          rootDir: userDataSpeechPackRoot(),
-          fixtureWavPath: join(resourcesRoot, 'speech-pack-fixtures', 'en.wav'),
-          packageRuntimeContract,
-          verifiedPackageContract,
-          captureActive: captureActiveForWindowRestart,
-          captureIdentity: () => `capture:${speechPackCaptureRevision}`,
-          ipcMain,
-          assertMainWindow,
-          requireAuth,
-          sendProgress: (progress) => {
-            if (win && !win.isDestroyed()) win.webContents.send(IPC.speechPackProgress, progress)
-          },
-          quitTrace
-        })
-      })
-      runStep('asrAssetsIpc', () => {
-        const asrAssetsIpc = registerAsrAssetsIpc({
-          ipcMain,
-          isRecentlyRetiredOverlaySender,
-          assertMainWindow,
-          readBundledStatus: async () => (app.isPackaged ? importAsrAssetsReady() : asrManifestComplete(resourcesRoot)),
-          getStatus: asrAssetsStatusSnapshot,
-          ensureAllowed: () =>
-            verifiedPackageContract.status !== 'invalid' &&
-            verifiedPackageContract.profile !== 'lean' &&
-            getPublishedSettingsObservation()?.readable === true &&
-            resolveLocalSpeechPackPolicy(getSettings(), getAdminLocalSpeechPackPolicy()) !== 'blocked',
-          ensureAssets: ensureImportAsrAssets,
-          getProgress: asrAssetsProgress,
-          publishProgress: publishAsrAssetsProgress,
-          warn: (message, detail) => mainLog.warn(message, detail)
-        })
-        bootWork.run('primeAsrBundledStatus', () => asrAssetsIpc.primeBundledStatus())
-      })
-
+      runStep('speechPackIpc', startSpeechPackForBoot)
       runStep('asrModelProtocol', () => {
         protocol.handle(
           'asr-model',
@@ -9355,87 +8600,39 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           })
         )
       })
-
       // runStep is defined above (ahead of the display-media/permission/asr-model registrations so they can
       // use it too). From here: stand up the tray + global shortcuts BEFORE the window. If createWindow() ever
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
       // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
       // taskbar is skipped.
-      // Eagerly refresh the Dust CLI session at launch (Tony: "always stay connected") rather than waiting
-      // for a request to 401 first. Reading the Dust CLI's keychain item from Métis — a different binary
-      // than the `dust`/keytar process that created it — does trigger a one-time macOS "allow access" prompt;
-      // on a real (signed or at least stable) install macOS remembers "Always Allow" for that app identity, so
-      // this costs one prompt ever, not one per restart. Only bothers if Dust was connected before; best-effort
-      // and fully silent on failure — the existing lazy on-401 refresh (refreshDustAuth above) still covers it
-      // if this doesn't run or doesn't succeed.
-      // Skip the eager refresh while the imported token is still fresh (<45 min of its ~1h life): the
-      // keychain read behind refreshDustCliSession can cost a macOS keychain password prompt on builds
-      // whose code identity churns (unsigned dev builds), and a fresh token has nothing to gain from it.
-      // The lazy on-401 refresh (refreshDustAuth above) still self-heals expiry invisibly either way.
-      // MQA-051/MQA-054: that freshness window is the ONLY thing this needs to be gated on. The keep-warm
-      // used to be darwin-only, back when the whole Dust CLI path was — but the prompt cost it was avoiding
-      // does not exist off macOS (dust-secret-store.ts: reading the current user's own credential never
-      // prompts on Windows/Linux) and dustcli.ts already routes the Windows `dust.cmd` shim. Gated to darwin
-      // it left Windows with no proactive re-mint at all, so the ~1h token lapsed and the hookless background
-      // paths (brain ingest, which passes no refreshDustAuth) dead-ended on a 401.
+      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than on a 401: only
+      // a connected OAuth session older than 45 min of its ~1h life. The on-401 refresh still covers a miss.
+      // MQA-051/MQA-054: the freshness window is the ONLY gate, on every platform.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
         if (!hasApiKey('dust')) return
         const current = getSettings()
         if (Date.now() - current.dustTokenMintedAt <= DUST_TOKEN_FRESH_MS) return
-        // Branches on dustSessionOrigin — see makeRefreshDustAuth's doc comment for why the two refresh paths
-        // must never be mixed for one session.
-        if (current.dustSessionOrigin === 'oauth') {
-          void refreshDustOAuthSession()
-            .then((fresh) => {
-              if (fresh.ok) auditLog('dust.token.refreshed', { at })
-            })
-            .catch(() => {
-              /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
-            })
-          return
-        }
-        void refreshDustCliSession()
+        if (current.dustSessionOrigin !== 'oauth') return
+        void refreshDustOAuthSession()
           .then((fresh) => {
-            if (!fresh.ok || !fresh.token || !fresh.workspaceId) return
-            setApiKey('dust', fresh.token)
-            setSettings({
-              dustWorkspaceId: fresh.workspaceId,
-              dustBaseUrl: fresh.baseUrl || 'https://dust.tt',
-              dustTokenMintedAt: Date.now()
-            })
-            auditLog('dust.token.refreshed', { at })
+            if (fresh.ok) auditLog('dust.token.refreshed', { at })
           })
           .catch(() => {
             /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
           })
       }
-      // Wrapped in runStep: refreshAndPersistDust does synchronous work (getSettings, hasApiKey) before its
-      // async refreshDustCliSession() call, so an unguarded throw here would abort createTray/registerShortcuts/
-      // createWindow below it — a startup Dust-refresh hiccup must never take down window creation.
-      runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
+      // In runStep: refreshAndPersistDust does synchronous work first, and a throw here must never abort the
+      // tray, shortcuts and window creation below.
+      bootWork.run('refreshDust', () => runStep('refreshDustSession', () => refreshAndPersistDust('startup')))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
-      // single-flight guard inside refreshDustCliSession makes this safe alongside the on-401 path.
+      // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
       trackTimer(setInterval(() => refreshAndPersistDust('interval'), 10 * 60 * 1000))
-
-      // License re-validation, same fire-and-forget lifetime interval as the Dust keep-warm above: skips
-      // entirely unless the gate is actually on and this device is currently activated, so an unlicensed
-      // build (the shipped default) never touches the network here. For an always-on machine that's
-      // offline for days, this is what lands a revocation within half a day instead of waiting for the
-      // renderer's own once-per-launch check (which only runs at the next relaunch).
-      trackTimer(
-        setInterval(
-          () => {
-            if (getSettings().licenseGateEnabled && getSettings().licenseValid) void heartbeat()
-          },
-          12 * 60 * 60 * 1000
-        )
+      // Catch stale plaintext graph on disk when encryption is already active; deferred behind first show.
+      bootWork.run('purgeGraphIfEncryptedAndStale', () =>
+        runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
       )
-
-      // Catch the case where encryption was already on (managed-config or a previous run) with a stale
-      // plaintext graph sitting on disk since before the first settingsGet poll from the renderer.
-      runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
       // FITO-185-X: registerIpc also stays ahead of createWindow — handlers read win/tray lazily at
       // invocation time, and first paint must not race loadURL before settings/auth IPC exists.
       runStep('registerShortcuts', registerShortcuts)
@@ -9469,49 +8666,37 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // Silent on macOS by construction: eligibility now requires the Screen Recording grant to ALREADY exist
       // (screenCaptureGranted above), so this reconcile can never be what raises the TCC prompt (MQA-209).
       bootWork.run('refreshScreenPreprocess', () => runStep('refreshScreenPreprocess', refreshScreenPreprocess))
-      // Synchronous OneDrive fs work (mkdir + two writeFileSync on first run) that nothing needs before the first show:
-      // saveMeeting/saveNote create the folder themselves on first use.
-      bootWork.run('ensureMeetingsFolder', () =>
-        runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
-      )
-      runStep('initializeImportJobs', initializeImportJobs)
-      startOperatorEnrollment({
-        restartRuntime: () => {
-          startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-          startOperatorOverlayPoll(() => getSettings())
-        },
-        notifyChanged: notifySettingsChanged
-      })
-      startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-      startOperatorOverlayPoll(() => getSettings())
-      // Import checkpoints are encrypted and main-owned. Resume after IPC registration so the hidden decoder
-      // can safely report chunks as soon as it starts, without delaying first paint.
-      const recoverImports = (): Promise<unknown> | undefined => {
-        if (!requireAuth()) {
-          setTimeout(recoverImports, 1000)
-          return undefined
-        }
-        return importJobs?.recover().catch((error) => mainLog.warn('[import-jobs] recovery failed:', error))
-      }
+      // Nothing needs the folder before the first show: saveMeeting/saveNote create it themselves on first use.
+      bootWork.run('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
+      bootWork.run('importJobs', () => runStep('initializeImportJobs', initializeImportJobs))
+      const importRecoverRetry: { current: ReturnType<typeof setTimeout> | null } = { current: null }
+      const recoverImports = (): Promise<unknown> | undefined =>
+        scheduleImportRecovery({
+          signedIn: requireAuth,
+          recover: () => importJobs?.recover() ?? Promise.resolve(),
+          timers: backgroundTimers,
+          pending: importRecoverRetry,
+          warn: (message, error) => mainLog.warn(message, error),
+          delayMs: 1_000,
+          arm: (delayMs, onFire) =>
+            setTimeout(() => {
+              onFire()
+              recoverImports()
+            }, delayMs)
+        })
       bootWork.run('recoverImports', recoverImports)
-      runStep('registerScreenListeners', registerScreenListeners)
-      // Notch/menu-bar metrics for the island top clamp (MQA-275) — invalidate-on-topology-change, same
-      // event set registerScreenListeners just subscribed to, plus powerMonitor resume (a notch MacBook can
-      // wake docked to a different external display than it slept on). macOS-only signal; a no-op elsewhere.
-      runStep('registerDisplayMetricsInvalidation', registerDisplayMetricsInvalidation)
-      // Windows-only and queued post-show: on macOS this probe raises TCC and belongs in onboarding.
-      if (process.platform === 'win32') {
-        bootWork.run('probeScreenCapture', () =>
-          runStep('probeScreenCapture', () => {
-            void probeScreenCapture().catch(() => false)
-          })
-        )
-      }
-      runStep('resumeScreenRepair', screenPerm.resumeScreenRepairOnBoot) // M2-0429: the boot half of a Repair
-      runStep('startMeetingNotifier', startMeetingNotifier)
-      // Reconcile first: a just-installed update holds native helpers back until they re-verify.
-      runStep('reconcileAfterUpdate', () => void updater.reconcileAfterUpdate(createReconcileDeps()))
-      runStep('initAutoUpdate', () => updater.initAutoUpdate(() => win, updateDeps))
+      startPostWindowBootServices({
+        bootWork,
+        runStep,
+        getSettings,
+        operatorRuntimeHooks,
+        notifySettingsChanged,
+        registerScreenListeners,
+        resumeScreenRepairOnBoot: screenPerm.resumeScreenRepairOnBoot,
+        startMeetingNotifier,
+        reconcileAfterUpdate: () => void updater.reconcileAfterUpdate(createReconcileDeps()),
+        initAutoUpdate: () => updater.initAutoUpdate(() => win, updateDeps)
+      })
       // Resume durable live/backfill work and reconcile OneDrive-synced meeting files after first paint.
       // Directory scans, rather than fs.watch, are deliberate: Files On-Demand and Windows sync do not
       // reliably emit every watcher event. A one-minute cadence keeps Intelligence current without
@@ -9526,11 +8711,13 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         // boot-incomplete.json stuck for the next launch.
         try {
           if (earlyDeath) {
+            brainBootSafeStart = true
             mainLog.warn(
               `[boot] safe start — skipping the brain backfill/reconcile resume: ${describeEarlyDeath(earlyDeath)}`
             )
             auditLog('app.error.early_death', { consecutive: earlyDeath.consecutive, recoveryStatus: 'safe_start' })
           } else {
+            if (!currentPartitionId()) brainBootDeferredForSignIn = true
             // Per-step isolation: one failing resume must not skip the remaining boot work or the finally clear.
             try {
               bootWork.run('resumeBackfillIfPending', () =>
@@ -9558,9 +8745,19 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             // Product cadence is three named slots (06:00, 12:00, 18:00 America/Toronto), not an hourly
             // consolidation poll. Catch up if Métis was closed across a slot; then arm the next timeout.
             try {
+              wireBrainPostIngestLifecycle()
               wireIntelligenceIndexWork()
             } catch (e) {
               mainLog.warn('[boot] wireIntelligenceIndexWork failed:', e)
+            }
+            try {
+              bootWork.run('syncDeterministicBrainAndGraphOnBoot', () =>
+                syncDeterministicBrainAndGraphOnBoot().catch((e) =>
+                  mainLog.warn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)
+                )
+              )
+            } catch (e) {
+              mainLog.warn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)
             }
             try {
               bootWork.run('catchUpIntelligenceIndexIfNeeded', () =>
@@ -9592,10 +8789,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           clearBootWatchOnce('mqa-175')
         }
       }, 15_000)
-
       app.on('activate', () => {
         if (quitTrace.quitRequested) quitTrace.mark('APP_ACTIVATE_DURING_QUIT')
-        if (homeHandlesActivate()) return // G51: with Home open, the Dock brings Home forward and leaves the overlay parked
         reveal('activate', { focus: true })
         // Bar dock click still opens Settings. Hide/Island launch must stay parked
         // 8×2 — Ultron fresh userdata was 880×1017 Settings / Expand Métis.
@@ -9617,6 +8812,22 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
     })
 }
 
+const brainBootSync = createBrainBootSync({
+  getSettings,
+  authStatus,
+  notifySettingsChanged,
+  recoverTeamsCrashedSession: () => teamsMeetingPresence.recoverCrashedSessionOnBoot(),
+  logWarn: (message, detail) => mainLog.warn(message, detail),
+  logError: (message, detail) => mainLog.error(message, detail)
+})
+const syncDeterministicBrainAndGraphOnBoot = brainBootSync.syncDeterministicBrainAndGraphOnBoot
+const wireBrainPostIngestLifecycle = brainBootSync.wireBrainPostIngestLifecycle
+
+function runDeferredBrainBootIfNeeded(): void {
+  if (!brainBootDeferredForSignIn || brainBootSafeStart || !currentPartitionId()) return
+  brainBootDeferredForSignIn = false
+  brainBootSync.runDeferredBrainBoot()
+}
 const quitLifecycle = installAppQuitLifecycle(app, {
   speechPackDesktop: () => speechPackDesktop,
   beginInputShutdown: () => {
@@ -9633,10 +8844,14 @@ const quitLifecycle = installAppQuitLifecycle(app, {
   invalidateCloudSttOwner,
   shutdownInputSessions: () => {
     // Final will-quit, after any prevented before-quit flush: revoke grants, captures, owner sessions; close admission.
-    void declineArmedMeetingSends()
     hardStopInputSession('shutdown')
     inputSessionAuthority.shutdown()
     voiceActions?.dispose()
+    try {
+      liveScreenIntel().close()
+    } catch {
+      /* non-fatal shutdown */
+    }
   },
   setBootPowerSaveBlock,
   endBootWatch,

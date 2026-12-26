@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ASSISTANT_IPC } from '@shared/assistants'
+import { CONVERSATION_MODES } from '@shared/ipc'
 import { registerAssistantsIpc } from './assistants-ipc'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
 import { harness } from '../features/assistants/__fixtures__/assistant-harness'
@@ -90,7 +91,7 @@ describe('assistants IPC (G48)', () => {
       { ok: true }
     )
     const listed = (await t.call(ASSISTANT_IPC.list)) as { ok: true; assistants: unknown[] }
-    expect(listed.assistants).toHaveLength(10)
+    expect(listed.assistants).toHaveLength(CONVERSATION_MODES.length + 1)
     expect(JSON.stringify(listed)).not.toMatch(/[0-9a-f]{64}/)
   })
 

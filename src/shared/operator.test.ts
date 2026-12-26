@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   cacheBadge,
-  cloudflareConnectHref,
   DEFAULT_OPERATOR_URL,
+  operatorAddressCleared,
   resolveOperatorBaseUrl,
   estimateCacheCost,
+  listPriceFor,
   formatUsdEstimate,
   mapAnthropicUsage,
   mapOpenAIUsage,
@@ -84,6 +85,38 @@ describe('mapOpenAIUsage', () => {
   })
 })
 
+describe('list prices of the ladder models', () => {
+  it.each([
+    ['claude-haiku-5-5', 0.1, 0.5],
+    ['anthropic/claude-haiku-5.5', 0.1, 0.5],
+    ['claude-sonnet-5-6', 2, 10],
+    ['gpt-6-luna', 0.1, 0.5],
+    ['openai/gpt-6.1-terra', 1, 5],
+    ['gpt-6.3-astra', 8, 40],
+    ['gemini-3.5-flash-lite', 0.3, 2.5],
+    ['gemini-3.1-flash-lite', 0.25, 1.5],
+    ['gemini-3.8-flash', 0.75, 3.75],
+    ['gemini-3.6-flash', 0.75, 3.75],
+    ['deepseek-flash', 0.15, 0.6],
+    ['grok-4.3', 1.25, 2.5],
+    ['grok-4.7', 2, 6],
+    ['openai/gpt-oss-20b', 0.17, 0.36],
+    ['openai/gpt-oss-120b', 0.33, 0.71],
+    ['mistral-small-latest', 0.15, 0.6],
+    ['mistral-large-4-0', 0.7, 2.1],
+    ['MiniMax-M3', 0.3, 1.2],
+    ['MiniMax-M3.1-Flash', 0.15, 0.6],
+    ['MiniMax-M4', 0.8, 3.1]
+  ] as const)('%s', (model, input, output) => {
+    expect(listPriceFor(model)).toMatchObject({ inputPerMTok: input, outputPerMTok: output })
+  })
+
+  it('invents no price where none was confirmed', () => {
+    expect(listPriceFor('nvidia/nemotron-3-ultra-550b-a55b')).toBeNull()
+    expect(listPriceFor('kimi-for-coding')).toBeNull()
+  })
+})
+
 describe('estimateCacheCost', () => {
   it('returns null when fields were not reported so the UI can hide, not show $0', () => {
     expect(estimateCacheCost({ cacheStatus: 'not-reported' }, 'claude-sonnet-4-6', 'anthropic')).toBeNull()
@@ -101,22 +134,6 @@ describe('estimateCacheCost', () => {
     expect(est!.label).toBe('estimate, list price')
     expect(est!.usd).toBeGreaterThan(0)
     expect(formatUsdEstimate(est!.usd)).toMatch(/^≈\$/)
-  })
-})
-
-describe('cloudflareConnectHref', () => {
-  it('defaults to the live Operator connect path', () => {
-    expect(cloudflareConnectHref({}, {})).toBe(`${DEFAULT_OPERATOR_URL}/cloudflare/connect`)
-  })
-
-  it('uses Settings operatorUrl when https', () => {
-    expect(cloudflareConnectHref({ operatorUrl: 'https://op.example.workers.dev/' }, {})).toBe(
-      'https://op.example.workers.dev/cloudflare/connect'
-    )
-  })
-
-  it('refuses http', () => {
-    expect(cloudflareConnectHref({ operatorUrl: 'http://localhost:8787' }, {})).toBeNull()
   })
 })
 
@@ -144,15 +161,15 @@ describe('resolveOperatorBaseUrl', () => {
 })
 
 describe('operatorUrlConfigured', () => {
-  it('falls back to DEFAULT_OPERATOR_URL so seats can heartbeat without Settings', () => {
+  it('is configured only when Settings or env supply an https address', () => {
     expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
-    expect(operatorUrlConfigured({})).toBe(true)
-    expect(operatorUrlConfigured({ operatorUrl: '' })).toBe(true)
-    expect(operatorUrlConfigured({ operatorUrl: '   ' })).toBe(true)
+    expect(operatorUrlConfigured({})).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '' })).toBe(false)
+    expect(operatorUrlConfigured({ operatorUrl: '   ' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'http://localhost' })).toBe(false)
     expect(operatorUrlConfigured({ operatorUrl: 'https://metis-operator.example.workers.dev' })).toBe(true)
     expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: 'https://op.example.workers.dev' })).toBe(true)
-    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '   ' })).toBe(true)
+    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '   ' })).toBe(false)
   })
 
   it('never sends Ask text, including persisted legacy opt-ins and managed explicit URLs', () => {
@@ -557,5 +574,72 @@ describe('transport split (O08)', () => {
   it('an unconfigured install is not managed', () => {
     expect(operatorManagedSeat({ operatorUrl: URL_OK }, null, none)).toBe(false)
     expect(operatorManagedSeat({}, null, none)).toBe(false)
+  })
+})
+
+// No Operator host is compiled in. An unset address and an explicitly empty METIS_OPERATOR_URL both mean none.
+describe('explicitly empty Operator address', () => {
+  it('resolves nothing when nothing is configured', () => {
+    expect(resolveOperatorBaseUrl({}, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({ operatorUrl: '' }, {})).toBe(DEFAULT_OPERATOR_URL)
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '   ' })).toBe(DEFAULT_OPERATOR_URL)
+    expect(operatorUrlConfigured({}, {})).toBe(false)
+  })
+
+  it('resolves to no Operator when the address is explicitly cleared to empty', () => {
+    expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
+    expect(operatorUrlConfigured({}, { METIS_OPERATOR_URL: '' })).toBe(false)
+  })
+
+  it('treats an omitted METIS_OPERATOR_URL as unset, and an empty string as an explicit clear', () => {
+    expect(operatorAddressCleared({}, {})).toBe(false)
+    expect(operatorAddressCleared({ operatorUrl: '' }, {})).toBe(false)
+    expect(operatorAddressCleared({}, { METIS_OPERATOR_URL: '   ' })).toBe(false)
+    expect(operatorAddressCleared({}, { METIS_OPERATOR_URL: '' })).toBe(true)
+    expect(operatorAddressCleared({ operatorUrl: '  ' }, { METIS_OPERATOR_URL: '' })).toBe(true)
+    expect(operatorAddressCleared({ operatorUrl: 'https://op.example.test' }, { METIS_OPERATOR_URL: '' })).toBe(false)
+  })
+
+  it('still lets an explicit Settings address win over a cleared environment value', () => {
+    expect(resolveOperatorBaseUrl({ operatorUrl: 'https://op.example.test' }, { METIS_OPERATOR_URL: '' })).toBe(
+      'https://op.example.test'
+    )
+  })
+
+  it('uses the build-embedded Operator URL when Settings and runtime env are unset, while still honoring explicit clear', () => {
+    const g = globalThis as Record<string, unknown>
+    const prev = g.__METIS_EMBEDDED_OPERATOR_URL__
+    g.__METIS_EMBEDDED_OPERATOR_URL__ = 'https://excom-operator.example.workers.dev/'
+    try {
+      expect(resolveOperatorBaseUrl({}, {})).toBe('https://excom-operator.example.workers.dev')
+      expect(operatorUrlConfigured({}, {})).toBe(true)
+      expect(resolveOperatorBaseUrl({ operatorUrl: 'https://override.example.test' }, {})).toBe(
+        'https://override.example.test'
+      )
+      expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
+    } finally {
+      if (prev === undefined) delete g.__METIS_EMBEDDED_OPERATOR_URL__
+      else g.__METIS_EMBEDDED_OPERATOR_URL__ = prev
+    }
+  })
+})
+
+describe('list prices that change on 2027-01-01', () => {
+  const at = (iso: string): number[] => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(iso))
+    try {
+      return ['gemini-3.5-flash-lite', 'gemini-3.8-flash'].flatMap((m) => {
+        const p = listPriceFor(m)!
+        return [p.inputPerMTok, p.outputPerMTok, p.cachedInPerMTok!]
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('uses the price of the day, and the cheap step stays cheaper', () => {
+    expect(at('2026-12-31T23:00:00Z')).toEqual([0.3, 2.5, 0.03, 0.75, 3.75, 0.075])
+    expect(at('2027-01-01T00:00:00Z')).toEqual([0.3, 2.5, 0.03, 1.5, 7.5, 0.15])
   })
 })

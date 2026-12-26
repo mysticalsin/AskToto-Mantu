@@ -1,6 +1,9 @@
-export type FreshAsrEngine = 'parakeet' | 'whisper'
+import { isUltraLowSpec, marketedRamGB } from './device-budget'
+import { SPEECH_MODELS } from './speech-model-table'
+import { whisperIsoLanguageCode } from './whisper-device-tier'
 
-const EIGHT_GIB_BYTES = 8 * 1024 ** 3
+export type FreshAsrEngine = 'parakeet' | 'whisper' | 'cohere'
+
 const GIB_BYTES = 1024 ** 3
 
 /**
@@ -42,10 +45,27 @@ export function hasHighMemoryWhisperImportHeadroom(totalMemoryBytes: unknown, fr
   )
 }
 
-/** Fresh-setup preference only. Availability/language fallback is owned by a later runtime task. */
-export function preferredFreshAsrEngine(totalMemoryBytes: unknown): FreshAsrEngine {
-  if (typeof totalMemoryBytes !== 'number' || !Number.isFinite(totalMemoryBytes) || totalMemoryBytes <= 0) {
-    return 'parakeet'
-  }
-  return totalMemoryBytes <= EIGHT_GIB_BYTES ? 'parakeet' : 'whisper'
+/**
+ * Fresh-setup default by hardware tier (LISTEN-FR-11), from measurements of 2026-12-22:
+ * - 6 cores and 16 GB or more: Parakeet v3 (best English, about 2 GB of memory while it runs);
+ * - 8 GB and 4 cores: Cohere Transcribe 2 Nano (half the processor time of Whisper Base, far fewer errors),
+ *   when the computer's language is one it was measured on;
+ * - everything else: Whisper, which runs as Whisper Base there.
+ * An unknown reading never selects an engine by itself: a valid RAM or core reading that is already
+ * ultra-low is enough for Whisper, but Cohere needs both readings, and otherwise Parakeet stays.
+ */
+export function preferredFreshAsrEngine(
+  totalMemoryBytes: unknown,
+  cpuCount?: unknown,
+  osLocale?: string | null
+): FreshAsrEngine {
+  const ramGB = typeof totalMemoryBytes === 'number' ? marketedRamGB(totalMemoryBytes) : 0
+  const cores = typeof cpuCount === 'number' && Number.isFinite(cpuCount) && cpuCount > 0 ? Math.floor(cpuCount) : 0
+  if (isUltraLowSpec(cores || NaN, ramGB)) return 'whisper'
+  if (!ramGB || !cores) return 'parakeet'
+  const [parakeet, cohere] = ['parakeet', 'cohere'].map((engine) => SPEECH_MODELS.find((row) => row.engine === engine)!)
+  if (ramGB >= parakeet.minRamGB && cores >= parakeet.minCores) return 'parakeet'
+  const language = whisperIsoLanguageCode(osLocale)
+  const measured = !language || cohere.autoLanguages!.includes(language)
+  return ramGB >= cohere.minRamGB && cores >= cohere.minCores && measured ? 'cohere' : 'whisper'
 }

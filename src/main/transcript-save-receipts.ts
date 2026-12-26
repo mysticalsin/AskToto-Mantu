@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Settings } from '@shared/ipc'
 import type {
   ReceiptJournalPort,
@@ -6,6 +7,18 @@ import type {
 } from './infra/storage/transcript-receipt-journal'
 
 export type TranscriptSaveSideEffect = SaveReceiptStage
+
+/** Stable id of one save payload. The handler fingerprints the meeting after provisional lines are stripped. */
+export function transcriptSaveFingerprint(payload: unknown): string {
+  return createHash('sha256')
+    .update(JSON.stringify(payload) ?? '')
+    .digest('hex')
+}
+
+/** Explicit false is the off switch. An omitted flag is not off: the schema default saves. */
+export function transcriptAutoSaveAllowsWrite(settings: { autoSaveTranscripts?: boolean }): boolean {
+  return settings.autoSaveTranscripts !== false
+}
 
 export interface TranscriptSaveReceipt {
   /** Stored once, so legacy invalid timestamps reuse the same normalized identity on retry. */
@@ -239,6 +252,19 @@ export class TranscriptSaveReceiptStore {
       // The seal prevents a new matching receipt from appearing after the final snapshot.
       return
     }
+  }
+
+  /** Joins the saves of this meeting still running. True when one wrote its file or the person discarded it. */
+  async meetingSaveSettled(startedAt: number): Promise<boolean> {
+    const suffix = `:${startedAt}`
+    const own = (): ReceiptEntry[] => [...this.#entries.values()].filter((entry) => entry.ownerKey?.endsWith(suffix))
+    let pending: Promise<string>[]
+    while ((pending = own().flatMap((entry) => (entry.pending ? [entry.pending] : []))).length)
+      await Promise.allSettled(pending)
+    return (
+      own().some((entry) => entry.receipt.durablePath !== undefined) ||
+      [...this.#sealedMeetings, ...this.#discardedMeetings.keys()].some((key) => key.endsWith(suffix))
+    )
   }
 
   releaseMeetingSeal(startedAt: number, authGeneration: number): void {

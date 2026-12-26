@@ -14,11 +14,12 @@
 
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
-import { windowsUnderRoot } from './windows-system-root'
 import managedNodeManifest from '@shared/managed-node-manifest.json'
+import { system32Path } from './windows-system-root'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 export const MANAGED_NODE_VERSION = managedNodeManifest.version
 export const MANAGED_NODE_ASSETS = managedNodeManifest.assets
@@ -142,31 +143,30 @@ export function readManagedNodeMarker(root: string): string | null {
 }
 
 /** Atomic promote of a downloaded extract into the userData Node root. */
-/**
- * Silent VC++ install from the app's own extraResources only (hash-pinned at build time, scripts/lib/vcredist-pin.mjs).
- * The user-writable userData folder is deliberately NOT searched: nothing verifies a file there, and it would run
- * with /quiet. No-op if the exe is absent or not Windows.
- */
+/** Silent VC++ install from extraResources / userData. No-op if the exe is absent or not Windows. */
 export function vcredistExePath(): string | null {
-  const bundled = join(process.resourcesPath || '', 'vcredist', 'vc_redist.x64.exe')
-  return existsSync(bundled) ? bundled : null
+  const candidates = [
+    join(process.resourcesPath || '', 'vcredist', 'vc_redist.x64.exe'),
+    join(app.getPath('userData'), 'vcredist', 'vc_redist.x64.exe')
+  ]
+  return candidates.find((p) => existsSync(p)) ?? null
 }
 
 export function vcredistQuietArgs(): string[] {
   return ['/install', '/quiet', '/norestart']
 }
 
-export function promoteManagedNodeExtract(tmpDir: string, destRoot: string): void {
+export async function promoteManagedNodeExtract(tmpDir: string, destRoot: string): Promise<void> {
   mkdirSync(dirname(destRoot), { recursive: true })
   rmSync(destRoot, { recursive: true, force: true })
-  renameSync(tmpDir, destRoot)
+  await renameWhenFree(tmpDir, destRoot)
   writeManagedNodeMarker(destRoot)
 }
 
 /** OS `tar` / Windows `tar.exe` — never a user-installed Node, Git, or npm. */
 export function extractManagedNodeArchiveArgs(archivePath: string, dest: string): { command: string; args: string[] } {
   if (archivePath.endsWith('.zip')) {
-    const tar = process.platform === 'win32' ? windowsUnderRoot(['System32', 'tar.exe']) : 'tar'
+    const tar = process.platform === 'win32' ? system32Path('tar.exe') : 'tar'
     return { command: tar, args: ['-xf', archivePath, '-C', dest] }
   }
   return { command: 'tar', args: ['-xzf', archivePath, '-C', dest, '--strip-components=1'] }
@@ -200,10 +200,10 @@ export async function installManagedNodeFromArchive(archivePath: string, destRoo
     const inner = join(tmp, managedNodeInnerFolderName(archivePath.split(/[/\\]/).pop() || ''))
     const promoteFrom = existsSync(join(inner, 'node.exe')) || existsSync(join(inner, 'bin', 'node')) ? inner : tmp
     if (promoteFrom === inner) {
-      promoteManagedNodeExtract(inner, destRoot)
+      await promoteManagedNodeExtract(inner, destRoot)
       rmSync(tmp, { recursive: true, force: true })
     } else {
-      promoteManagedNodeExtract(tmp, destRoot)
+      await promoteManagedNodeExtract(tmp, destRoot)
     }
   } catch (e) {
     rmSync(tmp, { recursive: true, force: true })

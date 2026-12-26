@@ -13,6 +13,14 @@ beforeEach(async () => {
   await writeFile(join(userData, 'logs', 'main.log'), 'failed for owner@example.com at /Users/owner/x\n')
   await writeFile(join(userData, 'crash-1.log'), 'stack Bearer ' + 'z'.repeat(30))
   await writeFile(
+    join(userData, 'crash-state.json'),
+    JSON.stringify({ lastCrashAt: '2026-10-23T09:00:00Z', email: 'owner@example.com', consecutive: 2 })
+  )
+  await writeFile(
+    join(userData, 'logs', 'renderer-error-1.log'),
+    'Uncaught TypeError for owner@example.com at /Users/owner/app\n'
+  )
+  await writeFile(
     join(userData, 'upgrade-receipts.jsonl'),
     '{"schema":1,"kind":"upgrade","from":"2.11.0","to":"2.12.0","at":"2026-10-22T00:00:00Z"}\n'
   )
@@ -42,6 +50,8 @@ describe('collectDiagnosticsBundle redaction gate', () => {
     const bundle = await collectDiagnosticsBundle(info())
     const names = bundle.entries.map((e) => e.name)
     expect(names).toContain('upgrade-receipts.jsonl')
+    expect(names).toContain('crash-state.json')
+    expect(names).toContain('renderer-error-1.log')
     const manifest = bundle.entries.find((e) => e.name === 'MANIFEST.txt')?.bytes.toString('utf8') ?? ''
     expect(manifest).toMatch(/redactions: \d+/)
   })

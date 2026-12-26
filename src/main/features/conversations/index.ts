@@ -13,3 +13,5 @@ export {
   type WorkspaceServiceDeps
 } from './workspace-service'
 export { createWorkspaceStore, type WorkspaceStore, type WorkspaceStoreDeps } from './workspace-store'
+/** Test seam. Other features' tests reach the in-memory harness through this index. */
+export { harness } from './__fixtures__/conversation-harness'

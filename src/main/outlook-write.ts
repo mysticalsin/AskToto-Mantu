@@ -21,9 +21,9 @@ export const OUTLOOK_DRAFT_SCOPES = ['Mail.ReadWrite']
 export const OUTLOOK_EVENT_SCOPES = ['Calendars.ReadWrite']
 
 export const OUTLOOK_DRAFT_CONSENT_COPY =
-  'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail, or grant Mail.ReadWrite in Settings → Calendar.'
+  'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail, or grant Mail.ReadWrite in Settings → Meetings.'
 export const OUTLOOK_EVENT_CONSENT_COPY =
-  'Outlook calendar write is not granted. Métis will not send invites. Connect Outlook in Settings → Calendar.'
+  'Outlook calendar write is not granted. Métis will not send invites. Connect Outlook in Settings → Meetings.'
 
 export interface OutlookWriteStatus {
   signedIn: boolean
@@ -97,7 +97,8 @@ async function graphPost(
     const unsure = readback ? { uncertain: true as const } : {}
     if (res.status >= 500) return { ok: false, error: uncertain, healthSignal: 'transient_failure', ...unsure }
     if (!res.ok) {
-      return { ok: false, error: `Outlook refused the draft (${res.status}). Nothing was sent.` }
+      const what = path === '/me/messages' ? 'draft' : 'event'
+      return { ok: false, error: `Outlook refused the ${what} (${res.status}). Nothing was sent.` }
     }
     const data = (await res.json()) as unknown
     const id =

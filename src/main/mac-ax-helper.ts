@@ -22,6 +22,16 @@ const HEX_HASH = /^[0-9a-f]{64}$/
 /** Swift's JSONEncoder omits a nil optional instead of writing null, so an absent key is null here. */
 const nul = <T extends z.ZodType>(type: T) => type.nullish().transform((value) => value ?? null)
 
+export const CaretRectSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().finite().nonnegative(),
+  height: z.number().finite().positive(),
+  unit: z.enum(['dip', 'px']).default('dip')
+})
+
+export type AxCaretRect = z.infer<typeof CaretRectSchema>
+
 const SnapshotSchema = z.object({
   status: z.enum(['ok', 'permission', 'no_focus']),
   pid: nul(z.number().int().positive()),
@@ -37,10 +47,25 @@ const SnapshotSchema = z.object({
   valueHash: nul(z.string().regex(HEX_HASH)),
   valueLength: nul(z.number().int().nonnegative()),
   valueTooLarge: z.boolean(),
-  selection: nul(z.object({ location: z.number().int().nonnegative(), length: z.number().int().nonnegative() }))
+  selection: nul(z.object({ location: z.number().int().nonnegative(), length: z.number().int().nonnegative() })),
+  caretRect: nul(CaretRectSchema),
+  beforeCaret: nul(z.string().max(4)),
+  afterCaret: nul(z.string().max(4)),
+  secureInputApp: nul(z.string().max(80)),
+  // A title only picks a writing style: one that does not fit is dropped, never the field it came with.
+  windowTitle: nul(z.string().max(2000)).catch(null)
 })
 
-export type AxFocusSnapshot = z.infer<typeof SnapshotSchema>
+export type AxFocusSnapshot = Omit<
+  z.infer<typeof SnapshotSchema>,
+  'caretRect' | 'beforeCaret' | 'afterCaret' | 'secureInputApp' | 'windowTitle'
+> & {
+  caretRect?: z.infer<typeof CaretRectSchema> | null
+  beforeCaret?: string | null
+  afterCaret?: string | null
+  secureInputApp?: string | null
+  windowTitle?: string | null
+}
 
 export const AX_REFUSAL_REASONS = [
   'secure_field',
@@ -79,6 +104,8 @@ export interface AxInsertRequest {
   selectionLength: number
   text: string
   allowPaste: boolean
+  /** Paste instead of typing (a per-app rule). Only ever true when `allowPaste` is. */
+  preferPaste?: boolean
 }
 
 export function macAxFocusSnapshotSpawnSpec(): { command: string; args: string[] } | null {
@@ -119,7 +146,8 @@ export function axInsertRequestBody(request: AxInsertRequest): string {
     selectionLocation: request.selectionLocation,
     selectionLength: request.selectionLength,
     text: request.text,
-    allowPaste: request.allowPaste
+    allowPaste: request.allowPaste,
+    preferPaste: request.allowPaste && request.preferPaste === true
   })
 }
 

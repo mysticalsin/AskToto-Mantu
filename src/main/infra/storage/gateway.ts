@@ -21,8 +21,8 @@
  *   - A deadline or an abort releases the caller; the fs call keeps its permit until it settles.
  *   - Content is read only after the dataless detector says the bytes are on this device. 'dataless' and
  *     'unknown' files are never opened, and at most one detector probe runs at a time. The one exception is
- *     a `hydrate` read: the user's explicit open of a single file, under a content permit. A `hydrate`
- *     read refuses a non-regular file (FIFO, socket, device).
+ *     a `hydrate` read, under a content permit: the user's explicit open of a single file, or the one download
+ *     background work may have at a time (background-download.ts). It refuses a non-regular file (FIFO, socket, device).
  *   - Paths are relative to the injected root and never leave it. A read resolves symlinks only after
  *     classification (on Windows, resolving a path opens the file) and reads the resolved path only if it
  *     lies inside the resolved root.
@@ -32,14 +32,13 @@
 import { constants } from 'node:fs'
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { mapWithConcurrency } from '../concurrency'
 import { createAdmission, type Admission, type Lane } from './admission'
 import { createDatalessDetector, type ContentPresence, type DatalessDetector, type FileVersion } from './dataless'
 import {
   createStorageStreamReader,
   openRegularRead,
   type StorageOpenedRead,
-  type StorageReadHandle,
-  type StorageReadStats,
   type StorageStreamResult,
   type StreamOptions
 } from './gateway-stream'
@@ -61,6 +60,9 @@ const MAX_POOL_SIZE = 1024
 const RESERVED_POOL_THREADS = 2
 /** stat, readdir and realpath answer from local metadata in microseconds. Also History's degraded-view budget. */
 const METADATA_DEADLINE_MS = 2_000
+/** Files of one classify on the way at once. The admission queue is shared by every reader and refuses
+ *  what does not fit (admission.ts), so one request must not put a whole listing into it. */
+const CLASSIFY_IN_FLIGHT = 64
 /** A local meeting or `.brain` file (a few MB at most) reads in milliseconds. */
 const CONTENT_DEADLINE_MS = 5_000
 /** An explicit open of one cloud-only file waits for the provider's download this long. */
@@ -81,6 +83,13 @@ export type StorageFailure =
   | { status: 'timeout' }
   | { status: 'degraded' }
   | { status: 'aborted' }
+
+const CLOSED_FILE = new Set(['EACCES', 'EPERM', 'OUTSIDE_ROOT', 'NOT_REGULAR', 'SIZE_LIMIT'])
+
+/** The disk did answer: this file may not be read here (no permission, a link that leaves the folder, too large). Asking
+ *  again gives the same, so a reader passes over it as over a damaged file; only a silence is worth waiting for. */
+export const isClosedFile = (answer: { status: string; code?: string }): boolean =>
+  answer.status === 'unavailable' && CLOSED_FILE.has(answer.code ?? '')
 
 /** mtime, ctime and size: the version identity the detector keys on (FileVersion in dataless.ts). */
 export type ContentVersion = Omit<FileVersion, 'path'>
@@ -116,9 +125,11 @@ export type HydrationProgress =
   | { state: 'failed'; status: Exclude<ReadResult['status'], 'ok'>; settled: Promise<void> }
 
 export interface ReadOptions extends RequestOptions {
-  /** A user-initiated open of this one file: skips the dataless check and reads it under a content permit,
-   *  waiting for the download for up to a minute. Never for a listing or a search. */
+  /** A user-initiated open of this one file, or background-download.ts: skips the dataless check and reads it under a
+   *  content permit, waiting for the download for up to a minute. Never for a listing or a search. */
   hydrate?: boolean
+  /** Asks the disk although an earlier failure of this file is still remembered. */
+  again?: boolean
   /** Called (never throwing into the gateway) as a `hydrate` read starts and ends, ok or not. */
   onProgress?: (progress: HydrationProgress) => void
   /** Physical byte ceiling for consumers with a trusted decoded-document budget. */
@@ -142,6 +153,15 @@ export interface StorageGateway {
   ): Promise<StorageStreamResult>
 }
 
+interface FileStats {
+  mtimeMs: number
+  ctimeMs: number
+  size: number
+  dev?: number
+  ino?: number
+  isFile?: () => boolean
+}
+
 /** The fs calls the gateway makes; each is one libuv pool request. Injectable so tests can hold a call
  *  open the way a kernel-blocked hydration does. */
 export interface StorageFs {
@@ -150,19 +170,12 @@ export interface StorageFs {
   /** Reads at most maxBytes + 1 bytes; callers use the extra byte to detect concurrent file growth. */
   readFileBounded?(path: string, maxBytes: number): Promise<Buffer>
   realpath(path: string): Promise<string>
-  stat(path: string): Promise<{
-    mtimeMs: number
-    ctimeMs: number
-    size: number
-    dev?: number
-    ino?: number
-    isFile?: () => boolean
-  }>
+  stat(path: string): Promise<FileStats>
   /** Unlike `stat`, never follows the final path component: the only way to tell a plain file apart
    *  from a symlink wearing its name (e.g. a symlink planted with a draft-shaped name that points at
    *  another meeting already inside the root — `stat`/`realpath`'s in-root check alone would not catch
-   *  that, since the *target* is still inside the root). */
-  lstat(path: string): Promise<{ isSymbolicLink: boolean }>
+   *  that, since the *target* is still inside the root). `stats` is that component's own record. */
+  lstat(path: string): Promise<{ isSymbolicLink: boolean; stats?: FileStats }>
   /** Optional so existing test adapters remain compatible; production config supplies this capability. */
   openRead?(path: string): Promise<StorageOpenedRead>
 }
@@ -380,7 +393,7 @@ export function createStorageGateway({
     readFileBounded,
     realpath,
     stat,
-    lstat: (path) => lstat(path).then((s) => ({ isSymbolicLink: s.isSymbolicLink() })),
+    lstat: (path) => lstat(path).then((stats) => ({ isSymbolicLink: stats.isSymbolicLink(), stats })),
     openRead: openRegularRead
   },
   poolSize = threadpoolSize(process.env.UV_THREADPOOL_SIZE),
@@ -429,14 +442,34 @@ export function createStorageGateway({
     return result
   }
 
-  async function statFile(path: string, request: Request): Promise<Settled<StatedFile>> {
-    const stats = await call('metadata', request, () => fs.stat(path))
-    if (stats.status !== 'ok') return stats
-    const { mtimeMs, ctimeMs, size, isFile } = stats.value
+  function stated(path: string, stats: FileStats): Settled<StatedFile> {
+    const { mtimeMs, ctimeMs, size, isFile } = stats
     return {
       status: 'ok',
-      value: { file: { path, mtimeMs, ctimeMs, size }, regular: isFile ? isFile.call(stats.value) : true }
+      value: { file: { path, mtimeMs, ctimeMs, size }, regular: isFile ? isFile.call(stats) : true }
     }
+  }
+
+  async function statFile(path: string, request: Request): Promise<Settled<StatedFile>> {
+    const stats = await call('metadata', request, () => fs.stat(path))
+    return stats.status === 'ok' ? stated(path, stats.value) : stats
+  }
+
+  /** The file `path` leads to, and whether `path` names a symlink itself (what cannot be told counts as one). For
+   *  anything else both answers are in the entry's own record, so a library of thousands costs one question a file.
+   *  A link's second question keeps the place in the queue: behind the other files' first ones, no link of a slow
+   *  folder would be answered before the deadline. */
+  async function statEntry(path: string, request: Request): Promise<[file: Settled<StatedFile>, link: boolean]> {
+    let link = true
+    const stats = await call('metadata', request, async () => {
+      const entry = await fs.lstat(path).catch(() => null)
+      link = entry?.isSymbolicLink ?? true
+      if (!link && entry?.stats) return entry.stats
+      // The caller has its answer by now; a second question would only hold this place in the queue.
+      request.signal.throwIfAborted()
+      return fs.stat(path)
+    })
+    return [stats.status === 'ok' ? stated(path, stats.value) : stats, link]
   }
 
   /** Whether `path` names a symlink itself. Unreadable (settled failure) counts as a symlink: a caller
@@ -612,14 +645,16 @@ export function createStorageGateway({
       const base = current.root
       const request = openRequest(METADATA_DEADLINE_MS, signal)
       try {
-        const stats = await Promise.all(
-          relPaths.map(async (rel): Promise<[string, Settled<StatedFile>, boolean]> => {
+        // Once the request ends, the files not started yet are answered without entering the queue.
+        const stats = (await mapWithConcurrency(
+          relPaths,
+          CLASSIFY_IN_FLIGHT,
+          async (rel): Promise<[string, Settled<StatedFile>, boolean]> => {
             const path = underRoot(base, rel)
             if (!path) return [rel, outsideRoot(), true]
-            const [file, link] = await Promise.all([statFile(path, request), isSymlink(path, request)])
-            return [rel, file, link]
-          })
-        )
+            return [rel, ...(await statEntry(path, request))]
+          }
+        )) as Array<[string, Settled<StatedFile>, boolean]> // no stop given, so every slot is filled
         // A non-regular entry never reaches the detector: it is not a file whose presence can be probed.
         const files = stats.flatMap(([, file]) => (file.status === 'ok' && file.value.regular ? [file.value.file] : []))
         const presence = files.length > 0 ? await presenceWithin(files, request) : new Map<string, ContentPresence>()
@@ -640,20 +675,20 @@ export function createStorageGateway({
     },
 
     async read(relPath, options = {}) {
-      const { signal, hydrate } = options
+      const { signal, hydrate, again } = options
       const current = currentRoot()
       if (current.status !== 'ok') return current
       const base = current.root
       const path = underRoot(base, relPath)
       if (!path) return outsideRoot()
-      const remembered = hydrate ? undefined : failures.get(path)
+      const remembered = hydrate || again ? undefined : failures.get(path)
       if (remembered && remembered.expiresAt > performance.now()) return remembered.result
       const request = openRequest(hydrate ? HYDRATE_DEADLINE_MS : CONTENT_DEADLINE_MS, signal)
       try {
         const { result, rememberUnavailable } = await readLocal(base, path, request, options)
         // An explicit open answers for itself: its timeout says nothing about a later listing. Its success
         // does: the bytes are now here, so a remembered 'dataless' must stop answering for this file.
-        if (hydrate && result.status === 'ok') failures.delete(path)
+        if ((hydrate || again) && result.status === 'ok') failures.delete(path)
         if (
           !hydrate &&
           result.status !== 'ok' &&

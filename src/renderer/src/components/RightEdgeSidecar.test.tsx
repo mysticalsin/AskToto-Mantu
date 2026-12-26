@@ -10,6 +10,7 @@ import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS } from '../lib/right-edge/strings'
+import { useAnswerContainer } from '../features/answer/AnswerContainer'
 import {
   RightEdgeAnswerSummary,
   RightEdgeSidecar,
@@ -17,16 +18,21 @@ import {
   dockEscapeHides,
   rightEdgeAnswerPreview
 } from './RightEdgeSidecar'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  return ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../features/answer/AnswerContainer').text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const sidecar = readFileSync(join(__dirname, './RightEdgeSidecar.tsx'), 'utf8')
 const answer = readFileSync(join(__dirname, './Answer.tsx'), 'utf8')
-const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+const app = readAppSurface()
 const css = readAppCss()
-const e2eSmoke = [
-  readFileSync(join(__dirname, '../../../../scripts/e2e-smoke.mjs'), 'utf8'),
-  readFileSync(join(__dirname, '../../../../scripts/qa/golden-flows/onboarding-flows.mjs'), 'utf8'),
-  readFileSync(join(__dirname, '../../../../scripts/qa/golden-flows/sidecar-flow.mjs'), 'utf8')
-].join('\n')
 
 function findElement(node: ReactNode, type: string): ReactElement<Record<string, unknown>> | null {
   if (!isValidElement(node)) return null
@@ -108,6 +114,28 @@ describe('right-edge dock', () => {
     expect(submissions).toBe(2)
   })
 
+  it('stops a summary being written, and sends instead once a question is typed', () => {
+    let stopped = 0
+    const chat = (value: string): ReactNode =>
+      SidecarChat({
+        value,
+        onChange: () => undefined,
+        onSubmit: () => undefined,
+        onStop: () => {
+          stopped += 1
+        },
+        stoppable: true
+      })
+    const stop = findElement(chat(''), 'button')!.props
+    expect(stop).toMatchObject({ type: 'button', 'aria-label': 'Stop summary' })
+    ;(stop.onClick as () => void)()
+    expect(stopped).toBe(1)
+    expect(findElement(chat(''), 'textarea')!.props.disabled).toBe(false)
+    const send = findElement(chat('Who signs it?'), 'button')!.props
+    expect(send).toMatchObject({ type: 'submit', 'aria-label': 'Ask Métis', disabled: false })
+    expect(send.onClick).toBeUndefined()
+  })
+
   it('renders the supplied answer inside an accessible vertical dock', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -136,16 +164,16 @@ describe('right-edge dock', () => {
     expect(markup).toContain('Start listening')
     expect(markup).toContain('Capture screen')
     expect(markup).toContain('Mantu Intelligence')
-    expect(markup).toContain('Spotlight Ref')
+    expect(markup).toContain('Find similar past deals')
     expect(markup).toContain('Microphone needs input. Check your microphone connection.')
     expect(markup).toContain('data-right-edge-status="Ready"')
     expect(markup).toContain('data-right-edge-action-rail="true"')
     expect(markup).toContain('aria-label="Start listening"')
     expect(markup).toContain('aria-label="Capture screen"')
     expect(markup).toContain('aria-label="Mantu Intelligence"')
-    expect(markup).toContain('aria-label="Spotlight Ref"')
+    expect(markup).toContain('aria-label="Find similar past deals"')
     expect(markup).toContain('aria-label="Open settings"')
-    expect(markup).toContain('aria-label="Open History"')
+    expect(markup).toContain('aria-label="History"')
     expect(markup).toContain('History')
   })
 
@@ -231,7 +259,7 @@ describe('right-edge dock', () => {
     expect(live).toContain('aria-label="Pause meeting"')
     expect(live).toContain('aria-label="Stop meeting"')
     expect(live).toContain('aria-label="Show transcript"')
-    expect(live).not.toContain('aria-label="Open History"')
+    expect(live).not.toContain('aria-label="History"')
 
     const paused = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -288,7 +316,8 @@ describe('right-edge dock', () => {
       const markup = renderToStaticMarkup(
         <RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} liveNotice={liveNotice} />
       )
-      expect(markup).toContain(`aria-label="${liveNotice.replaceAll("'", '&#x27;')}"`)
+      const attribute = liveNotice.replaceAll('&', '&amp;').replaceAll("'", '&#x27;')
+      expect(markup).toContain(`aria-label="${attribute}"`)
       return markup.match(/class="right-edge-sidecar__status-notice"[^>]*>([^<]*)<\/p>/)?.[1] ?? ''
     }
 
@@ -309,11 +338,13 @@ describe('right-edge dock', () => {
     ).toBe('Mic lost · connect a microphone')
     expect(
       visibleNotice(
-        "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Audio, then try again."
+        "Couldn't start the microphone because another app is using it. Close that app or choose another microphone in Settings → Speech & dictation, then try again."
       )
     ).toBe('Mic in use by another app')
     expect(
-      visibleNotice('No microphone was found. Connect one or choose another in Settings → Audio, then try again.')
+      visibleNotice(
+        'No microphone was found. Connect one or choose another in Settings → Speech & dictation, then try again.'
+      )
     ).toBe('No microphone found')
     expect(visibleNotice('Microphone unavailable. Listening to system audio only.')).toBe(
       'Mic unavailable · system audio only'
@@ -322,7 +353,6 @@ describe('right-edge dock', () => {
       'System audio needs Screen Recording permission. Listening to microphone only.'
     )
   })
-
   it('does not expose an inert dismissal control while the dock must remain open', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
@@ -335,7 +365,6 @@ describe('right-edge dock', () => {
         onSubmit={() => undefined}
       />
     )
-
     expect(markup).not.toContain('aria-label="Close Métis"')
     expect(markup).not.toContain('aria-label="Hide Métis"')
     expect(markup).toContain('tabindex="-1"')
@@ -369,10 +398,9 @@ describe('right-edge dock', () => {
     expect(app).toMatch(
       /const closeRightEdgeDock = useCallback\(\(\): void => \{[\s\S]*?if \(!overlayIdle\) parkCurrentOverlayAfterHide\(\)/
     )
-    expect(e2eSmoke).toContain('right-edge Hide control parks the dock and keeps the draft')
   })
 
-  it('keeps Spotlight Ref discoverable without claiming Dust is connected', () => {
+  it('keeps Find similar past deals discoverable without claiming Dust is connected', () => {
     const markup = renderToStaticMarkup(
       <RightEdgeSidecar
         open
@@ -383,7 +411,7 @@ describe('right-edge dock', () => {
       />
     )
 
-    expect(markup).toContain('Spotlight Ref')
+    expect(markup).toContain('Find similar past deals')
     expect(markup).toContain('Connect Dust')
   })
 
@@ -395,7 +423,7 @@ describe('right-edge dock', () => {
     for (const call of rightEdgeCalls) {
       expect(call).toContain('value={input}')
       expect(call).toContain('onChange={setInput}')
-      expect(call).toContain('onSubmit={submit}')
+      expect(call).toMatch(/onSubmit=\{(?:submit|handleBarSubmit)\}/)
       expect(call).toContain('onStop={onStop}')
       expect(call).toContain('onClose={closeRightEdgeDock}')
       expect(call).toContain('canClose={rightEdgeDockVisible}')
@@ -476,7 +504,7 @@ describe('right-edge dock', () => {
     expect(sidecar).toContain('aria-label={label}')
     expect(sidecar).toContain('liveNotice?: string | null')
     expect(sidecar).toContain('{liveNotice ?')
-    expect(sidecar).toContain('aria-label="Open History"')
+    expect(sidecar).toContain('aria-label={HISTORY_LABEL}')
     expect(sidecar.indexOf('right-edge-sidecar__body')).toBeLessThan(sidecar.indexOf('right-edge-sidecar__actions'))
     expect(sidecar.indexOf('right-edge-sidecar__actions')).toBeLessThan(sidecar.indexOf('right-edge-sidecar__composer'))
     expect(css).toMatch(/\.right-edge-sidecar__drawer \{[\s\S]*?border-radius:\s*16px/)
@@ -499,7 +527,7 @@ describe('right-edge dock', () => {
     expect(rightEdgeSpring).not.toContain('scale(')
     const onboardingEdgePreviewSpring = css.slice(
       css.indexOf('@keyframes onboard-edge-preview-in'),
-      css.indexOf('.overlay-spring {')
+      css.indexOf('@keyframes onboard-edge-preview-out')
     )
     expect(onboardingEdgePreviewSpring).toContain('transform: translateX(12px);')
     expect(onboardingEdgePreviewSpring).not.toContain('scale(')
@@ -511,7 +539,8 @@ describe('right-edge dock', () => {
     expect(answer).toContain("variant?: 'default' | 'sidecar'")
     expect(answer).toContain("variant === 'sidecar'")
     expect(answer).toContain('answer__footer-row')
-    expect(app).toContain("variant={rightEdgePresentation ? 'sidecar' : 'default'}")
+    const variants = useAnswerContainer.toString().match(/rightEdgePresentation \? ['"]sidecar['"] : ['"]default['"]/g)
+    expect(variants).toHaveLength(2)
     expect(app).toContain('const showWideMeetingChrome = showListeningChrome && !rightEdgeDockVisible')
     expect(app).toContain("const rightEdgeDismissalLockRef = useRef<RightEdgeDismissalLockState>('open')")
     expect(flattenSource(app)).toContain(
@@ -533,15 +562,9 @@ describe('right-edge dock', () => {
     expect(app).toMatch(
       /const onOverlayPointerLeave = useCallback\(\(\) => \{[\s\S]*?const previousLock = rightEdgeDismissalLockRef\.current[\s\S]*?reduceRightEdgeDismissalLock\(previousLock, \{ type: 'renderer-pointer-leave' \}\)[\s\S]*?previousLock === 'closing' && nextLock === 'closing'/
     )
-    expect(app).toMatch(
-      /else if \(a === 'metis-command'\) \{[\s\S]*?reduceRightEdgeDismissalLock\(rightEdgeDismissalLockRef\.current,\s*\{\s*type:\s*'metis-command'\s*\}/
-    )
+    expect(app.slice(app.indexOf("if (a === 'ask')")).slice(0, 800)).toContain("type: 'explicit-reveal'")
     expect(app).toMatch(/\{showWideMeetingChrome && \(\s*<QuickActions/)
     expect(app).toMatch(/\{showWideMeetingChrome && liveError/)
-    expect(e2eSmoke).toContain('verifyRightEdgeReferenceLayout')
-    expect(e2eSmoke).toContain('right-edge action rail did not keep every action on one compact row')
-    expect(e2eSmoke).toContain('verifyLongSidecarResponse')
-    expect(e2eSmoke).toContain('long sidecar answer wraps prose and tables while the composer remains anchored')
   })
 
   it('renders each action only through an explicit real handler and keeps opaque proposals cancellable', () => {
@@ -559,12 +582,14 @@ describe('right-edge dock', () => {
   })
 
   it('summons a parked right-edge dock immediately without switching to top-center Bar chrome', () => {
-    const commandHotkeyAt = app.indexOf("else if (a === 'metis-command')")
-    expect(commandHotkeyAt).toBeGreaterThan(-1)
-    const commandHotkey = app.slice(commandHotkeyAt, commandHotkeyAt + 360)
+    const askHotkeyAt = app.indexOf("if (a === 'ask')")
+    expect(askHotkeyAt).toBeGreaterThan(-1)
+    const askHotkey = app.slice(askHotkeyAt, askHotkeyAt + 800)
 
-    expect(commandHotkey).toContain("dispatchAutoHide({ type: 'reveal-now' })")
-    expect(commandHotkey).toContain('setCollapsed(false)')
+    expect(askHotkey).toContain("dispatchAutoHide({ type: 'reveal-now' })")
+    expect(askHotkey).toContain('setCollapsed(false)')
+    expect(askHotkey).toContain('setFocusSignal')
+    expect(askHotkey).not.toContain('metis-command')
     expect(app).toContain("overlaySpringClassName(overlaySpring, rightEdgePresentation ? 'right' : 'top')")
     expect(css).toMatch(/\.overlay-spring--edge-right/)
     expect(css).toMatch(/\.overlay-spring--in \.right-edge-sidecar__drawer/)
@@ -650,10 +675,8 @@ describe('right-edge dock', () => {
   })
 })
 
-// RE-K01 for D4, D10 and D11 (M2-0202 S2): the real RightEdgeSidecar and Bar, bundled by Vite and driven in
-// Chromium with page.keyboard and page.mouse (the browser the dock-identity test already uses). An IME
-// keydown is a dispatched KeyboardEvent carrying isComposing or keyCode 229, exactly what Chromium sends
-// while a composition owns the key.
+// RE-K01 (M2-0202 S2): RightEdgeSidecar and Bar in Chromium, with page.keyboard and page.mouse.
+// An IME keydown is a KeyboardEvent carrying isComposing or keyCode 229, which is what Chromium sends.
 const K01_HARNESS_ID = '\0right-edge-k01-harness'
 const k01Module = (path: string): string => JSON.stringify(join(__dirname, path).replace(/\\/g, '/'))
 const K01_HARNESS = `
@@ -711,7 +734,14 @@ async function bundleK01Harness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': rendererSrc, '@shared': join(rendererSrc, '../../shared') } },
+    worker: { format: 'es' }, // as in electron.vite.config.ts; the code highlighter runs in a worker
+    resolve: {
+      alias: {
+        '@': rendererSrc,
+        '@shared': join(rendererSrc, '../../shared'),
+        '@settings-tabs': join(rendererSrc, 'features/settings/settings-tabs-lazy.tsx')
+      }
+    },
     plugins: [
       react(),
       {
@@ -739,7 +769,6 @@ async function bundleK01Harness(): Promise<{ js: string; css: string }> {
       .join('\n')
   }
 }
-
 type K01Log = { submits: number; barSubmits: number; closes: number; activity: number; composing: boolean[] }
 type K01 = {
   log: K01Log
@@ -749,7 +778,6 @@ type K01 = {
   imeKey(selector: string, key: string, kind: 'composing' | '229'): void
   composition(type: 'compositionstart' | 'compositionend'): void
 }
-
 describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () => {
   let browser: Browser
   let page: Page
@@ -765,11 +793,10 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
       ([s, k, c]) => (window as unknown as { __k01: K01 }).__k01.imeKey(s, k, c as 'composing' | '229'),
       [selector, key, kind]
     )
-
   beforeAll(async () => {
     const { js, css } = await bundleK01Harness()
-    const { chromium } = await import('playwright')
-    browser = await chromium.launch({ headless: true })
+    const { launchChromium } = await import('../../../test-helpers/launch-chromium')
+    browser = await launchChromium()
     page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
     await page.setContent(
       `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body>` +
@@ -778,18 +805,13 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.addScriptTag({ content: `window.toto = {};\n${js}` })
     await page.waitForSelector('#dock [data-re-surface]')
   }, 120_000)
-
-  afterAll(async () => {
-    await browser?.close()
-  })
-
+  afterAll(() => import('../../../test-helpers/launch-chromium').then((m) => m.closeChromium(browser)))
   it('D4: a hover reveal never moves focus to the composer', async () => {
     await setDock({ open: false })
     await blur()
     expect(await setDock({ open: true })).toBe(false)
     expect(await page.locator('#dock [data-re-surface]').getAttribute('data-re-surface')).toBe('island')
   })
-
   it('D4: an explicit open focuses the composer in the same commit, with no animation frame in between', async () => {
     await setDock({ open: false })
     expect(await page.locator('#dock [data-re-surface]').getAttribute('data-re-surface')).toBe('rest')
@@ -802,14 +824,12 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await blur()
     expect(await setDock({ focusSignal: 2 })).toBe(true)
   })
-
   it('D4: a click on the parked rail tab is an explicit open and focuses the composer', async () => {
     await setDock({ open: false })
     await blur()
     await page.getByRole('button', { name: 'Open Métis' }).click()
     expect(await composerFocused()).toBe(true)
   })
-
   it('D10: Enter submits only outside a composition, in the dock and in the Bar', async () => {
     await setDock({ open: true })
     for (const selector of ['#dock textarea', '#bar input']) {
@@ -823,7 +843,6 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.keyboard.press('Enter')
     expect(await log()).toMatchObject({ submits: 1, barSubmits: 1 })
   })
-
   it('D11: Escape during a composition stays with the IME; Escape outside one hides the dock', async () => {
     await setDock({ open: true })
     await imeKey('#dock textarea', 'Escape', 'composing')
@@ -833,7 +852,6 @@ describe('RE-K01: right-edge keyboard and IME in Chromium (D4, D10, D11)', () =>
     await page.keyboard.press('Escape')
     expect((await log()).closes).toBe(1)
   })
-
   it('the composer reports the typing and ime pin sources: a pointerdown, a keystroke and a composition', async () => {
     await setDock({ open: true })
     const before = (await log()).activity

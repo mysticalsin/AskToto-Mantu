@@ -95,14 +95,13 @@ async function withStdioClient<T>(
     command: prepared.command,
     args: prepared.args,
     env: prepared.env,
-    ...(prepared.cwd === undefined ? {} : { cwd: prepared.cwd }),
     ...(prepared.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     spawn: deps.spawn,
     killTree: deps.killTree,
     maxLineBytes,
     ...(deps.graceMs === undefined ? {} : { graceMs: deps.graceMs })
   })
-  const client = new Client({ name: 'asktoto', version: '1.0.0' }, { capabilities: {} })
+  const client = new Client({ name: 'metis', version: '1.0.0' }, { capabilities: {} })
   const opts: RequestOptions = { timeout: timeoutMs, ...signalOption(target) }
   const onAbort = (): void => void transport.close()
   target.signal?.addEventListener('abort', onAbort, { once: true })

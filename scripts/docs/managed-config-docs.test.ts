@@ -32,12 +32,12 @@ const GOVERNANCE_KEYS: Record<string, { file: string; symbol: string }> = {
 const EXAMPLES = ['build/managed-config.example.json', 'build/managed-config.enterprise.example.json']
 
 /**
- * Device licensing is compiled off when both constants are false, derived from source the way the licensing
- * drift contract test does; the tickets that re-enable enforcement flip the constants and the docs together.
+ * Device licensing is compiled off when the App switch is false and Settings has no license section,
+ * derived from source the way the licensing drift contract test does.
  */
 const enforcementCompiledOff =
   /const LICENSE_ENFORCEMENT = false/.test(read('src/renderer/src/App.tsx')) &&
-  /const LICENSE_UI_ENABLED: boolean = false/.test(read('src/renderer/src/components/Settings.tsx'))
+  !read('src/renderer/src/features/settings/SettingsRoot.tsx').includes('LicenseSection')
 
 /** `_comment*` keys are prose, not policy. */
 const policyKeys = (json: string): string[] =>

@@ -1,0 +1,170 @@
+/* Right-edge coach presented on the coach step. Tokens only. Not a placement control.
+   The top-bar chrome pickers stay in onboarding-appearance.css. */
+.onboard-root--coach {
+  padding-right: calc(min(300px, 32vw) + 40px);
+}
+.onboard-coach-showcase {
+  position: absolute;
+  top: 84px;
+  right: 16px;
+  bottom: 24px;
+  z-index: 8;
+  display: flex;
+  width: min(300px, 32vw);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+  text-align: center;
+}
+.onboard-coach-showcase__stage {
+  position: relative;
+  width: 100%;
+  height: min(240px, 42vh);
+  overflow: hidden;
+  border: 1px solid var(--color-hair-strong);
+  border-radius: var(--radius-xl);
+  background: transparent;
+  box-shadow: var(--shadow-panel);
+}
+.onboard-coach-showcase__transcript {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 2;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border: 1px solid var(--color-hair-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-ink-2);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.onboard-coach-showcase__drawer {
+  position: absolute;
+  top: 44px;
+  right: 10px;
+  bottom: 12px;
+  z-index: 1;
+  display: flex;
+  width: 62%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--color-hair-strong);
+  border-left: 3px solid var(--color-accent-2);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  box-shadow: var(--shadow-bar);
+  text-align: left;
+  transform-origin: right center;
+}
+.onboard-coach-showcase__drawer--in {
+  animation: onboard-coach-slide-in 360ms var(--ease-spring) both;
+}
+.onboard-coach-showcase__drawer--settled {
+  opacity: 1;
+  transform: translateX(0);
+}
+.onboard-coach-showcase__disc {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: radial-gradient(circle at 35% 35%, var(--color-ink), var(--color-accent-2) 46%, var(--color-accent));
+  box-shadow: 0 0 12px -4px var(--color-accent-glow);
+  animation: onboard-coach-disc-in 360ms var(--ease-spring) 80ms both;
+}
+.onboard-coach-showcase__name {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.onboard-coach-showcase__cue {
+  margin: 0;
+  color: var(--color-ink-2);
+  font-size: 11px;
+  line-height: 1.35;
+  animation: onboard-coach-cue-in 180ms var(--ease-spring) 420ms both;
+}
+.onboard-coach-showcase__cue--late {
+  color: var(--color-ink-3);
+  animation-delay: 620ms;
+}
+.onboard-coach-showcase__title {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.onboard-coach-showcase__lead,
+.onboard-coach-showcase__caption {
+  margin: 0;
+  max-width: 280px;
+  color: var(--color-ink-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.onboard-coach-showcase__caption {
+  color: var(--color-ink-3);
+}
+@keyframes onboard-coach-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(110%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes onboard-coach-disc-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes onboard-coach-cue-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-height: 720px) {
+  .onboard-coach-showcase {
+    top: 72px;
+    gap: 8px;
+  }
+  .onboard-coach-showcase__stage {
+    height: min(180px, 34vh);
+  }
+  .onboard-coach-showcase__lead {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .onboard-coach-showcase__drawer--in,
+  .onboard-coach-showcase__drawer--settled,
+  .onboard-coach-showcase__disc,
+  .onboard-coach-showcase__cue {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}

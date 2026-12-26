@@ -42,9 +42,12 @@ describe('spawnStdio', () => {
     expect(optionsOf()).toMatchObject({ shell: false, detached: true })
   })
 
-  it('keeps the caller cwd (the verified folder of the pinned file), F3', () => {
+  it('always sets windowsHide: true even if the caller omits or disables it', () => {
     setPlatform('win32')
-    spawnStdio('C:\\Tools\\a.exe', [], { env: {}, cwd: 'C:\\Tools' })
-    expect(optionsOf().cwd).toBe('C:\\Tools')
+    spawnStdio('C:\\Tools\\server.exe', [], { env: {} })
+    expect(optionsOf().windowsHide).toBe(true)
+    spawnMock.mockClear()
+    spawnStdio('C:\\Tools\\server.exe', [], { env: {}, windowsHide: false })
+    expect(optionsOf().windowsHide).toBe(true)
   })
 })

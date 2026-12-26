@@ -1,0 +1,37 @@
+[
+  {
+    "category" : "slides",
+    "name" : "slides",
+    "text" : "Quarterly plan\nShip the build\nMeasure the gate"
+  },
+  {
+    "category" : "code",
+    "name" : "code",
+    "text" : "func add(left: Int, right: Int) -> Int {\nreturn left + right\n}"
+  },
+  {
+    "category" : "chat",
+    "name" : "chat",
+    "text" : "User: the patch is ready\nBot: tests passed"
+  },
+  {
+    "category" : "small-ui",
+    "name" : "small-ui",
+    "text" : "Save\nCancel\nSettings"
+  },
+  {
+    "category" : "dark",
+    "name" : "dark",
+    "text" : "Night mode label\nDim panel text"
+  },
+  {
+    "category" : "fr",
+    "name" : "fr",
+    "text" : "Bonjour le monde\nLes fenêtres sont ouvertes"
+  },
+  {
+    "category" : "en",
+    "name" : "en",
+    "text" : "Hello from the screen\nThe quick brown fox"
+  }
+]

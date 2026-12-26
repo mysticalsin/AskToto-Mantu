@@ -1,4 +1,4 @@
-import { createElement, type ReactNode } from 'react'
+import { createElement, type ReactElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
@@ -33,4 +33,30 @@ describe('IntelligenceUpdateButton', () => {
     expect(markup).toContain('data-orb-state')
     expect(markup).toContain('disabled')
   })
+
+  it.each(['header', 'text', 'accent', 'retry'] as const)(
+    'variant %s calls onClick once when idle, and updating disables a second click',
+    (variant) => {
+      const onClick = vi.fn()
+      const idle = IntelligenceUpdateButton({
+        updating: false,
+        onClick,
+        variant
+      }) as ReactElement<{ onClick: () => void; disabled?: boolean }>
+      idle.props.onClick()
+      expect(onClick).toHaveBeenCalledTimes(1)
+
+      const busy = IntelligenceUpdateButton({
+        updating: true,
+        onClick,
+        variant
+      }) as ReactElement<{ onClick: () => void; disabled?: boolean; 'aria-busy'?: boolean }>
+      const markup = html(busy)
+      expect(markup).toContain('Updating…')
+      expect(markup).toContain('aria-busy="true"')
+      expect(busy.props.disabled).toBe(true)
+      busy.props.onClick()
+      expect(onClick).toHaveBeenCalledTimes(1)
+    }
+  )
 })

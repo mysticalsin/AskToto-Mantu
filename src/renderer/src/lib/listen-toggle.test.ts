@@ -13,6 +13,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ADMISSION_DENIED_MSG } from './listen-notes'
 import {
+  START_EXTRA_CHECKS,
   START_WATCHDOG_MS,
   STOP_STILL_FINISHING_MSG,
   createStartWatchdog,
@@ -39,7 +40,7 @@ describe('resolveToggleListenIntent', () => {
   })
 })
 
-function watchdogHarness(read: { listening: boolean; hasVisibleReason: boolean }) {
+function watchdogHarness(read: { listening: boolean; hasVisibleReason: boolean; starting?: boolean }) {
   const timers = new Map<number, { fn: () => void; ms: number }>()
   let next = 1
   const notify = vi.fn()
@@ -83,6 +84,33 @@ describe('createStartWatchdog', () => {
     watchdog.arm()
     fireAll()
     expect(notify).not.toHaveBeenCalled()
+  })
+
+  it('does not call a start refused while a slow computer is still starting', () => {
+    const read = { listening: false, hasVisibleReason: false, starting: true }
+    const { watchdog, notify, timers, fireAll } = watchdogHarness(read)
+    watchdog.arm()
+    fireAll()
+    expect(notify).not.toHaveBeenCalled()
+    Object.assign(read, { listening: true, starting: false })
+    fireAll()
+    expect(notify).not.toHaveBeenCalled()
+    expect(timers.size).toBe(0)
+  })
+
+  it('still reports a start that never ends, within ten seconds', () => {
+    const { watchdog, notify, timers, fireAll } = watchdogHarness({
+      listening: false,
+      hasVisibleReason: false,
+      starting: true
+    })
+    watchdog.arm()
+    for (let i = 0; i < START_EXTRA_CHECKS; i++) fireAll()
+    expect(notify).not.toHaveBeenCalled()
+    fireAll()
+    expect(notify).toHaveBeenCalledExactlyOnceWith(ADMISSION_DENIED_MSG)
+    expect(timers.size).toBe(0)
+    expect((START_EXTRA_CHECKS + 1) * START_WATCHDOG_MS).toBeLessThanOrEqual(10_000)
   })
 
   it('stays quiet when the app already shows its own reason (notice, error or consent dialog)', () => {
@@ -166,5 +194,9 @@ describe('runListenToggle', () => {
   it('the copy is plain words without an em dash', () => {
     expect(STOP_STILL_FINISHING_MSG).not.toMatch(/—/)
     expect(STOP_STILL_FINISHING_MSG.length).toBeLessThanOrEqual(80)
+  })
+
+  it('says the meeting is being saved and that Start has to be pressed again', () => {
+    expect(STOP_STILL_FINISHING_MSG).toBe('Saving your meeting. Press Listen again in a moment.')
   })
 })

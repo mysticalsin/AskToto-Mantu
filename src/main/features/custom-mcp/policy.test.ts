@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { listedHttpsServer, policyDigest, readCustomMcpPolicy, urlShapeRefusal } from './policy'
+import { listedHttpsServer, policyDigest, readCustomMcpPolicy, serverKey, urlShapeRefusal } from './policy'
 
 const admin = (block: unknown): string => JSON.stringify({ customMcp: block })
 
@@ -340,5 +340,135 @@ describe('custom MCP per-organisation allowlist', () => {
     ).toBe(
       policyDigest(readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example', tools: ['y', 'x'] }] }), null))
     )
+  })
+})
+
+describe('admin catalog label and catalog id', () => {
+  const sha = 'c'.repeat(64)
+
+  it('parses an admin label and catalog onto the server without changing its key', () => {
+    const p = readCustomMcpPolicy(
+      admin({ servers: [{ url: 'https://a.example/mcp', label: '  Admin tile  ', catalog: 'spotlight-ref' }] }),
+      null
+    )
+    expect(p.allow).toBe(true)
+    expect(p.servers).toEqual([
+      {
+        kind: 'url',
+        url: 'https://a.example/mcp',
+        tools: null,
+        scopes: null,
+        label: 'Admin tile',
+        catalog: 'spotlight-ref'
+      }
+    ])
+    expect(serverKey(p.servers![0])).toBe('url:https://a.example/mcp')
+  })
+
+  it('parses label and catalog on a command entry the same way', () => {
+    const p = readCustomMcpPolicy(
+      admin({
+        allowStdio: true,
+        servers: [{ command: { path: '/opt/srv', sha256: sha }, label: 'Local', catalog: 'local-pin' }]
+      }),
+      null,
+      false,
+      'darwin'
+    )
+    expect(p.servers?.[0]).toMatchObject({
+      kind: 'command',
+      path: '/opt/srv',
+      label: 'Local',
+      catalog: 'local-pin'
+    })
+    expect(serverKey(p.servers![0])).toBe(`cmd:/opt/srv:${sha}`)
+  })
+
+  it.each([
+    ['catalog id with a space', { url: 'https://a.example/mcp', catalog: 'Bad Id' }],
+    ['catalog id too short', { url: 'https://a.example/mcp', catalog: 'a' }],
+    ['label of the wrong type', { url: 'https://a.example/mcp', label: 42 }],
+    ['label of 61 characters', { url: 'https://a.example/mcp', label: 'x'.repeat(61) }],
+    ['blank label', { url: 'https://a.example/mcp', label: '   ' }],
+    ['null label', { url: 'https://a.example/mcp', label: null }],
+    ['label with a control character', { url: 'https://a.example/mcp', label: 'bad\u0007name' }],
+    ['label with a bidi override', { url: 'https://a.example/mcp', label: 'spot\u202elight' }]
+  ])('fails closed as customMcp.invalid: %s', (_name, server) => {
+    expect(readCustomMcpPolicy(admin({ servers: [server] }), null)).toMatchObject({
+      allow: false,
+      deniedRule: 'customMcp.invalid'
+    })
+  })
+
+  it('a user file cannot change the admin label or catalog id', () => {
+    const p = readCustomMcpPolicy(
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 'Admin tile', catalog: 'spotlight-ref' }] }),
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 'User tile', catalog: 'other-name' }] })
+    )
+    expect(p.allow).toBe(true)
+    expect(p.servers).toEqual([
+      {
+        kind: 'url',
+        url: 'https://a.example/mcp',
+        tools: null,
+        scopes: null,
+        label: 'Admin tile',
+        catalog: 'spotlight-ref'
+      }
+    ])
+  })
+
+  it('keeps a label and catalog id whose text is the word bad', () => {
+    const p = readCustomMcpPolicy(
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 'bad', catalog: 'bad' }] }),
+      null
+    )
+    expect(p.allow).toBe(true)
+    expect(p.servers?.[0]).toMatchObject({ label: 'bad', catalog: 'bad' })
+  })
+
+  it('accepts a 60 character label and a 32 character catalog id', () => {
+    const label = 'n'.repeat(60)
+    const catalog = `a${'b'.repeat(31)}`
+    const p = readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp', label, catalog }] }), null)
+    expect(p.servers?.[0]).toMatchObject({ label, catalog })
+  })
+
+  it('fails closed when the catalog id is 33 characters or uppercase', () => {
+    const closed = { allow: false, deniedRule: 'customMcp.invalid' }
+    const longId = `a${'b'.repeat(32)}`
+    expect(
+      readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp', catalog: longId }] }), null)
+    ).toMatchObject(closed)
+    expect(
+      readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp', catalog: 'Spotlight' }] }), null)
+    ).toMatchObject(closed)
+  })
+
+  it('a user file cannot add a label or catalog id the admin left off', () => {
+    const p = readCustomMcpPolicy(
+      admin({ servers: [{ url: 'https://a.example/mcp' }] }),
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 'User tile', catalog: 'user-tile' }] })
+    )
+    expect(p.allow).toBe(true)
+    expect(p.servers?.[0]).toEqual({ kind: 'url', url: 'https://a.example/mcp', tools: null, scopes: null })
+  })
+
+  it('a user file with a malformed label fails the whole policy closed', () => {
+    const p = readCustomMcpPolicy(
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 'Admin tile' }] }),
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 42 }] })
+    )
+    expect(p).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
+  })
+
+  it('a label or catalog id does not change the policy digest', () => {
+    const plain = readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp' }] }), null)
+    const named = readCustomMcpPolicy(
+      admin({ servers: [{ url: 'https://a.example/mcp', label: 'Tile', catalog: 'spotlight-ref' }] }),
+      null
+    )
+    expect(policyDigest(named)).toBe(policyDigest(plain))
+    expect(serverKey(named.servers![0])).toBe(serverKey(plain.servers![0]))
   })
 })

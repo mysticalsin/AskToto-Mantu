@@ -3,18 +3,56 @@ import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
+import { recordingInvite } from '../../recording-invite'
 import { parseRecapMarkdown } from '../../transcripts-recap'
 import { buildMeetingSaveDocument } from './meeting-save-document'
+import { meetingMarksFor } from './meeting-marks-store'
 import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
+import { titleTakenFromSpeech } from './recap-title'
 import { refuseReservedSpeechProse } from './speech-provenance'
-import { speakerLabel } from './transcript-format'
+import { participantsFromLines } from './transcript-format'
+import { generatedNotes, micNamed } from './recap-task-owners'
 import { cleanTitle } from './transcript-document-format'
+import { cutText } from './transcript-format'
+
+function mergeInvitedParticipants(lineParticipants: readonly string[], invitedAttendees: readonly string[]): string[] {
+  if (lineParticipants.length === 0 || invitedAttendees.length === 0) return [...lineParticipants]
+  const out = [...lineParticipants]
+  const existingNames = new Set<string>()
+  for (const label of lineParticipants) {
+    existingNames.add(label.trim().toLowerCase())
+    const paren = /\(([^)]+)\)/.exec(label)
+    if (paren?.[1]) existingNames.add(paren[1].trim().toLowerCase())
+  }
+  for (const raw of invitedAttendees) {
+    const oneLine = raw
+      .replace(/[,[\]\r\n\x00-\x1f\u0085\u2028\u2029]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    const cleaned = cutText(oneLine, 80)
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (existingNames.has(key)) continue
+    existingNames.add(key)
+    out.push(cleaned)
+  }
+  return out
+}
+
+function usableMeetingTitle(raw: string | null | undefined): string {
+  const cleaned = cleanTitle(raw || '')
+  if (!cleaned) return ''
+  // Reject 1-2 character ASR/stream glitches like "W" or "Ok" so they never replace a real meeting title.
+  return (cleaned.match(/\p{L}/gu) ?? []).length >= 3 ? cleaned : ''
+}
 
 /** Everything saveMeeting and rewriteSavedMeeting share: validate the payload, then build the document. */
 export async function composeSavedMeeting(
   settings: Settings,
-  m: SaveMeeting
+  m: SaveMeeting,
+  invitedAttendees?: readonly string[],
+  invitedSubject?: string | null
 ): Promise<{ started: number; title: string; durMin: number; document: string }> {
   const statusError = recapStatusValidationError(m.recap, m.recapStatus)
   if (statusError) throw new Error(statusError)
@@ -26,26 +64,33 @@ export async function composeSavedMeeting(
   // below with no surrounding try/catch, losing the whole meeting.
   const started =
     m.startedAt && Number.isFinite(m.startedAt) && Math.abs(m.startedAt) <= 8.64e15 ? m.startedAt : Date.now()
-  const heuristicTitle = cleanTitle(m.title) || `${m.mode} meeting`
+  const heuristicTitle = usableMeetingTitle(m.title)
+  // Only the invite this very recording was booked as: an import or a pulled transcript has none.
+  const invite = recordingInvite(m.startedAt)
+  const outlookTitle = usableMeetingTitle(invitedSubject === undefined ? invite?.subject : invitedSubject)
 
-  // Main is the single source of truth for the final title: when a recap was generated, prefer its
-  // "## Title" (2-4 real words naming the topic) over the renderer's "first sentence of theirs" heuristic.
-  // Falls back to the renderer-provided title when there's no recap yet, or the model left Title empty.
+  // Main is the single source of truth for the final title: prefer a valid recap "## Title", then
+  // the active Outlook invitation subject, then a substantive transcript heuristic, then `${mode} meeting`.
   const recapParsed = m.recap ? parseRecapMarkdown(m.recap) : null
-  const title = cleanTitle(recapParsed?.title24 || '') || heuristicTitle
+  const title = usableMeetingTitle(recapParsed?.title24) || outlookTitle || heuristicTitle || `${m.mode} meeting`
   const tags = recapParsed?.tags || []
   refuseReservedSpeechProse(title, m.mode, ...tags)
 
   const durMin = meetingDurationMinutes(m)
-  const participants = Array.from(new Set(m.lines.map((l) => speakerLabel(l.speaker))))
+  const lineParticipants = participantsFromLines(m.lines)
+  const participants = mergeInvitedParticipants(lineParticipants, invitedAttendees ?? invite?.attendees ?? [])
 
   // Enterprise-live SUMMARY_ONLY: omit fresh Full transcript section. Never rewrite/delete older files.
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
+  const notes = m.recapStatus ? generatedNotes(m.recap, micNamed(m.lines, settings.profile?.name)) : null
   const document = buildMeetingSaveDocument({
-    meeting: m,
+    meeting: notes ? { ...m, recap: notes.recap } : m,
+    // A summary-only meeting keeps no transcript, so its voices are never named afterwards.
+    taskLines: summaryOnly ? null : notes?.taskLines,
     title,
+    titleFromSpeech: !recapParsed?.title24 && !outlookTitle && titleTakenFromSpeech(title, m.mode, m.lines),
     mode: cleanTitle(m.mode),
     started,
     durationMin: durMin,
@@ -53,7 +98,8 @@ export async function composeSavedMeeting(
     tags,
     summaryOnly,
     transcript,
-    speechRoute: speechRouteFor(started)
+    speechRoute: speechRouteFor(started),
+    marks: meetingMarksFor(started)
   })
   return { started, title, durMin, document }
 }

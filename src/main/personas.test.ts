@@ -87,3 +87,17 @@ describe('buildSystem — grounding & trust', () => {
     expect(customRecap).toContain('detailed post-meeting document')
   })
 })
+
+describe('buildSystem: the format rules come last on a typed ask', () => {
+  it('FORMAT follows the locked caveman register, so a requested table or code block wins over "no tables"', () => {
+    const s = buildSystem(req('answer'), 'general', EMPTY_PROFILE, {}, [], 'auto', 'auto', undefined, 'full')
+    const caveman = s.indexOf('Respond terse like smart caveman')
+    expect(caveman).toBeGreaterThan(-1)
+    expect(s.indexOf('FORMAT:')).toBeGreaterThan(caveman)
+    expect(s).toContain('real markdown table')
+  })
+
+  it('live suggest does not get the typed format block', () => {
+    expect(buildSystem(req('suggest'), 'meeting', EMPTY_PROFILE, {}, [])).not.toContain('real markdown table')
+  })
+})

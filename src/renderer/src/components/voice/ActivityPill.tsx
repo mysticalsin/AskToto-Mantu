@@ -1,32 +1,33 @@
 import { useEffect, useState } from 'react'
 import {
   activityPillView,
+  dismissTerminal,
+  isPillDismissed,
+  reconcileDismissal,
   type ActivityAction,
+  type PillDismissal,
   type ActivityPillView,
   type ConversationStatusInput,
-  type DictationStatusInput,
-  type SpokenReplyStatusInput
+  type DictationStatusInput
 } from './activity-pill-model'
 import { pickBridge, totoMembers, useBridgeState, type StateBridge } from './use-bridge-state'
 
 /**
- * The top-edge activity pill (G30): dictation, a continuous conversation and a spoken reply, in the V05 pill's place
- * and shape. It is a status, not a dialog: it never takes focus; its only control is the one Stop that works now.
+ * The top-edge activity pill (G30): dictation and a continuous conversation, in the V05 pill's place and shape.
+ * It is a status, not a dialog: it never takes focus; its only control is the one Stop that works now.
  * Each feature's bridge is optional — a feature that is not built or not enabled simply never shows.
  */
 
 interface ActivityBridges {
   dictation?: StateBridge<DictationStatusInput>
   conversation?: StateBridge<ConversationStatusInput> & { stop(): Promise<unknown> }
-  spokenReply?: StateBridge<SpokenReplyStatusInput> & { stop(): Promise<unknown> }
 }
 
 function liveBridges(): ActivityBridges {
   const toto = totoMembers()
   return {
     dictation: pickBridge(toto.dictationStatus),
-    conversation: pickBridge(toto.conversation),
-    spokenReply: pickBridge(toto.spokenReplies)
+    conversation: pickBridge(toto.conversation)
   }
 }
 
@@ -52,23 +53,26 @@ export function ActivityPill({
   const [bridges] = useState<ActivityBridges>(() => provided ?? liveBridges())
   const dictation = useBridgeState(bridges.dictation)
   const conversation = useBridgeState(bridges.conversation)
-  const spokenReply = useBridgeState(bridges.spokenReply)
   const now = useTicker(Boolean(conversation?.active))
-  const view = activityPillView({ dictation, conversation, spokenReply, now })
-  const [hidden, setHidden] = useState<string | null>(null)
+  const view = activityPillView({ dictation, conversation, now })
+  const [hidden, setHidden] = useState<PillDismissal>(null)
 
   // A terminal state leaves on its own hold, even if main is slow to move on.
   useEffect(() => {
     if (!view || view.holdMs === null) return
-    const key = view.key
-    const t = window.setTimeout(() => setHidden(key), view.holdMs)
+    const t = window.setTimeout(() => setHidden(dismissTerminal(view)), view.holdMs)
     return () => window.clearTimeout(t)
-  }, [view?.key, view?.holdMs])
+  }, [view?.occurrence, view?.holdMs])
 
-  if (!view || hidden === view.key) return null
+  // The dismissal belongs to one occurrence: leaving the terminal state forgets it, so the next one shows.
+  const kept = reconcileDismissal(hidden, view)
+  useEffect(() => {
+    if (kept !== hidden) setHidden(kept)
+  }, [kept, hidden])
+
+  if (!view || isPillDismissed(kept, view)) return null
   const act = (kind: ActivityAction): void => {
-    const target = kind === 'stop-conversation' ? bridges.conversation : bridges.spokenReply
-    void target?.stop().catch(() => {})
+    if (kind === 'stop-conversation') void bridges.conversation?.stop().catch(() => {})
   }
   return <ActivityPillBody view={view} placement={placement} onAction={act} />
 }
@@ -100,7 +104,7 @@ export function ActivityPillBody({
           <button
             type="button"
             className="activity-pill__action no-drag focus-ring"
-            aria-label={view.source === 'conversation' ? 'Stop conversation' : 'Stop reading aloud'}
+            aria-label="Stop conversation"
             onClick={() => onAction(view.action!.kind)}
           >
             {view.action.label}

@@ -7,7 +7,7 @@ for the full runbook.
 
 Internal note: the package name (`asktoto`), the `com.mantu.asktoto` app id, and the
 release feed all stay stable through the Métis rebrand on purpose — macOS TCC grants and the
-auto-updater are keyed to them. The active feed is this repository's `AskToto-Mantu` GitHub Releases page.
+auto-updater are keyed to them. The active feed is the public `mysticalsin/Metis-Releases` GitHub Releases page.
 Everything user-visible says Métis.
 
 ## 1. Environment setup
@@ -19,7 +19,7 @@ version risks a native-module ABI mismatch with `sherpa-onnx-node` (see §4).
 
 `@dust-tt/client@1.2.6` still declares its publisher's exact Node 20.19.2 build environment, so npm
 prints one upstream `EBADENGINE` warning on install. Métis uses only its compiled `DustAPI` client.
-The application now pins Electron 43.8.3, whose runtime is Node 24.22.0; this is distinct from the
+The application now pins Electron 43.10.1, whose runtime is Node 24.24.0; this is distinct from the
 Node 22.22.3 build host. The warning does not establish account-integration compatibility: test Dust
 authentication and API workflows on each target platform. The unused bundled MCP server tree is removed from installers
 and verified from the finished `app.asar` by `scripts/check-packaged-runtime.mjs`.
@@ -37,7 +37,7 @@ Build and launch scripts verify this runtime without downloading. After `npm ins
 run `node scripts/ensure-electron-runtime.mjs` explicitly; `--check-only` and `--offline` never install.
 Rebuild `out/` after changing Electron or architecture so old V8 bytecode cannot reach the new runtime.
 
-That's enough to run the overlay in dev. Three things are deliberately *not* required for `npm run dev`
+That's enough to run the overlay in dev. Two things are deliberately *not* required for `npm run dev`
 to work, each with a graceful fallback — know about them so you're not surprised later:
 
 1. **The `intelligence/` dashboard is a separate npm workspace**, not covered by the root
@@ -52,18 +52,7 @@ to work, each with a graceful fallback — know about them so you're not surpris
    in three candidate locations and returns `{ ok: false, error: 'Intelligence dashboard bundle not
    found — run npm run build:intelligence, then restart.' }` if none exist — it does not crash the app.
 
-2. **The FFmpeg sidecar binaries are untracked.** `.gitignore` excludes the platform binaries below
-   `resources/ffmpeg/` while preserving the tracked `manifest.json` trust anchor and LGPL license. A
-   fresh clone has no FFmpeg binary. `bundledFfmpegPath()` (`src/main/ffmpeg-decoder.ts`) returns
-   `null` when the platform/arch binary is missing — the app still runs; only the **import an audio
-   file** feature silently can't decode. To get a binary locally for testing, see
-   `docs/ENTERPRISE_RELEASE.md` → "ffmpeg Sidecar Provisioning", or copy one from a teammate's
-   `resources/ffmpeg/<platform>-<arch>/` if the reviewed binaries are already checked out elsewhere.
-   `scripts/check-ffmpeg-sidecar.mjs` (SHA-256-verified against `resources/ffmpeg/manifest.json`) is
-   **only** invoked from `predist`/`dist`/`release*` scripts, never from `npm run dev` — dev never hard-fails
-   on a missing sidecar.
-
-3. **Runtime models are not fetched by `npm install`.** `npm run fetch-models` (`scripts/fetch-models.mjs`)
+2. **Runtime models are not fetched by `npm install`.** `npm run fetch-models` (`scripts/fetch-models.mjs`)
    provisions the reviewed on-device transcription payload (Whisper base + Parakeet TDT + ONNX runtime WASM)
    into `resources/models/`, `resources/asr/`, `resources/ort/`. It's idempotent (skips files already
    present before the final hash gate) and wired as `predist`/`prepack` so packaging always has them. Without
@@ -97,6 +86,8 @@ dev and packaged builds); on macOS that's `~/Library/Application Support/asktoto
 
 ## 2. Run / test / debug workflows
 
+Tests run only in GitHub Actions (rule D-28 in `AGENTS.md`). Do not run `npm test`, `npm run dev` or `npm run typecheck` on a Mac: push the branch and read the run. The commands below are subject to that rule.
+
 ```bash
 npm run dev            # electron-vite dev — overlay running from source, hot-reloadable
 npm run typecheck       # tsc --noEmit, both tsconfig.node.json (main/preload) and tsconfig.web.json (renderer)
@@ -106,27 +97,30 @@ npm run test:smoke:import  # builds, then runs scripts/smoke-import.mjs (playwri
 ```
 
 **Logging** (`src/main/logger.ts`): main-process diagnostic logs go through `electron-log`, rotated at
-5 MB, written to a file (mode `0o600`) under the OS-standard userData logs location; console output is
+5 MB, written to a file (mode `0o600`) under the OS-standard userData logs location, in the background once the
+window is up (a disk that hangs must not hold the main process); console output is
 `'silly'`-level only when `NODE_ENV === 'development'`, otherwise silent. A **separate** append-only
 audit log (`<userData>/logs/audit.log`, one JSON object per line, mode `0o600`) records only
 security-relevant events (`auth.signin`, `key.set`, `capture.blocked`, `transcript.deleted`, etc. — see
 the `AuditEvent` union in `logger.ts`) — metadata only, never message/transcript content. Don't confuse
 the two logs when debugging.
 
-**DevTools:** no window in `src/main/index.ts` or `src/main/intelligence.ts` calls
-`webContents.openDevTools()`, and none of the three `webPreferences` blocks in the codebase set
-`devTools: false` either — so DevTools are reachable via Electron's standard shortcut
-(`Cmd+Opt+I` / `Ctrl+Shift+I`) but are not auto-opened on launch.
+**DevTools:** windows set `devTools` from `devToolsEnabled()` (`src/main/dev-env.ts`). It is on in unpackaged builds and off in packaged builds.
 
 ## 3. The one trap that will eat an afternoon: bytecode main bundle
 
-`electron.vite.config.ts` runs the main-process bundle through electron-vite's `bytecodePlugin()` —
-the shipped app carries **no readable main-process JS**, only compiled V8 bytecode (`out/main/index.jsc`).
-V8 bytecode has no dynamic-import host callback, so **any** `await import(...)` in `src/main/**` throws
-`A dynamic import callback was not specified.` at runtime.
+Electron 43 does **not** ship electron-vite 5 bytecode. That cache is compiled with
+`ELECTRON_RUN_AS_NODE` and wedges `snapshot_deserialize_main` in the browser process (DevTools
+listens, `/json/version` writes 0 bytes, no window). `scripts/lib/bytecode-snapshot-policy.mjs`
+turns bytecode off, and the build deletes a stale `out/main/*.jsc` before packaging. The shipped
+main bundle is readable `out/main/index.js`.
 
-This is invisible under `npm run dev` (runs source, not bytecode) and only breaks `npm run build` /
-packaged builds — so it reproduces nowhere in your normal dev loop. It has already bitten several
+The dynamic-import ban stays. If a future compiler produces a cache this Electron can deserialize,
+bytecode comes back, and V8 bytecode has no dynamic-import host callback, so **any** `await import(...)`
+in `src/main/**` throws `A dynamic import callback was not specified.` at runtime.
+
+With bytecode off this failure does not occur today. If bytecode returns, it would show only in `npm run build` /
+packaged builds, not under `npm run dev`. It has already bitten several
 features per the guard script's own comment (Dust/Spotlight, recap summary, SSO sign-in, MCP
 connectors).
 
@@ -160,12 +154,13 @@ platform-specific optional deps. Because native addons can't load from inside an
 '**/node_modules/sherpa-onnx-*/**']` — a dev debugging "works in `npm run dev`, fails once packaged" for
 Parakeet specifically should look here first.
 
-**ffmpeg sidecar.** Covered in §1 above for the dev-time behavior. At **build/package time**
-(`scripts/check-ffmpeg-sidecar.mjs`, run from `predist`/`dist:local`/`release*`), the gate is hard: it
-reads `resources/ffmpeg/manifest.json`, computes the target binary's SHA-256, and throws if the file is
-missing or the hash doesn't match the reviewed manifest entry — packaging cannot silently ship an
-unreviewed or tampered ffmpeg binary. Full provisioning steps (seeding the `ffmpeg-sidecar-v1` GitHub
-release CI restores from): `docs/ENTERPRISE_RELEASE.md` → "ffmpeg Sidecar Provisioning".
+**Audio import decoding has no native dependency** (MEETINGS-FR-26). Nothing to provision:
+
+| Input | Path |
+|---|---|
+| MP4/M4A/MOV (AAC, MP3 or Opus track), MP3, WAV | `src/main/import-demux.ts` reads the audio track; `src/main/lifecycle/import-decoder-stream.ts` streams packets in acknowledged batches to the hidden decoder window; WebCodecs `AudioDecoder` decodes, resamples to 16 kHz mono, 12 s chunks (`src/renderer/src/lib/import-stream-decode.ts`) |
+| Anything else (fragmented MP4, WebM, Ogg, FLAC) | Whole-file Chromium `decodeAudioData`, 500 MB decoded cap (`src/renderer/src/lib/import-audio.ts`) |
+| Codec WebCodecs refuses | Job fails: "This recording's audio format isn't supported." |
 
 **ONNX runtime / models.** `resources/ort/` (WASM runtime blobs, copied from `node_modules`, no network)
 and `resources/models/` + `resources/asr/` (Whisper + Parakeet weights, downloaded) are populated by
@@ -186,7 +181,7 @@ Every privileged `ipcMain.handle` in `src/main/index.ts` opens with `assertMainW
 checks both that the sender is the main window's `webContents` *and* that the sending frame is the top
 frame at the exact URL the main window has loaded — a compromised or unexpected sub-frame can't call
 privileged IPC. A second guard, `assertBrainReader(event)`, additionally allows the separate Mantu
-Intelligence dashboard window to call only the three read-only `brain:*` channels, via its own minimal
+Intelligence dashboard window to call the `brain:*` channels its preload exposes (mostly reads, plus some writes), via its own minimal
 preload (`src/preload/intelligence.ts`) and a same-document URL check (`isIntelligenceSender()` in
 `src/main/intelligence.ts`) — everything else stays main-window-only through `assertMainWindow`.
 `requireAuth()` (`src/main/auth.ts`) additionally gates SSO-locked features.
@@ -210,33 +205,22 @@ workspace.
 
 - **Heaviest coverage:** `src/shared/**` (pure logic — `routing`, `redact`, `prompts`, `providers`,
   `quick-actions`, `wrapup`, `talkstats`, `transcript-filter`, `mars`, `perception`, `silence`, `ipc`)
-  and `src/main/**` (`store`, `auth`, `transcripts`, `recall`, `graphify`, `dustcli`,
-  `license`, `metrics`, `ffmpeg-decoder`, `import-jobs`, `import-audio`, `cli`/`cli-win`, `llm/*`,
+  and `src/main/**` (`store`, `auth`, `transcripts`, `recall`, `graphify`, `dust-oauth`,
+  `license`, `metrics`, `import-demux`, `import-jobs`, `import-audio`, `cli`/`cli-win`, `llm/*`,
   `brain/*`, `mcp/*`).
-- **Renderer coverage is thin:** only `state.test.ts`, `components/RecallView.test.ts`, and a handful of
-  `lib/` unit tests (`vad`, `keys`, `consent`, `transcript`, `import-audio`, `listen`, `entity-casing`)
-  exist. Components like `Bar.tsx`, `Settings.tsx`, `Copilot.tsx`, and `App.tsx` have zero test coverage.
-  `playwright` (a devDependency) is used only by `scripts/smoke-import.mjs`
-  (`npm run test:smoke:import` — a single packaged-app import smoke test); there is no Playwright
-  UI/E2E suite or config beyond that one script.
+- **Renderer tests** sit next to the components and in `lib/`, including `*.browser.test.ts` files that drive
+  Chromium with `playwright`. `scripts/smoke-import.mjs` (`npm run test:smoke:import`) is the import smoke test.
 - **`intelligence/`:** `src/lib/{brainAdapter,ledgerstats,momentum,slug}.test.ts` — pure-TS lib tests,
   no DOM dependency, which is why the shared `environment: 'node'` vitest config covers them fine
   alongside the main app's tests.
-- **`src/main/mcp/bidstackClient.test.ts` binds a real localhost TCP port.** It spins up an actual
-  `node:http` server plus the MCP SDK's `StreamableHTTPServerTransport` to test
-  `connectBidstack`/`pushToBidstack` end-to-end against a spec-faithful local mock — not a stub. It
-  does **not** prove connectivity to a real BidStack instance (the test file's own header comment says
-  so explicitly). This test needs the ability to bind a local port and will fail in a
-  network-sandboxed CI/agent environment that blocks socket binds — that's an environment limitation,
-  not a broken test.
 - **Coverage reporting** (`vitest.config.ts`'s `coverage.include`) only instruments `src/main/**`,
   `src/shared/**`, `src/preload/**`. Renderer and `intelligence/` files are tested (per the `include`
   glob above) but never show up in the coverage report.
 
 ## 7. Packaging / release quick reference
 
-Full runbook, signing setup, and the enterprise/customer checklist: **`docs/ENTERPRISE_RELEASE.md`**
-and **`docs/SIGNING.md`**. This section is only the map of what exists.
+How a release is made, checked and rolled back: **`docs/runbooks/update.md`**. Build requirements:
+**`docs/ENTERPRISE_RELEASE.md`**. Signing: **`docs/SIGNING.md`**. This section is only the map of what exists.
 
 ```bash
 npm run installers        # build the installer for this OS, print the installable files
@@ -246,12 +230,11 @@ npm run release             # signed macOS build only; does not publish independ
 npm run release:win          # signed Windows build only; does not publish independently
 ```
 
-Only the `v<package-version>` tag workflow publishes. It waits for both native signed builds, verifies
-their final packaged runtime payloads, uploads them to one draft, and makes that release public only
-after the complete Mac + Windows asset set is present.
+Only the `v<package-version>` tag workflow publishes. macOS and Windows publish independently: the first
+platform to finish makes the release public once its own assets are verified, and the other joins that release.
 
-Every `predist*`/`dist*`/`release*` script chains `check-ffmpeg-sidecar.mjs` and
-`check-sherpa-platform.mjs` before touching electron-builder — see §4 for what each checks.
+Every `predist*`/`dist*`/`release*` script chains `check-sherpa-platform.mjs` before touching
+electron-builder — see §4.
 
 `sherpa-onnx-node` and its per-platform packages are excluded from the `asar` via `asarUnpack` (§4);
 native addons cannot load from inside an asar.
@@ -269,12 +252,5 @@ native addons cannot load from inside an asar.
   if OneDrive sync is causing you build flakiness.
 - **Bytecode-compiled main process — dynamic `import()` fails only in built/packaged builds.** See §3.
   This is the single most common "works in dev, breaks in the build" bug in this codebase.
-- **`bidstackClient.test.ts` binds a real local TCP port** and will fail under network-sandboxed
-  CI/agent environments that block socket binds (see §6). If `npm test` fails only on this file in such
-  an environment, that's expected — it is not evidence of a regression.
-- **GitHub Actions billing was reported blocked on 2026-07-10.** That is mutable external state, so
-  verify the current run before treating billing as the active cause of a failure. If a run still ends
-  before its first step, the repository gates have not executed; use the local verification commands
-  above and see `docs/MANTU-IT-REQUEST.md` for the recorded billing ask.
 - **Node is pinned exactly.** `.nvmrc`, `.node-version`, `package.json#engines`, and both workflows use
   Node 22.22.3 (§1). Run `nvm use` before dependency or native-package work.

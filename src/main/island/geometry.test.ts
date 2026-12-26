@@ -22,6 +22,7 @@ import {
   exclusiveMayUseSimpleFullScreen,
   exclusiveOsFullscreenAllowed,
   exclusiveOnboardingBounds,
+  windowsOnboardingBounds,
   EXCLUSIVE_ONBOARDING_BACKGROUND,
   onboardingFitsWorkArea,
   overlayWindowChrome,
@@ -58,6 +59,16 @@ import {
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { anchorY, islandMaxHeight, islandSlotMax, legacyTabRect, revealBand } from '@shared/right-edge-geometry'
 import { RE_REVEAL_DWELL_MS, RE_UNHOVERED_REVEAL_GRACE_MS } from '@shared/right-edge-timing'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 /**
  * geometry.test.ts — MQA-275. Pins the pure positioning math extracted from src/main/index.ts (the
@@ -304,7 +315,7 @@ describe('MQA-275 — the notch clamp (topClamp)', () => {
     expect(parkAfterExclusiveOnboarding('hide', m, 8).y).toBe(hoverRestTop(m))
   })
 
-  it('hide/island park at bounds.y even when the heuristic notch guess is wrong', () => {
+  it('hide parks at bounds.y and island parks visibly at islandSafeTop + 4 even when heuristic notch guess is wrong', () => {
     const m = metrics({
       workArea: LAPTOP_WORK_AREA,
       bounds: { x: 0, y: -4, width: 1512, height: 982 },
@@ -314,7 +325,8 @@ describe('MQA-275 — the notch clamp (topClamp)', () => {
     expect(hoverRestTop(m)).toBe(m.bounds.y)
     expect(topClamp('island', m, 8)).toBe(islandSafeTop(m))
     expect(topClamp('bar', m, 8)).toBe(m.workArea.y + 8)
-    expect(parkAfterExclusiveOnboarding('island', m, 8).y).toBe(m.bounds.y)
+    expect(parkAfterExclusiveOnboarding('hide', m, 8).y).toBe(m.bounds.y)
+    expect(parkAfterExclusiveOnboarding('island', m, 8).y).toBe(islandSafeTop(m) + 4)
   })
 
   it('windows hide/island rest at the display top; bar keeps workArea + margin; no fake notch', () => {
@@ -448,7 +460,7 @@ describe('MQA-275 — clamp primitives (moved verbatim from index.ts)', () => {
     const island = parkedHoverReanchor('island', true, second, 8)
     expect(island).not.toBeNull()
     expect(island!.height).toBeLessThan(44)
-    expect(island!.y).toBe(second.bounds.y)
+    expect(island!.y).toBe(islandSafeTop(second) + 4)
     const watch = hoverWatchRestRect('island', second)
     expect(watch.y).toBe(second.bounds.y)
     // Owner decision OD-23 (M2-0431): the notch area of the NEW display, centred on its bar.
@@ -556,9 +568,9 @@ describe('after exclusive exit — park peek/hide, never 880×816', () => {
     expect(islandX >= watch.x && 12 >= watch.y && 12 < watch.y + watch.height).toBe(true)
   })
 
-  it('island parks the peek capsule at the same Y; bar keeps the classic rest below the notch', () => {
+  it('island parks the peek capsule visibly below the notch; bar keeps the classic rest below the notch', () => {
     const island = parkAfterExclusiveOnboarding('island', tonyMac, 8)
-    expect(island.y).toBe(0)
+    expect(island.y).toBe(islandSafeTop(tonyMac) + 4)
     expect(island.width).toBe(OVERLAY_ISLAND_PEEK.width + 10)
     expect(island.height).toBe(OVERLAY_ISLAND_PEEK.height + 4)
     expect(isForbiddenMidFlowCard(island)).toBe(false)
@@ -697,12 +709,12 @@ describe('island reveal/collapse wiring (index.ts)', () => {
     expect(index).toMatch(/notifyOverlayCursorHover\(true\)/)
     expect(index).toMatch(/scheduleOverlayLeavePark/)
     expect(index).toMatch(/OVERLAY_LEAVE_PARK_MS/)
-    expect(index).toMatch(
-      /const y = topClamp\(liveOverlayLayout\(\), getDisplayMetrics\(display\), ISLAND_TOP_MARGIN\)/
-    )
+    // restoreBarWidth's y is resizeTopFor (anchored Bar, else the same topClamp); see overlay-anchor.test.ts.
+    expect(index).toMatch(/resizeTopFor\(display, liveOverlayLayout\(\), false, revealedHeight\)/)
     expect(index).toMatch(/function resizeTo/)
     expect(index).toMatch(/never setBounds on a stay tick/)
-    expect(index).toMatch(/islandResting \? hoverRestTop/)
+    // resizeTo's y (rest hoverRestTop, anchored Bar, else topClamp) is resizeTopY; see overlay-anchor.test.ts.
+    expect(index).toMatch(/resizeTopY\(\{/)
     expect(index).toMatch(/overlayParkAfterHide/)
     expect(index).toMatch(/parkOverlayAfterHideSpring/)
     expect(index).toMatch(/shouldParkHoverRestAfterLeavingSurface/)
@@ -821,7 +833,9 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(finish.indexOf('closeOnboardingPortal')).toBeLessThan(
       finish.indexOf('onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })')
     )
-    expect(index).toMatch(/if \(onboardingExclusiveLive\(\)\) \{\s*applyExclusiveOnboardingStage\(win\)/)
+    expect(index).toMatch(
+      /if \((?:onboardingExclusiveLive|exclusiveStageLive)\(\)\) \{\s*applyExclusiveOnboardingStage\(win\)/
+    )
     expect(index).not.toMatch(/Math\.min\(680/)
     const exit = index.slice(
       index.indexOf('function exitExclusiveOnboardingStage'),
@@ -829,31 +843,33 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     )
     expect(exit).toMatch(/parkAfterExclusiveOnboarding/)
     expect(exit).toMatch(/applyOverlayAlwaysOnTop/)
-    expect(exit).toMatch(/setAlwaysOnTop\(true, 'screen-saver'\)/)
+    expect(exit).toMatch(/setAlwaysOnTop\(true, 'screen-saver', windowPolicy\('overlay'\)\.relativeLevel/)
     expect(exit).not.toMatch(/width: BAR_WIDTH, height: BAR_HEIGHT/)
     expect(exit).not.toMatch(/currentWidth = BAR_WIDTH/)
     expect(index).toMatch(/shouldIgnoreResizeWhilePeekResting/)
     const create = index.slice(index.indexOf('function createWindow'), index.indexOf('function resizeTo'))
     expect(create).toMatch(/firstPaintOverlayBounds/)
     expect(create).toMatch(/width: firstPaint.width/)
-    expect(create).toMatch(/islandResting = overlayUsesHover\(layout\)/)
+    expect(create).toMatch(/islandResting: overlayUsesHover\(layout\)/)
     expect(create).not.toMatch(/width: onboardingLive \? stage.width : BAR_WIDTH/)
     expect(create).not.toMatch(/onboardingLive \? stage.width : restPark.width/)
     const live = index.slice(
       index.indexOf('function onboardingExclusiveLive'),
       index.indexOf('function overlayRendererUrl')
     )
-    expect(live).toMatch(/return true/)
-    expect(live).not.toMatch(/return false/)
+    const catchBlock = live.slice(live.indexOf('catch'))
+    expect(catchBlock).toMatch(/return true/)
+    expect(catchBlock).not.toMatch(/return false/)
+    if (/return false/.test(live)) {
+      expect(live).toMatch(/devEnv\('ASKTOTO_DEMO'\)[\s\S]*return false/)
+    }
   })
 
   it('App fills the stage — OnboardingV2 is not wrapped in the overlapping Panel card', () => {
-    const app = readFileSync(join(__dirname, '../../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const gateStart = app.indexOf('onboardingBoot && DEMO == null')
     const block = app.slice(gateStart, app.indexOf('Post-onboarding only:', gateStart))
     expect(block).toMatch(/<OnboardingV2/)
-    // Scope the no-card rule to the branch that actually renders the experience. The gate also holds the
-    // auth-timeout retry, which is a genuine small card and must stay one.
     const render = block.slice(block.lastIndexOf('return (', block.indexOf('<OnboardingV2')))
     expect(render).not.toMatch(/<Panel>/)
     expect(block).toMatch(/onboard-stage/)
@@ -884,7 +900,8 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce/)
     expect(experience).toMatch(/className="onboard-cta no-drag focus-ring"/)
     expect(experience.match(/className="onboard-cta no-drag focus-ring"/g)?.length).toBeGreaterThanOrEqual(3)
-    expect(demo).toMatch(/onboard-cta/)
+    const footer = readModuleSource(__dirname, '../../renderer/src/components/OnboardingDemoFooter').text
+    expect(demo + footer).toMatch(/onboard-cta/)
     expect(demo).toMatch(/max-w-\[880px\]/)
     expect(demo).toMatch(/Mantu Intelligence/)
     expect(demo).toMatch(/demoRecapMarkdown/)
@@ -902,7 +919,8 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(demo).toMatch(/onPlayVideo\?\.\(\)/)
     expect(demo).toMatch(/setLocalMs\(next\.localMs\)/)
     expect(demo).toMatch(/Next/)
-    expect(demo).toMatch(/Set me up/)
+    expect(readModuleSource(__dirname, '../../renderer/src/lib/onboarding-demo-footer').text).toMatch(/Replay the step/)
+    expect(demo).not.toMatch(/Set me up/)
     expect(demo).toMatch(/This clip plays on its own/)
     expect(demo).not.toMatch(/anywhere on the stage/)
     expect(connectedWelcome(experience, welcome)).toBe(true)
@@ -936,7 +954,6 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(index).toMatch(/backgroundColor: chrome\.backgroundColor/)
     expect(index).not.toMatch(/transparent:\s*true/)
   })
-
   it('rejects a disconnected welcome, unsafe byline or disconnected Next action', () => {
     const mutations = [
       ['experience', "from './OnboardingWelcomeScene'", "from './UnusedWelcomeScene'"],
@@ -976,25 +993,23 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(connectedWelcome(experience, welcome.replace('Metis Maintainers', 'Other') + decoy)).toBe(false)
   })
 })
-
 describe('overlay chrome modes resolve through placement', () => {
   it('default is hide; top-center supports Bar while right-edge normalizes it to Island', () => {
     const ipc = readFileSync(join(__dirname, '../../shared/ipc.ts'), 'utf8')
     const settings = readFileSync(join(__dirname, '../../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')
     const picker = readFileSync(join(__dirname, '../../renderer/src/components/OverlayChromePicker.tsx'), 'utf8')
-    const app = readFileSync(join(__dirname, '../../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const peek = readFileSync(join(__dirname, '../../renderer/src/components/OverlayPeek.tsx'), 'utf8')
     const css = readAppCss()
     const autohide = readFileSync(join(__dirname, '../../renderer/src/lib/overlay-autohide.ts'), 'utf8')
     expect(ipc).toMatch(/overlayLayout: z\.enum\(\['hide', 'island', 'bar'\]\)\.default\('hide'\)/)
     expect(ipc).toMatch(/overlayLayout: 'hide'/)
-    expect(ipc).toMatch(/overlayOrbStyle: z\.enum\(\['bar', 'jakub', 'obsidian'\]\)\.default\('jakub'\)/)
+    expect(ipc).toMatch(/overlayOrbStyle: z\.enum\(\['bar', 'jakub', 'obsidian', 'glass'\]\)\.default\('jakub'\)/)
     expect(settings).toMatch(/OverlayChromePicker/)
-    expect(settings).toMatch(/captions=\{false\}/)
-    expect(settings).not.toMatch(/<OverlayOrbPicker/)
+    expect(settings).toMatch(/resolveOverlayPresentation/)
     expect(picker).toMatch(/allowedOverlayLayouts\(placement\)/)
     expect(picker).toMatch(/resolveOverlayPresentation\(\{ layout: parsedLayout, placement \}\)/)
-    expect(picker).toMatch(/aria-label="Overlay chrome"/)
+    expect(picker).toMatch(/aria-label="How Métis rests"/)
     expect(picker).toMatch(/Default/)
     expect(picker).toMatch(/data-chrome-diagram=\{id\}/)
     expect(picker).toMatch(/overlay-chrome-diagram--\$\{id\}/)
@@ -1020,7 +1035,6 @@ describe('overlay chrome modes resolve through placement', () => {
     expect(resolveOverlayPresentation({ placement: 'right-edge', layout: 'bar' }).layout).toBe('island')
   })
 })
-
 /**
  * Invariant (issue #124 class): every park transition lands where its placement parks it. Top-center parks at
  * the display top (y = bounds.y, y = 0 on a display at the origin). At the right edge (M2-0202 DEV-RE-5) the
@@ -1044,17 +1058,16 @@ describe('M2-0202 park invariant', () => {
     }),
     metrics({ workArea: LAPTOP_RIGHT_WORK_AREA })
   ]
-
-  it('top-center Hide and Island parks land at the display top', () => {
+  it('top-center Hide parks at display top and Island parks visibly at islandSafeTop + 4', () => {
     for (const m of displays) {
-      for (const layout of ['hide', 'island'] as const) {
-        const park = parkAfterExclusiveOnboarding(layout, m, 8, 'top-center')
-        expect(park.y).toBe(m.bounds.y)
-        expect(parkedHoverReanchor(layout, true, m, 8, 'top-center')).toEqual(park)
-      }
+      const hidePark = parkAfterExclusiveOnboarding('hide', m, 8, 'top-center')
+      expect(hidePark.y).toBe(m.bounds.y)
+      expect(parkedHoverReanchor('hide', true, m, 8, 'top-center')).toEqual(hidePark)
+      const islandPark = parkAfterExclusiveOnboarding('island', m, 8, 'top-center')
+      expect(islandPark.y).toBe(islandSafeTop(m) + 4)
+      expect(parkedHoverReanchor('island', true, m, 8, 'top-center')).toEqual(islandPark)
     }
   })
-
   it('right-edge parks land inside the work area at the stored anchor, on every path', () => {
     for (const m of displays) {
       const wa = m.workArea
@@ -1088,7 +1101,6 @@ describe('M2-0202 park invariant', () => {
     }
   })
 })
-
 describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
   const display = (width: number, height: number, x = 0, y = 0): DisplayMetrics => ({
     bounds: { x, y: 0, width, height: height + y },
@@ -1114,7 +1126,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
       metrics: m,
       otherDisplays: input.others ?? []
     })
-
   it('RE-G09: under 432 tall or 384 wide resolves to top-center in main; 853x432 stays right-edge', () => {
     // 1280x720 at Windows 150% with a 48 px taskbar leaves 853x432.
     for (const [width, height] of [
@@ -1147,7 +1158,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
       expect(hoverWatchRestRect('hide', m, 'right-edge')).toEqual(hoverWatchRestRect('hide', m, 'top-center'))
     }
   })
-
   it('reports the rest while parked and the island while revealed, with H_max and the slot from the authority', () => {
     const m = display(853, 432)
     expect(surface(m, { resting: true })).toEqual({
@@ -1162,7 +1172,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
     expect(surface(m, { layout: 'island' }).restKind).toBe('tab')
     expect(surface(m, { placement: 'top-center' }).surface).toBe('top-center')
   })
-
   it('classifies the edge: W at the display edge, D with a Dock or taskbar on it, S where a display continues', () => {
     const plain = display(1440, 875, 0, 25)
     expect(rightEdgeClass(plain, [])).toBe('W')
@@ -1173,7 +1182,6 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
     // Where a display continues, Hide parks as the Island rail (rightEdgeParkLayout), so the rest is the tab.
     expect(surface(plain, { others: [neighbour] })).toMatchObject({ edgeClass: 'S', restKind: 'tab' })
   })
-
   it('RE-T01: the right-edge watch timings come from the timing module; the top-center ones are unchanged', () => {
     expect(CURSOR_REVEAL_DWELL_MS).toBe(RE_REVEAL_DWELL_MS)
     expect(RIGHT_EDGE_UNHOVERED_REVEAL_GRACE_MS).toBe(RE_UNHOVERED_REVEAL_GRACE_MS)
@@ -1181,5 +1189,34 @@ describe('M2-0202 S2 — the IPC.rightEdgeSurface main resolves', () => {
     expect(TOP_CENTER_REVEAL_DWELL_MS).toBe(250)
     expect(cursorRevealDwellMs('top-center')).toBe(250)
     expect(OVERLAY_LEAVE_PARK_MS).toBe(800)
+  })
+})
+
+// Owner report 2026-11-19 (Windows): the first-run welcome covered the whole screen and the taskbar, so it could not
+// be minimized or switched away from. On Windows it is a centred window inside the work area.
+describe('windowsOnboardingBounds', () => {
+  const workArea = { x: 0, y: 0, width: 1536, height: 824 }
+  it('Windows: centred inside the work area, never over the taskbar', () => {
+    const r = exclusiveOnboardingBounds({ x: 0, y: 0, width: 1536, height: 864 }, workArea, 'win32')
+    expect(r).toEqual(windowsOnboardingBounds(workArea))
+    expect(r.x).toBeGreaterThan(0)
+    expect(r.y).toBeGreaterThan(0)
+    expect(r.x + r.width).toBeLessThan(workArea.width)
+    expect(r.y + r.height).toBeLessThanOrEqual(workArea.height)
+    expect(Math.abs(r.x * 2 + r.width - workArea.width)).toBeLessThanOrEqual(1) // centred, to the pixel
+  })
+  it('a small screen still gets the whole work area, never more', () => {
+    expect(windowsOnboardingBounds({ x: 10, y: 0, width: 900, height: 600 })).toEqual({
+      x: 10,
+      y: 0,
+      width: 900,
+      height: 600
+    })
+  })
+  it('macOS (and no platform) keep the edge-to-edge stage', () => {
+    const display = { x: 0, y: 0, width: 1512, height: 982 }
+    const mac = { x: 0, y: 38, width: 1512, height: 944 }
+    expect(exclusiveOnboardingBounds(display, mac, 'darwin')).toEqual(display)
+    expect(exclusiveOnboardingBounds(display, mac)).toEqual(display)
   })
 })

@@ -3,6 +3,9 @@
   background: var(--cl-bg);
   color: var(--cl-foreground);
 }
+.settings-sheet {
+  background: var(--settings-sheet-bg);
+}
 .cl-header {
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
   background: rgba(255, 255, 255, 0.035);
@@ -39,7 +42,7 @@
   color: var(--cl-foreground);
 }
 .cl-eyebrow {
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--cl-muted-foreground);
@@ -60,6 +63,12 @@ body,
   -webkit-user-select: none;
   user-select: none;
   cursor: default;
+}
+
+/* #root must not be a scroll container: with overflow:hidden, focus()/scrollIntoView() on a menu that overflows
+   the content-sized window still scrolls it and the whole bar jumps for a frame. clip cannot be scrolled. */
+#root {
+  overflow: clip;
 }
 
 body {
@@ -115,6 +124,146 @@ body {
   box-shadow: var(--shadow-panel), inset 0 1px 0 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 0 rgba(0, 0, 0, 0.22);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
+/* MET-009: Dense reading panels (History, Summary, Commitments, Agenda, Brain) enforce a high
+   readability floor so bright spreadsheets or documents never bleed through long text even when
+   the user turns the floating bar opacity slider down. */
+.panel-surface {
+  background:
+    linear-gradient(var(--glass-tint-white), var(--glass-tint-white)),
+    linear-gradient(
+      rgb(22 9 42 / clamp(0.88, calc(0.92 * var(--overlay-opacity-scale)), 0.98)),
+      rgb(22 9 42 / clamp(0.88, calc(0.92 * var(--overlay-opacity-scale)), 0.98))
+    ),
+    rgb(12 4 24 / clamp(0.86, calc(0.9 * var(--overlay-opacity-scale)), 0.98));
+  -webkit-backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
+  backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
+  border: 1px solid var(--color-hair);
+  box-shadow: var(--shadow-panel), inset 0 1px 0 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 0 rgba(0, 0, 0, 0.24);
+}
+/* MET-018: Clean styling for GFM Markdown tables inside summaries, History, and Q&A. */
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--color-hair);
+}
+.markdown thead th {
+  text-align: left;
+  font-weight: 600;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid var(--color-hair);
+  color: var(--color-ink);
+}
+.markdown tbody td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  vertical-align: top;
+  color: var(--color-ink);
+}
+.markdown tbody tr:last-child td {
+  border-bottom: none;
+}
+/* Streamdown markdown tables: refined card borders, opaque Copy/Download dropdown menus,
+   and a fully opaque fullscreen expand modal above the overlay chrome. */
+[data-streamdown='table-wrapper'] {
+  background: var(--color-sidebar);
+  border: 1px solid var(--color-hair);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+[data-streamdown='table-wrapper'] > div:last-child {
+  background: var(--color-glass-table-inner, rgba(16, 6, 34, 0.55));
+  border: 1px solid var(--color-hair-soft);
+  border-radius: var(--radius-md);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'],
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] thead th,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] thead th {
+  background: var(--color-popover);
+  color: var(--color-ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--color-hair-strong);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] tbody td,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] tbody td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--color-hair-soft);
+  vertical-align: top;
+  color: var(--color-ink);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] tbody tr:last-child td,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] tbody tr:last-child td {
+  border-bottom: none;
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] tbody tr:hover td,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] tbody tr:hover td {
+  background: var(--color-muted);
+}
+[data-streamdown='table-wrapper'] .relative > div.absolute,
+[data-streamdown='table-fullscreen'] .relative > div.absolute {
+  background: var(--color-popover);
+  border: 1px solid var(--color-hair-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+  color: var(--color-ink);
+  z-index: 60;
+  padding: var(--space-1);
+}
+[data-streamdown='table-wrapper'] .relative > div.absolute button,
+[data-streamdown='table-fullscreen'] .relative > div.absolute button {
+  color: var(--color-ink);
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 10px;
+}
+[data-streamdown='table-wrapper'] .relative > div.absolute button:hover,
+[data-streamdown='table-fullscreen'] .relative > div.absolute button:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+[data-streamdown='table-fullscreen'] {
+  z-index: 9999;
+  background: linear-gradient(180deg, var(--color-coach-surface-top), var(--color-coach-surface-bottom));
+  border-radius: var(--radius-outer);
+  border: 1px solid var(--color-hair-strong);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+[data-streamdown='table-fullscreen'] > div > div:first-child {
+  border-bottom: 1px solid var(--color-hair);
+  padding: 12px 16px;
+  gap: 8px;
+}
+[data-streamdown='table-fullscreen'] > div > div:last-child {
+  padding: 16px;
+}
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] {
+  font-size: 13px;
+  border: 1px solid var(--color-hair);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
 .glass-chip {
   background:
     linear-gradient(var(--glass-fill), var(--glass-fill)),
@@ -147,7 +296,7 @@ body {
 }
 .listening .glass,
 .listening .glass-strong {
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.55), inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
 }
 
 @keyframes panel-enter {
@@ -314,7 +463,8 @@ input::placeholder {
 }
 .rec-dot {
   position: relative;
-  animation: pulse-dot 1.1s ease-in-out infinite;
+  /* steps: the pulse stays, at about 11 composited frames a second instead of one per vsync. */
+  animation: pulse-dot 1.1s steps(6) infinite;
 }
 .rec-dot::before {
   content: '';

@@ -3,13 +3,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const captured = vi.hoisted(() => ({ writes: [] as Array<{ path: string; options: unknown }> }))
+const captured = vi.hoisted(() => ({
+  writes: [] as Array<{ path: string; options: unknown }>,
+  writesAtSpawn: [] as number[]
+}))
 
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
 vi.mock('./logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, auditLog: vi.fn() }))
 vi.mock('./mac-helper', () => ({ macHelperPresent: () => true, macHelperPath: () => 'metis-mac-helper-absent' }))
 vi.mock('node:child_process', () => ({
   spawn: () => {
+    captured.writesAtSpawn.push(captured.writes.length)
     throw new Error('spawn is not available in this test')
   }
 }))
@@ -31,13 +35,16 @@ const dirs: string[] = []
 afterEach(async () => {
   Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
   captured.writes.length = 0
+  captured.writesAtSpawn.length = 0
   await Promise.all(dirs.splice(0).map((d) => rm(d, { recursive: true, force: true })))
 })
 
 describe('apple speech temp audio (D9-12)', () => {
   it('writes the temp file owner-only (0o600)', async () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
-    await appleSpeechTranscribe(new Float32Array(160))
+    await expect(appleSpeechTranscribe(new Float32Array(160))).rejects.toThrow('spawn is not available')
+    // The file is already there, with its rights, when the helper process is started.
+    expect(captured.writesAtSpawn).toEqual([1])
     expect(captured.writes).toHaveLength(1)
     expect(captured.writes[0].path).toMatch(/metis-apple-speech-.*\.wav$/)
     expect(captured.writes[0].options).toMatchObject({ mode: 0o600 })

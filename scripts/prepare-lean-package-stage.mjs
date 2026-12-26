@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { inventoryCoreFiles, packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
+import {
+  inventoryCoreFiles,
+  packageInventoryIdentity,
+  signedPayloadPaths,
+  validatePackageInventory
+} from './lib/package-inventory.mjs'
+import { prebuiltRelative, stageOcrAddon } from './lib/ocr-core-targets.mjs'
 import { copyContainedTree } from './lib/contained-tree-copy.mjs'
 import { removeKnownLeanPackagePlaceholders } from './lib/lean-package-stage.mjs'
 
@@ -30,10 +36,14 @@ if (!electronVersion || electronVersion !== packageJson.devDependencies?.electro
 }
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
 if (!/^[a-f0-9]{40}$/.test(sourceCommit)) fail('git did not return a full source commit')
-const sourceChanges = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
-  cwd: ROOT,
-  encoding: 'utf8'
-}).trim()
+const sourceChanges = execFileSync(
+  'git',
+  ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude)native/ocr-core/prebuilt'],
+  {
+    cwd: ROOT,
+    encoding: 'utf8'
+  }
+).trim()
 if (sourceChanges)
   fail('candidate inventory requires a clean source checkout so sourceCommit identifies the built source')
 
@@ -41,6 +51,8 @@ const stageRoot = join(ROOT, 'build', 'lean-stage')
 const resourcesRoot = join(stageRoot, 'resources')
 await rm(stageRoot, { recursive: true, force: true })
 await mkdir(resourcesRoot, { recursive: true })
+
+const SCRAP_BASENAME_RE = /^(?:\.DS_Store|Thumbs\.db|__tests__|__fixtures__|__mocks__)$|\.(?:test|spec)\.[^.]+$/i
 
 async function copyTree(sourceRelative, destinationRelative = sourceRelative) {
   const source = join(ROOT, sourceRelative)
@@ -55,6 +67,8 @@ async function copyTree(sourceRelative, destinationRelative = sourceRelative) {
   if (stat.isDirectory()) {
     await mkdir(destination, { recursive: true })
     for (const name of await readdir(source)) {
+      if (SCRAP_BASENAME_RE.test(name)) continue
+      if (sourceRelative === 'resources/vcredist' && name.toLowerCase() === 'readme.md') continue
       await copyTree(join(sourceRelative, name), join(destinationRelative, name))
     }
     return
@@ -70,17 +84,39 @@ await copyTree('intelligence/dist', 'intelligence')
 await copyTree('build/managed-config.example.json', 'managed-config.example.json')
 await copyTree('build/managed-config.enterprise.example.json', 'managed-config.enterprise.example.json')
 await copyTree('build/icon.png', 'icon.png')
+await copyTree('build/teams-notice-logo.png', 'teams-notice-logo.png')
 await copyTree('build/tray', 'tray')
 await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
-// G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert), launched by powershell.exe -File.
+// G24: the Windows dictation helper (UI Automation focus snapshot + SendInput insert) and the hold-to-talk key script
+// (metis-keywatch.ps1, the second way on Windows), both launched by powershell.exe -File.
 await copyTree('resources/win-ax', 'win-ax')
+// The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
+await copyTree('resources/win-ocr', 'win-ocr')
+// The on-device OCR addon for this OS and arch. It lives beside the crate (native/ocr-core/prebuilt)
+// so the factory diff keeps the binary. A missing, empty, or wrong-arch file fails the stage.
+const ocrTarget = `${platform}-${arch}`
+const ocrName = `ocr-core.${ocrTarget}.node`
+const ocrRelative = prebuiltRelative(ocrTarget)
+const ocrSource = join(ROOT, ocrRelative)
+const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
+try {
+  const ocrStat = await lstat(ocrSource)
+  ocrProbe.isFile = ocrStat.isFile()
+  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
+  ocrProbe.size = ocrStat.size
+  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) ocrProbe.bytes = await readFile(ocrSource)
+} catch {
+  // Missing is a failed stage for every Rust target. The decision names the build command.
+}
+const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
+if (ocrDecision.action === 'fail') fail(ocrDecision.message)
+await copyTree(ocrRelative, join('ocr-core', ocrName))
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')
 await copyTree('resources/runtime-trust/acquisition-receipt.json', 'runtime-trust/acquisition-receipt.json')
 await copyTree('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')
 await copyTree('skills', 'skills')
-await copyTree('build/cloudflare-embed', 'cloudflare-embed')
 // The build-embedded Operator enrolment blob (scripts/embed-operator-enroll-token.mjs). Empty (a .gitkeep that
 // is removed below) on a build with no token, which then enrols through SSO only; otherwise the AES-GCM
 // blob enroll.json, inventoried like every other staged core file and checked by
@@ -88,18 +124,21 @@ await copyTree('build/cloudflare-embed', 'cloudflare-embed')
 await copyTree('build/operator-embed', 'operator-embed')
 await copyTree('resources/operator', 'operator')
 await copyTree('resources/license-lease', 'license-lease')
-await copyTree(`resources/ffmpeg/${targetFolder}`, `ffmpeg/${targetFolder}`)
-await copyTree('resources/ffmpeg/manifest.json', 'ffmpeg/manifest.json')
-await copyTree('resources/ffmpeg/LICENSE.LGPL-2.1.txt', 'ffmpeg/LICENSE.LGPL-2.1.txt')
-await copyContainedTree(
-  join(ROOT, 'resources', 'managed-node', managedNodeFolder),
-  join(resourcesRoot, 'managed-node', managedNodeFolder),
-  { allowSymlinkTargetsWithin: join(ROOT, 'resources', 'managed-node', managedNodeFolder) }
-)
+const stagedManagedNodeDir = join(resourcesRoot, 'managed-node', managedNodeFolder)
+await copyContainedTree(join(ROOT, 'resources', 'managed-node', managedNodeFolder), stagedManagedNodeDir, {
+  allowSymlinkTargetsWithin: join(ROOT, 'resources', 'managed-node', managedNodeFolder)
+})
+// Prune build-time C++ headers and docs from the staged portable Node runtime (~65 MB unpacked on macOS).
+// Keep LICENSE, .node-version, bin/, and lib/ so runtime execution and legal notices remain intact.
+for (const unusedNodeEntry of ['include', 'share', 'CHANGELOG.md', 'README.md']) {
+  await rm(join(stagedManagedNodeDir, unusedNodeEntry), { recursive: true, force: true })
+}
 if (platform === 'darwin') {
   await copyTree('resources/mac-helper', 'mac-helper')
 } else {
   await copyTree('resources/vcredist', 'vcredist')
+  // The small Windows program (scripts/build-win-helper.mjs). A missing file fails the stage.
+  await copyTree('resources/win-helper', 'win-helper')
 }
 await removeKnownLeanPackagePlaceholders(resourcesRoot)
 
@@ -108,11 +147,7 @@ await writeFile(packageProfilePath, '{"schema":1,"profile":"lean"}\n', { flag: '
 
 // Installer signing rewrites executable files. Their presence and platform shape are checked against
 // the existing signed-sidecar gates; the immutable core inventory records stable staged resources.
-const signedPayloads = new Set([
-  `ffmpeg/${targetFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`,
-  `managed-node/${managedNodeFolder}/${platform === 'win32' ? 'node.exe' : 'bin/node'}`,
-  ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
-])
+const signedPayloads = new Set(signedPayloadPaths(platform, arch))
 const allCoreFiles = await inventoryCoreFiles(resourcesRoot)
 const coreFiles = allCoreFiles.filter((file) => !signedPayloads.has(file.path))
 const inventory = {

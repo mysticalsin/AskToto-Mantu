@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, memo, type ReactNode } from 'react'
 import {
   Image,
   CornerDownLeft,
   X,
   Eye,
   EyeOff,
-  ChevronUp,
   ChevronDown,
   ChevronLeft,
   AudioLines,
@@ -15,25 +14,32 @@ import {
   Play,
   Square,
   Brain,
-  FileSearch
+  FileSearch,
+  Mic
 } from 'lucide-react'
 import { MantuMark } from './MantuMark'
 import { ModePicker } from './ModePicker'
 import { InlineOrb } from './AgentStatus'
 import { modeLabel, type ConversationMode, type CustomMode } from '@shared/ipc'
-import { formatScreenFreshness } from '@shared/perception'
 import { accelLabel } from '../lib/keys'
+import { preloadView } from '../lib/lazy-views'
 import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/listen'
-import { ScreenRepairButton } from './ScreenPermissionRow'
+import { heardLiveChipTitle } from '../lib/heard-live-chip-title'
+import { CaptureRightFix } from './CaptureRightRow'
 import { ObsidianOrb } from './ObsidianOrb'
+import { GlassOrb } from './GlassOrb'
+import { ChristmasGarland } from './ChristmasGarland'
 import { JarvisOrbButton } from './JarvisOrbButton'
+import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
-import { overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
+import { overlayUsesGlassOrb, overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
+import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
 
 /** Single source of truth for toolbar icon stroke — prevents per-icon drift. */
 const ICON_STROKE = 1.85
 
 import { answerBodyMaxHeight } from '../lib/bar-answer-height'
+import { sharedTooltipGroup } from '../lib/luxury-motion'
 
 export { answerBodyMaxHeight }
 
@@ -84,49 +90,10 @@ export const ElapsedClock = memo(function ElapsedClock({
   )
 })
 
-/** A capture this old is no longer "fresh" enough to vouch for — past this, the chip hides itself
- *  rather than sit there reading "Seen 300s ago" for the rest of the meeting. */
-const SCREEN_FRESHNESS_MAX_AGE_MS = 60_000
-
-/** Screen-capture freshness chip ("Seen 0.3s ago") — owns its own 500ms tick, same pattern as
- *  ElapsedClock above. Previously this ticked via App-level state (setInterval + setState in App.tsx),
- *  which re-rendered the ENTIRE App tree (including Bar's ~500-line JSX and whichever body was mounted)
- *  every half second for as long as a screen-grounded answer was showing. Isolating the tick here means
- *  it only ever re-renders this one chip. Renders nothing when capturedAt is null/undefined (no
- *  screen-grounded answer active right now) OR once the capture has aged past SCREEN_FRESHNESS_MAX_AGE_MS
- *  — it reappears the instant a NEW capture lands, since `stale` is re-derived from the fresh capturedAt
- *  prop + Date.now() on every render, not counted up independently. */
-const ScreenFreshnessChip = memo(function ScreenFreshnessChip({
-  capturedAt
-}: {
-  capturedAt?: number | null
-}): JSX.Element | null {
-  const [, setTick] = useState(0)
-  const stale = capturedAt == null || Date.now() - capturedAt > SCREEN_FRESHNESS_MAX_AGE_MS
-  useEffect(() => {
-    if (capturedAt == null) return
-    // Once stale, further ticking would only ever re-confirm "still nothing to show" — the chip is
-    // already unmounted below — so the interval stops here instead of ticking uselessly for the rest
-    // of the meeting. A fresh capturedAt (new capture) re-runs this effect and starts a new interval.
-    if (stale) return
-    const iv = setInterval(() => setTick((t) => t + 1), 500)
-    return () => clearInterval(iv)
-  }, [capturedAt, stale])
-  if (stale) return null
-  return (
-    <span className="flex flex-none items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px] text-[color:var(--color-ink-2)]">
-      <span className="h-[6px] w-[6px] rounded-full bg-[var(--color-accent)]" />
-      <Eye size={11} strokeWidth={ICON_STROKE} />
-      {/* tabular-nums + a min-width reserve enough stable space for the widest state ("Seen 0.3s ago") so
-          the once-a-second re-render (now/0.3s/59s ago, etc.) never nudges this chip's width and causes
-          the toolbar around it to micro-reflow. */}
-      <span className="inline-block min-w-[13ch] tabular-nums">{formatScreenFreshness(capturedAt)}</span>
-    </span>
-  )
-})
-
 export interface BarProps {
   value: string
+  /** Onboarding demo only: the box shows its text but cannot be edited. */
+  readOnlyInput?: boolean
   onChange: (v: string) => void
   onSubmit: () => void
   onStop: () => void
@@ -145,13 +112,11 @@ export interface BarProps {
   noSpeechWarning?: boolean
   /** Renderer-local actual recognizer/model and safe language mode. */
   recognizerStatus?: RecognizerStatus | null
-  /** Pause suspends capture without ending the meeting; Stop (onToggleListen) ends it. Distinct actions. */
+  /** Pause does not end the meeting. onToggleListen ends it. The busy X only calls onStop. */
   onTogglePause: () => void
   onCapture: () => void
   capturing: boolean
-  /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default) —
-   *  passed down from App so the Capture tooltip never shows a stale/hardcoded binding once the user
-   *  rebinds or clears it in Settings → Shortcuts. */
+  /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default), passed down from App so the Capture tooltip never shows a stale/hardcoded binding once the user rebinds or clears it in Settings → Shortcuts. */
   captureAccel: string
   onSettings: () => void
   onHistory: () => void
@@ -201,9 +166,6 @@ export interface BarProps {
   onTranscript?: () => void
   /** Whether the live transcript panel is currently shown, so the button label reads Hide vs Show. */
   transcriptShown?: boolean
-  /** Start a fresh meeting (ends + saves the current one). Not rendered on the listening
-   *  toolbar row — that row is already a meeting. Review / History / after Stop keep the action. */
-  onNewMeeting?: () => void
   /** When true, calling prewarmCapture() on input focus is permitted (pass visionReady && screenAsk). */
   canPrewarm?: boolean
   /** Deep-thinking toggle (settings.thinkingMode === 'always') — forces every answer to the deepest model. */
@@ -214,6 +176,12 @@ export interface BarProps {
   /** True only when the Spotlight Ref Dust agent is configured. The control stays visible when false
    *  so the feature remains discoverable; its label and existing unavailable path explain setup. */
   spotlightReady?: boolean
+  /** Press-speak-write state for the input row Mic button. */
+  speakingToWrite?: 'idle' | 'listening' | 'transcribing' | 'error'
+  /** Optional status or error tooltip text for the input row Mic button. */
+  speakToWriteMessage?: string | null
+  /** Toggles press-speak-write capture directly into the Bar input. */
+  onToggleSpeakToWrite?: () => void
 }
 
 /** A centered toolbar icon: muted by default, accent-2 when active, danger when flagged.
@@ -223,6 +191,9 @@ export interface BarProps {
  *  than the native `title` attribute; `aria-label` keeps it accessible to screen readers. */
 function IconTool({
   title,
+  status,
+  ariaLabel,
+  nativeTitle,
   onClick,
   onMouseEnter,
   onMouseDown,
@@ -236,9 +207,13 @@ function IconTool({
   edgeLeft,
   disabled,
   meetingStart,
+  ariaPressed,
   children
 }: {
   title: string
+  status?: string
+  ariaLabel?: string
+  nativeTitle?: string
   onClick: () => void
   /** Optional hover hook — used by the Capture tool to pre-warm the OS capture pipeline at the one
    *  moment screen intent is actually signalled (MQA-236: never on text-input focus). */
@@ -267,22 +242,55 @@ function IconTool({
   // "managed" reason stays visible instead of the control just silently doing nothing.
   disabled?: boolean
   meetingStart?: boolean
+  /** Pressed state for a two-state control. The screen-share eye uses this: off stays in the share. */
+  ariaPressed?: boolean
   children: ReactNode
 }): JSX.Element {
+  const [tipDelay, setTipDelay] = useState(0)
+  const tipOpenRef = useRef(false)
+  const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (tipTimerRef.current) clearTimeout(tipTimerRef.current)
+      if (tipOpenRef.current) sharedTooltipGroup.leave()
+    },
+    []
+  )
+  const onTipEnter = (): void => {
+    const delay = sharedTooltipGroup.enter()
+    setTipDelay(delay)
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current)
+    tipTimerRef.current = setTimeout(() => {
+      tipOpenRef.current = true
+      sharedTooltipGroup.opened()
+    }, delay)
+  }
+  const onTipLeave = (): void => {
+    if (tipTimerRef.current) {
+      clearTimeout(tipTimerRef.current)
+      tipTimerRef.current = null
+    }
+    if (tipOpenRef.current) {
+      tipOpenRef.current = false
+      sharedTooltipGroup.leave()
+    }
+  }
   return (
-    <div className="group relative inline-flex">
+    <div className="group relative inline-flex" onMouseEnter={onTipEnter} onMouseLeave={onTipLeave}>
       <button
         type="button"
-        aria-label={title}
+        title={nativeTitle}
+        aria-label={ariaLabel ?? title}
         aria-haspopup={ariaHasPopup ? 'menu' : undefined}
         aria-expanded={ariaExpanded}
+        aria-pressed={ariaPressed}
         disabled={disabled}
         data-metis-meeting-start={meetingStart ? '' : undefined}
         onClick={onClick}
         onMouseEnter={onMouseEnter}
         onMouseDown={onMouseDown}
         className={[
-          'no-drag focus-ring peer grid place-items-center rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.92]',
+          'no-drag focus-ring peer grid place-items-center rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.97]',
           rainbow ? 'rainbow-ring' : '',
           disabled ? 'cursor-not-allowed opacity-40' : '',
           danger && active
@@ -303,17 +311,18 @@ function IconTool({
           on-screen and clear of "Ask anything…" above, at the cost of a couple of px tucked over the
           icon's own padding — invisible in practice since the cursor is already on the icon on hover. */}
       <span
+        style={{ transitionDelay: `${tipDelay}ms` }}
         className={[
           'pointer-events-none absolute top-1.5 z-20 -translate-y-full whitespace-nowrap rounded-lg bg-black/90 px-2.5 py-0.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 peer-focus-visible:opacity-100',
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
         ].join(' ')}
       >
-        {title}
+        {status ? `${title}: ${status}` : title}
       </span>
     </div>
   )
 }
-
+const transcriptLabel = (shown?: boolean): string => (shown ? 'Hide the live transcript' : 'Show the live transcript')
 export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -327,12 +336,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   const [modeOpen, setModeOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement>(null)
   const modePopoverRef = useRef<HTMLDivElement>(null)
-  // The outer wrapper is the popover's actual positioned ancestor (it renders as a sibling of
-  // .aw-widget, not inside it) — modeAnchorLeft is computed against this, not the viewport.
-  const wrapRef = useRef<HTMLDivElement>(null)
-  // Horizontal anchor (px from wrapRef's left edge) for the popover below, measured off modeRef's real
-  // position so it originates from the icon that opens it instead of centering under the whole bar.
-  const [modeAnchorLeft, setModeAnchorLeft] = useState<number | null>(null)
   useEffect(() => {
     if (!modeOpen) return
     const onDown = (e: MouseEvent): void => {
@@ -384,42 +387,21 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     }
   }, [modeOpen])
 
-  // Move focus into the popover the moment it opens, so Tab order and screen-reader focus start
-  // inside the menu instead of staying stranded on the trigger.
+  // Move focus into the popover on open so Tab order and screen-reader focus start inside the menu.
   useEffect(() => {
     if (!modeOpen) return
     modePopoverRef.current?.querySelector('button')?.focus()
   }, [modeOpen])
-
-  // Anchor the popover horizontally to the Mode icon's real position rather than the bar's center —
-  // useLayoutEffect so this lands before paint (no visible snap from a fallback center position).
-  // Clamped against the popover's own measured width so a long custom-mode list can never push it past
-  // the bar's edges even though modeRef itself sits well left of center.
-  useLayoutEffect(() => {
-    if (!modeOpen) return
-    const place = (): void => {
-      const iconRect = modeRef.current?.getBoundingClientRect()
-      const wrapRect = wrapRef.current?.getBoundingClientRect()
-      if (!iconRect || !wrapRect) return
-      const iconCenter = iconRect.left + iconRect.width / 2 - wrapRect.left
-      const half = (modePopoverRef.current?.offsetWidth ?? 0) / 2
-      const margin = 8
-      setModeAnchorLeft(Math.min(Math.max(iconCenter, half + margin), wrapRect.width - half - margin))
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [modeOpen])
+  const closeModeThen = (fn: () => void) => (): void => {
+    setModeOpen(false)
+    fn()
+  }
 
   // When a body is present the bar EXPANDS into one surface (big input → body → toolbar at the bottom).
   const expanded = !!props.body
   const hasAnswer = props.hasAnswer ?? expanded
 
-  // Row 1 and the toolbar row are memoized ELEMENTS: `body` gets a fresh reference on every RAF-batched
-  // stream flush (up to 60/sec while an answer streams), which defeats Bar's outer memo — without these,
-  // every flush rebuilt and reconciled ~50 chrome elements (9 IconTools, input, pills) whose state never
-  // changes mid-stream. Stable element identity here makes React bail out of both subtrees, so a flush
-  // only reconciles the body slot. Same isolation philosophy as ScreenFreshnessChip/ElapsedClock above.
+  // Memoize Row 1 and toolbar elements so 60fps streaming body flushes skip reconciling static chrome.
   const inputRow = useMemo(
     () => (
       <div
@@ -427,7 +409,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           'flex items-center gap-3 px-5', // no padding/size tween: each frame would resize the window (C32)
           expanded ? 'border-b border-[var(--color-hair-soft)]' : ''
         ].join(' ')}
-        style={{ paddingTop: expanded ? 11 : 5, paddingBottom: expanded ? 11 : 5 }}
+        style={{ paddingTop: expanded ? 12 : 4, paddingBottom: expanded ? 12 : 4 }}
       >
         {/* Back arrow — far left of the input row when an answer is open and onBack is provided */}
         {hasAnswer && props.onBack && (
@@ -442,36 +424,20 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           </button>
         )}
 
-        {/* Screen-freshness chip (e.g. 'Seen 0.3s ago') — real screen-capture age; ticks itself every
-              500ms (see ScreenFreshnessChip above) so it never reads stale. */}
-        <ScreenFreshnessChip capturedAt={props.screenCapturedAt} />
-
-        {/* "Heard live" chip — sibling of the screen-freshness chip above (same pill styling), driven
-              directly by the real listening state (props.listening, sourced from useListen()'s live audio
-              pipeline) rather than a separate signal. Kept as its own chip instead of merged into
-              contextLabel because the two facts are independent: a screen can be stale while audio is
-              live, or vice versa — a single chip could only ever show one of them at a time. */}
+        {/* "Heard live" chip — driven directly by live listening state (props.listening).
+            Screen freshness ("Seen Ns ago") pill removed per owner request to keep the bar uncluttered. */}
         {props.listening && (
           <span
             // Degraded capture (mic-only / no-mic) turns the chip amber with the honest label — the
             // deliberate no-live-banner design stays (nothing new appears, nothing interrupts), but the
             // one piece of persistent chrome that said "Heard live" stops claiming a side it isn't
-            // capturing. Tooltip carries the full platform-aware cause + fix (e.g. Screen Recording).
-            title={
-              !props.paused
-                ? [
-                    props.captureDegraded?.note ?? null,
-                    props.captureHealth
-                      ? `Live microphone: ${props.captureHealth.selectionOutcome}; input ${props.captureHealth.inputSampleRate ?? 'unknown'} Hz, ${props.captureHealth.inputChannelCount ?? 'unknown'} channel(s) → 16 kHz processing. Settings meter is preflight only.`
-                      : null,
-                    props.recognizerStatus
-                      ? `Transcription: ${props.recognizerStatus.model ?? `${props.recognizerStatus.engine} starting`}; language ${props.recognizerStatus.languageMode}${props.recognizerStatus.language ? ` (${props.recognizerStatus.language})` : ''}${props.recognizerStatus.requestedLanguage ? `; requested (${props.recognizerStatus.requestedLanguage})` : ''}.`
-                      : null
-                  ]
-                    .filter(Boolean)
-                    .join(' ') || undefined
-                : undefined
-            }
+            // capturing. A plain capture note stays on the hover. Anything else is one sentence.
+            title={heardLiveChipTitle({
+              paused: props.paused,
+              captureDegraded: props.captureDegraded,
+              selectionOutcome: props.captureHealth?.selectionOutcome,
+              noSpeechWarning: props.noSpeechWarning
+            })}
             className={[
               'flex flex-none items-center gap-1 rounded-full bg-white/[0.05] px-2 py-0.5 text-[11px]',
               !props.paused &&
@@ -493,7 +459,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 <span className="h-[6px] w-[6px] rounded-full bg-[color:var(--color-warn)]" />
                 <AudioLines size={11} strokeWidth={ICON_STROKE} />
                 {props.captureDegraded.side === 'them' ? 'Mic only' : 'No mic'}
-                {props.captureDegraded.repair && <ScreenRepairButton />}
+                {props.captureDegraded.permission && <CaptureRightFix right="meetingAudio" />}
               </>
             ) : props.captureHealth?.selectionOutcome === 'unavailable' ? (
               <>
@@ -526,48 +492,90 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         <input
           ref={inputRef}
           value={props.value}
+          readOnly={props.readOnlyInput}
+          aria-readonly={props.readOnlyInput || undefined}
           onChange={(e) => props.onChange(e.target.value)}
-          // MQA-236: focusing the box to TYPE must not touch the screen — prewarmCapture() takes a
-          // real frame ('prewarm' capture in main). The warm now rides hovering the Capture button,
-          // the one place screen intent is actually signalled before the click.
+          // MQA-236: focusing the box to TYPE must not touch the screen (prewarmCapture() takes a real frame); the warm rides hovering the Capture button, the one place screen intent is signalled before the click.
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
               e.preventDefault()
-              props.onSubmit()
+              if (!e.repeat) props.onSubmit() // held Return asks once; its repeat would resend the empty box
             }
           }}
           placeholder={
-            // State-driven (Cluely-style): a live meeting reframes it around the conversation; after an
-            // answer it invites a follow-up; idle it points at the screen.
-            props.listening
-              ? hasAnswer
-                ? 'Ask a follow-up about the meeting…'
-                : 'Ask anything about the meeting'
-              : hasAnswer
-                ? 'Ask a follow-up…'
-                : 'Ask anything about your screen'
+            // State-driven: live speak-to-write feedback takes precedence, then meeting/follow-up/idle copy.
+            props.speakingToWrite === 'listening'
+              ? 'Listening... speak now, click mic to write'
+              : props.speakingToWrite === 'transcribing'
+                ? 'Writing what you said...'
+                : props.speakingToWrite === 'error'
+                  ? props.speakToWriteMessage || 'Could not transcribe speech. Click mic to try again.'
+                  : props.listening
+                    ? hasAnswer
+                      ? 'Ask a follow-up about the meeting…'
+                      : 'Ask anything about the meeting'
+                    : hasAnswer
+                      ? 'Ask a follow-up…'
+                      : 'Ask anything to Métis!'
           }
           spellCheck={false}
           aria-label="Ask Métis anything"
           className={[
-            // Brighter tier + a drop-shadow on the placeholder (same fix already applied to the
-            // QuickActions hint) — "Ask anything…" pops clearly over any desktop, light or dark.
-            'no-drag focus-ring font-body min-w-0 flex-1 bg-transparent tracking-[-0.01em] text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-2)] placeholder:[text-shadow:0_1px_3px_rgba(0,0,0,0.65)] caret-[var(--color-accent-2)]',
-            expanded ? 'text-[18px] font-[450]' : 'text-[15px] font-[450]'
+            // The .aw-widget scrim is what keeps this text readable.
+            'no-drag focus-ring font-body min-w-0 flex-1 bg-transparent tracking-[-0.01em]',
+            'text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-2)] caret-[var(--color-accent-2)]',
+            expanded ? 'aw-ask-input aw-ask-input--expanded' : 'aw-ask-input'
           ].join(' ')}
         />
 
-        {props.busy ? (
+        {!props.readOnlyInput && (
           <button
             type="button"
-            title={props.listening ? 'Stop & end meeting' : 'Stop'}
-            aria-label={props.listening ? 'Stop and end meeting' : 'Stop'}
-            // While a meeting is live this is the big, obvious control in the bar — it must end the
-            // meeting (same path as the toolbar's rec-dot / Square Stop), not just cancel whatever
-            // answer happens to be streaming. Cancelling-only here silently ate the click: the stream
-            // stopped, the button reverted to "Ask", and the meeting kept running with no summary.
-            // Outside a meeting this button has no "end" concept, so it keeps the plain stream-cancel.
-            onClick={props.listening ? props.onToggleListen : props.onStop}
+            data-bar-speak-to-write={props.speakingToWrite ?? 'idle'}
+            aria-label={props.speakingToWrite === 'listening' ? 'Stop Speak to Text' : 'Speak to Text'}
+            aria-pressed={props.speakingToWrite === 'listening'}
+            disabled={props.speakingToWrite === 'transcribing'}
+            title={
+              props.speakingToWrite === 'listening'
+                ? 'Listening... click to stop Speak to Text'
+                : props.speakingToWrite === 'transcribing'
+                  ? 'Writing what you said...'
+                  : props.speakingToWrite === 'error'
+                    ? props.speakToWriteMessage || 'Could not transcribe speech. Click to try again.'
+                    : 'Speak to Text: press, speak, and Métis writes for you'
+            }
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => props.onToggleSpeakToWrite?.()}
+            className={[
+              'no-drag focus-ring flex-none grid h-[38px] w-[38px] place-items-center rounded-[10px] border transition-colors duration-[var(--duration-hover)]',
+              props.speakingToWrite === 'listening'
+                ? 'border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] text-[color:var(--color-danger)] animate-pulse'
+                : props.speakingToWrite === 'error'
+                  ? 'border-[var(--color-warn)]/40 bg-[var(--color-warn)]/10 text-[color:var(--color-warn)]'
+                  : props.speakingToWrite === 'transcribing'
+                    ? 'cursor-wait border-[var(--color-hair-soft)] bg-white/[0.04] text-[color:var(--color-accent-2)]'
+                    : 'border-transparent bg-white/[0.04] text-[color:var(--color-ink-3)] hover:bg-white/[0.08] hover:text-[color:var(--color-ink)]'
+            ].join(' ')}
+          >
+            {props.speakingToWrite === 'transcribing' ? (
+              <InlineOrb kind="working" />
+            ) : props.speakingToWrite === 'listening' ? (
+              <Square size={14} strokeWidth={ICON_STROKE} fill="currentColor" />
+            ) : (
+              <Mic size={16} strokeWidth={ICON_STROKE} />
+            )}
+          </button>
+        )}
+
+        {props.busy ? (
+          // Cancels the in-flight answer. It does not end the meeting.
+          // Listening or idle, this click is onStop and the name stays Stop.
+          // A person can dismiss a bad answer and keep the meeting.
+          <button
+            type="button"
+            title="Stop"
+            aria-label="Stop"
+            onClick={props.onStop}
             className="no-drag focus-ring grid h-[38px] w-[46px] place-items-center rounded-[10px] border border-[var(--color-danger)]/30 bg-[var(--color-danger-soft)] text-[color:var(--color-danger)] hover:bg-[var(--color-danger)]/20"
           >
             <X size={18} />
@@ -578,7 +586,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             type="button"
             title={`Ask (${accelLabel('Return')})`}
             aria-label="Ask"
-            onClick={props.onSubmit}
+            onClick={() => {
+              inputRef.current?.focus()
+              props.onSubmit()
+            }}
             className="aw-fill no-drag focus-ring flex-none grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]"
           >
             <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />
@@ -596,14 +607,16 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.captureDegraded,
       props.captureHealth,
       props.noSpeechWarning,
-      props.recognizerStatus,
       props.value,
+      props.readOnlyInput,
       props.onChange,
       props.canPrewarm,
       props.onSubmit,
       props.busy,
-      props.onToggleListen,
-      props.onStop
+      props.onStop,
+      props.speakingToWrite,
+      props.speakToWriteMessage,
+      props.onToggleSpeakToWrite
     ]
   )
 
@@ -614,14 +627,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         data-bar-toolbar
         data-bar-listening={props.listening ? 'true' : 'false'}
       >
-        {/* The Mantu mark IS the logo → opens Settings. Locked circle: Listen chrome
-              may expand the Bar, but this M must not flatten, stretch, or clip into a bar. */}
+        {/* Mantu mark → Settings. Locked circle so Listen chrome never flattens or clips it. */}
         <button
           type="button"
           title="Settings"
           aria-label="Settings"
           data-bar-mark
-          onClick={props.onSettings}
+          onClick={closeModeThen(props.onSettings)}
           className="aw-bar-mark no-drag focus-ring"
         >
           <span className="aw-bar-mark__disk aw-mark-glow">
@@ -644,20 +656,18 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           >
             {props.capturing ? <InlineOrb kind="working" /> : <Image size={19} strokeWidth={ICON_STROKE} />}
           </IconTool>
-          {/* Spotlight Ref stays visible so users can discover it before configuring Dust. The
-                unavailable click path names the required setup instead of silently hiding the tool. */}
+          {/* Stays visible before Dust is set up. Connect Dust is a status, not the action name. */}
           <IconTool
-            title={props.spotlightReady ? 'Spotlight Ref' : 'Spotlight Ref · Connect Dust in Settings'}
+            title="Find similar past deals"
+            status={props.spotlightReady ? undefined : 'Connect Dust'}
             onClick={() => props.onSpotlightRef?.()}
           >
             <FileSearch size={19} strokeWidth={ICON_STROKE} />
           </IconTool>
-          {/* Mode — click opens a popover (ModePicker) to switch directly, Cluely-style. The popover
-                itself renders OUTSIDE .aw-widget (see below `.aw-widget`'s closing tag) because this
-                widget has overflow:hidden for its rounded-corner blur backdrop, which would otherwise
-                clip the popover. The tooltip shows the CURRENT mode name (e.g. "General"), matching
-                Cluely's own hover behavior, rather than a generic description. */}
-          <div ref={modeRef}>
+          {/* Mode: click opens the ModePicker popover. It renders OUTSIDE .aw-widget (see its closing tag)
+                because the widget has overflow:hidden for the rounded blur backdrop, which would clip it.
+                The tooltip shows the CURRENT mode name. */}
+          <div ref={modeRef} className="flex items-center">
             <IconTool
               title={modeLabel(props.mode, props.customModes)}
               onClick={() => setModeOpen((o) => !o)}
@@ -669,21 +679,21 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <LayoutGrid size={19} strokeWidth={ICON_STROKE} />
             </IconTool>
           </div>
-          {/* Deep thinking — forces every answer to the strongest model (settings.thinkingMode 'always').
-                The spinning rainbow ring makes the "on" state unmistakable at a glance. */}
+          {/* Deep thinking: every answer uses the strongest model; the rainbow ring marks "on". */}
           <IconTool
-            title={props.thinkingOn ? 'Deep thinking on' : 'Deep thinking off'}
+            title={
+              props.thinkingOn ? 'Deep thinking on: slower, more careful answers' : 'Deep thinking off: quicker answers'
+            }
             onClick={() => props.onToggleThinking?.()}
             active={props.thinkingOn}
             rainbow={props.thinkingOn}
           >
             <Brain size={19} strokeWidth={ICON_STROKE} />
           </IconTool>
-          {/* Window visibility on a shared/recorded screen (contentProtection). Hidden by default —
-                the invisible-copilot identity — so EyeOff (hidden) is the muted resting state. Eye
-                (visible) is the exceptional, attention-worthy state where others CAN see the overlay, so
-                it lights with danger as an at-a-glance "you're exposed" cue. Separate from Private View
-                (whether Métis captures YOUR screen), which lives in Settings → Privacy. */}
+          {/* Window visibility on a shared/recorded screen (contentProtection). The eye defaults off:
+                onboarding and the bar stay in the share, with no hide rainbow. Pressing it on hides the
+                window and lights the control. Separate from Private View (whether Métis captures YOUR
+                screen), which lives in Settings → Privacy. */}
           {/* MQA-036: this button toggles contentProtection ("can other people see the Métis overlay in
                 a screen share"), NOT privateView ("can Métis see YOUR screen") — two different settings
                 keys. It was labelled "Private view", the exact name of the OTHER control in
@@ -699,8 +709,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                   : 'Visible in screen share. Click to hide Métis.'
             }
             onClick={props.onToggleStealth}
-            active={!props.stealth}
-            danger
+            active={props.stealth}
+            ariaPressed={props.stealth}
             disabled={props.stealthLocked}
           >
             {props.stealth ? (
@@ -710,15 +720,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             )}
           </IconTool>
           <span className="h-5 w-px bg-[var(--color-hair-soft)]" />
-          <IconTool
-            title={props.listening ? 'End meeting & get summary' : 'Start listening'}
-            onClick={props.onToggleListen}
-            active={props.listening}
-            danger
-            cyanIdle
-            meetingStart={!props.listening}
-          >
-            {props.listening ? (
+          {props.listening ? (
+            <span
+              data-bar-recording
+              role="img"
+              aria-label={props.paused ? 'Recording paused' : 'Recording'}
+              className="no-drag grid place-items-center rounded-[10px] p-1"
+            >
               <span
                 className={[
                   'h-[12px] w-[12px] rounded-full rec-dot',
@@ -727,10 +735,19 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                     : 'bg-[var(--color-danger)] shadow-[0_0_8px_var(--color-danger)]'
                 ].join(' ')}
               />
-            ) : (
+            </span>
+          ) : (
+            <IconTool
+              title="Start listening"
+              onClick={props.onToggleListen}
+              onMouseEnter={() => void preloadView('copilot')}
+              onMouseDown={() => void preloadView('copilot')}
+              cyanIdle
+              meetingStart
+            >
               <AudioLines size={19} strokeWidth={ICON_STROKE} />
-            )}
-          </IconTool>
+            </IconTool>
+          )}
         </div>
 
         {/* Right reserved slots. Listening is already a meeting: no "+ New meeting" here
@@ -744,12 +761,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 pausedMs={props.pausedMs ?? 0}
                 pausedAt={props.pausedAt ?? null}
               />
-              {/* Pause suspends capture (mic + system audio stay warm, nothing is finalized/saved) —
-                      distinct from Stop (the danger rec-dot in the tools cluster), which ends the meeting. */}
+              {/* Pause suspends capture. The mic and system audio stay warm, and nothing is saved. */}
+              {/* Stop meeting, below, ends the meeting. This button and the dot do not. */}
               <button
                 type="button"
-                title={props.paused ? 'Resume recording' : 'Pause recording'}
-                aria-label={props.paused ? 'Resume recording' : 'Pause recording'}
+                title={props.paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL}
+                aria-label={props.paused ? RESUME_MEETING_LABEL : PAUSE_MEETING_LABEL}
                 onClick={props.onTogglePause}
                 className="no-drag focus-ring grid place-items-center rounded-[10px] p-1 text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)] hover:text-[color:var(--color-ink)]"
               >
@@ -759,12 +776,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                   <Pause size={16} strokeWidth={ICON_STROKE} />
                 )}
               </button>
-              {/* Stop — ends the meeting (recap + save), identical to the rec-dot; an explicit
-                      square makes "end" discoverable next to Pause instead of hiding behind the dot. */}
+              <MarkMomentButton startedAt={props.startedAt} />
               <button
                 type="button"
-                title="Stop & end meeting"
-                aria-label="Stop and end meeting"
+                title="Stop meeting"
+                aria-label="Stop meeting"
                 onClick={props.onToggleListen}
                 className="no-drag focus-ring grid place-items-center rounded-[10px] p-1 text-[color:var(--color-danger)] transition-colors duration-[var(--duration-hover)] hover:brightness-125"
               >
@@ -776,8 +792,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             <button
               type="button"
               data-bar-transcript
-              title={props.transcriptShown ? 'Hide the live transcript' : 'Show the live transcript'}
+              title={transcriptLabel(props.transcriptShown)}
+              aria-label={transcriptLabel(props.transcriptShown)}
               onClick={props.onTranscript}
+              onMouseEnter={() => void preloadView('copilot')}
+              onMouseDown={() => void preloadView('copilot')}
               className="aw-toolbar__transcript no-drag focus-ring flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/[0.05] px-2.5 py-1.5 text-[13px] font-semibold leading-none text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
             >
               <FileText size={13} strokeWidth={ICON_STROKE} />
@@ -787,21 +806,29 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             <button
               type="button"
               data-bar-history
-              onClick={props.onHistory}
+              onClick={closeModeThen(props.onHistory)}
               className="no-drag focus-ring flex items-center gap-1.5 rounded-full bg-white/[0.05] px-3 py-1.5 text-[13px] font-semibold text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
             >
-              History
+              {HISTORY_LABEL}
               <ChevronDown size={13} strokeWidth={ICON_STROKE} />
             </button>
           )}
           {props.canMinimize !== false ? (
-            overlayUsesJarvisOrb('bar', props.orbStyle) ? (
+            overlayUsesGlassOrb('bar', props.orbStyle) ? (
+              <GlassOrb
+                orbMood={props.orbMood ?? 'idle'}
+                listening={props.listening}
+                title="Minimize to the orb"
+                ariaLabel="Minimize to the orb"
+                onActivate={closeModeThen(props.onMinimize)}
+              />
+            ) : overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
                 title="Minimize to the orb"
                 ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                onActivate={closeModeThen(props.onMinimize)}
               />
             ) : (
               <JarvisOrbButton
@@ -809,32 +836,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 listening={props.listening}
                 title="Minimize to the orb"
                 ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                onActivate={closeModeThen(props.onMinimize)}
               />
             )
           ) : null}
-          {/* Collapse-chevron: plain ghost, not aw-fill. Submit is the only accent-filled control.
-                Disabled (not hidden, so the toolbar doesn't jump) when there's nothing behind the bar
-                for it to reveal — e.g. idle with no answer/history/settings open. */}
-          <button
-            type="button"
-            data-bar-chevron
-            title={!props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-label={props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-disabled={!props.canTogglePanel}
-            disabled={!props.canTogglePanel}
-            onClick={props.onTogglePanel}
-            className={[
-              'no-drag focus-ring grid h-[32px] w-[36px] place-items-center rounded-[10px] text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)]',
-              props.canTogglePanel ? 'hover:text-[color:var(--color-ink)]' : 'cursor-not-allowed opacity-40'
-            ].join(' ')}
-          >
-            {props.panelOpen ? (
-              <ChevronUp size={16} strokeWidth={ICON_STROKE} />
-            ) : (
-              <ChevronDown size={16} strokeWidth={ICON_STROKE} />
-            )}
-          </button>
         </div>
       </div>
     ),
@@ -866,64 +871,58 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onMinimize,
       props.canMinimize,
       props.orbMood,
-      props.orbStyle,
-      props.canTogglePanel,
-      props.panelOpen,
-      props.onTogglePanel
+      props.orbStyle
     ]
   )
 
   return (
-    // The flex-col lets additional in-flow elements grow the window as needed.
-    <div ref={wrapRef} className="relative flex w-full flex-col items-stretch gap-1.5">
+    <div className="relative flex w-full flex-col items-stretch gap-1.5">
+      <ChristmasGarland active={props.stealth} />
       <div
-        className={[
-          'aw-widget w-full',
-          // Working → fast rainbow ring; Private view on → calm slow rainbow contour as the indicator.
-          props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
-        ].join(' ')}
+        className={['aw-widget w-full', props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''].join(
+          ' '
+        )}
       >
-        {/* Row 1 — hero input + ↵ submit (memoized element above). */}
-        {inputRow}
-
-        {/* Body — grid-rows 0fr<->1fr switches INSTANTLY (not transitioned); only opacity animates.
-            Always rendered so the fade runs on mount rather than snapping on conditional mount/unmount.
-            grid-template-rows used to be in the transitioned-properties list too, animating height over
-            var(--duration-panel) on EVERY answer/suggestion mount — a layout property, not transform/
-            opacity, so Chromium re-lays-out this box on every animation frame of that transition, and
-            each of those frames is a real ResizeObserver tick that pushed an immediate (unthrottled,
-            un-quantized-away) native window resize the whole time the panel was opening. Jumping the
-            grid track straight to its final size turns that into the single instantaneous step the rest
-            of the app already treats content changes as, while the opacity fade (GPU/compositor-only,
-            no further layout work) keeps the same visual reveal. */}
-        <div
-          className="grid overflow-hidden transition-opacity duration-[var(--duration-panel)] ease-[var(--ease-spring)]"
-          style={{
-            gridTemplateRows: props.body ? '1fr' : '0fr',
-            opacity: props.body ? 1 : 0
-          }}
-        >
-          <div className="min-h-0">
-            <div className="aw-body scroll-thin overflow-y-auto px-5 py-3" style={{ maxHeight: answerBodyMaxHeight() }}>
-              {props.body}
+        <div className="aw-widget__content">
+          {inputRow}
+          {/* Grid track switches instantaneously so ResizeObserver fires once; opacity fades on the GPU. */}
+          <div
+            className="grid overflow-hidden transition-opacity duration-[var(--duration-panel)] ease-[var(--ease-spring)]"
+            style={{
+              gridTemplateRows: props.body ? '1fr' : '0fr',
+              opacity: props.body ? 1 : 0
+            }}
+          >
+            <div className="min-h-0">
+              <div
+                className="aw-body scroll-thin overflow-y-auto px-5 py-3"
+                style={{ maxHeight: answerBodyMaxHeight() }}
+              >
+                <Suspense
+                  fallback={
+                    <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
+                      Starting live session...
+                    </div>
+                  }
+                >
+                  {props.body}
+                </Suspense>
+              </div>
             </div>
           </div>
+          {toolbarRow}
         </div>
-
-        {/* Row 2 — toolbar (memoized element above, same rationale as Row 1). */}
-        {toolbarRow}
       </div>
 
-      {/* Mode popover — deliberately a SIBLING of .aw-widget (not nested inside it), because .aw-widget
-          has overflow:hidden for its rounded-corner blur backdrop, which would otherwise clip this.
-          Anchored to modeAnchorLeft (the Mode icon's own measured position, see the layout effect
-          above) rather than centering under the whole bar, so it opens directly under its trigger. */}
+      {/* Mode popover: rendered as a sibling of .aw-widget so overflow:hidden never clips it,
+          and always centered horizontally under the bar so every mode pill stays unclipped. */}
       {modeOpen && (
         <div
           ref={modePopoverRef}
           data-overlay
-          className="glass-strong absolute top-full z-20 mt-1.5 -translate-x-1/2 rounded-[14px] p-1.5"
-          style={{ left: modeAnchorLeft ?? '50%' }}
+          data-bar-mode-popover
+          className="glass-strong absolute left-1/2 top-full z-20 mt-1.5 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[14px] p-1.5"
+          style={{ left: '50%' }}
         >
           <ModePicker
             mode={props.mode}

@@ -4,12 +4,12 @@
  * `planAsk` answers the two questions `askStart` used to answer with scattered `routeTier(...)` calls: which tier does
  * this request run at, and does the on-device model take the first attempt. It also says when the request must not run
  * at all (local-only that the on-device model cannot serve, a managed fleet with no approved model), with copy the user
- * can act on. The hedged race, the failover order, Private View and the existing eligibility predicates are untouched:
+ * can act on. Failover order, Private View and the existing eligibility predicates are untouched:
  * they keep reading the tier and the local-first decision this returns.
  *
  * Recap and summary are not routed here (they have their own policy path); they get the old answer unchanged.
  */
-import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS, SETTINGS_UNREADABLE_NOTICE } from '@shared/ask-routing'
 import { askCapabilityOf, routeCapability, type CostClass } from '@shared/capability-router'
 import type { AskStart, Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
@@ -18,6 +18,7 @@ import type { CounterMetricId } from '@shared/responsiveness-metrics'
 import { routeTier } from '@shared/routing'
 import { getResponsivenessRecorder } from './infra/observability/responsiveness-recorder'
 import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from './llm/local-routing'
+import { isFromUnreadableSettings } from './settings-origin'
 
 export interface AskMetrics {
   increment(id: CounterMetricId): void
@@ -54,6 +55,8 @@ export function isLocalOnlyOrg(orgAllowed: readonly string[] | null): boolean {
 export function planAsk(input: AskPlanInput): AskPlan {
   const { req, settings: s, allowed } = input
   const requestedTier = routeTier(req, s.thinkingMode)
+  if (isFromUnreadableSettings(s))
+    return { tier: requestedTier, localPrimaryEligible: false, unavailable: SETTINGS_UNREADABLE_NOTICE }
   const capability = askCapabilityOf(req)
   if (!capability) {
     return {

@@ -367,6 +367,51 @@ describe('overlay reconciler: Spaces and full-screen', () => {
     t.win.emit('move')
     expect(t.reconciler.state().desired.anchor).toEqual(bar)
   })
+
+  it('never snaps the orb back to its pre-drag anchor during a recovery episode while dragging', () => {
+    const clock = fakeClock()
+    const win = new FakeWindow()
+    win.bounds = { x: 400, y: 120, width: 51, height: 51 }
+    let dragging = false
+    const screen = new EventEmitter()
+    const reconciler = createOverlayReconciler<DisplayInfo>({
+      window: () => win,
+      displays: () => [left, right],
+      live: () => ({
+        layout: 'bar',
+        parked: false,
+        contentProtection: true,
+        clickThrough: false,
+        exclusive: false,
+        delegateBounds: false
+      }),
+      delegateReanchor: () => undefined,
+      assertAlwaysOnTop: () => undefined,
+      topEdgePosition: () => ({ x: 0, y: 0 }),
+      barMinHeight: 44,
+      isDragging: () => dragging,
+      timers: clock,
+      powerMonitor: new EventEmitter(),
+      screen
+    })
+    reconciler.start()
+    reconciler.bindWindow(win)
+    // Display metrics change starts a 2500ms recovery episode.
+    screen.emit('display-metrics-changed')
+    // User starts dragging the orb mid-episode.
+    dragging = true
+    win.bounds = { x: 750, y: 360, width: 51, height: 51 }
+    reconciler.captureDesired()
+    clock.advance(250)
+    expect(win.bounds).toEqual({ x: 750, y: 360, width: 51, height: 51 })
+    // User finishes drag at (820, 410).
+    win.bounds = { x: 820, y: 410, width: 51, height: 51 }
+    reconciler.captureDesired()
+    dragging = false
+    clock.advance(3000)
+    expect(win.bounds).toEqual({ x: 820, y: 410, width: 51, height: 51 })
+    reconciler.dispose()
+  })
 })
 
 describe('overlay reconciler: lifecycle', () => {

@@ -38,7 +38,8 @@ describe('buildSystemParts prefix stability', () => {
       []
     )
     expect(parts.cachedPrefix).not.toContain('UNIQUE_QUESTION_TOKEN_9f3a')
-    expect(parts.volatile).toBe('')
+    // Only the coding-level line rides outside the cached prefix, and it never carries the question.
+    expect(parts.volatile).not.toContain('UNIQUE_QUESTION_TOKEN_9f3a')
   })
 
   it('different history does not change the cached prefix', () => {

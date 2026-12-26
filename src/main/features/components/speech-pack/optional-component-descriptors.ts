@@ -10,8 +10,8 @@ import type { SpeechPackComponentId } from './manifest'
  *
  * - Parakeet is offered at the first hold (D-12): the first time command speech is needed and no cloud route
  *   serves it. Whisper and the local LLM are offered from Settings.
- * - Sizes for the speech models come from the pinned manifests. The local LLM size is the reviewed compact model
- *   plus projector (src/main/llm/local-models.ts, qwen3.5-0.8b); a test fails if the two drift.
+ * - Sizes for the speech models come from the pinned manifests. The compact local model size matches
+ *   src/main/llm/local-models.ts (superwhisper-s1-mini); a test fails if the two drift.
  */
 export interface OptionalComponentDescriptor {
   readonly id: OptionalComponentId
@@ -31,15 +31,15 @@ export interface OptionalComponentDescriptor {
   readonly offer: { readonly surface: 'first-hold' | 'settings'; readonly consent: 'required' }
 }
 
-const LOCAL_LLM_MODEL_ID = 'qwen3.5-0.8b'
-// qwen3.5-0.8b model.gguf (558,772,480) + mmproj.gguf (204,987,232).
-const LOCAL_LLM_BYTES = 558_772_480 + 204_987_232
+const LOCAL_LLM_MODEL_ID = 'superwhisper-s1-mini'
+// superwhisper/s1-mini-GGUF (s1-mini-q4_k_m.gguf, 484,219,808 bytes, Apache-2.0).
+const LOCAL_LLM_BYTES = 484_219_808
 
 export const OPTIONAL_COMPONENT_DESCRIPTORS: readonly OptionalComponentDescriptor[] = [
   {
     id: 'local-llm',
     label: 'Métis Local',
-    provider: 'Qwen3.5 0.8B from Alibaba Qwen, GGUF files by Unsloth',
+    provider: 'Superwhisper S1-mini (Apache-2.0 GGUF)',
     sourceHost: 'huggingface.co',
     privacy: 'on-device',
     privacyNote: 'Suggestions and summaries run on this computer. Nothing you say leaves it for this model.',

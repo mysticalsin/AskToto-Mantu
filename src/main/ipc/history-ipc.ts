@@ -5,13 +5,16 @@
  * gate; the list request is traced through the History tracer the caller owns (see history-trace-ipc.ts).
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { withheldRecallSearch } from '@shared/coach-recall'
 import { IPC } from '@shared/ipc'
-import { getSettings } from '../store'
+import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import { auditLog } from '../logger'
 import { safeMeetingBasename } from '../meeting-path'
+import { getSettings } from '../store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
-import { listMeetings, searchMeetingsLatest } from '../history-read'
+import { listMeetings, listNewestMeetings, searchMeetingsLatest } from '../history-read'
+import { installedCompanyBrainLink } from '../brain/foundation/company-link'
 import { openExplicitly } from '../recall'
 import type { HistoryTracer } from '../infra/observability/history-trace'
 
@@ -25,15 +28,31 @@ export interface HistoryIpcDependencies {
   openPath: (path: string) => Promise<string>
 }
 
+/** A failed list or search crosses to the renderer as this sentence only: an fs or keychain error can name a
+ *  path or a meeting file. */
+function unread(): never {
+  throw new Error('History could not be read.')
+}
+
 export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   const { ipcMain, assertMainWindow, requireAuth, history, openPath } = deps
-  ipcMain.handle(IPC.recallList, (e, trace: unknown) => {
+  // `newest`: History's first page. Everyone else asks for the full list.
+  ipcMain.handle(IPC.recallList, (e, trace: unknown, newest?: unknown) => {
     assertMainWindow(e)
-    return history.traceList(trace, () => (requireAuth() ? listMeetings() : Promise.resolve([])))
+    return history.traceList(trace, () => {
+      if (!requireAuth()) return Promise.resolve([])
+      return (typeof newest === 'number' ? listNewestMeetings(newest) : listMeetings()).catch(unread)
+    })
   })
   ipcMain.handle(IPC.recallSearch, (e, q: string) => {
     assertMainWindow(e)
-    return requireAuth() ? searchMeetingsLatest(String(q ?? '')) : { hits: [], total: 0 }
+    if (!requireAuth()) return withheldRecallSearch()
+    const query = String(q ?? '')
+    const company = installedCompanyBrainLink()
+    if (!company) return searchMeetingsLatest(query).catch(unread)
+    return Promise.all([searchMeetingsLatest(query).catch(unread), company.recallLine(query).catch(() => null)]).then(
+      ([result, companyLine]) => (companyLine ? { ...result, companyLine } : result)
+    )
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)
@@ -52,6 +71,6 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
     )
     if (!target.ok) return target.error
     auditLog('recall.open', { encrypted: target.encrypted })
-    return openPath(target.path)
+    return openPath(withoutVerbatimPrefix(target.path))
   })
 }

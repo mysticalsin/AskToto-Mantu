@@ -1,20 +1,22 @@
 # Network egress: every host Métis can reach, and how to restrict it
 
-The question a bank asks first. This page is generated from a code audit of `src/main/**` (2026-09-05) and
-is the contract the `egressAllowlist` policy enforces. Update it in the same change that adds a host.
+The question a bank asks first. A web address written out in the app's code and missing here fails the build
+(`scripts/egress-docs.test.ts`). The test cannot see an address that the code puts together from parts, so add such a host
+by hand, in the same change. Last read against the code in full: 2026-12-24.
 
 ## What never leaves the device
 
-- Screen captures and API keys are never sent to Mantu. Listen audio and live transcripts go only to the speech or AI
-  provider the user or IT selected (`allowedProviders`), redacted first when `redactSensitive` is on. One selection
-  is a Mantu service: the **Operator speech relay** (below), the default cloud speech engine on a fresh lean install.
-  With it, the meeting audio is streamed to the Operator at `operatorUrl` and on to a speech engine behind it. An
-  on-device engine (Parakeet, Whisper) sends no audio anywhere. On a lean install, when cloud speech isn't available
-  and the on-device backup is ready, the meeting continues on that engine and sends no audio anywhere from then on;
-  downloading the backup itself sends no personal data (it does reveal the IP address to the model host, below).
+- Screen captures and API keys are never sent to Mantu. Live transcripts go only to the AI provider the user or IT
+  selected (`allowedProviders`), redacted first when `redactSensitive` is on.
+- Meeting audio stays on the device by default: Parakeet, Whisper, Cohere and Apple Speech run there and send no audio
+  anywhere. It leaves the device only with cloud speech, which the person or IT has to choose. One choice is a Mantu
+  service: the **Operator speech relay** (below) streams the audio to the Operator at `operatorUrl` and on to a speech
+  engine behind it. When cloud speech isn't available and an on-device model is ready, the meeting continues on that
+  model and sends no audio from then on.
+- Downloading a speech model sends no personal data. It does reveal the IP address to the model host (below).
 - Crash reporting is local only (`crashReporter.start({ uploadToServer: false })`). There is no analytics SDK.
-- The Operator fleet dashboard (reporting, not the speech relay) receives metrics (mode, timing, token counts, a question-type label) and, only
-  when the seat opts in, the Ask text. Never transcripts or screens. See `operator/README.md`.
+- The Operator fleet dashboard (reporting, not the speech relay) receives metrics (mode, timing, token counts, a question-type label). It never
+  receives the Ask text, transcripts or screens. See `operator/README.md`.
 
 ## Hosts by purpose
 
@@ -37,29 +39,58 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Mistral | `api.mistral.ai` | Provider = Mistral | `allowedProviders` |
 | xAI | `api.x.ai` | Provider = xAI | `allowedProviders` |
 | Custom OpenAI-compatible endpoint | `customBaseUrl` (IT or user) | Provider = Custom | Lock `customBaseUrl` |
-| Cloudflare AI proxy (default zero-key path) | `metis-cloudflare-proxy.tony-walteur.workers.dev` | Provider = Cloudflare | `allowedProviders` |
-| Cloudflare key restore | None (local keystore write only; no network call) | Restoring the shipped key re-seeds it from the installer and re-pins the Worker address | Only on that button |
-| Operator fleet dashboard | `operatorUrl` (IT or user; empty = the shipped Operator) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Reporting is metadata only, never meeting content (the speech relay below is a separate path and does carry audio) | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
-| Operator meeting-participant note-taker (CAP-41) | `operatorUrl`, `POST /v1/meetings/intent`, `GET /v1/meetings/status`, `POST /v1/meetings/withdraw`, `POST /v1/meetings/objection`, `GET /v1/meetings/packages`, `GET /v1/meetings/package`, `POST /v1/meetings/package/ack` (notes delivery), `POST /v1/meetings/data-rights/export`, `POST /v1/meetings/data-rights/erase` (all device-signed with the per-device licence; the legacy fleet secret is refused) | Only after the user turns on `meetingParticipantOptIn` (default off; no UI yet) and registers a meeting. Sends the meeting join link (it can carry a passcode; the Operator reduces it to a one-way meeting key and keeps the link sealed), the display name, an organiser flag and the notes-delivery choice. Status polls every 15 s per registered meeting, and nothing is sent while none is registered. While opted in, the desktop also asks for pending notes packages about once a minute (more slowly after failures), even with no meeting registered; each filed package is fetched and then acknowledged. The data-rights export and erase calls are sent only when the user runs the data export or erase flow. The display name and organiser flag are no longer trusted from the device: the Operator derives the announced name from the verified company address. The meeting audio and transcript never travel on these routes: the note-taker bot is a participant run on the Operator side, not a stream from this device | Leave `meetingParticipantOptIn` off (turning it off withdraws registered meetings). Administrators: the org switch and the kill switch (Operator console) refuse every intent. A participant can send a stop-and-delete request at any time |
-| Operator note-taker bot (CAP-41, Operator side) | `POST /v1/meeting-bot/acquire`, `POST /v1/meeting-bot/heartbeat`, `POST /v1/meeting-bot/in-meeting`, `POST /v1/meeting-bot/chunks`, `POST /v1/meeting-bot/leave`, `POST /v1/meeting-bot/objection`, `POST /v1/meeting-bot/summary` (the bot pod calls the Operator with a short-lived bot token; the device is not involved). Beyond the Operator, the bot would join the meeting provider the link points to (Google Meet, Microsoft Teams or Zoom), and the Operator would send notes through a mail sender | Only inside the Operator's own hosting and only for a meeting a participant registered. In this version only a fake provider is built: no real Meet, Teams or Zoom adapter and no production mail sender ship, so nothing reaches a real meeting provider or mailbox from this code. The join link and every transcript chunk are sealed before they reach the Operator database; delivery packages are sealed and bound to their recipient and channel, and the server copy is deleted when the person acknowledges it or the retention period ends. The Operator console shows counts and reasons only, never meeting text or addresses. No data-residency promise is made | The Operator org switch and kill switch (Operator console); a participant's stop-and-delete request; retention days set by the administrator |
-| Operator speech relay (meeting audio) | `operatorUrl` (same host as the row above), WebSocket `wss://<operatorUrl>/v1/speech/sessions/{id}/tracks/{track}` | A cloud-speech meeting whose transport is `broker-v1`: the default (`cloudflare-nova3`) on a fresh lean install, after the cloud speech consent. One stream per track (microphone, system) for the length of the meeting | Choose an on-device speech engine in Settings › Audio. Managed admin: any managed key, or locking `brokerSpeech` or `cloudSttProvider`, stops the fresh-lean default from being applied (a route already chosen, or an explicit speech choice, is not changed by that default). On the Operator side, speech is served only while its speech route is configured and ready |
-| Custom MCP servers (user-registered) | The `https` hosts the owner registers in Settings (each address is the owner's choice; the app refuses cloud-metadata addresses, and private ranges unless policy allows them) | Adding or refreshing a server, and running one of its tools. Anything that changes something on the server waits for the owner's confirmation first. A server the admin lists with an Entra scope also receives a short-lived token for that one resource, minted silently per call from the signed-in session account (this contacts `login.microsoftonline.com` only when the cached token needs renewing) | Remove the server; the admin custom-MCP policy; `egressAllowlist` (the host must be listed when a policy is set) |
-| Microsoft 365 connect (Settings only; Ask does not use it in this version) | `login.microsoftonline.com` for sign-in and consent. `graph.microsoft.com` is not contacted for an Ask in this version (the read-only Graph reader exists in code but nothing passes it to Ask) | Only when the owner presses Connect, and only if the admin policy sets `customMcp.m365.enabled: true`; off by default. No Ask question and no meeting content is sent. Scopes requested: `Mail.Read`, `Calendars.Read`, `Files.Read` (plus `User.Read` for sign-in); never `*.All`, `ReadWrite` or `.default` | Disconnect Microsoft 365 in Settings; sign out; admin `customMcp.m365.enabled: false` or `customMcp.killSwitch: true`; `egressAllowlist` without `graph.microsoft.com` |
-| Custom MCP research tools for Ask | The same hosts as the custom MCP row above | Each Ask the owner types outside a live meeting, for read tools turned on with Use for Ask (at most 3 in parallel). Sends the typed question with secrets removed (at most 1000 characters). Never meeting content: asks built from the transcript, suggestions, screen, fact-check, explain, coaching and ambient turns do not research | Turn off Use for Ask on the tool; remove the server; `customMcp.killSwitch: true` |
+| Operator fleet dashboard | `operatorUrl` (https from Settings, `METIS_OPERATOR_URL`, or managed config; empty sends nothing) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Reporting is metadata only, never meeting content (the speech relay below is a separate path and does carry audio) | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
+| Operator speech relay (meeting audio) | `operatorUrl` (same host as the row above), WebSocket `wss://<operatorUrl>/v1/speech/sessions/{id}/tracks/{track}` | A meeting with cloud speech through the Operator (`brokerSpeech.transport` is `broker-v1`), chosen in Settings › Audio or by IT, after the cloud speech consent. Never by default. One stream per track (microphone, system) for the length of the meeting | Choose an on-device speech engine in Settings › Audio. On the Operator side, speech is served only while its speech route is configured and ready |
+| Nova-3 direct token | `gateway.ai.cloudflare.com` | Direct, not via Operator. Meeting audio | On-device engine |
+| Custom MCP servers (user-registered) | The `https` hosts the owner registers in Settings (each address is the owner's choice; the app refuses cloud-metadata addresses, and private ranges unless policy allows them) | Adding or refreshing a server, and running one of its tools. Anything that changes something on the server waits for the owner's confirmation first | Remove the server; the admin custom-MCP policy; `egressAllowlist` (the host must be listed when a policy is set) |
+| Custom MCP research tools for Ask | The same hosts as the custom MCP row above | Each Ask the owner types outside a live meeting, for read tools turned on with Use for Ask (at most 3 in parallel). Sends the typed question with secrets removed (at most 1000 characters). Never meeting content: asks built from the transcript, suggestions, screen text, fact-check, explain, coaching and ambient turns do not research | Turn off Use for Ask on the tool; remove the server; `customMcp.killSwitch: true` |
+| Coach connections (custom MCP read tools switched on for the coach) | The same hosts as the custom MCP row above | During a recorded call the person accepted, with the coach on and that connection's coach switch on, at most one question per 15 s. Sends the company name and up to three short topic tags, with secrets removed. Never transcript lines, screen text, attendee names or addresses | The connection's Coach switch in Settings, Connections; the coach switch; `customMcp.killSwitch` |
 | Custom MCP stdio servers (local processes) | None by Métis itself: the server is a child process on the device and opens whatever connections its own code makes | Only when the admin lists the executable (path plus SHA-256) and enables `allowStdio` | `allowStdio: false` (the default); remove the server. `egressAllowlist` does **not** cover these sockets: restrict them at the proxy or firewall |
-| License server | `licenseServerUrl` (IT) | Activation, heartbeat | Compiled off in shipped builds (MQA-068) |
-| Auto-update check | `api.github.com`, `github.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
-| On-device speech backup (Parakeet model, about 670 MB, pinned commit, checksummed) | `huggingface.co` and its CDN redirect targets (`*.hf.co`; the exact redirect host is UNKNOWN until the QA run) | Automatically, once, after first launch of a lean install; resumes and retries with backoff; paused during meetings | Admin `localSpeechPack: blocked`, a managed cloud-only profile, `egressAllowlist` without `huggingface.co`, or Settings › Audio › Turn off on-device backup |
-| On-device model weights | `huggingface.co` (and its CDN redirect targets) | First enable of Local AI / Best transcription | Do not enable Local AI; or pre-seed the model folder |
-| CLI provider install | `registry.npmjs.org`, `nodejs.org` | "Install" for Claude Code / Codex CLI | Do not use CLI providers |
-| Sherpa ASR bundle | `github.com` (k2-fsa/sherpa-onnx), `huggingface.co` | Bundled ASR missing | Ship the bundle |
+| Company intel: official sources (Coach tab) | The company's own website and its subdomains (the company's domain, resolved on the device from the calendar event; https only), `boards-api.greenhouse.io`, `api.lever.co`, `api.ashbyhq.com` (public job boards & hiring openings), `www.sec.gov`, `data.sec.gov` (US filings), and `api.company-information.service.gov.uk` (UK Companies House: a slot, no call is made until a company sets a key up) | Before a call with an outside company (pre-warmed up to 30 minutes ahead and refreshed at 10 minutes ahead) and for a company named in a call, only when the coach is on AND that source's own switch is on (every switch is off by default). Sends the company name, its domain or its stock ticker, as plain request paths or query text: never the meeting title, attendee addresses, or any transcript text. Reads headlines, job board postings, links, dates and short snippets, treated as untrusted data and screened for text written to steer a model. Each fetch has a size cap and a time limit; a redirect to any other host, or to an address, `localhost` or a private name, is not followed. Cached for 6 hours per company. The one exception to "company name and domain only": SEC requests carry a `User-Agent` with a contact address, because the SEC refuses readers that do not say who they are. That address is read from the machine-level admin policy (`companyIntelContact`) only, never from a person's settings, profile or mailbox; with none set the SEC source makes no call and says so in Settings | Switch the source off in Settings, Coach, Company intel; switch the coach off; `egressAllowlist` without the host |
+| Company intel: reputable news (Coach tab) | `api.gdeltproject.org` and `news.google.com` (news mentions, strictly filtered to the listed major media publishers' domains and verified per item against that list), plus the public feeds of the listed publishers: `www.ft.com`, `feeds.bloomberg.com`, `feeds.content.dowjones.io`, `www.lesechos.fr`, `feeds.bbci.co.uk`, `www.forbes.com`, `search.cnbc.com`, `www.theguardian.com`, `techcrunch.com`, plus any https feed address the owner adds in settings (`companyIntelFeeds`) | Same conditions as above. GDELT and the trusted-media Google News RSS fallback receive only the company name with a strict `site:` domain filter. A publisher feed receives no company data at all: the whole public feed is read and filtered on the device. Headlines, links and dates only; nothing behind a paywall is read | Switch the source off; `egressAllowlist` without the host |
+| Company intel: reference (Coach tab) | `en.wikipedia.org` | Same conditions as above. Sends the company name as the page title. Reads the short public summary | Switch the source off; `egressAllowlist` without the host |
+| Company intel summary (the coach's own AI route) | The provider already selected for the coach (see the provider rows above) | When a brief is built. Sends only the public headlines, snippets, dates and links fetched above, never meeting content, to the coach's base (Haiku-class) tier. A failing or absent model leaves the headlines as they are | `allowedProviders`; switch the coach off |
+| Auto-update check and download | `api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
+| Speech model for this computer | `huggingface.co` and its CDN redirect targets (`*.hf.co`) | By itself after the first launch, when the installer carried none that this computer uses: Whisper Base (161 MB), Cohere 2.0 Nano (518 MB) or Parakeet v3 (672 MB), by memory, processor and language ([which one](design/SPEECH-MODEL-CHOICE.md)). Pinned commit, size and SHA-256 checked. Resumes, retries and waits while a meeting runs | Admin `localSpeechPack: blocked`, a managed cloud-only profile, or `egressAllowlist` without `huggingface.co` |
+| A second speech model | The same | By itself in three cases. Parakeet v3 as a spare, after a lean installer, on a computer strong enough for it: also when a person chose another model there. Whisper Base, when Cohere is chosen and cannot run. The next smaller model, when Métis had picked one by itself and it proves too slow. Any other one only when a person presses Download in Settings › AI Models | The same as above |
+| Speaker models | The same | The two models that tell voices apart (28 MB and 6 MB): by themselves after the first launch, when the installer carried none | A managed cloud-only profile, or `egressAllowlist` without `huggingface.co`. `localSpeechPack: blocked` does not stop these two |
+| CLI provider install | `registry.npmjs.org`, `nodejs.org`; for the Dust CLI only, also `github.com` and `objects.githubusercontent.com` (its redirect target) | "Install" for Claude Code / Codex CLI, or Set up Dust. The GitHub hosts serve keytar's prebuilt native module, which the Dust CLI needs to store its login in the OS keychain. The archive is sha256-pinned in the app, checked before anything is written, and fetched only when the user installs the Dust CLI | Do not use CLI providers; `egressAllowlist` without the GitHub hosts makes the Dust install fail closed |
 | Plane (tasks) | `mcp.plane.so` or the IT-set URL | Connect + Book next steps | Do not connect |
 | ClickUp (tasks) | `mcp.clickup.com` | Connect + Book next steps | Do not connect |
-| Local model servers | `127.0.0.1`, `localhost` | Local AI, Apple FM bridge | Always allowed by policy |
+| HubSpot MCP (read-only connector) | `mcp.hubspot.com` (`src/shared/brain-connectors.ts:7`, `src/main/lifecycle/mcp-push-queue-runtime.ts:20`) | Connect HubSpot in Settings and refresh or invoke the connector | Disconnect HubSpot; `egressAllowlist` without `mcp.hubspot.com` |
+| Pipedream Remote MCP (third-party app connectors) | `mcp.pipedream.com` (OAuth 2.1 DCR, authorize, token refresh), `mcp.pipedream.net` (`/v2` OAuth MCP server), `remote.mcp.pipedream.net` (manual bearer MCP server), `pipedream.com` (browser connect link opened externally) (`src/shared/pipedream-apps.ts:6-9`, `src/main/mcp/pipedream-oauth.ts:30-33,174`) | User connects Pipedream in Settings, links an app, or runs a Pipedream MCP tool | Disconnect/remove Pipedream; `egressAllowlist` without the Pipedream hosts (OAuth calls use Electron `net.fetch`, covered by the guard) |
+| Monid (LinkedIn 360 meeting prep) | `api.monid.ai` (`src/shared/monid-prep.ts:8`, `src/main/features/monid/client.ts:73-85`) | Only after a user saves a Monid API key and turns `monidPrepEnabled` on (default `false`), or runs a manual lookup/test. Sends attendee identity data (name, optional email, company, domain, or LinkedIn URL) over HTTPS Bearer auth | Leave `monidPrepEnabled` off (default), clear the Monid key, or exclude `api.monid.ai` from `egressAllowlist` (checked explicitly before fetching) |
+| Remote ONNX Runtime WASM (development fallback only) | `cdn.jsdelivr.net` (`src/renderer/index.html:10,29`, `src/renderer/src/lib/whisper.worker.ts:21,283-295`) | Unpackaged development builds only, when bundled ASR assets are missing. Production bundled builds set `allowRemoteModels = false` and override `wasmPaths` to `asr-model://ort/` | Ship/use bundled ASR assets (`asr-model://`), or omit `cdn.jsdelivr.net` from `egressAllowlist` |
+| Onboarding hero video mirror (CSP allowlist only) | `d8j0ntlcm91z4.cloudfront.net` (`src/renderer/index.html:20-27`, `src/renderer/src/lib/onboarding-hero-video.ts:9-14`) | Pinned in renderer CSP `media-src` only; production runtime defaults to the bundled local `onboarding-hero-lady-planet.mp4` and does not contact this host | Keep the local video asset bundled; omit `d8j0ntlcm91z4.cloudfront.net` from `egressAllowlist` |
+| This computer itself | `127.0.0.1`, `localhost` | An MCP server that runs on this computer, and the answer page of a sign-in | Always allowed by policy |
 
-The CLI providers (`claude`, `codex`) and `ffmpeg` are child processes with their own network behavior;
-the policy below does not see their sockets. A bank that needs a hard guarantee should not enable CLI
-providers, or should pin them at the proxy.
+The CLI providers are child processes with their own network behavior: Claude Code contacts `api.anthropic.com`,
+Codex CLI `chatgpt.com` and Gemini CLI `cloudcode-pa.googleapis.com` (the app looks up the proxy for these hosts,
+`src/main/net/child-proxy.ts`), and each may contact more. The policy below does not see their sockets. A bank that
+needs a hard guarantee should not enable CLI providers, or should pin them at the proxy.
+
+### Addresses the browser opens
+
+The app only shows these addresses or hands them to the default browser, after a click or a spoken command:
+
+- help and key pages of providers and connectors (`keyUrl` in `src/shared/providers.ts`, `docsUrl` there and in
+  `src/shared/operator-connectors.ts`), and `cursor.com` in an install line;
+- `www.mantu.com` (policies), `entra.microsoft.com` (calendar setup), `outlook.office.com` (a ready feedback email);
+- `www.linkedin.com`, `boards.greenhouse.io`, `jobs.lever.co` and `jobs.ashbyhq.com` (sources in a company brief);
+- `x.com`, and `www.google.com` with the words of a spoken search.
+
+### What listens on this computer
+
+Nothing accepts connections from other computers unless a person turns on the phone companion.
+
+| Listener | Address | When | Who gets in |
+| --- | --- | --- | --- |
+| Phone companion (typed or dictated notes from a phone) | Every network address of this computer, over http, on a new port each time | While switched on in Settings › Connections › Power & integrations, which administrator settings show. Off after a restart | A phone on the same network with the PIN. After five wrong PINs within a minute a phone is refused until the first of them is a minute old |
+| Local AI tools (MCP server: meetings, notes and second brain for an AI program on this computer) | `127.0.0.1`, port 19224 | Switched on in the same place. Off after a restart | A program on this computer with the key of this run |
+| Answer page of a sign-in | `127.0.0.1`, for Microsoft also `::1`, a new port | While a person signs in with Microsoft or Pipedream | The browser on this computer |
+
+No policy key turns the first two off. To rule out the phone companion, block incoming connections to Métis in the
+firewall.
 
 ### Operator speech relay: what is sent, and what is kept
 
@@ -82,6 +113,25 @@ What the Operator does with it (read from `operator/src/speech/`, labelled OBSER
 - The WebSocket is opened by the `ws` library, which `egressAllowlist` does not see (the same known gap as raw
   `https.request` sockets below). To restrict it, allow `operatorUrl` on the proxy, or choose an on-device engine.
 
+### Direct live speech sockets
+
+The desktop opens `gateway.ai.cloudflare.com` itself
+(`src/main/cloud-stt/live-session.ts`). It is Direct, not via Operator. It is not the Operator
+speech relay. The broker WebSocket gap above is unchanged.
+
+It opens when Listen is on cloud speech and the transport is not `broker-v1` (a cloud-only profile).
+When the transport is `broker-v1`, this socket stays closed and the relay row carries the audio.
+
+Nova-3 direct token: Transcript source is Cloudflare Nova-3 (an unset cloud-only source resolves to
+it) and the transport is `direct-token`. What leaves is meeting audio as 16 kHz linear PCM, and the
+seated Cloudflare token on the socket header. `broker-v1` does not open `gateway.ai.cloudflare.com`.
+
+The socket stays closed when Listen uses an On-device engine. A cloud-only profile has no
+on-device engine: switch Transcript source, or remove the seated credential.
+
+A row here does not add a host to `egressAllowlist`. When an admin allowlist is set, the direct
+socket is still refused if that host is absent. The sample below does not list these hosts.
+
 ### MCP connections through a proxy
 
 Before connecting to an MCP endpoint (Plane, ClickUp), the app resolves it on the device and refuses the
@@ -93,16 +143,18 @@ used for MCP connections.
 
 ### Corporate TLS inspection
 
-Métis does not read the operating-system certificate store for MCP or Graph connections and sets no
-`NODE_EXTRA_CA_CERTS`. A proxy that re-signs HTTPS traffic with a company root CA can therefore make Graph
-research and https custom MCP servers fail with a certificate error. There is no classified message for this yet:
-the call reports a generic connection failure. Either exempt `graph.microsoft.com`, `login.microsoftonline.com` and
-the allowlisted MCP hosts from inspection, or ask Mantu about a supported CA bundle. This has not been tested
-behind a real inspecting proxy.
+Métis adds the operating-system certificate store (Windows LocalMachine Root, macOS System keychain) to the
+roots trusted by all main-process networking, MCP and Graph included (`src/main/net/system-ca.ts`). The bundled
+roots are kept; nothing is removed. The store is read shortly after the first window shows; a request that hits a
+certificate error before then loads it and retries once. So a proxy that re-signs HTTPS traffic with a company root
+CA works when that root CA is installed in the OS store. If it is not, Graph research and https custom MCP servers
+fail with a certificate error (custom MCP reports it as TLS inspection; other calls report a generic connection
+failure): install the root CA, or exempt `graph.microsoft.com`, `login.microsoftonline.com` and the allowlisted MCP
+hosts from inspection. This has not been tested behind a real inspecting proxy.
 
 ## Enforcing it: `egressAllowlist`
 
-Managed config (machine-wide `managed-config.json`, see `docs/ENTERPRISE_RELEASE.md`):
+Managed config (machine-wide `managed-config.json`, see [ADMIN-GUIDE.md](ADMIN-GUIDE.md)):
 
 ```json
 {
@@ -113,6 +165,8 @@ Managed config (machine-wide `managed-config.json`, see `docs/ENTERPRISE_RELEASE
     "api.workos.com",
     "api.anthropic.com",
     "api.github.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
     "objects.githubusercontent.com"
   ]
 }
@@ -127,11 +181,13 @@ Managed config (machine-wide `managed-config.json`, see `docs/ENTERPRISE_RELEASE
   error copy apply. Each refused host is written once per session to the audit log as `net.egress.blocked`
   (hostname only). The policy itself is recorded at boot as `net.egress.policy`.
 - Known gaps, stated rather than hidden: raw `https.request` sockets opened by libraries (MSAL's token client
-  for Microsoft sign-in) and child processes are not seen by the guard. Put those on the proxy allowlist.
+  for Microsoft sign-in), `ws` WebSocket clients (the speech relay and direct live speech sockets above), and
+  child processes (CLI providers, stdio MCP servers) are not seen by the guard. Put those on the proxy allowlist.
 - Precedence matches `allowedProviders`: the admin (machine) file wins over the per-user file.
 
 ## Proof
 
+- `scripts/egress-docs.test.ts`: every web address written out in the app's code is on this page.
 - `src/main/net/egress-policy.test.ts`: parsing, wildcard and loopback rules.
 - `src/main/net/egress-guard.test.ts`: fetch rejection, Chromium cancel, once-per-host audit, no-policy no-op.
 - `src/main/bank-grade-hardening.contract.test.ts`: the guard is armed at boot, after the proxy, in a

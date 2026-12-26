@@ -159,13 +159,14 @@ function filterRecruiting(ctx: Ctx, r: Extraction['recruiting']): Extraction['re
 }
 
 /** True when the commitment's owner is the signed-in user (the extraction labels them 'you'). */
-const ownedByUser = (by: string): boolean => /^(?:you|me|moi|eu|voce)$/i.test(by.trim())
+export const ownedByUser = (by: string): boolean => /^(?:you|me|moi|eu|voce)$/i.test(by.trim())
 
 export function applyRetentionFilter(
   x: Extraction,
   preparedText: string,
   route: CallRoute,
-  policy: BrainRetentionPolicy
+  policy: BrainRetentionPolicy,
+  owned: (by: string) => boolean = ownedByUser
 ): { extraction: Extraction; report: RetentionReport } {
   const report: RetentionReport = {
     route,
@@ -196,7 +197,7 @@ export function applyRetentionFilter(
   const missed = internal ? scoped(x.missed_signals, () => false) : x.missed_signals
   const feedback = internal ? scoped(x.feedback, () => false) : x.feedback
   const facts = internal ? scoped(x.numeric_facts, () => false) : x.numeric_facts
-  const commitments = internal ? scoped(x.commitments, (c) => ownedByUser(c.by)) : x.commitments
+  const commitments = internal ? scoped(x.commitments, (c) => owned(c.by)) : x.commitments
 
   const topicHits = x.topics.map((t) => scan(ctx, [t]))
   topicHits.forEach((h) => bump(report, h))

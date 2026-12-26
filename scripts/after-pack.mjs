@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import {
   constants as fsConstants,
   closeSync,
+  cpSync,
   existsSync,
   fstatSync,
   lstatSync,
@@ -41,6 +42,17 @@ const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = join(SCRIPTS_DIR, '..')
 const electronArchiveTools = createRequire(import.meta.url)('app-builder-lib/out/util/electronGet.js')
 const zipReader = createRequire(import.meta.url)('unzipper')
+
+function isWindowsSigningConfigured(env = process.env, config = null) {
+  if (env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') return false
+  return Boolean(
+    env.WIN_CSC_LINK?.trim() ||
+      env.CSC_LINK?.trim() ||
+      env.AZURE_TENANT_ID?.trim() ||
+      config?.win?.azureSignOptions ||
+      config?.win?.signtoolOptions?.sign
+  )
+}
 
 function sameFileVersion(left, right) {
   return (
@@ -258,10 +270,18 @@ const ARCH_NAMES = {
   4: 'universal'
 }
 
+/** Flip `electronFuses` from the builder config now, so a signature applied by this hook seals the final bytes. */
+async function flipConfiguredFusesBeforeSigning(context) {
+  const fuses = context.packager?.config?.electronFuses
+  if (fuses == null) return
+  const fuseConfig = await context.packager.generateFuseConfig(fuses)
+  await context.packager.addElectronFuses(context, fuseConfig)
+}
+
 export default async function afterPack(context) {
   const arch = ARCH_NAMES[context.arch]
   // electron-builder reports 'mas' / 'mas-dev' (Mac App Store) as well as 'darwin' for mac targets —
-  // all three ship the same .app layout and the same darwin-* ffmpeg sidecar.
+  // all three ship the same .app layout and the same darwin-* native payloads.
   const isMac = context.electronPlatformName === 'darwin' || context.electronPlatformName.startsWith('mas')
   const isWin = context.electronPlatformName === 'win32'
   if (!isMac && !isWin) {
@@ -273,8 +293,7 @@ export default async function afterPack(context) {
   // A universal mac build is different, and the difference is not optional: @electron/universal aborts
   // the lipo merge if any Mach-O exists in one sub-build and not the other, with no opt-out for files
   // outside the asar. So each sub-build (and the merged result) must carry BOTH arches of the Sherpa
-  // addon and the FFmpeg sidecar. Pruning to context.arch there would delete exactly the files the
-  // merge is about to compare, which is what the "number of mach-o files is not the same" abort was.
+  // addon. Pruning to context.arch there would delete exactly the files the merge is about to compare, which is what the "number of mach-o files is not the same" abort was.
   // The mac chains in package.json set ASKTOTO_MAC_ARCHES=arm64,x64; without it nothing changes.
   const declaredArches = (process.env.ASKTOTO_MAC_ARCHES ?? '')
     .split(',')
@@ -282,34 +301,24 @@ export default async function afterPack(context) {
     .filter(Boolean)
   const packagedArches =
     isMac && declaredArches.length ? declaredArches : arch === 'universal' ? ['arm64', 'x64'] : [arch]
-  const targetDirs = packagedArches.map((a) => `${isMac ? 'darwin' : context.electronPlatformName}-${a}`)
   // Derive the bundle name from the packager instead of hardcoding it — survives productName changes.
   const resourceDir = isMac
     ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : join(context.appOutDir, 'resources')
-  const sidecarDir = join(resourceDir, 'ffmpeg')
-  const binary = context.electronPlatformName === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
   if (!arch) throw new Error('afterPack could not resolve the packaging architecture')
-  for (const targetDir of targetDirs) {
-    const targetBinary = join(sidecarDir, targetDir, binary)
-    if (!existsSync(targetBinary)) {
-      throw new Error(`Missing reviewed FFmpeg sidecar for ${targetDir}: ${targetBinary}`)
-    }
-  }
-  for (const entry of readdirSync(sidecarDir, { withFileTypes: true })) {
-    if (entry.isDirectory() && !targetDirs.includes(entry.name)) {
-      rmSync(join(sidecarDir, entry.name), { recursive: true, force: true })
-    }
-  }
-  for (const targetDir of targetDirs) {
-    for (const entry of readdirSync(join(sidecarDir, targetDir), { withFileTypes: true })) {
-      if (entry.name !== binary) rmSync(join(sidecarDir, targetDir, entry.name), { recursive: true, force: true })
-    }
-  }
 
   // npm can retain optional native packages for multiple platforms in a reused checkout. Keep only
   // the reviewed target addon so a cross-build cannot silently ship an unused foreign executable.
   const unpackedModules = join(resourceDir, 'app.asar.unpacked', 'node_modules')
+  // electron-builder 26 omits this transitive optional platform package. The lean gate requires it.
+  const nativePkg = `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${arch}`
+  const nativeDest = join(unpackedModules, nativePkg)
+  const nativeSrc = join(REPO_ROOT, 'node_modules', nativePkg)
+  if (!existsSync(nativeDest) && existsSync(nativeSrc)) {
+    mkdirSync(unpackedModules, { recursive: true })
+    cpSync(nativeSrc, nativeDest, { recursive: true, dereference: true })
+    console.log(`  • afterPack: copied ${nativePkg} into the unpacked runtime`)
+  }
   const targetSherpas = packagedArches.map((a) => `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${a}`)
   if (existsSync(unpackedModules)) {
     for (const entry of readdirSync(unpackedModules, { withFileTypes: true })) {
@@ -332,7 +341,7 @@ export default async function afterPack(context) {
   // reviewed native payload is compared byte-for-byte here.
   // Windows: electron-builder signs extraResources .exe INSIDE the copy that fills resources/
   // (app-builder-lib WinPackager.createTransformerForExtraFiles, consumed by PlatformPackager.doPack
-  // before emitAfterPack), so llama-server.exe, ffmpeg.exe, node.exe and vc_redist.x64.exe are already
+  // before emitAfterPack), so llama-server.exe, node.exe and vc_redist.x64.exe are already
   // signtool-rewritten by the time this runs. There is no hook between that copy and afterPack, so the
   // packaged-but-unsigned bytes are observable to nothing: run --post-sign. signtool signs .exe only
   // (WinPackager.shouldSignFile), so every DLL and .node addon stays byte-verified.
@@ -347,9 +356,11 @@ export default async function afterPack(context) {
   // verifier so afterPack checks the binary electron-builder actually produced.
   if (isWin) {
     runtimeCheckArgs.push(`--executable=${context.packager.appInfo.productFilename}.exe`)
-    // Lean candidates are explicitly unsigned. Compare all staged executable bytes, including the
-    // reviewed FFmpeg sidecar, through the package boundary instead of using the signed-release skip.
-    if (!leanProfile) runtimeCheckArgs.push('--post-sign')
+    // Unsigned lean candidates compare all staged executable bytes through the package boundary. Signed Windows
+    // builds (full or lean) have already run signtool on extraResources .exe files inside doPack, so pass --post-sign.
+    if (!leanProfile || isWindowsSigningConfigured(process.env, context.packager?.config)) {
+      runtimeCheckArgs.push('--post-sign')
+    }
   }
   // Verify exactly the architectures this package is meant to carry — the same set the pruning above
   // enforced, so the guard and the pruning can never disagree about what "correct" means.
@@ -402,14 +413,15 @@ export default async function afterPack(context) {
   if (isMac && !isUniversalSubBuild && process.env.ASKTOTO_ADHOC_SIGN === '1') {
     const identity = process.env.ASKTOTO_MAC_SIGN_IDENTITY || '-'
     const app = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
-    // electron-builder flips `electronFuses` only AFTER this hook and, with mac.identity=null, never re-signs,
-    // so a fuse write after this signature breaks the seal on Electron Framework. Flip the configured fuses
-    // here first (electron-builder's documented afterPack API); its later flip then writes identical bytes.
-    const electronFuses = context.packager.config?.electronFuses
-    if (electronFuses) {
-      const fuseConfig = await context.packager.generateFuseConfig(electronFuses)
-      await context.packager.addElectronFuses(context, fuseConfig)
-    }
+    // electron-builder flips the configured Electron fuses AFTER this hook and BEFORE its own signing step
+    // (app-builder-lib platformPackager: emitAfterPack -> doAddElectronFuses -> doSignAfterPack). With
+    // mac.identity=null it signs nothing, so this hook's signature is the only one, and a fuse flip landing
+    // after it rewrites the fuse bytes inside Electron Framework: `codesign --verify` then reports
+    // "invalid signature (code or signature have been modified)" for that framework. Flip the same fuses
+    // here, first, so the signature seals the final bytes; electron-builder's later flip rewrites the
+    // identical values, which leaves the sealed hashes valid. check-packaged-runtime --post-sign and
+    // check-electron-fuses re-verify both the signature and the fuse policy on the finished bundle.
+    await flipConfiguredFusesBeforeSigning(context)
     console.log(`  • afterPack: applying complete ${identity === '-' ? 'ad-hoc' : 'QA identity'} signature to ${app}`)
     execFileSync(
       'codesign',

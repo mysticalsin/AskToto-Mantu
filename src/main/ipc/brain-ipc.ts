@@ -23,6 +23,7 @@ import {
 } from '@shared/ipc'
 import { getSettings, setSettings } from '../store'
 import { mainLog, auditLog } from '../logger'
+import { FUTURE_DATE_ERROR, latestDecisionDay } from '@shared/brain-decision'
 import {
   markBrainChanged,
   requestBackfill,
@@ -46,13 +47,19 @@ import {
   isJournalCorruptionBlockedAsync,
   clearJournalCorruptionLock,
   readCorrectionsJournal,
-  readAliasMap,
   resolveEntitySlug
 } from '../brain/corrections'
 import { publishEntity, removeFromWiki } from '../brain/publish'
+import { publishRecords, publishRenamed } from '../brain/publish-correction'
+import type { EntityKind } from '@shared/brain'
 import { computeAttention } from '../brain/attention'
 import { VALUE_CHANGED_ERROR } from '../brain/field-provenance'
 import { openIntelligenceWindow } from '../intelligence'
+import { openSource } from '../brain/open-source'
+import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
+import { storageAt } from '../infra/storage/meetings-storage'
+import { resolveMeetingsFolder } from '../transcripts'
 import {
   loadIndexForStatus as loadBrainIndexForStatus,
   indexUnavailableAsync,
@@ -69,10 +76,20 @@ import {
   setDealOutcome,
   slugify as brainSlugify
 } from '../brain/store'
+import { setScreenPeople } from '../features/speaker-from-screen'
+import { getActiveMeetingContext } from '../features/speaker-attribution/active-meeting-state'
+import { setDealDecision } from '../brain/deal-decision-store'
+import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
+import { isDismissedSuggestion } from '@shared/provenance-dismiss'
+import { dismissEntityField } from '../brain/field-dismiss'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
+import { registerCompanySuggestionIpc } from './company-suggestion-ipc'
+import { withDashboardExtras } from '../brain/dashboard-extras'
+import { loadAliasMap, NAMES_UNANSWERED } from '../brain/alias-map-load'
 import { startBrainGovernance } from '../brain/brain-governance'
 import { registerBrainGovernanceIpc } from './brain-governance-ipc'
+import { registerBrainStructureIpc } from './brain-structure-ipc'
 import { forgetPersonWithReceipt } from './brain-governance-live'
 import { liveSecondPassDeps, setSecondPassSettings } from '../brain/second-pass-port'
 import { liveCallTypePort } from '../brain/call-type-port'
@@ -83,6 +100,13 @@ import {
   intelligenceIndexStatusAsync,
   SIGN_IN_INDEX_COPY
 } from '../brain/intelligence-index'
+import { brainDir as resolveBrainDir } from '../brain/brain-root'
+import { readOkfState } from '../brain/okf-daily-organizer'
+import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
+import { recordingStartedAt } from '../features/live-coach/recording-session'
+import { syncDeterministicMeetingsIfNoProvider } from '../brain/deterministic-extraction'
+import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
+import { calendarPastHistoryForBrain } from '../calendar'
 
 export interface BrainIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -92,17 +116,54 @@ export interface BrainIpcDependencies {
   assertBrainReader: (event: IpcMainInvokeEvent) => void
   requireAuth: () => boolean
   getWindow: () => BrowserWindow | null
+  /** Bring the overlay forward, as a clicked notification does. */
+  reveal?: () => void
   /** Native confirm dialog, attached to the overlay window when it exists. */
   showMessageBox: (options: MessageBoxOptions) => Promise<{ response: number }>
   /** Height cap for the avoid-rectangle handed to the dashboard window (the idle bar, never the live one). */
   barCollapsedMaxHeight: number
+  /** The clock; tests inject one. Defaults to the system time. */
+  now?: () => Date
+}
+
+/** Fixed text for an unexpected store failure: a raw filesystem message can carry an absolute path. */
+const OUTCOME_SAVE_ERROR = 'Could not save the outcome. Try again.'
+const DECISION_SAVE_ERROR = 'Could not save the decision. Try again.'
+
+// The change is saved by now, so a page that cannot be written is logged and the change still counts.
+function pageNotWritten(error: unknown): void {
+  mainLog.warn(`[brain] published page not updated: ${error instanceof Error ? error.name : typeof error}`)
+}
+
+async function republish(kind: EntityKind, id: string): Promise<void> {
+  await publishEntity(getSettings(), kind, id).catch(pageNotWritten)
+}
+
+// Not awaited: a record can have hundreds of meetings.
+function republishAround(kind: EntityKind, ids: string[]): void {
+  void publishRenamed(getSettings(), kind, ids).catch(pageNotWritten)
+}
+
+// Not awaited either: the click is answered at once.
+function republishRecords(...records: Array<[EntityKind, string]>): void {
+  void publishRecords(getSettings(), records).catch(pageNotWritten)
 }
 
 export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
   const BAR_COLLAPSED_MAX_HEIGHT = deps.barCollapsedMaxHeight
   registerCallTypeIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth })
+  registerCompanySuggestionIpc({ ipcMain, assertBrainReader, requireAuth })
   startBrainGovernance({ settings: getSettings, port: liveCallTypePort, requireAuth })
+  const okfDeps = {
+    getSettings,
+    requireAuth,
+    brainDir: resolveBrainDir,
+    readBrainDashboard,
+    isMeetingActive: () => recordingStartedAt() !== null,
+    now: deps.now ? () => deps.now!().getTime() : undefined
+  }
+  startOkfDailyScheduler(okfDeps)
   setSecondPassSettings(getSettings)
   registerBrainGovernanceIpc({
     ipcMain,
@@ -113,6 +174,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     secondPass: liveSecondPassDeps,
     forget: forgetPersonWithReceipt
   })
+  registerBrainStructureIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth, settings: getSettings })
   // --- Mantu Intelligence brain (see src/main/brain/) ---
   ipcMain.handle(IPC.brainOpenDashboard, (e) => {
     assertMainWindow(e)
@@ -137,17 +199,45 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // Opening the full dashboard is an explicit request for current meeting knowledge. Kick off one
     // backlog pass for saved transcripts that predate the brain; new saves already call enqueueIngest.
     // This is deliberately fire-and-forget so a slow OneDrive listing never delays the window itself.
-    void (async () => {
-      try {
-        // Source versions, not only a count of successful filenames, decide whether Intelligence is
-        // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
-        const r = await requestBackfill()
-        auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
-      } catch (err) {
-        mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
-      }
-    })()
+    if (result.ok) {
+      void syncAgendaMemoryIfDue(getSettings(), () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+      void (async () => {
+        try {
+          // Source versions, not only a count of successful filenames, decide whether Intelligence is
+          // current. requestBackfill reads changed sources again and rebuilds when one is gone.
+          const r = await requestBackfill()
+          auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
+          if (r.deferred === 'no-provider') {
+            const det = await syncDeterministicMeetingsIfNoProvider(getSettings())
+            if (det.indexed > 0) await markBrainChanged(getSettings())
+          }
+        } catch (err) {
+          mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
+        }
+      })()
+    }
     return result
+  })
+  ipcMain.handle(IPC.brainOpenSource, async (e, raw) => {
+    assertBrainReader(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    await resolveMemoryAccess().catch(() => undefined)
+    const s = getSettings()
+    const index = await loadBrainIndexForStatus(s) // only compared; no answer reads as empty and is refused
+    return openSource(raw, {
+      ingested: () => index.ingested,
+      confidential: () => readConfidentialMeetingsMemo(s),
+      onDisk: async (file) =>
+        (await storageAt(resolveMeetingsFolder(s)).classify([file])).get(file)?.status !== 'missing',
+      recording: () => recordingStartedAt() !== null,
+      deliver: (request) => {
+        const win = deps.getWindow()
+        if (!win || win.isDestroyed()) return false
+        deps.reveal?.()
+        win.webContents.send(IPC.recallOpenSource, request)
+        return true
+      }
+    })
   })
   ipcMain.handle(IPC.brainStatus, async (e) => {
     assertBrainReader(e)
@@ -167,10 +257,17 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       }
     }
     const s = getSettings()
-    const idx = await loadBrainIndexForStatus(s)
-    // M2-0003: non-null while an existing index.json exists but cannot be used on this device — idx
-    // above is then only the empty stand-in, so this must be read before deciding what "no data" means.
-    const unavailable = await indexUnavailableAsync(s)
+    const [idx, unavailable, corruptionBlocked, recallStatus, lastIndexedAt, intelligenceIndex] = await Promise.all([
+      loadBrainIndexForStatus(s),
+      // M2-0003: non-null while an existing index.json exists but cannot be used on this device.
+      indexUnavailableAsync(s),
+      // MI-2.5 review round 3: computed fresh from the on-disk sentinel each poll.
+      isJournalCorruptionBlockedAsync(s),
+      // G19: ok, partition-empty (a new or switched account), locked, ...
+      brainRecallStatus(s),
+      lastIndexedAtAsync(s),
+      intelligenceIndexStatusAsync(s)
+    ])
     const counts = await brainStatusCounts(s, idx.revision)
     // T6 6c: durable failure counts read straight from the index — unlike backfill.failed below (an
     // ephemeral per-run counter), these stay visible for as long as a source has ok:false, independent
@@ -179,18 +276,20 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // Per-file error text for the same failing sources, bounded to 20 — powers the failed-row tooltip
     // (RecallView) and the expandable failure detail (BrainView) without shipping the whole ledger.
     const failureDetails = ingestFailureDetails(idx)
+    const ingestedFiles: string[] = []
+    const failedFiles: string[] = []
+    for (const [file, v] of Object.entries(idx.ingested)) {
+      if (v.ok) ingestedFiles.push(file)
+      else if (!isPendingIngestRecord(v)) failedFiles.push(file)
+    }
     return {
-      meetings: Object.values(idx.ingested).filter((v) => v.ok).length,
-      ingestedFiles: Object.entries(idx.ingested)
-        .filter(([, v]) => v.ok)
-        .map(([file]) => file),
+      meetings: ingestedFiles.length,
+      ingestedFiles,
       // 6d: failing-source filenames, the failed-side counterpart to ingestedFiles above — lets a
       // per-meeting indicator (indexed/pending/failed) be derived without a second, heavier IPC call.
       // Pending (deferred for consolidation) is NOT a failure — same discriminator ingestFailureCounts
       // already uses. Listing pending here painted every just-saved meeting as a red "failed" History dot.
-      failedFiles: Object.entries(idx.ingested)
-        .filter(([, v]) => !v.ok && !isPendingIngestRecord(v))
-        .map(([file]) => file),
+      failedFiles,
       ...(failureDetails.length ? { failedDetails: failureDetails } : {}),
       backfillRequested: idx.backfillRequested,
       ...counts,
@@ -201,16 +300,14 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       failed: failure.failed,
       exhausted: failure.exhausted,
       ...(failure.topError ? { topError: failure.topError } : {}),
-      // MI-2.5 review round 3: computed fresh from the on-disk sentinel each poll — lets BrainView offer
-      // the in-app "Reset corrections lock" recovery instead of a hand-deleted hidden .brain file.
-      corruptionBlocked: await isJournalCorruptionBlockedAsync(s),
+      corruptionBlocked,
       // MQA-230: entity files can still hold items attributed to an already-deleted meeting until the
       // deferred source refresh runs (it needs a usable provider). Surfaced so the UI can say the
       // cleanup is pending instead of silently claiming the delete was complete.
       cleanupPending: idx.sourceRefreshRequested === true,
-      recallStatus: await brainRecallStatus(s), // G19: ok, partition-empty (a new or switched account), locked, ...
-      lastIndexedAt: await lastIndexedAtAsync(s),
-      intelligenceIndex: await intelligenceIndexStatusAsync(s),
+      recallStatus,
+      lastIndexedAt,
+      intelligenceIndex,
       // M2-0003: surfaces the degraded read-only state instead of silently reporting an empty brain.
       ...(unavailable ? { indexUnavailable: unavailable, error: indexUnavailableMessage(unavailable) } : {})
     }
@@ -228,23 +325,37 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) throw new Error('Not signed in.')
     return startIntelligencePass()
   })
+  // OKF Daily Self-Cleaning Organizer: on-demand Force Run + status for Mantu Intelligence dashboard.
+  ipcMain.handle('brain:okfForceOrganize', async (e) => {
+    assertBrainReader(e)
+    return triggerOkfOrganize(okfDeps, { force: true, reason: 'force-click' })
+  })
+  ipcMain.handle('brain:okfStatus', (e) => {
+    assertBrainReader(e)
+    if (!requireAuth()) return null
+    return readOkfState(resolveBrainDir(getSettings()))
+  })
   // Full rebuild: wipe the DERIVED store (entities/graph/extractions — never the source transcripts)
   // and re-extract everything with the current schema/prompt. This is the upgrade path for legacy
   // extractions (e.g. untagged feedback that rendered as a flat confidence wall in the dashboard).
-  ipcMain.handle(IPC.brainRebuildAll, async (e) => {
+  ipcMain.handle(IPC.brainRebuildAll, async (e, raw?: unknown) => {
     // Privileged write (purges the derived brain store) — main-window only, like brainCommitmentSettle,
     // never the Mantu Intelligence window's assertBrainReader (used by its read channels and narrow,
     // guarded backfill request only).
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
+    const preserveUnreadable = Boolean(
+      raw && typeof raw === 'object' && (raw as { preserveUnreadable?: unknown }).preserveUnreadable === true
+    )
     // D8-10: a rebuild wipes the derived store, so ask first and say what it costs. Cancel is the default.
     const { response } = await showMessageBox({
       type: 'warning' as const,
-      title: 'Rebuild Mantu Intelligence',
-      message: 'Rebuild Mantu Intelligence?',
-      detail:
-        'Métis deletes the derived knowledge and extracts it again from your meetings. Your corrections are kept.',
-      buttons: ['Rebuild', 'Cancel'],
+      title: preserveUnreadable ? 'Preserve & Rebuild Mantu Intelligence' : 'Rebuild Mantu Intelligence',
+      message: preserveUnreadable ? 'Preserve unreadable index and rebuild?' : 'Rebuild Mantu Intelligence?',
+      detail: preserveUnreadable
+        ? 'Métis will save an intact copy of the unreadable index in .brain-preserved/ (nothing is deleted) and rebuild Mantu Intelligence from your readable saved meetings.'
+        : 'Métis deletes the derived knowledge and extracts it again from your meetings. Your corrections are kept.',
+      buttons: [preserveUnreadable ? 'Preserve & Rebuild' : 'Rebuild', 'Cancel'],
       defaultId: 1,
       cancelId: 1
     })
@@ -254,7 +365,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     //  - a corrupt/blocked-journal guard (MI-2.5 review Fix 2 — refuse rather than rebuild atop a store
     //    onto which zero corrections could be replayed, which would silently revert every human fix);
     //  - the replayPending flag (Fix E) + the onDrained replay that clears it only on a clean replay.
-    const r = await startRebuild(getSettings(), { trigger: 'user' })
+    const r = preserveUnreadable
+      ? await startRebuild(getSettings(), { trigger: 'user', allowPreserveUnreadable: true })
+      : await startRebuild(getSettings(), { trigger: 'user' })
     if (r.error) {
       auditLog('brain.rebuild.aborted', {})
       return r
@@ -339,7 +452,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   ipcMain.handle(IPC.brainRead, async (e) => {
     assertBrainReader(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    return readBrainDashboard(getSettings())
+    const s = getSettings()
+    void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+    return withDashboardExtras(s, await readBrainDashboard(s))
   })
   // Canonical people/account NAMES ONLY (never quotes, roles, deals, or any other entity field) — feeds
   // the renderer's ASR entity-casing bias (lib/entity-casing.ts) so a live transcript can spell a known
@@ -348,7 +463,11 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   ipcMain.handle(IPC.brainEntityNames, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { names: [] }
-    return loadBrainEntityDisplayNames(getSettings())
+    return loadBrainEntityDisplayNames(getSettings()).then((result) => {
+      const inviteAttendees = getActiveMeetingContext().attendees
+      setScreenPeople(inviteAttendees.length > 0 ? [...inviteAttendees, ...result.names] : result.names)
+      return result
+    })
   })
   // Deal outcome — the human closes the loop the LLM never may (see DealEntitySchema.outcome). Main-window
   // only: it's a brain WRITE, like brainCommitmentSettle. Same slug convention too: the renderer sends the
@@ -359,16 +478,66 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = SetDealOutcomePayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const s = getSettings()
-    const updated = await setDealOutcome(
-      s,
-      resolveEntitySlug(readAliasMap(s), 'deal', parsed.data.dealSlug),
-      parsed.data.outcome
-    )
-    if (!updated) return { ok: false, error: 'Deal not found.' }
-    await markBrainChanged(getSettings())
-    auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
-    return { ok: true }
+    try {
+      const s = getSettings()
+      const aliasMap = await loadAliasMap(s)
+      const updated = await setDealOutcome(
+        s,
+        resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug),
+        parsed.data.outcome,
+        (key) => resolveEntitySlug(aliasMap, 'deal', key)
+      )
+      if (!updated) return { ok: false, error: 'Deal not found.' }
+      await markBrainChanged(getSettings())
+      auditLog('brain.deal.outcome', { outcome: parsed.data.outcome })
+      republishRecords(['deal', resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug)])
+      return { ok: true }
+    } catch (error) {
+      // The error class only: a filesystem message can carry an absolute path.
+      mainLog.warn(`[brain] deal outcome not saved: ${error instanceof Error ? error.name : typeof error}`)
+      return { ok: false, error: OUTCOME_SAVE_ERROR }
+    }
+  })
+
+  // Deal decision: the human records how a deal ended (result, decided date, reason) or clears it. Same
+  // gates and slug resolution as brainSetDealOutcome. Main stamps `at`, refuses a decided date after tomorrow
+  // (local) and keeps only the deal's own meetings as evidence. The audit line carries the result and category
+  // only: the reason text and cited meetings are client content and never reach the log. A store failure (an
+  // unreadable sidecar, a disk error) comes back as an error result, never as a rejected invoke.
+  ipcMain.handle(IPC.brainSetDealDecision, async (e, raw) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = SetDealDecisionPayloadSchema.safeParse(raw)
+    if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
+    const now = deps.now?.() ?? new Date()
+    const { decision } = parsed.data
+    if (decision && decision.decided_on > latestDecisionDay(now)) return { ok: false, error: FUTURE_DATE_ERROR }
+    try {
+      const s = getSettings()
+      const aliasMap = await loadAliasMap(s)
+      const slug = resolveEntitySlug(aliasMap, 'deal', parsed.data.dealSlug)
+      const deal = readBrainDeal(s, slug)
+      if (!deal) return { ok: false, error: 'Deal not found.' }
+      const own = new Set(deal.meetings.map((m) => m.file))
+      const updated = await setDealDecision(
+        s,
+        slug,
+        decision ? { ...decision, evidence: decision.evidence.filter((f) => own.has(f)), at: now.toISOString() } : null,
+        (key) => resolveEntitySlug(aliasMap, 'deal', key)
+      )
+      if (!updated) return { ok: false, error: 'Deal not found.' }
+      await markBrainChanged(getSettings())
+      auditLog(
+        'brain.deal.decision',
+        decision ? { result: decision.result, category: decision.reason_category } : { cleared: true }
+      )
+      republishRecords(['deal', slug])
+      return { ok: true }
+    } catch (error) {
+      // The error class only: a filesystem message can carry an absolute path.
+      mainLog.warn(`[brain] deal decision not saved: ${error instanceof Error ? error.name : typeof error}`)
+      return { ok: false, error: DECISION_SAVE_ERROR }
+    }
   })
 
   // Correction engine (Task MI-2): five human-correction channels, each cloned from
@@ -392,7 +561,8 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     const r = await renameEntity(getSettings(), { kind, id, newName })
     if (!r.ok) return r
     await markBrainChanged(getSettings())
-    await publishEntity(getSettings(), kind, id) // Task MI-5: keep the wiki page in sync with the live rename
+    await republish(kind, id) // Task MI-5: keep the wiki page in sync with the live rename
+    republishAround(kind, [id])
     // alsoFixAsr composition lives here, not in corrections.ts (that module owns brain-entity
     // mutations only) — appends the {from, to} pair to settings.asrCorrections in the exact shape
     // commitLine's correctionsRef consumer expects (see lib/listen.ts), so the live transcript stops
@@ -429,9 +599,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       await markBrainChanged(getSettings())
       auditLog('brain.entity.merged', { kind: parsed.data.kind })
       // Task MI-5: the survivor's page picks up the merged-in data; the source's stale page is removed.
-      const s = getSettings()
-      await publishEntity(s, parsed.data.kind, parsed.data.intoId)
-      await removeFromWiki(s, parsed.data.kind, parsed.data.fromId)
+      const { kind, fromId, intoId } = parsed.data
+      await republish(kind, intoId)
+      await removeFromWiki(getSettings(), kind, fromId).catch(pageNotWritten)
+      republishAround(kind, [intoId, fromId])
     }
     return r
   })
@@ -453,8 +624,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       await markBrainChanged(s)
       auditLog('brain.entity.unmerged', {})
       if (journalEntry && journalEntry.kind === 'entity_merge') {
-        await publishEntity(s, journalEntry.payload.kind, journalEntry.payload.fromId)
-        await publishEntity(s, journalEntry.payload.kind, journalEntry.payload.intoId)
+        const { kind, fromId, intoId } = journalEntry.payload
+        await republish(kind, fromId)
+        await republish(kind, intoId)
+        republishAround(kind, [fromId, intoId])
       }
     }
     return r
@@ -481,6 +654,12 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (r.ok) {
       await markBrainChanged(getSettings())
       auditLog('brain.commitment.rejected', {})
+      // The same slugs rejectCommitment wrote to.
+      const { personSlug, dealSlug } = parsed.data
+      republishRecords(
+        ['person', brainSlugify(personSlug)],
+        ...(dealSlug ? [['deal', brainSlugify(dealSlug)] as [EntityKind, string]] : [])
+      )
     }
     return r
   })
@@ -492,18 +671,29 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = FieldDecisionPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
-    const { entityKind, entityId, field, decision } = parsed.data
-    if (decision === 'dismiss') {
-      // No legal expression exists yet: updateEntityField only ever pins a NEW human value (always ->
-      // state 'pinned') — there is no field_update variant that clears/reverts one, and some fields
-      // (account.sector's enum, deal.amount's {value, currency}) have no null/empty value to revert to
-      // even if there were. Refused honestly rather than silently no-opping.
-      return { ok: false, error: 'Dismissing a suggestion is not supported yet.' }
-    }
+    const { entityKind, entityId: rawEntityId, field, decision } = parsed.data
     const s = getSettings()
+    const aliasMap = await loadAliasMap(s).catch(() => null)
+    if (!aliasMap) return { ok: false, error: NAMES_UNANSWERED }
+    const entityId = resolveEntitySlug(aliasMap, entityKind, rawEntityId)
+    if (decision === 'dismiss') {
+      // Feature 001: the reviewer rejects the suggested value. Journal-first through dismissEntityField, which
+      // refuses unless the field is still pending with the value the reviewer saw. The audit carries no value.
+      const current = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
+      if (!current) return { ok: false, error: `"${field}" has no pending suggestion to dismiss.` }
+      const expected = parsed.data.expectedValue === undefined ? current.value : parsed.data.expectedValue
+      const d = await dismissEntityField(s, { kind: entityKind, id: entityId, field }, expected)
+      if (d.ok) {
+        await markBrainChanged(s)
+        auditLog('brain.entity.field_decision', { kind: entityKind, field, decision })
+        await publishEntity(s, entityKind, entityId)
+      }
+      return d
+    }
     const provenance = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
     if (!provenance) return { ok: false, error: `"${field}" has no pending suggestion to accept.` }
-    if (provenance.state !== 'extracted') return { ok: false, error: 'This field is not pending review.' }
+    if (provenance.state !== 'extracted' || isDismissedSuggestion(provenance))
+      return { ok: false, error: 'This field is not pending review.' }
     // "Accept" = the human confirms the extracted value is correct, so it's re-pinned UNCHANGED. This
     // moves it from 'extracted' (never renders as fact — see RENDERABLE_PROVENANCE_STATES) to 'pinned'
     // (does), the same outcome an in-place edit-then-save-with-no-changes would produce today — there is
@@ -561,15 +751,15 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // ingest does; it falls back to slugify(name) when there is no alias, so un-renamed deals are
     // unaffected (MQA-013).
     const s = getSettings()
-    const r = await settleCommitment(
-      s,
-      resolveEntitySlug(readAliasMap(s), 'deal', deal),
-      text,
-      status as 'open' | 'kept' | 'broken'
-    )
+    const aliasMap = await loadAliasMap(s).catch(() => null)
+    if (!aliasMap) return { ok: false, error: NAMES_UNANSWERED }
+    const dealId = resolveEntitySlug(aliasMap, 'deal', deal)
+    const settled = await settleCommitment(s, dealId, text, status as 'open' | 'kept' | 'broken')
+    const { people = [], ...r } = settled
     if (r.ok) {
       await markBrainChanged(getSettings())
       auditLog('brain.commitment.settled', { status })
+      republishRecords(['deal', dealId], ...people.map((id): [EntityKind, string] => ['person', id]))
     }
     return r
   })

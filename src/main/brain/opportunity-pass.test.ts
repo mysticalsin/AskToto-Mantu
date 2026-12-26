@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { mergePayloads, parseOpportunityReply, runOpportunityPass, type OpportunityPort } from './opportunity-pass'
 
-const md = (mode: string) => `---\nmode: "${mode}"\ndate: 2026-02-01\n---\n\n**[10:00:00] You:** hello`
+const md = (mode: string, extra = '') =>
+  `---\nmode: "${mode}"\n${extra}date: 2026-02-01\n---\n\n**[10:00:00] You:** hello`
 const x = (callType?: Record<string, unknown>): MeetingExtraction =>
   MeetingExtractionSchema.parse(callType ? { call_type: callType } : {})
 
@@ -46,7 +47,7 @@ describe('runOpportunityPass', () => {
 
   it('runs for delivery calls with the delivery prompt', async () => {
     const p = port([reply({ delivery_health: [{ kind: 'escalation', statement: 's', quote: 'q' }] })])
-    const out = await runOpportunityPass(p, x(), md('support'), ['w'])
+    const out = await runOpportunityPass(p, x(), md('meeting', 'call_type: "delivery/support"\n'), ['w'])
     expect(out.opportunity?.delivery_health).toHaveLength(1)
     expect(p.calls[0]).toContain('"delivery_health"')
   })
@@ -160,7 +161,7 @@ describe('mergePayloads / parseOpportunityReply', () => {
     expect(mergePayloads([a, b]).objections.map((o) => o.objection)).toEqual(['Price', 'Timing'])
   })
 
-  it('merges the decision process: lists unioned, single facts first-wins', () => {
+  it('merges the decision process: lists unioned, the later budget and timeline win', () => {
     const a = p({
       decision_process: { decision_makers: [{ role: 'CFO', quote: 'q1' }], budget: { statement: 'b1', quote: 'q' } }
     })
@@ -176,7 +177,7 @@ describe('mergePayloads / parseOpportunityReply', () => {
     })
     const m = mergePayloads([a, b]).decision_process
     expect(m?.decision_makers.map((d) => d.role)).toEqual(['CFO', 'CTO'])
-    expect(m?.budget?.statement).toBe('b1')
+    expect(m?.budget?.statement).toBe('b2')
     expect(m?.timeline?.statement).toBe('t')
   })
 
