@@ -6,6 +6,8 @@ import { basename, join } from 'node:path'
 import type { BrainIndex } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
+import { getMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
+import { cachedMeeting, cachedText } from '../history-cache'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { resolveMeetingsFolder } from '../infra/storage/paths'
@@ -76,16 +78,40 @@ export async function unreadMeetings(
     if (file?.status === 'missing' || file?.status === 'dataless') return undefined
     // The disk, or the check whether the note is on this device, gave no answer: null, so it stays counted.
     if (file?.status !== 'ok') return null
-    const source = await readSourceText(join(folder, key))
-    if (source.status === 'unreadable') return null
+    if (file.isSymlink || !file.isRegular) return null
+    const maxBytes = getMeetingSpeechReadLimitBytes()
+    if (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes) || maxBytes < 1) return null
+    const fullPath = join(folder, key)
+    const hit = cachedMeeting(fullPath, file.version)
+    if (hit?.flagged === true || hit?.sum?.confidential) return undefined
+    const historyText =
+      hit?.sum &&
+      file.version.size <= maxBytes &&
+      hit.sum.mode !== 'ask' &&
+      !hit.sum.locked &&
+      !hit.sum.unavailable &&
+      !hit.sum.notDownloaded
+        ? cachedText(fullPath)
+        : undefined
+    // Only reuse stat-validated History text when it carries intact non-ask frontmatter (non-ask transcripts
+    // already passed through publicMeetingTextAsync); otherwise fall back to readSourceText.
+    let text: string
+    if (historyText && parse(historyText) !== null && readMeetingFields(historyText).type !== 'ask') {
+      text = historyText
+    } else {
+      const source = await readSourceText(fullPath)
+      if (source.status === 'unreadable') return null
+      if (source.status !== 'ok') return undefined
+      text = source.text
+    }
     // A note covered by a retention rule (a confidential flag set since the confidential set was taken is one) is
     // not listed.
-    if (source.status !== 'ok' || retentionGate(s, source.text)) return undefined
-    const fields = readMeetingFields(source.text)
+    if (retentionGate(s, text)) return undefined
+    const fields = readMeetingFields(text)
     const header = {
       title: fields.title || key.replace(/\.md$/, ''),
       date: (fields.date || '').slice(0, 10),
-      attendees: attendeesOf(source.text)
+      attendees: attendeesOf(text)
     }
     headers.set(key, { version, header })
     return { version, header }

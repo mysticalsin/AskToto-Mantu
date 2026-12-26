@@ -1,9 +1,18 @@
+import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import type { AttentionItem } from '@shared/ipc'
-import type { ProvenantField } from '@shared/brain'
-import { mapWithConcurrency } from '../infra/concurrency'
-import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, readIndexAsync } from './store'
+import {
+  AccountEntitySchema,
+  DealEntitySchema,
+  PersonEntitySchema,
+  type AccountEntity,
+  type DealEntity,
+  type PersonEntity,
+  type ProvenantField
+} from '@shared/brain'
+import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
+import { loadEntitySlugs, loadJsonBatch, readIndexAsync } from './store'
 import { ingestFailureDetails } from './ingest'
 import { lintDeal, lintPerson } from './lint'
 import { askAboutSnapshotFiles } from './snapshot-files'
@@ -73,26 +82,68 @@ function fieldItems<T>(
   return items
 }
 
-/** Loads every entity of one kind through the storage gateway: a cloud-only or stuck file is classified and
- *  skipped (loaders answer null), never opened on the main thread; at most 16 reads are in flight. */
-async function loadAll<T>(
-  s: Settings,
-  kind: 'person' | 'account' | 'deal',
-  load: (s: Settings, slug: string) => Promise<T | null>
-): Promise<Array<{ slug: string; entity: T }>> {
-  const slugs = await loadEntitySlugs(s, kind)
-  const loaded = await mapWithConcurrency(slugs, 16, async (slug) => ({ slug, entity: await load(s, slug) }))
-  return loaded.flatMap((row) => (row?.entity ? [{ slug: row.slug, entity: row.entity }] : []))
+type EntityBatchEntry = {
+  kind: 'person' | 'account' | 'deal'
+  slug: string
+  rel: string
+  parse: (v: unknown) => PersonEntity | AccountEntity | DealEntity
 }
 
 export async function computeAttention(s: Settings): Promise<AttentionItem[]> {
   const items: AttentionItem[] = []
   await askAboutSnapshotFiles(s)
-  const [people, accounts, deals] = await Promise.all([
-    loadAll(s, 'person', loadPerson),
-    loadAll(s, 'account', loadAccount),
-    loadAll(s, 'deal', loadDeal)
+  const [personSlugs, accountSlugs, dealSlugs, index] = await Promise.all([
+    loadEntitySlugs(s, 'person'),
+    loadEntitySlugs(s, 'account'),
+    loadEntitySlugs(s, 'deal'),
+    readIndexAsync(s)
   ])
+
+  // Load every entity in ONE batched gateway classify instead of one classify/helper spawn per entity.
+  const entries: EntityBatchEntry[] = [
+    ...personSlugs.map(
+      (slug): EntityBatchEntry => ({
+        kind: 'person',
+        slug,
+        rel: join('entities', 'person', `${slug}.json`),
+        parse: (v) => migratePerson(PersonEntitySchema.parse(v), slug)
+      })
+    ),
+    ...accountSlugs.map(
+      (slug): EntityBatchEntry => ({
+        kind: 'account',
+        slug,
+        rel: join('entities', 'account', `${slug}.json`),
+        parse: (v) => migrateAccount(AccountEntitySchema.parse(v), slug)
+      })
+    ),
+    ...dealSlugs.map(
+      (slug): EntityBatchEntry => ({
+        kind: 'deal',
+        slug,
+        rel: join('entities', 'deal', `${slug}.json`),
+        parse: (v) => migrateDeal(DealEntitySchema.parse(v), slug)
+      })
+    )
+  ]
+  const byRel = new Map(entries.map((entry) => [entry.rel, entry]))
+  const loaded = await loadJsonBatch(
+    s,
+    entries.map((entry) => entry.rel),
+    (v, rel) => byRel.get(rel)!.parse(v),
+    { concurrency: 16 }
+  )
+
+  const people: Array<{ slug: string; entity: PersonEntity }> = []
+  const accounts: Array<{ slug: string; entity: AccountEntity }> = []
+  const deals: Array<{ slug: string; entity: DealEntity }> = []
+  entries.forEach((entry, i) => {
+    const entity = loaded[i]
+    if (!entity) return
+    if (entry.kind === 'person') people.push({ slug: entry.slug, entity: entity as PersonEntity })
+    else if (entry.kind === 'account') accounts.push({ slug: entry.slug, entity: entity as AccountEntity })
+    else deals.push({ slug: entry.slug, entity: entity as DealEntity })
+  })
 
   const lint = [
     ...people.flatMap((p) => lintPerson(p.slug, p.entity)),
@@ -126,7 +177,7 @@ export async function computeAttention(s: Settings): Promise<AttentionItem[]> {
   // per-file detail lives in brain:status's failedDetails for the dashboard's own failure banner). No
   // entityKind: there is no record to jump to, so `id` carries the filename and the renderer opens the
   // transcript instead.
-  for (const f of ingestFailureDetails(await readIndexAsync(s), 10)) {
+  for (const f of ingestFailureDetails(index, 10)) {
     items.push({
       kind: 'ingest_failed',
       id: f.file,
