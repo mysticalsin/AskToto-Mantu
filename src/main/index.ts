@@ -250,6 +250,7 @@ import { claimStartup } from './lifecycle/startup-gate'
 import { applyResolvedChromiumProfile, withoutVerbatimPrefix } from './lifecycle/profile-path'
 import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
+import * as overlayIdleRest from './lifecycle/overlay-idle-rest'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
@@ -2649,16 +2650,17 @@ function commitParkedOverlayBounds(park: { x: number; y: number; width: number; 
   const display = screen.getDisplayMatching(park)
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
     applyRightEdgeBounds('rest', display)
-    return
+  } else {
+    win.setBounds(park, false)
+    if (process.platform === 'win32') win.setBounds(park, false)
+    try {
+      const after = win.getBounds()
+      if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
+    } catch {
+      /* headless */
+    }
   }
-  win.setBounds(park, false)
-  if (process.platform === 'win32') win.setBounds(park, false)
-  try {
-    const after = win.getBounds()
-    if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
-  } catch {
-    /* headless */
-  }
+  if (appHiddenAtRest()) ocrCapture.rest()
 }
 
 function stopExclusiveBoundsWatch(): void {
@@ -3126,6 +3128,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
       hardStopInputSession('window-hidden')
       revokePendingMeetingMicCaptureGrants('window-hidden')
     }
+    if (appHiddenAtRest()) ocrCapture.rest()
     commandControl.onWindowHidden(win === self)
   })
   const revalidateInputSessionAfterShow = (): void => {
@@ -3669,7 +3672,8 @@ function sampleOverlayCursorWatch(): number | null {
     previous: overlayCursorWatchLastPoint,
     now,
     lastGeometryAt: overlayCursorWatchLastGeometryAt,
-    dwellArmed: overlayCursorWatchEnteredAt !== null
+    dwellArmed: overlayCursorWatchEnteredAt !== null,
+    parkedAtRest: islandResting() && !settingsSurfaceOpen() && !isMinimized()
   })
   overlayCursorWatchLastPoint = cursor
   if (!schedule.geometry) return schedule.delayMs
@@ -4651,36 +4655,31 @@ function askVisionForScreenCheck(_backend: 'local' | 'api', image: string): Prom
 // On-device pre-analysis of the screen on window/content change, so a "what's on my screen" ask answers from
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
-const liveScreenIntel = () =>
-  getLiveScreenIntelligence({
-    store: { dbPath: ':memory:', maxEvents: 500 }
-  })
+const liveScreenIntel = () => getLiveScreenIntelligence({ store: { dbPath: ':memory:', maxEvents: 500 } })
+const localSpeechActive = () => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()
+const appHiddenAtRest = overlayIdleRest.createAppHiddenAtRestCheck({
+  getWindows: () => BrowserWindow.getAllWindows(),
+  getOverlay: () => win,
+  islandResting,
+  layout: (o) =>
+    o ? parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(o.getBounds())) : liveOverlayLayout(),
+  listening: isMeetingListening
+})
+const hiddenReconcileTick = overlayIdleRest.createHiddenThrottle(appHiddenAtRest, 5)
 
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
-  getSettings: () => {
-    const s = getSettings()
-    return { backgroundScreenContext: s.backgroundScreenContext, localLlm: s.localLlm }
-  },
+  getSettings: overlayIdleRest.screenPreprocessSettings(getSettings),
   localReady: () => localBaseReady(getSettings(), getAllowedProviders()),
   authorized: requireAuth,
   currentDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,
   ensureLocalRuntimeStarted,
   allowSpeculativeLocalWork: speculativeLocalWorkAllowed,
-  runtime: {
-    baseURL: () => localRuntime.baseURL(),
-    sessionKey: () => localRuntime.sessionKey(),
-    markActivity: () => localRuntime.markActivity(),
-    beginStream: () => localRuntime.beginStream(),
-    endStream: () => localRuntime.endStream(),
-    activeStreams: () => localRuntime.activeStreams()
-  },
+  runtime: overlayIdleRest.screenPreprocessRuntime(localRuntime),
   startWatcher: (onChange) =>
-    startForegroundWatcher(onChange, {
-      onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
-    }),
-  ...ocrCapture.preprocessDeps(() => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()),
+    startForegroundWatcher(onChange, { onError: (m) => mainLog.warn(`[screen-preprocess] watcher: ${m}`) }),
+  ...ocrCapture.preprocessDeps(localSpeechActive, appHiddenAtRest),
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.
@@ -8739,6 +8738,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             // not just the single resume — the reconcile tick reads the same index.json.
             trackTimer(
               setInterval(() => {
+                if (!hiddenReconcileTick()) return
                 void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[brain] reconcile tick failed:', e))
               }, BRAIN_RECONCILE_MS)
             )

@@ -72,7 +72,7 @@ fn watch_frontmost(parent_pid: u32) -> i32 {
 }
 
 fn watch_modifiers(interval_ms: u32, parent_pid: u32) -> i32 {
-    let mut keys = pure::ModifierWatch::new();
+    let mut keys = pure::ModifierWatch::with_interval(interval_ms);
     watch(parent_pid, interval_ms, || keys.look(win::key_state))
 }
 

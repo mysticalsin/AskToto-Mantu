@@ -568,13 +568,17 @@ export const ocrCapture = {
   /** The words shown to the person when no model answers: the note above is for a model, not for them. */
   formatFallback: (text: string, prompt: string): string =>
     formatOcrScreenFallback(text.replace(PICTURE_UNSEEN_NOTE, '').trim(), prompt),
+  /** Releases the OCR utility process when idle/hidden; the next screen read starts it lazily. */
+  rest: (): void => frames().rest(),
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
-  preprocessDeps: (localSpeechMeeting: () => boolean) => ({
+  preprocessDeps: (localSpeechMeeting: () => boolean, appHidden?: () => boolean) => ({
     readScreen: screenOcr.readLines ? readScreen : undefined,
     fingerprint: async (image: string): Promise<FramePrint | null> =>
       ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image),
     readerGates: createReaderGates(undefined, undefined, undefined, localSpeechMeeting),
-    cpuSample: createCpuSample()
+    cpuSample: createCpuSample(),
+    ...(appHidden ? { appHidden } : {}),
+    onPausedHidden: (): void => frames().rest()
   })
 }
 

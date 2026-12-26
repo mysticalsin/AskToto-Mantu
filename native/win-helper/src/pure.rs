@@ -46,21 +46,54 @@ fn is_modifier(vk: i32) -> bool {
     matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
 }
 
+/// Modifier-free window before resting at startup when no modifier has ever been seen (no latch can be open).
+const STARTUP_IDLE_MS: u32 = 640;
+/// Modifier-free window after any modifier press before resting: covers both LATCH_WINDOW_MS (400 ms)
+/// and the full hands-free HOLD_CAP_MS (15,000 ms) so Escape / other keys always cancel a latched turn.
+const POST_MODIFIER_IDLE_MS: u32 = 16_000;
+
+fn polls_for_ms(target_ms: u32, interval_ms: u32) -> u32 {
+    let step = interval_ms.max(1);
+    target_ms.div_ceil(step).max(1)
+}
+
 /// The `m <mask> <seq>` protocol. `key_state` is GetAsyncKeyState: negative while the key is down, lowest bit when it
 /// was pressed since the last call. No key code is kept beyond "was it down", and none can reach a line.
 pub struct ModifierWatch {
     was: [bool; 256],
     seq: u32,
     last: Option<(u32, u32)>,
+    interval_ms: u32,
+    idle_polls: u32,
+    ever_saw_modifier: bool,
+    resting: bool,
 }
 
 impl ModifierWatch {
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_interval(40)
+    }
+
+    pub fn with_interval(interval_ms: u32) -> Self {
         Self {
             was: [false; 256],
             seq: 0,
             last: None,
+            interval_ms: interval_ms.max(1),
+            idle_polls: 0,
+            ever_saw_modifier: false,
+            resting: false,
         }
+    }
+
+    fn rest_after_polls(&self) -> u32 {
+        let target_ms = if self.ever_saw_modifier {
+            POST_MODIFIER_IDLE_MS
+        } else {
+            STARTUP_IDLE_MS
+        };
+        polls_for_ms(target_ms, self.interval_ms)
     }
 
     /// One look at the keyboard: the line to print, or None when nothing changed since the last line.
@@ -71,19 +104,71 @@ impl ModifierWatch {
                 mask |= bit;
             }
         }
-        // Rising edges of every key and mouse button that is not a modifier. The lowest bit also catches a tap shorter
-        // than one interval; counting too much only ends a hold early, which is the safe side.
-        for vk in 1..255 {
-            if is_modifier(vk) {
-                continue;
+        // At rest with no modifier down, check only the 8 modifier keys (32x fewer Win32 syscalls).
+        if mask == 0 && self.resting {
+            return None;
+        }
+        if mask != 0 {
+            self.idle_polls = 0;
+            self.ever_saw_modifier = true;
+            if self.resting {
+                // Waking from rest: drain Windows' stale low-bit tap latches from idle typing while
+                // catching any non-modifier key held simultaneously with the modifier. (A non-modifier
+                // tapped and released inside this single wake-up poll shares the stale low-bit slot, so
+                // wake checks `key_state(vk) < 0`; subsequent active polls check rising edges and low bits.)
+                self.resting = false;
+                for vk in 1..255 {
+                    if is_modifier(vk) {
+                        continue;
+                    }
+                    let down = key_state(vk) < 0;
+                    if down {
+                        self.seq = self.seq.wrapping_add(1);
+                    }
+                    self.was[vk as usize] = down;
+                }
+            } else {
+                // Rising edges of every key and mouse button that is not a modifier. The lowest bit also catches a tap
+                // shorter than one interval; counting too much only ends a hold early, which is the safe side.
+                for vk in 1..255 {
+                    if is_modifier(vk) {
+                        continue;
+                    }
+                    let state = key_state(vk);
+                    let down = state < 0;
+                    let was = &mut self.was[vk as usize];
+                    if (down && !*was) || (!down && state & 1 != 0) {
+                        self.seq = self.seq.wrapping_add(1);
+                    }
+                    *was = down;
+                }
             }
-            let state = key_state(vk);
-            let down = state < 0;
-            let was = &mut self.was[vk as usize];
-            if (down && !*was) || (!down && state & 1 != 0) {
-                self.seq = self.seq.wrapping_add(1);
+        } else {
+            let mut any_down = false;
+            for vk in 1..255 {
+                if is_modifier(vk) {
+                    continue;
+                }
+                let state = key_state(vk);
+                let down = state < 0;
+                if down {
+                    any_down = true;
+                }
+                let was = &mut self.was[vk as usize];
+                if (down && !*was) || (!down && state & 1 != 0) {
+                    self.seq = self.seq.wrapping_add(1);
+                }
+                *was = down;
             }
-            *was = down;
+            if any_down {
+                self.idle_polls = 0;
+            } else {
+                self.idle_polls = self.idle_polls.saturating_add(1);
+                if self.idle_polls >= self.rest_after_polls() {
+                    self.resting = true;
+                    self.was.fill(false);
+                }
+            }
         }
         let now = (mask, self.seq);
         if self.last == Some(now) {
@@ -277,6 +362,75 @@ mod tests {
         watch.seq = u32::MAX;
         assert_eq!(watch.look(keys(&[], &[])), line("m 0 4294967295"));
         assert_eq!(watch.look(keys(&[LETTER_A], &[])), line("m 0 0"));
+    }
+
+    #[test]
+    fn idle_modifier_watch_skips_non_modifier_scan_after_rest() {
+        let mut watch = ModifierWatch::new();
+        for _ in 0..20 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        let mut calls = 0;
+        let out = watch.look(|_| {
+            calls += 1;
+            0
+        });
+        assert_eq!(out, None);
+        assert_eq!(calls, MODIFIERS.len());
+    }
+
+    #[test]
+    fn waking_from_rest_ignores_stale_idle_taps_but_catches_held_keys() {
+        let mut watch = ModifierWatch::new();
+        for _ in 0..20 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        // A key tapped earlier while resting leaves the Windows low bit set; pressing a modifier
+        // cleanly must not falsely count that stale tap.
+        assert_eq!(
+            watch.look(keys(&[RIGHT_CONTROL], &[LETTER_A])),
+            line("m 2 0")
+        );
+        // Once active, a key tapped during the hold still bumps the counter.
+        assert_eq!(
+            watch.look(keys(&[RIGHT_CONTROL], &[LETTER_A])),
+            line("m 2 1")
+        );
+        // After a modifier press, wait past the 16 s post-modifier window (400 polls at 40 ms)
+        // to return to rest, then press a modifier while another key is simultaneously held.
+        for _ in 0..405 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        assert_eq!(
+            watch.look(keys(&[RIGHT_CONTROL, LETTER_A], &[])),
+            line("m 2 2")
+        );
+    }
+
+    #[test]
+    fn stays_awake_through_latched_turn_window_after_modifier_press() {
+        // Test at the fastest permitted interval (20 ms): 16,000 ms requires 800 polls.
+        let mut watch = ModifierWatch::with_interval(20);
+        let _ = watch.look(keys(&[RIGHT_CONTROL], &[]));
+        let _ = watch.look(keys(&[], &[]));
+        // 15 s later (750 polls at 20 ms), Escape / other key still cancels a hands-free latched turn.
+        for _ in 0..750 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        assert_eq!(watch.look(keys(&[], &[LETTER_A])), line("m 0 1"));
+        // After > 16 s of no modifiers (800 polls at 20 ms), the watch rests at 8 modifier calls.
+        for _ in 0..805 {
+            let _ = watch.look(keys(&[], &[]));
+        }
+        let mut calls = 0;
+        assert_eq!(
+            watch.look(|_| {
+                calls += 1;
+                0
+            }),
+            None
+        );
+        assert_eq!(calls, MODIFIERS.len());
     }
 
     #[test]
