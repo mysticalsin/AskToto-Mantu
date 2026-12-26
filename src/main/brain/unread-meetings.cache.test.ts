@@ -62,7 +62,10 @@ describe('unreadMeetings history-cache reuse', () => {
         readFileBounded: read,
         realpath: (path) => realpath(path),
         stat: (path) => stat(path),
-        lstat: (path) => lstat(path)
+        lstat: async (path) => {
+          const stats = await lstat(path)
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
       }
     })
 
@@ -79,5 +82,14 @@ describe('unreadMeetings history-cache reuse', () => {
       }
     ])
     expect(reads).toEqual([])
+
+    // Marking the file confidential on disk changes its stamp and must exclude it.
+    writeFileSync(
+      join(folder, FILE),
+      NOTE.replace('title: "Cached Unread Sync"', 'title: "Cached Unread Sync"\nconfidential: true')
+    )
+    const afterFlag = await unreadMeetings(testSettings, ledger, new Set())
+    expect(afterFlag.unread).toEqual([])
+    expect(afterFlag.unread_total).toEqual({ waiting: 0, failed: 0 })
   })
 })

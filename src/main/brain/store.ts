@@ -92,7 +92,7 @@ interface JsonCacheEntry {
   value: unknown
 }
 const jsonCache = new Map<string, JsonCacheEntry>()
-const JSON_CACHE_MAX = 2000 // safety valve — see recall.ts's identical guard
+const JSON_CACHE_MAX = 5000 // matches history-cache MAX_ROWS so 2,000-meeting brains stay hot
 const JSON_CACHE_MAX_BYTES = 16 * 1024 * 1024 // 16 MB resident budget for 8 GB laptops
 let jsonCacheBytes = 0
 

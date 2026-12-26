@@ -48,7 +48,10 @@ describe('brain jsonCache capacity for 2,000+ meeting libraries', () => {
         readFileBounded: read,
         realpath: (path) => realpath(path),
         stat: (path) => stat(path),
-        lstat: (path) => lstat(path)
+        lstat: async (path) => {
+          const stats = await lstat(path)
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
       }
     })
 
