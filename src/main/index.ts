@@ -4669,7 +4669,7 @@ const hiddenReconcileTick = overlayIdleRest.createHiddenThrottle(appHiddenAtRest
 
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
-  getSettings,
+  getSettings: overlayIdleRest.screenPreprocessSettings(getSettings),
   localReady: () => localBaseReady(getSettings(), getAllowedProviders()),
   authorized: requireAuth,
   currentDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,

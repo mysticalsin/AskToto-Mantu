@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createHiddenThrottle, isAppHiddenAtRest } from './overlay-idle-rest'
+import { createHiddenThrottle, isAppHiddenAtRest, screenPreprocessSettings } from './overlay-idle-rest'
 
 const win = (visible: boolean) => ({ isVisible: () => visible })
 
@@ -72,5 +72,17 @@ describe('createHiddenThrottle', () => {
     expect(shouldRun()).toBe(true)
     hidden = true
     expect(shouldRun()).toBe(false)
+  })
+})
+
+describe('screenPreprocessSettings', () => {
+  it('projects only backgroundScreenContext and localLlm', () => {
+    const read = screenPreprocessSettings(() => ({
+      backgroundScreenContext: true,
+      localLlm: { enabled: false, modelId: 'qwen' },
+      overlayLayout: 'hide',
+      profile: { name: 'Private' }
+    }))
+    expect(read()).toEqual({ backgroundScreenContext: true, localLlm: { enabled: false, modelId: 'qwen' } })
   })
 })

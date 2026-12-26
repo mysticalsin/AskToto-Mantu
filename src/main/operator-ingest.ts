@@ -58,7 +58,7 @@ if (HEARTBEAT_MS % POLICY_POLL_MS !== 0) {
   throw new Error('HEARTBEAT_MS must be divisible by POLICY_POLL_MS')
 }
 
-// Offline→online is detected within this window, well inside the 1 s immediate-refresh bound.
+// Offline→online is detected within the 1 s immediate-refresh bound.
 const NETWORK_WATCH_MS = 1_000
 
 if (POLICY_POLL_MS % NETWORK_WATCH_MS !== 0) {

@@ -64,9 +64,19 @@ export function screenPreprocessRuntime<
   }
 }
 
+/** Projects only the two fields screen-preprocess watches so unrelated settings writes never clear backoff (M2-0429). */
+export function screenPreprocessSettings<
+  S extends { backgroundScreenContext: boolean; localLlm: { enabled: boolean; modelId: string } }
+>(read: () => S): () => { backgroundScreenContext: boolean; localLlm: { enabled: boolean; modelId: string } } {
+  return () => {
+    const s = read()
+    return { backgroundScreenContext: s.backgroundScreenContext, localLlm: s.localLlm }
+  }
+}
+
 /** Runs every tick while visible, and 1 in `everyWhenHidden` ticks while hidden at rest. */
 export function createHiddenThrottle(isHidden: () => boolean, everyWhenHidden: number): () => boolean {
-  const step = Math.max(1, Math.floor(everyWhenHidden))
+  const step = Number.isFinite(everyWhenHidden) ? Math.max(1, Math.floor(everyWhenHidden)) : 1
   let skipped = 0
   return () => {
     if (!isHidden()) {
