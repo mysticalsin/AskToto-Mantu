@@ -37,10 +37,9 @@ import {
 } from '@shared/brain'
 import { resolveMeetingsFolder, readSavedFile, writeSaved, decodeSavedResult, envelopeKeyKind } from '../transcripts'
 import { answersFromMemory } from '../infra/storage/known-files'
-import { fetchForAnswer, readClassed } from '../infra/storage/background-download'
+import { fetchForAnswer, readClassedBatch } from '../infra/storage/background-download'
 import { type ContentVersion, isClosedFile, type ReadResult, type StorageGateway } from '../infra/storage/gateway'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
-import { mapWithConcurrency } from '../infra/concurrency'
 import { mainLog, auditLog } from '../logger'
 import { fileKeyState, isKeychainAvailable } from '../secrets'
 import { cloneEntity } from './entity-values'
@@ -218,11 +217,8 @@ interface BatchOptions {
   unanswered?: (rel: string) => void
 }
 
-/**
- * Batched equivalent of `loadJson`: classifies all relative paths in ONE storage-gateway call, serves
- * unchanged files straight from the stat-validated `jsonCache`, and reads only changed/uncached files
- * with bounded concurrency. Cuts up to 500 per-file classify round-trips down to 1.
- */
+/** Batched `loadJson`: classifies all paths once, serves hits from `jsonCache`, and reads misses via
+ *  `readClassedBatch` (resolving each unique parent directory once per batch instead of per file). */
 export async function loadJsonBatch<T>(
   settings: Settings,
   rels: readonly string[],
@@ -236,56 +232,60 @@ export async function loadJsonBatch<T>(
   const paths = rels.map((rel) => join(root, rel))
   const genBefore = _writeGen
   const classes = await classifyAll(gateway, paths)
-  const results = await mapWithConcurrency(rels, concurrency, async (rel, idx) => {
+  const out = new Array<T | null>(rels.length).fill(null)
+  type Pending = { idx: number; rel: string; path: string; p: string; version: ContentVersion }
+  const pending: Array<Pending & { fileClass: NonNullable<ReturnType<typeof classes.get>> }> = []
+  for (let idx = 0; idx < rels.length; idx++) {
+    const rel = rels[idx] as string
     const path = paths[idx] as string
     const p = join(baseDir, rel)
     const fileClass = classes.get(path)
     if (!fileClass || fileClass.status === 'missing') {
       deleteJsonCacheKey(p)
-      return null
+      continue
     }
     if (!('version' in fileClass)) {
       if (!isClosedFile(fileClass)) unanswered?.(rel)
-      return null
+      continue
     }
     const { mtimeMs, ctimeMs, size } = fileClass.version
     const hit = jsonCache.get(p)
     if (hit && hit.mtimeMs === mtimeMs && hit.ctimeMs === ctimeMs && hit.size === size) {
       touchJsonCache(p, hit)
-      return hit.value as T | null
+      out[idx] = hit.value as T | null
+      continue
     }
-    if (!fileClass.isRegular) return null
+    if (!fileClass.isRegular) continue
     if (fileClass.status !== 'ok' && !download) {
       unanswered?.(rel)
-      return null
+      continue
     }
-    const read = await readClassed(gateway, path, fileClass.status)
-    if (read.status === 'missing') {
-      deleteJsonCacheKey(p)
-      return null
-    }
-    if (read.status !== 'ok') {
-      if (!isClosedFile(read)) unanswered?.(rel)
-      return null
-    }
-    let value: T
-    try {
-      const decoded = decodeSavedResult(read.bytes)
-      if (!decoded.ok) {
-        deleteJsonCacheKey(p)
-        return null
+    pending.push({ idx, rel, path, p, fileClass, version: fileClass.version })
+  }
+  if (pending.length === 0) return out
+  const entries = pending.map(({ path, fileClass }) => ({ relPath: path, fileClass }))
+  const reads = await readClassedBatch(gateway, entries, { concurrency })
+  for (let i = 0; i < pending.length; i++) {
+    const item = pending[i]!
+    const read = reads[i]!
+    if (read.status === 'missing') deleteJsonCacheKey(item.p)
+    else if (read.status !== 'ok') {
+      if (!isClosedFile(read)) unanswered?.(item.rel)
+    } else {
+      try {
+        const decoded = decodeSavedResult(read.bytes)
+        if (!decoded.ok) deleteJsonCacheKey(item.p)
+        else {
+          const value = parse(JSON.parse(decoded.text), item.rel)
+          if (_writeGen === genBefore) touchJsonCache(item.p, { ...item.version, value })
+          out[item.idx] = value
+        }
+      } catch {
+        deleteJsonCacheKey(item.p)
       }
-      value = parse(JSON.parse(decoded.text), rel)
-    } catch {
-      deleteJsonCacheKey(p)
-      return null
     }
-    if (_writeGen === genBefore) {
-      touchJsonCache(p, { mtimeMs, ctimeMs, size, value })
-    }
-    return value
-  })
-  return results.map((item) => item ?? null)
+  }
+  return out
 }
 
 async function listBrainNames(settings: Settings, relDir: string): Promise<string[] | null> {

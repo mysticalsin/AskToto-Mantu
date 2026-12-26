@@ -129,13 +129,12 @@ function unproven({ stamp, flagged }: Answer): boolean {
   return !flagged && !(Number(changed) > 0 && changed !== modified)
 }
 
-/** What History found when it read this version of the file, where the stamp can prove that it is this version. */
+/** What History found when it read this version of the file, bounded by MEMO_TTL_MS when ctime equals mtime. */
 function readByHistory(path: string, stamp: string): Answer | undefined {
   const [size, mtimeMs, ctimeMs] = stamp.split(':').map(Number)
-  const flagged = cachedMeeting(path, { mtimeMs, ctimeMs, size })?.flagged
-  if (flagged === undefined) return undefined
-  const answer = { stamp, flagged, at: Date.now() }
-  return unproven(answer) ? undefined : answer
+  const hit = cachedMeeting(path, { mtimeMs, ctimeMs, size })
+  if (hit?.flagged === undefined) return undefined
+  return { stamp, flagged: hit.flagged, at: hit.cachedAt ?? Date.now() }
 }
 
 /** The answers kept for files whose stamp is unchanged; what is not asked about again is forgotten. */

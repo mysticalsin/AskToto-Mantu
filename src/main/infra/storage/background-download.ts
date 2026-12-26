@@ -7,7 +7,15 @@
  * open of a meeting does not come through here.
  */
 import { setTimeout as pause } from 'node:timers/promises'
-import { isClosedFile, type ContentVersion, type FileClass, type ReadResult, type StorageGateway } from './gateway'
+import { mapWithConcurrency } from '../concurrency'
+import {
+  isClosedFile,
+  type ClassifiedReadEntry,
+  type ContentVersion,
+  type FileClass,
+  type ReadResult,
+  type StorageGateway
+} from './gateway'
 
 export interface DownloadOptions {
   /** Ahead of every download that has not begun. */
@@ -112,4 +120,63 @@ export async function readClassed(
   if (!isClosedFile(first)) return first
   await pause(REFUSAL_PASSES_MS)
   return read(true)
+}
+
+const isTransientRefusal = (result: ReadResult): boolean =>
+  result.status === 'unavailable' && (result.code === 'EACCES' || result.code === 'EPERM')
+
+/**
+ * Batched equivalent of `readClassed`: routes already-classified local ('ok') files through `gateway.readBatch`
+ * so parent directories resolve once per batch instead of stat+realpath per file (with a single retry after
+ * REFUSAL_PASSES_MS for transient Windows file-replace locks), while cloud-only entries still download one at a time.
+ */
+export async function readClassedBatch(
+  gateway: StorageGateway,
+  entries: readonly { relPath: string; fileClass: FileClass }[],
+  options: { concurrency?: number; maxBytes?: number } = {}
+): Promise<ReadResult[]> {
+  if (entries.length === 0) return []
+  const concurrency = options.concurrency ?? 16
+  if (!gateway.readBatch) {
+    const results = await mapWithConcurrency(entries, concurrency, ({ relPath, fileClass }) =>
+      readClassed(gateway, relPath, fileClass.status, { maxBytes: options.maxBytes })
+    )
+    return results.map((r) => r ?? { status: 'aborted' })
+  }
+  const out = new Array<ReadResult>(entries.length)
+  const localIndices: number[] = []
+  const localEntries: ClassifiedReadEntry[] = []
+  const cloudIndices: number[] = []
+  entries.forEach((entry, i) => {
+    if (entry.fileClass.status === 'ok') {
+      localIndices.push(i)
+      localEntries.push({ relPath: entry.relPath, fileClass: entry.fileClass })
+    } else {
+      cloudIndices.push(i)
+    }
+  })
+  if (localEntries.length > 0) {
+    const first = await gateway.readBatch(localEntries, options)
+    const retryIndices: number[] = []
+    for (let j = 0; j < first.length; j++) {
+      out[localIndices[j]!] = first[j]!
+      if (isTransientRefusal(first[j]!)) retryIndices.push(j)
+    }
+    if (retryIndices.length > 0) {
+      await pause(REFUSAL_PASSES_MS)
+      for (const j of retryIndices) {
+        out[localIndices[j]!] = await gateway.read(localEntries[j]!.relPath, {
+          again: true,
+          maxBytes: options.maxBytes
+        })
+      }
+    }
+  }
+  if (cloudIndices.length > 0) {
+    await mapWithConcurrency(cloudIndices, concurrency, async (i) => {
+      const entry = entries[i]!
+      out[i] = await readClassed(gateway, entry.relPath, entry.fileClass.status, { maxBytes: options.maxBytes })
+    })
+  }
+  return out
 }

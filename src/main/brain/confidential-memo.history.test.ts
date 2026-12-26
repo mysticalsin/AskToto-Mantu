@@ -47,8 +47,12 @@ const hidden = async (): Promise<string[]> => {
   return [...(await readConfidentialMeetingsMemo(testSettings))].sort()
 }
 
+let clock = 0
+
 beforeEach(async () => {
   changeTime.real = true
+  clock = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => clock)
   useStorageForTests()
   clearHistoryReadCache()
   resetConfidentialMemoForTests()
@@ -59,6 +63,7 @@ beforeEach(async () => {
   save(CLOSED, 'title: Board', 'confidential: True')
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   clearHistoryReadCache()
   rmSync(folder, { recursive: true, force: true })
 })
@@ -78,9 +83,18 @@ it('opens a meeting that changed since, and one whose text History could not rea
   expect(reads()).not.toContain(join(folder, CLOSED))
 })
 
-it('without a change time to prove it is the same file, believes only "confidential"', async () => {
+it('when ctime equals mtime, reuses History within five minutes and re-reads non-confidential after', async () => {
   changeTime.real = false
   await listMeetings()
   expect(await hidden()).toEqual([CLOSED])
-  expect(reads()).toEqual([join(folder, OPEN)])
+  expect(reads()).toEqual([])
+  clock += 5 * 60_000 - 1
+  save('2024-01-01_120000-extra.md', 'title: Extra')
+  expect(await hidden()).toEqual([CLOSED])
+  expect(reads()).toEqual([join(folder, '2024-01-01_120000-extra.md')])
+  clock += 1
+  save('2024-01-01_130000-later.md', 'title: Later')
+  expect(await hidden()).toEqual([CLOSED])
+  expect(reads()).toEqual(expect.arrayContaining([join(folder, OPEN), join(folder, '2024-01-01_130000-later.md')]))
+  expect(reads()).not.toContain(join(folder, CLOSED))
 })

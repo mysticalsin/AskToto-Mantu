@@ -468,11 +468,13 @@ export async function readBrainDashboard(s: Settings) {
   const partitionKey = safeBrainPartitionKey(s)
   const writeGen = safeBrainWriteGen()
   const coachingAllowed = readBrainRetentionPolicy(s).coaching
-  // Without this check there is no answer: it would show the meetings that must stay hidden.
-  const confidential = await readConfidentialMeetingsMemo(s)
-  const confidentialKey = confidentialSetFingerprint(confidential)
   const shared = canCacheDashboardSnapshot()
-  const disk = shared ? await diskIdentity(s) : null
+  // Without this check there is no answer: it would show the meetings that must stay hidden.
+  const [confidential, disk] = await Promise.all([
+    readConfidentialMeetingsMemo(s),
+    shared ? diskIdentity(s) : Promise.resolve(null)
+  ])
+  const confidentialKey = confidentialSetFingerprint(confidential)
   let complete = true
   const compute = async () => {
     const answer = await computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential, () => {

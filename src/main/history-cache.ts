@@ -37,6 +37,8 @@ export interface CachedMeeting extends FileVersionKey {
   empty: boolean
   /** Whether its text says it is confidential. Absent: the text could not be read, so this says nothing. */
   flagged?: boolean
+  /** When this version was decoded from disk (epoch ms), for bounded reuse where ctime equals mtime. */
+  cachedAt?: number
 }
 
 const WEAK = isUltraLowSpec(cpus().length, marketedRamGB(totalmem()))
@@ -58,6 +60,10 @@ export function cacheStamp(): CacheStamp {
   return { session, forgets }
 }
 
+export function hasCachedMeeting(path: string): boolean {
+  return rows.has(path)
+}
+
 export function cachedMeeting(path: string, version: FileVersionKey): CachedMeeting | undefined {
   const hit = rows.get(path)
   return hit && hit.mtimeMs === version.mtimeMs && hit.ctimeMs === version.ctimeMs && hit.size === version.size
@@ -77,12 +83,13 @@ export function cacheMeeting(
   sum: MeetingSummary | null,
   text: string,
   words?: () => WordCounts,
-  flagged = cachedMeeting(path, version)?.flagged
+  flagged?: boolean
 ): void {
   if (startedAt.session !== session || startedAt.forgets !== forgets) return
+  const prior = cachedMeeting(path, version)
   const keep = sum !== null && text !== '' && !sum.confidential
   // Counted once per version: a body read again for its snippet keeps the counts it already has.
-  const counts = keep ? (cachedMeeting(path, version)?.words ?? words?.()) : undefined
+  const counts = keep ? (prior?.words ?? words?.()) : undefined
   texts.delete(path)
   rows.delete(path)
   // Copied: a parsed title is a slice of the decrypted file and would keep the whole file alive.
@@ -100,7 +107,8 @@ export function cacheMeeting(
       : {}),
     empty: !text,
     uncounted: keep && !counts,
-    flagged
+    flagged: flagged ?? prior?.flagged,
+    cachedAt: prior?.cachedAt ?? Date.now()
   }
   const bytes = counts?.reduce((n, [, joined]) => n + joined.length, 0) ?? 0
   if (!rows.offer(path, { ...row, words: counts }, bytes) && !rows.offer(path, row, 0)) return

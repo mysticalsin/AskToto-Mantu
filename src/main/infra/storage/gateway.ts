@@ -31,7 +31,7 @@
  */
 import { constants } from 'node:fs'
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { mapWithConcurrency } from '../concurrency'
 import { createAdmission, type Admission, type Lane } from './admission'
 import { createDatalessDetector, type ContentPresence, type DatalessDetector, type FileVersion } from './dataless'
@@ -136,6 +136,16 @@ export interface ReadOptions extends RequestOptions {
   maxBytes?: number
 }
 
+export interface ClassifiedReadEntry {
+  relPath: string
+  fileClass: Extract<FileClass, { status: 'ok' }>
+}
+
+export interface BatchReadOptions extends RequestOptions {
+  concurrency?: number
+  maxBytes?: number
+}
+
 export interface StorageGateway {
   /** The entry names of a directory under the root. */
   list(relDir: string, options?: RequestOptions): Promise<ListResult>
@@ -145,6 +155,9 @@ export interface StorageGateway {
   /** A file's bytes, read only when they are on this device. Concurrent reads of one version share one fs
    *  call and one buffer: treat it as read-only. */
   read(relPath: string, options?: ReadOptions): Promise<ReadResult>
+  /** Reads already-classified local regular files, resolving each unique parent directory once per batch
+   *  instead of stat+realpath per file. Symlinks and non-regular entries fall back to `read()`. */
+  readBatch?(entries: readonly ClassifiedReadEntry[], options?: BatchReadOptions): Promise<ReadResult[]>
   /** Reads bounded owned chunks from a local, regular, non-symlink file; no complete file buffer is built. */
   stream(
     relPath: string,
@@ -624,6 +637,33 @@ export function createStorageGateway({
       untilEnded(settle(invokeStorageSinkWhenActive(sink, chunk, request.signal)), request, 'running')
   })
 
+  async function readOne(relPath: string, options: ReadOptions = {}): Promise<ReadResult> {
+    const { signal, hydrate, again } = options
+    const current = currentRoot()
+    if (current.status !== 'ok') return current
+    const base = current.root
+    const path = underRoot(base, relPath)
+    if (!path) return outsideRoot()
+    const remembered = hydrate || again ? undefined : failures.get(path)
+    if (remembered && remembered.expiresAt > performance.now()) return remembered.result
+    const request = openRequest(hydrate ? HYDRATE_DEADLINE_MS : CONTENT_DEADLINE_MS, signal)
+    try {
+      const { result, rememberUnavailable } = await readLocal(base, path, request, options)
+      // An explicit open answers for itself: its timeout says nothing about a later listing. Its success
+      // does: the bytes are now here, so a remembered 'dataless' must stop answering for this file.
+      if ((hydrate || again) && result.status === 'ok') failures.delete(path)
+      if (
+        !hydrate &&
+        result.status !== 'ok' &&
+        (REMEMBERED.has(result.status) || (rememberUnavailable && result.status === 'unavailable'))
+      )
+        remember(path, result)
+      return result
+    } finally {
+      request.close()
+    }
+  }
+
   return {
     async list(relDir, { signal } = {}) {
       const base = currentRoot()
@@ -674,31 +714,62 @@ export function createStorageGateway({
       }
     },
 
-    async read(relPath, options = {}) {
-      const { signal, hydrate, again } = options
-      const current = currentRoot()
-      if (current.status !== 'ok') return current
-      const base = current.root
-      const path = underRoot(base, relPath)
-      if (!path) return outsideRoot()
-      const remembered = hydrate || again ? undefined : failures.get(path)
-      if (remembered && remembered.expiresAt > performance.now()) return remembered.result
-      const request = openRequest(hydrate ? HYDRATE_DEADLINE_MS : CONTENT_DEADLINE_MS, signal)
-      try {
-        const { result, rememberUnavailable } = await readLocal(base, path, request, options)
-        // An explicit open answers for itself: its timeout says nothing about a later listing. Its success
-        // does: the bytes are now here, so a remembered 'dataless' must stop answering for this file.
-        if ((hydrate || again) && result.status === 'ok') failures.delete(path)
-        if (
-          !hydrate &&
-          result.status !== 'ok' &&
-          (REMEMBERED.has(result.status) || (rememberUnavailable && result.status === 'unavailable'))
-        )
-          remember(path, result)
-        return result
-      } finally {
-        request.close()
+    read: readOne,
+
+    async readBatch(entries, { signal, concurrency = 16, maxBytes } = {}) {
+      if (entries.length === 0) return []
+      if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes <= 0)) {
+        return entries.map(() => ({ status: 'unavailable', code: 'INVALID_SIZE_LIMIT' }))
       }
+      const current = currentRoot()
+      if (current.status !== 'ok') return entries.map(() => current)
+      const base = current.root
+      const dirRequest = openRequest(METADATA_DEADLINE_MS, signal)
+      let realBase: Settled<string>
+      const parentReal = new Map<string, Settled<string>>()
+      try {
+        realBase = await resolveRoot(base, dirRequest)
+        if (realBase.status !== 'ok') return entries.map(() => realBase)
+        const dirs = new Set<string>()
+        for (const { relPath, fileClass } of entries) {
+          if (fileClass.status !== 'ok' || !fileClass.isRegular || fileClass.isSymlink) continue
+          const path = underRoot(base, relPath)
+          if (!path || path === base) continue
+          dirs.add(dirname(path))
+        }
+        for (const dir of dirs) {
+          parentReal.set(dir, dir === base ? realBase : await resolveInside(base, dir, dirRequest))
+        }
+      } finally {
+        dirRequest.close()
+      }
+      const results = await mapWithConcurrency(entries, concurrency, async ({ relPath, fileClass }) => {
+        const path = underRoot(base, relPath)
+        if (!path) return outsideRoot()
+        const remembered = failures.get(path)
+        if (remembered && remembered.expiresAt > performance.now()) return remembered.result
+        if (fileClass.status !== 'ok' || !fileClass.isRegular || fileClass.isSymlink || path === base) {
+          return readOne(relPath, { signal, maxBytes })
+        }
+        if (maxBytes !== undefined && fileClass.version.size > maxBytes) {
+          return { status: 'unavailable', code: 'SIZE_LIMIT' } as const
+        }
+        const parent = parentReal.get(dirname(path))
+        if (!parent || parent.status !== 'ok') return parent ?? outsideRoot()
+        const real = join(parent.value, basename(path))
+        if (leavesBase(relative(realBase.value, real))) return outsideRoot()
+        const request = openRequest(CONTENT_DEADLINE_MS, signal)
+        try {
+          const bytes = await readShared(real, fileClass.version, request, maxBytes)
+          const result: ReadResult =
+            bytes.status === 'ok' ? { status: 'ok', version: fileClass.version, bytes: bytes.value } : bytes
+          if (result.status !== 'ok' && REMEMBERED.has(result.status)) remember(path, result)
+          return result
+        } finally {
+          request.close()
+        }
+      })
+      return results.map((r) => r ?? { status: 'aborted' })
     },
 
     stream
