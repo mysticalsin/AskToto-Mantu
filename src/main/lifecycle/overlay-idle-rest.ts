@@ -63,3 +63,19 @@ export function screenPreprocessRuntime<
     activeStreams: () => rt.activeStreams()
   }
 }
+
+/** Runs every tick while visible, and 1 in `everyWhenHidden` ticks while hidden at rest. */
+export function createHiddenThrottle(isHidden: () => boolean, everyWhenHidden: number): () => boolean {
+  const step = Math.max(1, Math.floor(everyWhenHidden))
+  let skipped = 0
+  return () => {
+    if (!isHidden()) {
+      skipped = 0
+      return true
+    }
+    skipped += 1
+    if (skipped < step) return false
+    skipped = 0
+    return true
+  }
+}

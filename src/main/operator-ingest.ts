@@ -59,7 +59,7 @@ if (HEARTBEAT_MS % POLICY_POLL_MS !== 0) {
 }
 
 // Offline→online is detected within this window, well inside the 1 s immediate-refresh bound.
-const NETWORK_WATCH_MS = 500
+const NETWORK_WATCH_MS = 1_000
 
 if (POLICY_POLL_MS % NETWORK_WATCH_MS !== 0) {
   throw new Error('POLICY_POLL_MS must be divisible by NETWORK_WATCH_MS')

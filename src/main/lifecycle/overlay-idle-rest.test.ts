@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAppHiddenAtRest } from './overlay-idle-rest'
+import { createHiddenThrottle, isAppHiddenAtRest } from './overlay-idle-rest'
 
 const win = (visible: boolean) => ({ isVisible: () => visible })
 
@@ -49,5 +49,28 @@ describe('isAppHiddenAtRest', () => {
         listening: false
       })
     ).toBe(false)
+  })
+})
+
+describe('createHiddenThrottle', () => {
+  it('runs every tick while visible and 1 in N ticks while hidden at rest', () => {
+    let hidden = false
+    const shouldRun = createHiddenThrottle(() => hidden, 5)
+    expect([shouldRun(), shouldRun()]).toEqual([true, true])
+
+    hidden = true
+    expect([shouldRun(), shouldRun(), shouldRun(), shouldRun(), shouldRun(), shouldRun()]).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ])
+
+    hidden = false
+    expect(shouldRun()).toBe(true)
+    hidden = true
+    expect(shouldRun()).toBe(false)
   })
 })

@@ -70,6 +70,7 @@ pub struct ModifierWatch {
 }
 
 impl ModifierWatch {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::with_interval(40)
     }

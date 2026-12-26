@@ -250,7 +250,7 @@ import { claimStartup } from './lifecycle/startup-gate'
 import { applyResolvedChromiumProfile, withoutVerbatimPrefix } from './lifecycle/profile-path'
 import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
-import { createAppHiddenAtRestCheck, screenPreprocessRuntime } from './lifecycle/overlay-idle-rest'
+import * as overlayIdleRest from './lifecycle/overlay-idle-rest'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
@@ -3672,7 +3672,8 @@ function sampleOverlayCursorWatch(): number | null {
     previous: overlayCursorWatchLastPoint,
     now,
     lastGeometryAt: overlayCursorWatchLastGeometryAt,
-    dwellArmed: overlayCursorWatchEnteredAt !== null
+    dwellArmed: overlayCursorWatchEnteredAt !== null,
+    parkedAtRest: islandResting() && !settingsSurfaceOpen() && !isMinimized()
   })
   overlayCursorWatchLastPoint = cursor
   if (!schedule.geometry) return schedule.delayMs
@@ -4656,7 +4657,7 @@ function askVisionForScreenCheck(_backend: 'local' | 'api', image: string): Prom
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
 const liveScreenIntel = () => getLiveScreenIntelligence({ store: { dbPath: ':memory:', maxEvents: 500 } })
 const localSpeechActive = () => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()
-const appHiddenAtRest = createAppHiddenAtRestCheck({
+const appHiddenAtRest = overlayIdleRest.createAppHiddenAtRestCheck({
   getWindows: () => BrowserWindow.getAllWindows(),
   getOverlay: () => win,
   islandResting,
@@ -4664,20 +4665,18 @@ const appHiddenAtRest = createAppHiddenAtRestCheck({
     o ? parkLayoutForDisplay(liveOverlayLayout(), screen.getDisplayMatching(o.getBounds())) : liveOverlayLayout(),
   listening: isMeetingListening
 })
+const hiddenReconcileTick = overlayIdleRest.createHiddenThrottle(appHiddenAtRest, 5)
 
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
-  getSettings: () => {
-    const s = getSettings()
-    return { backgroundScreenContext: s.backgroundScreenContext, localLlm: s.localLlm }
-  },
+  getSettings,
   localReady: () => localBaseReady(getSettings(), getAllowedProviders()),
   authorized: requireAuth,
   currentDisplayId: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id,
   privateViewOn,
   ensureLocalRuntimeStarted,
   allowSpeculativeLocalWork: speculativeLocalWorkAllowed,
-  runtime: screenPreprocessRuntime(localRuntime),
+  runtime: overlayIdleRest.screenPreprocessRuntime(localRuntime),
   startWatcher: (onChange) =>
     startForegroundWatcher(onChange, { onError: (m) => mainLog.warn(`[screen-preprocess] watcher: ${m}`) }),
   ...ocrCapture.preprocessDeps(localSpeechActive, appHiddenAtRest),
@@ -8739,6 +8738,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             // not just the single resume — the reconcile tick reads the same index.json.
             trackTimer(
               setInterval(() => {
+                if (!hiddenReconcileTick()) return
                 void reconcileMeetingsInBackground().catch((e) => mainLog.warn('[brain] reconcile tick failed:', e))
               }, BRAIN_RECONCILE_MS)
             )

@@ -59,6 +59,12 @@ export const CURSOR_WATCH_IDLE_MS = 250
  * frame poll again. This is the mid-session idle path, not the cold-start snapshot.
  */
 export const CURSOR_WATCH_FULL_TICK_MS = 1_000
+/**
+ * Once the overlay is already parked at rest and the pointer has not moved, avoid running the full
+ * geometry + settings/policy check every second; any 1 px pointer move still wakes immediately on the
+ * 24 ms frame poll, and display/settings events re-arm the watch directly.
+ */
+export const CURSOR_WATCH_REST_GEOMETRY_MS = 15_000
 
 function finitePoint(point: { x: number; y: number } | null): point is { x: number; y: number } {
   return point !== null && Number.isFinite(point.x) && Number.isFinite(point.y)
@@ -75,6 +81,8 @@ export function cursorWatchSchedule(input: {
   now: number
   lastGeometryAt: number
   dwellArmed: boolean
+  /** True when the overlay is already parked at rest (Hide/Island hairline, not Settings or minimized). */
+  parkedAtRest?: boolean
   /** Test seam. Omitted reads METIS_PERF_CURSOR_WATCH_OFF, and only the exact value `1` is off. */
   perfOff?: boolean
 }): { geometry: boolean; delayMs: number } {
@@ -83,7 +91,8 @@ export function cursorWatchSchedule(input: {
   const cursorOk = finitePoint(input.cursor)
   const moved = pointsDiffer(input.cursor, input.previous)
   const resync = cursorOk && input.previous !== null && !previousOk
-  const stale = input.now - input.lastGeometryAt >= CURSOR_WATCH_FULL_TICK_MS
+  const geometryBudgetMs = input.parkedAtRest ? CURSOR_WATCH_REST_GEOMETRY_MS : CURSOR_WATCH_FULL_TICK_MS
+  const stale = input.now - input.lastGeometryAt >= geometryBudgetMs
   const fastPoll = first || moved || resync || input.dwellArmed
   const geometry = fastPoll || stale
   const perfOff = input.perfOff === true || process.env.METIS_PERF_CURSOR_WATCH_OFF === '1'
