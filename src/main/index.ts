@@ -250,6 +250,7 @@ import { claimStartup } from './lifecycle/startup-gate'
 import { applyResolvedChromiumProfile, withoutVerbatimPrefix } from './lifecycle/profile-path'
 import { startupDiagnostics } from './lifecycle/startup-reason'
 import { reconcileLoginItem } from './lifecycle/login-item-reconcile'
+import { createAppHiddenAtRestCheck, screenPreprocessRuntime } from './lifecycle/overlay-idle-rest'
 import { registerHistoryTraceIpc } from './ipc/history-trace-ipc'
 import { configureSidecarRegistry, createSidecarRegistry } from './infra/process/registry'
 import { runBootSidecarReaper } from './infra/process/reaper'
@@ -3964,6 +3965,7 @@ function parkOverlayAfterHideSpring(force = false): boolean {
     /* headless */
   }
   setCoachOverlayVisible(false)
+  if (layout === 'hide' && !isMeetingListening()) ocrCapture.rest()
   if (resolvedOverlayPlacementForDisplay(display) === 'right-edge') notifyOverlayCursorHover(false, false, true)
   if (before.width !== park.width || before.height !== park.height || before.y !== park.y) {
     mainLog.info(
@@ -4013,6 +4015,7 @@ function parkOverlayForLayoutChange(): void {
   currentWidth = park.width
   applyOverlayChrome({ type: 'layout-park' })
   commitParkedOverlayBounds(park)
+  if (liveOverlayLayout() === 'hide' && !isMeetingListening()) ocrCapture.rest()
   notifyOverlayCursorHover(false, false, resolvedOverlayPlacementForDisplay(display) === 'right-edge')
 }
 
@@ -4651,10 +4654,7 @@ function askVisionForScreenCheck(_backend: 'local' | 'api', image: string): Prom
 // On-device pre-analysis of the screen on window/content change, so a "what's on my screen" ask answers from
 // a pre-computed description instead of a cold capture + image round trip. All the privacy/cost guardrails
 // live in screen-preprocess.ts; this just wires it to the app's real capture, settings, and local runtime.
-const liveScreenIntel = () =>
-  getLiveScreenIntelligence({
-    store: { dbPath: ':memory:', maxEvents: 500 }
-  })
+const liveScreenIntel = () => getLiveScreenIntelligence({ store: { dbPath: ':memory:', maxEvents: 500 } })
 
 const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   getScreenshot,
@@ -4668,19 +4668,19 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
   privateViewOn,
   ensureLocalRuntimeStarted,
   allowSpeculativeLocalWork: speculativeLocalWorkAllowed,
-  runtime: {
-    baseURL: () => localRuntime.baseURL(),
-    sessionKey: () => localRuntime.sessionKey(),
-    markActivity: () => localRuntime.markActivity(),
-    beginStream: () => localRuntime.beginStream(),
-    endStream: () => localRuntime.endStream(),
-    activeStreams: () => localRuntime.activeStreams()
-  },
+  runtime: screenPreprocessRuntime(localRuntime),
   startWatcher: (onChange) =>
-    startForegroundWatcher(onChange, {
-      onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
-    }),
-  ...ocrCapture.preprocessDeps(() => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()),
+    startForegroundWatcher(onChange, { onError: (m) => mainLog.warn(`[screen-preprocess] watcher: ${m}`) }),
+  ...ocrCapture.preprocessDeps(
+    () => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live(),
+    createAppHiddenAtRestCheck({
+      getWindows: () => BrowserWindow.getAllWindows(),
+      getOverlay: () => win,
+      islandResting,
+      layout: liveOverlayLayout,
+      listening: isMeetingListening
+    })
+  ),
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.

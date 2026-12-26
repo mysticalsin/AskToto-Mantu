@@ -63,7 +63,7 @@ describe('shared watch-modifiers helper across voice and dictation wirings', () 
         log: () => undefined
       })
 
-    const voice = make(B.rightCtrl, (p) => firstPending.push(p))
+    const voice = make(B.rightControl, (p) => firstPending.push(p))
     const dictation = make(B.rightAlt, (p) => secondPending.push(p))
 
     voice.start()
@@ -73,7 +73,7 @@ describe('shared watch-modifiers helper across voice and dictation wirings', () 
     expect(hoisted.spawned).toHaveLength(1)
 
     hoisted.spawned[0]!.handlers.onLine('m 0 0')
-    hoisted.spawned[0]!.handlers.onLine(`m ${B.rightCtrl} 0`)
+    hoisted.spawned[0]!.handlers.onLine(`m ${B.rightControl} 0`)
     expect(firstPending).toEqual(['start'])
     expect(secondPending).toEqual([])
 

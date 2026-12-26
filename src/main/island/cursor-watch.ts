@@ -58,7 +58,7 @@ export const CURSOR_WATCH_IDLE_MS = 250
  * is already measuring. Between those ticks the poll waits CURSOR_WATCH_IDLE_MS. A real move uses the
  * frame poll again. This is the mid-session idle path, not the cold-start snapshot.
  */
-export const CURSOR_WATCH_FULL_TICK_MS = 500
+export const CURSOR_WATCH_FULL_TICK_MS = 1_000
 
 function finitePoint(point: { x: number; y: number } | null): point is { x: number; y: number } {
   return point !== null && Number.isFinite(point.x) && Number.isFinite(point.y)

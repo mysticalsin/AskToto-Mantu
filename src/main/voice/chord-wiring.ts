@@ -36,8 +36,10 @@ import {
   type ChordWatcherEvent,
   type ChordWatcherStatus
 } from './chord-watcher'
+import { createSharedLineHelperSpawner } from './shared-modifier-helper'
 
 const WIN_KEYWATCH_INTERVAL_MS = 40
+const sharedSpawnLineHelper = createSharedLineHelperSpawner((spec, handlers) => spawnLineHelper(spec, handlers))
 
 /** The PowerShell hold-chord helper, shipped beside the dictation script (resources/win-ax, so every package profile has it). */
 export const WIN_KEYWATCH_SCRIPT_RELATIVE = join('win-ax', 'metis-keywatch.ps1')
@@ -152,7 +154,7 @@ export function createVoiceChordWiring(deps: VoiceChordWiringDeps): VoiceChordWi
   }
 
   const spawnLines: NonNullable<VoiceChordWiringDeps['spawnHelper']> =
-    deps.spawnHelper ?? (qaFifo ? qaFifo.spawnHelper : (spec, handlers) => spawnLineHelper(spec, handlers))
+    deps.spawnHelper ?? (qaFifo ? qaFifo.spawnHelper : sharedSpawnLineHelper)
 
   // Métis's own program gets one chance. If it does not start, ends by itself, stays silent or writes anything else,
   // it is refused and the watcher's normal restart finds the script. kill() is our own stop, so it is no failure.

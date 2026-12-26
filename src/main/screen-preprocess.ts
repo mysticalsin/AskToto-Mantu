@@ -118,6 +118,8 @@ export interface ScreenPreprocessDeps {
   screenCaptureGranted?: () => boolean
   /** True while Métis itself is hidden. Absent: the reader stays eligible. */
   appHidden?: () => boolean
+  /** Called when a tick pauses because the app is hidden, so callers can release idle OCR helpers. */
+  onPausedHidden?: () => void
   /** Extra frontmost app ids that must not be read. Our own ids are always excluded. */
   excludedAppIds?: () => readonly string[]
   /** A private window that is not the Private View switch. */
@@ -214,18 +216,9 @@ export function installWindowListForTest(read: (() => readonly WindowVisibility[
   readWindows = read ?? electronWindows
 }
 
-function probeAppHidden(): boolean {
-  try {
-    return windowsAllHidden(readWindows())
-  } catch {
-    return false
-  }
-}
-
 function appIsHidden(deps: ScreenPreprocessDeps): boolean {
-  if (!deps.appHidden) return probeAppHidden()
   try {
-    return deps.appHidden()
+    return deps.appHidden ? deps.appHidden() : windowsAllHidden(readWindows())
   } catch {
     return false
   }
@@ -440,7 +433,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       force = true
       return
     }
-    if (appIsHidden(deps)) return
+    if (appIsHidden(deps)) {
+      deps.onPausedHidden?.()
+      return
+    }
     const frontInfo = watcher?.current()
     const sensitive = isSensitiveScreenTarget({
       appId: forWindowId,

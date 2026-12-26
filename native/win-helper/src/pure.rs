@@ -46,12 +46,18 @@ fn is_modifier(vk: i32) -> bool {
     matches!(vk, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C)
 }
 
+/// Consecutive modifier-free polls before skipping the 1..255 non-modifier scan.
+/// At 40 ms per poll, 16 polls = 640 ms, safely past LATCH_WINDOW_MS (400 ms).
+const IDLE_POLLS_BEFORE_REST: u32 = 16;
+
 /// The `m <mask> <seq>` protocol. `key_state` is GetAsyncKeyState: negative while the key is down, lowest bit when it
 /// was pressed since the last call. No key code is kept beyond "was it down", and none can reach a line.
 pub struct ModifierWatch {
     was: [bool; 256],
     seq: u32,
     last: Option<(u32, u32)>,
+    idle_polls: u32,
+    resting: bool,
 }
 
 impl ModifierWatch {
@@ -60,6 +66,8 @@ impl ModifierWatch {
             was: [false; 256],
             seq: 0,
             last: None,
+            idle_polls: 0,
+            resting: false,
         }
     }
 
@@ -71,19 +79,68 @@ impl ModifierWatch {
                 mask |= bit;
             }
         }
-        // Rising edges of every key and mouse button that is not a modifier. The lowest bit also catches a tap shorter
-        // than one interval; counting too much only ends a hold early, which is the safe side.
-        for vk in 1..255 {
-            if is_modifier(vk) {
-                continue;
+        // At rest with no modifier down, check only the 8 modifier keys (32x fewer Win32 syscalls).
+        if mask == 0 && self.resting {
+            return None;
+        }
+        if mask != 0 {
+            self.idle_polls = 0;
+            if self.resting {
+                // Waking from rest: drain Windows' stale low-bit tap latches from idle typing while
+                // still catching any non-modifier key held simultaneously with the modifier.
+                self.resting = false;
+                for vk in 1..255 {
+                    if is_modifier(vk) {
+                        continue;
+                    }
+                    let down = key_state(vk) < 0;
+                    if down {
+                        self.seq = self.seq.wrapping_add(1);
+                    }
+                    self.was[vk as usize] = down;
+                }
+            } else {
+                // Rising edges of every key and mouse button that is not a modifier. The lowest bit also catches a tap
+                // shorter than one interval; counting too much only ends a hold early, which is the safe side.
+                for vk in 1..255 {
+                    if is_modifier(vk) {
+                        continue;
+                    }
+                    let state = key_state(vk);
+                    let down = state < 0;
+                    let was = &mut self.was[vk as usize];
+                    if (down && !*was) || (!down && state & 1 != 0) {
+                        self.seq = self.seq.wrapping_add(1);
+                    }
+                    *was = down;
+                }
             }
-            let state = key_state(vk);
-            let down = state < 0;
-            let was = &mut self.was[vk as usize];
-            if (down && !*was) || (!down && state & 1 != 0) {
-                self.seq = self.seq.wrapping_add(1);
+        } else {
+            let mut any_down = false;
+            for vk in 1..255 {
+                if is_modifier(vk) {
+                    continue;
+                }
+                let state = key_state(vk);
+                let down = state < 0;
+                if down {
+                    any_down = true;
+                }
+                let was = &mut self.was[vk as usize];
+                if (down && !*was) || (!down && state & 1 != 0) {
+                    self.seq = self.seq.wrapping_add(1);
+                }
+                *was = down;
             }
-            *was = down;
+            if any_down {
+                self.idle_polls = 0;
+            } else {
+                self.idle_polls = self.idle_polls.saturating_add(1);
+                if self.idle_polls >= IDLE_POLLS_BEFORE_REST {
+                    self.resting = true;
+                    self.was.fill(false);
+                }
+            }
         }
         let now = (mask, self.seq);
         if self.last == Some(now) {

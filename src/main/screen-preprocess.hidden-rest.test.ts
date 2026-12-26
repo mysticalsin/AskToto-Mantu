@@ -22,7 +22,7 @@ describe('hidden idle rest', () => {
       current: () => current,
       healthy: () => true
     }
-    const deps = {
+    const deps: ScreenPreprocessDeps = {
       getScreenshot,
       getSettings: () => ({ backgroundScreenContext: true, localLlm: { enabled: false, modelId: '' } }),
       localReady: () => false,
@@ -43,7 +43,7 @@ describe('hidden idle rest', () => {
       appHidden: () => true,
       onPausedHidden,
       now: () => 1_000
-    } as ScreenPreprocessDeps
+    }
 
     const sp = createScreenPreprocess(deps)
     sp.refresh()
