@@ -18,7 +18,10 @@ const enclosedCp = fc.oneof(
 const artifactGlyph = fc
   .constantFrom(...FRACTION_SUP_GLYPHS, ...ENCLOSED_UNIT_GLYPHS, ...AREA_UNITS, ' ')
   .map((glyph): string => glyph)
-const artifactAtom = fc.oneof(artifactGlyph, enclosedCp.map((cp) => String.fromCodePoint(cp)))
+const artifactAtom = fc.oneof(
+  artifactGlyph,
+  enclosedCp.map((cp) => String.fromCodePoint(cp))
+)
 
 const artifactOnly = fc.array(artifactAtom, { minLength: 1, maxLength: 12 }).map((p) => p.join(''))
 
