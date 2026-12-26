@@ -730,6 +730,28 @@ describe('History first page', () => {
     expect(seen.list.phase).toBe('ready')
     expect(seen.list.debouncedQ).toBe('budget')
   })
+
+  it('starts a typed search within 120ms so warm searches meet the 300ms target', async () => {
+    vi.useFakeTimers()
+    const recallSearch = vi.fn(() => Promise.resolve({ hits: [meetingNamed('a.md')], total: 1 }))
+    const doc = installDom({
+      ...quietToto,
+      recallList: () => Promise.resolve([]),
+      recallSearch
+    })
+    const seen = {} as { list: ReturnType<typeof useHistoryList> }
+    function Probe(): null {
+      seen.list = useHistoryList('rareword', { current: 'rareword' })
+      return null
+    }
+    root = mount(doc, <Probe />).root
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120)
+    })
+    vi.useRealTimers()
+    expect(recallSearch).toHaveBeenCalledWith('rareword')
+    expect(seen.list.items.map((row) => row.file)).toEqual(['a.md'])
+  })
 })
 
 describe('History graph status poll (MF-61)', () => {

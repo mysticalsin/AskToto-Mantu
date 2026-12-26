@@ -724,7 +724,7 @@ export function RecallView({
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              // Ignore Enter while a debounced search (250ms) is still pending — q !== debouncedQ means
+              // Ignore Enter while a debounced search (100ms) is still pending — q !== debouncedQ means
               // `items` (and therefore selectedFile/items[0] below) still reflects the PREVIOUS query, so
               // resolving "which file to open" now could open a stale-list result instead of what's
               // actually being typed. debouncedQ is set to the exact `q` a fetch resolved for (see the

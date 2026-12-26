@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { isUltraLowSpec, marketedRamGB } from '@shared/device-budget'
 import type { MeetingSummary } from '@shared/ipc'
 import { ByteBudgetCache, READ_CACHE_MAX_BYTES } from './history-read-cache'
-import type { WordCounts } from './history-search-text'
+import { foldSearchText, type WordCounts } from './history-search-text'
 
 export interface FileVersionKey {
   mtimeMs: number
@@ -27,6 +27,9 @@ export interface FileVersionKey {
 export interface CachedMeeting extends FileVersionKey {
   /** Null: not a saved meeting. */
   sum: MeetingSummary | null
+  /** Pre-folded title and participants for warm search scoring without repeating NFD normalization. */
+  foldedTitle?: string
+  foldedParticipants?: string
   words?: WordCounts
   /** Kept by the first page, which does not count words: the full list counts them. */
   uncounted?: boolean
@@ -83,11 +86,18 @@ export function cacheMeeting(
   texts.delete(path)
   rows.delete(path)
   // Copied: a parsed title is a slice of the decrypted file and would keep the whole file alive.
+  const copiedSum = sum && (JSON.parse(JSON.stringify(sum)) as MeetingSummary)
   const row: CachedMeeting = {
     mtimeMs: version.mtimeMs,
     ctimeMs: version.ctimeMs,
     size: version.size,
-    sum: sum && (JSON.parse(JSON.stringify(sum)) as MeetingSummary),
+    sum: copiedSum,
+    ...(copiedSum
+      ? {
+          foldedTitle: foldSearchText(copiedSum.title),
+          foldedParticipants: foldSearchText(copiedSum.participants.join(' '))
+        }
+      : {}),
     empty: !text,
     uncounted: keep && !counts,
     flagged
