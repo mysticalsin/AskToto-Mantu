@@ -27,7 +27,7 @@ import {
 export { nothingLeft }
 
 /** The step has 12 minutes: rows not begun by then are reported as not run, and the report is still written. */
-const BUDGET_MS = 10.5 * 60_000
+const BUDGET_MS = 60 * 60_000
 const ROW_MS = 150_000
 
 const USER = 'Alex Morgan'
@@ -199,6 +199,77 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       ).catch(() => {})
       await close().catch(() => {})
     }
+
+    // Throwaway count: a meeting is quit in the middle and the app started again, over and over.
+    await row(
+      'quit',
+      async () => {
+        const fs = await import('node:fs')
+        const where = await folder()
+        const tail = (name, lines) => {
+          try {
+            return fs.readFileSync(join(profile, 'logs', name), 'utf8').split(/\r?\n/).filter(Boolean).slice(-lines)
+          } catch (error) {
+            return [String(error)]
+          }
+        }
+        const onDisk = () => fs.readdirSync(where, { recursive: true }).map(String)
+        const took = (promise, from) => promise.then(() => Date.now() - from, () => null)
+        const seen = []
+        const until = Date.now() + 50 * 60_000
+        while (Date.now() < until) {
+          await home()
+          const had = (await meetings()).map((m) => m.file)
+          const before = new Set(onDisk())
+          await startListening()
+          await showLive()
+          const got = await hear(10, 0, 45_000)
+          answer({ press: ['Quit', 'Quit Métis', 'Quit anyway', 'Stop and quit'] })
+          const askedAt = Date.now()
+          await evaluate('setTimeout(() => window.toto.quit(), 500), 1')
+          session.letGo()
+          const quitMs = await took(waitFor(async () => session.exited(), 40_000, 'late'), askedAt)
+          if (quitMs !== null) await nothingLeft(() => leftRunning(exe, profile))
+          await close()
+          const atQuit = onDisk().filter((name) => !before.has(name))
+          answer({})
+          const openedAt = Date.now()
+          await open()
+          await waitFor(() => sees('Start listening'), 60_000, 'no "Start listening" after starting again')
+          const readyMs = Date.now() - openedAt
+          let lines = 0
+          const there = async () => {
+            const fresh = (await meetings()).find((m) => !had.includes(m.file))
+            if (!fresh) return false
+            lines = (await read(fresh.file)).lines.length
+            return lines > 0
+          }
+          const listedMs = await took(waitFor(there, 45_000, 'late'), openedAt)
+          const one = { i: seen.length + 1, at: new Date().toISOString(), heard: got.mine, quitMs, readyMs, listedMs, lines }
+          one.atQuit = atQuit
+          if (listedMs === null) {
+            one.had = had.length
+            one.listed = (await meetings()).map((m) => m.file).filter((file) => !had.includes(file))
+            one.nowOnDisk = onDisk().filter((name) => !before.has(name))
+            one.lateMs = await took(waitFor(there, 60_000, 'late'), openedAt)
+            one.main = tail('main.log', 90)
+            one.audit = tail('audit.log', 60)
+            await close()
+            await open()
+            await waitFor(() => sees('Start listening'), 60_000, 'no "Start listening" after the second start')
+            one.afterSecondStartMs = await took(waitFor(there, 45_000, 'late'), Date.now())
+          }
+          seen.push(one)
+          fs.appendFileSync(join(out, 'quits.jsonl'), `${JSON.stringify(one)}\n`)
+        }
+        const missing = seen.filter((one) => one.listedMs === null).length
+        const said = `${seen.length} meetings quit in the middle, ${missing} not in History within 45 s`
+        check(!missing, said)
+        return said
+      },
+      56 * 60_000
+    )
+    if (process.env.METIS_QA_QUIT_ONLY) return
 
     let live = null
     let startedAt = 0
