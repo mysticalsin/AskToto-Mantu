@@ -225,7 +225,10 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         return true
       }),
 
-    /** Owner signed out: nothing in that scope stays enabled. Returns the ids that were switched off. */
+    /**
+     * Owner signed out: nothing in that scope stays enabled. Returns the ids that were switched off. What the company
+     * blocked runs nothing and stays blocked, or it would come back as a second row beside the one connected anew.
+     */
     disableAll: (scope: ConnectorAccountScope): Promise<string[]> =>
       serialized(async () => {
         const key = keyFor(scope)
@@ -233,7 +236,7 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         const all = await load(key)
         const changed: string[] = []
         const next = all.map((r) => {
-          if (r.state === 'disabled') return r
+          if (r.state === 'disabled' || r.state === 'policy_blocked') return r
           changed.push(r.id)
           return { ...r, state: 'disabled' as const, reviewToken: undefined, updatedAt: now() }
         })

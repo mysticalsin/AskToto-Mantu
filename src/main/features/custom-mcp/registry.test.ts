@@ -85,6 +85,15 @@ describe('custom MCP registry', () => {
     expect((await registry.get(a.registration.id))?.state).toBe('disabled')
   })
 
+  it('sign-out leaves a server the company blocked as it is', async () => {
+    const { registry } = setup()
+    const blocked = { state: 'policy_blocked', rule: 'customMcp.killSwitch' } as const
+    const r = await registry.create(draft(blocked))
+    if (!r.ok) throw new Error('create failed')
+    expect(await registry.disableAll(scopeA)).toEqual([])
+    expect(await registry.get(r.registration.id)).toMatchObject(blocked)
+  })
+
   describe('researchTools', () => {
     const tool = (name: string, effect: 'read' | 'create', properties: string[] = ['query']) => ({
       name,

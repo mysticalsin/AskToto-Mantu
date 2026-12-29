@@ -137,9 +137,12 @@ or turn off Use for Ask for a tool.
   does this slide say?") is not sent either. Results reach the model under their own "connected research tools" header,
   cited by source, not as past meetings. Microsoft Graph is not called for an Ask. The model never chooses or triggers
   tool calls.
-- Any change of the `customMcp` block, except of a `label` or `catalog`, asks people to press **Review and turn on** again
-  for the servers they use. When a server they have no longer matches the list (another address, path, argument or scope),
-  it is blocked, and they press **Connect** again.
+- A change of the `customMcp` block, except of a `label` or `catalog`, asks people to press **Review and turn on** again
+  for the servers that are on, and to tick Use for Ask again. A server the new rules do not admit (another address, path,
+  argument or scope, a host that is no longer allowed, more tools than `maxTools`, or tool servers switched off) is
+  blocked instead. Once you allow it again, they press **Connect** again.
+- Métis asks the rules when Connections opens and before every call. A switch that was set and lifted while it was closed
+  changes nothing on that PC.
 - Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
 - Tools that change something wait for the owner's confirmation card; they are never research tools.
 - Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors
