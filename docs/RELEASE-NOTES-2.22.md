@@ -52,6 +52,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - With 2 processors the app could stand still for up to 6 seconds about a minute into a meeting, while the engine tidied
   the memory of the two sound threads. That no longer waits for other threads. PCs with 3 processors get the same repair.
 - At rest the app uses about 3 % of one processor core. It was more than 50 % on the same weak PC before.
+- On the weakest PCs the program that reads the screen leaves the memory when a meeting starts, also when it is just at
+  work. It holds about 250 MB.
 - One small program takes over five background jobs that each started PowerShell. It answers in 5 to 8 ms instead of 224 to
   285 ms. PowerShell stays as the second way where a company blocks the program.
 - The small installer shows its window first and checks its own files after that. It used to read about 2,000 files before.

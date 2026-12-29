@@ -425,6 +425,14 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
   }
 
+  function gatesNow(): ReaderGateSnapshot {
+    try {
+      return deps.readerGates?.() ?? OPEN_GATES
+    } catch {
+      return OPEN_GATES
+    }
+  }
+
   async function describeForWindow(forWindowId: string): Promise<'unchanged' | 'updated' | 'deferred' | undefined> {
     if (!eligible()) return
     if (deps.privateViewOn() || deps.privateWindow?.()) {
@@ -461,22 +469,14 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     }
     if (!ocrAvailable()) return
     if (describing) return 'deferred'
-    let cpu = 0
     try {
-      cpu = deps.cpuSample?.() ?? 0
+      lastCpu = deps.cpuSample?.() ?? 0
     } catch {
-      cpu = 0
-    }
-    lastCpu = cpu
-    let gates = OPEN_GATES
-    try {
-      gates = deps.readerGates?.() ?? OPEN_GATES
-    } catch {
-      gates = OPEN_GATES
+      lastCpu = 0
     }
     const decision = nextReadCadence({
-      ...gates,
-      cpuPercent: cpu,
+      ...gatesNow(),
+      cpuPercent: lastCpu,
       screenChanging: lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS,
       ...(adaptiveOcrOverrides ?? {})
     })
@@ -509,6 +509,11 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         throw e
       }
       captureBackoff.recordSuccess()
+      // A meeting can begin during the screenshot. Its start released the reader; this look must not bring it back.
+      if (gatesNow().listenHeadroomLow) {
+        held = true
+        return
+      }
       const generation = shot.observation?.generation ?? deps.observationGeneration?.()
       const revokedSince = (stage: string): boolean => {
         if (generation === undefined || deps.observationGeneration === undefined) return false
@@ -703,12 +708,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
 
   function waitMs(): number {
     const changing = lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS
-    let gates = OPEN_GATES
-    try {
-      gates = deps.readerGates?.() ?? OPEN_GATES
-    } catch {
-      gates = OPEN_GATES
-    }
+    const gates = gatesNow()
     const granted = deps.screenCaptureGranted
     const interval = readIntervalMs({
       locked: gates.locked,
