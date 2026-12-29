@@ -71,6 +71,16 @@ const SETTINGS_PAGES = [
   'About'
 ]
 
+/**
+ * Page code that presses `label` half a second later, when this script has let go of the page, and then says yes to the
+ * question that may follow. False when there is no such button.
+ */
+const pressLater = (label, yes) => `(() => {
+  const named = (name) => [...document.querySelectorAll('button')].find((one) => one.innerText.trim() === name)
+  setTimeout(() => { named(${JSON.stringify(label)})?.click(); setInterval(() => named(${JSON.stringify(yes)})?.click(), 200) }, 500)
+  return !!named(${JSON.stringify(label)})
+})()`
+
 /** What the stand-in AI says. The knowledge-base request wants JSON, the live nudge two lines, the rest a recap. */
 export function aiReply(body) {
   const text = JSON.stringify(body.messages ?? [])
@@ -437,8 +447,10 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       const got = await hear(10, 0, 45_000)
       check(got.mine >= 10, 'the meeting to quit heard too little')
       result.pictures.push(await picture('quit before'))
-      answer({ press: ['Quit', 'Quit Métis', 'Quit anyway', 'Stop and quit'] })
-      await evaluate('setTimeout(() => window.toto.quit(), 500), 1')
+      // The button a person presses: it saves the meeting and then ends the app. The channel behind it only ends the app.
+      await press('Settings')
+      await press('Account')
+      check(await evaluate(pressLater('Quit', 'Quit anyway')), 'there was no "Quit" to press')
       // Let go of DevTools first, so that nothing of this script holds the app open.
       session.letGo()
       const askedAt = Date.now()
