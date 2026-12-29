@@ -1,12 +1,22 @@
 // Long use: the generated meetings and the shim's encryption held against the app's own writer, readers and decoder,
 // and the verdict rules of the driver. On any host.
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { getPriority, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { safeStorage } from 'electron'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 let testSettings: Settings
 vi.mock('electron')
@@ -23,7 +33,7 @@ import { decodeSavedResult, isEncryptedFile } from '../../src/main/transcripts'
 
 // The specifier is built at run time, so this file type-checks without declarations for the scripts.
 const load = async (name: string): Promise<any> => import(/* @vite-ignore */ `./${name}`)
-const { encryptFiles } = createRequire(__filename)('./weak-pc/shim.cjs')
+const { encryptFiles, nameHelpers, takeOrder } = createRequire(__filename)('./weak-pc/shim.cjs')
 
 const COUNT = 60
 let meetings: any[]
@@ -120,6 +130,54 @@ describe("the shim's encryption", () => {
   })
 })
 
+describe('what the shim does once a second in the running app', () => {
+  const app = {
+    getAppMetrics: () => [
+      { type: 'Utility', pid: 7, name: 'speech' },
+      { type: 'Tab', pid: 8 }
+    ]
+  }
+  const given = (name: string): any => JSON.parse(readFileSync(join(dir, name), 'utf8'))
+  let dir: string
+  let path: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'metis-order-'))
+    path = join(dir, '2026-01-05_110000-0123456789ab.md')
+    writeFileSync(path, meetings[0].markdown)
+    writeFileSync(join(dir, 'encrypt.json'), JSON.stringify({ files: [path] }))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('never waits for the disk, whose pauses the report would charge to the app', async () => {
+    const fs = createRequire(__filename)('node:fs')
+    // Some systems carry a name without its function.
+    const names = Object.keys(fs).filter((name) => name.endsWith('Sync') && typeof fs[name] === 'function')
+    const calls = names.map((name) => vi.spyOn(fs, name))
+    let waited: string[]
+    try {
+      await takeOrder(dir, safeStorage)
+      await nameHelpers(dir, app)
+      waited = names.filter((_name, i) => calls[i]!.mock.calls.length > 0)
+    } finally {
+      for (const call of calls) call.mockRestore()
+    }
+    expect(waited).toEqual([])
+    expect(given('encrypt.done.json')).toEqual({ count: 1 })
+    expect(existsSync(join(dir, 'encrypt.json'))).toBe(false)
+    expect(isEncryptedFile(path)).toBe(true)
+    expect(given('processes.json')).toEqual({ 7: 'speech' })
+  })
+
+  it('leaves alone what is not a whole order, and does not hide that its answer could not be saved', async () => {
+    writeFileSync(join(dir, 'encrypt.json'), '{"files":[')
+    await takeOrder(dir, safeStorage)
+    expect(readdirSync(dir).sort()).toEqual(['2026-01-05_110000-0123456789ab.md', 'encrypt.json'])
+    writeFileSync(join(dir, 'encrypt.json'), '{"files":[]}')
+    mkdirSync(join(dir, 'encrypt.done.json.tmp'))
+    await expect(takeOrder(dir, safeStorage)).rejects.toThrow()
+  })
+})
+
 describe('the verdict rules', () => {
   const driver = () => load('windows-long-use.mjs')
 
@@ -144,6 +202,9 @@ describe('the verdict rules', () => {
       'first rows 1.5 s (target 1, limit 5)'
     )
     expect(figureText({ what: 'memory', value: 900, unit: 'MB' })).toBe('memory 900 MB')
+    expect(figureText({ what: 'freeze', value: 9, unit: 'ms', where: 'the main process', limit: 5 })).toBe(
+      'freeze 9 ms (the main process, limit 5)'
+    )
     const row = { name: 'A: x', pass: true, seconds: 2, detail: 'one|two\nthree', figures: [] }
     expect(summaryMarkdown([row])).toContain('all 1 rows PASS')
     const report = summaryMarkdown([row, { ...row, pass: false }])
@@ -161,23 +222,49 @@ describe('the rules that keep a row honest', () => {
     expect(sourceRootIdOf(folder)).toBe(await canonicalSourceRootId(folder))
   })
 
-  it('count a call that has not answered as a freeze as long as its wait', async () => {
+  it('name the longest stop, the window or the main process, and when it ended', async () => {
     const { FROZEN, MAIN_FROZEN, freezeProbe } = await driver()
-    let now = 1000
-    const page: Record<string, unknown> = {}
-    const run = (code: string): any =>
-      new Function('window', 'performance', 'requestAnimationFrame', `return ${code}`)(
-        page,
-        { now: () => now },
-        () => 0
-      )
-    run(freezeProbe('new Promise(() => {})'))
-    now += 30_000
-    expect(run(FROZEN)).toBe(30_000)
-    // Behind another window the page draws no frames: only the main process counts.
-    ;(page.__freeze as { frame: number }).frame = 90_000
-    expect(run(FROZEN)).toBe(90_000)
-    expect(run(MAIN_FROZEN)).toBe(30_000)
+    const from = Date.UTC(2026, 0, 5, 10)
+    vi.useFakeTimers({ now: from })
+    try {
+      let draw = (_at: number): void => {}
+      let answer = (): void => {}
+      const page = { ask: () => new Promise<void>((done) => (answer = done)) }
+      const run = (code: string): any =>
+        new Function('window', 'performance', 'requestAnimationFrame', `return ${code}`)(
+          page,
+          { now: () => Date.now() - from },
+          (next: typeof draw) => (draw = next)
+        )
+      const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+      const frame = () => draw(Date.now() - from)
+      expect(run(FROZEN)).toBeNull()
+
+      run(freezeProbe('window.ask()'))
+      await pass(300)
+      frame()
+      await pass(100)
+      answer()
+      await pass(0)
+      const first = { ms: 400, where: 'the main process, until 2026-01-05T10:00:00.400Z' }
+      expect(run(FROZEN)).toEqual(first)
+      // The next question comes 100 ms later. A shorter wait changes neither the length nor the time.
+      await pass(150)
+      answer()
+      frame()
+      await pass(0)
+      expect(run(FROZEN)).toEqual(first)
+
+      await pass(100 + 30_000)
+      const waiting = { ms: 30_000, where: 'the main process, still not answering' }
+      expect(run(FROZEN)).toEqual(waiting)
+      // Behind another window the page draws no frames: only the main process counts.
+      frame()
+      expect(run(FROZEN)).toEqual({ ms: 30_100, where: 'between two frames, until 2026-01-05T10:00:30.650Z' })
+      expect(run(MAIN_FROZEN)).toEqual(waiting)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('accept a dashboard page only for what it read from the store, never for an empty state', async () => {
