@@ -1,0 +1,1336 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { app, safeStorage } from 'electron'
+import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { PROVIDERS } from '@shared/providers'
+import {
+  MODEL_POLICY_CAPABILITIES,
+  effectiveLocalSpeechPackPolicy,
+  emptyModelPolicyEntry,
+  type ModelPolicyDocument
+} from '@shared/model-policy'
+import { readModuleSource } from '../test-helpers/module-source'
+import {
+  getSettings,
+  setSettings,
+  recordMeetingSummarized,
+  getApiKey,
+  setApiKey,
+  listDustAgents,
+  testApiKey,
+  getAllowedProviders,
+  getAdminLocalSpeechPackPolicy,
+  getLockedKeys,
+  configureFreshLeanSpeechDefaults,
+  readSettingsAtAuthorityBoundary,
+  getSpeechPackSelectionIdentity,
+  getSpeechPackPolicyIdentity,
+  resetAsrHardwarePreferenceForTests,
+  resetSettingsCacheForTests,
+  resetAdminManagedCacheForTests,
+  adminManagedContent,
+  managedPolicyAuthority
+} from './store'
+import { decryptSecret, resetSecretKeyCache } from './secrets'
+import * as winSecurity from './win-security'
+import {
+  getPublishedSettingsObservation,
+  observeSettingsSnapshot,
+  getSettingsObservationEpoch
+} from './settings-observation'
+
+const hardware = vi.hoisted(() => ({ totalmem: vi.fn(() => 16 * 1024 ** 3), cores: vi.fn(() => 12) }))
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return {
+    ...actual,
+    totalmem: hardware.totalmem,
+    cpus: () => Array.from({ length: hardware.cores() }, () => ({}) as never)
+  }
+})
+
+vi.mock('electron')
+
+// Mimics the real @dust-tt/client 1.2.6 shape: getAgentConfigurations returns a Result
+// (isErr()/isOk()) whose .value is a direct ARRAY of agent objects — no wrapping envelope.
+// DustAPI must be a real class (not vi.fn().mockImplementation(arrowFn)) — store.ts calls
+// `new DustAPI(...)`, and arrow functions cannot be used as constructors.
+const getAgentConfigurations = vi.fn()
+vi.mock('@dust-tt/client', () => {
+  class DustAPI {
+    getAgentConfigurations(...args: unknown[]): unknown {
+      return getAgentConfigurations(...args)
+    }
+  }
+  return { DustAPI }
+})
+
+// testApiKey's OpenAI-shaped path, so the catch block that renders the Test button's message can be
+// driven with a real upstream failure. Class, not an arrow: store.ts calls `new OpenAI(...)`.
+const chatCompletionsCreate = vi.fn()
+vi.mock('openai', () => {
+  class OpenAI {
+    chat = { completions: { create: (...args: unknown[]): unknown => chatCompletionsCreate(...args) } }
+  }
+  return { default: OpenAI }
+})
+
+// Mirror store.ts at-rest encryption so tests can read what was persisted. Two markers exist: V1 =
+// safeStorage (prod), V2 = AES-GCM file backend (dev / unpackaged — what these tests run under).
+const ENC_V1 = Buffer.from('ATKENC1\n')
+const ENC_V2 = Buffer.from('ATKENC2\n')
+// The version stamp (settingsSchemaVersion) rides along on every save; these suites pin the settings keys, and
+// settings-migration.store.test.ts pins the stamp itself.
+function readPersisted(path: string): Record<string, unknown> {
+  const { settingsSchemaVersion: _stamp, ...settings } = readPersistedRaw(path)
+  return settings
+}
+function readPersistedRaw(path: string): Record<string, unknown> {
+  const buf = readFileSync(path)
+  if (buf.subarray(0, ENC_V2.length).equals(ENC_V2)) {
+    return JSON.parse(decryptSecret(buf.subarray(ENC_V2.length)))
+  }
+  if (buf.subarray(0, ENC_V1.length).equals(ENC_V1)) {
+    return JSON.parse(safeStorage.decryptString(buf.subarray(ENC_V1.length)))
+  }
+  return JSON.parse(buf.toString('utf8'))
+}
+
+const mockAppGetPath = app.getPath as ReturnType<typeof vi.fn>
+const NOW = 1_725_000_000_000
+
+function verifiedLeanPackage() {
+  return {
+    status: 'verified' as const,
+    profile: 'lean' as const,
+    inventory: {
+      schema: 1 as const,
+      profile: 'lean' as const,
+      platform: 'darwin' as const,
+      arch: 'arm64' as const,
+      appVersion: '2.0.0',
+      electronVersion: '43.0.0',
+      sourceCommit: 'a'.repeat(40),
+      coreFiles: [{ path: 'speech-pack-profile.json', bytes: 27, sha256: 'b'.repeat(64) }],
+      identity: 'c'.repeat(64)
+    }
+  }
+}
+
+function operatorPolicy(localSpeechPack: ModelPolicyDocument['localSpeechPack']): ModelPolicyDocument {
+  const capabilities = Object.fromEntries(
+    MODEL_POLICY_CAPABILITIES.map((capability) => [capability, emptyModelPolicyEntry('openai', 'gpt-5')])
+  ) as ModelPolicyDocument['capabilities']
+  return { version: NOW, updatedAt: NOW, updatedBy: 'owner@example.test', localSpeechPack, capabilities }
+}
+
+describe('store', () => {
+  let userData: string
+
+  it('publishes actual settings cache hits and closes an unreadable profile observation', () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
+    const observed = vi.fn()
+    const unsubscribe = observeSettingsSnapshot(observed)
+    try {
+      const first = getSettings()
+      const epoch = getSettingsObservationEpoch()
+      getSettings()
+      expect(observed.mock.lastCall?.[0]).toEqual({ settings: first, readable: true, epoch })
+      expect(getSettingsObservationEpoch()).toBe(epoch)
+      rmSync(join(userData, 'settings.json'))
+      mkdirSync(join(userData, 'settings.json'))
+      resetSettingsCacheForTests()
+      getSettings()
+      expect(observed.mock.lastCall?.[0].readable).toBe(false)
+      expect(getSettingsObservationEpoch()).toBeGreaterThan(epoch)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('a fresh lean profile listens on the device: no cloud route is derived, and Parakeet is the engine', async () => {
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    const fresh = getSettings()
+    expect(fresh.brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(fresh.brokerSpeech.transport).not.toBe('broker-v1')
+    expect(fresh.asrEngine).toBe('parakeet')
+
+    const saved = setSettings({ temperature: 0.42 })
+    expect(saved.brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(readPersisted(join(userData, 'settings.json'))).not.toHaveProperty('brokerSpeech')
+
+    resetSettingsCacheForTests()
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+  })
+
+  it('does not derive the fresh lean route for a pre-existing or malformed managed profile', async () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ temperature: 0.42 }), 'utf8')
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+
+    rmSync(join(userData, 'settings.json'))
+    writeFileSync(join(userData, 'secret-key.bin'), 'existing-profile-key', 'utf8')
+    resetSettingsCacheForTests()
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+
+    rmSync(join(userData, 'secret-key.bin'))
+    writeFileSync(join(userData, 'managed-config.json'), '{broken', 'utf8')
+    resetSettingsCacheForTests()
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+    expect(getPublishedSettingsObservation()?.readable).toBe(false)
+
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ locked: null, lockedKeys: [] }), 'utf8')
+    resetSettingsCacheForTests()
+    getSettings()
+    expect(getPublishedSettingsObservation()?.readable).toBe(false)
+  })
+
+  it('does not derive a fresh lean route when a recovered settings profile exists', async () => {
+    writeFileSync(join(userData, 'settings.json.recovered'), 'unreadable profile', 'utf8')
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+  })
+
+  it('uses a strict authority boundary for managed settings and keeps unreadability through cache hits', async () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
+    mkdirSync(join(userData, 'managed-config.json'))
+
+    const authority = await readSettingsAtAuthorityBoundary()
+    expect(authority.readable).toBe(false)
+    expect(getPublishedSettingsObservation()?.readable).toBe(false)
+    expect(getSettings().onboardingDone).toBe(true)
+    expect(getPublishedSettingsObservation()?.readable).toBe(false)
+  })
+
+  it('keeps an invalid admin snapshot unreadable when its path is absent at the later legacy read', async () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
+    const reader = vi
+      .spyOn(winSecurity, 'readManagedPolicyAuthorityFile')
+      .mockImplementation(async (_path, _max, admin) => (admin ? { status: 'invalid' } : { status: 'absent' }))
+    try {
+      const authority = await readSettingsAtAuthorityBoundary()
+      expect(reader).toHaveBeenCalled()
+      expect(authority.readable).toBe(false)
+      expect(getPublishedSettingsObservation()?.readable).toBe(false)
+    } finally {
+      reader.mockRestore()
+    }
+  })
+
+  describe('admin policy read distinguishes no admin file from a bad one (G63-3)', () => {
+    // Exactly what the custom MCP bootstrap reads: content, then whether the admin source is trustworthy.
+    const adminPolicyRead = () => ({
+      content: adminManagedContent(),
+      unusable: !managedPolicyAuthority.adminUsable
+    })
+    const useAdminPath = (path: string) => {
+      resetAdminManagedCacheForTests()
+      const pathSpy = vi.spyOn(winSecurity, 'adminManagedConfigPath').mockReturnValue(path)
+      // The real reader resolves its own default path internally, so point it at the same file.
+      const readSpy = vi.spyOn(winSecurity, 'readTrustedAdminManaged').mockImplementation(() => {
+        try {
+          return readFileSync(path, 'utf8')
+        } catch {
+          return null
+        }
+      })
+      return {
+        mockRestore: () => {
+          pathSpy.mockRestore()
+          readSpy.mockRestore()
+        }
+      }
+    }
+
+    it('absent file: no content, but usable (nothing to enforce)', () => {
+      const spy = useAdminPath(join(userData, 'no-such-admin-config.json'))
+      try {
+        expect(adminPolicyRead()).toEqual({ content: null, unusable: false })
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    it('present and readable file: its content, usable', () => {
+      const path = join(userData, 'admin-config.json')
+      writeFileSync(path, JSON.stringify({ customMcp: { allow: false } }), 'utf8')
+      const spy = useAdminPath(path)
+      try {
+        expect(adminPolicyRead()).toEqual({
+          content: JSON.stringify({ customMcp: { allow: false } }),
+          unusable: false
+        })
+      } finally {
+        spy.mockRestore()
+      }
+    })
+
+    it('present but unreadable file: no content AND unusable, so a consumer must not default-allow', () => {
+      const path = join(userData, 'admin-config-dir')
+      mkdirSync(path)
+      const spy = useAdminPath(path)
+      try {
+        expect(adminPolicyRead()).toEqual({ content: null, unusable: true })
+      } finally {
+        spy.mockRestore()
+        resetAdminManagedCacheForTests()
+      }
+    })
+  })
+
+  it('treats a known profile marker directory as an existing profile', async () => {
+    mkdirSync(join(userData, 'auth-session.bin'))
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual(DEFAULT_SETTINGS.brokerSpeech)
+  })
+
+  it('preserves an explicit broker route on a fresh lean profile', async () => {
+    writeFileSync(
+      join(userData, 'settings.json'),
+      JSON.stringify({ brokerSpeech: { transport: 'broker-v1', engine: 'cloudflare-nova3' } }),
+      'utf8'
+    )
+    await configureFreshLeanSpeechDefaults('lean', verifiedLeanPackage())
+    expect(getSettings().brokerSpeech).toEqual({ transport: 'broker-v1', engine: 'cloudflare-nova3' })
+  })
+
+  it('advances the opaque speech selection identity on accepted selection changes, including a return', () => {
+    const before = getSpeechPackSelectionIdentity()
+    const alternate = getSettings().asrEngine === 'whisper' ? 'parakeet' : 'whisper'
+    setSettings({ asrEngine: alternate })
+    const changed = getSpeechPackSelectionIdentity()
+    setSettings({ asrEngine: getSettings().asrEngine === 'whisper' ? 'parakeet' : 'whisper' })
+    const returned = getSpeechPackSelectionIdentity()
+    expect(changed).not.toBe(before)
+    expect(returned).not.toBe(changed)
+  })
+
+  it('advances speech policy identity when Operator configuration is added and removed', () => {
+    const before = getSpeechPackPolicyIdentity()
+    setSettings({ operatorUrl: 'https://operator.example.test' })
+    const configured = getSpeechPackPolicyIdentity()
+    setSettings({ operatorUrl: '' })
+    const returned = getSpeechPackPolicyIdentity()
+    expect(configured).not.toBe(before)
+    expect(returned).not.toBe(configured)
+  })
+
+  beforeEach(() => {
+    hardware.totalmem.mockReset().mockReturnValue(16 * 1024 ** 3)
+    hardware.cores.mockReset().mockReturnValue(12)
+    resetAsrHardwarePreferenceForTests()
+    resetSettingsCacheForTests()
+    userData = mkdtempSync(join(tmpdir(), 'asktoto-store-test-'))
+    // store.ts's getApiKey() short-circuits on the provider's env var BEFORE it ever touches the
+    // profile on disk (`const env = process.env[ENV_VAR[provider]]; if (env) return env`). That is
+    // intended product behaviour, but it makes these tests read the developer's ambient shell instead
+    // of the isolated temp profile: a machine exporting a real KIMI_API_KEY / OPENAI_API_KEY / … fails
+    // the key assertions AND makes Vitest print that live credential in the diff. Clear every provider
+    // key var so this suite only ever observes what it wrote itself. Every name in store.ts's ENV_VAR
+    // map ends in `_API_KEY` EXCEPT Cloudflare's METIS_PROXY_KEY (that credential is the operator's
+    // Worker secret, not a provider API key, and is named for what it actually is) — so that one is
+    // listed explicitly, exactly as this comment has always instructed. Any further provider whose env
+    // var breaks the convention goes in the same list.
+    const EXPLICIT_NON_API_KEY_VARS = new Set(['METIS_PROXY_KEY'])
+    for (const name of Object.keys(process.env)) {
+      if (name.endsWith('_API_KEY') || EXPLICIT_NON_API_KEY_VARS.has(name)) vi.stubEnv(name, undefined)
+    }
+    mockAppGetPath.mockImplementation((name: string) => {
+      if (name === 'userData') return userData
+      return join(userData, name)
+    })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    getAgentConfigurations.mockReset()
+    chatCompletionsCreate.mockReset()
+  })
+
+  afterEach(() => {
+    rmSync(userData, { recursive: true, force: true })
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('rejects explicit malformed broker writes before changing persisted settings', () => {
+    setSettings({ askFollowUpMemory: true })
+    const path = join(userData, 'settings.json')
+    const before = readFileSync(path)
+    for (const brokerSpeech of [
+      undefined,
+      null,
+      { transport: 'broker-v1', engine: 'soniox' },
+      { transport: 'refused', engine: 'unconfigured', reason: 'INVALID_PROFILE' }
+    ]) {
+      expect(() => setSettings({ askFollowUpMemory: false, brokerSpeech } as never)).toThrow('INVALID_PROFILE')
+      expect(readFileSync(path)).toEqual(before)
+      expect(getSettings().askFollowUpMemory).toBe(true)
+    }
+  })
+
+  it('keeps a bounded broker refusal through fallback and unrelated saves', () => {
+    writeFileSync(
+      join(userData, 'settings.json'),
+      JSON.stringify({
+        provider: 'custom',
+        customBaseUrl: 'http://unsafe.example.test',
+        brokerSpeech: { transport: 'broker-v1', engine: 'soniox', arbitrary: 'x'.repeat(8192) }
+      })
+    )
+    const refusal = { transport: 'refused', engine: 'unconfigured', reason: 'INVALID_PROFILE' }
+    expect(getSettings().brokerSpeech).toEqual(refusal)
+    setSettings({ askFollowUpMemory: true })
+    expect(readPersisted(join(userData, 'settings.json')).brokerSpeech).toEqual(refusal)
+    expect(getSettings().brokerSpeech).toEqual(refusal)
+  })
+
+  it('keeps a managed locked broker refusal authoritative over valid user selection', () => {
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({
+        brokerSpeech: { transport: 'broker-v1', engine: 'unknown' },
+        lockedKeys: ['brokerSpeech']
+      })
+    )
+    writeFileSync(
+      join(userData, 'settings.json'),
+      JSON.stringify({
+        brokerSpeech: { transport: 'broker-v1', engine: 'deepgram-nova3' }
+      })
+    )
+    expect(getSettings().brokerSpeech).toEqual({
+      transport: 'refused',
+      engine: 'unconfigured',
+      reason: 'INVALID_PROFILE'
+    })
+  })
+
+  it('recordMeetingSummarized bumps the durable time-saved counters once per meeting', async () => {
+    expect(getSettings().usageStats).toEqual({ meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 })
+
+    await recordMeetingSummarized(42)
+    let u = getSettings().usageStats
+    expect(u.meetingsSummarized).toBe(1)
+    expect(u.conversationMinutes).toBe(42)
+    expect(u.firstMeetingAt).toBeGreaterThan(0)
+    const firstAt = u.firstMeetingAt
+
+    await recordMeetingSummarized(18)
+    u = getSettings().usageStats
+    expect(u.meetingsSummarized).toBe(2)
+    expect(u.conversationMinutes).toBe(60)
+    expect(u.firstMeetingAt).toBe(firstAt) // set once, never moved by a later meeting
+
+    // A zero/garbage duration still counts the meeting but adds no minutes (never poisons the total).
+    await recordMeetingSummarized(NaN as unknown as number)
+    u = getSettings().usageStats
+    expect(u.meetingsSummarized).toBe(3)
+    expect(u.conversationMinutes).toBe(60)
+  })
+
+  it('never rewrites a saved model id on read, retired or not', () => {
+    setSettings({
+      provider: 'deepseek',
+      providerModels: { deepseek: 'deepseek-chat', openai: 'gpt-4o' },
+      providerModelsThinking: { deepseek: 'deepseek-reasoner' }
+    })
+    const s = getSettings()
+    expect(s.providerModels.deepseek).toBe('deepseek-chat')
+    expect(s.providerModels.openai).toBe('gpt-4o')
+    expect(s.providerModelsThinking.deepseek).toBe('deepseek-reasoner')
+  })
+
+  it('keeps every id a model list offers', () => {
+    for (const def of Object.values(PROVIDERS)) {
+      for (const model of def.models) {
+        setSettings({ providerModels: { [def.id]: model } })
+        expect(getSettings().providerModels[def.id], `${def.id} ${model}`).toBe(model)
+      }
+    }
+  })
+
+  it('leaves a live model id and an unrelated provider override untouched', () => {
+    setSettings({ providerModels: { deepseek: 'deepseek-v4-pro', anthropic: 'claude-opus-4-8' } })
+
+    const s = getSettings()
+    expect(s.providerModels.deepseek).toBe('deepseek-v4-pro')
+    expect(s.providerModels.anthropic).toBe('claude-opus-4-8')
+  })
+
+  it('layers defaults, managed config, and user overrides', () => {
+    // Managed defaults live in userData/managed-config.json for this test.
+    const managed = join(userData, 'managed-config.json')
+    writeFileSync(managed, JSON.stringify({ temperature: 0.1, suggestEverySec: 30, _ignored: 'secret' }), 'utf8')
+
+    const settingsPath = join(userData, 'settings.json')
+    writeFileSync(settingsPath, JSON.stringify({ provider: 'openai', temperature: 0.9 }), 'utf8')
+
+    const s = getSettings()
+    expect(s.provider).toBe('openai') // user wins
+    expect(s.temperature).toBe(0.9) // user wins over managed
+    expect(s.suggestEverySec).toBe(30) // managed wins over default
+    expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
+  })
+
+  it('keeps a model id pinned by a managed config', () => {
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' } }),
+      'utf8'
+    )
+    expect(getSettings().providerModels).toMatchObject({ anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' })
+  })
+
+  it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ localSpeechPack: 'blocked' }), 'utf8')
+    expect(getAdminLocalSpeechPackPolicy()).toBe('blocked')
+    expect(getSettings()).not.toHaveProperty('localSpeechPack')
+  })
+
+  it('ignores invalid localSpeechPack values in managed config', () => {
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ localSpeechPack: 'force-download' }), 'utf8')
+    expect(getAdminLocalSpeechPackPolicy()).toBeNull()
+  })
+
+  it('does not default localSpeechPack from unrelated managed config keys', () => {
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['openai'] }), 'utf8')
+    expect(getAdminLocalSpeechPackPolicy()).toBeNull()
+  })
+
+  it('keeps an Operator-required localSpeechPack policy when managed config omits the key', () => {
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['openai'] }), 'utf8')
+    expect(effectiveLocalSpeechPackPolicy(operatorPolicy('required'), getAdminLocalSpeechPackPolicy())).toBe('required')
+  })
+
+  it('drops locked keys when setSettings is called', () => {
+    const managed = join(userData, 'managed-config.json')
+    writeFileSync(managed, JSON.stringify({ temperature: 0.2, locked: ['temperature', 'providerModels'] }), 'utf8')
+
+    const result = setSettings({ temperature: 0.99, provider: 'openai', autoSuggest: false })
+
+    // Locked keys keep their previous / managed values. providerModels has no managed override here, so
+    // it falls back to its DEFAULT_SETTINGS value — the hard-locked base Dust agent (DUST_BASE_AGENT_ID),
+    // not an empty map.
+    expect(result.temperature).toBe(0.2)
+    expect(result.providerModels).toEqual({ dust: 'vJxYHvTRBT' })
+    // Unlocked keys are persisted.
+    expect(result.provider).toBe('openai')
+    expect(result.autoSuggest).toBe(false)
+
+    // Ensure the persisted user file does not contain locked keys.
+    const raw = readPersisted(join(userData, 'settings.json'))
+    expect(raw.temperature).toBeUndefined()
+    expect(raw.providerModels).toBeUndefined()
+    expect(raw.provider).toBe('openai')
+    expect(raw.autoSuggest).toBe(false)
+  })
+
+  it('encrypts sensitive user data at rest (context docs + profile not plaintext)', () => {
+    // The default electron mock "encrypt" only prefixes a tag (plaintext stays visible). Use a real
+    // base64 round-trip here so "not plaintext" is a meaningful assertion.
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((v: string) =>
+      Buffer.from('B64:' + Buffer.from(v, 'utf8').toString('base64'))
+    )
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((b: Buffer) => {
+      const s = b.toString('utf8')
+      return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
+    })
+    setSettings({
+      contextDocs: { general: [{ name: 'resume.txt', text: 'SECRET-RESUME-CONTENT-12345' }] },
+      profile: { name: 'Tony', role: '', company: '', resume: 'CONFIDENTIAL-RESUME', jobDescription: '', notes: '' }
+    })
+    const bytes = readFileSync(join(userData, 'settings.json'))
+    // An encryption marker (V1 safeStorage or V2 AES) is present and the secret text is NOT plaintext.
+    const encrypted = bytes.subarray(0, ENC_V1.length).equals(ENC_V1) || bytes.subarray(0, ENC_V2.length).equals(ENC_V2)
+    expect(encrypted).toBe(true)
+    expect(bytes.toString('utf8')).not.toContain('SECRET-RESUME-CONTENT-12345')
+    expect(bytes.toString('utf8')).not.toContain('CONFIDENTIAL-RESUME')
+    // But it round-trips through getSettings.
+    const s = getSettings()
+    expect(s.contextDocs.general[0].text).toBe('SECRET-RESUME-CONTENT-12345')
+    expect(s.profile.resume).toBe('CONFIDENTIAL-RESUME')
+  })
+
+  it('still reads legacy plaintext settings.json (migration path)', () => {
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ provider: 'openai', temperature: 0.7 }), 'utf8')
+    expect(getSettings().provider).toBe('openai')
+    expect(getSettings().temperature).toBe(0.7)
+  })
+
+  it('migrates a legacy plaintext API key to encrypted-at-rest on first read', () => {
+    // A pre-existing `plain:`-prefixed key file (from an older build) must (a) still return the key
+    // and (b) be re-encrypted on disk so it never lingers as plaintext. Idempotent thereafter.
+    // Use a real base64 round-trip (like the context-docs test) so "not plaintext" is meaningful.
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((v: string) =>
+      Buffer.from('B64:' + Buffer.from(v, 'utf8').toString('base64'))
+    )
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((b: Buffer) => {
+      const s = b.toString('utf8')
+      return s.startsWith('B64:') ? Buffer.from(s.slice(4), 'base64').toString('utf8') : s
+    })
+    const prev = process.env.MINIMAX_API_KEY
+    delete process.env.MINIMAX_API_KEY
+    try {
+      const keyFile = join(userData, 'key-minimax.bin')
+      writeFileSync(keyFile, Buffer.from('plain:sk-legacy-0001'))
+      resetSecretKeyCache()
+      // First read returns the plaintext...
+      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+      // ...and the file on disk is no longer the legacy plaintext marker, nor readable plaintext.
+      const after = readFileSync(keyFile)
+      expect(after.subarray(0, 6).toString('utf8')).not.toBe('plain:')
+      expect(after.toString('utf8')).not.toContain('sk-legacy-0001')
+      // Subsequent reads still return the same key (now via the decrypt path) — idempotent.
+      expect(getApiKey('minimax')).toBe('sk-legacy-0001')
+    } finally {
+      if (prev === undefined) delete process.env.MINIMAX_API_KEY
+      else process.env.MINIMAX_API_KEY = prev
+    }
+  })
+
+  it('encryptTranscripts defaults to true for an existing install that never touched the toggle', () => {
+    // settings.json is a SPARSE overlay of only explicitly-changed keys (see readUserRaw's docstring) —
+    // it is never pre-populated with a full snapshot of defaults. So an existing install that never
+    // touched this toggle has no `encryptTranscripts` key on disk at all, and correctly inherits
+    // whatever DEFAULT_SETTINGS says today — no migration needed. This test is the receipt for that
+    // claim: it simulates a pre-existing settings.json (written before this field existed) and confirms
+    // the new safer default (true) applies automatically.
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ provider: 'openai' }), 'utf8')
+    expect(getSettings().encryptTranscripts).toBe(true)
+  })
+
+  it('keeps a completed legacy install that never chose an ASR engine on Parakeet', () => {
+    const settingsFile = join(userData, 'settings.json')
+    const legacyProfile = JSON.stringify({ provider: 'openai', onboardingDone: true })
+    writeFileSync(settingsFile, legacyProfile, 'utf8')
+
+    expect(getSettings().asrEngine).toBe('parakeet')
+    expect(readFileSync(settingsFile, 'utf8')).toBe(legacyProfile)
+  })
+
+  it('keeps a historically completed sparse profile on Parakeet across onboarding replay', () => {
+    const settingsFile = join(userData, 'settings.json')
+    writeFileSync(settingsFile, JSON.stringify({ onboardingDone: true, onboardingDoneAt: 123 }), 'utf8')
+
+    expect(getSettings().asrEngine).toBe('parakeet')
+    expect(setSettings({ onboardingDone: false }).asrEngine).toBe('parakeet')
+    expect(readPersisted(settingsFile)).toEqual({ onboardingDone: false, onboardingDoneAt: 123 })
+    expect(setSettings({ onboardingDone: true }).asrEngine).toBe('parakeet')
+    expect(readPersisted(settingsFile)).toEqual({ onboardingDone: true, onboardingDoneAt: 123 })
+  })
+
+  describe('RAM-aware fresh ASR default', () => {
+    it('selects Parakeet for a fresh 16 GiB profile without writing settings and memoizes the hardware read', () => {
+      const settingsFile = join(userData, 'settings.json')
+
+      expect(getSettings().asrEngine).toBe('parakeet')
+      expect(existsSync(settingsFile)).toBe(false)
+      hardware.totalmem.mockReturnValue(4 * 1024 ** 3)
+      resetSettingsCacheForTests()
+      expect(getSettings().asrEngine).toBe('parakeet')
+      expect(hardware.totalmem).toHaveBeenCalledTimes(1)
+      expect(existsSync(settingsFile)).toBe(false)
+    })
+
+    it('selects Cohere for a fresh 8 GiB, 8-core profile without writing settings (LISTEN-FR-11)', () => {
+      hardware.totalmem.mockReturnValue(8 * 1024 ** 3)
+      hardware.cores.mockReturnValue(8)
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe('cohere')
+      expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    })
+
+    it.each([
+      ['2 cores with 16 GiB', 16, 2],
+      ['4 GiB with 8 cores', 4, 8]
+    ] as const)('selects Whisper for a fresh ultra-low-end profile: %s (LISTEN-FR-11)', (_label, ramGiB, cores) => {
+      hardware.totalmem.mockReturnValue(ramGiB * 1024 ** 3)
+      hardware.cores.mockReturnValue(cores)
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe('whisper')
+      expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    })
+
+    it('falls back to Parakeet when the hardware read throws', () => {
+      hardware.cores.mockImplementation(() => {
+        throw new Error('no cpu info')
+      })
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe('parakeet')
+    })
+
+    it.each(['parakeet', 'whisper', 'apple'] as const)('keeps an explicit %s choice', (asrEngine) => {
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ asrEngine }), 'utf8')
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe(asrEngine)
+    })
+
+    it('lets an unlocked user choice override a managed default', () => {
+      writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ asrEngine: 'apple' }), 'utf8')
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ asrEngine: 'whisper' }), 'utf8')
+
+      expect(getSettings().asrEngine).toBe('whisper')
+    })
+
+    it('uses a managed default when the user has no choice and a locked managed value over a stored choice', () => {
+      writeFileSync(
+        join(userData, 'managed-config.json'),
+        JSON.stringify({ asrEngine: 'apple', locked: ['asrEngine'] }),
+        'utf8'
+      )
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ asrEngine: 'whisper' }), 'utf8')
+
+      expect(getSettings().asrEngine).toBe('apple')
+    })
+
+    it('never persists Whisper as a derived engine when a fresh high-RAM setup completes', () => {
+      expect(getSettings().asrEngine).toBe('parakeet')
+      expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+
+      const completed = setSettings({ onboardingDone: true, onboardingDoneAt: 123 })
+
+      expect(completed.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, onboardingDoneAt: 123 })
+    })
+
+    it('persists Cohere when a fresh 8 GiB, 4-core setup completes, so completion does not fall back to Parakeet', () => {
+      hardware.totalmem.mockReturnValue(8 * 1024 ** 3)
+      hardware.cores.mockReturnValue(4)
+      resetAsrHardwarePreferenceForTests()
+
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('cohere')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'cohere' })
+    })
+
+    it('persists Whisper when a fresh 2-core setup completes', () => {
+      hardware.cores.mockReturnValue(2)
+      resetAsrHardwarePreferenceForTests()
+
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('whisper')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'whisper' })
+    })
+
+    it('does not persist a derived engine on unrelated writes while setup is incomplete', () => {
+      const saved = setSettings({ temperature: 0.42 })
+
+      expect(saved.asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ temperature: 0.42 })
+    })
+
+    it('does not freeze a live managed default into the user layer when setup completes', () => {
+      writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ asrEngine: 'apple' }), 'utf8')
+
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('apple')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true })
+    })
+
+    it('does not reclassify an already-completed managed profile as a fresh setup', () => {
+      writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ onboardingDone: true }), 'utf8')
+
+      expect(getSettings().asrEngine).toBe('parakeet')
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('parakeet')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true })
+    })
+
+    it('treats an unreadable existing settings path conservatively and refuses to rewrite it', () => {
+      const settingsFile = join(userData, 'settings.json')
+      mkdirSync(settingsFile)
+
+      expect(getSettings().asrEngine).toBe('parakeet')
+      expect(hardware.totalmem).not.toHaveBeenCalled()
+      expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
+      expect(existsSync(settingsFile)).toBe(true)
+      expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
+    })
+
+    it('keeps a corrupt settings file aside and reads a later repair', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const corrupt = Buffer.from('{ definitely not valid settings JSON')
+      writeFileSync(settingsFile, corrupt)
+
+      expect(getSettings().onboardingDone).toBe(false)
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside).toHaveLength(1)
+      expect(readFileSync(join(userData, aside[0]))).toEqual(corrupt)
+      expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
+
+      writeFileSync(settingsFile, JSON.stringify({ provider: 'openai', onboardingDone: true }), 'utf8')
+      expect(getSettings().provider).toBe('openai')
+    })
+  })
+
+  it('respects an explicit prior opt-out of transcript encryption', () => {
+    // A user who deliberately disabled encryption keeps that choice — flipping the DEFAULT must never
+    // silently override an explicit user decision already persisted to disk.
+    writeFileSync(join(userData, 'settings.json'), JSON.stringify({ encryptTranscripts: false }), 'utf8')
+    expect(getSettings().encryptTranscripts).toBe(false)
+  })
+
+  it('ignores malformed keys in user overrides', () => {
+    const settingsPath = join(userData, 'settings.json')
+    writeFileSync(
+      settingsPath,
+      JSON.stringify({ temperature: 'hot', provider: 'anthropic', suggestEverySec: 10 }),
+      'utf8'
+    )
+
+    const s = getSettings()
+    // Malformed temperature is dropped; valid keys are kept.
+    expect(s.temperature).toBe(DEFAULT_SETTINGS.temperature)
+    expect(s.provider).toBe('anthropic')
+    expect(s.suggestEverySec).toBe(10)
+  })
+
+  describe('settings.json.recovered (survive an unreadable settings.json)', () => {
+    it('preserves an undecryptable V2 settings file to .recovered and falls back to defaults', () => {
+      const settingsFile = join(userData, 'settings.json')
+      // A well-formed V2 marker followed by bytes that are not a valid AES-GCM envelope for this
+      // install's key — decryptSecret must throw, exactly like a corrupted file or a rotated key.
+      const garbage = Buffer.concat([ENC_V2, Buffer.from('not-a-valid-aes-gcm-ciphertext')])
+      writeFileSync(settingsFile, garbage)
+
+      const s = getSettings()
+      // Falls back to defaults rather than throwing or bricking the app.
+      expect(s.provider).toBe(DEFAULT_SETTINGS.provider)
+
+      // The original undecryptable buffer was preserved verbatim before being discarded.
+      const recoveredPath = `${settingsFile}.recovered`
+      expect(existsSync(recoveredPath)).toBe(true)
+      expect(readFileSync(recoveredPath)).toEqual(garbage)
+    })
+
+    // Field bug 2026-12-09: a legacy V1 file is never probed under the master-key backend, so every save
+    // (onboarding Appearance included) failed forever. Its bytes are kept aside and the profile starts fresh.
+    it('PLATFORM-AC-6b: keeps an unprobed legacy V1 settings file aside and lets saves through', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const legacy = Buffer.concat([ENC_V1, Buffer.from('safeStorage-ciphertext-never-probed')])
+      writeFileSync(settingsFile, legacy)
+
+      expect(() => setSettings({ overlayLayout: 'bar' })).not.toThrow()
+      expect(readPersisted(settingsFile).overlayLayout).toBe('bar')
+      expect(readFileSync(`${settingsFile}.v1-legacy`)).toEqual(legacy)
+    })
+
+    it('PLATFORM-AC-6b: fails closed when a different legacy V1 file is already kept aside', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const legacy = Buffer.concat([ENC_V1, Buffer.from('second-unprobed-ciphertext')])
+      const earlier = Buffer.concat([ENC_V1, Buffer.from('first-unprobed-ciphertext')])
+      writeFileSync(settingsFile, legacy)
+      writeFileSync(`${settingsFile}.v1-legacy`, earlier)
+
+      expect(() => setSettings({ overlayLayout: 'bar' })).toThrow(/can't read its existing settings file/)
+      expect(readFileSync(settingsFile)).toEqual(legacy)
+      expect(readFileSync(`${settingsFile}.v1-legacy`)).toEqual(earlier)
+    })
+
+    it("returns a readable .recovered file's content when the main settings.json is corrupt", () => {
+      const settingsFile = join(userData, 'settings.json')
+      const garbage = Buffer.concat([ENC_V2, Buffer.from('another-invalid-ciphertext-blob')])
+      writeFileSync(settingsFile, garbage)
+      // A previously-preserved recovery copy, in the legacy plaintext format — readable regardless of
+      // which encryption backend is active for this test run.
+      writeFileSync(`${settingsFile}.recovered`, JSON.stringify({ provider: 'openai', temperature: 0.42 }), 'utf8')
+
+      const s = getSettings()
+      expect(s.provider).toBe('openai')
+      expect(s.temperature).toBe(0.42)
+    })
+
+    it('preserves nothing and creates no .recovered file when settings.json has never existed', () => {
+      const settingsFile = join(userData, 'settings.json')
+      // userData is a fresh temp dir — settings.json was never written, so readUserRaw hits ENOENT.
+      const s = getSettings()
+      expect(s.provider).toBe(DEFAULT_SETTINGS.provider)
+      expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
+    })
+
+    it('an empty settings.json still recovers the profile', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(settingsFile, '')
+      const recovered = JSON.stringify({
+        provider: 'openai',
+        profile: { name: 'Ada Example', company: 'Example Studio' }
+      })
+      writeFileSync(`${settingsFile}.recovered`, recovered, 'utf8')
+
+      const s = getSettings()
+
+      expect(s.profile.name).toBe('Ada Example')
+      expect(s.profile.company).toBe('Example Studio')
+      expect(s.provider).toBe('openai')
+      // The used copy is set aside byte for byte, so it can never be restored a second time.
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside.map((name) => readFileSync(join(userData, name), 'utf8'))).toContain(recovered)
+      expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
+    })
+
+    it('a whitespace-only settings.json still recovers the profile', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(settingsFile, ' \n\t')
+      writeFileSync(
+        `${settingsFile}.recovered`,
+        JSON.stringify({ profile: { name: 'Ada Example', company: 'Example Studio' } }),
+        'utf8'
+      )
+
+      const s = getSettings()
+
+      expect(s.profile.name).toBe('Ada Example')
+      expect(s.profile.company).toBe('Example Studio')
+    })
+  })
+
+  describe('durable settings replace', () => {
+    it('writes settings through writeFileDurableSync at the save, the legacy migration and a recovery', () => {
+      const text = readModuleSource(__dirname, './store').text
+      const calls = text.match(
+        /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
+      )
+      // The legacy migration and a recovery write at once; a save goes through the writer that keeps a held file's
+      // newest bytes, which writes through writeFileDurableSync too.
+      expect(calls).toHaveLength(2)
+      expect(text).toContain('saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)')
+      const writer = readModuleSource(__dirname, './infra/storage/held-writes').text
+      expect(writer).toContain('writeFileDurableSync(path, bytes, mode, {')
+    })
+  })
+
+  describe('mcpConnections migration from legacy bidstackEndpointUrl/bidstackConnected/bidstackTools', () => {
+    it('synthesizes a mcpConnections[0] entry from the legacy fields on read', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          bidstackEndpointUrl: 'http://localhost:4001/mcp',
+          bidstackConnected: true,
+          bidstackTools: ['push_meeting_recap']
+        }),
+        'utf8'
+      )
+
+      const s = getSettings()
+      expect(s.mcpConnections).toEqual([
+        {
+          id: 'bidstack',
+          kind: 'bidstack',
+          label: 'Polo Pre-Sales',
+          endpointUrl: 'http://localhost:4001/mcp',
+          connected: true,
+          tools: ['push_meeting_recap'],
+          extraHeaders: {}
+        }
+      ])
+    })
+
+    it('does nothing when there is no legacy endpoint to migrate', () => {
+      const s = getSettings()
+      expect(s.mcpConnections).toEqual([])
+    })
+
+    it('never re-populates mcpConnections once the user explicitly cleared it (a real disconnect)', () => {
+      const settingsFile = join(userData, 'settings.json')
+      // Legacy fields are still present on disk (never actively cleaned up), but the user has since
+      // disconnected through the new UI, which persisted an explicit empty mcpConnections array.
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          bidstackEndpointUrl: 'http://localhost:4001/mcp',
+          bidstackConnected: true,
+          bidstackTools: ['push_meeting_recap'],
+          mcpConnections: []
+        }),
+        'utf8'
+      )
+
+      const s = getSettings()
+      expect(s.mcpConnections).toEqual([])
+    })
+
+    it('leaves a real (non-legacy) mcpConnections entry untouched', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          bidstackEndpointUrl: 'http://localhost:4001/mcp',
+          bidstackConnected: true,
+          bidstackTools: ['push_meeting_recap'],
+          mcpConnections: [
+            {
+              id: 'odoo',
+              kind: 'odoo',
+              label: 'Odoo',
+              endpointUrl: 'https://odoo.example.test/mcp',
+              connected: true,
+              tools: ['search'],
+              extraHeaders: {}
+            }
+          ]
+        }),
+        'utf8'
+      )
+
+      const s = getSettings()
+      expect(s.mcpConnections).toEqual([
+        {
+          id: 'odoo',
+          kind: 'odoo',
+          label: 'Odoo',
+          endpointUrl: 'https://odoo.example.test/mcp',
+          connected: true,
+          tools: ['search'],
+          extraHeaders: {}
+        }
+      ])
+    })
+  })
+
+  // A settings.json with provider 'kimi', backgroundScreenContext and Local AI enabled loads with no
+  // allowlist and no locked keys — same as every other build, regardless of which edition wrote it.
+  describe('M2-0214: settings written by the retired Cahê edition load as the standard edition', () => {
+    it('loads without error, keeping the provider choice and turning Local AI off', () => {
+      const settingsFile = join(userData, 'settings.json')
+      writeFileSync(
+        settingsFile,
+        JSON.stringify({
+          provider: 'kimi',
+          onboardingDone: true,
+          onboardingDoneAt: Date.now(),
+          backgroundScreenContext: true,
+          localLlm: { enabled: true, useFor: { suggest: false, summary: false } }
+        }),
+        'utf8'
+      )
+
+      const s = getSettings()
+
+      expect(s.provider).toBe('kimi')
+      expect(s.backgroundScreenContext).toBe(true)
+      expect(s.localLlm.enabled).toBe(false)
+      // No edition ever narrows or locks anything post-removal — same as every other build.
+      expect(getAllowedProviders()).toBeNull()
+      expect(getLockedKeys()).toEqual([])
+    })
+  })
+
+  describe('Local AI is removed from the product', () => {
+    const legacyLocal = {
+      enabled: true,
+      modelId: 'qwen3.5-0.8b',
+      useFor: { suggest: true, summary: true },
+      fallback: true
+    }
+
+    it('turns off an upgraded profile that had local on and moves routing to api', () => {
+      writeFileSync(
+        join(userData, 'settings.json'),
+        JSON.stringify({ onboardingDone: true, localLlm: legacyLocal, routingMode: 'local' }),
+        'utf8'
+      )
+      const s = getSettings()
+      expect(s.localLlm.enabled).toBe(false)
+      expect(s.localLlm.fallback).toBe(false)
+      expect(s.localLlm.useFor).toEqual({ suggest: false, summary: false })
+      expect(s.routingMode).toBe('api')
+    })
+
+    it('moves a stored auto routing mode to api and defaults a fresh profile to api', () => {
+      expect(getSettings().routingMode).toBe('api')
+      resetSettingsCacheForTests()
+      writeFileSync(join(userData, 'settings.json'), JSON.stringify({ routingMode: 'auto' }), 'utf8')
+      expect(getSettings().routingMode).toBe('api')
+    })
+
+    it('coerces a settings write that enables local or routes to local, in memory and on disk', () => {
+      const saved = setSettings({ localLlm: legacyLocal, routingMode: 'local' })
+      expect(saved.localLlm.enabled).toBe(false)
+      expect(saved.localLlm.fallback).toBe(false)
+      expect(saved.routingMode).toBe('api')
+      const persisted = readPersisted(join(userData, 'settings.json')) as {
+        localLlm?: { enabled: boolean; fallback: boolean }
+        routingMode?: string
+      }
+      expect(persisted.localLlm?.enabled).toBe(false)
+      expect(persisted.localLlm?.fallback).toBe(false)
+      expect(persisted.routingMode).toBe('api')
+    })
+
+    it('ignores a managed policy that tries to enable local', () => {
+      writeFileSync(
+        join(userData, 'managed-config.json'),
+        JSON.stringify({ localLlm: legacyLocal, routingMode: 'local' }),
+        'utf8'
+      )
+      const s = getSettings()
+      expect(s.localLlm.enabled).toBe(false)
+      expect(s.localLlm.fallback).toBe(false)
+      expect(s.routingMode).toBe('api')
+    })
+  })
+
+  describe('listDustAgents', () => {
+    beforeEach(() => {
+      setSettings({ dustWorkspaceId: 'ws-1' })
+      setApiKey('dust', 'test-dust-key')
+    })
+
+    it('empty or restricted list is not ok', async () => {
+      getAgentConfigurations.mockResolvedValue({ isErr: () => false, value: [] })
+      const result = await listDustAgents()
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'list' })
+      expect(result.ok).toBe(false)
+      expect(result.error).toMatch(/no agents/i)
+    })
+
+    it('archived-only list is empty after the active filter and is not ok', async () => {
+      getAgentConfigurations.mockResolvedValue({
+        isErr: () => false,
+        value: [{ sId: 'gone', name: 'Archived', status: 'archived' }]
+      })
+      const result = await listDustAgents()
+      expect(result.ok).toBe(false)
+      expect(result.error).toMatch(/no agents/i)
+    })
+
+    it('requests view:list and returns only active (and status-undefined) agents, mapped to picker shape', async () => {
+      getAgentConfigurations.mockResolvedValue({
+        isErr: () => false,
+        value: [
+          {
+            sId: 'agent-active',
+            name: 'Active Agent',
+            description: 'An active agent',
+            status: 'active',
+            scope: 'workspace',
+            model: { providerId: 'anthropic', modelId: 'claude-sonnet' }
+          },
+          {
+            sId: 'agent-archived',
+            name: 'Archived Agent',
+            description: 'Should be filtered out',
+            status: 'archived',
+            scope: 'workspace',
+            model: { providerId: 'anthropic', modelId: 'claude-sonnet' }
+          },
+          {
+            sId: 'agent-draft',
+            name: 'Draft Agent',
+            description: 'Should be filtered out',
+            status: 'draft',
+            scope: 'workspace',
+            model: { providerId: 'openai', modelId: 'gpt-4o' }
+          },
+          {
+            sId: 'agent-no-status',
+            name: 'No Status Agent',
+            description: 'Undefined status is treated as active',
+            scope: 'workspace',
+            model: { providerId: 'openai', modelId: 'gpt-4o-mini' }
+          }
+        ]
+      })
+
+      const result = await listDustAgents()
+
+      // (a) merge all/workspace/published/list so a managed Spotlight Ref agent omitted from
+      // view:list still appears. A missing `view` string still empties the Dust endpoint.
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'all' })
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'workspace' })
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'published' })
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'list' })
+
+      // (b) only 'active' and status-undefined agents survive the filter.
+      expect(result.ok).toBe(true)
+      expect(result.agents?.map((a) => a.sId).sort()).toEqual(['agent-active', 'agent-no-status'])
+
+      // (c) mapping produces the {sId, name, description, modelProviderId, modelId} picker shape.
+      const active = result.agents?.find((a) => a.sId === 'agent-active')
+      expect(active).toEqual({
+        sId: 'agent-active',
+        name: 'Active Agent',
+        description: 'An active agent',
+        modelProviderId: 'anthropic',
+        modelId: 'claude-sonnet'
+      })
+    })
+
+    it('includes a managed Spotlight Ref agent from workspace/published/all even when view:list omits it', async () => {
+      getAgentConfigurations.mockImplementation(({ view }: { view: string }) => {
+        if (view === 'list') {
+          return Promise.resolve({
+            isErr: () => false,
+            value: [{ sId: 'user-pickable', name: 'My agent', status: 'active' }]
+          })
+        }
+        if (view === 'workspace' || view === 'published' || view === 'all') {
+          return Promise.resolve({
+            isErr: () => false,
+            value: [
+              { sId: 'user-pickable', name: 'My agent', status: 'active' },
+              { sId: 'GOr913Zr5V', name: 'Spotlight Ref', status: 'active' }
+            ]
+          })
+        }
+        return Promise.resolve({ isErr: () => true, error: { message: `unexpected view ${view}` } })
+      })
+
+      const result = await listDustAgents()
+      expect(result.ok).toBe(true)
+      expect(result.agents?.map((a) => a.sId).sort()).toEqual(['GOr913Zr5V', 'user-pickable'])
+    })
+
+    it('fetches all Dust views concurrently and preserves DUST_AGENT_LIST_VIEWS priority order on merge', async () => {
+      const resolvers: Record<string, (value: unknown) => void> = {}
+      const requestedViews: string[] = []
+      getAgentConfigurations.mockImplementation(({ view }: { view: string }) => {
+        requestedViews.push(view)
+        return new Promise((resolve) => {
+          resolvers[view] = resolve
+        })
+      })
+
+      const pending = listDustAgents()
+      // All 4 views must be dispatched before any single view resolves (proves Promise.all concurrency).
+      expect(requestedViews).toEqual(['all', 'workspace', 'published', 'list'])
+
+      // Resolve in reverse priority order so 'list' lands first and 'all' lands last.
+      resolvers.list({ isErr: () => false, value: [{ sId: 'shared', name: 'From List', status: 'active' }] })
+      resolvers.published({ isErr: () => false, value: [{ sId: 'shared', name: 'From Published', status: 'active' }] })
+      resolvers.workspace({ isErr: () => false, value: [{ sId: 'shared', name: 'From Workspace', status: 'active' }] })
+      resolvers.all({ isErr: () => false, value: [{ sId: 'shared', name: 'From All', status: 'active' }] })
+
+      const result = await pending
+      expect(result.ok).toBe(true)
+      expect(result.agents).toHaveLength(1)
+      expect(result.agents?.[0]?.name).toBe('From All')
+    })
+  })
+
+  describe('testApiKey gateway errors', () => {
+    it('MQA-213: Test shows the gateway sentence, and never the routing marker that carries it', async () => {
+      setSettings({ customBaseUrl: 'https://gateway.example.test/v1' })
+      // The '[metis-proxy-config]' prefix is routing plumbing for the ask path; a user cannot act on it.
+      vi.stubGlobal(
+        'fetch',
+        async () =>
+          new Response('[metis-proxy-config] The operator needs to check the gateway credential.', { status: 502 })
+      )
+
+      const result = await testApiKey('custom', 'operator-issued-proxy-secret')
+
+      expect(result.ok).toBe(false)
+      expect(result.error).toContain('The operator needs to check the gateway credential.')
+      expect(result.error).not.toContain('[metis-proxy-config]')
+    })
+  })
+
+  describe('testApiKey org allowlist', () => {
+    it('refuses a provider blocked by managed-config allowedProviders, without making a network call', async () => {
+      const managed = join(userData, 'managed-config.json')
+      writeFileSync(managed, JSON.stringify({ allowedProviders: ['anthropic'] }), 'utf8')
+
+      // 'openai' is deliberately excluded from the allowlist above. If the gate didn't short-circuit,
+      // this would attempt a real OpenAI network call and fail/hang in the sandboxed test environment —
+      // asserting the specific org-policy message (matching attempt()'s wording in index.ts) proves the
+      // allowlist gate fired first, not a network failure.
+      const result = await testApiKey('openai', 'sk-test-0001')
+
+      expect(result.ok).toBe(false)
+      expect(result.error).toBe("GPT · OpenAI is not on your organization's approved provider list.")
+    })
+
+    it('still tests an allowed provider normally (allowlist gate does not block permitted providers)', async () => {
+      const managed = join(userData, 'managed-config.json')
+      writeFileSync(managed, JSON.stringify({ allowedProviders: ['dust'] }), 'utf8')
+      setSettings({ dustWorkspaceId: 'ws-1' })
+      getAgentConfigurations.mockResolvedValue({
+        isErr: () => false,
+        value: [{ sId: 'agent-1', name: 'Métis', status: 'active' }]
+      })
+
+      const result = await testApiKey('dust', 'test-dust-key')
+
+      expect(result.ok).toBe(true)
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'list' })
+    })
+
+    it('does not gate providers when no allowedProviders policy is set (null = unrestricted)', async () => {
+      setSettings({ dustWorkspaceId: 'ws-1' })
+      getAgentConfigurations.mockResolvedValue({
+        isErr: () => false,
+        value: [{ sId: 'agent-1', name: 'Métis', status: 'active' }]
+      })
+
+      const result = await testApiKey('dust', 'test-dust-key')
+
+      expect(result.ok).toBe(true)
+    })
+  })
+
+  describe('testApiKey Dust live list', () => {
+    it('fails when Dust returns no agents — empty list is not a working connection', async () => {
+      setSettings({ dustWorkspaceId: 'ws-1' })
+      getAgentConfigurations.mockResolvedValue({ isErr: () => false, value: [] })
+
+      const result = await testApiKey('dust', 'test-dust-key')
+
+      expect(getAgentConfigurations).toHaveBeenCalledWith({ view: 'list' })
+      expect(result.ok).toBe(false)
+      expect(result.error).toMatch(/no agents/i)
+    })
+
+    it('fails loud on 401 instead of reporting the key valid', async () => {
+      setSettings({ dustWorkspaceId: 'ws-1' })
+      getAgentConfigurations.mockResolvedValue({
+        isErr: () => true,
+        error: { message: '401 Unauthorized' }
+      })
+
+      const result = await testApiKey('dust', 'bad-key')
+
+      expect(result.ok).toBe(false)
+      expect(result.error).toMatch(/401/)
+    })
+
+    it('refuses to test without a workspace', async () => {
+      setSettings({ dustWorkspaceId: '' })
+      const result = await testApiKey('dust', 'test-dust-key')
+      expect(result.ok).toBe(false)
+      expect(result.error).toMatch(/workspace/i)
+      expect(getAgentConfigurations).not.toHaveBeenCalled()
+    })
+  })
+
+  // MQA-060 (docs/qa/BUG-LEDGER.md): the Settings input is cleared after a save and never re-renders the
+  // secret, so a Test with an empty box must fall back to the STORED key — otherwise the button could only
+  // test a freshly pasted key, never the one actually in use.
+  describe('testApiKey falls back to the stored key when none is passed (MQA-060)', () => {
+    it('tests the saved key on an empty argument instead of returning "No API key provided"', async () => {
+      setApiKey('openai', 'sk-stored-openai-key')
+      // A dummy allowlist-free env: the network call would run, so pin the allowlist to include openai and
+      // assert we got PAST the empty-key floor (the org gate / network is what runs next, not the floor).
+      const managed = join(userData, 'managed-config.json')
+      writeFileSync(managed, JSON.stringify({ allowedProviders: ['dust'] }), 'utf8') // excludes openai
+      const result = await testApiKey('openai', '   ') // empty/whitespace → should use the stored key
+
+      // It reached the allowlist gate (proving the stored key was picked up), not the empty-key floor.
+      expect(result.error).not.toBe('No API key provided.')
+      expect(result.error).toBe("GPT · OpenAI is not on your organization's approved provider list.")
+    })
+
+    it('still returns the no-key error when the box is empty AND nothing is stored', async () => {
+      // 'grok' is never set in this block, so the module-level _apiKeyCache cannot leak a stored key into
+      // this assertion the way reusing 'openai' from the test above would (see the env-var/cache note in
+      // this file's beforeEach).
+      const result = await testApiKey('grok', '')
+      expect(result).toEqual({ ok: false, error: 'No API key provided.' })
+    })
+  })
+})
