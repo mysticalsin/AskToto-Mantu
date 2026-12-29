@@ -410,7 +410,7 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 **Verifier/refiner.** `kind='factcheck'` routes via `routeTier → 'think'` (`base` under `never`) and injects the fact-check template in `buildSystem`. `GROUNDING_RAIL` in `shared/prompts.ts` enforces citation + uncertainty admission for all `answer` and `vision` modes. `useAsk.deeper()` replays `lastReqRef` with `depth:'deeper'`, this is the manual refine path, requiring no second model call in the happy case.
 
-**Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` in the main process, synchronously unless the disk hangs (docs/AUDIT-LOG.md). `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
+**Observability.** `auditLog` writes structured NDJSON to `userData/logs/audit.log` in the main process, synchronously except for a short list of everyday records and while the disk hangs (docs/AUDIT-LOG.md). `aggregateMetrics()` in `metrics.ts` is a pure function over parsed records — unit-tested, surfaced in Settings → Diagnostics. Content never leaves the device.
 
 **Meetings folder reads.** History, recall, transcripts, the brain store and draft recovery read the meetings folder through `src/main/infra/storage/gateway.ts`. Each call settles by a time limit (2 s to list or classify, 5 s to read), and a cloud-only file is opened only for an explicit open or the one background download. Some older synchronous readers are still being moved.
 

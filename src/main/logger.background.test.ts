@@ -145,11 +145,73 @@ describe('main.log after logInBackground()', () => {
     }
   })
 
-  it('leaves the audit log on the disk when the call returns', async () => {
+  it('leaves the record of a security action on the disk when the call returns', async () => {
     const { logInBackground, auditLog, read } = await started()
     logInBackground()
     auditLog('key.set', { probe: 'audit at once' })
     expect(read('audit.log')).toContain('audit at once')
+  })
+})
+
+describe('the audit record of everyday work', () => {
+  it('makes no synchronous file call, because the disk may have stopped a moment ago, and is there soon after', async () => {
+    const { logInBackground, auditLog, read } = await started()
+    auditLog('llm.call', { probe: 'before the background' }) // the file and its chain are loaded
+    logInBackground()
+    const calls: string[] = []
+    const spies = (['writeFileSync', 'mkdirSync', 'statSync'] as const).map((name) =>
+      vi.spyOn(fs, name).mockImplementation((...args: unknown[]) => {
+        calls.push(`${name} ${String(args[0])}`)
+        return undefined as never
+      })
+    )
+    syncBuiltinESMExports()
+    try {
+      auditLog('llm.call', { probe: 'an answer' })
+      auditLog('capture.screen', { probe: 'a screen' })
+    } finally {
+      spies.forEach((spy) => spy.mockRestore())
+      syncBuiltinESMExports()
+    }
+    expect(calls).toEqual([])
+    await onDisk(() => expect(read('audit.log')).toContain('a screen'))
+    const lines = read('audit.log').split(/\r?\n/).filter(Boolean)
+    expect(verifyAuditLines(lines)).toMatchObject({ ok: true, chained: 3 })
+  })
+
+  it('is written before the record of a security action that follows it, and only once', async () => {
+    const { logInBackground, auditLog, read } = await started()
+    logInBackground()
+    auditLog('llm.call', { probe: 'an answer' })
+    expect(read('audit.log')).not.toContain('an answer')
+    auditLog('transcript.deleted', { probe: 'a deletion' })
+    auditLog('llm.call', { probe: 'the next answer' })
+    const probes = (): string[] =>
+      read('audit.log')
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { probe: string }).probe)
+    expect(probes()).toEqual(['an answer', 'a deletion'])
+    await onDisk(() => expect(probes()).toEqual(['an answer', 'a deletion', 'the next answer']))
+    expect(verifyAuditLines(read('audit.log').split(/\r?\n/).filter(Boolean))).toMatchObject({ ok: true, chained: 3 })
+  })
+})
+
+describe('the audit record of anything else', () => {
+  it('never waits, not even under a name that nobody has listed', async () => {
+    const { logInBackground, auditLog, read } = await started()
+    logInBackground()
+    for (const event of [
+      'diagnostics.export',
+      'connector.executed',
+      'command.confirmed',
+      'brain.index.preserved_delete',
+      'recall.open',
+      'a.name.added.later'
+    ]) {
+      auditLog(event as never, { probe: `about ${event}` } as never)
+      expect(read('audit.log')).toContain(`about ${event}`)
+    }
   })
 })
 

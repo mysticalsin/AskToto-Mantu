@@ -71,6 +71,16 @@ const SETTINGS_PAGES = [
   'About'
 ]
 
+/**
+ * Page code that presses `label` half a second later, when this script has let go of the page, and then says yes to the
+ * question that may follow. False when there is no such button.
+ */
+const pressLater = (label, yes) => `(() => {
+  const named = (name) => [...document.querySelectorAll('button')].find((one) => one.innerText.trim() === name)
+  setTimeout(() => { named(${JSON.stringify(label)})?.click(); setInterval(() => named(${JSON.stringify(yes)})?.click(), 200) }, 500)
+  return !!named(${JSON.stringify(label)})
+})()`
+
 /** What the stand-in AI says. The knowledge-base request wants JSON, the live nudge two lines, the rest a recap. */
 export function aiReply(body) {
   const text = JSON.stringify(body.messages ?? [])
@@ -432,13 +442,17 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     await row('quit', async (result) => {
       await home()
       const had = (await meetings()).map((m) => m.file)
+      const where = await folder()
+      const before = transcripts(where).length
       await startListening()
       await showLive()
       const got = await hear(10, 0, 45_000)
       check(got.mine >= 10, 'the meeting to quit heard too little')
       result.pictures.push(await picture('quit before'))
-      answer({ press: ['Quit', 'Quit Métis', 'Quit anyway', 'Stop and quit'] })
-      await evaluate('setTimeout(() => window.toto.quit(), 500), 1')
+      // The button a person presses: it saves the meeting and then ends the app. The channel behind it only ends the app.
+      await press('Settings')
+      await press('Account')
+      check(await evaluate(pressLater('Quit', 'Quit anyway')), 'there was no "Quit" to press')
       // Let go of DevTools first, so that nothing of this script holds the app open.
       session.letGo()
       const askedAt = Date.now()
@@ -449,6 +463,8 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       const quitSeconds = Math.round((Date.now() - askedAt) / 1000)
       await nothingLeft(() => leftRunning(exe, profile))
       await close()
+      // Looked at now: the next start also brings back a meeting that was never saved.
+      check(transcripts(where).length === before + 1, 'Quit ended the app without saving the meeting')
       answer({})
       await open()
       await waitFor(() => sees('Start listening'), 60_000, 'no "Start listening" after starting again')
