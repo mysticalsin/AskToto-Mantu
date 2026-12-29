@@ -1,7 +1,7 @@
 # Métis 2.22 release notes (draft)
 
-Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 to 788,
-December 17 to 25, 2026. The figures come from the packaged Windows app; how they are measured is in
+Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 on, since
+December 17, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
@@ -68,6 +68,8 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - Each account on a computer keeps its own meetings and personal settings. When another person signs in, the AI keys of the
   one before are removed.
 - A damaged settings file is said on screen, kept, and replaced by working defaults.
+- On Windows an installed app finds the company's policy file, and where people sign in, without asking variables of the
+  person at the PC.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

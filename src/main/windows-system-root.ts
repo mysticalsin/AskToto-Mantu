@@ -168,6 +168,23 @@ export function system32Path(name: string, hints?: WindowsToolHints): string {
 }
 
 /**
+ * The folder for the data of the whole computer, `<drive>:\ProgramData` on the drive Windows runs from. A person can
+ * set the variable of that name, so it is not asked.
+ */
+export function programDataPath(hints?: WindowsToolHints): string {
+  return `${validatedRoot(hints).slice(0, 2)}\\ProgramData`
+}
+
+/**
+ * The variables a built-in tool gets when its answer must not depend on the person: only what Windows programs need to
+ * start. A person can set any other one, and some stop or steer .NET and PowerShell.
+ */
+export function systemToolEnv(hints?: WindowsToolHints): Record<string, string> {
+  const root = validatedRoot(hints)
+  return { SystemRoot: root, windir: root, SystemDrive: root.slice(0, 2), PATH: `${root}\\System32;${root}` }
+}
+
+/**
  * cmd.exe for a Windows spawn. ComSpec is kept only when it is exactly the validated System32 cmd.exe.
  * Every other spelling, including one that only normalizes onto that file, is discarded. The returned
  * path is always the pin, so the environment string never reaches CreateProcess.

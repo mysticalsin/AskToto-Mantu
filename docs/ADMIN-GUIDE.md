@@ -24,6 +24,10 @@ rollback. Detection is by file version of `Metis.exe`: the same or a newer versi
 | Windows | `%ProgramData%\Métis\managed-config.json` |
 | macOS | `/Library/Application Support/Métis/managed-config.json` |
 
+On Windows this is the `ProgramData` folder on the drive Windows runs from, normally `C:\ProgramData`. An installed app does
+not ask the variable of that name, because the person at the PC can set it. It does not find a `ProgramData` folder that was
+moved to another drive when Windows was installed.
+
 It is a JSON object. Keys that start with `_` are ignored, so use them for comments. Every key is listed in
 [POLICY-KEYS.md](POLICY-KEYS.md).
 
@@ -50,6 +54,9 @@ grant something or redirect something are read from the machine file only.
 
 **What wins.** Built-in default, then the per-user file, then the machine file, then the user's own choice. A setting
 named in `locked` cannot be changed by the user.
+
+**Where people sign in.** The machine file's `azure` block wins over the values built into the installer, and those win over
+Settings. The variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `ASKTOTO_ALLOWED_DOMAIN` count in a development run only.
 
 **Get the file right.** Save it as UTF-8. A file that is not valid JSON does not stop the app: rules such as
 `disableAutoUpdate`, `updateFeedUrl` and `allowedProviders` are then **not applied**. A value of the wrong type is

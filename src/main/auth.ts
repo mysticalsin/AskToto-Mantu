@@ -15,6 +15,7 @@ import { adminPolicyText, signInText, userPolicyText } from './sign-in-files'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
   embeddedAzure,
+  envAzure,
   leaseEnforced,
   lkgWriteAllowed,
   managedRankFields,
@@ -68,7 +69,7 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  * Goal (per Tony): Métis can only be used by someone signed in with a Mantu Microsoft account, so usage is attributable and tied to the user's Dust identity. Sign-in is locked to the org tenant AND the allowed email domain.
  *
  * Activation needs an Entra app registration ("Mobile and desktop applications" platform, redirect
- * `http://localhost`). Provide via env, managed-config, or Keychain service name:
+ * `http://localhost`). Provide via managed-config or Keychain service name, in a development run also via env:
  *   AZURE_CLIENT_ID        — Entra application (client) ID
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
  *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" or "mantu.com,amaris.com" (rejects accounts outside these domains)
@@ -80,15 +81,11 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
 
 type Session = AuthSession
 
-/** Env, then a usable admin triple, then the build-time default, then Keychain, then Settings, then sticky LKG. */
+/** Env (development only), a usable admin triple, the build-time default, Keychain, Settings, sticky LKG. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
-    env: {
-      clientId: process.env.AZURE_CLIENT_ID,
-      tenantId: process.env.AZURE_TENANT_ID,
-      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
-    },
+    env: envAzure(),
     ...managedRankFields(adminPolicyText(), userPolicyText()),
     embedded: embeddedAzure(),
     keychain: readKeychainAzure,

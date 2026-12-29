@@ -20,7 +20,8 @@ import { execFile, execFileSync } from 'node:child_process'
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
-import { system32Path } from './windows-system-root'
+import { devEnv } from './dev-env'
+import { programDataPath, system32Path, systemToolEnv } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
 import { policyText } from './policy-text'
@@ -34,13 +35,15 @@ import { policyText } from './policy-text'
  *  no main-process module spells a bare 'powershell.exe'. */
 export const WINDOWS_POWERSHELL = system32Path('WindowsPowerShell\\v1.0\\powershell.exe')
 const ICACLS = system32Path('icacls.exe')
+const ACL_PROBE_ENV = systemToolEnv()
+const PROGRAM_DATA = programDataPath()
 
 /** Single source of truth for the machine-wide org-policy managed-config path (was duplicated across
- *  store.ts / auth.ts / transcripts.ts). */
+ *  store.ts / auth.ts / transcripts.ts). On Windows only a development run follows the ProgramData variable: a person
+ *  can set it, and an installed app would then look past the company's file. */
 export function adminManagedConfigPath(): string {
   if (process.platform === 'darwin') return '/Library/Application Support/Métis/managed-config.json'
-  if (process.platform === 'win32')
-    return join(process.env.ProgramData || 'C:\\ProgramData', 'Métis', 'managed-config.json')
+  if (process.platform === 'win32') return join(devEnv('ProgramData') || PROGRAM_DATA, 'Métis', 'managed-config.json')
   return '/etc/asktoto/managed-config.json'
 }
 
@@ -132,8 +135,10 @@ try {
   $out | ConvertTo-Json -Compress -Depth 5
 } catch { '' }`
 
-/** The executable and module path are pinned to the same Windows PowerShell installation. */
-export function aclProbeCommand(path: string): { command: string; args: string[]; input: Buffer } {
+type AclProbeCommand = { command: string; args: string[]; input: Buffer; env: Record<string, string> }
+/** The executable and module path are pinned to the same Windows PowerShell installation, and none of the person's
+ *  variables reach it. */
+export function aclProbeCommand(path: string): AclProbeCommand {
   return {
     command: WINDOWS_POWERSHELL,
     args: [
@@ -142,7 +147,8 @@ export function aclProbeCommand(path: string): { command: string; args: string[]
       '-EncodedCommand',
       Buffer.from(ACL_PROBE_SCRIPT, 'utf16le').toString('base64')
     ],
-    input: Buffer.from(path, 'utf8')
+    input: Buffer.from(path, 'utf8'),
+    env: ACL_PROBE_ENV
   }
 }
 
@@ -197,6 +203,7 @@ function readAcl(path: string): AclProbe | null {
   try {
     const output = execFileSync(spec.command, spec.args, {
       input: spec.input,
+      env: spec.env,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'ignore'],
       timeout: 8000,
@@ -223,7 +230,7 @@ function readAclAsync(path: string, timeout = ACL_ASYNC_TIMEOUT_MS): Promise<Acl
       const child = execFile(
         spec.command,
         spec.args,
-        { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
+        { env: spec.env, encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
         (err, stdout) => resolve(err ? null : parseProbeOutput(String(stdout)))
       )
       child.stdin?.on('error', () => undefined)

@@ -121,6 +121,23 @@ describe('isPathAdminOnlyWritableAsync', () => {
     expect(calls.async[0].stdin).toEqual([Buffer.from('C:\\Tools\\a.exe', 'utf8')])
   })
 
+  it('gives the question none of the person’s variables, asked either way', async () => {
+    setPlatform('win32')
+    vi.stubEnv('COMPLUS_Version', 'v0.0.0')
+    vi.stubEnv('COR_ENABLE_PROFILING', '1')
+    vi.stubEnv('PSModulePath', 'C:\\planted')
+    calls.reply = { stdout: admin }
+    calls.syncReply = admin
+    try {
+      expect(readAclForTest('C:\\Tools\\a.exe')).not.toBeNull()
+      await expect(isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')).resolves.toBe(true)
+      for (const { options } of [calls.syncCalls[0], calls.async[0]])
+        expect(Object.keys(options.env as object).sort()).toEqual(['PATH', 'SystemDrive', 'SystemRoot', 'windir'])
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('fails closed: a user-writable ACL, a probe error, a timeout and garbage output are all untrusted', async () => {
     setPlatform('win32')
     calls.reply = { stdout: userWritable }

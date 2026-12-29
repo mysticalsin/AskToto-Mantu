@@ -6,10 +6,12 @@ import {
   LOGIN_SHELLS_FILE,
   cachedRead,
   clearLoginShellCacheForTests,
+  programDataPath,
   resolveComSpec,
   resolveLoginShell,
   resolveWindowsSystemRootForHost,
   system32Path,
+  systemToolEnv,
   type LoginShellIo
 } from './windows-system-root'
 
@@ -146,6 +148,32 @@ describe('system32Path', () => {
     expect(() => system32Path('cmd\0.exe', hints)).toThrow(/refusing system tool name/)
     expect(() => system32Path('cmd.exe ', hints)).toThrow(/refusing system tool name/)
     expect(() => system32Path('cmd.exe.', hints)).toThrow(/refusing system tool name/)
+  })
+})
+
+describe('what a person sets does not reach the check of the company policy', () => {
+  const planted = {
+    ProgramData: 'D:\\planted',
+    ALLUSERSPROFILE: 'D:\\planted',
+    PATH: 'D:\\planted',
+    COMPLUS_Version: 'v0'
+  }
+
+  it('programDataPath is on the drive Windows runs from', () => {
+    expect(programDataPath({ env: planted })).toBe('C:\\ProgramData')
+    expect(programDataPath({ env: planted, loadedModules: ['D:\\Windows\\System32\\ntdll.dll'] })).toBe(
+      'D:\\ProgramData'
+    )
+    expect(programDataPath({ env: { SystemRoot: '\\\\server\\share', SystemDrive: 'Z:' } })).toBe('C:\\ProgramData')
+  })
+
+  it('systemToolEnv names the validated Windows folder and nothing else', () => {
+    expect(systemToolEnv({ env: planted, loadedModules: ['D:\\Windows\\System32\\ntdll.dll'] })).toEqual({
+      SystemRoot: 'D:\\Windows',
+      windir: 'D:\\Windows',
+      SystemDrive: 'D:',
+      PATH: 'D:\\Windows\\System32;D:\\Windows'
+    })
   })
 })
 
@@ -299,7 +327,8 @@ describe('resolveLoginShell', () => {
     mockedStat.mockClear()
     mockedStat.mockImplementation(async (target) => {
       if (target === '/etc') return { mode: 0o040755, isFile: () => false } as Awaited<ReturnType<typeof stat>>
-      if (target === LOGIN_SHELLS_FILE) return { mode: 0o100644, isFile: () => true } as Awaited<ReturnType<typeof stat>>
+      if (target === LOGIN_SHELLS_FILE)
+        return { mode: 0o100644, isFile: () => true } as Awaited<ReturnType<typeof stat>>
       return undefined as unknown as Awaited<ReturnType<typeof stat>>
     })
     mockedRead.mockImplementation(async (target) => {

@@ -161,7 +161,7 @@ Deploy the filled file as `managed-config.json` to:
 
 Machine-wide policy wins over per-user config.
 
-A packaged build with no SSO configuration at all (no Azure IDs from env, managed-config, or Settings) keeps the
+A packaged build with no SSO configuration at all (no Azure IDs from the build, managed-config, or Settings) keeps the
 sign-in wall up and blocks privileged features. Existing installs that ran without SSO are walled after upgrade
 until one of these is deployed machine-wide:
 

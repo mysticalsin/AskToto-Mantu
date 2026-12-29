@@ -69,6 +69,20 @@ describe('packaged build without SSO configuration fails closed (F-01)', () => {
     vi.restoreAllMocks()
   })
 
+  const COMPANY = { clientId: 'c', tenantId: '11111111-1111-1111-1111-111111111111', allowedDomain: 'example.invalid' }
+  const other = '22222222-2222-2222-2222-222222222222'
+
+  it('variables never choose where an installed app signs in, with a company policy or without', async () => {
+    process.env.AZURE_CLIENT_ID = 'other'
+    process.env.AZURE_TENANT_ID = other
+    process.env.ASKTOTO_ALLOWED_DOMAIN = 'other.invalid'
+    expect((await loadAuth(true, JSON.stringify({ azure: COMPANY }))).readConfig()).toEqual(COMPANY)
+    vi.resetModules()
+    expect((await loadAuth(true)).authStatus()).toMatchObject({ configured: false, enforced: true })
+    vi.resetModules()
+    expect((await loadAuth(false, JSON.stringify({ azure: COMPANY }))).readConfig()?.tenantId).toBe(other)
+  })
+
   it('blocks privileged IPC and raises the SignInWall', async () => {
     const auth = await loadAuth(true)
     const status = auth.authStatus()
@@ -177,11 +191,8 @@ describe('packaged build without SSO configuration fails closed (F-01)', () => {
     process.env.ASKTOTO_ALLOW_NO_SSO = '1'
     expect(passThrough(await loadAuth(true))).toBe(false)
     vi.resetModules()
-    process.env.AZURE_CLIENT_ID = 'c'
-    process.env.AZURE_TENANT_ID = '11111111-1111-1111-1111-111111111111'
-    process.env.ASKTOTO_ALLOWED_DOMAIN = 'example.invalid'
     process.env.ASKTOTO_ALLOW_NO_SSO = '1'
-    const auth = await loadAuth(true)
+    const auth = await loadAuth(true, JSON.stringify({ azure: COMPANY }))
     expect(auth.authStatus().configured).toBe(true)
     expect(passThrough(auth)).toBe(false)
     expect(auth.requireAuth()).toBe(false)

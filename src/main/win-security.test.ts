@@ -76,7 +76,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 vi.mock('electron')
 
+import { app } from 'electron'
 import {
+  adminManagedConfigPath,
   evaluateAclTrust,
   isAdminManagedTrusted,
   readAclForTest,
@@ -522,6 +524,21 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     expect(probe?.aces.length).toBeGreaterThan(0)
   }, 45_000) // four 8s probes plus their backoff, worst case
 
+  it('answers although the person has set variables that stop .NET', async () => {
+    writeFileSync(file, '{"requireAuth":true}')
+    vi.stubEnv('COMPLUS_Version', 'v0.0.0')
+    try {
+      let probe = readAclForTest(file)
+      for (let attempt = 0; probe === null && attempt < 4; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
+        probe = readAclForTest(file)
+      }
+      expect(probe?.owner).toMatch(/^S-1-\d+(-\d+)+$/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }, 60_000)
+
   // The file identity includes ctime so that a permission edit in place is probed at once. That rests on
   // NTFS moving its change time on a DACL write, so it is asserted here against the real filesystem.
   it('moves ctime on an icacls permission change, and the next read probes again', async () => {
@@ -687,6 +704,22 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(2)
   }, 20_000)
+})
+
+describe('where the machine policy is looked for on Windows', () => {
+  afterEach(() => {
+    delete (app as { isPackaged?: boolean }).isPackaged
+    vi.unstubAllEnvs()
+  })
+
+  it('an installed app does not follow the ProgramData variable, a development run does', () => {
+    setPlatform('win32')
+    const planted = join(tmpdir(), 'planted')
+    vi.stubEnv('ProgramData', planted)
+    expect(adminManagedConfigPath()).toBe(join(planted, 'Métis', 'managed-config.json'))
+    ;(app as { isPackaged?: boolean }).isPackaged = true
+    expect(adminManagedConfigPath()).toBe(join('C:\\ProgramData', 'Métis', 'managed-config.json'))
+  })
 })
 
 // MQA-034 (docs/qa/BUG-LEDGER.md). getAllowedProviders()/getLockedKeys() sit OUTSIDE getSettings()'s
