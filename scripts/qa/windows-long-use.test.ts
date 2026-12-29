@@ -118,6 +118,20 @@ describe("the shim's encryption", () => {
     expect(decodeSavedResult(readFileSync(path))).toMatchObject({ ok: true, text: meetings[0].markdown })
     rmSync(path)
   })
+
+  it('never makes the app wait for the disk, whose pauses the report would charge to it', async () => {
+    const path = join(folder, '2026-01-05_110000-0123456789ab.md')
+    writeFileSync(path, meetings[0].markdown)
+    const fs = createRequire(__filename)('node:fs')
+    const waits = ['readFileSync', 'writeFileSync', 'renameSync', 'unlinkSync'].map((name) => vi.spyOn(fs, name))
+    try {
+      expect(await encryptFiles([path], safeStorage)).toEqual({ count: 1 })
+      for (const wait of waits) expect(wait).not.toHaveBeenCalled()
+    } finally {
+      for (const wait of waits) wait.mockRestore()
+    }
+    rmSync(path)
+  })
 })
 
 describe('the verdict rules', () => {
@@ -144,6 +158,9 @@ describe('the verdict rules', () => {
       'first rows 1.5 s (target 1, limit 5)'
     )
     expect(figureText({ what: 'memory', value: 900, unit: 'MB' })).toBe('memory 900 MB')
+    expect(figureText({ what: 'freeze', value: 9, unit: 'ms', where: 'the main process', limit: 5 })).toBe(
+      'freeze 9 ms (the main process, limit 5)'
+    )
     const row = { name: 'A: x', pass: true, seconds: 2, detail: 'one|two\nthree', figures: [] }
     expect(summaryMarkdown([row])).toContain('all 1 rows PASS')
     const report = summaryMarkdown([row, { ...row, pass: false }])
@@ -161,22 +178,27 @@ describe('the rules that keep a row honest', () => {
     expect(sourceRootIdOf(folder)).toBe(await canonicalSourceRootId(folder))
   })
 
-  it('count a call that has not answered as a freeze as long as its wait', async () => {
-    const { FROZEN, MAIN_FROZEN, freezeProbe } = await driver()
+  it('count a call that has not answered as a freeze as long as its wait, and say which it was and when', async () => {
+    const { FROZEN, FROZEN_WHERE, MAIN_FROZEN, freezeProbe } = await driver()
     let now = 1000
+    let draw = (_at: number): void => {}
     const page: Record<string, unknown> = {}
     const run = (code: string): any =>
       new Function('window', 'performance', 'requestAnimationFrame', `return ${code}`)(
         page,
         { now: () => now },
-        () => 0
+        (next: typeof draw) => {
+          draw = next
+        }
       )
     run(freezeProbe('new Promise(() => {})'))
     now += 30_000
     expect(run(FROZEN)).toBe(30_000)
+    expect(run(FROZEN_WHERE)).toBe('the main process, still not answering')
     // Behind another window the page draws no frames: only the main process counts.
-    ;(page.__freeze as { frame: number }).frame = 90_000
+    draw(now + 60_000)
     expect(run(FROZEN)).toBe(90_000)
+    expect(run(FROZEN_WHERE)).toMatch(/^between two frames, until \d{4}-\d\d-\d\dT[\d:.]+Z$/)
     expect(run(MAIN_FROZEN)).toBe(30_000)
   })
 
