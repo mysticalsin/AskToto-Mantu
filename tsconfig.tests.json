@@ -11,6 +11,7 @@
     "src/main/**/*",
     "src/preload/**/*",
     "src/shared/**/*",
+    "src/test-helpers/*.setup.ts",
     "scripts/**/*.ts"
   ],
   "exclude": []
