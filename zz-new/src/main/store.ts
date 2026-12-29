@@ -1,0 +1,1295 @@
+import { app, safeStorage } from 'electron'
+import {
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  renameSync,
+  statSync,
+  readdirSync,
+  mkdtempSync,
+  unlinkSync,
+  openSync,
+  writeSync,
+  fsyncSync,
+  closeSync,
+  type Stats
+} from 'node:fs'
+import { join } from 'node:path'
+import { cpus, totalmem as physicalTotalMemory } from 'node:os'
+import {
+  DEFAULT_SETTINGS,
+  DUST_BASE_AGENT_ID,
+  BaseSettingsSchema,
+  SettingsSchema,
+  type Settings,
+  type DustAgentsResponse
+} from '@shared/ipc'
+import {
+  PROVIDERS,
+  PROVIDER_IDS,
+  providerBaseUrl,
+  requiresUserBaseUrl,
+  type ProviderId,
+  type KeyId,
+  SPEECH_TOKEN_ID
+} from '@shared/providers'
+import { profileScope, settingsForAccount, writeForAccount } from './account-settings'
+import { mainLog } from './logger'
+import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
+import { policyText } from './policy-text'
+import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
+import {
+  KeychainKeyRecoveryError,
+  decryptSecret,
+  encryptSecret,
+  prepareFileKeyForWrite,
+  providerEnvironmentVariable,
+  archiveMasterKeyForRecovery,
+  usesMasterKeyBackend
+} from './secrets'
+import { renameWhenFreeSync, writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest, saveNewestLater } from './infra/storage/held-writes'
+import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
+import { openSealedCredential } from './sealed-credential'
+import {
+  adminManagedConfigPath,
+  readManagedPolicyAuthorityFile,
+  type MachinePolicy,
+  type ManagedPolicyAuthorityRead,
+  readTrustedAdminManaged
+} from './win-security'
+import { AdminManagedCache, type AdminPolicyIdentity } from './admin-managed-cache'
+import { answersFromMemory, forgetKnownFiles, knownFile, knownToExist, statLater } from './infra/storage/known-files'
+import { knownMachinePolicy } from './sign-in-files'
+import {
+  getPublishedSettingsObservation,
+  getSettingsObservationEpoch,
+  publishSettingsSnapshot,
+  type SettingsPolicyAuthoritySnapshot
+} from './settings-observation'
+import { parseEgressAllowlist } from './net/egress-policy'
+// Static (eager) imports — dynamic import() throws under the bytecode-compiled main (electron-vite
+// bytecodePlugin). These SDKs are already eager-loaded by the streaming modules (llm/anthropic|dust|openai),
+// so this adds no startup cost; it just makes the key-test + Dust-agent-list paths bytecode-safe.
+import { fetchDustAgentList } from './llm/dust-agent-list'
+import { probeApiKey, scrubKey } from './api-key-probe'
+import { fetchProviderModels } from './api-key-detect'
+import { stripProxyFaultMarker } from './llm/retry'
+import { applyOverlayMigrations } from '@shared/overlay-chrome'
+import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
+import { migrateSettingsFile, settingsCodec } from './settings-migration-runner'
+import {
+  fallbackSettings,
+  freshProtectedSettings,
+  guardSettingsVersion,
+  isSettingsObject,
+  keepLegacyV1Aside,
+  keyOpensOwnFiles,
+  noteNewerProfile,
+  pauseForWriter,
+  preserveUnreadableSettings,
+  recoverDamagedSettings,
+  refusedSaveMessage,
+  restoreMissingSettings,
+  retireRecoveredCopy,
+  unsavedRecovery,
+  type RecoveryIo
+} from './damaged-settings'
+import { preferredFreshAsrEngine, type FreshAsrEngine } from '@shared/asr-hardware-preference'
+import type { LocalSpeechPackPolicy } from '@shared/model-policy'
+import { assertBrokerSpeechSettingsPatch, BrokerSpeechSettingsLoadSchema } from '@shared/broker-speech-settings'
+import {
+  FreshLeanSpeechAuthority,
+  isSettingsSetupComplete,
+  ManagedPolicyAuthority,
+  validSettingsKeysOnly
+} from './fresh-lean-speech-defaults'
+import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
+import { mergeCliConnectedWrite } from '@shared/ai-clis'
+import { isProfileRecoveryFileName } from './profile-recovery-files'
+import { noteOpenedSettings, noteSealedSettings, sealedBeforeKeySaved } from './settings-key-pending'
+
+const dir = () => app.getPath('userData')
+const freshLeanSpeechAuthority = new FreshLeanSpeechAuthority()
+const speechAuthorityIdentities = freshLeanSpeechAuthority.identityReaders(getSettings)
+export const managedPolicyAuthority = new ManagedPolicyAuthority()
+function adminPolicyIdentity(): AdminPolicyIdentity {
+  const path = adminManagedConfigPath()
+  try {
+    const stat = statSync(path)
+    adminPolicyPathState = 'present'
+    return { path, mtime: stat.mtimeMs, ctime: stat.ctimeMs, dev: stat.dev, ino: stat.ino }
+  } catch (error) {
+    adminPolicyPathState = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown'
+    return { path, mtime: 0, dev: 0, ino: 0 }
+  }
+}
+let adminPolicyPathState: 'absent' | 'present' | 'unknown' = 'unknown'
+let freshAdminRead: ManagedPolicyAuthorityRead | null = null
+let freshUserManagedRead: ManagedPolicyAuthorityRead | null = null
+const adminCache = new AdminManagedCache({
+  readIdentity: adminPolicyIdentity,
+  readTrusted: () => readTrustedAdminManaged()
+})
+/** The machine policy that counts now: what an authority boundary has just read, else what the running app knows. */
+function machinePolicy(): MachinePolicy {
+  if (freshAdminRead?.status === 'present')
+    return { text: policyText(Buffer.from(freshAdminRead.bytes).toString('utf8')), state: 'present' }
+  if (freshAdminRead) return { text: null, state: freshAdminRead.status === 'absent' ? 'absent' : 'unknown' }
+  if (answersFromMemory()) return knownMachinePolicy()
+  const text = adminCache.read()
+  return { text, state: adminPolicyPathState }
+}
+export const adminManagedContent = (): string | null => {
+  const { text, state } = machinePolicy()
+  return managedPolicyAuthority.readAdminContent(
+    () => text,
+    () => state
+  )
+}
+export function resetAdminManagedCache(): void {
+  adminCache.reset()
+  forgetKnownFiles(adminManagedConfigPath())
+  clearPolicyParseCaches()
+  managedPolicyAuthority.setAdminReadable(true)
+  adminPolicyPathState = 'unknown'
+}
+export const resetAdminManagedCacheForTests = resetAdminManagedCache
+const settingsPath = () => join(dir(), 'settings.json')
+/** After the app itself wrote or moved settings.json: the next reading asks the disk again. */
+function forgetSettings(): void {
+  _settingsCache = null
+  forgetKnownFiles(settingsPath())
+}
+const keyPath = (provider: KeyId) => join(dir(), `key-${provider}.bin`)
+
+/** Package facts and pre-initialization absence are bound once before the first settings read. */
+export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
+  freshLeanSpeechAuthority.configure(compiledProfile, contract, dir())
+
+function encryptedProfileFiles(): string[] {
+  const d = dir()
+  if (!existsSync(d)) return []
+  return readdirSync(d, { withFileTypes: true })
+    .filter((entry) => {
+      if (!entry.isFile()) return false
+      return isProfileRecoveryFileName(entry.name)
+    })
+    .map((entry) => entry.name)
+}
+
+function ensureDir(): void {
+  mkdirSync(dir(), { recursive: true })
+}
+
+/** A key or token file; a held one is written later. */
+function writeSealedBlobAtomic(p: string, blob: Buffer, errPrefix: string): void {
+  try {
+    saveKeepingNewest(p, blob, 0o600)
+  } catch (e) {
+    const suffix = e instanceof Error && e.message ? ` (${e.message})` : ''
+    throw new Error(`${errPrefix}${suffix}.`)
+  }
+}
+
+type Shape = Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>
+const shape = (): Shape => BaseSettingsSchema.shape as unknown as Shape
+
+type UserManagedCache = { path: string; mtime: number; size: number; ino: number; raw: string | null; error?: unknown }
+let _userManagedCache: UserManagedCache | null = null
+
+function readUserManagedCached(path: string): { raw: string | null; error?: unknown } {
+  const st = safeStat(path)
+  if (st?.absent) {
+    _userManagedCache = { path, mtime: 0, size: 0, ino: 0, raw: null }
+    return _userManagedCache
+  }
+  const c = _userManagedCache
+  if (st && c && c.path === path && c.mtime === st.mtime && c.size === st.size && c.ino === st.ino) return c
+  try {
+    const raw = policyText(readFileSync(path, 'utf8'))
+    if (st) {
+      _userManagedCache = { path, ...st, raw }
+      return _userManagedCache
+    }
+    return { raw }
+  } catch (error) {
+    if (st) {
+      _userManagedCache = { path, ...st, raw: null, error }
+      return _userManagedCache
+    }
+    return { raw: null, error }
+  }
+}
+
+function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, parse: (raw: string) => T): T {
+  if (source === 'user' && freshUserManagedRead) {
+    if (freshUserManagedRead.status === 'absent') return fallback
+    if (freshUserManagedRead.status !== 'present') {
+      managedPolicyAuthority.setUnreadable(source)
+      return fallback
+    }
+    return parse(policyText(Buffer.from(freshUserManagedRead.bytes).toString('utf8')))
+  }
+  const res = readUserManagedCached(path)
+  if (res.error !== undefined) {
+    managedPolicyAuthority.noteReadFailure(source, res.error)
+    return fallback
+  }
+  return res.raw === null ? fallback : parse(res.raw)
+}
+
+const validManagedKeys = (o: Record<string, unknown>) => validSettingsKeysOnly(withoutCloudflareAi(o))
+/** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
+const readManagedFrom = (path: string): Record<string, unknown> =>
+  readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validManagedKeys))
+const readRawPolicyFrom = (path: string, source: 'user' | 'admin' = 'user'): string | null =>
+  readPolicyFile(path, source, null, (raw) => raw)
+
+/** Enterprise managed defaults: per-user (userData) overlaid by machine-wide admin policy. Validated. */
+export function validatedManaged(): Record<string, unknown> {
+  managedPolicyAuthority.reset()
+  const admin = adminManagedContent()
+  return {
+    ...readManagedFrom(join(dir(), 'managed-config.json')),
+    ...(admin ? managedPolicyAuthority.parseManaged(admin, 'admin', validManagedKeys) : {}) // machine policy wins over the per-user file (win32: only if admin-trusted)
+  }
+}
+
+const policyCaches = new Map<string, { admin: string | null; user: string | null; value: unknown }>()
+const clearPolicyParseCaches = (): void => policyCaches.clear()
+function cachedPolicyParse<T>(key: string, compute: (admin: string | null, user: string | null) => T): T {
+  const admin = adminManagedContent()
+  const user = readRawPolicyFrom(join(dir(), 'managed-config.json'))
+  const hit = policyCaches.get(key)
+  if (!freshAdminRead && !freshUserManagedRead && hit && hit.admin === admin && hit.user === user) {
+    return hit.value as T
+  }
+  const readableBefore = managedPolicyAuthority.readable
+  const value = compute(admin, user)
+  if (!freshAdminRead && !freshUserManagedRead && (!readableBefore || managedPolicyAuthority.readable)) {
+    policyCaches.set(key, { admin, user, value })
+  }
+  return value
+}
+
+/** Keys that IT has locked; user edits to these are silently dropped. */
+export const getLockedKeys = (): string[] =>
+  cachedPolicyParse('locked', (admin, user) => [
+    ...new Set([
+      ...(user ? managedPolicyAuthority.parseLocked(user, 'user') : []),
+      ...(admin ? managedPolicyAuthority.parseLocked(admin, 'admin') : [])
+    ])
+  ])
+
+/** Optional org egress allowlist (managed-config `egressAllowlist`); admin wins over per-user file. */
+export function getEgressAllowlist(): string[] | null {
+  const admin = adminManagedContent()
+  const fromAdmin = admin ? parseEgressAllowlist(admin) : null
+  if (fromAdmin) return fromAdmin
+  const user = readUserManagedCached(join(dir(), 'managed-config.json')).raw
+  return user ? parseEgressAllowlist(user) : null
+}
+
+/** Managed provider allowlist, from raw JSON (a policy key, not a setting). Machine policy wins; [] denies all. */
+export const getAllowedProviders = (): string[] | null =>
+  cachedPolicyParse('allowed', (admin, user) => {
+    const listed =
+      (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
+      (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
+    return allowedProvidersFrom([admin, user], getLockedKeys, listed)
+  })
+
+export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
+  const admin = adminManagedContent()
+  const user = readRawPolicyFrom(join(dir(), 'managed-config.json'))
+  return (
+    (admin ? managedPolicyAuthority.parseLocalSpeechPack(admin, 'admin') : null) ??
+    (user ? managedPolicyAuthority.parseLocalSpeechPack(user, 'user') : null)
+  )
+}
+
+/** Providers keyed by an environment variable: 'Remove' cannot clear them, so the UI shows a chip instead. */
+export function getEnvKeyProviders(): string[] {
+  return PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
+}
+
+// Sensitive user data (context docs = pasted reference material, profile = resume/JD/notes) lives in
+// settings.json. Encrypt the whole user-overrides file at rest so it isn't readable as plaintext on disk.
+//
+// Two on-disk formats:
+//   ATKENC2\n + AES-GCM blob  — written by the file backend (dev / ASKTOTO_LOCAL_KEYSTORE / no keychain)
+//   ATKENC1\n + safeStorage   — legacy prod format; migrated to ATKENC2 on next read/write in file-backend
+//   raw JSON                  — legacy plaintext; migrated to ATKENC2 on next write
+//
+// settings.json.recovered — NOT a format, a last-resort backup. Whenever settings.json exists but can't
+// be decoded in any of the three formats above, its original bytes are copied here (preserveUnreadableSettings)
+// before the caller returns fail-closed null and serves conservative defaults, so subsequent settings writes
+// are refused rather than destroying the only copy. See readUserRaw() and damaged-settings.ts.
+const ENC_MARKER_V1 = Buffer.from('ATKENC1\n') // legacy: safeStorage (prod)
+const ENC_MARKER_V2 = Buffer.from('ATKENC2\n') // new: AES-GCM file backend
+
+/**
+ * Decode a settings buffer through the three known on-disk formats (V2 AES-GCM → legacy V1 safeStorage →
+ * legacy plaintext JSON), auto-detecting by marker. Returns the parsed object, or null if none of them can
+ * read it under the CURRENT backend (undecryptable ciphertext, safeStorage forced off or unavailable, or
+ * malformed JSON). Pure — no disk writes, no logging — so it's safe to call speculatively (e.g. against a
+ * `.recovered` file that may itself turn out to be unreadable). Shared by readUserRaw's live-file path and
+ * tryRecoveredSettings' `.recovered` path so both decode through exactly one cascade.
+ */
+function tryParseSettingsBuffer(buf: Buffer): Record<string, unknown> | null {
+  if (buf.length >= ENC_MARKER_V2.length && buf.subarray(0, ENC_MARKER_V2.length).equals(ENC_MARKER_V2)) {
+    try {
+      return JSON.parse(decryptSecret(buf.subarray(ENC_MARKER_V2.length)))
+    } catch {
+      return null
+    }
+  }
+  if (buf.length >= ENC_MARKER_V1.length && buf.subarray(0, ENC_MARKER_V1.length).equals(ENC_MARKER_V1)) {
+    // Only touch safeStorage (the Keychain) when the master-key backend is NOT in force.
+    if (usesMasterKeyBackend() || !safeStorage.isEncryptionAvailable()) return null
+    try {
+      return JSON.parse(safeStorage.decryptString(buf.subarray(ENC_MARKER_V1.length)))
+    } catch {
+      return null
+    }
+  }
+  try {
+    return JSON.parse(buf.toString('utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Sparse user overrides (only keys the user actually changed). Decrypts at-rest encryption.
+ *
+ * Returns `null` — NOT `{}` — when settings.json exists but cannot be read or decoded. An inaccessible,
+ * corrupt, or undecryptable profile is not "the user has no settings": collapsing the two lets
+ * setSettings merge a one-key patch onto {} and rename it over the only copy of the profile, wiping
+ * meetingsFolder, contextDocs, mcpConnections and everything else. Only ENOENT — the file genuinely is
+ * not there — means "no overrides". Callers must handle `null` explicitly: getSettings degrades to
+ * DEFAULT+managed without memoising a fresh-profile snapshot, and setSettings refuses to write.
+ */
+// Temp file, fsync, then rename. These calls stay here; the helper only orders them so a crash
+// cannot publish a torn settings.json over the only copy of the profile.
+const settingsDurableIo: DurableWriteFs = {
+  openSync: (path: string, flags: string, mode?: number) => openSync(path, flags, mode),
+  writeSync: (fd: number, buffer: Buffer, offset: number, length: number) => writeSync(fd, buffer, offset, length),
+  fsyncSync: (fd: number) => fsyncSync(fd),
+  closeSync: (fd: number) => closeSync(fd),
+  renameSync: renameWhenFreeSync,
+  unlinkSync: (path: string) => unlinkSync(path)
+}
+
+const recoveryIo: RecoveryIo = {
+  parse: tryParseSettingsBuffer,
+  write: (raw) => writeFileDurableSync(settingsPath(), serializeUserRaw(raw), 0o600, settingsDurableIo),
+  policy: () => validatedManaged()
+}
+
+/** A damaged file is read once more first (a writer may be half way), but not again once a recovery failed. */
+function replaceDamaged(buf: Buffer, secondLook: boolean): Record<string, unknown> | null {
+  if (secondLook || unsavedRecovery(settingsPath())) return recoverDamagedSettings(settingsPath(), buf, recoveryIo)
+  pauseForWriter()
+  return readUserRawDecoded(true)
+}
+
+function readUserRawDecoded(secondLook = false): Record<string, unknown> | null {
+  let buf: Buffer
+  try {
+    buf = heldBytes(settingsPath()) ?? readFileSync(settingsPath())
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return null
+    // No live file — nothing to preserve, but a previous unreadable-settings event may have already left
+    // a `.recovered` sibling behind (e.g. an update wiped settings.json outright). Try it before giving up.
+    // Deliberately NOT reached for an unreadable-but-present file: merging a stale `.recovered` over a
+    // live settings.json we simply could not open is the same data loss with extra steps.
+    return restoreMissingSettings(settingsPath(), recoveryIo)
+  }
+
+  // ── New AES-GCM format (file backend) ────────────────────────────────────────
+  if (buf.length >= ENC_MARKER_V2.length && buf.subarray(0, ENC_MARKER_V2.length).equals(ENC_MARKER_V2)) {
+    const parsed = tryParseSettingsBuffer(buf)
+    if (parsed) return parsed
+    if (keyOpensOwnFiles(dir(), true)) return replaceDamaged(buf, secondLook)
+    const recovered = fallbackSettings(settingsPath(), recoveryIo)
+    if (recovered) return recovered
+    preserveUnreadableSettings(settingsPath(), buf, 'settings.json (V2 AES-GCM) is undecryptable')
+    return null
+  }
+
+  // ── Legacy safeStorage format (ATKENC1) — migrate to file backend on next write ──
+  if (buf.length >= ENC_MARKER_V1.length && buf.subarray(0, ENC_MARKER_V1.length).equals(ENC_MARKER_V1)) {
+    // Only touch safeStorage (the Keychain) when the file backend is NOT in force. On a keystore-forced
+    // build, reading a legacy V1 blob would re-open the very Keychain prompt we route around at boot — so
+    // treat it as unreadable, never prompting. No run under this backend can ever read it, so failing
+    // closed would refuse every save forever: once its bytes are safely kept aside, start a fresh profile.
+    if (usesMasterKeyBackend()) {
+      const recovered = fallbackSettings(settingsPath(), recoveryIo)
+      if (recovered) return recovered
+      if (keepLegacyV1Aside(settingsPath(), buf)) {
+        mainLog.warn(
+          `[store] settings.json (legacy V1) is unreadable under the master-key backend; kept it in ${settingsPath()}.v1-legacy and starting fresh settings`
+        )
+        return freshProtectedSettings(`${settingsPath()}.v1-legacy`, recoveryIo)
+      }
+      preserveUnreadableSettings(
+        settingsPath(),
+        buf,
+        'settings.json (legacy V1) is unreadable: master-key backend is active, so safeStorage is not probed'
+      )
+      return null
+    }
+    if (!safeStorage.isEncryptionAvailable()) {
+      // Windows opens its key only once the app is ready: a reading before that says nothing about the file.
+      if (process.platform === 'win32' && app.isReady?.() === false) return null
+      const recovered = fallbackSettings(settingsPath(), recoveryIo)
+      if (recovered) return recovered
+      preserveUnreadableSettings(
+        settingsPath(),
+        buf,
+        'settings.json (legacy V1) is unreadable — safeStorage is unavailable on this machine'
+      )
+      return null
+    }
+    const parsed = tryParseSettingsBuffer(buf)
+    if (parsed) {
+      // Best-effort migration: write the current backend format so subsequent reads don't need safeStorage.
+      if (usesMasterKeyBackend()) {
+        try {
+          writeFileDurableSync(settingsPath(), serializeUserRaw(parsed), 0o600, settingsDurableIo)
+        } catch {
+          /* migration is best-effort; old format still works */
+        }
+      }
+      return noteOpenedSettings(settingsPath(), parsed)
+    }
+    if (keyOpensOwnFiles(dir(), false) || sealedBeforeKeySaved(settingsPath())) return replaceDamaged(buf, secondLook)
+    // Undecryptable (keychain/OS user changed) — fall back to defaults, but try `.recovered` first.
+    const recoveredV1 = fallbackSettings(settingsPath(), recoveryIo)
+    if (recoveredV1) return recoveredV1
+    preserveUnreadableSettings(
+      settingsPath(),
+      buf,
+      'settings.json (legacy V1) is undecryptable — Keychain access lost or the OS user changed'
+    )
+    return null
+  }
+
+  // A later encryption format (read after a downgrade) is not damage.
+  if (buf.subarray(0, 6).toString('latin1') === 'ATKENC') return noteNewerProfile()
+
+  // ── Legacy plaintext ─────────────────────────────────────────────────────────
+  const parsed = tryParseSettingsBuffer(buf)
+  return isSettingsObject(parsed) ? parsed : replaceDamaged(buf, secondLook)
+}
+
+/** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
+const readUserRaw = (): Record<string, unknown> | null =>
+  withoutCloudflareAi(guardSettingsVersion(readUserRawDecoded(), mainLog))
+
+/** Serialize user overrides, encrypted at rest. */
+function serializeUserRaw(obj: Record<string, unknown>): Buffer {
+  const json = JSON.stringify(obj, null, 2)
+  if (usesMasterKeyBackend()) {
+    return Buffer.concat([ENC_MARKER_V2, encryptSecret(json)])
+  }
+  try {
+    if (safeStorage.isEncryptionAvailable()) {
+      return Buffer.concat([ENC_MARKER_V1, noteSealedSettings(settingsPath(), safeStorage.encryptString(json))])
+    }
+  } catch (e) {
+    throw new Error(
+      `Encryption unavailable — refusing to write settings as plaintext (${e instanceof Error ? e.message : String(e)})`
+    )
+  }
+  throw new Error('Encryption unavailable — refusing to write settings as plaintext')
+}
+
+/** Boot step: index.ts awaits this first thing in whenReady, before any window or IPC handler can save. */
+export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof migrateSettingsFile>[0]>) => {
+  try {
+    clearSonioxApiKey()
+  } catch {
+    /* a locked leftover speech-key file must not block migration */
+  }
+  return migrateSettingsFile({
+    path: settingsPath(),
+    ...settingsCodec(tryParseSettingsBuffer, [ENC_MARKER_V1, ENC_MARKER_V2], serializeUserRaw),
+    log: mainLog,
+    onWritten: forgetSettings,
+    ...tuning
+  })
+}
+// Settings memoisation keyed on mtimes of settings.json, user managed-config, and admin managed-config.
+type FileState = { mtime: number; size: number; ino: number; absent?: false } | { absent: true }
+const fileState = (s: Stats | null): FileState =>
+  s ? { mtime: s.mtimeMs, size: s.size, ino: s.ino } : { absent: true }
+/** In the running app from memory: settings are read far too often to ask the disk each time. */
+const safeStat = (p: string): FileState | null =>
+  knownFile<FileState | null>(
+    'stat',
+    p,
+    () => {
+      try {
+        return fileState(statSync(p))
+      } catch (e) {
+        return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { absent: true } : null
+      }
+    },
+    async () => fileState(await statLater(p))
+  )
+const safeMtime = (p: string): number => {
+  const st = safeStat(p)
+  return st && !st.absent ? st.mtime : 0
+}
+
+interface SettingsCache {
+  value: Settings
+  readable: boolean
+  userPath: string
+  userMtime: number
+  managedMtime: number
+  /** The machine policy's modification time, or in the running app the policy itself. */
+  admin: number | string
+  scope: string | null
+}
+let _settingsCache: SettingsCache | null = null
+let _freshAsrEngine: FreshAsrEngine | null = null
+
+/** `os.totalmem()` is stable for this process lifetime. Read it once so settings hot paths never probe
+ * hardware repeatedly; an unavailable/invalid value is conservatively mapped by the pure selector. */
+function freshAsrEngineForThisDevice(): FreshAsrEngine {
+  if (_freshAsrEngine) return _freshAsrEngine
+  let hardware: unknown[] = []
+  try {
+    hardware = [physicalTotalMemory(), cpus().length]
+  } catch {
+    hardware = []
+  }
+  _freshAsrEngine = preferredFreshAsrEngine(hardware[0], hardware[1], app.getLocale?.())
+  return _freshAsrEngine
+}
+
+/** Test-only: each disposable profile can model a different physical-memory class. */
+export function resetAsrHardwarePreferenceForTests(): void {
+  _freshAsrEngine = null
+}
+
+/** Test-only: drop settings and user managed-config caches between isolated profile cases. */
+export function resetSettingsCacheForTests(): void {
+  _settingsCache = null
+  _userManagedCache = null
+  clearPolicyParseCaches()
+  freshLeanSpeechAuthority.reset()
+  managedPolicyAuthority.reset()
+}
+
+export const getSpeechPackSelectionIdentity = speechAuthorityIdentities.selection
+export const getSpeechPackPolicyIdentity = speechAuthorityIdentities.policy
+export const getLocalModelProvisioningIdentity = speechAuthorityIdentities.localModel
+
+/** Resolve real current settings and revalidate machine trust at an explicit authority boundary. */
+/** Serialize temporary verified-file overrides so concurrent admissions cannot cross-contaminate reads. */
+export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthoritySnapshot> {
+  return freshLeanSpeechAuthority.readSettingsAuthorityBoundary({
+    readFiles: async () => {
+      const [user, admin] = await Promise.all([
+        readManagedPolicyAuthorityFile(join(dir(), 'managed-config.json')),
+        readManagedPolicyAuthorityFile(adminManagedConfigPath(), undefined, true)
+      ])
+      return { user, admin }
+    },
+    setReads: (user, admin) => {
+      // A boundary without an answer refuses its own caller. Its settings, worked out without the policy, must not stay.
+      if (freshUserManagedRead?.status === 'invalid' || freshAdminRead?.status === 'invalid') _settingsCache = null
+      freshUserManagedRead = user
+      freshAdminRead = admin
+    },
+    resetCaches: () => {
+      _settingsCache = null
+      _userManagedCache = null
+      clearPolicyParseCaches()
+      adminCache.reset()
+    },
+    readSettings: getSettings,
+    readPolicy: () => ({
+      allowedProviders: getAllowedProviders(),
+      localSpeechPack: getAdminLocalSpeechPackPolicy(),
+      lockedKeys: getLockedKeys()
+    }),
+    readable: () => getPublishedSettingsObservation()?.readable === true,
+    epoch: getSettingsObservationEpoch
+  })
+}
+
+type SettingsMtimes = Pick<SettingsCache, 'userPath' | 'userMtime' | 'managedMtime' | 'admin'>
+
+/** `state` stands in for a text that is not there: an untrusted file that appears must be noticed too. */
+function machinePolicyIdentity(): number | string {
+  if (!answersFromMemory()) return safeMtime(adminManagedConfigPath())
+  const { text, state } = knownMachinePolicy()
+  return text ?? state
+}
+
+function readSettingsMtimes(): SettingsMtimes {
+  return {
+    // settings.json path is part of the key so a change of profile directory always misses the cache.
+    // In production `settingsPath()` is constant; test suites point app.getPath('userData') at a fresh
+    // temp dir per case and would otherwise get a prior case's cached Settings when the fresh profile
+    // has no settings.json (all mtimes 0), causing order-dependent flakes.
+    userPath: settingsPath(),
+    userMtime: safeMtime(settingsPath()),
+    managedMtime: safeMtime(join(dir(), 'managed-config.json')),
+    admin: machinePolicyIdentity()
+  }
+}
+
+export function getSettings(): Settings {
+  const m = readSettingsMtimes()
+  const scope = profileScope()
+  if (
+    _settingsCache?.scope === scope &&
+    !isPickStale(_settingsCache.value) &&
+    _settingsCache.userPath === m.userPath &&
+    _settingsCache.userMtime === m.userMtime &&
+    _settingsCache.managedMtime === m.managedMtime &&
+    _settingsCache.admin === m.admin
+  ) {
+    publishSettingsSnapshot(_settingsCache.value, _settingsCache.readable)
+    return _settingsCache.value
+  }
+
+  // Layering: DEFAULT < managed (org policy, live) < user overrides.
+  const managed = validatedManaged()
+  applyOverlayMigrations(managed)
+  if (managed.cloudSttProvider === 'soniox') managed.cloudSttProvider = 'unconfigured'
+  const base = { ...DEFAULT_SETTINGS, ...managed }
+  // null = settings.json is there but could not be read right now (see readUserRaw). Serve DEFAULT+managed
+  // so the app still starts and every IPC handler still answers, but never memoise that snapshot below:
+  // the live file's mtime is unchanged, so a cached "no overrides" would outlive the lock and keep showing
+  // a fresh-install-shaped profile until something happened to touch the file.
+  const stored = readUserRaw()
+  const raw = settingsForAccount(stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}, scope)
+  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Its key file stays, unused.
+  if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
+  if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
+  // NOTE: deliberately no contentProtection to privateView migration: it re-fired on every legitimate
+  // contentProtection=false write and snapped the window back to hidden.
+  // Migration: bidstackEndpointUrl/bidstackConnected/bidstackTools → mcpConnections[{id:'bidstack',...}].
+  // Guarded on mcpConnections being ABSENT/EMPTY, never on the legacy keys' presence — re-deriving from
+  // stale legacy keys on every read would silently clobber a user who deliberately disconnected BidStack
+  // after this migration first ran (mcpConnections would go back to [], then this block would repopulate
+  // it from the still-present legacy fields). Transient: recomputed on
+  // every getSettings() call, never rewrites settings.json on its own. The stored bearer key itself
+  // doesn't move — main/mcp/mcpSecrets.ts's getMcpApiKey('bidstack') falls back to the legacy
+  // key-bidstack.bin file for connection id 'bidstack' with no re-entry required. The moment the user
+  // touches the connection card (reconnect/disconnect/save), setSettings({ mcpConnections: [...] })
+  // persists the new shape for real and the legacy keys become permanently inert.
+  migrateLegacyBidstackConnection(raw)
+  applyOverlayMigrations(raw)
+  // Locked keys are authoritative on READ too, not just on write: a value persisted before a lock (or a
+  // hand-edited settings.json) must not override the managed/default value. Strip locked keys from the
+  // user layer so org policy always wins. Runs AFTER every migration above so a migration's synthesized
+  // value is stripped too — a legacy field must not be able to resurrect a key IT has locked.
+  const lockedKeys = getLockedKeys()
+  if (lockedKeys.length) for (const k of lockedKeys) delete (raw as Record<string, unknown>)[k]
+  const effectiveBrokerSpeech = BrokerSpeechSettingsLoadSchema.parse({ ...base, ...raw }.brokerSpeech)
+  const storedAsr = 'asrEngine' in raw && shape().asrEngine.safeParse(raw.asrEngine).success
+  const completedSetup = isSettingsSetupComplete(raw, managed)
+  // A readable fresh/incomplete sparse profile gets the one-time hardware preference. Completed sparse
+  // profiles retain the former Parakeet default, and explicit/managed/locked choices remain authoritative.
+  if (
+    stored !== null &&
+    !completedSetup &&
+    !storedAsr &&
+    !('asrEngine' in managed) &&
+    !lockedKeys.includes('asrEngine')
+  ) {
+    base.asrEngine = freshAsrEngineForThisDevice()
+  }
+  // Task MI-5 (hardened — QA #9): publishBrainPages is EXPLICIT opt-in only (schema default false). It is
+  // deliberately NEVER derived from `!encryptTranscripts`. Deriving it meant turning at-rest encryption
+  // OFF (an unrelated action) silently flipped publishing ON and materialized a full Dust-readable wiki
+  // mirror with no consent dialog. Publishing a readable intelligence mirror to OneDrive is its own
+  // decision, made only through the native consent gate in main/index.ts's settings:set handler.
+  const whole = SettingsSchema.safeParse({ ...base, ...raw })
+  let value: Settings
+  if (whole.success) {
+    value = whole.data
+  } else {
+    // Tolerant migration: base is already valid; keep only the user keys that still validate. This can
+    // still fail SettingsSchema's one cross-field refine — provider:'custom' needs an https customBaseUrl
+    // — even though every individual field validates fine on its own. That's a normal, expected
+    // mid-configuration state (user just picked "Custom" and hasn't pasted a base URL yet), not
+    // corruption, so don't punish it by reverting the provider back to Anthropic on every single
+    // getSettings() call (that made Custom impossible to ever configure through the UI — the base-URL
+    // input never got a chance to render before the provider bounced back). Keep provider:'custom' as a
+    // valid-but-not-ready settings object instead: the readiness gate in index.ts/providerReady already
+    // blocks answering until an https customBaseUrl actually exists. Only fall back to full defaults when
+    // the merged settings don't even validate field-by-field — a genuinely stale/hand-edited
+    // settings.json — so getSettings can still never throw/brick the app.
+    const merged: Record<string, unknown> = { ...base, ...validSettingsKeysOnly(raw) }
+    // Only reset `provider` when the provider value itself doesn't validate against the schema's
+    // enum — never merely because customBaseUrl is empty/not-yet-https. A user who just picked
+    // Custom (customBaseUrl: '') has a perfectly valid provider choice; clobbering it here reverts
+    // the UI silently back to the default provider before they ever get to type a base URL.
+    const providerCheck = shape().provider.safeParse(merged.provider)
+    if (!providerCheck.success) {
+      // Reset to a provider-INDEPENDENT safe default — base.provider can itself be the invalid value
+      // (e.g. from managed-config), which would make the repair a no-op and getSettings throw org-wide.
+      merged.provider = DEFAULT_SETTINGS.provider
+    }
+    const repaired = SettingsSchema.safeParse(merged)
+    value = repaired.success
+      ? repaired.data
+      : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
+  }
+
+  value = withFirstReadyProvider(value, stored && [raw, managed], getAllowedProviders, (id) =>
+    knownToExist(keyPath(id))
+  )
+  const readable = stored !== null && managedPolicyAuthority.readable
+  freshLeanSpeechAuthority.observeStorePolicy(
+    value,
+    managed,
+    lockedKeys,
+    getAdminLocalSpeechPackPolicy,
+    getAllowedProviders,
+    managedPolicyAuthority.readable
+  )
+
+  // Only memoise a result derived from a settings.json we could actually read — see `stored` above.
+  if (stored !== null) _settingsCache = { value, readable, scope, ...m }
+  publishSettingsSnapshot(value, readable)
+  return value
+}
+
+/**
+ * Bump the durable time-saved counters when a meeting file is first written. Called from exactly the two
+ * genuine "the user summarized a meeting" events (the saveTranscript IPC and a completed import) — never
+ * from a rebuild/re-index, which re-reads existing files without re-saving, so a meeting is counted once
+ * for its lifetime. It counts at once, so two saves cannot lose one, and resolves once it is on disk.
+ * `durationMin` is the same value saveMeeting stamps into the frontmatter, so the counter and the on-disk
+ * meetings agree.
+ */
+export function recordMeetingSummarized(durationMin: number): Promise<void> {
+  const cur = getSettings().usageStats
+  const dur = Number.isFinite(durationMin) && durationMin > 0 ? durationMin : 0
+  return applySettings({
+    usageStats: {
+      meetingsSummarized: cur.meetingsSummarized + 1,
+      conversationMinutes: cur.conversationMinutes + dur,
+      firstMeetingAt: cur.firstMeetingAt || Date.now()
+    }
+  }).saved
+}
+
+const cannotSave = (e: unknown): Error =>
+  new Error(
+    `Couldn't save settings — Métis can't write to its data folder${
+      e instanceof Error && e.message ? ` (${e.message})` : ''
+    }. Check that the disk isn't full and the folder is writable.`
+  )
+
+/** What is stored with the checked patch merged in. Throws when the profile must not be written. */
+function mergeIntoStored(patch: Partial<Settings>): Record<string, unknown> {
+  assertBrokerSpeechSettingsPatch(patch)
+  ensureDir()
+  // A user-initiated save is the safe time to recover a legacy Keychain-wrapped
+  // file key. This happens before readUserRaw() so an existing encrypted
+  // profile is merged rather than silently replaced with onboarding defaults.
+  try {
+    prepareFileKeyForWrite()
+  } catch (e) {
+    if (e instanceof KeychainKeyRecoveryError) throw e
+    throw cannotSave(e)
+  }
+  // Validate the incoming patch (drop malformed keys), then persist ONLY user overrides (sparse)
+  // so managed-config stays a live default layer.
+  const clean = validSettingsKeysOnly((patch ?? {}) as Record<string, unknown>)
+  const locked = getLockedKeys()
+  const allowed: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(clean)) {
+    if (locked.includes(k)) {
+      mainLog.warn(`[store] ignoring locked setting "${k}"`)
+      continue
+    }
+    allowed[k] = v
+  }
+  // Invariant enforced at the persistence boundary (not just in the Settings UI): the Dust base agent
+  // must never persist blank — isDustReady() and every task that cascades into Dust require it. Covers
+  // per-keystroke UI commits, IPC callers, and hand-rolled patches alike.
+  const pm = allowed.providerModels as Record<string, unknown> | undefined
+  if (pm && typeof pm === 'object' && 'dust' in pm && !String(pm.dust ?? '').trim()) {
+    pm.dust = DUST_BASE_AGENT_ID
+  }
+  // Fail closed when settings.json is present but unreadable. Merging onto "no overrides" would erase
+  // the only copy, and there is no `.recovered` backup because nothing was read to preserve.
+  const prev = readUserRaw()
+  if (prev === null) {
+    throw new Error(refusedSaveMessage(settingsPath()))
+  }
+  if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
+  const owned = writeForAccount(prev, allowed, profileScope())
+  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, owned))
+  if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
+  const managed = validatedManaged()
+  const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
+  const previousCompleted = isSettingsSetupComplete(prev, managed)
+  // Completing a genuinely fresh unmanaged setup is the sole persistence point for the derived choice.
+  // Without it, a high-RAM profile would show Whisper during setup and fall back to legacy Parakeet as
+  // soon as onboardingDone landed. Never persist a managed/locked default: policy must remain live.
+  if (
+    allowed.onboardingDone === true &&
+    !previousCompleted &&
+    !previousAsr &&
+    !('asrEngine' in allowed) &&
+    !('asrEngine' in managed) &&
+    !locked.includes('asrEngine')
+  ) {
+    const derived = freshAsrEngineForThisDevice()
+    if (derived !== 'parakeet') next.asrEngine = derived
+  }
+  return next
+}
+
+/** Saves the patch. It is on disk when this returns, so the whole app waits for the disk: see applySettings. */
+export function setSettings(patch: Partial<Settings>): Settings {
+  const next = mergeIntoStored(patch)
+  // Atomic and encrypted at rest: a crash mid-write must not wipe settings and context docs.
+  let onDisk: boolean
+  try {
+    onDisk = saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
+  } catch (e) {
+    // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
+    forgetSettings()
+    throw cannotSave(e)
+  }
+  if (onDisk) retireRecoveredCopy(settingsPath()) // the backup stays while the new file is still waiting
+  forgetSettings() // so getSettings re-reads the just-written file
+  return getSettings()
+}
+
+/**
+ * `setSettings` for the changes made while the app is in use: the new values count at once and only `saved` waits for
+ * the disk. It fails as setSettings does, and the old values are back then. A quit writes what still waits.
+ * After `saved` ask getSettings() again: more may have changed meanwhile.
+ */
+export function applySettings(patch: Partial<Settings>): { settings: Settings; saved: Promise<void> } {
+  const path = settingsPath()
+  const next = mergeIntoStored(patch)
+  let written: Promise<boolean>
+  try {
+    written = saveNewestLater(path, serializeUserRaw(next), 0o600)
+  } catch (e) {
+    throw cannotSave(e)
+  }
+  forgetSettings()
+  const settings = getSettings()
+  const saved = written.then(
+    (onDisk) => {
+      if (onDisk) retireRecoveredCopy(path)
+      // What is in memory is what was written, or newer. Only the file's date changed, so nobody has to read it again.
+      forgetKnownFiles(path)
+      if (_settingsCache?.userPath === path) _settingsCache.userMtime = safeMtime(path)
+    },
+    (e) => {
+      forgetSettings()
+      mainLog.warn('[store] settings not saved', e)
+      throw cannotSave(e)
+    }
+  )
+  saved.catch(() => undefined) // a caller that does not ask has the log line above
+  return { settings, saved }
+}
+
+// Format marker prepended to AES-GCM encrypted key blobs (8 bytes, ASCII, no clash with safeStorage blobs).
+const AES_KEY_MARKER = Buffer.from('ATKAES1\n')
+
+// ─── API-key memoisation ─────────────────────────────────────────────────────────
+// getApiKey() is called inside every IPC handler that needs the key (ask, test, dust agents…).
+// Each call hits the filesystem + runs AES-GCM decryption. Cache per provider; invalidated on
+// setApiKey / clearApiKey so a rotation is always reflected immediately.
+const _apiKeyCache = new Map<KeyId, string>()
+const REFUSED_KEY_TTL_MS = 30_000
+
+export interface EncryptedProfileArchive {
+  backupDir: string
+  files: string[]
+}
+
+/**
+ * Archive the current encrypted profile before starting a fresh local profile.
+ *
+ * This is intentionally explicit and reversible: the old key, settings, provider keys, and auth
+ * caches are moved (never deleted or overwritten) into a hidden directory under userData. Meeting
+ * files remain where they are so they can be read again if the original Keychain access is restored
+ * and the archived files are put back in the root.
+ */
+export function archiveEncryptedProfile(): EncryptedProfileArchive {
+  ensureDir()
+  const d = dir()
+  // First: nothing of the archived profile may be written back, and no file may come or go while they are moved.
+  forgetHeldWrite()
+  const files = encryptedProfileFiles()
+  if (!files.length) {
+    throw new Error('No encrypted profile files were found to archive.')
+  }
+
+  const backupDir = mkdtempSync(join(d, '.metis-recovery-'))
+  const moved: string[] = []
+  try {
+    for (const name of files) {
+      renameSync(join(d, name), join(backupDir, name))
+      moved.push(name)
+    }
+  } catch (error) {
+    let rollbackFailed = false
+    for (const name of [...moved].reverse()) {
+      try {
+        renameSync(join(backupDir, name), join(d, name))
+      } catch {
+        rollbackFailed = true
+      }
+    }
+    if (!rollbackFailed) {
+      try {
+        rmSync(backupDir, { recursive: false, force: true })
+      } catch {
+        /* best-effort cleanup; no profile file was intentionally discarded */
+      }
+    }
+    if (rollbackFailed) {
+      throw new Error(
+        `Could not finish the profile archive. The partial recovery copy was left at ${backupDir}; no files were deleted.`
+      )
+    }
+    throw error
+  }
+
+  archiveMasterKeyForRecovery(backupDir, moved)
+  forgetSettings()
+  _apiKeyCache.clear()
+  return { backupDir, files: moved }
+}
+
+export function setApiKey(provider: KeyId, key: string): void {
+  ensureDir()
+  const trimmed = key.trim()
+  const p = keyPath(provider)
+  if (!trimmed) {
+    // Empty input = clear the saved key (env keys are never written here).
+    clearApiKey(provider)
+    return
+  }
+  let blob: Buffer
+  if (usesMasterKeyBackend()) {
+    // AES-GCM master-key backend: file keystore (dev/QA) or macOS login-Keychain master key (packaged darwin).
+    prepareFileKeyForWrite()
+    blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
+  } else {
+    // Same fail-closed check as the file-backend branch. An existing key-<provider>.bin may be an
+    // ATKAES1 blob written under a file key this machine can no longer unwrap; overwriting it with a
+    // fresh safeStorage blob would destroy the only copy of the previous secret, which is still
+    // recoverable while the bytes survive. prepareFileKeyForWrite() is a no-op on a profile that has
+    // no file key at all (fresh install), so this costs a packaged Windows install nothing.
+    prepareFileKeyForWrite()
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error(
+        'Encryption is unavailable on this machine. Métis cannot safely store your API key. ' +
+          'Grant keychain access or set the key via the environment variable instead.'
+      )
+    }
+    blob = safeStorage.encryptString(trimmed)
+  }
+  // Atomic write: a crash mid-write must not leave a truncated/corrupt key file.
+  writeSealedBlobAtomic(p, blob, "Couldn't save your API key — Métis can't write to its data folder")
+  forgetKnownFiles(p)
+  _apiKeyCache.delete(provider)
+  forgetRefusal('provider-api-key', provider)
+  _settingsCache = null
+}
+
+export function clearApiKey(provider: KeyId): void {
+  const p = keyPath(provider)
+  forgetRefusal('provider-api-key', provider)
+  _apiKeyCache.delete(provider)
+  _settingsCache = null
+  forgetHeldWrite(p)
+  forgetKnownFiles(p)
+  if (!existsSync(p)) return
+  try {
+    rmSync(p)
+  } catch (e) {
+    mainLog.warn('[store] clearApiKey: could not delete key file for', provider, e)
+  }
+}
+
+export interface TestKeyResult {
+  ok: boolean
+  error?: string
+  models?: string[]
+}
+
+export async function testApiKey(provider: ProviderId, key: string): Promise<TestKeyResult> {
+  if (PROVIDERS[provider]?.kind === 'cli')
+    return {
+      ok: false,
+      error: 'CLI providers do not use API keys. Connect them in Settings → AI Models.'
+    }
+  // MQA-060: an empty key means "test the key I already have saved". The Settings input is cleared after a
+  // save and never re-renders the secret, so without this the Test button could only ever test a freshly
+  // pasted key, never the one actually in use — the exact key an "is it still valid?" check is about.
+  // getApiKey resolves the same value the ask path uses (an env var, else the encrypted store).
+  const trimmed = key.trim() || getApiKey(provider)
+  if (!trimmed)
+    return {
+      ok: false,
+      error: lastCredentialReadRefusal('provider-api-key', provider)?.message ?? 'No API key provided.'
+    }
+
+  const def = PROVIDERS[provider]
+  // Org allowlist (data-residency / governance policy) — the SAME gate attempt() enforces at ask time
+  // (index.ts). Without this, a genuinely valid key for a blocked provider passed the live network call
+  // below and showed "Key is valid and working." in Settings, only to be refused at chat time.
+  const allowed = getAllowedProviders()
+  if (allowed && !allowed.includes(provider)) {
+    return { ok: false, error: `${def.label} is not on your organization's approved provider list.` }
+  }
+  const settings = getSettings()
+  try {
+    if (def.kind === 'dust') {
+      if (!settings.dustWorkspaceId) {
+        return { ok: false, error: 'Add your Dust workspace ID in the Dust setup below first.' }
+      }
+      // Same live merged-view list as listDustAgents plus a non-empty active set. A credential
+      // ping that ignored `view` used to succeed while the picker (and later asks) saw no agents.
+      const listed = await fetchDustAgentList(trimmed, settings)
+      if (!listed.ok) return { ok: false, error: listed.error }
+    } else {
+      const baseURL = providerBaseUrl(provider, settings)
+      if (requiresUserBaseUrl(provider) && !baseURL) {
+        return { ok: false, error: 'Custom provider requires a base URL in Advanced settings.' }
+      }
+      // No prompt leaves this machine. The probe picks the call that actually reads the key.
+      const probed = await probeApiKey({ provider, key: trimmed, baseUrl: baseURL })
+      if (!probed.ok) {
+        return { ok: false, error: stripProxyFaultMarker(probed.error || 'Could not verify this key.') }
+      }
+      const models = await fetchProviderModels(provider, trimmed, baseURL)
+      return models.length > 0 ? { ok: true, models } : { ok: true }
+    }
+    return { ok: true }
+  } catch (e) {
+    // Strip the gateway's operator-fault marker: it is routing plumbing for the ask path (see
+    // llm/retry.ts), and this string goes straight onto the Settings key status. The sentence is
+    // what the user should see. "[metis-proxy-config]" in front of it is noise they cannot act on.
+    const msg = scrubKey(stripProxyFaultMarker(e instanceof Error ? e.message : String(e)), trimmed)
+    return { ok: false, error: msg }
+  }
+}
+
+/** Always true — the AES-GCM file backend is always available as a fallback. */
+export function encryptionAvailable(): boolean {
+  return true
+}
+
+/** List the user's Dust agents (for the dummy-proof agent picker). Uses the saved Dust key. */
+export async function listDustAgents(): Promise<DustAgentsResponse> {
+  return fetchDustAgentList(getApiKey('dust'), getSettings())
+}
+
+export function getApiKey(provider: KeyId): string {
+  // Env-var keys bypass the cache — they're already an O(1) lookup and must stay live.
+  const env = process.env[providerEnvironmentVariable(provider)]
+  if (env) return env
+
+  if (_apiKeyCache.has(provider)) return _apiKeyCache.get(provider)!
+
+  // One `key` assignment so every disk branch can be cached.
+  let key = ''
+  try {
+    const buf = heldBytes(keyPath(provider)) ?? readFileSync(keyPath(provider))
+    if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
+      const legacy = buf.subarray(6).toString('utf8')
+      const canSeal = !!legacy && (usesMasterKeyBackend() || safeStorage.isEncryptionAvailable())
+      try {
+        if (!canSeal) throw new Error('plain-key')
+        setApiKey(provider, legacy)
+        key = legacy
+      } catch (e) {
+        key = ''
+        if (!(e instanceof KeychainKeyRecoveryError)) clearApiKey(provider)
+      }
+    } else {
+      // ATKAES1 or a legacy keystore blob. A denied read is a typed refusal and never carries the secret.
+      const opened = openSealedCredential(buf, {
+        marker: AES_KEY_MARKER,
+        credential: 'provider-api-key',
+        scope: provider
+      })
+      key = opened.value
+      if (opened.legacy && key) {
+        try {
+          setApiKey(provider, key)
+        } catch {
+          /* keep the old blob; key still works */
+        }
+      }
+    }
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return '' // a locked file is read again next time
+  }
+
+  _apiKeyCache.set(provider, key)
+  // A refusal is kept briefly: asking again can start a blocking Keychain process on every settings read.
+  if (lastCredentialReadRefusal('provider-api-key', provider))
+    setTimeout(() => _apiKeyCache.delete(provider), REFUSED_KEY_TTL_MS).unref?.()
+  return key
+}
+
+export function hasApiKey(provider: KeyId): boolean {
+  return getApiKey(provider).length > 0
+}
+
+// ─── Dust OAuth refresh token — same encryption backend as setApiKey/getApiKey, current format only ───
+// No legacy-format migration here (plaintext / bare safeStorage blob): this secret never existed before
+// the native OAuth flow, so there is no old-format data on disk to migrate. Kept as its own tiny pair of
+// functions rather than widening setApiKey/getApiKey to a free-form key name — a refresh token is not a
+// provider API key (no ENV_VAR fallback, no PROVIDERS-keyed cache) and forcing it through that path would
+// have meant carrying the legacy-migration branches for a secret that can never have legacy data.
+const dustRefreshTokenPath = () => join(dir(), 'dust-refresh.bin')
+
+export function setDustRefreshToken(token: string): void {
+  ensureDir()
+  const trimmed = token.trim()
+  const p = dustRefreshTokenPath()
+  if (!trimmed) {
+    clearDustRefreshToken()
+    return
+  }
+  let blob: Buffer
+  if (usesMasterKeyBackend()) {
+    prepareFileKeyForWrite()
+    blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
+  } else {
+    prepareFileKeyForWrite()
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('Encryption is unavailable on this machine. Métis cannot safely store your Dust session.')
+    }
+    blob = safeStorage.encryptString(trimmed)
+  }
+  writeSealedBlobAtomic(p, blob, "Couldn't save your Dust session — Métis can't write to its data folder")
+  forgetRefusal('dust-oauth-refresh')
+}
+
+export function getDustRefreshToken(): string {
+  try {
+    return openSealedCredential(heldBytes(dustRefreshTokenPath()) ?? readFileSync(dustRefreshTokenPath()), {
+      marker: AES_KEY_MARKER,
+      credential: 'dust-oauth-refresh'
+    }).value
+  } catch {
+    return '' // no file
+  }
+}
+
+/** Returns false when the token file survived the delete (locked by AV/backup, read-only). A disconnect
+ *  must actually remove the secret, so the caller can tell the user it is still on disk instead of
+ *  reporting a clean removal — same contract as mcpSecrets.ts's clearMcpRefreshToken. */
+export function clearDustRefreshToken(): boolean {
+  const p = dustRefreshTokenPath()
+  forgetRefusal('dust-oauth-refresh')
+  forgetHeldWrite(p)
+  if (!existsSync(p)) return true
+  try {
+    rmSync(p)
+    return true
+  } catch (e) {
+    mainLog.warn('[store] clearDustRefreshToken: could not delete file', e)
+    return false
+  }
+}
+
+export function hasKeysMap(): Record<string, boolean> {
+  const m: Record<string, boolean> = {}
+  for (const p of [...PROVIDER_IDS, SPEECH_TOKEN_ID] as const) m[p] = hasApiKey(p)
+  return m
+}
+
+// ─── Soniox STT key (not a ProviderId) — same encryption backend as setApiKey, dedicated file ───
+const sonioxKeyPath = () => join(dir(), 'key-soniox.bin')
+let _sonioxKeyCache: string | null | undefined
+
+export function setSonioxApiKey(key: string): void {
+  ensureDir()
+  const trimmed = key.trim()
+  const path = sonioxKeyPath()
+  _sonioxKeyCache = undefined
+  if (!trimmed) {
+    clearSonioxApiKey()
+    return
+  }
+  let blob: Buffer
+  if (usesMasterKeyBackend()) {
+    prepareFileKeyForWrite()
+    blob = Buffer.concat([AES_KEY_MARKER, encryptSecret(trimmed)])
+  } else {
+    prepareFileKeyForWrite()
+    if (!safeStorage.isEncryptionAvailable()) {
+      throw new Error('Encryption is unavailable on this machine. Metis cannot safely store your Soniox key.')
+    }
+    blob = safeStorage.encryptString(trimmed)
+  }
+  saveKeepingNewest(path, blob, 0o600)
+  _sonioxKeyCache = trimmed
+  forgetRefusal('soniox-api-key')
+}
+
+export function clearSonioxApiKey(): void {
+  const path = sonioxKeyPath()
+  forgetHeldWrite(path)
+  const unlinkIfPresent = (target: string): void => {
+    try {
+      unlinkSync(target)
+    } catch (e) {
+      // A concurrent clear already achieved the intended state. Any other error means encrypted
+      // material remains and must reach the caller instead of becoming a false "removed" result.
+      if ((e as NodeJS.ErrnoException | undefined)?.code !== 'ENOENT') throw e
+    }
+  }
+  try {
+    // Remove a possible interrupted-write blob first. If that is locked, leave the active key in
+    // place rather than creating a partial clear whose cache cannot truthfully describe the disk.
+    unlinkIfPresent(`${path}.tmp`)
+    unlinkIfPresent(path)
+  } catch (e) {
+    // Do not cache an invented empty value. A subsequent read must inspect the surviving encrypted
+    // file so callers retain an honest "key still seated" state after an AV/backup/ACL failure.
+    _sonioxKeyCache = undefined
+    mainLog.warn('[store] clearSonioxApiKey: could not delete encrypted key file', e)
+    throw new Error(
+      "Couldn't remove your Soniox key. Métis could not delete its encrypted key file. Check that the data folder is writable and the file is not in use."
+    )
+  }
+  _sonioxKeyCache = ''
+  forgetRefusal('soniox-api-key')
+}
+
+export function getSonioxApiKeyStored(): string {
+  if (_sonioxKeyCache !== undefined && _sonioxKeyCache !== null) return _sonioxKeyCache
+  let key = ''
+  try {
+    const path = sonioxKeyPath()
+    const buf = heldBytes(path) ?? (existsSync(path) ? readFileSync(path) : null)
+    if (buf) key = openSealedCredential(buf, { marker: AES_KEY_MARKER, credential: 'soniox-api-key' }).value
+  } catch (e) {
+    mainLog.warn('[store] soniox key file unreadable', (e as NodeJS.ErrnoException | undefined)?.code)
+  }
+  _sonioxKeyCache = key
+  return key
+}
