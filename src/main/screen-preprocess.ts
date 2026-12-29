@@ -510,10 +510,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       }
       captureBackoff.recordSuccess()
       // A meeting can begin during the screenshot. Its start released the reader; this look must not bring it back.
-      if (gatesNow().listenHeadroomLow) {
-        held = true
-        return
-      }
+      if (gatesNow().listenHeadroomLow) return
       const generation = shot.observation?.generation ?? deps.observationGeneration?.()
       const revokedSince = (stage: string): boolean => {
         if (generation === undefined || deps.observationGeneration === undefined) return false
