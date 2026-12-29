@@ -8,13 +8,14 @@ import type { Settings } from '@shared/ipc'
 import { installSpeechReadPolicy } from '../brain/__fixtures__/speech-read-policy'
 import { AGENDA_MEMORY_FILE, readAgendaMemory, resetAgendaMemoryCacheForTests } from '../brain/agenda-memory'
 import { brainDir } from '../brain/brain-root'
-import { ingestExtraction, resumeBackfillIfPending } from '../brain/ingest'
+import { exciseDeletedMeeting, ingestExtraction, resumeBackfillIfPending, updateIndex } from '../brain/ingest'
 import { publishAll, removeWiki, wikiDir } from '../brain/publish'
+import { resumeRemovals } from '../brain/published-removal'
 import { retractMeeting } from '../brain/retract-meeting'
 import { readMeetingExtraction, slugify, writeAccount, writeMeetingExtraction } from '../brain/store'
 import { createDatalessDetector } from '../infra/storage/dataless'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { heldNamesIn } from '../infra/storage/held-writes'
+import { forgetHeldWrite, heldNamesIn } from '../infra/storage/held-writes'
 import { removePublishedCopies, untilSaved } from './settings-set-effects'
 
 const live = vi.hoisted(() => ({ settings: {} as unknown, graphPurged: 0 }))
@@ -53,6 +54,9 @@ const meetingMd = (confidential = false): string =>
   `---\ntype: meeting-transcript\ndate: 2026-06-01\n${confidential ? 'confidential: true\n' : ''}---\n\nbody\n`
 const card = (): string => join(wikiDir(s), 'meetings', `${slugify(FILE)}.md`)
 const account = (): string => join(wikiDir(s), 'accounts', 'acme.md')
+const marker = (): string => join(app.getPath('userData'), 'publish-removal-pending')
+/** The marker is on disk, as a quit leaves it for the next start. */
+const marked = (): Promise<void> => vi.waitFor(() => expect(existsSync(marker())).toBe(true), { timeout: 15_000 })
 
 async function seed(): Promise<void> {
   put(join(folder, FILE), meetingMd())
@@ -94,7 +98,9 @@ beforeEach(() => {
   live.settings = s
   live.graphPurged = 0
   // The marker of an unfinished turn-off outlives a case in the shared userData folder.
-  rmSync(join(app.getPath('userData'), 'publish-removal-pending'), { force: true })
+  forgetHeldWrite(marker())
+  rmSync(marker(), { force: true })
+  mkdirSync(app.getPath('userData'), { recursive: true })
   mkdirSync(brainDir(s), { recursive: true })
 })
 
@@ -249,11 +255,10 @@ describe('at the next start', () => {
     await seed()
     await publishAll(s)
     live.settings = off()
-    const userData = app.getPath('userData')
-    mkdirSync(userData, { recursive: true })
     void untilSaved(on(), { settings: off(), saved: new Promise(() => undefined) }, () => undefined)
-    expect(heldNamesIn(userData)).toContain('publish-removal-pending') // a quit writes everything that waits here
-    await vi.waitFor(() => expect(existsSync(join(userData, 'publish-removal-pending'))).toBe(true))
+    // A quit writes everything that waits here.
+    expect(heldNamesIn(app.getPath('userData'))).toContain('publish-removal-pending')
+    await marked()
 
     await resumeBackfillIfPending()
     expect(existsSync(card())).toBe(false)
@@ -267,10 +272,18 @@ describe('at the next start', () => {
     const failed = { settings: off(), saved: Promise.reject<Settings>(new Error('disk full')) }
     await expect(untilSaved(on(), failed, told)).rejects.toThrow('disk full')
     expect(told).toHaveBeenCalledOnce()
+    await marked()
 
     await resumeBackfillIfPending()
     expect(existsSync(card())).toBe(true)
-    expect(existsSync(join(app.getPath('userData'), 'publish-removal-pending'))).toBe(false)
+    expect(existsSync(marker())).toBe(false)
+  })
+
+  it('keeps the marker of a removal that begins while the app is starting', async () => {
+    put(marker(), '')
+    live.settings = off() // changed after the start had read "on"
+    await resumeRemovals(on(), exciseDeletedMeeting, updateIndex)
+    expect(existsSync(marker())).toBe(true)
   })
 
   it('leaves pages alone when no removal was started here', async () => {

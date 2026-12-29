@@ -15,7 +15,7 @@ import { purgeOkfMirror } from './okf-mirror'
 import { scrubAgenda } from './retract-copies'
 import { resumePendingRetractions, type UpdateIndex } from './retract-meeting'
 import { readIndexAsync } from './store'
-import { publishingConfirmed, removeWiki } from './wiki-files'
+import { publishingConfirmed, publishingRevoked, removeWiki } from './wiki-files'
 
 const marker = (): string => join(app.getPath('userData'), 'publish-removal-pending')
 
@@ -61,8 +61,9 @@ export async function resumeRemovals(
       () => false
     )
     if (unfinished) {
-      if (s.publishBrainPages) await removalDone()
-      else await removePublishedFiles(s)
+      if (!s.publishBrainPages) await removePublishedFiles(s)
+      // `s` can be older than the person's change. The marker is then that of a removal that has just begun.
+      else if (!publishingRevoked()) await removalDone()
     }
     // Text of meetings deleted by an earlier version. Not while a rebuild still has to store the meetings again.
     if (!(await readIndexAsync(s)).replayPending) await scrubAgenda(s, '')

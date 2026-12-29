@@ -127,7 +127,7 @@ describe('a settings change that is saved', () => {
   it('is reported with the settings that are on disk, not with a newer change that may still fail', async () => {
     disk.stopped = true
     const first = applySettings({ temperature: 0.7 })
-    await vi.waitFor(() => expect(disk.answer).toHaveLength(1)) // on its way
+    await vi.waitFor(() => expect(disk.answer).toHaveLength(1), { timeout: 15_000 }) // on its way
     const skipped = applySettings({ temperature: 0.8 })
     const last = applySettings({ temperature: 0.9 })
     disk.answer.splice(0)[0]()

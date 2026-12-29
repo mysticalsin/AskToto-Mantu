@@ -67,10 +67,12 @@ const text = (): string => readFileSync(file, 'utf8')
 /** Hears what reached the disk, false when another program holds the file, undefined when something else came first. */
 const later = (value: string): Promise<string | false | undefined> =>
   held.saveNewestLater(file, Buffer.from(value), 0o600, (onDisk) => onDisk && value)
+/** One file can take a hosted Windows PC seconds. */
+const soon = (expected: () => void): Promise<void> => vi.waitFor(expected, { timeout: 15_000 })
 const stopAt = async (step: Step, value: string): Promise<{ saved: ReturnType<typeof later> }> => {
   disk.stopsAt = step
   const saved = later(value)
-  await vi.waitFor(() => expect(disk.stopsAt).toBeUndefined())
+  await soon(() => expect(disk.stopsAt).toBeUndefined())
   return { saved }
 }
 
@@ -193,7 +195,7 @@ describe('a save that the app does not wait for', () => {
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     disk.fails = { step: 'rename', code: 'EPERM' }
     const saved = later('new')
-    await vi.waitFor(() => expect(disk.refused).toBeGreaterThan(1))
+    await soon(() => expect(disk.refused).toBeGreaterThan(1))
     expect(held.heldBytes(file)?.toString()).toBe('new')
     disk.fails = undefined
     expect(await saved).toBe('new')
@@ -207,7 +209,7 @@ describe('a save that the app does not wait for', () => {
     expect(await later('new')).toBe(false)
     expect(held.heldBytes(file)?.toString()).toBe('new')
     expect(text()).toBe('old')
-    await vi.waitFor(() => expect(text()).toBe('new'))
+    await soon(() => expect(text()).toBe('new'))
     expect(held.heldBytes(file)).toBeUndefined()
   })
 
@@ -222,7 +224,7 @@ describe('a save that the app does not wait for', () => {
     await expect(saved).rejects.toThrow(/ENOSPC/)
     await expect(newest).rejects.toThrow(/ENOSPC/)
     expect(held.heldBytes(file)?.toString()).toBe('accepted')
-    await vi.waitFor(() => expect(text()).toBe('accepted'))
+    await soon(() => expect(text()).toBe('accepted'))
     expect(held.heldBytes(file)).toBeUndefined()
   })
 })
