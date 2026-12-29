@@ -335,12 +335,14 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
 
   it('settings persistence and managed settings reads both apply the saved speaker policy', () => {
     const applySpeakerIdPolicy = vi.fn((enabled: boolean) => enabled)
-    const setSettings = vi.fn(() => ({ speakerId: { enabled: false }, onboardingDone: true }))
+    const settings = { speakerId: { enabled: false }, onboardingDone: true }
+    const applySettings = vi.fn(() => ({ settings, saved: new Promise(() => undefined) }))
     const publicSettings = vi.fn(() => ({ speakerId: { enabled: false }, onboardingDone: true }))
-    const save = actualFunction('setSettingsWithSpeakerPolicy', { setSettings, applySpeakerIdPolicy })
+    const save = actualFunction('applySettingsWithSpeakerPolicy', { applySettings, applySpeakerIdPolicy })
     const read = actualFunction('publicSettingsWithSpeakerPolicy', { publicSettings, applySpeakerIdPolicy })
 
-    expect(save({ speakerId: { enabled: false } }).speakerId.enabled).toBe(false)
+    // Before the change is on disk: a slow disk must not keep speaker data that was just switched off.
+    expect(save({ speakerId: { enabled: false } }).settings.speakerId.enabled).toBe(false)
     expect(read().speakerId.enabled).toBe(false)
     expect(applySpeakerIdPolicy).toHaveBeenCalledTimes(2)
     expect(applySpeakerIdPolicy).toHaveBeenNthCalledWith(1, false)
@@ -348,7 +350,7 @@ describe('Speaker Intelligence hard off-switch wiring', () => {
   })
 
   it('the settings handlers use the policy-aware persistence and managed-read boundaries', () => {
-    expect(ipcHandlerCalls('settingsSet', 'setSettingsWithSpeakerPolicy')).toBe(true)
+    expect(ipcHandlerCalls('settingsSet', 'applySettingsWithSpeakerPolicy')).toBe(true)
     expect(ipcHandlerCalls('settingsGet', 'publicSettingsWithSpeakerPolicy')).toBe(true)
   })
 })

@@ -24,8 +24,7 @@ import {
   BaseSettingsSchema,
   SettingsSchema,
   type Settings,
-  type DustAgentsResponse,
-  type DustAgent
+  type DustAgentsResponse
 } from '@shared/ipc'
 import {
   PROVIDERS,
@@ -36,7 +35,6 @@ import {
   type KeyId,
   SPEECH_TOKEN_ID
 } from '@shared/providers'
-import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { profileScope, settingsForAccount, writeForAccount } from './account-settings'
 import { mainLog } from './logger'
 import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
@@ -52,7 +50,7 @@ import {
   usesMasterKeyBackend
 } from './secrets'
 import { renameWhenFreeSync, writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
-import { forgetHeldWrite, heldBytes, saveKeepingNewest } from './infra/storage/held-writes'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest, saveNewestLater } from './infra/storage/held-writes'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
 import { openSealedCredential } from './sealed-credential'
 import {
@@ -75,7 +73,7 @@ import { parseEgressAllowlist } from './net/egress-policy'
 // Static (eager) imports — dynamic import() throws under the bytecode-compiled main (electron-vite
 // bytecodePlugin). These SDKs are already eager-loaded by the streaming modules (llm/anthropic|dust|openai),
 // so this adds no startup cost; it just makes the key-test + Dust-agent-list paths bytecode-safe.
-import { createDustApi, scrubDustLogText } from './llm/dust-client'
+import { fetchDustAgentList } from './llm/dust-agent-list'
 import { probeApiKey, scrubKey } from './api-key-probe'
 import { fetchProviderModels } from './api-key-detect'
 import { stripProxyFaultMarker } from './llm/retry'
@@ -774,23 +772,31 @@ export function getSettings(): Settings {
  * Bump the durable time-saved counters when a meeting file is first written. Called from exactly the two
  * genuine "the user summarized a meeting" events (the saveTranscript IPC and a completed import) — never
  * from a rebuild/re-index, which re-reads existing files without re-saving, so a meeting is counted once
- * for its lifetime. Read-modify-write through setSettings: meeting saves are human-paced and never
- * concurrent in practice, so a lost-update race is not a real exposure here. `durationMin` is the same
- * value saveMeeting stamps into the frontmatter, so the counter and the on-disk meetings agree.
+ * for its lifetime. It counts at once, so two saves cannot lose one, and resolves once it is on disk.
+ * `durationMin` is the same value saveMeeting stamps into the frontmatter, so the counter and the on-disk
+ * meetings agree.
  */
-export function recordMeetingSummarized(durationMin: number): void {
+export function recordMeetingSummarized(durationMin: number): Promise<Settings> {
   const cur = getSettings().usageStats
   const dur = Number.isFinite(durationMin) && durationMin > 0 ? durationMin : 0
-  setSettings({
+  return applySettings({
     usageStats: {
       meetingsSummarized: cur.meetingsSummarized + 1,
       conversationMinutes: cur.conversationMinutes + dur,
       firstMeetingAt: cur.firstMeetingAt || Date.now()
     }
-  })
+  }).saved
 }
 
-export function setSettings(patch: Partial<Settings>): Settings {
+const cannotSave = (e: unknown): Error =>
+  new Error(
+    `Couldn't save settings — Métis can't write to its data folder${
+      e instanceof Error && e.message ? ` (${e.message})` : ''
+    }. Check that the disk isn't full and the folder is writable.`
+  )
+
+/** What is stored with the checked patch merged in. Throws when the profile must not be written. */
+function mergeIntoStored(patch: Partial<Settings>): Record<string, unknown> {
   assertBrokerSpeechSettingsPatch(patch)
   ensureDir()
   // A user-initiated save is the safe time to recover a legacy Keychain-wrapped
@@ -800,11 +806,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     prepareFileKeyForWrite()
   } catch (e) {
     if (e instanceof KeychainKeyRecoveryError) throw e
-    throw new Error(
-      `Couldn't save settings — Métis can't write to its data folder${
-        e instanceof Error && e.message ? ` (${e.message})` : ''
-      }. Check that the disk isn't full and the folder is writable.`
-    )
+    throw cannotSave(e)
   }
   // Validate the incoming patch (drop malformed keys), then persist ONLY user overrides (sparse)
   // so managed-config stays a live default layer.
@@ -852,6 +854,12 @@ export function setSettings(patch: Partial<Settings>): Settings {
     const derived = freshAsrEngineForThisDevice()
     if (derived !== 'parakeet') next.asrEngine = derived
   }
+  return next
+}
+
+/** Saves the patch. It is on disk when this returns, so the whole app waits for the disk: see applySettings. */
+export function setSettings(patch: Partial<Settings>): Settings {
+  const next = mergeIntoStored(patch)
   // Atomic and encrypted at rest: a crash mid-write must not wipe settings and context docs.
   let onDisk: boolean
   try {
@@ -859,15 +867,48 @@ export function setSettings(patch: Partial<Settings>): Settings {
   } catch (e) {
     // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
     forgetSettings()
-    throw new Error(
-      `Couldn't save settings — Métis can't write to its data folder${
-        e instanceof Error && e.message ? ` (${e.message})` : ''
-      }. Check that the disk isn't full and the folder is writable.`
-    )
+    throw cannotSave(e)
   }
   if (onDisk) retireRecoveredCopy(settingsPath()) // the backup stays while the new file is still waiting
   forgetSettings() // so getSettings re-reads the just-written file
   return getSettings()
+}
+
+export interface AppliedSettings {
+  settings: Settings
+  saved: Promise<Settings>
+}
+
+/**
+ * `setSettings` for the changes made while the app is in use: the new values count at once and only `saved` waits for
+ * the disk. It resolves to the settings that are on disk then, these or newer ones that were written with them. It
+ * fails as setSettings does, and the old values are back then. A quit writes what still waits.
+ */
+export function applySettings(patch: Partial<Settings>): AppliedSettings {
+  const path = settingsPath()
+  const next = mergeIntoStored(patch)
+  let written: Promise<Settings>
+  try {
+    written = saveNewestLater(path, serializeUserRaw(next), 0o600, (onDisk) => {
+      if (onDisk === undefined) return getSettings()
+      if (onDisk) retireRecoveredCopy(path)
+      // What is in memory is what was written, or newer. Only the file's date changed, so nobody has to read it again.
+      forgetKnownFiles(path)
+      if (_settingsCache?.userPath === path) _settingsCache.userMtime = safeMtime(path)
+      return settings
+    })
+  } catch (e) {
+    throw cannotSave(e)
+  }
+  forgetSettings()
+  const settings = getSettings()
+  const saved = written.catch((e) => {
+    forgetSettings()
+    mainLog.warn('[store] settings not saved', e)
+    throw cannotSave(e)
+  })
+  saved.catch(() => undefined) // a caller that does not ask has the log line above
+  return { settings, saved }
 }
 
 // Format marker prepended to AES-GCM encrypted key blobs (8 bytes, ASCII, no clash with safeStorage blobs).
@@ -896,12 +937,13 @@ export interface EncryptedProfileArchive {
 export function archiveEncryptedProfile(): EncryptedProfileArchive {
   ensureDir()
   const d = dir()
+  // First: nothing of the archived profile may be written back, and no file may come or go while they are moved.
+  forgetHeldWrite()
   const files = encryptedProfileFiles()
   if (!files.length) {
     throw new Error('No encrypted profile files were found to archive.')
   }
 
-  forgetHeldWrite() // nothing of the archived profile may be written back
   const backupDir = mkdtempSync(join(d, '.metis-recovery-'))
   const moved: string[] = []
   try {
@@ -1058,65 +1100,6 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
 /** Always true — the AES-GCM file backend is always available as a fallback. */
 export function encryptionAvailable(): boolean {
   return true
-}
-
-/** Views merged for the agent picker and the Spotlight Ref gate. `list` is the user-pickable set;
- *  `all` / `workspace` / `published` include managed agents that `view:list` can omit (Spotlight Ref
- *  `GOr913Zr5V` is one). Without a `view` string @dust-tt/client 1.2.6 sends no query param and Dust
- *  returns a restricted/empty set. */
-export const DUST_AGENT_LIST_VIEWS = ['all', 'workspace', 'published', 'list'] as const
-
-type DustAgentRaw = {
-  sId?: string
-  name?: string
-  description?: string
-  status?: string
-  model?: { providerId?: string; modelId?: string }
-}
-
-function mapActiveDustAgents(raw: DustAgentRaw[]): DustAgent[] {
-  return raw
-    .filter((a) => a && a.sId && (a.status === undefined || a.status === 'active'))
-    .map((a) => ({
-      sId: a.sId as string,
-      name: a.name || (a.sId as string),
-      description: a.description || '',
-      modelProviderId: a.model?.providerId,
-      modelId: a.model?.modelId
-    }))
-}
-
-/** Live Dust agent list for a specific key (testApiKey may pass an unsaved paste). */
-async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<DustAgentsResponse> {
-  if (!apiKey) return { ok: false, error: 'Paste and Save your Dust API key first.' }
-  if (!settings.dustWorkspaceId) return { ok: false, error: 'Add your Dust workspace ID first.' }
-  try {
-    const api = createDustApi({
-      baseURL: settings.dustBaseUrl || PROVIDERS.dust.baseUrl,
-      workspaceId: settings.dustWorkspaceId,
-      apiKey
-    })
-    const results = await Promise.all(DUST_AGENT_LIST_VIEWS.map((view) => api.getAgentConfigurations({ view })))
-    const bySid = new Map<string, DustAgent>()
-    let lastError: string | null = null
-    let anyOk = false
-    for (const r of results) {
-      if (r.isErr()) {
-        lastError = scrubDustLogText(r.error.message, apiKey)
-        continue
-      }
-      anyOk = true
-      for (const agent of mapActiveDustAgents(r.value as DustAgentRaw[])) {
-        if (!bySid.has(agent.sId)) bySid.set(agent.sId, agent)
-      }
-    }
-    if (!anyOk) return { ok: false, error: lastError || 'Could not load your Dust agents.' }
-    const agents = [...bySid.values()].sort((x, y) => x.name.localeCompare(y.name))
-    if (agents.length === 0) return { ok: false, error: DUST_EMPTY_AGENTS_ERROR }
-    return { ok: true, agents }
-  } catch (e) {
-    return { ok: false, error: scrubDustLogText(e instanceof Error ? e.message : String(e), apiKey) }
-  }
 }
 
 /** List the user's Dust agents (for the dummy-proof agent picker). Uses the saved Dust key. */

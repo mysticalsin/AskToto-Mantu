@@ -13,6 +13,7 @@ const ARCHIVED_CREDENTIAL_FILES: readonly RegExp[] = CREDENTIAL_INVENTORY.filter
 const PROFILE_RECOVERY_FIXED_FILES = new Set([
   'settings.json',
   'settings.json.tmp',
+  'settings.json.later.tmp',
   'auth-configured.flag',
   // MQA-260: this one-shot seed marker must not carry an old profile's verdict into a rebuilt profile.
   '.cloudflare-key-seeded',

@@ -148,7 +148,7 @@ export interface ImportJobManagerDeps {
   updateRecap: (file: string, recap: string, recapStatus: 'complete', beforeReplace?: () => void) => Promise<void>
   /** Credit the durable time-saved counters for one summarized meeting (main/store.ts). Optional so the
    *  import-jobs unit tests need not wire it; the live app always provides it. */
-  recordMeetingSummarized?: (durationMin: number) => void
+  recordMeetingSummarized?: (durationMin: number) => void | Promise<unknown>
   /** Honest note-taking estimate for an imported transcript (words / 180 wpm). */
   recordTimeSavedNote?: (words: number, file: string) => void
   onChange?: (job: ImportJob) => void

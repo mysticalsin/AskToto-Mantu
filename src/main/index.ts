@@ -72,7 +72,8 @@ import { verifyImportSourceFile } from './lifecycle/import-jobs-callbacks'
 import {
   confirmEncryptWithPublishedWikiConsent,
   confirmPublishBrainPagesConsent,
-  removePublishedCopies
+  removePublishedCopies,
+  untilSaved
 } from './lifecycle/settings-set-effects'
 import {
   applyBootOperatorEnvOverrides,
@@ -143,6 +144,7 @@ import {
 } from '@shared/ipc'
 import { bindExclusiveMainWindow, profileNameFromSettings, SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
+  applySettings,
   getSettings,
   setSettings,
   getLockedKeys,
@@ -612,8 +614,8 @@ function speakerIdProcessingEnabled(): boolean {
   return applySpeakerIdPolicy(getSettings().speakerId.enabled)
 }
 
-function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
-  const settings = setSettings(patch)
+function applySettingsWithSpeakerPolicy(patch: Parameters<typeof applySettings>[0]): ReturnType<typeof applySettings> {
+  const { settings, saved } = applySettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
   if (settings.privateView) {
     try {
@@ -622,14 +624,10 @@ function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]):
       /* non-fatal during early boot */
     }
   }
-  if (
-    patch &&
-    ('asrCorrections' in patch || 'asrEntityBias' in patch) &&
-    typeof noteAsrVocabularyInputsChanged === 'function'
-  ) {
+  if (('asrCorrections' in patch || 'asrEntityBias' in patch) && typeof noteAsrVocabularyInputsChanged === 'function') {
     noteAsrVocabularyInputsChanged()
   }
-  return settings
+  return { settings, saved }
 }
 
 function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
@@ -2588,7 +2586,7 @@ function replaceTransparentOverlayWithExclusiveOnboarding(): void {
       /* already gone */
     }
     try {
-      if (!getSettings().onboardingDone) setSettingsWithSpeakerPolicy({ onboardingDone: true })
+      if (!getSettings().onboardingDone) applySettingsWithSpeakerPolicy({ onboardingDone: true })
       notifySettingsChanged()
     } catch {
       /* preserve the still-usable window even if a locked profile refuses the rollback */
@@ -3526,8 +3524,8 @@ const rightEdgeAnchors = createRightEdgeAnchors({
     anchors: getSettings().overlayRightEdgeAnchorByDisplay,
     legacy: getSettings().overlayRightEdgeYByDisplay
   }),
-  saveAnchors: (anchors) =>
-    setSettings({ overlayRightEdgeAnchorByDisplay: { ...getSettings().overlayRightEdgeAnchorByDisplay, ...anchors } }),
+  saveAnchors: (moved) =>
+    applySettings({ overlayRightEdgeAnchorByDisplay: { ...getSettings().overlayRightEdgeAnchorByDisplay, ...moved } }),
   lockedKeys: getLockedKeys,
   rightEdgeLive: () => liveOverlayPlacement() === 'right-edge',
   warn: (message, error) => mainLog.warn(`[overlay-placement] ${message}`, error),
@@ -5779,7 +5777,7 @@ function registerIpc(): void {
         operatorIntegrationsVersion: 0
       })
     }
-    const next = setSettingsWithSpeakerPolicy(p)
+    const next = await untilSaved(cur, applySettingsWithSpeakerPolicy(p), notifySettingsChanged)
     speechPackDesktop?.refresh()
     if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
       void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
@@ -7791,7 +7789,7 @@ function registerIpc(): void {
         }
         if (!completed.has('summary-credit')) {
           assertSaveAdmission()
-          recordMeetingSummarized(meetingDurationMin(m))
+          await recordMeetingSummarized(meetingDurationMin(m))
           await mark('summary-credit')
         }
         if (!completed.has('time-saved-credit')) {

@@ -8,6 +8,11 @@ describe('profile recovery file names', () => {
     expect(isProfileRecoveryFileName('settings.json.recovered')).toBe(true)
   })
 
+  it('takes along the settings that a killed app was writing', () => {
+    expect(isProfileRecoveryFileName('settings.json.tmp')).toBe(true)
+    expect(isProfileRecoveryFileName('settings.json.later.tmp')).toBe(true)
+  })
+
   it('still recognises the existing profile evidence and ignores unrelated files', () => {
     for (const name of ['secret-key.bin', 'settings.json', 'auth-session.bin', 'key-openai.bin', 'key-dust.bin.tmp']) {
       expect(isProfileRecoveryFileName(name), name).toBe(true)

@@ -57,6 +57,7 @@ December 17 to 25, 2026. The figures come from the packaged Windows app; how the
 - The small installer shows its window first and checks its own files after that. It used to read about 2,000 files before.
 - A disk or a folder that does not answer no longer stops the app. A meetings folder that cannot be reached is said to be
   unreachable, never shown as empty.
+- Changing a setting and ending a meeting no longer make the app wait for the disk. A changed setting counts at once.
 - History, search and Mantu Intelligence answer completely with thousands of meetings.
 - When a virus scanner holds a file for a moment, the second brain tries again. The check of the app's own files no longer
   takes two files for one on large Windows disks.

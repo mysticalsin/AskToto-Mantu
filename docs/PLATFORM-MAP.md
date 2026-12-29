@@ -96,6 +96,8 @@ flowchart LR
   owns the shared receipt authority used by the speech host and meeting persistence.
 - Damaged or newer settings.json → `src/main/damaged-settings.ts` keeps damaged bytes aside, restores the app's own
   backup, and shows the one-time notice; `src/main/store.ts` owns reads and writes of the file.
+- Settings, key and sign-in files that wait for the disk → `src/main/infra/storage/held-writes.ts` keeps the newest bytes in
+  memory for readers, writes them while the app goes on, and at quit writes what still waits.
 - Recording imports → `src/main/import-retention-policy.ts` resolves trusted retention policy;
   `src/main/import-job-retention-coordinator.ts` owns bounded checkpoint inventory, explicit Resume, and
   owner-bound checkpoint writes; `src/main/import-job-store.ts` owns encrypted checkpoints and content-free
