@@ -221,6 +221,22 @@ describe('researchDisclosure (REVIEW-S1419-P2-3)', () => {
     expect(text).toContain('Docs (mcp.example.test)')
     expect(text).toContain('never sent')
   })
+  it('the company knowledge server is asked without a tick: the row says so and offers none', () => {
+    const company = (over: Partial<CustomMcpView> = {}) =>
+      toServerRow(
+        view({ label: 'Pages', target: 'pages.example.test', catalogId: 'company-brain', tools: [tool('a')], ...over })
+      )
+    expect(company().tools[0].canUseForAsk).toBe(false)
+    for (const row of [company(), company({ state: 'review', tools: [tool('a', { allowed: false })] })]) {
+      expect(researchDisclosure(row)).toContain(
+        'While it is on, Pages (pages.example.test) gets each question you type'
+      )
+    }
+    expect(researchDisclosure(company({ tools: [tool('w', { effect: 'create' })] }))).toBeNull()
+    expect(researchDisclosure(company({ tools: [tool('b', { researchable: false })] }))).toBeNull()
+    // Another built-in use changes nothing here.
+    expect(company({ catalogId: 'spotlight-ref' }).tools[0].canUseForAsk).toBe(true)
+  })
   it('shows nothing when no tool can take the opt-in', () => {
     expect(researchDisclosure(toServerRow(view({ tools: [tool('w', { effect: 'create' })] })))).toBeNull()
     expect(researchDisclosure(toServerRow(view({ state: 'disabled', tools: [tool('a')] })))).toBeNull()

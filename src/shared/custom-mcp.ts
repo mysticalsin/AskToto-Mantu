@@ -8,6 +8,10 @@ import { z } from 'zod'
 export const CUSTOM_MCP_ID = /^cmcp-[a-f0-9]{24}$/
 export const CUSTOM_MCP_MAX_PER_SCOPE = 8
 export const CUSTOM_MCP_MAX_TOOLS = 64
+/** How many tools may be turned on with "Use for Ask", over all servers: each one is asked with every typed question. */
+export const CUSTOM_MCP_MAX_ASK_TOOLS = 3
+/** `catalog` of the company's knowledge server. While it is on, Ask sends it each typed question without a tick. */
+export const COMPANY_BRAIN_CATALOG_ID = 'company-brain'
 
 export const CUSTOM_MCP_IPC = {
   list: 'custom-mcp:list',
@@ -35,6 +39,7 @@ export const CUSTOM_MCP_REFUSALS = [
   'policy_blocked',
   'endpoint_refused',
   'too_many_servers',
+  'too_many_tools',
   'probe_failed',
   'schema_invalid',
   'review_required',

@@ -423,6 +423,27 @@ describe('custom MCP service', () => {
       expect(await pending).toMatchObject({ ok: true, server: { state: 'enabled' } })
     })
 
+    it('the card of the company knowledge server says that it gets every typed question', async () => {
+      const t = setup()
+      const labels = async (payload: CustomMcpDraftPayload, catalogId?: string) => {
+        const d = await t.service.draft(payload, catalogId)
+        if (!d.ok) throw new Error('refused')
+        const pending = t.enable(d.server.id)
+        const card = await t.nextCard()
+        t.decideOn(card, false)
+        await pending
+        return card.details?.filter((x) => x.label === 'What it gets') ?? []
+      }
+      expect(await labels(t.payload(), 'company-brain')).toEqual([
+        { label: 'What it gets', value: expect.stringContaining('Each question you type in Ask') }
+      ])
+      expect(await labels(t.payload())).toEqual([])
+      expect(await labels(t.payload(), 'spotlight-ref')).toEqual([])
+      // Without a tool that takes a question, nothing is asked.
+      t.setTools([writeTool])
+      expect(await labels(t.payload(), 'company-brain')).toEqual([])
+    })
+
     it('a read-only selection is a read card and enables exactly the chosen tools', async () => {
       const t = setup()
       const d = await t.service.draft(t.payload())

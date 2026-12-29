@@ -131,6 +131,11 @@ describe('custom MCP IPC', () => {
       ok: false,
       error: 'tool_not_allowed'
     })
+    set.mockResolvedValueOnce({ ok: false, error: 'too_many_tools' })
+    expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['search_docs'] })).toEqual({
+      ok: false,
+      error: 'too_many_tools'
+    })
     set.mockResolvedValueOnce({ ok: false, error: 'not_researchable' })
     expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['list_all'] })).toEqual({
       ok: false,

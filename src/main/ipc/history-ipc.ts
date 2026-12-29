@@ -14,7 +14,6 @@ import { getSettings } from '../store'
 import { resolveMeetingsFolder } from '../transcripts'
 import { meetingOpenTarget } from '../history-actions'
 import { listMeetings, listNewestMeetings, searchMeetingsLatest } from '../history-read'
-import { installedCompanyBrainLink } from '../brain/foundation/company-link'
 import { openExplicitly } from '../recall'
 import type { HistoryTracer } from '../infra/observability/history-trace'
 
@@ -47,12 +46,7 @@ export function registerHistoryIpc(deps: HistoryIpcDependencies): void {
   ipcMain.handle(IPC.recallSearch, (e, q: string) => {
     assertMainWindow(e)
     if (!requireAuth()) return withheldRecallSearch()
-    const query = String(q ?? '')
-    const company = installedCompanyBrainLink()
-    if (!company) return searchMeetingsLatest(query).catch(unread)
-    return Promise.all([searchMeetingsLatest(query).catch(unread), company.recallLine(query).catch(() => null)]).then(
-      ([result, companyLine]) => (companyLine ? { ...result, companyLine } : result)
-    )
+    return searchMeetingsLatest(String(q ?? '')).catch(unread)
   })
   ipcMain.handle(IPC.recallOpen, async (e, file: string) => {
     assertMainWindow(e)

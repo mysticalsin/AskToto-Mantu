@@ -81,11 +81,8 @@ export function registerCustomMcpIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: Cus
     const r = await deps.registry.setResearchTools(input.id, input.tools)
     if (r.ok) return { ok: true }
     // A closed code only; a non-read or non-query tool is refused, never stored.
-    return {
-      ok: false,
-      error:
-        r.error === 'not_found' ? 'not_found' : r.error === 'not_researchable' ? 'invalid_input' : 'tool_not_allowed'
-    }
+    if (r.error === 'not_found' || r.error === 'too_many_tools') return { ok: false, error: r.error }
+    return { ok: false, error: r.error === 'not_researchable' ? 'invalid_input' : 'tool_not_allowed' }
   })
   const catalog = deps.catalog
   handle(CUSTOM_MCP_IPC.catalog, null, async () => {

@@ -1,10 +1,12 @@
-import type {
-  CustomMcpCatalogEntry,
-  CustomMcpDraftFromCatalogPayload,
-  CustomMcpDraftPayload,
-  CustomMcpRefusal,
-  CustomMcpResponse,
-  CustomMcpView
+import {
+  COMPANY_BRAIN_CATALOG_ID,
+  CUSTOM_MCP_MAX_ASK_TOOLS,
+  type CustomMcpCatalogEntry,
+  type CustomMcpDraftFromCatalogPayload,
+  type CustomMcpDraftPayload,
+  type CustomMcpRefusal,
+  type CustomMcpResponse,
+  type CustomMcpView
 } from '@shared/custom-mcp'
 
 /**
@@ -67,6 +69,8 @@ export interface ServerRow {
   hasSecret: boolean
   chip: StatusChip
   lastError?: CustomMcpRefusal
+  /** The company's knowledge server: while it is on, Ask sends it each typed question, so there is no tick to offer. */
+  askedWithoutTick: boolean
   tools: ToolRow[]
 }
 
@@ -81,6 +85,7 @@ function plainText(raw: string): string {
 
 export function toServerRow(v: CustomMcpView): ServerRow {
   const on = v.state === 'enabled'
+  const knowledge = v.catalogId === COMPANY_BRAIN_CATALOG_ID
   return {
     id: v.id,
     label: v.label,
@@ -91,8 +96,9 @@ export function toServerRow(v: CustomMcpView): ServerRow {
     hasSecret: v.hasSecret,
     chip: statusChip(v),
     ...(v.lastError ? { lastError: v.lastError } : {}),
+    askedWithoutTick: knowledge && v.tools.some((t) => t.effect === 'read' && t.researchable),
     tools: v.tools.map((t) => {
-      const canUseForAsk = on && t.allowed && t.effect === 'read' && t.researchable
+      const canUseForAsk = on && !knowledge && t.allowed && t.effect === 'read' && t.researchable
       return {
         name: t.name,
         description: plainText(t.description),
@@ -154,11 +160,14 @@ export async function reviewAndTurnOn(
 
 /**
  * What "Use for Ask" sends, said before the owner ticks it: data leaves the device, to this server, on every typed Ask.
- * Null when the row has no tool that can take the opt-in.
+ * The company's knowledge server gets the question without a tick, and its row says that instead.
+ * Null when the row has no tool that can be asked.
  */
 export function researchDisclosure(row: ServerRow): string | null {
-  if (!row.tools.some((t) => t.canUseForAsk)) return null
   const where = row.transport === 'stdio' ? `the local program "${row.label}"` : `${row.label} (${row.target})`
+  if (row.askedWithoutTick)
+    return `While it is on, ${where} gets each question you type in Ask (secrets removed). Your meetings and transcripts are never sent.`
+  if (!row.tools.some((t) => t.canUseForAsk)) return null
   return `Use for Ask sends the question you type in Ask (secrets removed) to ${where} each time you ask. Your meetings and transcripts are never sent.`
 }
 
@@ -220,6 +229,7 @@ const ERROR_COPY: Record<CustomMcpRefusal, string> = {
   policy_blocked: 'Blocked by your organisation.',
   endpoint_refused: 'This address is not allowed.',
   too_many_servers: 'You have reached the maximum number of servers.',
+  too_many_tools: `Ask uses at most ${CUSTOM_MCP_MAX_ASK_TOOLS} tools. Untick one first.`,
   probe_failed: 'Could not reach the server.',
   schema_invalid: 'The server returned a tool list that could not be used.',
   review_required: 'Review the tools before turning this on.',

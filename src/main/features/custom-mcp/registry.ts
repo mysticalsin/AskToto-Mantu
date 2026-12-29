@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
   CUSTOM_MCP_CATALOG_ID,
   CUSTOM_MCP_ID,
+  CUSTOM_MCP_MAX_ASK_TOOLS,
   CUSTOM_MCP_MAX_PER_SCOPE,
   CUSTOM_MCP_REFUSALS,
   CUSTOM_MCP_STATES,
@@ -108,7 +109,7 @@ export type CreateResult =
 
 export type SetResearchResult =
   | { ok: true; registration: Registration }
-  | { ok: false; error: 'not_found' | 'tool_not_allowed' | 'needs_approval' | 'not_researchable' }
+  | { ok: false; error: 'not_found' | 'tool_not_allowed' | 'needs_approval' | 'not_researchable' | 'too_many_tools' }
 
 /** Owner/tenant-scoped persistence for custom MCP registrations. Ids are minted here, never accepted from callers. */
 export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
@@ -205,6 +206,13 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
           if (customToolEffectClass(tool) !== 'read') return { ok: false, error: 'needs_approval' } as const
           if (!researchQueryArg(tool)) return { ok: false, error: 'not_researchable' } as const
         }
+        // Ask would leave a further tool out without a word. Taking one away is always possible.
+        const others = all.filter((r) => r.id !== id && r.state === 'enabled').flatMap((r) => r.researchTools ?? [])
+        if (
+          unique.length > (reg.researchTools ?? []).length &&
+          others.length + unique.length > CUSTOM_MCP_MAX_ASK_TOOLS
+        )
+          return { ok: false, error: 'too_many_tools' } as const
         all[index] = { ...reg, researchTools: unique, updatedAt: now() }
         await save(key, all)
         return { ok: true, registration: all[index] } as const

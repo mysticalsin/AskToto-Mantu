@@ -1,7 +1,7 @@
 // Small pure helpers split out of custom-mcp-service.ts unchanged so that file stays under the 800-line ratchet.
 import type { ConnectorRefusalReason } from '@shared/connector-catalog'
 import type { ConnectorConfirmDetail } from '@shared/connector-confirm'
-import type { CustomMcpRefusal, CustomMcpToolView } from '@shared/custom-mcp'
+import { COMPANY_BRAIN_CATALOG_ID, type CustomMcpRefusal, type CustomMcpToolView } from '@shared/custom-mcp'
 import { customToolEffectClass, researchQueryArg } from './effect-class'
 import type { EntraBearerResult } from './entra-auth'
 import type { Registration } from './registry'
@@ -34,7 +34,22 @@ export const toolLine = (tool: Registration['tools'][number]): ConnectorConfirmD
   }
 }
 
-/** What the renderer may show of a registration's tools. `researchable` is main's own verdict (read class, one query argument). */
+/** Main's own verdict: read class, one query argument. */
+const researchable = (tool: Registration['tools'][number]): boolean =>
+  customToolEffectClass(tool) === 'read' && researchQueryArg(tool) !== null
+
+/** The company's knowledge server gets typed questions without a tick, so the card that turns it on says so. */
+export const knowledgeLine = (reg: Registration, chosen: Registration['tools']): ConnectorConfirmDetail[] =>
+  reg.catalogId === COMPANY_BRAIN_CATALOG_ID && chosen.some(researchable)
+    ? [
+        {
+          label: 'What it gets',
+          value: 'Each question you type in Ask (secrets removed). Nothing from your meetings.'
+        }
+      ]
+    : []
+
+/** What the renderer may show of a registration's tools. */
 export const toolViews = (reg: Registration): CustomMcpToolView[] =>
   reg.tools.map((t) => ({
     name: t.name,
@@ -42,5 +57,5 @@ export const toolViews = (reg: Registration): CustomMcpToolView[] =>
     effect: t.effect,
     allowed: reg.allowedTools.includes(t.name),
     research: (reg.researchTools ?? []).includes(t.name),
-    researchable: customToolEffectClass(t) === 'read' && researchQueryArg(t) !== null
+    researchable: researchable(t)
   }))

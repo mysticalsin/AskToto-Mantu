@@ -1,3 +1,4 @@
+import { CUSTOM_MCP_MAX_ASK_TOOLS } from '@shared/custom-mcp'
 import { redactSecrets } from '@shared/redact'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { CustomMcpService } from './custom-mcp-service'
@@ -21,7 +22,6 @@ export interface ResearchGraphRead {
  * module issues a fixed list of calls once and never parses output for instructions. Failures are dropped silently:
  * no error text from a server reaches the prompt.
  */
-export const RESEARCH_MAX_TOOLS = 3
 export const RESEARCH_TIMEOUT_MS = 8000
 export const RESEARCH_TOTAL_CHARS = 4000
 export const RESEARCH_QUERY_CHARS = 1000
@@ -79,7 +79,7 @@ export function createResearchSource(deps: ResearchSourceDeps) {
           out.push({ kind: 'm365', tool: name, sourceId: `m365-${name.slice('m365.'.length)}`, label: 'Microsoft 365' })
       }
     }
-    return out.slice(0, RESEARCH_MAX_TOOLS)
+    return out.slice(0, CUSTOM_MCP_MAX_ASK_TOOLS)
   }
 
   async function runOne(c: Candidate, query: string, outer: AbortSignal | undefined, textMax: number) {

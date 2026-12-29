@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { COMPANY_BRAIN_CATALOG_ID } from '@shared/custom-mcp'
 import type { Registration } from '../../features/custom-mcp/registry'
-import { createCompanyBrainLink, COMPANY_BRAIN_CATALOG_ID } from './company-link'
+import { createCompanyBrainLink } from './company-link'
 
 function makeReg(overrides: Partial<Registration> = {}): Registration {
   return {
@@ -48,11 +49,10 @@ describe('company-brain-mcp link', () => {
     })
     expect(await link.status()).toEqual({ connected: false, line: 'Off', serverId: null })
     expect(await link.askBlock('north pier')).toBeNull()
-    expect(await link.recallLine('north pier')).toBeNull()
     expect(callTool).not.toHaveBeenCalled()
   })
 
-  it('quotes read-only company hits for Ask and strips URLs for Recall', async () => {
+  it('quotes read-only company hits for Ask', async () => {
     const callTool = vi.fn(async () => ({
       ok: true as const,
       effect: 'read' as const,
@@ -77,13 +77,9 @@ describe('company-brain-mcp link', () => {
     const ask = await link.askBlock('north pier')
     expect(ask?.block).toContain('North Pier')
     expect(ask?.source.sourceId).toBe('company-brain')
-
-    const recall = await link.recallLine('north pier')
-    expect(recall).toBe('North Pier — Signed Q4 renewal')
-    expect(recall).not.toContain('https://')
   })
 
-  it('enforces bounded Ask timeout, enters cooldown, and does not let an aborted Ask poison Recall', async () => {
+  it('enforces bounded Ask timeout, enters cooldown, and does not let an aborted Ask start one', async () => {
     let clock = 10_000
     const aborted: string[] = []
     const callTool = vi.fn(async (req: { args: Record<string, unknown>; signal?: AbortSignal }) => {
@@ -101,7 +97,9 @@ describe('company-brain-mcp link', () => {
       return {
         ok: true as const,
         effect: 'read' as const,
-        output: { content: [{ type: 'text', text: JSON.stringify([{ type: 'topic', title: 'Acme', body: 'Active' }]) }] }
+        output: {
+          content: [{ type: 'text', text: JSON.stringify([{ type: 'topic', title: 'Acme', body: 'Active' }]) }]
+        }
       }
     })
     const link = createCompanyBrainLink({
@@ -110,7 +108,6 @@ describe('company-brain-mcp link', () => {
       service: { callTool: callTool as never },
       now: () => clock,
       askWaitMs: 30,
-      recallWaitMs: 30,
       downMs: 5_000
     })
 
@@ -120,7 +117,7 @@ describe('company-brain-mcp link', () => {
     setTimeout(() => outer.abort(), 5)
     expect(await askAborted).toBeNull()
     expect(aborted).toEqual(['ask'])
-    expect(await link.recallLine('acme')).toBe('Acme — Active')
+    expect((await link.askBlock('acme'))?.block).toContain('Acme')
 
     // Timeout triggers cooldown so next Ask skips the server immediately.
     expect(await link.askBlock('hang')).toBeNull()
@@ -130,7 +127,7 @@ describe('company-brain-mcp link', () => {
 
     // After cooldown expires, server is tried again.
     clock += 6_000
-    expect(await link.recallLine('acme')).toBe('Acme — Active')
+    expect((await link.askBlock('acme'))?.block).toContain('Acme')
   })
 
   it('refuses transcripts and confidential pages on preview & share, and only binds servers with a read query tool', async () => {

@@ -24,7 +24,7 @@ import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { entraScopeRule } from './entra-auth'
 import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
-import { REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
+import { knowledgeLine, REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
 import type { Registration } from './registry'
 import { toView as registrationView } from './view'
 import {
@@ -427,6 +427,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
           label: 'Endpoint host',
           value: targetLabel(reg.transport)
         },
+        ...knowledgeLine(reg, chosen),
         ...chosen.map(toolLine)
       ]
     })

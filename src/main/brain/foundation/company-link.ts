@@ -1,5 +1,5 @@
 import type { CompanySharePage } from '@shared/brain-structure'
-import { CUSTOM_MCP_ID } from '@shared/custom-mcp'
+import { COMPANY_BRAIN_CATALOG_ID, CUSTOM_MCP_ID } from '@shared/custom-mcp'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { CustomMcpService } from '../../features/custom-mcp/custom-mcp-service'
 import { customToolEffectClass, researchQueryArg } from '../../features/custom-mcp/effect-class'
@@ -14,17 +14,13 @@ import {
   type CompanyHit
 } from './company'
 
-export const COMPANY_BRAIN_CATALOG_ID = 'company-brain'
 export const COMPANY_ASK_WAIT_MS = 800
-export const HISTORY_COMPANY_WAIT_MS = 250
 export const COMPANY_DOWN_MS = 30_000
 export const COMPANY_QUERY_MAX = 1000
 export const COMPANY_TEXT_MAX = 1200
 export const COMPANY_MAX_HITS = 5
-export const COMPANY_RECALL_LINE_MAX = 240
 
 const SHARE_TOOL_NAME = /(?:^|[_.-])(share|publish|contribute|create_page|add_page)(?:$|[_.-])/i
-const HAS_URL = /\b(?:https?:\/\/|mailto:|ftp:\/\/)/i
 
 export interface CompanyBrainLinkDeps {
   enabled(): boolean
@@ -32,7 +28,6 @@ export interface CompanyBrainLinkDeps {
   service: Pick<CustomMcpService, 'callTool'>
   now?(): number
   askWaitMs?: number
-  recallWaitMs?: number
   downMs?: number
 }
 
@@ -44,12 +39,8 @@ export interface CompanyBrainLink {
     query: string,
     opts?: { signal?: AbortSignal }
   ): Promise<{ block: string; source: ContextManifestEntry } | null>
-  recallLine(query: string): Promise<string | null>
   sharePreview(page: CompanySharePage): Promise<{ ok: true; line: string } | { ok: false; error: string; line: string }>
-  share(
-    page: CompanySharePage,
-    ownerWebContentsId?: number
-  ): Promise<{ ok: boolean; line: string }>
+  share(page: CompanySharePage, ownerWebContentsId?: number): Promise<{ ok: boolean; line: string }>
   reset(): void
 }
 
@@ -135,15 +126,6 @@ function formatSharePreview(payload: Record<string, string>): string {
   return cutAtCodePoint(parts.join('\n'), 400)
 }
 
-function formatRecallLine(hits: readonly CompanyHit[]): string | null {
-  for (const hit of hits) {
-    const combined = `${hit.title}${hit.body ? ` — ${hit.body}` : ''}`.replace(/\s+/g, ' ').trim()
-    if (!combined || HAS_URL.test(combined)) continue
-    return cutAtCodePoint(combined, COMPANY_RECALL_LINE_MAX)
-  }
-  return null
-}
-
 let activeLink: CompanyBrainLink | null = null
 
 export function installedCompanyBrainLink(): CompanyBrainLink | null {
@@ -153,7 +135,6 @@ export function installedCompanyBrainLink(): CompanyBrainLink | null {
 export function createCompanyBrainLink(deps: CompanyBrainLinkDeps): CompanyBrainLink {
   const now = deps.now ?? Date.now
   const askWaitMs = deps.askWaitMs ?? COMPANY_ASK_WAIT_MS
-  const recallWaitMs = deps.recallWaitMs ?? HISTORY_COMPANY_WAIT_MS
   const downMs = deps.downMs ?? COMPANY_DOWN_MS
 
   let boundServerId: string | null = null
@@ -299,12 +280,6 @@ export function createCompanyBrainLink(deps: CompanyBrainLinkDeps): CompanyBrain
           label: 'Company knowledge'
         }
       }
-    },
-
-    async recallLine(query) {
-      const result = await runReadCall(query, recallWaitMs)
-      if (!result || result.hits.length === 0) return null
-      return formatRecallLine(result.hits)
     },
 
     async sharePreview(page) {

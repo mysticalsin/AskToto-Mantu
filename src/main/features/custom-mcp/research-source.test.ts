@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Registration } from './registry'
-import { createResearchSource, RESEARCH_MAX_TOOLS, RESEARCH_TOTAL_CHARS } from './research-source'
+import { CUSTOM_MCP_MAX_ASK_TOOLS } from '@shared/custom-mcp'
+import { createResearchSource, RESEARCH_TOTAL_CHARS } from './research-source'
 
 const tool = (name: string, effect: 'read' | 'create' = 'read', properties: string[] = ['query']) => ({
   name,
@@ -128,7 +129,7 @@ describe('research source gather', () => {
       }
     })
     const r = await source.gather('q')
-    expect(RESEARCH_MAX_TOOLS).toBe(3)
+    expect(CUSTOM_MCP_MAX_ASK_TOOLS).toBe(3)
     expect(callTool).toHaveBeenCalledTimes(3)
     expect(peak).toBe(3)
     expect(r.blocks).toHaveLength(3)

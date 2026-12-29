@@ -150,6 +150,35 @@ describe('custom MCP registry', () => {
       expect((await registry.get(id))?.researchTools ?? []).toEqual([])
     })
 
+    it('takes three tools in all, over every server that is on, and always lets one go', async () => {
+      const { registry } = setup()
+      const add = async (names: string[]) => {
+        const made = await registry.create(
+          draft({ state: 'enabled', tools: names.map((name) => tool(name, 'read')), allowedTools: names })
+        )
+        if (!made.ok) throw new Error('create failed')
+        return made.registration.id
+      }
+      const first = await add(['search_a', 'search_b'])
+      const second = await add(['search_c', 'search_d'])
+      expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
+      expect(await registry.setResearchTools(second, ['search_c'])).toMatchObject({ ok: true })
+      expect(await registry.setResearchTools(second, ['search_c', 'search_d'])).toEqual({
+        ok: false,
+        error: 'too_many_tools'
+      })
+      expect((await registry.get(second))?.researchTools).toEqual(['search_c'])
+      expect(await registry.setResearchTools(first, ['search_b'])).toMatchObject({ ok: true })
+      expect(await registry.setResearchTools(second, ['search_c', 'search_d'])).toMatchObject({ ok: true })
+
+      // A server that is off is not asked, so its ticks do not count.
+      await registry.update(second, (row) => ({ ...row, state: 'disabled' }))
+      expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
+      // More than three can only come from a file of another version: one can still be taken away.
+      await registry.update(second, (row) => ({ ...row, state: 'enabled' }))
+      expect(await registry.setResearchTools(first, ['search_a'])).toMatchObject({ ok: true })
+    })
+
     it('unknown id and another scope are not found', async () => {
       const { registry, id, setScope } = await withTools()
       expect(await registry.setResearchTools('cmcp-' + 'f'.repeat(24), [])).toEqual({ ok: false, error: 'not_found' })
