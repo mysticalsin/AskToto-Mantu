@@ -150,6 +150,7 @@ if (walk && process.type === 'browser' && require('node:worker_threads').isMainT
   const { appendFileSync, readFileSync } = require('node:fs')
   const { join } = require('node:path')
   const { app, dialog, safeStorage, shell } = require('electron')
+  if (process.env.METIS_QA_STALLS) require('./qa-weak-pc-profile.cjs').recordStops(process.env.METIS_QA_STALLS)
   app.whenReady().then(() => watchForEncryption(walk, safeStorage))
   // Every helper has the same command line; only the app knows which is which (windows-long-use.mjs, processesOf).
   const names = join(walk, 'processes.json')
@@ -194,4 +195,137 @@ if (walk && process.type === 'browser' && require('node:worker_threads').isMainT
   shell.openPath = async () => ''
   shell.showItemInFolder = () => {}
   app.on('web-contents-created', (_event, contents) => contents.setAudioMuted(true))
+}
+
+if (process.type === 'browser' && require('node:worker_threads').isMainThread) {
+// METIS_QA_SAME_TIMES: every file reports its modified time as its change time, as a file on NTFS does that was renamed right after it was written.
+if (process.env.METIS_QA_SAME_TIMES) {
+  const fs = require('node:fs')
+  const same = (st) => { if (st && typeof st.mtimeMs === 'number' && st.isFile?.()) { st.ctimeMs = st.mtimeMs; st.ctime = st.mtime } return st }
+  for (const n of ['stat', 'lstat']) {
+    const real = fs.promises[n]
+    fs.promises[n] = async function (...a) { return same(await real.apply(this, a)) }
+    const sync = fs[`${n}Sync`]
+    fs[`${n}Sync`] = function (...a) { return same(sync.apply(this, a)) }
+  }
+  require('node:module').syncBuiltinESMExports()
+}
+
+// Test only: writes one line per file call and per answered window call, when METIS_QA_TRACE names a file.
+const out = process.env.METIS_QA_TRACE
+if (out) {
+  const fs = require('node:fs')
+  const { performance } = require('node:perf_hooks')
+  // Its own lines go out through the untouched functions: a slowed disk must not slow the tool itself.
+  const plain = fs.writeSync
+  const fd = fs.openSync(out, 'a')
+  const write = (text) => plain.call(fs, fd, text)
+  let lines = []
+  const base = performance.timeOrigin
+  const least = Number(process.env.METIS_QA_TRACE_MIN) || 0
+  const note = (kind, name, path, at, ms) => {
+    if (ms < least) return
+    lines.push(`${(base + at).toFixed(1)}\t${kind}\t${name}\t${ms.toFixed(2)}\t${String(path ?? '').slice(-330)}`)
+  }
+  setInterval(() => { if (lines.length) { const l = lines; lines = []; write(l.join('\n') + '\n') } }, 500).unref()
+  const who = () => {
+    const keep = Error.stackTraceLimit
+    Error.stackTraceLimit = 24
+    const at = (new Error().stack ?? '').split('\n').slice(3)
+    Error.stackTraceLimit = keep
+    const own = at.map((l) => /at (?:async )?(?:Object\.|Module\.)?([^ ]+) \((.*)\)/.exec(l)?.[1] ?? 'anon').filter((n) => !/^(anon|<anonymous>|Object\.<anonymous>|fs\.|Module\.|node:)/.test(n))
+    const skip = /^(safeStat|safeMtime|readSettingsMtimes|currentSettingsMtimes|AdminManagedCache\.read|ManagedPolicyAuthority\.readAdminContent|adminManagedContent|cachedPolicyParse|readPolicyFile|readRawPolicyFrom|readUserManagedCached|adminPolicyIdentity|Array\.\w+)$/
+    const rest = own.filter((n) => !skip.test(n))
+    return own.length - rest.length + ':' + rest.slice(0, 6).join('<')
+  }
+  const slowFile = process.env.METIS_QA_SLOW
+  let slowMs = 0
+  const read = fs.readFileSync
+  const look = () => { if (slowFile) try { slowMs = Number(read(slowFile, 'utf8')) || 0 } catch { slowMs = 0 } }
+  if (slowFile) setInterval(look, 200).unref()
+  const cell = new Int32Array(new SharedArrayBuffer(4))
+  const hang = () => { if (slowMs) { look(); if (slowMs) Atomics.wait(cell, 0, 0, slowMs) } }
+  const later = (run) => (slowMs ? new Promise((r) => setTimeout(r, slowMs)).then(run) : run())
+  const names = ['readFile', 'open', 'stat', 'lstat', 'readdir', 'access', 'realpath', 'writeFile', 'rename', 'copyFile', 'mkdir', 'unlink', 'rm', 'appendFile', 'write', 'writev', 'read', 'fsync', 'fdatasync', 'fstat', 'close', 'ftruncate', 'truncate', 'utimes', 'chmod', 'cp', 'rmdir', 'readlink', 'opendir', 'mkdtemp']
+  for (const n of names) {
+    const real = fs.promises[n]
+    if (typeof real !== 'function') continue
+    fs.promises[n] = function (path, ...rest) {
+      const at = performance.now()
+      const p = later(() => real.call(this, path, ...rest))
+      const end = () => note('async', n, path, at, performance.now() - at)
+      p.then(end, end)
+      return p
+    }
+    const cb = fs[n]
+    if (typeof cb === 'function') {
+      const custom = cb[require('node:util').promisify.custom]
+      fs[n] = function (path, ...rest) {
+        const at = performance.now()
+        const last = rest.at(-1)
+        if (typeof last === 'function') rest[rest.length - 1] = function (...a) { note('callback', n, path, at, performance.now() - at); return last.apply(this, a) }
+        if (slowMs) { setTimeout(() => cb.call(this, path, ...rest), slowMs); return }
+        return cb.call(this, path, ...rest)
+      }
+      Object.assign(fs[n], cb)
+      if (custom) fs[n][require('node:util').promisify.custom] = custom
+    }
+  }
+  {
+    // The event name of every audit record, as it reaches the disk.
+    for (const n of ['writeFileSync', 'appendFileSync', 'writeSync']) {
+      const real = fs[n]
+      fs[n] = function (path, data, ...rest) {
+        try {
+          const text = String(data)
+          if (text.includes('"seq":') && text.includes('"event":')) for (const l of text.split('\n')) { const e = /"event":"([^"]+)"/.exec(l); if (e) note('audit-event', e[1], '', performance.now(), 0) }
+        } catch {}
+        return real.call(this, path, data, ...rest)
+      }
+    }
+  }
+  for (const n of [...names, 'exists'].map((x) => `${x}Sync`)) {
+    const real = fs[n]
+    if (typeof real !== 'function') continue
+    fs[n] = Object.assign(function (path, ...rest) {
+      if (n === 'existsSync' && /[\\/](package\.json|app\.asar)$/.test(String(path))) return real.call(this, path, ...rest) // a packaged app never asks
+      const at = performance.now()
+      try { hang(); return real.call(this, path, ...rest) } finally { note('sync', n, String(path ?? '').slice(-60) + ' @' + who(), at, performance.now() - at) }
+    }, real)
+  }
+  let last = performance.now()
+  setInterval(() => { const now = performance.now(); if (now - last > 120) note('gap', 'main', '', last, now - last - 20); last = now }, 20)
+  require('node:module').syncBuiltinESMExports()
+  const { ipcMain } = require('electron')
+  const handle = ipcMain.handle.bind(ipcMain)
+  ipcMain.handle = (channel, fn) =>
+    handle(channel, async (...a) => {
+      const at = performance.now()
+      try { return await fn(...a) } finally { note('ipc', channel, '', at, performance.now() - at) }
+    })
+}
+
+// While <METIS_QA_TAB>.on exists: a CPU profile of main, saved when the file goes away.
+if (process.env.METIS_QA_TAB) {
+  const fs = require('node:fs')
+  const { Session } = require('node:inspector')
+  const flag = `${process.env.METIS_QA_TAB}.on`
+  const stat = fs.statSync
+  const save = fs.writeFileSync
+  const session = new Session()
+  session.connect()
+  session.post('Profiler.enable')
+  session.post('Profiler.setSamplingInterval', { interval: 500 })
+  let on = false
+  let n = 0
+  setInterval(() => {
+    let there = true
+    try { stat(flag) } catch { there = false }
+    if (there === on) return
+    on = there
+    if (on) session.post('Profiler.start')
+    else session.post('Profiler.stop', (_e, r) => { if (r) save(`${process.env.METIS_QA_TAB}.${++n}.cpuprofile`, JSON.stringify(r.profile)) })
+  }, 20).unref()
+}
+
 }

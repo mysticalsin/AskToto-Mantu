@@ -13,6 +13,7 @@ export interface DownloadOptions {
   /** Ahead of every download that has not begun. */
   first?: boolean
   maxBytes?: number
+  seen?: ContentVersion
 }
 
 const waiting: Array<() => Promise<void>> = []
@@ -106,7 +107,7 @@ export async function readClassed(
 ): Promise<ReadResult> {
   const read = (again: boolean): Promise<ReadResult> =>
     status === 'ok'
-      ? gateway.read(relPath, { again, maxBytes: options.maxBytes })
+      ? gateway.read(relPath, { again, maxBytes: options.maxBytes, seen: options.seen })
       : readDownloading(gateway, relPath, options)
   const first = await read(false)
   if (!isClosedFile(first)) return first

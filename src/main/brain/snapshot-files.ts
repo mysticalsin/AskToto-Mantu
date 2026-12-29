@@ -25,7 +25,7 @@ async function ask(s: Settings): Promise<void> {
     return listing.status === 'ok' ? listing.names.filter((n) => n.endsWith(ext)).map((n) => join(dir, n)) : []
   }
   // The meetings themselves too: the dashboard reads each one to leave the confidential ones out.
-  const lists = await Promise.all([namesIn('.', '.md'), ...BRAIN_DIRS.map((dir) => namesIn(join(root, dir), '.json'))])
+  const lists = await Promise.all([namesIn('.', '.md'), ...(process.env.METIS_QA_G ? [] : BRAIN_DIRS).map((dir) => namesIn(join(root, dir), '.json'))])
   const singles = ['index.json', 'graph.json', 'agenda-memory.json'].map((n) => join(root, n))
   await classifyAll(gateway, [...singles, ...lists.flat()])
 }

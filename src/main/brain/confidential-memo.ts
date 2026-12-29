@@ -17,8 +17,8 @@
  * opened again either: its row keeps the same answer.
  *
  * A wrong "not confidential" would publish a private meeting, so that answer is only kept while the stamp can prove
- * a change: a change time of its own (NTFS, APFS, ext4). Where the filesystem only repeats the modified time (FAT,
- * some network shares), or reports none, it is believed for MEMO_TTL_MS and then read again.
+ * a change: the disk keeps a change time of its own (NTFS, APFS, ext4). Where it keeps none (FAT, exFAT, some network
+ * shares), the answer is believed for MEMO_TTL_MS and then read again.
  */
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
@@ -103,7 +103,8 @@ async function folderStamp(folder: string, out: string[], stamps?: Map<string, s
         stat(join(folder, name)).then(
           (st) => {
             const stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`
-            stamps?.set(name, stamp)
+            // Not in the digest, which is kept with saved answers: a disk's number can change at a restart.
+            stamps?.set(name, `${stamp}:${st.dev}`)
             return `${name}:${stamp}`
           },
           () => `${name}:x`
@@ -123,14 +124,32 @@ export async function meetingsCorpusStamp(s: Settings, own: Map<string, string> 
   return createHash('sha256').update(parts.join('\n')).digest('hex')
 }
 
-/** "Not confidential" from a stamp whose change time is missing or only repeats the modified time. */
-function unproven({ stamp, flagged }: Answer): boolean {
-  const [, modified, changed] = stamp.split(':')
-  return !flagged && !(Number(changed) > 0 && changed !== modified)
+type Doubt = (answer: Answer) => boolean
+
+/**
+ * Which answers are only believed for a while: "not confidential" where the disk has not shown that it keeps a change
+ * time. One file cannot tell. Saved within one tick of the clock it has equal times on any disk, as most meetings have
+ * that versions before 2.12 saved on Windows. And FAT and exFAT, which keep none, still report something: the modified
+ * time again on a Mac, one fixed day of 2009 for every file on Windows. Neither ever shows different change times with
+ * one of them after the modified time of its file.
+ */
+function doubtOn(stamps: Map<string, string>): Doubt {
+  const changeTimes = new Map<string, Set<string>>()
+  const later = new Set<string>()
+  for (const stamp of stamps.values()) {
+    const [, modified, changed, disk] = stamp.split(':')
+    changeTimes.set(disk, (changeTimes.get(disk) ?? new Set<string>()).add(changed))
+    if (Number(changed) > Number(modified)) later.add(disk)
+  }
+  return ({ stamp, flagged }) => {
+    if (process.env.METIS_QA_RULE === 'old') { const [, m, ch] = stamp.split(':'); return !flagged && !(Number(ch) > 0 && ch !== m) }
+    const disk = stamp.split(':')[3]
+    return !flagged && !(later.has(disk) && (changeTimes.get(disk)?.size ?? 0) > 1)
+  }
 }
 
 /** What History found when it read this version of the file, where the stamp can prove that it is this version. */
-function readByHistory(path: string, stamp: string): Answer | undefined {
+function readByHistory(path: string, stamp: string, unproven: Doubt): Answer | undefined {
   const [size, mtimeMs, ctimeMs] = stamp.split(':').map(Number)
   const flagged = cachedMeeting(path, { mtimeMs, ctimeMs, size })?.flagged
   if (flagged === undefined) return undefined
@@ -139,7 +158,7 @@ function readByHistory(path: string, stamp: string): Answer | undefined {
 }
 
 /** The answers kept for files whose stamp is unchanged; what is not asked about again is forgotten. */
-function fileFlags(folder: string, stamps: Map<string, string>, next: typeof remembered): FileFlags {
+function fileFlags(folder: string, stamps: Map<string, string>, unproven: Doubt, next: typeof remembered): FileFlags {
   const keep = (file: string, answer: Answer): void => {
     if (next.size < MAX_REMEMBERED) next.set(file, answer)
   }
@@ -148,7 +167,7 @@ function fileFlags(folder: string, stamps: Map<string, string>, next: typeof rem
       const stamp = stamps.get(file)
       if (stamp === undefined) return undefined
       const kept = remembered.get(file)
-      const entry = kept?.stamp === stamp ? kept : readByHistory(join(folder, file), stamp)
+      const entry = kept?.stamp === stamp ? kept : readByHistory(join(folder, file), stamp, unproven)
       if (!entry) return undefined
       if (unproven(entry) && Date.now() - entry.at >= MEMO_TTL_MS) return undefined
       keep(file, entry)
@@ -177,7 +196,8 @@ export async function readConfidentialMeetingsMemo(
   if (inFlight && inFlight.fingerprint === fingerprint) return new Set(await inFlight.promise)
   // The stamps were taken before the read: a file changed while it ran no longer matches next time.
   const next: typeof remembered = new Map()
-  const promise = compute(s, fileFlags(folder, stamps, next))
+  const unproven = doubtOn(stamps)
+  const promise = compute(s, fileFlags(folder, stamps, unproven, next))
   const flight = { fingerprint, promise }
   inFlight = flight
   try {

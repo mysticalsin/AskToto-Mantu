@@ -118,4 +118,29 @@ function watch(log, entry, ask) {
   process.on('exit', report)
 }
 
-module.exports = { analyse, watch }
+/** Throwaway: one line with the stack for every stop of this process of 0.4 s or more. */
+function recordStops(file) {
+  const { appendFileSync } = require('node:fs')
+  const { Session } = require('node:inspector')
+  const session = new Session()
+  session.connect()
+  session.post('Profiler.enable')
+  session.post('Profiler.setSamplingInterval', { interval: SAMPLE_US })
+  session.post('Profiler.start')
+  let last = performance.now()
+  setInterval(() => {
+    const now = performance.now()
+    const gap = Math.round(now - last - 50)
+    last = now
+    if (gap < 400) return
+    const row = { at: Date.now(), upMs: Math.round(process.uptime() * 1000), gap }
+    session.post('Profiler.stop', (error, result) => {
+      session.post('Profiler.start')
+      last = performance.now()
+      const stalls = error ? String(error) : analyse(result.profile, { stallMs: 300, top: 3 }).stalls.slice(0, 3)
+      appendFileSync(file, `${JSON.stringify({ ...row, stalls })}\n`)
+    })
+  }, 50)
+}
+
+module.exports = { analyse, watch, recordStops }

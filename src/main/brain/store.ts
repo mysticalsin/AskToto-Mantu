@@ -259,7 +259,8 @@ export async function loadJsonBatch<T>(
       unanswered?.(rel)
       return null
     }
-    const read = await readClassed(gateway, path, fileClass.status)
+    const seen = process.env.METIS_QA_G && fileClass.status === 'ok' && !fileClass.isSymlink ? fileClass.version : undefined
+    const read = await readClassed(gateway, path, fileClass.status, { seen })
     if (read.status === 'missing') {
       deleteJsonCacheKey(p)
       return null

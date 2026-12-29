@@ -31,7 +31,7 @@
  */
 import { constants } from 'node:fs'
 import { lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { mapWithConcurrency } from '../concurrency'
 import { createAdmission, type Admission, type Lane } from './admission'
 import { createDatalessDetector, type ContentPresence, type DatalessDetector, type FileVersion } from './dataless'
@@ -125,6 +125,7 @@ export type HydrationProgress =
   | { state: 'failed'; status: Exclude<ReadResult['status'], 'ok'>; settled: Promise<void> }
 
 export interface ReadOptions extends RequestOptions {
+  seen?: ContentVersion
   /** A user-initiated open of this one file, or background-download.ts: skips the dataless check and reads it under a
    *  content permit, waiting for the download for up to a minute. Never for a listing or a search. */
   hydrate?: boolean
@@ -405,6 +406,7 @@ export function createStorageGateway({
   /** Recent reads that returned no content, by path. The TTL is constant, so insertion order is expiry order. */
   const failures = new Map<string, { result: Unread; expiresAt: number }>()
   let resolvedRoot: { root: string; real: string } | undefined
+  const parents = new Map<string, { real: string; until: number }>()
 
   function currentRoot(): { status: 'ok'; root: string } | StorageFailure {
     try {
@@ -559,8 +561,20 @@ export function createStorageGateway({
     base: string,
     path: string,
     request: Request,
-    { hydrate, onProgress, maxBytes }: ReadOptions
+    { hydrate, onProgress, maxBytes, seen }: ReadOptions
   ): Promise<LocalRead> {
+    if (seen && !hydrate && maxBytes === undefined) {
+      const dir = dirname(path)
+      let parent = parents.get(dir)
+      if (!parent || parent.until < performance.now()) {
+        const real = await resolveInside(base, dir, request)
+        if (real.status !== 'ok') return { result: real, rememberUnavailable: false }
+        parent = { real: real.value, until: performance.now() + 5_000 }
+        parents.set(dir, parent)
+      }
+      const bytes = await readShared(join(parent.real, basename(path)), seen, request)
+      return { result: bytes.status === 'ok' ? { status: 'ok', version: seen, bytes: bytes.value } : bytes, rememberUnavailable: false }
+    }
     const stated = await statFile(path, request)
     if (stated.status !== 'ok') return { result: stated, rememberUnavailable: stated.status === 'unavailable' }
     if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes <= 0))
