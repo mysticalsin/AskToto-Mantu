@@ -18,11 +18,17 @@ const calls = vi.hoisted(() => ({
   sync: 0,
   syncCalls: [] as Array<{ command: string; args: string[]; options: Record<string, unknown> }>,
   syncReply: null as string | null,
-  async: [] as Array<{ command: string; options: Record<string, unknown>; stdin: unknown[] }>,
+  async: [] as Array<{ command: string; options: Record<string, unknown> }>,
   reply: null as null | { err?: Error; stdout?: string },
   // A slow probe: while hold is set, async callbacks wait here until the test releases them.
   hold: false,
   pending: [] as Array<() => void>,
+  programs: [] as Array<{
+    stdout?: { emit: (event: string, value?: unknown) => boolean }
+    emit: (event: string, value?: unknown) => boolean
+  }>,
+  // Windows could not start the program: it has no output either.
+  cannotStart: false,
   warnings: [] as string[],
   // Stands in for a swap-back the file identity cannot see.
   pinnedStat: null as null | { path: string; stats: unknown },
@@ -40,6 +46,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
+  const { fakeProgram } = await import('../test-helpers/fake-program')
   return {
     ...actual,
     execFileSync: (command: string, args: string[], options: Record<string, unknown>) => {
@@ -49,18 +56,15 @@ vi.mock('node:child_process', async (importOriginal) => {
       if (calls.syncReply !== null) return calls.syncReply
       throw new Error('sync probe must not be used')
     },
-    execFile: (
-      command: string,
-      _args: string[],
-      options: Record<string, unknown>,
-      cb: (err: Error | null, stdout: string) => void
-    ) => {
-      const record = { command, options, stdin: [] as unknown[] }
-      calls.async.push(record)
-      const answer = (): void => cb(calls.reply?.err ?? null, calls.reply?.stdout ?? '')
+    spawn: (command: string, _args: string[], options: Record<string, unknown>) => {
+      calls.async.push({ command, options })
+      const { child, end } = fakeProgram()
+      if (calls.cannotStart) child.stdout = undefined
+      calls.programs.push(child)
+      const answer = (): void => end(calls.reply?.err ? null : (calls.reply?.stdout ?? ''))
       if (calls.hold) calls.pending.push(answer)
       else setImmediate(answer)
-      return { stdin: { on: () => undefined, end: (b: unknown) => record.stdin.push(b) } }
+      return child
     }
   }
 })
@@ -69,6 +73,7 @@ vi.mock('./logger', () => ({ mainLog: { warn: (message: string) => calls.warning
 
 import { AdminManagedCache } from './admin-managed-cache'
 import {
+  askAboutMachinePolicyEarly,
   isAdminManagedTrusted,
   isPathAdminOnlyWritableAsync,
   lockPathToCurrentUserWin32,
@@ -79,6 +84,7 @@ import {
   settleAclRefreshForTests,
   WINDOWS_POWERSHELL
 } from './win-security'
+import { systemToolEnv } from './windows-system-root'
 
 const REAL_PLATFORM = process.platform
 const setPlatform = (p: NodeJS.Platform): void =>
@@ -92,6 +98,8 @@ afterEach(() => {
   calls.reply = null
   calls.hold = false
   calls.pending = []
+  calls.programs = []
+  calls.cannotStart = false
   calls.warnings = []
   calls.pinnedStat = null
   calls.onSync = null
@@ -109,16 +117,35 @@ const userWritable = JSON.stringify({
 })
 
 describe('isPathAdminOnlyWritableAsync', () => {
-  it('probes through the async execFile with a bounded timeout, the path on stdin, and never the sync variant', async () => {
+  it('asks beside the main process with a time limit, without input to wait for, and never the sync variant', async () => {
     setPlatform('win32')
+    const limit = vi.spyOn(AbortSignal, 'timeout')
     calls.reply = { stdout: admin }
     await expect(isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')).resolves.toBe(true)
     expect(calls.sync).toBe(0)
     expect(calls.async).toHaveLength(1)
     expect(calls.async[0].command).toBe(WINDOWS_POWERSHELL)
-    expect(calls.async[0].options.timeout).toBeGreaterThan(0)
-    expect(calls.async[0].options.timeout).toBeLessThanOrEqual(8000)
-    expect(calls.async[0].stdin).toEqual([Buffer.from('C:\\Tools\\a.exe', 'utf8')])
+    expect(limit.mock.calls).toEqual([[8000]])
+    expect(calls.async[0].options.signal).toBe(limit.mock.results[0].value)
+    expect(calls.async[0].options.stdio).toEqual(['ignore', 'pipe', 'ignore'])
+    limit.mockRestore()
+  })
+
+  it('gives the question none of the person’s variables, asked either way', async () => {
+    setPlatform('win32')
+    vi.stubEnv('COMPLUS_Version', 'v0.0.0')
+    vi.stubEnv('COR_ENABLE_PROFILING', '1')
+    vi.stubEnv('PSModulePath', 'C:\\planted')
+    calls.reply = { stdout: admin }
+    calls.syncReply = admin
+    try {
+      expect(readAclForTest('C:\\Tools\\a.exe')).not.toBeNull()
+      await expect(isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')).resolves.toBe(true)
+      for (const { options } of [calls.syncCalls[0], calls.async[0]])
+        expect(options.env).toEqual({ ...systemToolEnv(), METIS_ACL_PATH: 'C:\\Tools\\a.exe' })
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 
   it('fails closed: a user-writable ACL, a probe error, a timeout and garbage output are all untrusted', async () => {
@@ -130,6 +157,50 @@ describe('isPathAdminOnlyWritableAsync', () => {
     calls.reply = { stdout: 'not json' }
     await expect(isPathAdminOnlyWritableAsync('C:\\x')).resolves.toBe(false)
     expect(calls.sync).toBe(0)
+  })
+
+  /** Asks, and gives the stand-in PowerShell to the test. */
+  function askHeld() {
+    setPlatform('win32')
+    calls.hold = true
+    const answer = isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')
+    return { answer, program: calls.programs[0] }
+  }
+
+  it('does not count what a PowerShell printed that then failed', async () => {
+    const { answer, program } = askHeld()
+    program.stdout?.emit('data', admin)
+    program.emit('exit', 1)
+    program.emit('close', 1)
+    await expect(answer).resolves.toBe(false)
+  })
+
+  it('answers at the time limit, also when PowerShell does not end', async () => {
+    const { answer, program } = askHeld()
+    program.stdout?.emit('data', admin)
+    program.emit('error', new Error('The operation was aborted')) // what spawn says at the limit; no end follows
+    await expect(answer).resolves.toBe(false)
+  })
+
+  it('does not wait for ever when the output of an ended PowerShell stays open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const { answer, program } = askHeld()
+      program.stdout?.emit('data', admin)
+      program.emit('exit', 0)
+      await vi.advanceTimersByTimeAsync(8000)
+      await expect(answer).resolves.toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hears the error of a PowerShell that Windows cannot start', async () => {
+    calls.cannotStart = true
+    const { answer, program } = askHeld()
+    // Nobody listening would make this an uncaught error of the app.
+    expect(() => program.emit('error', new Error('spawn EMFILE'))).not.toThrow()
+    await expect(answer).resolves.toBe(false)
   })
 
   it('runs file and folder probes concurrently (both start before either finishes)', async () => {
@@ -286,9 +357,11 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     resetAclMemoForTests()
     calls.sync = 0
     calls.syncReply = ''
+    const limit = vi.spyOn(AbortSignal, 'timeout')
     expect(read()).toBe(false)
     expect(calls.async).toHaveLength(1)
-    expect(calls.async[0].options.timeout).toBeGreaterThanOrEqual(20_000)
+    expect(limit.mock.calls).toEqual([[20_000]])
+    limit.mockRestore()
     at(6_000)
     expect(read()).toBe(false) // no second synchronous probe while that one runs
     calls.reply = { stdout: admin }
@@ -433,6 +506,69 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     expect(read()).toBe(false)
     expect(calls.sync).toBe(2)
     expect(calls.async).toHaveLength(0)
+  })
+
+  describe('the first question, asked while the app is still loading', () => {
+    beforeEach(() => {
+      resetAclMemoForTests()
+      calls.sync = 0
+    })
+    /** Asks; the answer comes after `meanwhile`. */
+    const ask = async (meanwhile?: () => void): Promise<void> => {
+      const asked = askAboutMachinePolicyEarly(file)
+      expect(calls.async).toHaveLength(1)
+      meanwhile?.()
+      calls.pending.splice(0).forEach((answer) => answer())
+      await asked
+    }
+
+    it.each([
+      ['a policy that counts', admin, true],
+      ['one that does not', userWritable, false]
+    ])('the first reader finds the answer and asks nothing itself: %s', async (_name, stdout, counts) => {
+      calls.reply = { stdout }
+      await ask()
+      expect(read()).toBe(counts)
+      expect(calls.sync).toBe(0)
+    })
+
+    it('without an answer the policy does not count, until the longer look in the background answers', async () => {
+      calls.reply = { err: new Error('timed out') }
+      await ask()
+      expect(read()).toBe(false)
+      calls.reply = { stdout: admin }
+      await release()
+      expect(read()).toBe(true)
+      expect(calls.sync).toBe(0)
+    })
+
+    it('an answer given while another file was at the path is thrown away, even once the first one is back', async () => {
+      const original: Stats = statSync(file)
+      calls.reply = { stdout: admin } // the other file's permissions
+      await ask(() => {
+        renameSync(file, `${file}.aside`)
+        writeFileSync(file, '{}')
+      })
+      renameSync(`${file}.aside`, file)
+      calls.pinnedStat = { path: file, stats: original }
+      calls.syncReply = userWritable
+      expect(read()).toBe(false)
+      expect(calls.sync).toBe(1)
+    })
+
+    it('a reader that could not wait keeps its own answer', async () => {
+      calls.reply = { stdout: admin }
+      calls.syncReply = userWritable
+      await ask(() => expect(read()).toBe(false))
+      expect(read()).toBe(false)
+    })
+
+    it('asks nothing without a file, and nothing on other systems', async () => {
+      await askAboutMachinePolicyEarly(join(dir, 'missing.json'))
+      setPlatform('linux')
+      await askAboutMachinePolicyEarly(file)
+      expect(calls.async).toHaveLength(0)
+    })
   })
 
   it('under the 60 s content cache: no synchronous probe for an unchanged file, one after a change', () => {

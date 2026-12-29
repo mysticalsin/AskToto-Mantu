@@ -1,4 +1,5 @@
 import { execFileSyncNoShellOutput } from './infra/process/exec-file'
+import { localKeystoreEnabled } from './secrets'
 
 const SECURITY = '/usr/bin/security'
 const TIMEOUT_MS = 2_000
@@ -22,7 +23,7 @@ export function setKeychainReaderForTests(reader: KeychainReader | null): void {
 }
 
 function skipped(): boolean {
-  return process.env.ASKTOTO_LOCAL_KEYSTORE === '1' || process.platform !== 'darwin'
+  return process.platform !== 'darwin' || localKeystoreEnabled()
 }
 
 function clean(value: string | null): string | undefined {

@@ -16,11 +16,12 @@
 // Windows ACL probes shell out to powershell / icacls. Off win32 the policy file still has to be
 // root-owned and not group- or world-writable before it is trusted.
 
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
-import { system32Path } from './windows-system-root'
+import { devEnv } from './dev-env'
+import { programDataPath, system32Path, systemToolEnv } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
 import { policyText } from './policy-text'
@@ -34,13 +35,15 @@ import { policyText } from './policy-text'
  *  no main-process module spells a bare 'powershell.exe'. */
 export const WINDOWS_POWERSHELL = system32Path('WindowsPowerShell\\v1.0\\powershell.exe')
 const ICACLS = system32Path('icacls.exe')
+const ACL_PROBE_ENV = systemToolEnv()
+const PROGRAM_DATA = programDataPath()
 
 /** Single source of truth for the machine-wide org-policy managed-config path (was duplicated across
- *  store.ts / auth.ts / transcripts.ts). */
+ *  store.ts / auth.ts / transcripts.ts). On Windows only a development run follows the ProgramData variable: a person
+ *  can set it, and an installed app would then look past the company's file. */
 export function adminManagedConfigPath(): string {
   if (process.platform === 'darwin') return '/Library/Application Support/Métis/managed-config.json'
-  if (process.platform === 'win32')
-    return join(process.env.ProgramData || 'C:\\ProgramData', 'Métis', 'managed-config.json')
+  if (process.platform === 'win32') return join(devEnv('ProgramData') || PROGRAM_DATA, 'Métis', 'managed-config.json')
   return '/etc/asktoto/managed-config.json'
 }
 
@@ -102,16 +105,14 @@ export function readAclForTest(path: string): AclProbe | null {
 /** What the probe prints instead of an ACL when AppLocker or WDAC restricts PowerShell. */
 const CONSTRAINED_LANGUAGE_MARKER = 'METIS_ACL_CONSTRAINED_LANGUAGE'
 
-/** Path bytes enter through stdin so no Windows path can become PowerShell source text. The first line
+/** The path comes in a variable, so no Windows path can become PowerShell source text. The first line
  *  names a restricted shell before the .NET calls below fail there without saying why. */
 const ACL_PROBE_SCRIPT = `
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit }
 $ErrorActionPreference='Stop'
 $env:PSModulePath=$PSHOME+'\\Modules'
 Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
-$inputBytes = New-Object System.IO.MemoryStream
-[Console]::OpenStandardInput().CopyTo($inputBytes)
-$path = [Text.Encoding]::UTF8.GetString($inputBytes.ToArray())
+$path = $env:METIS_ACL_PATH
 try {
   $a = Get-Acl -LiteralPath $path
   function SidOf($ref){ try { return $ref.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return $ref.Value } }
@@ -132,8 +133,10 @@ try {
   $out | ConvertTo-Json -Compress -Depth 5
 } catch { '' }`
 
-/** The executable and module path are pinned to the same Windows PowerShell installation. */
-export function aclProbeCommand(path: string): { command: string; args: string[]; input: Buffer } {
+type AclProbeCommand = { command: string; args: string[]; env: Record<string, string> }
+/** The executable and module path are pinned to the same Windows PowerShell installation, and none of the person's
+ *  variables reach it. */
+export function aclProbeCommand(path: string): AclProbeCommand {
   return {
     command: WINDOWS_POWERSHELL,
     args: [
@@ -142,7 +145,7 @@ export function aclProbeCommand(path: string): { command: string; args: string[]
       '-EncodedCommand',
       Buffer.from(ACL_PROBE_SCRIPT, 'utf16le').toString('base64')
     ],
-    input: Buffer.from(path, 'utf8')
+    env: { ...ACL_PROBE_ENV, METIS_ACL_PATH: path }
   }
 }
 
@@ -196,9 +199,9 @@ function readAcl(path: string): AclProbe | null {
   const spec = aclProbeCommand(path)
   try {
     const output = execFileSync(spec.command, spec.args, {
-      input: spec.input,
+      env: spec.env,
       encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 8000,
       windowsHide: true
     })
@@ -215,19 +218,20 @@ const ACL_ASYNC_TIMEOUT_MS = 8000
 // waiting longer in the background.
 const ACL_BACKGROUND_TIMEOUT_MS = 20_000
 
-/** Same probe as `readAcl`, but through the async `execFile`: the Electron main thread is never blocked. */
+/** Same probe as `readAcl`, but the Electron main thread is never blocked. PowerShell gets no input: it would wait for
+ *  the end of it, and a main process that is still loading cannot send that. */
 function readAclAsync(path: string, timeout = ACL_ASYNC_TIMEOUT_MS): Promise<AclProbe | null> {
-  const spec = aclProbeCommand(path)
+  const { command, args, env } = aclProbeCommand(path)
   return new Promise((resolve) => {
     try {
-      const child = execFile(
-        spec.command,
-        spec.args,
-        { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
-        (err, stdout) => resolve(err ? null : parseProbeOutput(String(stdout)))
-      )
-      child.stdin?.on('error', () => undefined)
-      child.stdin?.end(spec.input)
+      const signal = AbortSignal.timeout(timeout)
+      const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'ignore'], signal, windowsHide: true })
+      let output = ''
+      child.on('error', () => resolve(null)) // also at the time limit, even when PowerShell does not end
+      child.on('close', (code) => resolve(code === 0 ? parseProbeOutput(output) : null))
+      // The signal ends with PowerShell. If something else still holds its output open, 'close' would never come.
+      child.on('exit', () => setTimeout(() => resolve(null), timeout).unref())
+      child.stdout?.setEncoding('utf8').on('data', (text: string) => (output += text)) // none when it cannot start
     } catch {
       resolve(null)
     }
@@ -380,19 +384,37 @@ function aclTrusted(path: string, st: Stats): boolean {
       return known.trusted
     }
   }
-  const acl = readAcl(path)
+  return keepVerdict(path, st, readAcl(path), now)
+}
+
+/** Judges the first answer about the file `st` describes, and keeps it for the next readers. */
+function keepVerdict(path: string, st: Stats, acl: AclProbe | null, at: number): boolean {
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
   const trusted = acl ? evaluateAclTrust(acl) : false
   const unread = acl === null
   const { dev, ino, mtimeMs, ctimeMs, size } = st
-  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now, unread }
+  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at, unread }
   if (unread) {
-    aclMemo.askedAt = now
+    aclMemo.askedAt = at
     warnUnread(path)
     refreshAclVerdict(aclMemo)
   }
   return trusted
+}
+
+/**
+ * The first question about the machine policy, asked while the app is still loading: PowerShell needs from a quarter of
+ * a second to several seconds, and the first reader would hold the main process for all of it. Never rejects.
+ */
+export async function askAboutMachinePolicyEarly(path: string = adminManagedConfigPath()): Promise<void> {
+  const st = process.platform === 'win32' ? regularFile(path) : null
+  if (!st) return
+  const at = Date.now()
+  const acl = await readAclAsync(path)
+  // The question went by path, so it counts only when the same file is still there. Who asked meanwhile knows more.
+  const now = await lstat(path).catch(() => null)
+  if (!aclMemo && now && sameTrustedAdminSnapshot(st, now)) keepVerdict(path, st, acl, at)
 }
 
 /**
@@ -470,14 +492,18 @@ export function posixAdminFileTrusted(st: {
   return st.uid === 0 && st.isFile() && !st.isSymbolicLink() && (st.mode & 0o022) === 0
 }
 
-export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
-  let st: Stats
+function regularFile(path: string): Stats | null {
   try {
-    st = lstatSync(path)
+    const st = lstatSync(path)
+    return st.isFile() && !st.isSymbolicLink() ? st : null
   } catch {
-    return false // absent → no policy to honor; returning true here reopens the stat→read race
+    return null
   }
-  if (st.isSymbolicLink() || !st.isFile()) return false
+}
+
+export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
+  const st = regularFile(path)
+  if (!st) return false // absent → no policy to honor; returning true here reopens the stat→read race
   if (process.platform !== 'win32') {
     const trusted = posixAdminFileTrusted(st)
     if (!trusted) warnUntrusted(path)

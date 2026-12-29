@@ -1775,7 +1775,7 @@ export interface ProfileRecoveryResult {
 
 /** Azure AD (Entra) sign-in. Restricts the app to the org's Microsoft domain and ties users to Dust. */
 export interface AuthStatus {
-  configured: boolean // true once AZURE_CLIENT_ID/AZURE_TENANT_ID/ASKTOTO_ALLOWED_DOMAIN are set
+  configured: boolean // true once a client, a tenant and a domain to sign in with are known
   signedIn: boolean
   email?: string
   name?: string

@@ -29,7 +29,7 @@
     "src/renderer/src/lib/right-edge/contrast.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 923,
+    "src/main/auth.ts": 920,
     "src/main/brain/agenda-memory.ts": 1031,
     "src/main/brain/corrections.ts": 1561,
     "src/main/brain/ingest.ts": 2671,

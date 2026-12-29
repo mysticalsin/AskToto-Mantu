@@ -12,7 +12,9 @@ vi.mock('./logger', () => ({
 }))
 vi.mock('./win-security', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./win-security')>()),
-  readTrustedAdminManaged: vi.fn(() => null)
+  readTrustedAdminManaged: vi.fn(() =>
+    JSON.stringify({ azure: { clientId: 'synthetic-client', tenantId: TENANT, allowedDomain: 'mantu.com' } })
+  )
 }))
 
 const TENANT = '00000000-0000-4000-8000-000000000001'
@@ -52,15 +54,11 @@ describe('packaged macOS SSO session persistence via login-Keychain master key',
     Object.defineProperty(process, 'platform', { value: 'darwin' })
     delete process.env.ASKTOTO_LOCAL_KEYSTORE
     process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
-    vi.stubEnv('AZURE_CLIENT_ID', 'synthetic-client')
-    vi.stubEnv('AZURE_TENANT_ID', TENANT)
-    vi.stubEnv('ASKTOTO_ALLOWED_DOMAIN', 'mantu.com')
   })
 
   afterEach(() => {
     Object.defineProperty(process, 'platform', realPlatform)
     delete process.env.ASKTOTO_MAC_KEYCHAIN_KEY
-    vi.unstubAllEnvs()
     vi.restoreAllMocks()
     rmSync(root, { recursive: true, force: true })
   })

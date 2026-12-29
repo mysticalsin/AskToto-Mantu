@@ -21,7 +21,7 @@ import {
 } from 'electron'
 import { join, dirname } from 'node:path'
 import { applyLowSpecChromiumSwitches } from './low-spec-switches'
-import { guardLaunch } from './launch-guard'
+import { guardLaunch, machinePolicyAsked } from './launch-guard'
 import { registerAppTray } from './tray/tray-registry'
 import {
   applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
@@ -1603,26 +1603,6 @@ conversation.init({
   transcribe: commandSpeech.transcribeCommandSpeech
 })
 installAsrVocabularySnapshot()
-voiceActions = createVoiceActionsRuntime({
-  qaIdentity: QA_IDENTITY_BUILD,
-  getSettings,
-  requireAuth,
-  authority: inputSessionAuthority,
-  activation: commandMicActivationAuthority,
-  mainFrame: currentMainActivationFrame,
-  window: () => win,
-  onboardingActive: onboardingExclusiveLive,
-  availability: commandMicAvailability,
-  parakeet: { refreshPresence, ensure: ensureParakeetModel, release: parakeetRelease },
-  speechBusy: () => isMeetingListening() || importJobs?.hasMemoryHeavyWork() === true,
-  revealOwner: createOwnerReveal({ ensureWindow, reveal }),
-  turns: createMainVoiceTurns({
-    commandControl,
-    authority: inputSessionAuthority,
-    window: () => win,
-    onOutcome: (outcome, turnId) => voiceActions?.notifyOutcome(outcome, turnId)
-  })
-})
 const meetingMicCaptureAuthority = new MeetingMicCaptureAuthority({
   currentState: () => ({
     mainWebContentsId: win && !win.isDestroyed() ? win.webContents.id : null,
@@ -8306,13 +8286,33 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
       const speechPackBoot = prepareSpeechPackRuntime(resourcesRoot, app.isPackaged)
       speechPackBoot.catch(() => undefined)
-      await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
+      await Promise.all([machinePolicyAsked, migrateSettingsFileOnBoot()]) // G09: bounded, neither rejects; before anything reads or saves a setting
       const { packageRuntimeContract, verifiedPackageContract } = await speechPackBoot
       commandControl.initialize(powerMonitor, initLogging, mainLog)
       // Capture admission remains closed unless both suspend and lock-screen invalidation are observed.
       installInputPowerLifecycleHooks()
       installScreenObservationSignals(powerMonitor, screen, screenObservation, mainLog) // lock/sleep/display drop captures
-      voiceActions?.start()
+      voiceActions = createVoiceActionsRuntime({
+        qaIdentity: QA_IDENTITY_BUILD,
+        getSettings,
+        requireAuth,
+        authority: inputSessionAuthority,
+        activation: commandMicActivationAuthority,
+        mainFrame: currentMainActivationFrame,
+        window: () => win,
+        onboardingActive: onboardingExclusiveLive,
+        availability: commandMicAvailability,
+        parakeet: { refreshPresence, ensure: ensureParakeetModel, release: parakeetRelease },
+        speechBusy: () => isMeetingListening() || importJobs?.hasMemoryHeavyWork() === true,
+        revealOwner: createOwnerReveal({ ensureWindow, reveal }),
+        turns: createMainVoiceTurns({
+          commandControl,
+          authority: inputSessionAuthority,
+          window: () => win,
+          onOutcome: (outcome, turnId) => voiceActions?.notifyOutcome(outcome, turnId)
+        })
+      })
+      voiceActions.start()
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
       if (process.platform === 'win32') {

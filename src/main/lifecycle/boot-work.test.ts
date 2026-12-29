@@ -328,6 +328,18 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(asrIpcBeforePrime).not.toMatch(/\.primeBundledStatus\(/)
   })
 
+  it('has the answer about the company policy before it makes the first thing that reads a setting', () => {
+    expect(bootCallback).toBeDefined()
+    const waits = findAll(
+      bootCallback!,
+      (node) => ts.isAwaitExpression(node) && node.getText(indexSource).includes('machinePolicyAsked')
+    )
+    expect(waits).toHaveLength(1)
+    const voice = findAll(indexSource, (node) => isCallTo(node, 'createVoiceActionsRuntime'))
+    expect(voice).toHaveLength(1)
+    expect(voice[0].getStart(indexSource)).toBeGreaterThan(waits[0].getEnd())
+  })
+
   it('opens the gate on the boot window, and binds shown state and visibility for every overlay', () => {
     expect(bootCallback).toBeDefined()
     expect(findAll(bootCallback!, (node) => isCallTo(node, 'bootWork.releaseAfterFirstShow'))).toHaveLength(1)

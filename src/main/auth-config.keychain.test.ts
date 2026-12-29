@@ -139,9 +139,7 @@ describe('Keychain Entra config (FR-1)', () => {
       if (service === 'METIS_AZURE_TENANT_ID') return TENANT
       return 'keychain.example'
     })
-    vi.mocked(readTrustedAdminManaged).mockReturnValue(
-      azure(MANAGED_CLIENT, MANAGED_TENANT, 'managed.example')
-    )
+    vi.mocked(readTrustedAdminManaged).mockReturnValue(azure(MANAGED_CLIENT, MANAGED_TENANT, 'managed.example'))
     setSettings({
       azureClientId: SETTINGS_CLIENT,
       azureTenantId: SETTINGS_TENANT,
@@ -178,6 +176,23 @@ describe('Keychain Entra config (FR-1)', () => {
 
     setSettings({ azureClientId: '', azureTenantId: '', azureAllowedDomain: '' })
     expect(readConfig()).toMatchObject({ clientId: LKG_CLIENT, allowedDomain: 'lkg.example' })
+  })
+
+  it('a shipped app asks the Keychain whatever the local keystore variable says', async () => {
+    const keychain = await import('./auth-keychain')
+    keychain.setKeychainReaderForTests(
+      (service) =>
+        ({ METIS_AZURE_CLIENT_ID: CLIENT, METIS_AZURE_TENANT_ID: TENANT, METIS_ALLOWED_DOMAIN: DOMAIN })[service] ??
+        null
+    )
+    const { readConfig } = await read()
+    process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
+    ;(app as { isPackaged?: boolean }).isPackaged = true
+    try {
+      expect(readConfig()).toMatchObject({ clientId: CLIENT, tenantId: TENANT, allowedDomain: DOMAIN })
+    } finally {
+      delete (app as { isPackaged?: boolean }).isPackaged
+    }
   })
 
   it('does not call the reader when the local keystore is forced or the platform is not macOS', async () => {
@@ -440,10 +455,12 @@ describe('Keychain Entra config (FR-1)', () => {
   it('redacts ids from an error without eating short or dotted lookalikes', async () => {
     const { redactSecretConfig } = await import('./auth-keychain')
     const dotted = 'client.id.example'
-    expect(redactSecretConfig(`clientXidXexample ${dotted} ${TENANT.toUpperCase()}`, {
-      clientId: dotted,
-      tenantId: TENANT
-    })).toBe('clientXidXexample [redacted] [redacted]')
+    expect(
+      redactSecretConfig(`clientXidXexample ${dotted} ${TENANT.toUpperCase()}`, {
+        clientId: dotted,
+        tenantId: TENANT
+      })
+    ).toBe('clientXidXexample [redacted] [redacted]')
     expect(redactSecretConfig('a short id stays', { clientId: 'a', tenantId: 'short' })).toBe('a short id stays')
   })
 
@@ -485,9 +502,7 @@ describe('Keychain Entra config (FR-1)', () => {
 
 describe('execFileSyncNoShellOutput', () => {
   it('returns empty stdout when the tool fails, times out, or is missing', async () => {
-    const actual = await vi.importActual<typeof import('./infra/process/exec-file')>(
-      './infra/process/exec-file'
-    )
+    const actual = await vi.importActual<typeof import('./infra/process/exec-file')>('./infra/process/exec-file')
     const run = actual.execFileSyncNoShellOutput
     expect(typeof run).toBe('function')
     const options = { shell: false as const, timeout: 2_000, windowsHide: true as const }

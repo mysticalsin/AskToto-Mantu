@@ -1,6 +1,7 @@
 import { url as inspectorUrl } from 'node:inspector'
 import type { Settings } from '@shared/ipc'
 import { readKeychainAzure } from './auth-keychain'
+import { devEnv } from './dev-env'
 import { mainLog } from './logger'
 import { getSettings } from './store'
 
@@ -67,6 +68,13 @@ export function managedDocumentClaimsAzure(raw: string): boolean {
     return false
   }
 }
+
+/** The triple from variables, for a development run only: they outrank company policy, and a person can set them. */
+export const envAzure = (): Partial<AzureConfig> => ({
+  clientId: devEnv('AZURE_CLIENT_ID'),
+  tenantId: devEnv('AZURE_TENANT_ID'),
+  allowedDomain: devEnv('ASKTOTO_ALLOWED_DOMAIN')
+})
 
 export function readSettingsAzure(settings?: Settings): Partial<AzureConfig> {
   try {
@@ -157,8 +165,8 @@ function noteUnusableAdminAzure(): void {
 }
 
 /**
- * Env, then admin managed-config, then the build-time default, then Keychain, then Settings, then sticky LKG.
- * A per-user file cannot supply Entra fields. An unusable admin azure block is absent.
+ * Env (a development run only), then admin managed-config, then the build-time default, then Keychain, then Settings,
+ * then sticky LKG. A per-user file cannot supply Entra fields. An unusable admin azure block is absent.
  */
 export function rankAzureConfig(input: AzureRankInput): RankedAzure | null {
   const env = usableAzureConfig(input.env)
@@ -225,11 +233,7 @@ export function resolveLeaseConfig(
 ): AzureConfig | null {
   return (
     rankAzureConfig({
-      env: {
-        clientId: process.env.AZURE_CLIENT_ID,
-        tenantId: process.env.AZURE_TENANT_ID,
-        allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
-      },
+      env: envAzure(),
       ...managedRankFields(JSON.stringify(admin), JSON.stringify(user)),
       embedded: embeddedAzure(),
       keychain: readKeychainAzure,

@@ -9,6 +9,10 @@
 import { url as inspectorUrl } from 'node:inspector'
 import { adminFlag } from './auth-enforcement'
 import { QA_IDENTITY_BUILD } from './qa-identity'
+import { askAboutMachinePolicyEarly } from './win-security'
+
+/** Asked with the first lines of the app. index.ts makes nothing that reads a setting before it is answered. */
+export const machinePolicyAsked = askAboutMachinePolicyEarly()
 
 const REFUSED_SWITCHES = [
   'remote-debugging-port',
