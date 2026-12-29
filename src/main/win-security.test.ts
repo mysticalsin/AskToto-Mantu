@@ -122,6 +122,7 @@ const USERS = 'S-1-5-32-545'
 const AUTH_USERS = 'S-1-5-11'
 const EVERYONE = 'S-1-1-0'
 const ATTACKER = 'S-1-5-21-111-222-333-1005' // a normal domain/local user RID
+const writtenByAPerson = JSON.stringify({ owner: ATTACKER, aces: [{ sid: ATTACKER, rights: FULL, type: 'Allow' }] })
 
 describe('ACL probe transport and parser', () => {
   it('passes a quoted Unicode path as data to a pinned encoded command', () => {
@@ -133,7 +134,9 @@ describe('ACL probe transport and parser', () => {
     const script = Buffer.from(spec.args[3], 'base64').toString('utf16le')
     expect(script).not.toContain(path)
     // A cmdlet would load a module, from a place that has to be trusted first.
-    expect(script).not.toMatch(/\b[A-Z][a-z]+-[A-Z][a-z]+\b/)
+    expect(script).not.toMatch(/\b[A-Z][A-Za-z]+-[A-Z][A-Za-z]+\b/)
+    // Asked by path, the permissions could be those of another file than the content.
+    expect(script).toContain('$acl = $file.GetAccessControl()')
   })
 
   it('accepts a real SID and a single complete ACE', () => {
@@ -396,7 +399,7 @@ describe('readTrustedAdminManagedBytes — bounded raw bytes from one trusted fi
     setPlatform('win32')
     mkdirSync(tmpDir, { recursive: true })
     writeFileSync(file, '{"allowedProviders":[]}')
-    managedBytesRace.aclOutput = JSON.stringify({ owner: ATTACKER, aces: [] })
+    managedBytesRace.aclOutput = writtenByAPerson
     probes.count = 0
     resetAclMemoForTests()
 
@@ -415,7 +418,7 @@ describe('readTrustedAdminManagedBytes — bounded raw bytes from one trusted fi
     expect(isAdminManagedTrusted(file)).toBe(true)
     expect(probes.count).toBe(1)
 
-    managedBytesRace.aclOutput = JSON.stringify({ owner: ATTACKER, aces: [] })
+    managedBytesRace.aclOutput = writtenByAPerson
     await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
     expect(probes.count).toBe(2)
 
@@ -578,7 +581,13 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
       text = readTrustedAdminManaged(file)
     }
     expect(text).toBe('{"requireAuth":true,"note":"é"}')
-  }, 60_000)
+    // One byte above 1 MB: who may write it is told, but no content is vouched for.
+    writeFileSync(file, Buffer.alloc(1_048_577, 0x20))
+    await vi.waitFor(
+      () => expect(readAclForTest(file)).toEqual({ owner: ADMINS, aces: expect.arrayContaining([expect.anything()]) }),
+      { timeout: 40_000, interval: 500 }
+    )
+  }, 100_000)
 
   // Everything there may be read by ALL APPLICATION PACKAGES, a name that Windows does not turn back into a SID.
   it('knows the programs and folders of Windows as writable by administrators only', async () => {

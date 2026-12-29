@@ -464,8 +464,8 @@ function warnUntrusted(path: string): void {
   if (warnedUntrusted) return
   warnedUntrusted = true
   log.warn(
-    `[win-security] ignoring machine managed-config at ${path}: not admin-owned or writable by ` +
-      `non-privileged users. Deploy it via an elevated installer/GPO so it is owned by ` +
+    `[win-security] ignoring machine managed-config at ${path}: not admin-owned, writable by ` +
+      `non-privileged users, or larger than 1 MB. Deploy it via an elevated installer/GPO so it is owned by ` +
       `SYSTEM/Administrators with no Users-write ACE.`
   )
 }
