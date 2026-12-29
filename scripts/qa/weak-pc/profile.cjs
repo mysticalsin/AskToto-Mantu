@@ -2,7 +2,7 @@
 // A frozen or busy PC on a hosted runner leaves nothing to look at afterwards, so each process writes one line when the
 // runner asks. Never before: reading the profiler starts it again, and that walks the whole heap. Done every 30 s in
 // five processes at once, it was itself the longest freeze a run showed.
-const { statSync } = require('node:fs')
+const { stat } = require('node:fs/promises')
 const { basename } = require('node:path')
 
 const SAMPLE_US = 5000
@@ -100,20 +100,17 @@ function watch(log, entry, ask) {
       })
     })
   }
-  const asked = () => {
-    try {
-      return statSync(ask).mtimeMs
-    } catch {
-      return 0
-    }
+  let answered
+  const look = async () => {
+    const asked = await stat(ask).then(
+      (file) => file.mtimeMs,
+      () => 0
+    )
+    if (answered !== undefined && asked !== answered) report()
+    answered = asked
+    setTimeout(look, 1000).unref()
   }
-  let answered = asked()
-  setInterval(() => {
-    const at = asked()
-    if (at === answered) return
-    answered = at
-    report()
-  }, 1000).unref()
+  look()
   // A block that never ends, or a process ended by force before it was asked, leaves no line.
   process.on('exit', report)
 }

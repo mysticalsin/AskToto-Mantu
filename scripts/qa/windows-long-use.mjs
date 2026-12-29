@@ -83,8 +83,9 @@ export function overLimit(figures) {
   })
 }
 
-export function figureText({ what, value, unit, target, limit }) {
+export function figureText({ what, value, unit, where, target, limit }) {
   const bounds = [
+    where,
     target === undefined ? null : `target ${target}`,
     limit === undefined && target === undefined ? null : `limit ${limit ?? target * HARD}`
   ].filter(Boolean)
@@ -194,31 +195,45 @@ const MEASURE = `window.__measure = (type, seen, timeoutMs) => new Promise((done
 })`
 
 // FREEZE_PROBE of measure-weak-pc.mjs, started again before each row: the longest gap between frames, and the longest
-// wait for a cheap call into the main process (`call`).
+// wait for a cheap call into the main process (`call`), each with the time it ended.
 export const freezeProbe = (call) => `(() => {
   if (window.__freeze) window.__freeze.on = false
   const w = (window.__freeze = { frame: 0, call: 0, since: null, on: true })
+  const seen = (kind, ms) => { if (ms > w[kind]) { w[kind] = ms; w[kind + 'At'] = new Date().toISOString() } }
   let last = performance.now()
-  const tick = (t) => { if (!w.on) return; w.frame = Math.max(w.frame, t - last); last = t; requestAnimationFrame(tick) }
+  const tick = (t) => { if (!w.on) return; seen('frame', t - last); last = t; requestAnimationFrame(tick) }
   requestAnimationFrame(tick)
   ;(async () => {
     while (w.on) {
       w.since = performance.now()
       await ${call}
-      w.call = Math.max(w.call, performance.now() - w.since)
+      seen('call', performance.now() - w.since)
       w.since = null
       await new Promise((r) => setTimeout(r, 100))
     }
   })()
 })()`
 const PROBE = freezeProbe('window.toto.getSettings()')
-// A call still waiting counts for as long as it has waited: a main process that never answers is the worst freeze.
-export const FROZEN =
-  'window.__freeze ? Math.round(Math.max(window.__freeze.frame, window.__freeze.call, window.__freeze.since === null ? 0 : performance.now() - window.__freeze.since)) : null'
-
+// The longest stop of these kinds, and what it was until when, to find it in the app's own log. A call still waiting
+// counts for as long as it has waited: a main process that never answers is the worst freeze.
+const longestStop = (...kinds) => `(() => {
+  const w = window.__freeze
+  if (!w) return null
+  const waiting = w.since === null ? 0 : performance.now() - w.since
+  const stops = {
+    frame: { ms: w.frame, where: 'between two frames, until ' + w.frameAt },
+    call:
+      waiting > w.call
+        ? { ms: waiting, where: 'the main process, still not answering' }
+        : { ms: w.call, where: 'the main process, until ' + w.callAt }
+  }
+  return ${JSON.stringify(kinds)}.map((kind) => stops[kind]).sort((a, b) => b.ms - a.ms)[0]
+})()`
+export const FROZEN = longestStop('frame', 'call')
 // The main process alone, for a page behind another window: it draws no frames there, and that is no freeze.
-export const MAIN_FROZEN =
-  'window.__freeze ? Math.round(Math.max(window.__freeze.call, window.__freeze.since === null ? 0 : performance.now() - window.__freeze.since)) : null'
+export const MAIN_FROZEN = longestStop('call')
+// The window alone, for the dashboard: its page has no call to the main process.
+const WINDOW_FROZEN = longestStop('frame')
 
 // When the bar became usable, on the computer's clock. `late` says it was there before anyone could look.
 const USABLE = `window.__usable ??= new Promise((done) => {
@@ -506,8 +521,11 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
     check(Number.isFinite(value), `${what}: could not be measured`)
     result.figures.push({ what, value: Math.round(value * 100) / 100, unit, target, limit })
   }
-  const freeze = async (result, target, limit, page = session.page()) =>
-    figure(result, 'longest freeze', (await page.evaluate(FROZEN)) ?? NaN, 'ms', target, limit)
+  const freeze = async (result, target, limit, what = 'longest freeze', page = session.page(), probe = FROZEN) => {
+    const stop = await page.evaluate(probe)
+    figure(result, what, Math.round(stop?.ms ?? NaN), 'ms', target, limit)
+    result.figures.at(-1).where = stop.where
+  }
 
   /** From a real input to the first painted frame where `seen` is true, in seconds, on the page's own clock. */
   async function timed(what, seen, act, { on = 'pointerdown', timeoutMs = 30_000, page = session.page() } = {}) {
@@ -842,7 +860,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
             check(ms !== null, `the Intelligence tab did not show ${shown} in 60 s`)
             figure(result, what, ms / 1000, 's', 1)
           }
-          figure(result, 'longest freeze on the Intelligence tab', (await tab.evaluate(FROZEN)) ?? NaN, 'ms', 200)
+          await freeze(result, 200, undefined, 'longest freeze on the Intelligence tab', tab)
           await evaluate(
             `addEventListener('pointerdown', (e) => (window.__pressedAt = performance.timeOrigin + e.timeStamp), { capture: true, once: true }), 1`
           )
@@ -890,8 +908,15 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
               check(!/Something went wrong/i.test(text), `the page ${label} shows "Something went wrong"`)
               result.pictures.push(await picture(`dashboard ${label}`, dash))
             }
-            figure(result, 'longest freeze on the dashboard', (await dash.evaluate(FROZEN)) ?? NaN, 'ms', 200)
-            figure(result, 'longest stop of the main process with it', (await evaluate(MAIN_FROZEN)) ?? NaN, 'ms', 200)
+            await freeze(result, 200, undefined, 'longest freeze on the dashboard', dash, WINDOW_FROZEN)
+            await freeze(
+              result,
+              200,
+              undefined,
+              'longest stop of the main process with it',
+              session.page(),
+              MAIN_FROZEN
+            )
             return 'the tab showed its counts and its button, and every page showed what the store holds'
           } finally {
             await dash.evaluate('setTimeout(() => window.close(), 50), 1').catch(() => {})
