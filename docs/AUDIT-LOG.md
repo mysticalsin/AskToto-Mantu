@@ -19,10 +19,10 @@ short list below.
 
 The records the app writes over and over while somebody works first wait for the disk to answer one small
 question, a few milliseconds on a healthy disk. A disk can stop answering for seconds at any moment, and a
-write at that moment would stop the whole app with it. These are AI calls, screen readings, reading and
-searching History, the memory's work in the background, the speaking key, and the app's notes about its own
-start and stalls. `MAY_WAIT` in `src/main/logger.ts` names each one; a name that is not on that list never
-waits on a healthy disk.
+write at that moment would stop the whole app with it. These are AI calls, screen readings, listing History
+and moving inside it, the memory's work in the background, the speaking key, and the app's notes about its
+own start and stalls. `MAY_WAIT` in `src/main/logger.ts` names each one; a name that is not on that list
+never waits on a healthy disk.
 
 While the disk hangs, so that a question of the app waits for a tenth of a second or more, every record
 waits in memory, in order and with the time it happened. They are written once it answers, after about five
