@@ -121,6 +121,7 @@ import {
   McpDisconnectPayloadSchema,
   McpPushPayloadSchema,
   McpConnectionKindSchema,
+  afterDisconnect,
   type McpConnection,
   type McpConnectionKind,
   LicenseActivatePayloadSchema,
@@ -6243,10 +6244,7 @@ function registerIpc(): void {
     const keyRemoved = releaseBrainConnection(connectionId)
     // Clears a leftover refresh file when one exists. Current connectors store an API key only.
     const refreshRemoved = clearMcpRefreshToken(connectionId)
-    const s = getSettings()
-    setSettings({
-      mcpConnections: s.mcpConnections.map((c) => (c.id === connectionId ? { ...c, connected: false, tools: [] } : c))
-    })
+    setSettings({ mcpConnections: afterDisconnect(getSettings().mcpConnections, parsed.data) })
     auditLog('mcp.disconnected', { connectionId, keyFileRemoved: keyRemoved, refreshFileRemoved: refreshRemoved })
     // Don't falsely report a clean disconnect when a secret is still on disk — the connection is marked
     // off, but the user needs to know a file survived so they can remove it manually.

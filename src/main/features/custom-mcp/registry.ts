@@ -210,30 +210,6 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         return { ok: true, registration: all[index] } as const
       }),
 
-    /** Binds a registration to the admin catalog id it was drafted from. An invalid id is not stored. */
-    setCatalogId: (id: string, catalogId: string): Promise<Registration | null> =>
-      serialized(async () => {
-        if (!CUSTOM_MCP_CATALOG_ID.test(catalogId)) return null
-        const key = currentKey()
-        if (!key) return null
-        const all = await load(key)
-        const index = all.findIndex((row) => row.id === id)
-        if (index < 0) return null
-        const current = all[index]
-        if (!current) return null
-        // A catalog id is chosen once, when the registration is drafted. It is not retargeted.
-        if (current.catalogId) return current
-        let next: Registration
-        try {
-          next = RegistrationSchema.parse({ ...current, catalogId, updatedAt: now() })
-        } catch {
-          return null
-        }
-        all[index] = next
-        await save(key, all)
-        return next
-      }),
-
     /** Removes the registration and its stored secret. Another scope's id is simply not found. */
     remove: (id: string): Promise<boolean> =>
       serialized(async () => {

@@ -299,7 +299,11 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     return updated ? { ok: true, server: toView(updated) } : fail('not_found')
   }
 
-  async function draft(payload: CustomMcpDraftPayload): Promise<CustomMcpResponse<{ server: CustomMcpView }>> {
+  /** `catalogId` comes from the company's list, never from the page. It is saved with the row, so a failed first check keeps it. */
+  async function draft(
+    payload: CustomMcpDraftPayload,
+    catalogId?: string
+  ): Promise<CustomMcpResponse<{ server: CustomMcpView }>> {
     if (!deps.registry.scopeKey()) return fail('auth_required')
     await deps.refreshPolicy?.()
     const policy = deps.policy()
@@ -335,6 +339,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     if (payload.auth.type === 'entra' ? !!secret : payload.auth.type !== 'none' && !secret) return fail('invalid_input')
     const created = await deps.registry.create({
       label: payload.label,
+      ...(catalogId ? { catalogId } : {}),
       transport: payload.transport,
       auth: payload.auth,
       state: 'probing',
@@ -395,7 +400,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     const requested = input.allowedTools
       ? [...new Set(input.allowedTools)]
       : reg.tools.map((t) => t.name).filter((name) => toolRule(reg, policy, name) === null)
-    if (requested.length === 0) return fail('invalid_input')
+    if (requested.length === 0) {
+      return input.allowedTools ? fail('invalid_input') : fail('policy_blocked', 'customMcp.toolNotListed')
+    }
     const known = new Set(reg.tools.map((t) => t.name))
     if (requested.length > policy.maxTools || requested.some((name) => !known.has(name)))
       return fail('tool_not_allowed')

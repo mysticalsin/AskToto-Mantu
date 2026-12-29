@@ -95,6 +95,54 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
     })
   })
 
+  it('keeps the catalog id through a failed first check, and offers the server again once the company moved it', async () => {
+    const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+    let url = 'https://tiles.example/mcp'
+    bootstrapCustomMcp({
+      ipcMain: { handle: (channel, fn) => void handlers.set(channel, fn as never) },
+      assertMainWindow: () => undefined,
+      requireAuth: () => true,
+      ownerSession: {
+        currentOwnerKey: () => 'a'.repeat(64),
+        currentTenantKey: () => 'b'.repeat(64),
+        onRevoked: vi.fn()
+      } as never,
+      userDataPath: () => '/nonexistent-test-dir',
+      stopOwnServers,
+      policy: () => readCustomMcpPolicy(admin({ servers: [{ url, label: 'Refs', catalog: 'spotlight-ref' }] }), null),
+      wire: { listTools: async () => Promise.reject(new Error('offline')), callTool: vi.fn() },
+      store: createMemoryCustomMcpStore(),
+      secrets: { has: () => false, get: () => null, set: vi.fn(), clear: vi.fn() } as never,
+      confirm: { issue: vi.fn() } as never,
+      catalogRevision: () => 1
+    })
+    const catalog = async () => (await handlers.get('custom-mcp:catalog')!({})) as { entries: Array<{ key: string }> }
+    const connect = async () =>
+      handlers.get('custom-mcp:draft-from-catalog')!(
+        {},
+        { key: (await catalog()).entries[0]!.key, auth: { type: 'none' } }
+      )
+
+    expect(await connect()).toEqual({ ok: false, error: 'probe_failed' })
+    expect(await handlers.get('custom-mcp:list')!({})).toMatchObject({
+      servers: [{ state: 'draft', catalogId: 'spotlight-ref' }]
+    })
+    expect(await catalog()).toMatchObject({
+      entries: [{ added: true }],
+      ownServersRule: 'customMcp.serverNotListed'
+    })
+
+    url = 'https://moved.example/mcp'
+    expect((await catalog()).entries[0]).not.toHaveProperty('added')
+    await connect()
+    expect(await handlers.get('custom-mcp:list')!({})).toMatchObject({
+      servers: [
+        { state: 'policy_blocked', target: 'tiles.example' },
+        { state: 'draft', target: 'moved.example', catalogId: 'spotlight-ref' }
+      ]
+    })
+  })
+
   it("asks the policy again each time for the rule against a person's own servers, and closes when it cannot", async () => {
     let policy = (): CustomMcpPolicy => readCustomMcpPolicy(null, null)
     const wired = boot(() => policy())

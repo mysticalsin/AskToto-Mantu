@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Database, Link2, PlugZap, Puzzle, Server } from 'lucide-react'
 import { HUBSPOT_MCP_ENDPOINT, lastSyncLabel } from '@shared/brain-connectors'
 import type { PublicSettings } from '@shared/ipc'
+import { afterDisconnect, type McpConnection } from '@shared/mcp-connections'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import { CONNECTOR_TABS, type ConnectorTab, defaultConnectorTab, nextConnectorTab } from './custom-connectors'
@@ -383,15 +384,13 @@ export function CustomConnectionCard({
       ''
     )
 
-  const disconnectCustom = async (id: string): Promise<void> => {
+  // A row that is off can go. Without that it would count towards the limit of saved connections for good.
+  const disconnectCustom = async (row: McpConnection): Promise<void> => {
+    const done = { connectionId: row.id, remove: !row.connected }
     setError(null)
     try {
-      await window.toto.mcpDisconnect({ connectionId: id })
-      await patch({
-        mcpConnections: settings.mcpConnections.map((row) =>
-          row.id === id ? { ...row, connected: false, tools: [] } : row
-        )
-      })
+      await window.toto.mcpDisconnect(done)
+      await patch({ mcpConnections: afterDisconnect(settings.mcpConnections, done) })
     } catch {
       setError(FAILED)
     }
@@ -417,21 +416,27 @@ export function CustomConnectionCard({
             {row.label} · {rule ? 'Blocked by your organisation' : row.connected ? 'Connected' : 'Disconnected'} ·{' '}
             {lastSyncLabel(row.lastSyncAt)}
           </span>
-          {row.connected ? (
-            <button type="button" className={secondary} onClick={() => void disconnectCustom(row.id)}>
-              Disconnect
-            </button>
-          ) : !rule && (row.commandArgv?.length ?? 0) > 0 ? (
+          <span className="flex shrink-0 gap-2">
             <button
               type="button"
-              data-connect-row={row.id}
               className={secondary}
-              disabled={busy}
-              onClick={() => void reconnect(row)}
+              disabled={busy && !row.connected}
+              onClick={() => void disconnectCustom(row)}
             >
-              Connect
+              {row.connected ? 'Disconnect' : 'Remove'}
             </button>
-          ) : null}
+            {!row.connected && !rule && (row.commandArgv?.length ?? 0) > 0 ? (
+              <button
+                type="button"
+                data-connect-row={row.id}
+                className={secondary}
+                disabled={busy}
+                onClick={() => void reconnect(row)}
+              >
+                Connect
+              </button>
+            ) : null}
+          </span>
         </div>
       ))}
       {rule ? null : (

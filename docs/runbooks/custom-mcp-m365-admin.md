@@ -10,13 +10,14 @@ How an administrator decides which **custom MCP servers** (tool servers) Métis 
   block.
 
 With a `customMcp` block only the servers on its list run, a person's own included. The form is closed and names the
-rule. A server added earlier is not asked any more. A local program that still runs stops when that page opens or the
-coach looks for its sources. The same holds while the company's file is there but cannot be used.
+rule. A server added earlier is not asked any more, and can only be disconnected and removed. A local program that still
+runs stops when that page opens or the coach looks for its sources. The same holds while the company's file is there but
+cannot be used.
 
 Polo, Odoo, HubSpot, Spotlight Ref and Pipedream have rows of their own on that page and are not part of this rule.
 `egressAllowlist` decides which hosts they can reach.
 
-To allow no tool server at all:
+To allow no custom MCP server at all:
 
 ```json
 { "customMcp": { "allow": false } }
@@ -71,7 +72,7 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
 | `label` | Optional per entry: the name people see, 1 to 60 characters. Without it a server is shown by its host, and a local program as "This device". |
 | `catalog` | Optional per entry, for two built-in uses: `spotlight-ref` (sales references for the coach) and `company-brain` (company pages for Ask and History). Leave it out for any other server. |
-| `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
+| `tools` | Only these tool names. For an https server it is optional, and absent means every tool the server lists. **For a local program it is needed**: absent means none, and **Review and turn on** answers `customMcp.toolNotListed`. |
 | `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Read`, `Calendars.Read`, `Files.Read`, or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
 | `m365.enabled` | Parsed and ignored by the interface (default `false`). It does not open a connect card. A `sharePoint` key is invalid. |
 | `allowedHosts` | Optional host restriction on top of the egress guard. |
@@ -131,9 +132,13 @@ or turn off Use for Ask for a tool.
 
 - Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three in
   parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript, including a
-  typed question asked during a live meeting, do not use research tools. Results reach the model under their own
+  typed question asked during a live meeting, do not use research tools. What is on the screen is never sent, and a
+  question about it ("What does this slide say?") is not sent either. Results reach the model under their own
   "connected research tools" header, cited by source, not as past meetings. Microsoft Graph is not called for an Ask.
   The model never chooses or triggers tool calls.
+- Any change of the `customMcp` block asks people to press **Review and turn on** again for the servers they use. When you
+  change the address, the path or the arguments of an entry, the server they had is blocked, and they press **Connect**
+  again.
 - Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
 - Tools that change something wait for the owner's confirmation card; they are never research tools.
 - Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors

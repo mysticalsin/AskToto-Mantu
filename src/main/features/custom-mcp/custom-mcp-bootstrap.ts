@@ -136,7 +136,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   registerMcpEffectClassifier('custom', (input) => service.classify(input))
   const draftFromCatalog = createCatalogDraft({
     policy,
-    draft: (input) => service.draft(input),
+    draft: service.draft,
     registry,
     hasSecret: (id) => secrets.has(id)
   })

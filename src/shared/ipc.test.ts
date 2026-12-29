@@ -551,6 +551,13 @@ describe('McpTestConnectionPayloadSchema / McpSaveConnectionPayloadSchema / McpD
     expect(McpSaveConnectionPayloadSchema.safeParse({ ...base, label: 'Polo Pre-Sales' }).success).toBe(true)
   })
 
+  it("knows no server of a person's own: those have a way in of their own, which asks the company's rule", () => {
+    const own = { connectionId: 'c-aabbccddeeff0011', endpointUrl: 'https://x.example.test/mcp', apiKey: 'k' }
+    expect(McpTestConnectionPayloadSchema.safeParse(own).success).toBe(false)
+    expect(McpSaveConnectionPayloadSchema.safeParse({ ...own, label: 'Notes' }).success).toBe(false)
+    expect(McpDisconnectPayloadSchema.safeParse(own).success).toBe(true)
+  })
+
   it('Disconnect only requires a connectionId', () => {
     expect(McpDisconnectPayloadSchema.safeParse({ connectionId: 'odoo' }).success).toBe(true)
     expect(McpDisconnectPayloadSchema.safeParse({}).success).toBe(false)

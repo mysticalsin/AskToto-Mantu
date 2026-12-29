@@ -26,7 +26,7 @@ const NODE_SCRIPT = /\.(?:mjs|cjs|js)$/i
 export interface CatalogDraftDeps {
   policy(): CustomMcpPolicy
   draft: CustomMcpService['draft']
-  registry: Pick<CustomMcpRegistry, 'list' | 'setCatalogId'>
+  registry: Pick<CustomMcpRegistry, 'list'>
   /** Repeat drafts build the same view the service would. Absent means no stored secret. */
   hasSecret?(id: string): boolean
 }
@@ -56,16 +56,21 @@ function tileTarget(server: PolicyServer): string | null {
   return httpsHost(server.url)
 }
 
-function tileAuth(server: PolicyServer): CustomMcpCatalogEntry['auth'] {
-  if (server.kind === 'command') return 'none'
-  return server.scopes?.length === 1 ? 'entra' : 'choose'
+/** The sign-in the company decided by naming one scope. A scope Métis cannot sign in to, like one of Graph, decides nothing. */
+function decidedAuth(server: PolicyServer): CustomMcpAuth | null {
+  if (server.kind !== 'url' || server.scopes?.length !== 1) return null
+  const parsed = CustomMcpAuthSchema.safeParse({ type: 'entra', scope: server.scopes[0] })
+  return parsed.success ? parsed.data : null
 }
 
-/** Is this approved server already among the person's servers? Main built its transport, so it compares exactly. */
-function isAdded(server: PolicyServer, registered: readonly Pick<Registration, 'transport'>[]): boolean {
-  const own = JSON.stringify(transportFor(server))
-  return registered.some((row) => JSON.stringify(row.transport) === own)
+function tileAuth(server: PolicyServer): CustomMcpCatalogEntry['auth'] {
+  if (server.kind === 'command') return 'none'
+  return decidedAuth(server) ? 'entra' : 'choose'
 }
+
+/** Is this row the server as the company approves it now? Main built its transport, so it compares exactly. */
+const isRowOf = (server: PolicyServer, row: Pick<Registration, 'transport'>): boolean =>
+  JSON.stringify(row.transport) === JSON.stringify(transportFor(server))
 
 function toEntry(server: PolicyServer): CustomMcpCatalogEntry | null {
   const target = tileTarget(server)
@@ -88,7 +93,7 @@ export function catalogEntries(
   const entries: CustomMcpCatalogEntry[] = []
   for (const server of admittedServers(policy)) {
     const entry = toEntry(server)
-    if (entry) entries.push(isAdded(server, registered) ? { ...entry, added: true } : entry)
+    if (entry) entries.push(registered.some((row) => isRowOf(server, row)) ? { ...entry, added: true } : entry)
   }
   return entries
 }
@@ -103,8 +108,9 @@ export function transportFor(server: PolicyServer): CustomMcpTransport {
   return { kind: 'stdio', executable: server.path, args, env: {} }
 }
 
-function preferred(rows: readonly Registration[], catalogId: string): Registration | null {
-  const matches = rows.filter((row) => row.catalogId === catalogId)
+/** The row drafted from this catalog entry. One from before the company changed the entry is blocked for good. */
+function preferred(rows: readonly Registration[], server: PolicyServer, catalogId: string): Registration | null {
+  const matches = rows.filter((row) => row.catalogId === catalogId && isRowOf(server, row))
   return matches.find((row) => row.state === 'enabled') ?? matches[0] ?? null
 }
 
@@ -113,10 +119,8 @@ function draftAuth(
   input: CustomMcpDraftFromCatalogPayload
 ): { auth: CustomMcpAuth; secret?: string } | null {
   if (server.kind === 'command') return { auth: { type: 'none' } }
-  if (server.scopes?.length === 1) {
-    const auth = { type: 'entra' as const, scope: server.scopes[0] }
-    return CustomMcpAuthSchema.safeParse(auth).success ? { auth } : null
-  }
+  const decided = decidedAuth(server)
+  if (decided) return { auth: decided }
   const parsed = CustomMcpAuthSchema.safeParse(input.auth)
   if (!parsed.success || parsed.data.type === 'entra') return null
   if (parsed.data.type === 'none' || input.secret === undefined) return { auth: parsed.data }
@@ -149,16 +153,11 @@ export function createCatalogDraft(deps: CatalogDraftDeps) {
     if (!server) return refused('not_found')
     const catalogId = server.catalog && CUSTOM_MCP_CATALOG_ID.test(server.catalog) ? server.catalog : undefined
     if (catalogId) {
-      const existing = preferred(await deps.registry.list(), catalogId)
+      const existing = preferred(await deps.registry.list(), server, catalogId)
       if (existing) return { ok: true, server: toView(existing, hasSecret) }
     }
     const payload = draftPayload(server, input)
-    if (!payload) return refused('invalid_input')
-    const drafted = await deps.draft(payload)
-    if (!drafted.ok || !catalogId) return drafted
-    const saved = await deps.registry.setCatalogId(drafted.server.id, catalogId)
-    if (!saved) return refused('not_found')
-    return { ok: true, server: toView(saved, hasSecret) }
+    return payload ? deps.draft(payload, catalogId) : refused('invalid_input')
   }
   return (input: CustomMcpDraftFromCatalogPayload) => {
     const job = tail.then(() => run(input))

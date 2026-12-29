@@ -9,6 +9,7 @@ vi.mock('react', async (original) =>
 
 const ID = 'c-aabbccddeeff0011'
 const connect = vi.fn()
+const disconnect = vi.fn()
 const catalog = vi.fn()
 const mounted: Array<{ unmount(): void }> = []
 
@@ -31,9 +32,10 @@ function settings(connected: boolean): PublicSettings {
 
 beforeEach(() => {
   connect.mockReset()
+  disconnect.mockReset().mockResolvedValue({ ok: true })
   catalog.mockReset().mockResolvedValue({ ok: true, entries: [] })
   vi.stubGlobal('window', {
-    toto: { brainCustomConnect: connect, mcpDisconnect: vi.fn(), customMcp: { catalog } }
+    toto: { brainCustomConnect: connect, mcpDisconnect: disconnect, customMcp: { catalog } }
   })
 })
 
@@ -59,7 +61,7 @@ describe("a person's own servers and the company's rule", () => {
   it('has the form while the company says nothing about tool servers', async () => {
     const mount = await card(false)
     expect(mount.all().filter((e) => e.type === 'input').length).toBeGreaterThan(3)
-    expect(buttons(mount)).toEqual(['Connect', 'Connect'])
+    expect(buttons(mount)).toEqual(['Remove', 'Connect', 'Connect'])
     expect(mount.text()).toContain('Disconnected')
   })
 
@@ -69,7 +71,7 @@ describe("a person's own servers and the company's rule", () => {
     expect(mount.text()).toContain('Your organisation decides which tool servers can be used')
     expect(mount.text()).toContain('customMcp.serverNotListed')
     expect(mount.all().filter((e) => e.type === 'input')).toEqual([])
-    expect(buttons(mount)).toEqual([])
+    expect(buttons(mount)).toEqual(['Remove'])
     expect(mount.text()).toContain('Blocked by your organisation')
   })
 
@@ -105,5 +107,18 @@ describe('a saved local program row', () => {
     mounted.push(card)
     expect(card.all().filter((e) => e.props['data-connect-row'] === ID)).toHaveLength(0)
     expect(card.text()).toContain('Disconnect')
+  })
+
+  it.each([
+    ['Disconnect', true, [{ ...settings(false).mcpConnections[0] }]],
+    ['Remove', false, []]
+  ])('%s asks main and shows the list that main saved', async (name, connected, rows) => {
+    const patch = vi.fn()
+    const card = mountComponent(CustomConnectionCard, { settings: settings(connected), patch })
+    mounted.push(card)
+    card.one((e) => e.type === 'button' && textOf(e) === name, name).props.onClick()
+    await card.settle()
+    expect(disconnect.mock.calls).toEqual([[{ connectionId: ID, remove: !connected }]])
+    expect(patch).toHaveBeenCalledWith({ mcpConnections: rows })
   })
 })

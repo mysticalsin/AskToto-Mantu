@@ -68,6 +68,11 @@ export interface BrainConnectorIpcDeps {
   newId?: () => string
 }
 
+async function refusedByCompany(deps: BrainConnectorIpcDeps): Promise<{ ok: false; error: string } | null> {
+  const rule = await deps.ownServersRule()
+  return rule ? { ok: false, error: `Blocked by your organisation. (rule: ${rule})` } : null
+}
+
 export function releaseBrainConnection(connectionId: string): boolean {
   stopLocalProgram(connectionId)
   return clearMcpApiKey(connectionId)
@@ -130,8 +135,8 @@ export function registerBrainConnectorIpc(deps: BrainConnectorIpcDeps): void {
     if (!deps.requireAuth()) return { ok: false, error: SIGN_IN }
     const parsed = CustomPayload.safeParse(payload)
     if (!parsed.success) return { ok: false, error: 'Enter a name and an https server URL.' }
-    const rule = await deps.ownServersRule()
-    if (rule) return { ok: false, error: `Blocked by your organisation. (rule: ${rule})` }
+    const refused = await refusedByCompany(deps)
+    if (refused) return refused
     let input: CustomConnectInput = parsed.data
     if (parsed.data.connectionId) {
       const saved = deps.getSettings().mcpConnections.find((row) => row.id === parsed.data.connectionId)
@@ -157,6 +162,9 @@ export function registerBrainConnectorIpc(deps: BrainConnectorIpcDeps): void {
       ...(deps.spawn ? { spawn: deps.spawn } : {})
     })
     if (!result.ok) return result
+    // Connecting takes seconds. A rule that arrived meanwhile counts, and asking for it has stopped the program.
+    const refusedMeanwhile = await refusedByCompany(deps)
+    if (refusedMeanwhile) return refusedMeanwhile
     const local = (result.entry.commandArgv?.length ?? 0) > 0
     // The row says Connected only while its own program is alive. A save that does not happen
     // stops that program, and no other row's program is touched.

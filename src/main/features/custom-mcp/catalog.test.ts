@@ -62,9 +62,10 @@ function registryFor() {
 function harness(initial: CustomMcpPolicy) {
   let current = initial
   const registry = registryFor()
-  const draft = vi.fn(async (payload: CustomMcpDraftPayload) => {
+  const draft = vi.fn(async (payload: CustomMcpDraftPayload, catalogId?: string) => {
     const created = await registry.create({
       label: payload.label,
+      ...(catalogId ? { catalogId } : {}),
       transport: payload.transport,
       auth: payload.auth,
       state: 'draft',
@@ -76,20 +77,7 @@ function harness(initial: CustomMcpPolicy) {
       policyDigest: 'd'
     })
     if (!created.ok) return { ok: false as const, error: created.error }
-    return {
-      ok: true as const,
-      server: {
-        id: created.registration.id,
-        label: created.registration.label,
-        transport: created.registration.transport.kind,
-        target: 'stub',
-        authType: created.registration.auth.type,
-        hasSecret: false,
-        state: created.registration.state,
-        health: created.registration.health,
-        tools: []
-      }
-    }
+    return { ok: true as const, server: toView(created.registration, () => false) }
   })
   const run = createCatalogDraft({ policy: () => current, draft, registry, hasSecret: () => false })
   return { draft, registry, run, setPolicy: (next: CustomMcpPolicy) => (current = next) }
@@ -278,18 +266,40 @@ describe('draft from a catalog key', () => {
 
   it('returns the existing registration for a second catalog draft and does not draft again', async () => {
     const policy = policyFrom(rich)
-    const { run, draft, registry } = harness(policy)
-    const setCatalogId = vi.spyOn(registry, 'setCatalogId')
+    const { run, draft } = harness(policy)
     const key = catalogEntries(policy).find((entry) => entry.catalogId === 'spotlight-ref')?.key
     if (!key) throw new Error('missing catalog key')
     const first = await run({ key })
     if (!first.ok) throw new Error('first draft failed')
     const second = await run({ key })
-    expect(draft).toHaveBeenCalledTimes(1)
-    expect(setCatalogId).toHaveBeenCalledTimes(1)
-    expect(setCatalogId).toHaveBeenCalledWith(first.server.id, 'spotlight-ref')
+    expect(draft.mock.calls.map((call) => call[1])).toEqual(['spotlight-ref'])
     expect(second).toMatchObject({ ok: true, server: { id: first.server.id, catalogId: 'spotlight-ref' } })
     expect(first.server.catalogId).toBe('spotlight-ref')
+  })
+
+  it('drafts anew when the company changed the server behind a catalog id', async () => {
+    const at = (url: string) => policyFrom({ servers: [{ url, label: 'Company brain', catalog: 'company-brain' }] })
+    const { run, draft, registry, setPolicy } = harness(at('https://old.example/mcp'))
+    const connect = (policy: CustomMcpPolicy) => {
+      setPolicy(policy)
+      return run({ key: catalogEntries(policy)[0]!.key, auth: { type: 'none' } })
+    }
+    await connect(at('https://old.example/mcp'))
+    const moved = await connect(at('https://new.example/mcp'))
+    expect(moved).toMatchObject({ ok: true, server: { target: 'new.example', catalogId: 'company-brain' } })
+    expect(draft).toHaveBeenCalledTimes(2)
+    expect((await registry.list()).map((row) => row.catalogId)).toEqual(['company-brain', 'company-brain'])
+    expect(await connect(at('https://new.example/mcp'))).toEqual(moved)
+    expect(draft).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves the sign-in to the person when the only scope is one nobody signs in to here', async () => {
+    const policy = policyFrom({ servers: [{ url: 'https://tiles.example/mcp', scopes: ['Files.Read'] }] })
+    const { run, draft } = harness(policy)
+    const [entry] = catalogEntries(policy)
+    expect(entry?.auth).toBe('choose')
+    expect(await run({ key: entry!.key, auth: { type: 'bearer' }, secret: SECRET })).toMatchObject({ ok: true })
+    expect(draft.mock.calls[0]?.[0]).toMatchObject({ auth: { type: 'bearer' }, secret: SECRET })
   })
 
   it('drafts one registration when two calls for the same catalog id overlap', async () => {
@@ -376,15 +386,13 @@ describe('draft from a catalog key', () => {
       stdioExecutables: [{ path: PATH, sha256: HASH }],
       servers: [{ command: { path: PATH, sha256: HASH, args: [ARG] }, catalog: 'local-pin', label: 'Local pin' }]
     })
-    const { run, draft, registry } = harness(policy)
-    const setCatalogId = vi.spyOn(registry, 'setCatalogId')
+    const { run, draft } = harness(policy)
     const key = catalogEntries(policy)[0]?.key
     if (!key) throw new Error('missing local key')
     const first = await run({ key, auth: { type: 'bearer' }, secret: SECRET })
     if (!first.ok) throw new Error('draft failed')
     expect(draft.mock.calls[0]?.[0].auth).toEqual({ type: 'none' })
     expect(draft.mock.calls[0]?.[0].secret).toBeUndefined()
-    expect(setCatalogId).toHaveBeenCalledWith(first.server.id, 'local-pin')
     expect(first.server.catalogId).toBe('local-pin')
     expect(first.server.target).toBe('local process: server')
     const shown = JSON.stringify(first.server)

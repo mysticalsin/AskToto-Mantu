@@ -105,7 +105,7 @@ PowerShell is blocked too, what depends on those answers stops working.
 | Setting in `locked` | The control is greyed, often with "Managed by your organization" | |
 | On-device speech blocked | "On-device speech is turned off by your organization." | |
 | Sign-in from another organisation | "That account is outside your organization." | `auth.denied` |
-| Tool server not on the company's list | "Blocked by your organisation." with the rule name. Under Connections, "Your organisation decides which tool servers can be used" | the rule name, such as `customMcp.notConfigured`, for a server from the list |
+| Tool server not on the company's list | "Blocked by your organisation." with the rule name. Under Connections, "Your organisation decides which tool servers can be used" | `custom_mcp.call` with `policy_blocked`, for a call that was refused. The rule name stands on screen only |
 
 The audit log is described in [AUDIT-LOG.md](AUDIT-LOG.md).
 

@@ -20,7 +20,8 @@ The Connections section has five data rows:
   list behind an explicit advanced confirm. It starts on Connect and stops on Disconnect, one program
   per connection. Connecting one never stops another. A row says Connected only while its own program
   runs: when that program exits, that row is saved Disconnected. It does not start when the app opens
-  or when settings load, and after a relaunch a saved row reads Disconnected.
+  or when settings load, and after a relaunch a saved row reads Disconnected. A disconnected row has
+  **Remove**, and a local program also **Connect**.
 
 A last-sync line is shown on each card. Disconnect clears the live connection. Meeting notes and
 brain pages already saved from a retired connector stay on disk.
@@ -39,12 +40,14 @@ brain pages already saved from a retired connector stay on disk.
 - Without a `customMcp` block in a managed file, all of the above holds: adding a server is the person's choice.
 - With one, or when the company's file cannot be used, only the servers on the company's list run. Under Add custom MCP
   one sentence takes the place of the form and names the rule. A row saved earlier says "Blocked by your organisation"
-  and keeps only Disconnect.
-- Main decides. It refuses Connect, also for a saved row, leaves these servers out of the coach's sources, and stops a
-  local program that still runs.
+  and has only Disconnect, or Remove once it is off.
+- Main decides. It refuses Connect, also for a saved row and when the rule arrives while it connects, and leaves these
+  servers out of the coach's sources. A local program that still runs stops when this page opens or the coach looks for
+  its sources: nothing asks for the rule in between.
 - The approved servers stand below that sentence, one tile each: the name, where it runs, a token field only when the
   company left the sign-in open, and **Connect**. After Connect the tile is gone, and the server waits in the list for
   **Review and turn on**. The page sends only the key of the tile. Main takes the address or the command from the policy.
+- When the company changes the address or the command of a server, the one a person had is blocked and the tile is back.
 
 ## Retired
 

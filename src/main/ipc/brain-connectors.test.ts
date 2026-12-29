@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BRAIN_CONNECTOR_IPC } from '@shared/brain-connectors'
 import type { McpConnection } from '@shared/mcp-connections'
 import type { StdioSpawn } from '../features/custom-mcp'
-import { isLocalProgramRunning, stopLocalProgram } from '../features/brain-connections/connect'
+import { isLocalProgramRunning, onLocalProgramExit, stopLocalProgram } from '../features/brain-connections/connect'
 import { crash, scriptedChild } from '../features/brain-connections/local-program.fixtures'
 import { readSavedBrainConnection } from '../features/brain-connections/read-live'
 import { idleLocalPrograms, migrateLegacyBidstackConnection } from '@shared/settings-migrations'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { registerBrainConnectorIpc, type BrainConnectorIpcDeps } from './brain-connectors'
 
 const spy = vi.spyOn(process, 'once')
@@ -43,7 +44,7 @@ function harness(opts: {
   spawns: unknown[]
   setMcpApiKey?: () => void
   firstId?: number
-  rule?: string
+  rule?: () => string | null
 }) {
   let rows: McpConnection[] = opts.rows ?? []
   const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<any>>()
@@ -63,7 +64,12 @@ function harness(opts: {
     setMcpApiKey: opts.setMcpApiKey ?? (() => undefined),
     connectMcp: vi.fn(async () => ({ ok: true, tools: [] })),
     auditLog: () => undefined,
-    ownServersRule: async () => opts.rule ?? null,
+    // As the real one: whoever asks while there is a rule stops what still runs.
+    ownServersRule: async () => {
+      const rule = opts.rule?.() ?? null
+      if (rule) onLocalProgramExit()
+      return rule
+    },
     spawn,
     newId: () => ids[made++ % ids.length] as string
   }
@@ -81,7 +87,7 @@ describe('Connect while the company decides which tool servers run', () => {
 
   it('starts no program, asks no server and saves nothing', async () => {
     const program = scriptedChild('Alpha')
-    const h = harness({ spawns: [program.spawn], rule: 'customMcp.serverNotListed' })
+    const h = harness({ spawns: [program.spawn], rule: () => 'customMcp.serverNotListed' })
     expect(await h.connect()).toEqual(REFUSED)
     expect(await h.connect({ endpointUrl: 'https://x.example.test/mcp', commandArgv: [] })).toEqual(REFUSED)
     expect(program.spawn).not.toHaveBeenCalled()
@@ -92,10 +98,35 @@ describe('Connect while the company decides which tool servers run', () => {
   it('does not start a program again that was saved before', async () => {
     const program = scriptedChild('Alpha')
     const saved = { ...row(`c-${ids[0]}`), endpointUrl: '', connected: false, commandArgv: ['node', 'server.mjs'] }
-    const h = harness({ rows: [saved], spawns: [program.spawn], rule: 'customMcp.serverNotListed' })
+    const h = harness({ rows: [saved], spawns: [program.spawn], rule: () => 'customMcp.serverNotListed' })
     expect(await h.connect({ connectionId: saved.id })).toEqual(REFUSED)
     expect(program.spawn).not.toHaveBeenCalled()
     expect(h.rows()).toEqual([saved])
+  })
+
+  it('counts a rule that arrives while it connects: the program ends again and nothing is saved', async () => {
+    const program = scriptedChild('Alpha')
+    const started = () => program.spawn.mock.calls.length > 0
+    const h = harness({ spawns: [program.spawn], rule: () => (started() ? 'customMcp.serverNotListed' : null) })
+    expect(await h.connect()).toEqual(REFUSED)
+    expect(program.child.kill).toHaveBeenCalled()
+    expect(isLocalProgramRunning(`c-${ids[0]}`)).toBe(false)
+    expect(h.writes).toEqual([])
+  })
+
+  it('counts it for a server on the network as well, and stores no token', async () => {
+    const setMcpApiKey = vi.fn()
+    const asked = () => vi.mocked(h.askedServer).mock.calls.length > 0
+    const h = harness({
+      spawns: [],
+      setMcpApiKey,
+      rule: () => (asked() ? 'customMcp.serverNotListed' : null)
+    })
+    const server = { endpointUrl: 'https://x.example.test/mcp', commandArgv: [], apiKey: 'synthetic-token' }
+    expect(await h.connect(server)).toEqual(REFUSED)
+    expect(h.askedServer).toHaveBeenCalledTimes(1)
+    expect(setMcpApiKey).not.toHaveBeenCalled()
+    expect(h.writes).toEqual([])
   })
 })
 
@@ -241,5 +272,11 @@ describe('Connect on a local program keeps the row and the process together', ()
     idleLocalPrograms(relaunched, new Set())
     expect((relaunched.mcpConnections as McpConnection[])[0]).toMatchObject({ connected: false, tools: [] })
     expect(a.spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('gets the rule of the owner wiring in the app', () => {
+    const index = readModuleSource(__dirname, '../index').text
+    const from = index.indexOf('registerBrainConnectorIpc({')
+    expect(index.slice(from, index.indexOf('\n  })', from))).toContain('ownServersRule: owners.ownServersRule')
   })
 })
