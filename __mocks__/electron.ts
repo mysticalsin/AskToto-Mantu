@@ -1,9 +1,8 @@
 import { vi } from 'vitest'
 import { join } from 'node:path'
 
-// W0-HERMETIC — derived from the per-run sandbox vitest.config.ts hands each worker (ASKTOTO_TEST_SANDBOX_ROOT
-// === METIS_TEST_HOME), not a fixed /tmp path: two concurrent runs (another worktree, a parallel agent, or
-// just two vitest processes) never share a userData/documents directory and can't corrupt each other's state.
+// W0-HERMETIC — the folder that this test file has for itself (src/test-helpers/own-folders.setup.ts), not a fixed /tmp
+// path: two test files, or two runs, never share a userData/documents directory and can't corrupt each other's state.
 // The fallback only matters if this mock is ever loaded outside the hermetic config (it always has the env
 // var set when vitest.config.ts's `env` block runs) — still namespaced under /tmp, never a real path.
 const SANDBOX = process.env.ASKTOTO_TEST_SANDBOX_ROOT ?? '/tmp/asktoto-test-fallback'

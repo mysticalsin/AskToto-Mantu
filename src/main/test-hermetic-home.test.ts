@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 // MQA-348 — the unit suite must never resolve the developer's real profile. Brain-ingest and
 // update-persistence tests call resolveMeetingsFolder() without a meetings folder, which falls back to
@@ -38,6 +38,13 @@ describe('MQA-348 — test workers run under a hermetic home', () => {
     expect(basename(home)).toMatch(/^metis-test-home-/)
     expect(existsSync(join(home, 'Library', 'CloudStorage'))).toBe(false)
     expect(existsSync(join(home, 'OneDrive'))).toBe(false)
+  })
+
+  it('gives this test file folders of its own inside that home', () => {
+    const own = process.env.ASKTOTO_TEST_SANDBOX_ROOT!
+    expect(dirname(own)).toBe(process.env.METIS_TEST_HOME)
+    expect(basename(own)).toMatch(/^file-/)
+    expect(app.getPath('userData')).toBe(join(own, 'userdata'))
   })
 
   it('MQA-348 — the default meeting store cannot resolve into a real OneDrive folder', () => {
