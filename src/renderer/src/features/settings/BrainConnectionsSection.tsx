@@ -389,7 +389,8 @@ export function CustomConnectionCard({
     const done = { connectionId: row.id, remove: !row.connected }
     setError(null)
     try {
-      await window.toto.mcpDisconnect(done)
+      const reply = await window.toto.mcpDisconnect(done)
+      if (!reply.ok) setError(reply.error ?? FAILED)
       await patch({ mcpConnections: afterDisconnect(settings.mcpConnections, done) })
     } catch {
       setError(FAILED)

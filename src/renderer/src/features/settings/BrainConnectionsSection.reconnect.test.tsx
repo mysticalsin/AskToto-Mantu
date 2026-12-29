@@ -121,4 +121,29 @@ describe('a saved local program row', () => {
     expect(disconnect.mock.calls).toEqual([[{ connectionId: ID, remove: !connected }]])
     expect(patch).toHaveBeenCalledWith({ mcpConnections: rows })
   })
+
+  it('offers no Remove while that row connects', async () => {
+    let finish: (reply: unknown) => void = () => undefined
+    connect.mockReturnValue(new Promise((done) => (finish = done)))
+    const card = mountComponent(CustomConnectionCard, { settings: settings(false), patch: vi.fn() })
+    mounted.push(card)
+    const disabled = (): unknown =>
+      card.one((e) => e.type === 'button' && textOf(e) === 'Remove', 'Remove').props.disabled
+    expect(disabled()).toBe(false)
+    card.one((e) => e.props['data-connect-row'] === ID, 'row Connect').props.onClick()
+    await card.settle()
+    expect(disabled()).toBe(true)
+    finish({ ok: false, error: 'The local program stopped. Connect again.' })
+    await card.settle()
+    expect(disabled()).toBe(false)
+  })
+
+  it('says it when main could not delete the saved key', async () => {
+    disconnect.mockResolvedValue({ ok: false, error: 'the stored credentials could not be fully deleted' })
+    const card = mountComponent(CustomConnectionCard, { settings: settings(false), patch: vi.fn() })
+    mounted.push(card)
+    card.one((e) => e.type === 'button' && textOf(e) === 'Remove', 'Remove').props.onClick()
+    await card.settle()
+    expect(card.text()).toContain('could not be fully deleted')
+  })
 })

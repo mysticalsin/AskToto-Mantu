@@ -293,6 +293,20 @@ describe('draft from a catalog key', () => {
     expect(draft).toHaveBeenCalledTimes(2)
   })
 
+  it('a blocked row does not count: the tile is there, and Connect drafts anew', async () => {
+    const policy = policyFrom(rich)
+    const { run, draft, registry } = harness(policy)
+    const [entry] = catalogEntries(policy)
+    const first = await run({ key: entry!.key })
+    if (!first.ok) throw new Error('draft failed')
+    // Blocked is for good, also once the company allows the server again.
+    await registry.update(first.server.id, (row) => ({ ...row, state: 'policy_blocked', rule: 'customMcp.killSwitch' }))
+    expect(catalogEntries(policy, await registry.list())[0]).toEqual(entry)
+    const second = await run({ key: entry!.key })
+    expect(second).toMatchObject({ ok: true, server: { state: 'draft', catalogId: 'spotlight-ref' } })
+    expect(draft).toHaveBeenCalledTimes(2)
+  })
+
   it('leaves the sign-in to the person when the only scope is one nobody signs in to here', async () => {
     const policy = policyFrom({ servers: [{ url: 'https://tiles.example/mcp', scopes: ['Files.Read'] }] })
     const { run, draft } = harness(policy)

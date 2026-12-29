@@ -37,6 +37,8 @@ const reviewed: CustomMcpView = {
 let entries: CustomMcpCatalogEntry[]
 let servers: CustomMcpView[]
 const draftFromCatalog = vi.fn()
+const requestEnable = vi.fn()
+const refresh = vi.fn()
 const mounted: Array<{ unmount(): void }> = []
 
 async function section() {
@@ -52,6 +54,8 @@ async function section() {
 beforeEach(() => {
   entries = [program, remote]
   servers = []
+  requestEnable.mockReset()
+  refresh.mockReset().mockResolvedValue({ ok: true, server: reviewed })
   draftFromCatalog.mockReset().mockImplementation(async ({ key }: { key: string }) => {
     entries = entries.map((entry) => (entry.key === key ? { ...entry, added: true as const } : entry))
     servers = [reviewed]
@@ -62,7 +66,9 @@ beforeEach(() => {
       customMcp: {
         catalog: async () => ({ ok: true, entries }),
         list: async () => ({ ok: true, servers }),
-        draftFromCatalog
+        draftFromCatalog,
+        requestEnable,
+        refresh
       }
     }
   })
@@ -116,6 +122,19 @@ describe('servers approved by the company', () => {
     ])
     expect(fields()[0]!.props.value).toBe('')
     expect(tiles()).toHaveLength(2)
+  })
+
+  it('Review and turn on needs one press, also after the company changed its rules', async () => {
+    servers = [{ ...reviewed, state: 'stale_catalog' }]
+    requestEnable
+      .mockResolvedValueOnce({ ok: false, error: 'review_required' })
+      .mockResolvedValueOnce({ ok: true, server: { ...reviewed, state: 'enabled' } })
+    const { card } = await section()
+    card.one((e) => e.type === 'button' && textOf(e) === 'Review and turn on', 'Review and turn on').props.onClick()
+    await card.settle()
+    expect(refresh.mock.calls).toEqual([[reviewed.id]])
+    expect(requestEnable.mock.calls).toEqual([[reviewed.id], [reviewed.id]])
+    expect(card.all().filter((e) => e.props.role === 'alert')).toEqual([])
   })
 
   it('a refusal names the rule for IT and keeps the button', async () => {

@@ -75,7 +75,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Tool servers that the company approved have a Connect button in Settings, Connections. When the company has a rule for
   tool servers, it also counts for the ones people added themselves. Those can now be removed from the list.
 - A tool switched on with Use for Ask is now also asked when a typed question is about your own work, such as "Which
-  reference do we have for this sector?". Before, only general questions reached it.
+  reference do we have in the energy sector?". Before, only general questions reached it. The question behind a coach
+  card no longer goes there, because its words come from the meeting.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { CustomMcpCatalogEntry, CustomMcpToolView, CustomMcpView } from '@shared/custom-mcp'
+import type { CustomMcpCatalogEntry, CustomMcpRefusal, CustomMcpToolView, CustomMcpView } from '@shared/custom-mcp'
 import {
   approvedDraft,
   approvedLine,
@@ -8,6 +8,7 @@ import {
   serverActions,
   statusChip,
   researchDisclosure,
+  reviewAndTurnOn,
   toggleResearchTool,
   toServerRow
 } from './custom-mcp-view-model'
@@ -150,6 +151,53 @@ describe('serverActions', () => {
       disable: false,
       refresh: false,
       remove: true
+    })
+  })
+})
+
+describe('Review and turn on', () => {
+  const on = { ok: true as const, server: view() }
+  const no = (error: CustomMcpRefusal) => ({ ok: false as const, error })
+  const press = async (
+    answers: Array<typeof on | ReturnType<typeof no>>,
+    checked: typeof on | ReturnType<typeof no>
+  ) => {
+    const calls: string[] = []
+    const result = await reviewAndTurnOn(
+      {
+        requestEnable: async (id) => {
+          calls.push(`enable ${id}`)
+          return answers.shift() ?? no('call_failed')
+        },
+        refresh: async (id) => {
+          calls.push(`refresh ${id}`)
+          return checked
+        }
+      },
+      ID
+    )
+    return { result, calls }
+  }
+
+  it.each([
+    'review_required',
+    'review_expired'
+  ] as const)('checks the server again first when nothing is there to review, so that one press is enough: %s', async (error) => {
+    expect(await press([no(error), on], on)).toEqual({
+      result: on,
+      calls: [`enable ${ID}`, `refresh ${ID}`, `enable ${ID}`]
+    })
+  })
+
+  it('asks once when there is something to review, also when the person says no', async () => {
+    expect(await press([on], on)).toEqual({ result: on, calls: [`enable ${ID}`] })
+    expect(await press([no('not_approved')], on)).toEqual({ result: no('not_approved'), calls: [`enable ${ID}`] })
+  })
+
+  it('says why when the server cannot be checked', async () => {
+    expect(await press([no('review_required')], no('probe_failed'))).toEqual({
+      result: no('probe_failed'),
+      calls: [`enable ${ID}`, `refresh ${ID}`]
     })
   })
 })

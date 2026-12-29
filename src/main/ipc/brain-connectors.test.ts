@@ -79,7 +79,10 @@ function harness(opts: {
     if (result.ok) live.add(result.id)
     return result
   }
-  return { connect, rows: () => rows, writes, askedServer: deps.connectMcp }
+  const drop = (id: string): void => {
+    rows = rows.filter((saved) => saved.id !== id)
+  }
+  return { connect, rows: () => rows, drop, writes, askedServer: deps.connectMcp }
 }
 
 describe('Connect while the company decides which tool servers run', () => {
@@ -249,6 +252,24 @@ describe('Connect on a local program keeps the row and the process together', ()
     expect(h.rows()[1]).toMatchObject({ connected: true, label: 'Notes', tools: ['search'] })
   })
 
+  it('a row that is removed while it connects stays away, and its program ends', async () => {
+    const program = scriptedChild('Alpha')
+    const saved = { ...row(`c-${ids[0]}`), endpointUrl: '', connected: false, commandArgv: ['node', 'server.mjs'] }
+    const spawnAfterRemove = (...args: unknown[]): unknown => {
+      h.drop(saved.id)
+      return (program.spawn as unknown as (...a: unknown[]) => unknown)(...args)
+    }
+    const h = harness({ rows: [saved], spawns: [spawnAfterRemove] })
+    expect(await h.connect({ connectionId: saved.id })).toEqual({
+      ok: false,
+      error: 'That connection is not saved. Add it again.'
+    })
+    expect(program.child.kill).toHaveBeenCalled()
+    expect(isLocalProgramRunning(saved.id)).toBe(false)
+    expect(h.rows()).toEqual([])
+    expect(h.writes).toEqual([])
+  })
+
   it('refuses a reconnect id that is not a saved local row, and spawns nothing', async () => {
     const a = scriptedChild('Alpha')
     const h = harness({ rows: [row(`c-${ids[1]}`)], spawns: [a.spawn] })
@@ -274,9 +295,13 @@ describe('Connect on a local program keeps the row and the process together', ()
     expect(a.spawn).toHaveBeenCalledTimes(1)
   })
 
-  it('gets the rule of the owner wiring in the app', () => {
+  it('in the app, Connect gets the rule of the owner wiring, and Disconnect keeps a row whose key is still there', () => {
     const index = readModuleSource(__dirname, '../index').text
-    const from = index.indexOf('registerBrainConnectorIpc({')
-    expect(index.slice(from, index.indexOf('\n  })', from))).toContain('ownServersRule: owners.ownServersRule')
+    const part = (start: string): string =>
+      index.slice(index.indexOf(start), index.indexOf('\n  })', index.indexOf(start)))
+    expect(part('registerBrainConnectorIpc({')).toContain('ownServersRule: owners.ownServersRule')
+    const disconnect = part('ipcMain.handle(IPC.mcpDisconnect,')
+    expect(disconnect).toContain('remove: remove && keyRemoved && refreshRemoved')
+    expect(disconnect).toContain('mcpConnections: afterDisconnect(getSettings().mcpConnections, gone)')
   })
 })

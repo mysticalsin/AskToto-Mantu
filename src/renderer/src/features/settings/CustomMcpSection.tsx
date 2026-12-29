@@ -10,6 +10,7 @@ import {
   describeError,
   serverActions,
   researchDisclosure,
+  reviewAndTurnOn,
   toggleResearchTool,
   showableServer,
   toServerRow,
@@ -229,7 +230,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                     type="button"
                     className={btn}
                     disabled={busy}
-                    onClick={() => void run(() => window.toto.customMcp.requestEnable(row.id))}
+                    onClick={() => void run(() => reviewAndTurnOn(window.toto.customMcp, row.id))}
                   >
                     Review and turn on
                   </button>

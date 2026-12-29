@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { afterDisconnect, type McpConnection } from './mcp-connections'
+import { afterDisconnect, McpDisconnectPayloadSchema, type McpConnection } from './mcp-connections'
 
 const row = (id: string, kind: McpConnection['kind'], connected: boolean): McpConnection => ({
   id,
@@ -22,7 +22,8 @@ describe('the saved rows after Disconnect', () => {
   })
 
   it("takes a server of a person's own off the list when asked to, and never a named connection", () => {
-    expect(afterDisconnect(rows, { connectionId: OTHER, remove: true })).toEqual([rows[0], rows[1]])
+    const asked = McpDisconnectPayloadSchema.parse({ connectionId: OTHER, remove: true })
+    expect(afterDisconnect(rows, asked)).toEqual([rows[0], rows[1]])
     expect(afterDisconnect(rows, { connectionId: 'odoo', remove: true })).toEqual([
       row('odoo', 'odoo', false),
       rows[1],

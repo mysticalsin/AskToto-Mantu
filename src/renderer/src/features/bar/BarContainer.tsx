@@ -247,7 +247,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       if (typeof ask?.run === 'function') {
         setView?.('answer')
         setCollapsed?.(false)
-        ask.run({ mode: 'answer', prompt, inputOrigin: 'user-typed' })
+        ask.run({ mode: 'answer', prompt, redactPrompt: true }) // a coach card's words come from the meeting
       } else if (typeof setInput === 'function') {
         setInput(prompt)
       }

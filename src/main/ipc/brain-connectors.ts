@@ -90,10 +90,13 @@ function idleRow(deps: BrainConnectorIpcDeps, id: string): void {
 function remember(
   deps: BrainConnectorIpcDeps,
   entry: McpConnection,
-  apiKey: string
+  apiKey: string,
+  reconnected = false
 ): { ok: true } | { ok: false; error: string } {
   const current = deps.getSettings().mcpConnections
   const known = current.some((row) => row.id === entry.id)
+  // A row that was removed while it connected stays away.
+  if (reconnected && !known) return { ok: false, error: LOST_ROW }
   const next = known ? current.map((row) => (row.id === entry.id ? entry : row)) : [...current, entry]
   if (next.length > 10) return { ok: false, error: 'You have reached the maximum number of connections.' }
   if (apiKey.trim()) deps.setMcpApiKey(entry.id, apiKey)
@@ -170,7 +173,7 @@ export function registerBrainConnectorIpc(deps: BrainConnectorIpcDeps): void {
     // stops that program, and no other row's program is touched.
     if (local && !isLocalProgramRunning(result.entry.id)) return { ok: false, error: LOST }
     try {
-      const saved = remember(deps, result.entry, input.apiKey)
+      const saved = remember(deps, result.entry, input.apiKey, parsed.data.connectionId !== undefined)
       if (!saved.ok) {
         if (local) stopLocalProgram(result.entry.id)
         return saved

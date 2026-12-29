@@ -137,7 +137,7 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   const draftFromCatalog = createCatalogDraft({
     policy,
     draft: service.draft,
-    registry,
+    registry: { list: service.reconcile },
     hasSecret: (id) => secrets.has(id)
   })
   registerCustomMcpIpc(deps.ipcMain, {
@@ -146,7 +146,11 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     service,
     registry,
     catalog: {
-      list: async () => catalogEntries(policy(), await registry.list()),
+      // The rules first: a row they block gives its tile back at once.
+      list: async () => {
+        const rows = await service.reconcile()
+        return catalogEntries(policy(), rows)
+      },
       draft: draftFromCatalog,
       ownServersRule
     }

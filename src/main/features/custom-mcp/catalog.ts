@@ -68,9 +68,12 @@ function tileAuth(server: PolicyServer): CustomMcpCatalogEntry['auth'] {
   return decidedAuth(server) ? 'entra' : 'choose'
 }
 
-/** Is this row the server as the company approves it now? Main built its transport, so it compares exactly. */
-const isRowOf = (server: PolicyServer, row: Pick<Registration, 'transport'>): boolean =>
-  JSON.stringify(row.transport) === JSON.stringify(transportFor(server))
+/**
+ * Is this row the server as the company approves it now? Main built its transport, so it compares exactly. A blocked row
+ * never runs again, also when the company allows the server once more, so it does not count.
+ */
+const isRowOf = (server: PolicyServer, row: Pick<Registration, 'transport' | 'state'>): boolean =>
+  row.state !== 'policy_blocked' && JSON.stringify(row.transport) === JSON.stringify(transportFor(server))
 
 function toEntry(server: PolicyServer): CustomMcpCatalogEntry | null {
   const target = tileTarget(server)
@@ -88,7 +91,7 @@ function toEntry(server: PolicyServer): CustomMcpCatalogEntry | null {
 /** Content-free tiles for the servers the current policy admits. Empty when custom MCP is closed. */
 export function catalogEntries(
   policy: CustomMcpPolicy,
-  registered: readonly Pick<Registration, 'transport'>[] = []
+  registered: readonly Pick<Registration, 'transport' | 'state'>[] = []
 ): CustomMcpCatalogEntry[] {
   const entries: CustomMcpCatalogEntry[] = []
   for (const server of admittedServers(policy)) {
@@ -108,7 +111,7 @@ export function transportFor(server: PolicyServer): CustomMcpTransport {
   return { kind: 'stdio', executable: server.path, args, env: {} }
 }
 
-/** The row drafted from this catalog entry. One from before the company changed the entry is blocked for good. */
+/** The row drafted from this catalog entry, as long as it is the server as approved now. */
 function preferred(rows: readonly Registration[], server: PolicyServer, catalogId: string): Registration | null {
   const matches = rows.filter((row) => row.catalogId === catalogId && isRowOf(server, row))
   return matches.find((row) => row.state === 'enabled') ?? matches[0] ?? null

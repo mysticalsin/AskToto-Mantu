@@ -47,7 +47,11 @@ brain pages already saved from a retired connector stay on disk.
 - The approved servers stand below that sentence, one tile each: the name, where it runs, a token field only when the
   company left the sign-in open, and **Connect**. After Connect the tile is gone, and the server waits in the list for
   **Review and turn on**. The page sends only the key of the tile. Main takes the address or the command from the policy.
-- When the company changes the address or the command of a server, the one a person had is blocked and the tile is back.
+- When a server a person has no longer matches the list (another address, command or scope), or tool servers were
+  switched off for a while, that row is blocked and never runs again. It offers Remove only, and the tile is back.
+- **Review and turn on** needs one press. When nothing is there to review, because the server was turned off, the rules
+  changed or the last check was too long ago, the page checks the server again first. The confirm window then shows
+  what will be turned on.
 
 ## Retired
 

@@ -107,7 +107,7 @@ describe('owner session wiring', () => {
       expect(await wiring.ownServersRule()).toBeNull()
       expect(isLocalProgramRunning(own)).toBe(true)
       writeFileSync(join(userData.path, 'managed-config.json'), JSON.stringify({ customMcp: { allow: false } }))
-      expect(await wiring.ownServersRule()).toBe('customMcp.allow')
+      expect(await wiring.ownServersRule()).toBe('customMcp.notConfigured')
       expect(isLocalProgramRunning(own)).toBe(false)
       expect(program.child.kill).toHaveBeenCalled()
     } finally {

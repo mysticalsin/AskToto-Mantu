@@ -111,6 +111,12 @@ describe('research query never carries meeting content (REVIEW-S1419-P1-1)', () 
     expect(recall.mock.calls).toEqual([[q]])
   })
 
+  it('"this" points at the screen only while the screen goes along', async () => {
+    const question = { prompt: 'Do we have a reference for this sector?', inputOrigin: 'user-typed' }
+    expect((await run(question)).gather.mock.calls.map((call) => call[0])).toEqual([question.prompt])
+    expect((await run({ ...question, wantsScreenContext: true })).gather).not.toHaveBeenCalled()
+  })
+
   it.each([
     ['suggest', { mode: 'suggest', context: askContext('conversation', { field: true }), inputOrigin: 'user-typed' }],
     ['vision', { mode: 'vision', prompt: 'what is on screen', inputOrigin: 'user-typed' }],

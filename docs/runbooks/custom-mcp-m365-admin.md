@@ -131,14 +131,15 @@ or turn off Use for Ask for a tool.
 ## 4. What users and admins should know
 
 - Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three in
-  parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript, including a
-  typed question asked during a live meeting, do not use research tools. What is on the screen is never sent, and a
-  question about it ("What does this slide say?") is not sent either. Results reach the model under their own
-  "connected research tools" header, cited by source, not as past meetings. Microsoft Graph is not called for an Ask.
-  The model never chooses or triggers tool calls.
-- Any change of the `customMcp` block asks people to press **Review and turn on** again for the servers they use. When you
-  change the address, the path or the arguments of an entry, the server they had is blocked, and they press **Connect**
-  again.
+  parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript or from a
+  coach card, and a typed question asked during a live meeting, do not use research tools. What is on the screen is never
+  sent. While Métis takes the screen along, a typed question that points at it with a word like "this" or "here" ("What
+  does this slide say?") is not sent either. Results reach the model under their own "connected research tools" header,
+  cited by source, not as past meetings. Microsoft Graph is not called for an Ask. The model never chooses or triggers
+  tool calls.
+- Any change of the `customMcp` block, except of a `label` or `catalog`, asks people to press **Review and turn on** again
+  for the servers they use. When a server they have no longer matches the list (another address, path, argument or scope),
+  it is blocked, and they press **Connect** again.
 - Tool output and server descriptions are treated as untrusted data and shown to the model as quoted data.
 - Tools that change something wait for the owner's confirmation card; they are never research tools.
 - Behind a TLS-inspecting proxy, exempt the hosts or expect connection errors

@@ -6239,12 +6239,14 @@ function registerIpc(): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = McpDisconnectPayloadSchema.safeParse(payload)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid input.' }
-    const { connectionId } = parsed.data
+    const { connectionId, remove } = parsed.data
     if (connectionId === 'pipedream') cancelActivePipedreamOAuth()
     const keyRemoved = releaseBrainConnection(connectionId)
     // Clears a leftover refresh file when one exists. Current connectors store an API key only.
     const refreshRemoved = clearMcpRefreshToken(connectionId)
-    setSettings({ mcpConnections: afterDisconnect(getSettings().mcpConnections, parsed.data) })
+    // A row whose key is still on the disk stays on the list, so that Remove can be pressed again.
+    const gone = { connectionId, remove: remove && keyRemoved && refreshRemoved }
+    setSettings({ mcpConnections: afterDisconnect(getSettings().mcpConnections, gone) })
     auditLog('mcp.disconnected', { connectionId, keyFileRemoved: keyRemoved, refreshFileRemoved: refreshRemoved })
     // Don't falsely report a clean disconnect when a secret is still on disk — the connection is marked
     // off, but the user needs to know a file survived so they can remove it manually.

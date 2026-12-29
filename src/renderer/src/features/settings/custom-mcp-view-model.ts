@@ -139,6 +139,20 @@ export function serverActions(v: CustomMcpView): ServerActions {
 }
 
 /**
+ * Review and turn on, in one press. When nothing is there to review (switched off, the rules changed, or the last check
+ * was too long ago), the server is checked again first. What it turns on is always what the confirm card shows.
+ */
+export async function reviewAndTurnOn(
+  api: Pick<typeof window.toto.customMcp, 'requestEnable' | 'refresh'>,
+  id: string
+): Promise<CustomMcpResponse> {
+  const asked = await api.requestEnable(id)
+  if (asked.ok || (asked.error !== 'review_required' && asked.error !== 'review_expired')) return asked
+  const checked = await api.refresh(id)
+  return checked.ok ? api.requestEnable(id) : checked
+}
+
+/**
  * What "Use for Ask" sends, said before the owner ticks it: data leaves the device, to this server, on every typed Ask.
  * Null when the row has no tool that can take the opt-in.
  */
