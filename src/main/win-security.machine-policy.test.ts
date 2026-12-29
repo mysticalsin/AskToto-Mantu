@@ -26,19 +26,20 @@ const warnings = vi.hoisted((): string[] => [])
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
+  const { fakeProgram } = await import('../test-helpers/fake-program')
   return {
     ...actual,
     execFileSync: () => {
       probe.sync++
       return probe.syncReply
     },
-    execFile: (_command: string, _args: string[], _options: unknown, cb: (err: Error | null, out: string) => void) => {
+    spawn: () => {
       probe.async++
-      const answer = (): void =>
-        probe.reply === null ? cb(new Error('timed out'), '') : cb(null, probe.reply as string)
+      const { child, end } = fakeProgram()
+      const answer = (): void => end(probe.reply)
       if (probe.hold) probe.pending.push(answer)
       else setImmediate(answer)
-      return { stdin: { on: () => undefined, end: () => undefined } }
+      return child
     }
   }
 })

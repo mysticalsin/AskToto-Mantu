@@ -16,7 +16,7 @@
 // Windows ACL probes shell out to powershell / icacls. Off win32 the policy file still has to be
 // root-owned and not group- or world-writable before it is trusted.
 
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, statSync, type Stats } from 'node:fs'
 import { constants as fsConstants, lstat, open, stat, type FileHandle } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -105,16 +105,14 @@ export function readAclForTest(path: string): AclProbe | null {
 /** What the probe prints instead of an ACL when AppLocker or WDAC restricts PowerShell. */
 const CONSTRAINED_LANGUAGE_MARKER = 'METIS_ACL_CONSTRAINED_LANGUAGE'
 
-/** Path bytes enter through stdin so no Windows path can become PowerShell source text. The first line
+/** The path comes in a variable, so no Windows path can become PowerShell source text. The first line
  *  names a restricted shell before the .NET calls below fail there without saying why. */
 const ACL_PROBE_SCRIPT = `
 if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit }
 $ErrorActionPreference='Stop'
 $env:PSModulePath=$PSHOME+'\\Modules'
 Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
-$inputBytes = New-Object System.IO.MemoryStream
-[Console]::OpenStandardInput().CopyTo($inputBytes)
-$path = [Text.Encoding]::UTF8.GetString($inputBytes.ToArray())
+$path = $env:METIS_ACL_PATH
 try {
   $a = Get-Acl -LiteralPath $path
   function SidOf($ref){ try { return $ref.Translate([System.Security.Principal.SecurityIdentifier]).Value } catch { return $ref.Value } }
@@ -135,7 +133,7 @@ try {
   $out | ConvertTo-Json -Compress -Depth 5
 } catch { '' }`
 
-type AclProbeCommand = { command: string; args: string[]; input: Buffer; env: Record<string, string> }
+type AclProbeCommand = { command: string; args: string[]; env: Record<string, string> }
 /** The executable and module path are pinned to the same Windows PowerShell installation, and none of the person's
  *  variables reach it. */
 export function aclProbeCommand(path: string): AclProbeCommand {
@@ -147,8 +145,7 @@ export function aclProbeCommand(path: string): AclProbeCommand {
       '-EncodedCommand',
       Buffer.from(ACL_PROBE_SCRIPT, 'utf16le').toString('base64')
     ],
-    input: Buffer.from(path, 'utf8'),
-    env: ACL_PROBE_ENV
+    env: { ...ACL_PROBE_ENV, METIS_ACL_PATH: path }
   }
 }
 
@@ -202,10 +199,9 @@ function readAcl(path: string): AclProbe | null {
   const spec = aclProbeCommand(path)
   try {
     const output = execFileSync(spec.command, spec.args, {
-      input: spec.input,
       env: spec.env,
       encoding: 'utf8',
-      stdio: ['pipe', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 8000,
       windowsHide: true
     })
@@ -222,19 +218,18 @@ const ACL_ASYNC_TIMEOUT_MS = 8000
 // waiting longer in the background.
 const ACL_BACKGROUND_TIMEOUT_MS = 20_000
 
-/** Same probe as `readAcl`, but through the async `execFile`: the Electron main thread is never blocked. */
+/** Same probe as `readAcl`, but the Electron main thread is never blocked. PowerShell gets no input: it would wait for
+ *  the end of it, and a main process that is still loading cannot send that. */
 function readAclAsync(path: string, timeout = ACL_ASYNC_TIMEOUT_MS): Promise<AclProbe | null> {
-  const spec = aclProbeCommand(path)
+  const { command, args, env } = aclProbeCommand(path)
   return new Promise((resolve) => {
     try {
-      const child = execFile(
-        spec.command,
-        spec.args,
-        { env: spec.env, encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
-        (err, stdout) => resolve(err ? null : parseProbeOutput(String(stdout)))
-      )
-      child.stdin?.on('error', () => undefined)
-      child.stdin?.end(spec.input)
+      const signal = AbortSignal.timeout(timeout)
+      const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'ignore'], signal, windowsHide: true })
+      let output = ''
+      child.stdout.setEncoding('utf8').on('data', (text: string) => (output += text))
+      child.on('error', () => resolve(null)) // also at the time limit, even when PowerShell does not end
+      child.on('close', (code) => resolve(code === 0 ? parseProbeOutput(output) : null))
     } catch {
       resolve(null)
     }

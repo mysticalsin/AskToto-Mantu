@@ -167,12 +167,21 @@ describe('what a person sets does not reach the check of the company policy', ()
     expect(programDataPath({ env: { SystemRoot: '\\\\server\\share', SystemDrive: 'Z:' } })).toBe('C:\\ProgramData')
   })
 
-  it('systemToolEnv names the validated Windows folder and nothing else', () => {
-    expect(systemToolEnv({ env: planted, loadedModules: ['D:\\Windows\\System32\\ntdll.dll'] })).toEqual({
+  it('systemToolEnv names the validated Windows folder and the folders of the account, and nothing else', () => {
+    const loadedModules = ['D:\\Windows\\System32\\ntdll.dll']
+    expect(systemToolEnv({ env: planted, osHomedir: 'D:\\Users\\ana', loadedModules })).toEqual({
       SystemRoot: 'D:\\Windows',
       windir: 'D:\\Windows',
       SystemDrive: 'D:',
-      PATH: 'D:\\Windows\\System32;D:\\Windows'
+      PATH: 'D:\\Windows\\System32;D:\\Windows',
+      USERPROFILE: 'D:\\Users\\ana',
+      HOMEDRIVE: 'D:',
+      HOMEPATH: '\\Users\\ana',
+      TEMP: 'D:\\Users\\ana\\AppData\\Local\\Temp',
+      TMP: 'D:\\Users\\ana\\AppData\\Local\\Temp',
+      USERNAME: '',
+      USERDOMAIN: '',
+      LOGONSERVER: ''
     })
   })
 })

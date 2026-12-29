@@ -26,6 +26,7 @@ const managedBytesRace = vi.hoisted(() => ({
 }))
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
+  const { fakeProgram } = await import('../test-helpers/fake-program')
   return {
     ...actual,
     execFileSync: (...args: unknown[]) => {
@@ -34,18 +35,14 @@ vi.mock('node:child_process', async (importOriginal) => {
       if (managedBytesRace.aclOutput !== null) return managedBytesRace.aclOutput
       return (actual.execFileSync as (...a: unknown[]) => unknown)(...args)
     },
-    execFile: (...args: unknown[]) => {
+    spawn: (...args: unknown[]) => {
       probes.count++
       managedBytesRace.captureProbe?.(args)
-      const cb = args.find((arg) => typeof arg === 'function') as
-        | ((err: Error | null, stdout: string, stderr: string) => void)
-        | undefined
-      if (managedBytesRace.aclOutput !== null && cb) {
-        const out = managedBytesRace.aclOutput
-        queueMicrotask(() => cb(null, out, ''))
-        return { stdin: { on: () => undefined, end: () => undefined } }
-      }
-      return (actual.execFile as (...a: unknown[]) => unknown)(...args)
+      const out = managedBytesRace.aclOutput
+      if (out === null) return (actual.spawn as (...a: unknown[]) => unknown)(...args)
+      const { child, end } = fakeProgram()
+      queueMicrotask(() => end(out))
+      return child
     }
   }
 })
@@ -92,6 +89,7 @@ import {
   settleAclRefreshForTests,
   type AclProbe
 } from './win-security'
+import { system32Path, systemToolEnv } from './windows-system-root'
 import { getAllowedProviders, getLockedKeys, resetAdminManagedCache, resetAdminManagedCacheForTests } from './store'
 
 const REAL_PLATFORM = process.platform
@@ -124,12 +122,12 @@ const EVERYONE = 'S-1-1-0'
 const ATTACKER = 'S-1-5-21-111-222-333-1005' // a normal domain/local user RID
 
 describe('ACL probe transport and parser', () => {
-  it('passes a quoted Unicode path as UTF-8 data to a pinned encoded command', () => {
+  it('passes a quoted Unicode path as data to a pinned encoded command', () => {
     const path = String.raw`C:\temp\Métis $() &; ' quote\policy.json`
     const spec = aclProbeCommand(path)
     expect(spec.command).toBe(WINDOWS_POWERSHELL)
     expect(spec.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand'])
-    expect(spec.input).toEqual(Buffer.from(path, 'utf8'))
+    expect(spec.env.METIS_ACL_PATH).toBe(path)
     const script = Buffer.from(spec.args[3], 'base64').toString('utf16le')
     expect(script).not.toContain(path)
     expect(script).toContain('Get-Acl -LiteralPath $path')
@@ -168,13 +166,13 @@ describe('ACL probe transport and parser', () => {
     const [command, args, options] = captured[0] as [
       string,
       string[],
-      { input: Buffer; stdio: string[]; timeout: number }
+      { env: Record<string, string>; stdio: string[]; timeout: number }
     ]
     expect(command).toBe(WINDOWS_POWERSHELL)
     expect(args).toHaveLength(4)
     expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand'])
-    expect(options.input).toEqual(Buffer.from(path, 'utf8'))
-    expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore'])
+    expect(options.env.METIS_ACL_PATH).toBe(path)
+    expect(options.stdio).toEqual(['ignore', 'pipe', 'ignore'])
     expect(options.timeout).toBe(8000)
     const script = Buffer.from(args[3], 'base64').toString('utf16le')
     expect(script).not.toContain(path)
@@ -539,6 +537,21 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     }
   }, 60_000)
 
+  it('starts it with nothing the person has set, also under the names Node fills in', () => {
+    for (const name of ['HOMEDRIVE', 'HOMEPATH', 'LOGONSERVER', 'TEMP', 'TMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE'])
+      vi.stubEnv(name, 'planted')
+    try {
+      const seen = execFileSync(system32Path('cmd.exe'), ['/d', '/c', 'set'], {
+        env: systemToolEnv(),
+        encoding: 'utf8'
+      })
+      expect(seen).toMatch(/^USERPROFILE=/m)
+      expect(seen).not.toContain('planted')
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   // The file identity includes ctime so that a permission edit in place is probed at once. That rests on
   // NTFS moving its change time on a DACL write, so it is asserted here against the real filesystem.
   it('moves ctime on an icacls permission change, and the next read probes again', async () => {
@@ -605,10 +618,11 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     const base = Date.now()
     vi.setSystemTime(base)
     const limits: number[] = []
+    const later = vi.spyOn(AbortSignal, 'timeout')
     resetAclMemoForTests()
     managedBytesRace.aclOutput = 'no answer'
     managedBytesRace.captureProbe = (args) => {
-      limits.push((args[2] as { timeout: number }).timeout)
+      limits.push((args[2] as { timeout?: number }).timeout ?? later.mock.lastCall![0])
       // The second probe is the background one, and it is answered.
       if (limits.length === 2)
         managedBytesRace.aclOutput = JSON.stringify({
@@ -626,6 +640,7 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     expect(limits[0]).toBe(8000)
     expect(limits[1]).toBeGreaterThanOrEqual(20_000)
     expect(limits).toHaveLength(2)
+    later.mockRestore()
     managedBytesRace.captureProbe = null
   })
 
@@ -712,10 +727,13 @@ describe('where the machine policy is looked for on Windows', () => {
     vi.unstubAllEnvs()
   })
 
-  it('an installed app does not follow the ProgramData variable, a development run does', () => {
+  it('an installed app does not follow the ProgramData variable, a development run does', async () => {
     setPlatform('win32')
     const planted = join(tmpdir(), 'planted')
     vi.stubEnv('ProgramData', planted)
+    vi.resetModules() // the variable is there before the module loads, as in a real start
+    const { adminManagedConfigPath } = await import('./win-security')
+    const { app } = await import('electron')
     expect(adminManagedConfigPath()).toBe(join(planted, 'Métis', 'managed-config.json'))
     ;(app as { isPackaged?: boolean }).isPackaged = true
     expect(adminManagedConfigPath()).toBe(join('C:\\ProgramData', 'Métis', 'managed-config.json'))

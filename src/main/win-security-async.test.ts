@@ -18,7 +18,7 @@ const calls = vi.hoisted(() => ({
   sync: 0,
   syncCalls: [] as Array<{ command: string; args: string[]; options: Record<string, unknown> }>,
   syncReply: null as string | null,
-  async: [] as Array<{ command: string; options: Record<string, unknown>; stdin: unknown[] }>,
+  async: [] as Array<{ command: string; options: Record<string, unknown> }>,
   reply: null as null | { err?: Error; stdout?: string },
   // A slow probe: while hold is set, async callbacks wait here until the test releases them.
   hold: false,
@@ -40,6 +40,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
+  const { fakeProgram } = await import('../test-helpers/fake-program')
   return {
     ...actual,
     execFileSync: (command: string, args: string[], options: Record<string, unknown>) => {
@@ -49,18 +50,13 @@ vi.mock('node:child_process', async (importOriginal) => {
       if (calls.syncReply !== null) return calls.syncReply
       throw new Error('sync probe must not be used')
     },
-    execFile: (
-      command: string,
-      _args: string[],
-      options: Record<string, unknown>,
-      cb: (err: Error | null, stdout: string) => void
-    ) => {
-      const record = { command, options, stdin: [] as unknown[] }
-      calls.async.push(record)
-      const answer = (): void => cb(calls.reply?.err ?? null, calls.reply?.stdout ?? '')
+    spawn: (command: string, _args: string[], options: Record<string, unknown>) => {
+      calls.async.push({ command, options })
+      const { child, end } = fakeProgram()
+      const answer = (): void => end(calls.reply?.err ? null : (calls.reply?.stdout ?? ''))
       if (calls.hold) calls.pending.push(answer)
       else setImmediate(answer)
-      return { stdin: { on: () => undefined, end: (b: unknown) => record.stdin.push(b) } }
+      return child
     }
   }
 })
@@ -80,6 +76,7 @@ import {
   settleAclRefreshForTests,
   WINDOWS_POWERSHELL
 } from './win-security'
+import { systemToolEnv } from './windows-system-root'
 
 const REAL_PLATFORM = process.platform
 const setPlatform = (p: NodeJS.Platform): void =>
@@ -110,16 +107,18 @@ const userWritable = JSON.stringify({
 })
 
 describe('isPathAdminOnlyWritableAsync', () => {
-  it('probes through the async execFile with a bounded timeout, the path on stdin, and never the sync variant', async () => {
+  it('asks beside the main process with a time limit, without input to wait for, and never the sync variant', async () => {
     setPlatform('win32')
+    const limit = vi.spyOn(AbortSignal, 'timeout')
     calls.reply = { stdout: admin }
     await expect(isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')).resolves.toBe(true)
     expect(calls.sync).toBe(0)
     expect(calls.async).toHaveLength(1)
     expect(calls.async[0].command).toBe(WINDOWS_POWERSHELL)
-    expect(calls.async[0].options.timeout).toBeGreaterThan(0)
-    expect(calls.async[0].options.timeout).toBeLessThanOrEqual(8000)
-    expect(calls.async[0].stdin).toEqual([Buffer.from('C:\\Tools\\a.exe', 'utf8')])
+    expect(limit.mock.calls).toEqual([[8000]])
+    expect(calls.async[0].options.signal).toBe(limit.mock.results[0].value)
+    expect(calls.async[0].options.stdio).toEqual(['ignore', 'pipe', 'ignore'])
+    limit.mockRestore()
   })
 
   it('gives the question none of the person’s variables, asked either way', async () => {
@@ -133,7 +132,7 @@ describe('isPathAdminOnlyWritableAsync', () => {
       expect(readAclForTest('C:\\Tools\\a.exe')).not.toBeNull()
       await expect(isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')).resolves.toBe(true)
       for (const { options } of [calls.syncCalls[0], calls.async[0]])
-        expect(Object.keys(options.env as object).sort()).toEqual(['PATH', 'SystemDrive', 'SystemRoot', 'windir'])
+        expect(options.env).toEqual({ ...systemToolEnv(), METIS_ACL_PATH: 'C:\\Tools\\a.exe' })
     } finally {
       vi.unstubAllEnvs()
     }
@@ -304,9 +303,11 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     resetAclMemoForTests()
     calls.sync = 0
     calls.syncReply = ''
+    const limit = vi.spyOn(AbortSignal, 'timeout')
     expect(read()).toBe(false)
     expect(calls.async).toHaveLength(1)
-    expect(calls.async[0].options.timeout).toBeGreaterThanOrEqual(20_000)
+    expect(limit.mock.calls).toEqual([[20_000]])
+    limit.mockRestore()
     at(6_000)
     expect(read()).toBe(false) // no second synchronous probe while that one runs
     calls.reply = { stdout: admin }
@@ -487,9 +488,15 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
       expect(calls.sync).toBe(0)
     })
 
-    it('an answer about a file that was exchanged meanwhile is thrown away', async () => {
-      calls.reply = { stdout: admin }
-      await ask(replaceFile)
+    it('an answer given while another file was at the path is thrown away, even once the first one is back', async () => {
+      const original: Stats = statSync(file)
+      calls.reply = { stdout: admin } // the other file's permissions
+      await ask(() => {
+        renameSync(file, `${file}.aside`)
+        writeFileSync(file, '{}')
+      })
+      renameSync(`${file}.aside`, file)
+      calls.pinnedStat = { path: file, stats: original }
       calls.syncReply = userWritable
       expect(read()).toBe(false)
       expect(calls.sync).toBe(1)

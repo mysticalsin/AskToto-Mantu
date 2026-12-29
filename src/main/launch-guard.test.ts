@@ -29,6 +29,20 @@ const launch = async (switches: string[], opts: { packaged?: boolean; inspector?
   return { exit, env }
 }
 
+it('asks about the company policy as soon as it is loaded', async () => {
+  const asked = Promise.resolve()
+  vi.doMock('./win-security', () => ({ askAboutMachinePolicyEarly: () => asked }))
+  vi.doMock('./auth-enforcement', () => ({ adminFlag: () => false }))
+  vi.resetModules()
+  try {
+    expect((await import(MODULE)).machinePolicyAsked).toBe(asked)
+  } finally {
+    vi.doUnmock('./win-security')
+    vi.doUnmock('./auth-enforcement')
+    vi.resetModules()
+  }
+})
+
 describe('debugging switches on an installed app', () => {
   it.each([
     'remote-debugging-port',

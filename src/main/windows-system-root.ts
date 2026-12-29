@@ -176,12 +176,28 @@ export function programDataPath(hints?: WindowsToolHints): string {
 }
 
 /**
- * The variables a built-in tool gets when its answer must not depend on the person: only what Windows programs need to
- * start. A person can set any other one, and some stop or steer .NET and PowerShell.
+ * The variables a built-in tool gets when its answer must not depend on the person: the Windows folder, and the
+ * person's folders as the account names them. A person can set any variable, and some stop or steer .NET and
+ * PowerShell. Node adds the person's value of the names below when one is missing, so each of them is given.
  */
 export function systemToolEnv(hints?: WindowsToolHints): Record<string, string> {
   const root = validatedRoot(hints)
-  return { SystemRoot: root, windir: root, SystemDrive: root.slice(0, 2), PATH: `${root}\\System32;${root}` }
+  const home = (hints ? hints.osHomedir : hostProfileDir()) ?? root
+  const temp = `${home}\\AppData\\Local\\Temp`
+  return {
+    SystemRoot: root,
+    windir: root,
+    SystemDrive: root.slice(0, 2),
+    PATH: `${root}\\System32;${root}`,
+    USERPROFILE: home,
+    HOMEDRIVE: home.slice(0, 2),
+    HOMEPATH: home.slice(2),
+    TEMP: temp,
+    TMP: temp,
+    USERNAME: '',
+    USERDOMAIN: '',
+    LOGONSERVER: ''
+  }
 }
 
 /**
