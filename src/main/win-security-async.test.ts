@@ -23,6 +23,12 @@ const calls = vi.hoisted(() => ({
   // A slow probe: while hold is set, async callbacks wait here until the test releases them.
   hold: false,
   pending: [] as Array<() => void>,
+  programs: [] as Array<{
+    stdout?: { emit: (event: string, value?: unknown) => boolean }
+    emit: (event: string, value?: unknown) => boolean
+  }>,
+  // Windows could not start the program: it has no output either.
+  cannotStart: false,
   warnings: [] as string[],
   // Stands in for a swap-back the file identity cannot see.
   pinnedStat: null as null | { path: string; stats: unknown },
@@ -53,6 +59,8 @@ vi.mock('node:child_process', async (importOriginal) => {
     spawn: (command: string, _args: string[], options: Record<string, unknown>) => {
       calls.async.push({ command, options })
       const { child, end } = fakeProgram()
+      if (calls.cannotStart) child.stdout = undefined
+      calls.programs.push(child)
       const answer = (): void => end(calls.reply?.err ? null : (calls.reply?.stdout ?? ''))
       if (calls.hold) calls.pending.push(answer)
       else setImmediate(answer)
@@ -90,6 +98,8 @@ afterEach(() => {
   calls.reply = null
   calls.hold = false
   calls.pending = []
+  calls.programs = []
+  calls.cannotStart = false
   calls.warnings = []
   calls.pinnedStat = null
   calls.onSync = null
@@ -147,6 +157,50 @@ describe('isPathAdminOnlyWritableAsync', () => {
     calls.reply = { stdout: 'not json' }
     await expect(isPathAdminOnlyWritableAsync('C:\\x')).resolves.toBe(false)
     expect(calls.sync).toBe(0)
+  })
+
+  /** Asks, and gives the stand-in PowerShell to the test. */
+  function askHeld() {
+    setPlatform('win32')
+    calls.hold = true
+    const answer = isPathAdminOnlyWritableAsync('C:\\Tools\\a.exe')
+    return { answer, program: calls.programs[0] }
+  }
+
+  it('does not count what a PowerShell printed that then failed', async () => {
+    const { answer, program } = askHeld()
+    program.stdout?.emit('data', admin)
+    program.emit('exit', 1)
+    program.emit('close', 1)
+    await expect(answer).resolves.toBe(false)
+  })
+
+  it('answers at the time limit, also when PowerShell does not end', async () => {
+    const { answer, program } = askHeld()
+    program.stdout?.emit('data', admin)
+    program.emit('error', new Error('The operation was aborted')) // what spawn says at the limit; no end follows
+    await expect(answer).resolves.toBe(false)
+  })
+
+  it('does not wait for ever when the output of an ended PowerShell stays open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const { answer, program } = askHeld()
+      program.stdout?.emit('data', admin)
+      program.emit('exit', 0)
+      await vi.advanceTimersByTimeAsync(8000)
+      await expect(answer).resolves.toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('hears the error of a PowerShell that Windows cannot start', async () => {
+    calls.cannotStart = true
+    const { answer, program } = askHeld()
+    // Nobody listening would make this an uncaught error of the app.
+    expect(() => program.emit('error', new Error('spawn EMFILE'))).not.toThrow()
+    await expect(answer).resolves.toBe(false)
   })
 
   it('runs file and folder probes concurrently (both start before either finishes)', async () => {

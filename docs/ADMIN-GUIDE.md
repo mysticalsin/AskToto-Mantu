@@ -56,8 +56,9 @@ grant something or redirect something are read from the machine file only.
 named in `locked` cannot be changed by the user.
 
 **Where people sign in.** The machine file's `azure` block wins over the values built into the installer. On a Mac the
-login Keychain comes next (`METIS_AZURE_CLIENT_ID`, `METIS_AZURE_TENANT_ID`, `METIS_ALLOWED_DOMAIN`). Settings come last.
-The variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `ASKTOTO_ALLOWED_DOMAIN` count in a development run only.
+login Keychain comes next (`METIS_AZURE_CLIENT_ID`, `METIS_AZURE_TENANT_ID`, `METIS_ALLOWED_DOMAIN`), then Settings. When
+none of them gives a value any more, the last values that came from the machine file or Settings stay in use. The
+variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `ASKTOTO_ALLOWED_DOMAIN` count in a development run only.
 
 **Get the file right.** Save it as UTF-8. A file that is not valid JSON does not stop the app: rules such as
 `disableAutoUpdate`, `updateFeedUrl` and `allowedProviders` are then **not applied**. A value of the wrong type is

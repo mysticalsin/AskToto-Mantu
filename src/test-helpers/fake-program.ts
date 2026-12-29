@@ -1,20 +1,17 @@
-type Listener = (value: unknown) => void
+import { EventEmitter } from 'node:events'
 
-/** Stands in for a program started with `spawn`. `end` gives what it prints before it ends well, or null when it is killed. */
-export function fakeProgram(): { child: unknown; end: (output: string | null) => void } {
-  const heard: Record<string, Listener | undefined> = {}
-  const child = {
-    setEncoding: () => child,
-    on: (event: string, listener: Listener) => {
-      heard[event] = listener
-      return child
-    }
-  }
+/** Stands in for a program started with `spawn`. `end` gives what it prints before it ends well, or null when it is
+ *  killed. Anything else a program can do is said with `child.emit`. */
+export function fakeProgram() {
+  const stdout = Object.assign(new EventEmitter(), { setEncoding: () => stdout })
+  const child = Object.assign(new EventEmitter(), { stdout: stdout as EventEmitter | undefined })
   return {
-    child: Object.assign(child, { stdout: child }),
-    end: (output) => {
-      if (output !== null) heard.data?.(output)
-      heard.close?.(output === null ? null : 0)
+    child,
+    end: (output: string | null): void => {
+      if (output !== null) stdout.emit('data', output)
+      const code = output === null ? null : 0
+      child.emit('exit', code)
+      child.emit('close', code)
     }
   }
 }

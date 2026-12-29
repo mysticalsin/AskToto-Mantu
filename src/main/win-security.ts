@@ -227,9 +227,11 @@ function readAclAsync(path: string, timeout = ACL_ASYNC_TIMEOUT_MS): Promise<Acl
       const signal = AbortSignal.timeout(timeout)
       const child = spawn(command, args, { env, stdio: ['ignore', 'pipe', 'ignore'], signal, windowsHide: true })
       let output = ''
-      child.stdout.setEncoding('utf8').on('data', (text: string) => (output += text))
       child.on('error', () => resolve(null)) // also at the time limit, even when PowerShell does not end
       child.on('close', (code) => resolve(code === 0 ? parseProbeOutput(output) : null))
+      // The signal ends with PowerShell. If something else still holds its output open, 'close' would never come.
+      child.on('exit', () => setTimeout(() => resolve(null), timeout).unref())
+      child.stdout?.setEncoding('utf8').on('data', (text: string) => (output += text)) // none when it cannot start
     } catch {
       resolve(null)
     }
