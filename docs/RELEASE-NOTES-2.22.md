@@ -70,6 +70,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A damaged settings file is said on screen, kept, and replaced by working defaults.
 - On Windows an installed app finds the company's policy file, and where people sign in, without asking variables of the
   person at the PC.
+- On Windows a local tool program that the company approved also starts when it is installed under Program Files. Most of
+  them were refused there.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

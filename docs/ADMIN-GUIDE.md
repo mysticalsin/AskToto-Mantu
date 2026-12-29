@@ -43,7 +43,8 @@ It is a JSON object. Keys that start with `_` are ignored, so use them for comme
 
 **Who may write it.** Windows: the file must belong to SYSTEM or Administrators and ordinary users must not be able to
 write it. macOS: owned by root, not writable by group or others. Otherwise the app ignores it. On Windows the app
-checks this with PowerShell: where PowerShell is blocked, the file is ignored and the log says so.
+checks this with PowerShell: where PowerShell is blocked, the file is ignored and the log says so. A file of more than
+1 MB is ignored too.
 
 **When a change counts.** A running app looks at the file again about once a second, so a new, changed or removed policy
 counts within seconds, without a restart. If the disk does not answer, the policy that was last read stays in force until

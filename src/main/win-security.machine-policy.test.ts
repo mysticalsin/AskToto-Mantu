@@ -26,17 +26,18 @@ const warnings = vi.hoisted((): string[] => [])
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
+  const { aclAnswer } = await import('../test-helpers/acl-answer')
   const { fakeProgram } = await import('../test-helpers/fake-program')
   return {
     ...actual,
-    execFileSync: () => {
+    execFileSync: (_command: string, _args: string[], options: unknown) => {
       probe.sync++
-      return probe.syncReply
+      return aclAnswer(probe.syncReply, options)
     },
-    spawn: () => {
+    spawn: (_command: string, _args: string[], options: unknown) => {
       probe.async++
       const { child, end } = fakeProgram()
-      const answer = (): void => end(probe.reply)
+      const answer = (): void => end(probe.reply && aclAnswer(probe.reply, options))
       if (probe.hold) probe.pending.push(answer)
       else setImmediate(answer)
       return child
@@ -70,9 +71,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       }) as FileHandle['stat']
       const heldRead = handle.readFile.bind(handle)
       handle.readFile = (async () => {
-        const text = await heldRead('utf8')
+        const bytes = await heldRead()
         disk.afterRead?.()
-        return text
+        return bytes
       }) as FileHandle['readFile']
       return handle
     }
@@ -80,7 +81,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 })
 vi.mock('./logger', () => ({ mainLog: { warn: (message: string) => warnings.push(message) } }))
 
-import { lookAtMachinePolicy, readMachinePolicy, resetAclMemoForTests } from './win-security'
+import { sha256Of } from '../test-helpers/acl-answer'
+import {
+  askAboutMachinePolicyEarly,
+  lookAtMachinePolicy,
+  readMachinePolicy,
+  readTrustedAdminManagedBytes,
+  resetAclMemoForTests
+} from './win-security'
 
 const REAL_PLATFORM = process.platform
 const setPlatform = (p: NodeJS.Platform): void =>
@@ -223,6 +231,24 @@ describe('lookAtMachinePolicy on Windows', () => {
     writeFileSync(file, '{}')
     probe.pending.splice(0).forEach((answer) => answer())
     await refused
+  })
+
+  it.each([
+    ['is about other content', { sha256: sha256Of('{"requireAuth":false}') }],
+    ['names no content, as for a file of more than 1 MB', { sha256: '' }]
+  ])('an administrator-only answer that %s counts for nothing, however the policy is read', async (_name, content) => {
+    probe.reply = probe.syncReply = JSON.stringify({ ...JSON.parse(admin), ...content })
+    const looked = await lookAtMachinePolicy(file).catch(() => ({ text: null }))
+    expect(looked.text).toBeNull()
+    resetAclMemoForTests()
+    expect(readMachinePolicy(file)).toEqual({ text: null, state: 'present' })
+    resetAclMemoForTests()
+    await expect(readTrustedAdminManagedBytes(file)).resolves.toBeNull()
+    resetAclMemoForTests()
+    probe.sync = 0
+    await askAboutMachinePolicyEarly(file)
+    expect(readMachinePolicy(file)).toEqual({ text: null, state: 'present' })
+    expect(probe.sync).toBe(0)
   })
 
   it('has no answer when the text changes while it is read', async () => {
