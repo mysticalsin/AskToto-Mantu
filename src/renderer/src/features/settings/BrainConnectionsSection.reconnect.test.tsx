@@ -9,6 +9,7 @@ vi.mock('react', async (original) =>
 
 const ID = 'c-aabbccddeeff0011'
 const connect = vi.fn()
+const catalog = vi.fn()
 const mounted: Array<{ unmount(): void }> = []
 
 function settings(connected: boolean): PublicSettings {
@@ -30,13 +31,54 @@ function settings(connected: boolean): PublicSettings {
 
 beforeEach(() => {
   connect.mockReset()
-  vi.stubGlobal('window', { toto: { brainCustomConnect: connect, mcpDisconnect: vi.fn() } })
+  catalog.mockReset().mockResolvedValue({ ok: true, entries: [] })
+  vi.stubGlobal('window', {
+    toto: { brainCustomConnect: connect, mcpDisconnect: vi.fn(), customMcp: { catalog } }
+  })
 })
 
 afterEach(() => {
   for (const entry of mounted) entry.unmount()
   mounted.length = 0
   vi.unstubAllGlobals()
+})
+
+describe("a person's own servers and the company's rule", () => {
+  const card = async (connected: boolean) => {
+    const mount = mountComponent(CustomConnectionCard, { settings: settings(connected), patch: vi.fn() })
+    mounted.push(mount)
+    await mount.settle()
+    return mount
+  }
+  const buttons = (mount: Awaited<ReturnType<typeof card>>): string[] =>
+    mount
+      .all()
+      .filter((e) => e.type === 'button')
+      .map((e) => textOf(e))
+
+  it('has the form while the company says nothing about tool servers', async () => {
+    const mount = await card(false)
+    expect(mount.all().filter((e) => e.type === 'input').length).toBeGreaterThan(3)
+    expect(buttons(mount)).toEqual(['Connect', 'Connect'])
+    expect(mount.text()).toContain('Disconnected')
+  })
+
+  it('says that the company decides instead of the form, and names the rule for IT', async () => {
+    catalog.mockResolvedValue({ ok: true, entries: [], ownServersRule: 'customMcp.serverNotListed' })
+    const mount = await card(false)
+    expect(mount.text()).toContain('Your organisation decides which tool servers can be used')
+    expect(mount.text()).toContain('customMcp.serverNotListed')
+    expect(mount.all().filter((e) => e.type === 'input')).toEqual([])
+    expect(buttons(mount)).toEqual([])
+    expect(mount.text()).toContain('Blocked by your organisation')
+  })
+
+  it('still lets a person disconnect a server that was connected before the rule', async () => {
+    catalog.mockResolvedValue({ ok: true, entries: [], ownServersRule: 'customMcp.allow' })
+    const mount = await card(true)
+    expect(buttons(mount)).toEqual(['Disconnect'])
+    expect(mount.text()).toContain('Blocked by your organisation')
+  })
 })
 
 describe('a saved local program row', () => {

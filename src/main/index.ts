@@ -6321,9 +6321,9 @@ function registerIpc(): void {
     setMcpApiKey,
     connectMcp: (url, apiKey, headers, label) =>
       connectMcp(url, apiKey, headers, label, { allowEmptyKey: apiKey.trim().length === 0 }),
-    auditLog: (event, meta) => {
-      auditLog(event, meta)
-    }
+    auditLog: (event, meta) => auditLog(event, meta),
+    // The company's rule for tool servers covers the ones a person adds as well.
+    ownServersRule: owners.ownServersRule
   })
 
   registerPipedreamConnectIpc({

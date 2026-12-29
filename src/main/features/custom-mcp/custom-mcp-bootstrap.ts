@@ -19,7 +19,7 @@ import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { catalogEntries, createCatalogDraft } from './catalog'
-import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
+import { m365Refusal, ownServersRefusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
 import { createResearchSource } from './research-source'
 import { activateCompanyBrainLink, createCompanyBrainLink } from '../../brain/foundation/company-link'
@@ -45,6 +45,8 @@ export interface CustomMcpBootstrapDeps {
   requireAuth(): boolean
   ownerSession: Pick<OwnerSessionAuthority, 'currentOwnerKey' | 'currentTenantKey' | 'onRevoked'>
   userDataPath(): string
+  /** Stops what still runs of a person's own servers (Settings, Connections). Called when the company's rule refuses them. */
+  stopOwnServers(): void
   /** Test seams; production reads admin policy, mcpSecrets and the real https wire. */
   policy?(): CustomMcpPolicy
   secrets?: CustomMcpSecrets
@@ -95,14 +97,25 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
       return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
     })
+  const refreshPolicy = async (): Promise<void> => {
+    if (!deps.policy) userManaged = await readUserManaged(deps.userDataPath)
+  }
+  /** The company's rule against servers of a person's own, or null. Read again on every call; unreadable means closed. */
+  const ownServersRule = async (): Promise<string | null> => {
+    await refreshPolicy()
+    let rule: string | null = 'customMcp.invalid'
+    try {
+      rule = ownServersRefusal(policy())
+    } catch {
+      // stays closed
+    }
+    if (rule) deps.stopOwnServers()
+    return rule
+  }
   const service = createCustomMcpService({
     registry,
     policy,
-    refreshPolicy: deps.policy
-      ? undefined
-      : async () => {
-          userManaged = await readUserManaged(deps.userDataPath)
-        },
+    refreshPolicy,
     secrets,
     wire:
       deps.wire ??
@@ -132,7 +145,11 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     requireAuth: deps.requireAuth,
     service,
     registry,
-    catalog: { list: () => catalogEntries(policy()), draft: draftFromCatalog }
+    catalog: {
+      list: async () => catalogEntries(policy(), await registry.list()),
+      draft: draftFromCatalog,
+      ownServersRule
+    }
   })
   const companyBrain = createCompanyBrainLink({
     enabled: () => scope() !== null,
@@ -165,5 +182,12 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       }
     }
   }
-  return { registry, service, research, companyBrain, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  return {
+    registry,
+    service,
+    research,
+    companyBrain,
+    ownServersRule,
+    m365Allowed: (): boolean => m365PolicyAllows(policy)
+  }
 }

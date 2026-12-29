@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plug } from 'lucide-react'
-import type { CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
+import type { CustomMcpCatalogEntry, CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import {
+  approvedDraft,
+  approvedLine,
   buildHttpsDraft,
   describeError,
   serverActions,
@@ -30,11 +32,14 @@ const TONE: Record<ChipTone, string> = {
 
 /**
  * Custom MCP servers (CAP-30). Main owns every decision: policy, effect class and the enable confirm card.
- * This panel lists, adds (https only; stdio is policy-managed), refreshes, enables, disables and removes, and
- * lets the owner opt read tools in to Ask research. Tool descriptions are rendered as plain text nodes only.
+ * This panel offers the servers the company approved, lists, adds (https only; stdio is policy-managed), refreshes,
+ * enables, disables and removes, and lets the owner opt read tools in to Ask research. Tool descriptions are rendered
+ * as plain text nodes only.
  */
 export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): JSX.Element | null {
   const [servers, setServers] = useState<CustomMcpView[]>([])
+  const [approved, setApproved] = useState<CustomMcpCatalogEntry[]>([])
+  const [tokens, setTokens] = useState<Record<string, string>>({})
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [label, setLabel] = useState('')
@@ -46,6 +51,12 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
   const running = useRef(false)
   const reload = useCallback(async (keepMessage = false): Promise<void> => {
     const id = ++loadAttempt.current
+    void window.toto.customMcp.catalog().then(
+      (r) => {
+        if (loadAttempt.current === id && r.ok) setApproved(r.entries.filter((entry) => !entry.added))
+      },
+      () => undefined
+    )
     try {
       const r = await window.toto.customMcp.list()
       if (loadAttempt.current !== id) return
@@ -106,11 +117,49 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
     }
   }
 
-  if (embedded && servers.length === 0 && !message) return null
+  const connectApproved = async (entry: CustomMcpCatalogEntry): Promise<void> => {
+    const call = approvedDraft(entry, tokens[entry.key] ?? '')
+    setTokens({}) // a typed token leaves the page with the call
+    await run(() => window.toto.customMcp.draftFromCatalog(call))
+  }
+
+  if (embedded && servers.length === 0 && approved.length === 0 && !message) return null
   const body = (
     <>
       <div className="flex flex-col gap-2">
-        {servers.length === 0 && !message && (
+        {approved.map((entry) => (
+          <div
+            key={entry.key}
+            data-approved-server={entry.key}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3"
+          >
+            <span className="min-w-0">
+              <span className="block text-[12px] font-medium text-[color:var(--cl-foreground)]">{entry.label}</span>
+              <span className="block text-[11px] text-[color:var(--cl-muted-foreground)]">{approvedLine(entry)}</span>
+            </span>
+            {entry.auth === 'choose' && (
+              <input
+                className={ctl}
+                type="password"
+                autoComplete="off"
+                aria-label={`Access token for ${entry.label}`}
+                placeholder="Access token, if this server needs one"
+                value={tokens[entry.key] ?? ''}
+                onChange={(e) => setTokens({ ...tokens, [entry.key]: e.target.value })}
+              />
+            )}
+            <button
+              type="button"
+              className={btn}
+              aria-label={`Connect ${entry.label}`}
+              disabled={busy}
+              onClick={() => void connectApproved(entry)}
+            >
+              Connect
+            </button>
+          </div>
+        ))}
+        {servers.length === 0 && !message && !embedded && (
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No custom servers yet.</p>
         )}
         {servers.map((v) => {

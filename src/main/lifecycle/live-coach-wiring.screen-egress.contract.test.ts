@@ -89,7 +89,11 @@ function boot(
       reset: vi.fn(),
       end: vi.fn()
     } as never,
-    customMcp: { registry: { list: () => [] } as never, service: { callTool } as never },
+    customMcp: {
+      registry: { list: () => [] } as never,
+      service: { callTool } as never,
+      ownServersRule: async () => null
+    },
     ipcMain: { handle: vi.fn() },
     authorizeSender: (() => null) as unknown as AuthorizeSender,
     requireAuth: () => true,

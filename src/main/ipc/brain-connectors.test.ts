@@ -38,7 +38,13 @@ function row(id: string): McpConnection {
   }
 }
 
-function harness(opts: { rows?: McpConnection[]; spawns: unknown[]; setMcpApiKey?: () => void; firstId?: number }) {
+function harness(opts: {
+  rows?: McpConnection[]
+  spawns: unknown[]
+  setMcpApiKey?: () => void
+  firstId?: number
+  rule?: string
+}) {
   let rows: McpConnection[] = opts.rows ?? []
   const handlers = new Map<string, (event: unknown, payload: unknown) => Promise<any>>()
   const writes: McpConnection[][] = []
@@ -57,6 +63,7 @@ function harness(opts: { rows?: McpConnection[]; spawns: unknown[]; setMcpApiKey
     setMcpApiKey: opts.setMcpApiKey ?? (() => undefined),
     connectMcp: vi.fn(async () => ({ ok: true, tools: [] })),
     auditLog: () => undefined,
+    ownServersRule: async () => opts.rule ?? null,
     spawn,
     newId: () => ids[made++ % ids.length] as string
   }
@@ -66,8 +73,31 @@ function harness(opts: { rows?: McpConnection[]; spawns: unknown[]; setMcpApiKey
     if (result.ok) live.add(result.id)
     return result
   }
-  return { connect, rows: () => rows, writes }
+  return { connect, rows: () => rows, writes, askedServer: deps.connectMcp }
 }
+
+describe('Connect while the company decides which tool servers run', () => {
+  const REFUSED = { ok: false, error: 'Blocked by your organisation. (rule: customMcp.serverNotListed)' }
+
+  it('starts no program, asks no server and saves nothing', async () => {
+    const program = scriptedChild('Alpha')
+    const h = harness({ spawns: [program.spawn], rule: 'customMcp.serverNotListed' })
+    expect(await h.connect()).toEqual(REFUSED)
+    expect(await h.connect({ endpointUrl: 'https://x.example.test/mcp', commandArgv: [] })).toEqual(REFUSED)
+    expect(program.spawn).not.toHaveBeenCalled()
+    expect(h.askedServer).not.toHaveBeenCalled()
+    expect(h.writes).toEqual([])
+  })
+
+  it('does not start a program again that was saved before', async () => {
+    const program = scriptedChild('Alpha')
+    const saved = { ...row(`c-${ids[0]}`), endpointUrl: '', connected: false, commandArgv: ['node', 'server.mjs'] }
+    const h = harness({ rows: [saved], spawns: [program.spawn], rule: 'customMcp.serverNotListed' })
+    expect(await h.connect({ connectionId: saved.id })).toEqual(REFUSED)
+    expect(program.spawn).not.toHaveBeenCalled()
+    expect(h.rows()).toEqual([saved])
+  })
+})
 
 describe('Connect on a local program keeps the row and the process together', () => {
   it('returns the saved list with the new row connected, and the first row stays connected', async () => {

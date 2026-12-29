@@ -218,6 +218,14 @@ export interface CustomMcpCatalogEntry {
   target: string
   catalogId?: string
   auth: 'none' | 'entra' | 'choose'
+  /** The person already has this server in their list. */
+  added?: true
+}
+
+/** What Settings asks for before it offers servers: the approved ones, and the rule against a person's own, if any. */
+export interface CustomMcpCatalog {
+  entries: CustomMcpCatalogEntry[]
+  ownServersRule?: string
 }
 
 export interface CustomMcpView {

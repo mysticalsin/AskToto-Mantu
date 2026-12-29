@@ -26,8 +26,10 @@ export interface CustomMcpIpcDeps {
    * Admitted servers and draft-from-catalog. Missing means nothing is admitted, so older callers stay closed.
    */
   catalog?: {
-    list(): CustomMcpCatalogEntry[]
+    list(): Promise<CustomMcpCatalogEntry[]>
     draft(input: CustomMcpDraftFromCatalogPayload): Promise<unknown>
+    /** The company's rule against servers of a person's own, or null. */
+    ownServersRule(): Promise<string | null>
   }
 }
 
@@ -86,9 +88,11 @@ export function registerCustomMcpIpc(ipcMain: Pick<IpcMain, 'handle'>, deps: Cus
     }
   })
   const catalog = deps.catalog
-  handle(CUSTOM_MCP_IPC.catalog, null, async () =>
-    catalog ? { ok: true, entries: catalog.list() } : { ok: true, entries: [] }
-  )
+  handle(CUSTOM_MCP_IPC.catalog, null, async () => {
+    if (!catalog) return { ok: true, entries: [] }
+    const ownServersRule = await catalog.ownServersRule()
+    return { ok: true, entries: await catalog.list(), ...(ownServersRule ? { ownServersRule } : {}) }
+  })
   handle(CUSTOM_MCP_IPC.draftFromCatalog, CustomMcpDraftFromCatalogPayloadSchema, (input) =>
     catalog ? catalog.draft(input) : Promise.resolve({ ok: false, error: 'not_found' })
   )

@@ -61,6 +61,12 @@ function tileAuth(server: PolicyServer): CustomMcpCatalogEntry['auth'] {
   return server.scopes?.length === 1 ? 'entra' : 'choose'
 }
 
+/** Is this approved server already among the person's servers? Main built its transport, so it compares exactly. */
+function isAdded(server: PolicyServer, registered: readonly Pick<Registration, 'transport'>[]): boolean {
+  const own = JSON.stringify(transportFor(server))
+  return registered.some((row) => JSON.stringify(row.transport) === own)
+}
+
 function toEntry(server: PolicyServer): CustomMcpCatalogEntry | null {
   const target = tileTarget(server)
   if (!target) return null
@@ -75,11 +81,14 @@ function toEntry(server: PolicyServer): CustomMcpCatalogEntry | null {
 }
 
 /** Content-free tiles for the servers the current policy admits. Empty when custom MCP is closed. */
-export function catalogEntries(policy: CustomMcpPolicy): CustomMcpCatalogEntry[] {
+export function catalogEntries(
+  policy: CustomMcpPolicy,
+  registered: readonly Pick<Registration, 'transport'>[] = []
+): CustomMcpCatalogEntry[] {
   const entries: CustomMcpCatalogEntry[] = []
   for (const server of admittedServers(policy)) {
     const entry = toEntry(server)
-    if (entry) entries.push(entry)
+    if (entry) entries.push(isAdded(server, registered) ? { ...entry, added: true } : entry)
   }
   return entries
 }
@@ -114,10 +123,7 @@ function draftAuth(
   return { auth: parsed.data, secret: input.secret }
 }
 
-function draftPayload(
-  server: PolicyServer,
-  input: CustomMcpDraftFromCatalogPayload
-): CustomMcpDraftPayload | null {
+function draftPayload(server: PolicyServer, input: CustomMcpDraftFromCatalogPayload): CustomMcpDraftPayload | null {
   const entry = toEntry(server)
   const decided = draftAuth(server, input)
   if (!entry || !decided) return null
@@ -141,8 +147,7 @@ export function createCatalogDraft(deps: CatalogDraftDeps) {
   ): Promise<CustomMcpResponse<{ server: CustomMcpView }>> => {
     const server = admittedServers(deps.policy()).find((item) => catalogKey(item) === input.key)
     if (!server) return refused('not_found')
-    const catalogId =
-      server.catalog && CUSTOM_MCP_CATALOG_ID.test(server.catalog) ? server.catalog : undefined
+    const catalogId = server.catalog && CUSTOM_MCP_CATALOG_ID.test(server.catalog) ? server.catalog : undefined
     if (catalogId) {
       const existing = preferred(await deps.registry.list(), catalogId)
       if (existing) return { ok: true, server: toView(existing, hasSecret) }

@@ -22,10 +22,8 @@ vi.mock('./logger', async (importOriginal) => {
 
 const DEV_QA_WARN = '[secrets] using unprotected local file keystore (dev/QA only)'
 const PROD_ENV_WARN = '[secrets] ignoring ASKTOTO_LOCAL_KEYSTORE=1 in production build'
-const PROD_REFUSED_WARN =
-  '[secrets] refusing raw file keystore in production build: OS credential storage unavailable'
-const REFUSED_MESSAGE =
-  'secrets: raw file keystore is refused in production builds; OS credential storage is required'
+const PROD_REFUSED_WARN = '[secrets] refusing raw file keystore in production build: OS credential storage unavailable'
+const REFUSED_MESSAGE = 'secrets: raw file keystore is refused in production builds; OS credential storage is required'
 
 const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!
 
@@ -85,9 +83,10 @@ async function boot(opts: {
   app.getPath.mockImplementation((name: string) => (name === 'userData' ? userData : join(userData, name)))
   const available = electron.safeStorage.isEncryptionAvailable as ReturnType<typeof vi.fn>
   const encryption = opts.encryption ?? true
-  if (encryption === 'throw') available.mockImplementation(() => {
-    throw new Error('safeStorage down')
-  })
+  if (encryption === 'throw')
+    available.mockImplementation(() => {
+      throw new Error('safeStorage down')
+    })
   else available.mockReturnValue(encryption)
   if (opts.beforeSecrets) await opts.beforeSecrets()
   const secrets = await import('./secrets')
@@ -254,14 +253,15 @@ describe('D-F1 (a) production refuses the raw file keystore', () => {
     expect(decrypt).toHaveBeenCalled()
   })
 
-  it.each(['win32', 'linux', 'darwin'] as const)(
-    'refuses a raw key on production %s when OS credential storage is unavailable',
-    async (platform) => {
-      const { secrets } = await boot({ packaged: true, encryption: false, platform })
-      expect(caught(() => secrets.encryptSecret('synthetic-plaintext')).name).toBe('FileKeystoreRefusedError')
-      expect(existsSync(join(userData, 'secret-key.bin'))).toBe(false)
-    }
-  )
+  it.each([
+    'win32',
+    'linux',
+    'darwin'
+  ] as const)('refuses a raw key on production %s when OS credential storage is unavailable', async (platform) => {
+    const { secrets } = await boot({ packaged: true, encryption: false, platform })
+    expect(caught(() => secrets.encryptSecret('synthetic-plaintext')).name).toBe('FileKeystoreRefusedError')
+    expect(existsSync(join(userData, 'secret-key.bin'))).toBe(false)
+  })
 
   it('fails closed as production when app.isPackaged throws', async () => {
     const { secrets } = await boot({ packaged: 'throw', encryption: false, localKeystore: true })
@@ -390,6 +390,7 @@ describe('D-F1 (a) production refuses the raw file keystore', () => {
       requireAuth: () => true,
       ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null, onRevoked: vi.fn() } as never,
       userDataPath: () => userData,
+      stopOwnServers: vi.fn(),
       policy: () => readCustomMcpPolicy(null, null),
       store: createMemoryCustomMcpStore(),
       secrets: { has: () => false, get: () => null, set: vi.fn(), clear: vi.fn() } as never,

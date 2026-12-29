@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { bootstrapCustomMcp, m365PolicyAllows } from './custom-mcp-bootstrap'
 import { createMemoryCustomMcpStore } from './registry'
@@ -33,13 +36,15 @@ describe('Microsoft 365 policy source (REVIEW-S1419-P2-4)', () => {
 })
 
 describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
-  const boot = (policy: () => CustomMcpPolicy) =>
+  const stopOwnServers = vi.fn()
+  const boot = (policy?: () => CustomMcpPolicy, userData = '/nonexistent-test-dir') =>
     bootstrapCustomMcp({
       ipcMain: { handle: vi.fn() },
       assertMainWindow: vi.fn(),
       requireAuth: () => true,
       ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null, onRevoked: vi.fn() } as never,
-      userDataPath: () => '/nonexistent-test-dir',
+      userDataPath: () => userData,
+      stopOwnServers,
       policy,
       store: createMemoryCustomMcpStore(),
       secrets: { has: () => false, get: () => null, set: vi.fn(), clear: vi.fn() } as never,
@@ -61,6 +66,7 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
       requireAuth: () => true,
       ownerSession: { currentOwnerKey: () => null, currentTenantKey: () => null, onRevoked: vi.fn() } as never,
       userDataPath: () => '/nonexistent-test-dir',
+      stopOwnServers,
       policy: () =>
         readCustomMcpPolicy(
           admin({
@@ -87,6 +93,30 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
       ok: false,
       error: 'not_found'
     })
+  })
+
+  it("asks the policy again each time for the rule against a person's own servers, and closes when it cannot", async () => {
+    let policy = (): CustomMcpPolicy => readCustomMcpPolicy(null, null)
+    const wired = boot(() => policy())
+    stopOwnServers.mockClear()
+    expect(await wired.ownServersRule()).toBeNull()
+    expect(stopOwnServers).not.toHaveBeenCalled()
+    policy = () => readCustomMcpPolicy(admin({ allow: false }), null)
+    expect(await wired.ownServersRule()).toBe('customMcp.allow')
+    expect(stopOwnServers).toHaveBeenCalledTimes(1)
+    policy = () => {
+      throw new Error('unreadable')
+    }
+    expect(await wired.ownServersRule()).toBe('customMcp.invalid')
+    expect(stopOwnServers).toHaveBeenCalledTimes(2)
+  })
+
+  it('sees a per-user file that arrived after the start', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'own-servers-'))
+    const wired = boot(undefined, userData)
+    expect(await wired.ownServersRule()).toBeNull()
+    writeFileSync(join(userData, 'managed-config.json'), admin({ killSwitch: true }))
+    expect(await wired.ownServersRule()).toBe('customMcp.killSwitch')
   })
 
   it('exposes the same real policy to the Microsoft 365 card', () => {

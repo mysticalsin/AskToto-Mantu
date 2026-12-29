@@ -1,4 +1,11 @@
-import type { CustomMcpDraftPayload, CustomMcpRefusal, CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
+import type {
+  CustomMcpCatalogEntry,
+  CustomMcpDraftFromCatalogPayload,
+  CustomMcpDraftPayload,
+  CustomMcpRefusal,
+  CustomMcpResponse,
+  CustomMcpView
+} from '@shared/custom-mcp'
 
 /**
  * Pure view model for the custom MCP Settings section. It holds only what main already returns in `CustomMcpView`
@@ -144,6 +151,17 @@ export function researchDisclosure(row: ServerRow): string | null {
 /** The full "Use for Ask" list to send after one toggle; main still re-validates every name. */
 export function toggleResearchTool(row: ServerRow, name: string, on: boolean): string[] {
   return row.tools.filter((t) => (t.name === name ? on && t.canUseForAsk : t.useForAsk)).map((t) => t.name)
+}
+
+/** The line under the name of a server the company approved. */
+export const approvedLine = (entry: CustomMcpCatalogEntry): string =>
+  `${entry.transport === 'stdio' ? 'Local program' : entry.target} \u00b7 approved by your organisation`
+
+/** The call behind Connect on an approved server. A token goes along only where the company left the sign-in open. */
+export function approvedDraft(entry: CustomMcpCatalogEntry, token: string): CustomMcpDraftFromCatalogPayload {
+  if (entry.auth !== 'choose') return { key: entry.key }
+  const secret = token.trim()
+  return secret ? { key: entry.key, auth: { type: 'bearer' }, secret } : { key: entry.key, auth: { type: 'none' } }
 }
 
 export interface HttpsDraftInput {

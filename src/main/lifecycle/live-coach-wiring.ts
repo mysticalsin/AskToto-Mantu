@@ -77,7 +77,12 @@ export interface LiveCoachWiringDeps {
    * The custom connections the coach may read from, once the person switches one on for it. Without it the coach has
    * no connections and the sources channels are not registered.
    */
-  customMcp?: { registry: Pick<CustomMcpRegistry, 'list'>; service: Pick<CustomMcpService, 'callTool'> }
+  customMcp?: {
+    registry: Pick<CustomMcpRegistry, 'list'>
+    service: Pick<CustomMcpService, 'callTool'>
+    /** The company's rule against servers of a person's own, or null. */
+    ownServersRule(): Promise<string | null>
+  }
   /** Test seam: a stand-in company intel. Without it the production one is built (every source off until switched on). */
   intel?: CompanyIntel
   /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
@@ -339,6 +344,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           sources: createCoachSources({
             registry: deps.customMcp.registry,
             service: deps.customMcp.service,
+            ownServersRule: deps.customMcp.ownServersRule,
             settings: () => {
               const s = deps.providerDeps().getSettings()
               return {

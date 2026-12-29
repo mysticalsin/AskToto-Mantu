@@ -38,7 +38,10 @@ const CustomPayload = z.object({
   commandArgv: z.array(z.string().max(200)).max(32).default([]),
   commandConfirmed: z.boolean().default(false),
   /** Reconnect a saved local row. Main uses the saved label and argument list, not the payload's. */
-  connectionId: z.string().regex(/^c-[a-f0-9]{16}$/).optional()
+  connectionId: z
+    .string()
+    .regex(/^c-[a-f0-9]{16}$/)
+    .optional()
 })
 
 type Probe = (
@@ -57,6 +60,8 @@ export interface BrainConnectorIpcDeps {
   setMcpApiKey: (id: string, key: string) => void
   connectMcp: Probe
   auditLog: (event: 'mcp.connected', meta: Record<string, string | number | boolean>) => void
+  /** The company's rule against servers of a person's own, or null. */
+  ownServersRule: () => Promise<string | null>
   /** Test seams. Production uses the global fetch, the real spawn, and a random id. */
   fetch?: typeof fetch
   spawn?: StdioSpawn
@@ -125,6 +130,8 @@ export function registerBrainConnectorIpc(deps: BrainConnectorIpcDeps): void {
     if (!deps.requireAuth()) return { ok: false, error: SIGN_IN }
     const parsed = CustomPayload.safeParse(payload)
     if (!parsed.success) return { ok: false, error: 'Enter a name and an https server URL.' }
+    const rule = await deps.ownServersRule()
+    if (rule) return { ok: false, error: `Blocked by your organisation. (rule: ${rule})` }
     let input: CustomConnectInput = parsed.data
     if (parsed.data.connectionId) {
       const saved = deps.getSettings().mcpConnections.find((row) => row.id === parsed.data.connectionId)

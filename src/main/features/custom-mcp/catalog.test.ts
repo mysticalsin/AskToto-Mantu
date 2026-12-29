@@ -120,6 +120,20 @@ describe('catalog entries stay content-free', () => {
     expect(entries[2]).toMatchObject({ label: 'This device', transport: 'stdio', auth: 'none' })
   })
 
+  it('marks the servers that are in the list of the person, as the draft stored them', async () => {
+    const policy = policyFrom(rich)
+    const { run, registry } = harness(policy)
+    const added = async (): Promise<boolean[]> =>
+      catalogEntries(policy, await registry.list()).map((entry) => entry.added === true)
+    expect(await added()).toEqual([false, false, false])
+    const keys = catalogEntries(policy).map((entry) => entry.key)
+    await run({ key: keys[1]! })
+    expect(await added()).toEqual([false, true, false])
+    await run({ key: keys[0]! })
+    await run({ key: keys[2]! })
+    expect(await added()).toEqual([true, true, true])
+  })
+
   it('is empty when custom MCP is off, killed, invalid, or has no server list', () => {
     expect(catalogEntries(policyFrom({ ...rich, allow: false }))).toEqual([])
     expect(catalogEntries(policyFrom({ ...rich, killSwitch: true }))).toEqual([])
@@ -339,10 +353,7 @@ describe('draft from a catalog key', () => {
     const dir = '/opt/canary-pin-9f3a/srv.mjs/bin'
     const policy = policyFrom({
       allowStdio: true,
-      servers: [
-        { command: { path: script, sha256: HASH } },
-        { command: { path: dir, sha256: HASH } }
-      ]
+      servers: [{ command: { path: script, sha256: HASH } }, { command: { path: dir, sha256: HASH } }]
     })
     expect(transportFor(policy.servers![0])).toMatchObject({ executable: 'node', args: [script] })
     expect(transportFor(policy.servers![1])).toEqual({ kind: 'stdio', executable: dir, args: [], env: {} })

@@ -72,6 +72,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   person at the PC.
 - On Windows a local tool program that the company approved also starts when it is installed under Program Files. Most of
   them were refused there.
+- Tool servers that the company approved have a Connect button in Settings, Connections. When the company has a rule for
+  tool servers, it also counts for the ones people added themselves.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

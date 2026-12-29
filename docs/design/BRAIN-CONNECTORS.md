@@ -34,6 +34,18 @@ brain pages already saved from a retired connector stay on disk.
 - Read-only connections (Odoo, HubSpot, Spotlight Ref, custom) are not Review push targets.
 - Polo remains the only connection the coach may propose an action for.
 
+## When the company decides (2026-12-29)
+
+- Without a `customMcp` block in a managed file, all of the above holds: adding a server is the person's choice.
+- With one, or when the company's file cannot be used, only the servers on the company's list run. Under Add custom MCP
+  one sentence takes the place of the form and names the rule. A row saved earlier says "Blocked by your organisation"
+  and keeps only Disconnect.
+- Main decides. It refuses Connect, also for a saved row, leaves these servers out of the coach's sources, and stops a
+  local program that still runs.
+- The approved servers stand below that sentence, one tile each: the name, where it runs, a token field only when the
+  company left the sign-in open, and **Connect**. After Connect the tile is gone, and the server waits in the list for
+  **Review and turn on**. The page sends only the key of the tile. Main takes the address or the command from the policy.
+
 ## Retired
 
 Plane and ClickUp are not live connectors. A settings file at schema 8 drops their client ids and

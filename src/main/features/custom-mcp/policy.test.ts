@@ -1,7 +1,46 @@
 import { describe, expect, it } from 'vitest'
-import { listedHttpsServer, policyDigest, readCustomMcpPolicy, serverKey, urlShapeRefusal } from './policy'
+import {
+  listedHttpsServer,
+  ownServersRefusal,
+  policyDigest,
+  readCustomMcpPolicy,
+  serverKey,
+  urlShapeRefusal
+} from './policy'
 
 const admin = (block: unknown): string => JSON.stringify({ customMcp: block })
+
+describe("servers of a person's own", () => {
+  const LIST = { servers: [{ url: 'https://mcp.example.com/mcp' }] }
+  const rule = (company: string | null, user: string | null = null, unusable = false): string | null =>
+    ownServersRefusal(readCustomMcpPolicy(company, user, unusable))
+
+  it("stay the person's choice while no managed file says anything about tool servers", () => {
+    expect(rule(null)).toBeNull()
+    expect(rule('{"requireAuth":true}', '{"provider":"anthropic"}')).toBeNull()
+  })
+
+  it.each([
+    ['a company that switched them off', admin({ allow: false }), null, 'customMcp.allow'],
+    ['the kill switch', admin({ ...LIST, killSwitch: true }), null, 'customMcp.killSwitch'],
+    ['a company list, which only the listed servers pass', admin(LIST), null, 'customMcp.serverNotListed'],
+    ['a company block without a list', admin({ allow: true }), null, 'customMcp.notConfigured'],
+    ['a company block that cannot be understood', admin('yes'), null, 'customMcp.invalid'],
+    ['the per-user file, which may narrow', null, admin({ allow: false }), 'customMcp.notConfigured'],
+    ['the kill switch of the per-user file', null, admin({ killSwitch: true }), 'customMcp.killSwitch'],
+    ['a company list the per-user file narrows', admin(LIST), admin({ maxTools: 1 }), 'customMcp.serverNotListed']
+  ])('are refused by %s', (_what, company, user, expected) => {
+    expect(rule(company, user)).toBe(expected)
+  })
+
+  it('are refused while a company file exists that cannot be trusted or read', () => {
+    expect(rule(null, null, true)).toBe('customMcp.invalid')
+  })
+
+  it('say nothing in the digest that approvals are bound to', () => {
+    expect(policyDigest(readCustomMcpPolicy(null, admin({})))).toBe(policyDigest(readCustomMcpPolicy(null, null)))
+  })
+})
 
 describe('custom MCP policy', () => {
   it('defaults deny everything (decision (a)), stdio and private network included', () => {

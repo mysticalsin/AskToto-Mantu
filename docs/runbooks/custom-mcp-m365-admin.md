@@ -1,7 +1,28 @@
 # Runbook: custom MCP (administrator)
 
-How an administrator enables **custom MCP servers**. They are **off by default**. Nothing is admitted until the
-machine-wide managed config says so. The Microsoft 365 research connect card is removed. `customMcp.m365.enabled`
+How an administrator decides which **custom MCP servers** (tool servers) Métis may use. There are two kinds:
+
+- **Servers the company approved.** They are **off by default**: there are none until the machine-wide managed config
+  lists them (section 2). Each one then has a **Connect** button in Settings, Advanced, Connections, under Custom
+  connectors, Custom MCP server. After that the person presses **Review and turn on** and confirms.
+- **Servers a person adds** in the same place under **Add custom MCP**: an https address, or a local program that the
+  person confirms. The coach can search them. This is the person's own choice while no managed file has a `customMcp`
+  block.
+
+With a `customMcp` block only the servers on its list run, a person's own included. The form is closed and names the
+rule. A server added earlier is not asked any more. A local program that still runs stops when that page opens or the
+coach looks for its sources. The same holds while the company's file is there but cannot be used.
+
+Polo, Odoo, HubSpot, Spotlight Ref and Pipedream have rows of their own on that page and are not part of this rule.
+`egressAllowlist` decides which hosts they can reach.
+
+To allow no tool server at all:
+
+```json
+{ "customMcp": { "allow": false } }
+```
+
+The Microsoft 365 research connect card is removed. `customMcp.m365.enabled`
 is still parsed so an existing file stays valid, and it does not open a card. The kill switch still stops custom MCP.
 Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill stay, and this switch does not
 control them. Status of what is proven: [`docs/RELEASE-NOTES-2.12.md`](../RELEASE-NOTES-2.12.md) (CAP-30 is pending
@@ -48,6 +69,8 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | Key | Meaning |
 | --- | --- |
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
+| `label` | Optional per entry: the name people see, 1 to 60 characters. Without it a server is shown by its host, and a local program as "This device". |
+| `catalog` | Optional per entry, for two built-in uses: `spotlight-ref` (sales references for the coach) and `company-brain` (company pages for Ask and History). Leave it out for any other server. |
 | `tools` | Optional per entry: only these tool names. Absent means every tool the server lists. |
 | `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Read`, `Calendars.Read`, `Files.Read`, or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
 | `m365.enabled` | Parsed and ignored by the interface (default `false`). It does not open a connect card. A `sharePoint` key is invalid. |
@@ -61,10 +84,40 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 ### stdio servers
 
 A stdio server runs as a **local process** with the user's rights. Métis's egress guard does not see its network
-traffic, so restrict it at the proxy or firewall. List it by absolute path plus SHA-256 and set `allowStdio: true`. On
-Windows the file and its folder must not be writable by non-administrators; `.cmd` and `.bat` run only through a
-hardened shim that refuses shell metacharacters. The environment passed to the process is limited to the names you list
-in `envKeys`; loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`) are always dropped.
+traffic, so restrict it at the proxy or firewall. List it by absolute path plus SHA-256, in `stdioExecutables` and in
+`servers`, and set `allowStdio: true`. In PowerShell `Get-FileHash <file>` gives the hash.
+
+```json
+{
+  "customMcp": {
+    "allowStdio": true,
+    "stdioExecutables": [{ "path": "C:\\Program Files\\Approved Tools\\finder.exe", "sha256": "<64 hex characters>" }],
+    "servers": [
+      {
+        "label": "Reference finder",
+        "command": {
+          "path": "C:\\Program Files\\Approved Tools\\finder.exe",
+          "sha256": "<64 hex characters>",
+          "args": []
+        },
+        "tools": ["search_references"]
+      }
+    ]
+  }
+}
+```
+
+On Windows the file and its folder must not be writable by non-administrators, as under Program Files; `.cmd` and `.bat`
+run only through a hardened shim that refuses shell metacharacters. The environment passed to the process is limited to
+the names you list in `envKeys`; loader and interpreter hooks (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `ELECTRON_*`) are
+always dropped.
+
+A script (`.js`, `.mjs`, `.cjs`) as `path` runs with the Node that comes with Métis. On Windows that Node must not be
+writable by non-administrators either. In the usual installation, per user, it is, so such a script is refused there
+(`customMcp.stdioUntrustedAcl`). Approve a program instead, or `node.exe` under Program Files with the script in `args`.
+Shells and interpreters are admitted only with `args`, and the hash then covers the interpreter, not the script: keep the
+script where only administrators can write.
+
 Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
 
 ## 3. Kill switch

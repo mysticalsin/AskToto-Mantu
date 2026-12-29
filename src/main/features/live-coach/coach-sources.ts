@@ -49,6 +49,8 @@ export interface CoachSourcesDeps {
   redact(text: string): string
   /** Read one saved Brain connection. Absent in tests that only cover catalog registrations. */
   readBrain?(conn: McpConnection, query: string): Promise<readonly string[]>
+  /** The company's rule against servers of a person's own, or null. */
+  ownServersRule?(): Promise<string | null>
   /** Test seam; the production limit is the real-time one. */
   timeoutMs?: number
 }
@@ -204,6 +206,13 @@ export function createCoachSources(deps: CoachSourcesDeps) {
     }
   }
 
+  /** The settings of this moment. A person's own servers are not in them while the company decides which ones run. */
+  async function settingsNow(): Promise<CoachSourcesSettings> {
+    const s = deps.settings()
+    if (!s.mcpConnections.some((conn) => conn.kind === 'custom') || !(await deps.ownServersRule?.())) return s
+    return { ...s, mcpConnections: s.mcpConnections.filter((conn) => conn.kind !== 'custom') }
+  }
+
   /** One read-only call, bounded by the real-time limit. Any failure, refusal or silence is an empty answer. */
   async function ask(b: Bound, tool: { name: string; arg: string }, query: string): Promise<CoachSourceTip[]> {
     const ac = new AbortController()
@@ -247,7 +256,7 @@ export function createCoachSources(deps: CoachSourcesDeps) {
   return {
     /** Every connection the person can switch on for the coach, with its state. Reads no tool and calls no server. */
     async list(): Promise<CoachSourceStatus[]> {
-      const s = deps.settings()
+      const s = await settingsNow()
       const bound = bind(await registrations())
       const allowed = (id: string): boolean => s.liveCoachSources[id] === true
       const rows: CoachSourceStatus[] = []
@@ -331,7 +340,7 @@ export function createCoachSources(deps: CoachSourcesDeps) {
      * Cached per meeting and built question, a skip included.
      */
     async query(request: CoachSourcesQueryRequest): Promise<CoachSourceTip[]> {
-      const s = deps.settings()
+      const s = await settingsNow()
       if (!s.liveCoach) return []
       const wanted = bind(await registrations()).filter((b) => s.liveCoachSources[b.sourceId] === true)
       const brain = !deps.readBrain

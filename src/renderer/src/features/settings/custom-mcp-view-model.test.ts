@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { CustomMcpToolView, CustomMcpView } from '@shared/custom-mcp'
+import type { CustomMcpCatalogEntry, CustomMcpToolView, CustomMcpView } from '@shared/custom-mcp'
 import {
+  approvedDraft,
+  approvedLine,
   buildHttpsDraft,
   describeError,
   serverActions,
@@ -31,6 +33,30 @@ const view = (over: Partial<CustomMcpView> = {}): CustomMcpView => ({
   health: 'healthy',
   tools: [],
   ...over
+})
+
+describe('a server the company approved', () => {
+  const entry = (over: Partial<CustomMcpCatalogEntry> = {}): CustomMcpCatalogEntry => ({
+    key: 'a'.repeat(24),
+    label: 'Docs',
+    transport: 'https',
+    target: 'mcp.example.test',
+    auth: 'choose',
+    ...over
+  })
+
+  it('says where it runs', () => {
+    expect(approvedLine(entry())).toContain('mcp.example.test')
+    expect(approvedLine(entry({ transport: 'stdio', target: 'This device' }))).toContain('Local program')
+  })
+
+  it('is asked for by its key, with a token only where the company left the sign-in open', () => {
+    const { key } = entry()
+    expect(approvedDraft(entry(), ' t0ken ')).toEqual({ key, auth: { type: 'bearer' }, secret: 't0ken' })
+    expect(approvedDraft(entry(), ' ')).toEqual({ key, auth: { type: 'none' } })
+    expect(approvedDraft(entry({ auth: 'none' }), 't0ken')).toEqual({ key })
+    expect(approvedDraft(entry({ auth: 'entra' }), 't0ken')).toEqual({ key })
+  })
 })
 
 describe('statusChip', () => {

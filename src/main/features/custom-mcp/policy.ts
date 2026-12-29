@@ -14,6 +14,8 @@ export interface CustomMcpPolicy {
   maxTools: number
   /** The admin's per-organisation server allowlist. null = no list, which admits nothing (default deny). */
   servers: ReadonlyArray<PolicyServer> | null
+  /** A managed file has a `customMcp` block: only the servers it lists run, a person's own servers included. */
+  companyDecides: boolean
   /** Distinct kill switch: refuses every custom MCP call and the m365 source. */
   killSwitch: boolean
   /** Built-in Microsoft 365 read source (narrow per-user read scopes only; there is no SharePoint switch). */
@@ -58,6 +60,7 @@ const DEFAULT_POLICY: CustomMcpPolicy = Object.freeze({
   allowedHosts: null,
   maxTools: CUSTOM_MCP_MAX_TOOLS,
   servers: null,
+  companyDecides: false,
   killSwitch: false,
   m365: DEFAULT_M365
 })
@@ -65,6 +68,7 @@ const DEFAULT_POLICY: CustomMcpPolicy = Object.freeze({
 const DENY_INVALID: CustomMcpPolicy = Object.freeze({
   ...DEFAULT_POLICY,
   allow: false,
+  companyDecides: true,
   deniedRule: 'customMcp.invalid'
 })
 
@@ -285,7 +289,16 @@ function parseAdmin(b: Record<string, unknown>, platform: NodeJS.Platform): Cust
     if (!parsed) return null
     m365 = parsed
   }
-  const base = { allowStdio, stdioExecutables, allowPrivateNetwork, allowedHosts, maxTools, servers, m365 }
+  const base = {
+    allowStdio,
+    stdioExecutables,
+    allowPrivateNetwork,
+    allowedHosts,
+    maxTools,
+    servers,
+    companyDecides: true,
+    m365
+  }
   if (killSwitch) return { ...base, allow: false, killSwitch: true, deniedRule: 'customMcp.killSwitch' }
   if (!allow) return { ...base, allow, killSwitch: false, deniedRule: 'customMcp.allow' }
   // No servers list = nothing is admitted (default deny).
@@ -320,6 +333,13 @@ export const scopeListed = (entry: PolicyServer | null, scope: string): boolean 
 export const toolListed = (entry: PolicyServer | null, tool: string): boolean =>
   entry === null || entry.tools === null || entry.tools.includes(tool)
 
+/**
+ * The rule that keeps people from using servers of their own (Settings, Connections), or null while that is their own
+ * choice. A company that says anything about tool servers decides alone: only the servers on its list run.
+ */
+export const ownServersRefusal = (policy: CustomMcpPolicy): string | null =>
+  policy.companyDecides ? (policy.deniedRule ?? 'customMcp.serverNotListed') : null
+
 /** Why the built-in Microsoft 365 read source may not run, or null. The kill switch applies to it as well. */
 export function m365Refusal(policy: CustomMcpPolicy): string | null {
   if (policy.killSwitch) return 'customMcp.killSwitch'
@@ -353,6 +373,7 @@ export function readCustomMcpPolicy(
   const userBlock = block(userRaw)
   if (userBlock === null) return DENY_INVALID
   if (!userBlock) return policy
+  policy = { ...policy, companyDecides: true }
   // Everything below can only narrow. Malformed restrictions fail closed rather than being ignored.
   if (userBlock.killSwitch !== undefined && typeof userBlock.killSwitch !== 'boolean') return DENY_INVALID
   if (userBlock.servers !== undefined && userBlock.servers !== null) {
