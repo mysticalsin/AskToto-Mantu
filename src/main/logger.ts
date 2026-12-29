@@ -85,8 +85,8 @@ let background: { file: LogFile; writeNow: LogFile['writeLine']; lines: Backgrou
 /**
  * From here on a line of main.log never holds the main process: a disk that did not answer stopped the whole app at the
  * next line. Until then a line is on the disk when the call returns, because the last line before a failed start says
- * why. A native crash and a Windows sign-out can lose the lines of the last moment. The audit log goes on being written
- * at once, except while the disk hangs (auditLog).
+ * why. A native crash and a Windows sign-out can lose the lines of the last moment. Audit records have rules of their own
+ * (auditLog).
  */
 export function logInBackground(): void {
   if (background) return
@@ -620,18 +620,22 @@ export function setAuditActor(fn: () => string | undefined): void {
 /** Chain and identity fields. A caller detail must not replace them. */
 const ENVELOPE_OWNED = new Set(['ts', 'seq', 'prev', 'event', 'actor'])
 
-/** Records that wait for the disk. While there are any, a new one goes behind them. */
-let auditWaiting = 0
+/**
+ * Security actions: what somebody did to accounts, keys, settings, company rules or saved data, what was sent out or
+ * refused, and a crash. The rest is everyday work: AI calls, screen readings, opened meetings, the memory, diagnostics.
+ */
+const SECURITY_ACTION =
+  /^(auth|credential|data|key|mcp|net\.egress|operator|security|settings|app\.error)\.|^(app\.crash|brain\.person_forgotten|graph\.purged|recall\.export|transcript\.(deleted|confidential_set))$/
 
 /**
  * Append a structured audit record. NEVER pass secrets or message/transcript CONTENT — metadata only
  * (provider id, mode, outcome, byte counts, domain, event type). Best-effort; never throws.
  * The envelope owns ts, seq, prev, event and actor; a detail cannot replace those fields.
  *
- * The record is on the disk when the call returns, except while the disk hangs in the running app: writing would stop
- * the whole app with it, at every AI question of a meeting. The record then waits in memory, in order and with its own
- * time, until the disk answers or the app ends. A stall says that something held the app, most often the disk, so its
- * record asks first.
+ * The record of a security action is on the disk when the call returns, behind everything that happened before it. In
+ * the running app every other record asks the disk first, and so does a security action while the disk hangs: a disk can
+ * stop for seconds at any moment, and a write then stops the whole app with it. The record waits in memory, in order and
+ * with its own time, for one quick answer (a few milliseconds on a healthy disk) or until the app ends.
  */
 export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>): void {
   try {
@@ -649,12 +653,12 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     const payload = Object.fromEntries(Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key)))
     const ts = new Date().toISOString()
     const append = (): void => appendAuditRecord(ts, { event, ...(actor ? { actor } : {}), ...payload })
-    if (!background || !(auditWaiting || event === 'app.stall' || diskIsSlow())) return append()
-    auditWaiting += 1
-    onceDiskAnswers(auditFilePath(), () => {
-      auditWaiting -= 1
-      append()
-    })
+    if (background && (diskIsSlow() || !SECURITY_ACTION.test(event))) {
+      onceDiskAnswers(auditFilePath(), append)
+      return
+    }
+    if (background) runWaitingRecords()
+    append()
   } catch {
     /* never let auditing break the app */
   }
