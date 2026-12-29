@@ -1695,6 +1695,34 @@ describe('ImportJobManager', () => {
     expect(manager.get('job-1')?.state).toBe('done')
   })
 
+  it('is not stored as done before that counter is saved, and a cancel meanwhile keeps the counted meeting', async () => {
+    let counterSaved = (): void => undefined
+    const recordMeetingSummarized = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          counterSaved = resolve
+        })
+    )
+    const deleteMeeting = vi.fn(async () => {})
+    const generateRecap = vi.fn(async () => '## Overview\n\nImported summary')
+    const { manager, store } = createManager({ recordMeetingSummarized, generateRecap, deleteMeeting })
+    const stored = (store as MemoryStore).jobs
+    await manager.start(source)
+    await manager.acceptDecodedChunk('job-1', 0, 0, oneWindowPcm())
+    const finishing = manager.finishDecoding('job-1')
+    await vi.waitFor(() => expect(recordMeetingSummarized).toHaveBeenCalledOnce())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(stored.get('job-1')?.state).toBeDefined()
+    expect(stored.get('job-1')?.state).not.toBe('done')
+
+    await manager.cancel('job-1')
+    counterSaved()
+    await finishing
+    expect(deleteMeeting).not.toHaveBeenCalled()
+    expect(manager.get('job-1')?.state).toBe('done')
+    expect(stored.has('job-1')).toBe(false)
+  })
+
   it('does not credit a meeting as summarized when recap generation fails', async () => {
     const recordMeetingSummarized = vi.fn()
     const { manager } = createManager({

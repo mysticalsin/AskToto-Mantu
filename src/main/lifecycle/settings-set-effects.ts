@@ -1,8 +1,8 @@
 import { dialog, type BrowserWindow } from 'electron'
 import type { Settings } from '@shared/ipc'
-import { removePublishedFiles } from '../brain/published-removal'
+import { noteRemovalPending, removePublishedFiles } from '../brain/published-removal'
 import { setLivePublishSetting } from '../brain/wiki-files'
-import { getSettings } from '../store'
+import { getSettings, type AppliedSettings } from '../store'
 
 setLivePublishSetting(() => !!getSettings().publishBrainPages)
 
@@ -34,6 +34,24 @@ export async function confirmEncryptWithPublishedWikiConsent(win: BrowserWindow 
   }
   const { response } = win ? await dialog.showMessageBox(win, dialogOpts) : await dialog.showMessageBox(dialogOpts)
   return response === 0
+}
+
+/**
+ * Waits until a change is on disk, while the app goes on. What a quit in between must not lose is noted first. When the
+ * save fails, `changed` tells the windows: the answer to another change may have shown them these values already.
+ */
+export async function untilSaved(
+  before: Settings,
+  { settings, saved }: AppliedSettings,
+  changed: () => void
+): Promise<Settings> {
+  if (before.publishBrainPages && !settings.publishBrainPages) void noteRemovalPending()
+  try {
+    return await saved
+  } catch (error) {
+    changed()
+    throw error
+  }
 }
 
 /**

@@ -14,7 +14,8 @@ import { retractMeeting } from '../brain/retract-meeting'
 import { readMeetingExtraction, slugify, writeAccount, writeMeetingExtraction } from '../brain/store'
 import { createDatalessDetector } from '../infra/storage/dataless'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { removePublishedCopies } from './settings-set-effects'
+import { heldNamesIn } from '../infra/storage/held-writes'
+import { removePublishedCopies, untilSaved } from './settings-set-effects'
 
 const live = vi.hoisted(() => ({ settings: {} as unknown, graphPurged: 0 }))
 
@@ -242,6 +243,34 @@ describe('at the next start', () => {
 
     await resumeBackfillIfPending()
     expect(existsSync(late)).toBe(false)
+  })
+
+  it('removes the pages when the app was quit while "publishing off" was being saved', async () => {
+    await seed()
+    await publishAll(s)
+    live.settings = off()
+    const userData = app.getPath('userData')
+    mkdirSync(userData, { recursive: true })
+    void untilSaved(on(), { settings: off(), saved: new Promise(() => undefined) }, () => undefined)
+    expect(heldNamesIn(userData)).toContain('publish-removal-pending') // a quit writes everything that waits here
+    await vi.waitFor(() => expect(existsSync(join(userData, 'publish-removal-pending'))).toBe(true))
+
+    await resumeBackfillIfPending()
+    expect(existsSync(card())).toBe(false)
+    expect(existsSync(account())).toBe(false)
+  })
+
+  it('keeps the pages when "publishing off" could not be saved, and the windows are told', async () => {
+    await seed()
+    await publishAll(s)
+    const told = vi.fn()
+    const failed = { settings: off(), saved: Promise.reject<Settings>(new Error('disk full')) }
+    await expect(untilSaved(on(), failed, told)).rejects.toThrow('disk full')
+    expect(told).toHaveBeenCalledOnce()
+
+    await resumeBackfillIfPending()
+    expect(existsSync(card())).toBe(true)
+    expect(existsSync(join(app.getPath('userData'), 'publish-removal-pending'))).toBe(false)
   })
 
   it('leaves pages alone when no removal was started here', async () => {

@@ -409,24 +409,24 @@ describe('store', () => {
     })
   })
 
-  it('recordMeetingSummarized bumps the durable time-saved counters once per meeting', () => {
+  it('recordMeetingSummarized bumps the durable time-saved counters once per meeting', async () => {
     expect(getSettings().usageStats).toEqual({ meetingsSummarized: 0, conversationMinutes: 0, firstMeetingAt: 0 })
 
-    recordMeetingSummarized(42)
+    await recordMeetingSummarized(42)
     let u = getSettings().usageStats
     expect(u.meetingsSummarized).toBe(1)
     expect(u.conversationMinutes).toBe(42)
     expect(u.firstMeetingAt).toBeGreaterThan(0)
     const firstAt = u.firstMeetingAt
 
-    recordMeetingSummarized(18)
+    await recordMeetingSummarized(18)
     u = getSettings().usageStats
     expect(u.meetingsSummarized).toBe(2)
     expect(u.conversationMinutes).toBe(60)
     expect(u.firstMeetingAt).toBe(firstAt) // set once, never moved by a later meeting
 
     // A zero/garbage duration still counts the meeting but adds no minutes (never poisons the total).
-    recordMeetingSummarized(NaN as unknown as number)
+    await recordMeetingSummarized(NaN as unknown as number)
     u = getSettings().usageStats
     expect(u.meetingsSummarized).toBe(3)
     expect(u.conversationMinutes).toBe(60)

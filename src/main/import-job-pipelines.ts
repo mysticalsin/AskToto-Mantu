@@ -356,12 +356,13 @@ export async function finalizeImportJob(
     if (await host.stopIfPolicyHeld(job, attempt)) return
 
     const duration = meetingDurationMinutes(job)
-    if (recapPersisted) host.deps.recordMeetingSummarized?.(duration)
+    const counted = recapPersisted ? host.deps.recordMeetingSummarized?.(duration) : undefined
     const words = wordsFromTexts(...job.lines.map((line) => line.text))
     if (estimateNoteTakingMinutes(words) > 0) host.deps.recordTimeSavedNote?.(words, file)
 
     job.progressPct = 100
-    job.state = 'done'
+    job.state = 'done' // from here on a cancel cannot delete the meeting, which is counted already
+    await counted
     await host.persist(job, attempt)
     if (await host.stopIfPolicyHeld(job, attempt)) return
     await host.removeCheckpoint(job.jobId)

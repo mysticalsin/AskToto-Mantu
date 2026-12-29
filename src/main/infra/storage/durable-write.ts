@@ -4,7 +4,7 @@
  * Windows and ignores EINVAL and EPERM where the platform cannot fsync a directory.
  */
 import * as fs from 'node:fs'
-import { rename } from 'node:fs/promises'
+import { open, rename, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 const DIRECTORY_FSYNC_UNSUPPORTED = new Set(['EINVAL', 'EPERM'])
@@ -108,6 +108,49 @@ function fsyncDirectory(directory: string, io: DurableWriteFs): void {
       }
     }
   }
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === 'win32') return
+  const directory = await open(path, 'r')
+  try {
+    await directory.sync()
+  } catch (error) {
+    if (!DIRECTORY_FSYNC_UNSUPPORTED.has(errnoCode(error))) throw error
+  } finally {
+    await directory.close()
+  }
+}
+
+/**
+ * `writeFileDurableSync` without holding the main thread. `tmp` is this write's own temporary file, and `stillWanted`
+ * is asked right before the rename. When it says no, `path` stays as it is. Returns whether `path` was replaced.
+ */
+export async function writeFileDurable(
+  path: string,
+  tmp: string,
+  bytes: Buffer,
+  mode: number,
+  stillWanted: () => boolean
+): Promise<boolean> {
+  let replaced = false
+  try {
+    const file = await open(tmp, 'w', mode)
+    try {
+      await file.writeFile(bytes)
+      await file.sync()
+    } finally {
+      await file.close()
+    }
+    if (stillWanted()) {
+      await rename(tmp, path)
+      replaced = true
+    }
+  } finally {
+    if (!replaced) await rm(tmp, { force: true }).catch(() => undefined)
+  }
+  if (replaced) await syncDirectory(dirname(path))
+  return replaced
 }
 
 export function writeFileDurableSync(
