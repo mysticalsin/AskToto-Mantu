@@ -165,6 +165,17 @@ if (walk && process.type === 'browser' && require('node:worker_threads').isMainT
       // Being read right now: the next second writes it again.
     }
   }, 1000).unref()
+  // This hunt only: the tray's Quit is app.quit() and nothing else.
+  let left = false
+  setInterval(() => {
+    try {
+      if (left || !JSON.parse(readFileSync(join(walk, 'dialog.json'), 'utf8')).quit) return
+      left = true
+      app.quit()
+    } catch {
+      // No answers yet.
+    }
+  }, 200).unref()
   const answer = (args) => {
     // The options are the last argument: a parent window may come first.
     const { title, message, buttons = [], cancelId = 0 } = args[args.length - 1] ?? {}
