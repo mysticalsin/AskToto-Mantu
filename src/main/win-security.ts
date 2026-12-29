@@ -387,19 +387,37 @@ function aclTrusted(path: string, st: Stats): boolean {
       return known.trusted
     }
   }
-  const acl = readAcl(path)
+  return keepVerdict(path, st, readAcl(path), now)
+}
+
+/** Judges the first answer about the file `st` describes, and keeps it for the next readers. */
+function keepVerdict(path: string, st: Stats, acl: AclProbe | null, at: number): boolean {
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
   const trusted = acl ? evaluateAclTrust(acl) : false
   const unread = acl === null
   const { dev, ino, mtimeMs, ctimeMs, size } = st
-  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now, unread }
+  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at, unread }
   if (unread) {
-    aclMemo.askedAt = now
+    aclMemo.askedAt = at
     warnUnread(path)
     refreshAclVerdict(aclMemo)
   }
   return trusted
+}
+
+/**
+ * The first question about the machine policy, asked while the app is still loading: PowerShell needs from a quarter of
+ * a second to several seconds, and the first reader would hold the main process for all of it. Never rejects.
+ */
+export async function askAboutMachinePolicyEarly(path: string = adminManagedConfigPath()): Promise<void> {
+  const st = process.platform === 'win32' ? regularFile(path) : null
+  if (!st) return
+  const at = Date.now()
+  const acl = await readAclAsync(path)
+  // The question went by path, so it counts only when the same file is still there. Who asked meanwhile knows more.
+  const now = await lstat(path).catch(() => null)
+  if (!aclMemo && now && sameTrustedAdminSnapshot(st, now)) keepVerdict(path, st, acl, at)
 }
 
 /**
@@ -477,14 +495,18 @@ export function posixAdminFileTrusted(st: {
   return st.uid === 0 && st.isFile() && !st.isSymbolicLink() && (st.mode & 0o022) === 0
 }
 
-export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
-  let st: Stats
+function regularFile(path: string): Stats | null {
   try {
-    st = lstatSync(path)
+    const st = lstatSync(path)
+    return st.isFile() && !st.isSymbolicLink() ? st : null
   } catch {
-    return false // absent → no policy to honor; returning true here reopens the stat→read race
+    return null
   }
-  if (st.isSymbolicLink() || !st.isFile()) return false
+}
+
+export function isAdminManagedTrusted(path: string = adminManagedConfigPath()): boolean {
+  const st = regularFile(path)
+  if (!st) return false // absent → no policy to honor; returning true here reopens the stat→read race
   if (process.platform !== 'win32') {
     const trusted = posixAdminFileTrusted(st)
     if (!trusted) warnUntrusted(path)

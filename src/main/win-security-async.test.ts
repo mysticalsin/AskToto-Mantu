@@ -69,6 +69,7 @@ vi.mock('./logger', () => ({ mainLog: { warn: (message: string) => calls.warning
 
 import { AdminManagedCache } from './admin-managed-cache'
 import {
+  askAboutMachinePolicyEarly,
   isAdminManagedTrusted,
   isPathAdminOnlyWritableAsync,
   lockPathToCurrentUserWin32,
@@ -450,6 +451,63 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     expect(read()).toBe(false)
     expect(calls.sync).toBe(2)
     expect(calls.async).toHaveLength(0)
+  })
+
+  describe('the first question, asked while the app is still loading', () => {
+    beforeEach(() => {
+      resetAclMemoForTests()
+      calls.sync = 0
+    })
+    /** Asks; the answer comes after `meanwhile`. */
+    const ask = async (meanwhile?: () => void): Promise<void> => {
+      const asked = askAboutMachinePolicyEarly(file)
+      expect(calls.async).toHaveLength(1)
+      meanwhile?.()
+      calls.pending.splice(0).forEach((answer) => answer())
+      await asked
+    }
+
+    it.each([
+      ['a policy that counts', admin, true],
+      ['one that does not', userWritable, false]
+    ])('the first reader finds the answer and asks nothing itself: %s', async (_name, stdout, counts) => {
+      calls.reply = { stdout }
+      await ask()
+      expect(read()).toBe(counts)
+      expect(calls.sync).toBe(0)
+    })
+
+    it('without an answer the policy does not count, until the longer look in the background answers', async () => {
+      calls.reply = { err: new Error('timed out') }
+      await ask()
+      expect(read()).toBe(false)
+      calls.reply = { stdout: admin }
+      await release()
+      expect(read()).toBe(true)
+      expect(calls.sync).toBe(0)
+    })
+
+    it('an answer about a file that was exchanged meanwhile is thrown away', async () => {
+      calls.reply = { stdout: admin }
+      await ask(replaceFile)
+      calls.syncReply = userWritable
+      expect(read()).toBe(false)
+      expect(calls.sync).toBe(1)
+    })
+
+    it('a reader that could not wait keeps its own answer', async () => {
+      calls.reply = { stdout: admin }
+      calls.syncReply = userWritable
+      await ask(() => expect(read()).toBe(false))
+      expect(read()).toBe(false)
+    })
+
+    it('asks nothing without a file, and nothing on other systems', async () => {
+      await askAboutMachinePolicyEarly(join(dir, 'missing.json'))
+      setPlatform('linux')
+      await askAboutMachinePolicyEarly(file)
+      expect(calls.async).toHaveLength(0)
+    })
   })
 
   it('under the 60 s content cache: no synchronous probe for an unchanged file, one after a change', () => {
