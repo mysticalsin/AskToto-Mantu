@@ -168,13 +168,13 @@ describe('the audit record of everyday work', () => {
     syncBuiltinESMExports()
     try {
       auditLog('llm.call', { probe: 'an answer' })
-      auditLog('recall.open', { probe: 'a meeting' })
+      auditLog('capture.screen', { probe: 'a screen' })
     } finally {
       spies.forEach((spy) => spy.mockRestore())
       syncBuiltinESMExports()
     }
     expect(calls).toEqual([])
-    await onDisk(() => expect(read('audit.log')).toContain('a meeting'))
+    await onDisk(() => expect(read('audit.log')).toContain('a screen'))
     const lines = read('audit.log').split(/\r?\n/).filter(Boolean)
     expect(verifyAuditLines(lines)).toMatchObject({ ok: true, chained: 3 })
   })
@@ -194,6 +194,24 @@ describe('the audit record of everyday work', () => {
     expect(probes()).toEqual(['an answer', 'a deletion'])
     await onDisk(() => expect(probes()).toEqual(['an answer', 'a deletion', 'the next answer']))
     expect(verifyAuditLines(read('audit.log').split(/\r?\n/).filter(Boolean))).toMatchObject({ ok: true, chained: 3 })
+  })
+})
+
+describe('the audit record of anything else', () => {
+  it('never waits, not even under a name that nobody has listed', async () => {
+    const { logInBackground, auditLog, read } = await started()
+    logInBackground()
+    for (const event of [
+      'diagnostics.export',
+      'connector.executed',
+      'command.confirmed',
+      'brain.index.preserved_delete',
+      'recall.open',
+      'a.name.added.later'
+    ]) {
+      auditLog(event as never, { probe: `about ${event}` } as never)
+      expect(read('audit.log')).toContain(`about ${event}`)
+    }
   })
 })
 

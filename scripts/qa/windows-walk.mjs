@@ -442,6 +442,8 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     await row('quit', async (result) => {
       await home()
       const had = (await meetings()).map((m) => m.file)
+      const where = await folder()
+      const before = transcripts(where).length
       await startListening()
       await showLive()
       const got = await hear(10, 0, 45_000)
@@ -461,6 +463,8 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       const quitSeconds = Math.round((Date.now() - askedAt) / 1000)
       await nothingLeft(() => leftRunning(exe, profile))
       await close()
+      // Looked at now: the next start also brings back a meeting that was never saved.
+      check(transcripts(where).length === before + 1, 'Quit ended the app without saving the meeting')
       answer({})
       await open()
       await waitFor(() => sees('Start listening'), 60_000, 'no "Start listening" after starting again')
