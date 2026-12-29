@@ -154,7 +154,7 @@ export function escrowFromManagedContent(raw: string): string | null {
  * user-writable source. The per-user `userData/managed-config.json` is writable by the current user (and
  * anything running as them), so a planted `escrowPubKey` there would silently wrap every transcript to an
  * attacker key (readable off OneDrive). Escrow is therefore admin-machine-path-only (ACL-gated by
- * trustedAdminManagedPath) or env (dev) — the per-user tier is deliberately NOT consulted here.
+ * readTrustedAdminManaged) or env (dev) — the per-user tier is deliberately NOT consulted here.
  *
  * The process environment is user-writable on exactly the same terms (HKCU\Environment, `launchctl
  * setenv`), so devEnv() closes the env tier in packaged builds (MQA-153).

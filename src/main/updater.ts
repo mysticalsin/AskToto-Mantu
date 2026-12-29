@@ -49,7 +49,7 @@ export function configDisablesAutoUpdate(configText: string): boolean {
 
 function autoUpdateDisabledByPolicy(): boolean {
   // adminPolicyText() comes from a read through the same held fd that verified win32 admin-trust, closing
-  // the check-path/read-path TOCTOU a `trustedAdminManagedPath() ? readFileSync(path) : ...` pattern
+  // the check-path/read-path TOCTOU an `isAdminManagedTrusted(path) ? readFileSync(path) : ...` pattern
   // would reopen.
   const content = adminPolicyText()
   return content ? configDisablesAutoUpdate(content) : false

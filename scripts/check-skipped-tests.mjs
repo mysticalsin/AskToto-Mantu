@@ -264,9 +264,9 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // The Windows helper program added eight win32-only cases (win-helper.contract.test.ts): +8 on darwin and linux.
 // History added one case about a Mac volume that is away (history-read.listing.test.ts): +1 on win32 only.
 // The policy file off Windows added three POSIX-only cases (win-security.machine-policy.test.ts): +3 on win32 only.
-// Two win32-only live cases start the real tools while the person's variables are set (win-security.test.ts): +2 on
-// darwin and linux.
-const BASELINE = { win32: 41, darwin: hostedCi ? 58 : 48, linux: hostedCi ? 62 : 73 }
+// Two win32-only live cases start the real tools while the person's variables are set, and two ask the real PowerShell
+// about a policy and about programs that count (win-security.test.ts): +4 on darwin and linux.
+const BASELINE = { win32: 41, darwin: hostedCi ? 60 : 50, linux: hostedCi ? 64 : 75 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

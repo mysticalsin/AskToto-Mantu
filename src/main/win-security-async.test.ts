@@ -46,6 +46,7 @@ vi.mock('node:fs', async (importOriginal) => {
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
+  const { aclAnswer } = await import('../test-helpers/acl-answer')
   const { fakeProgram } = await import('../test-helpers/fake-program')
   return {
     ...actual,
@@ -53,7 +54,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       calls.sync++
       calls.syncCalls.push({ command, args, options })
       calls.onSync?.()
-      if (calls.syncReply !== null) return calls.syncReply
+      if (calls.syncReply !== null) return aclAnswer(calls.syncReply, options)
       throw new Error('sync probe must not be used')
     },
     spawn: (command: string, _args: string[], options: Record<string, unknown>) => {
@@ -61,7 +62,7 @@ vi.mock('node:child_process', async (importOriginal) => {
       const { child, end } = fakeProgram()
       if (calls.cannotStart) child.stdout = undefined
       calls.programs.push(child)
-      const answer = (): void => end(calls.reply?.err ? null : (calls.reply?.stdout ?? ''))
+      const answer = (): void => end(calls.reply?.err ? null : aclAnswer(calls.reply?.stdout ?? '', options))
       if (calls.hold) calls.pending.push(answer)
       else setImmediate(answer)
       return child
