@@ -102,6 +102,10 @@ Every section, row and switch name and every usual action is a keyword of the pa
 what exists ("dark", "theme", "audit log"); `settings-tabs.test.ts` reads the names from the pages' source and fails when
 one is not found.
 
+### Shortcut recorder
+
+A refusal is about the keys just pressed: the next key clears it, also a key that alone makes no shortcut.
+
 ### Erase receipt
 
 The line for what is kept names settings, the profile and CV and the context documents, and the pages (Account, Live
