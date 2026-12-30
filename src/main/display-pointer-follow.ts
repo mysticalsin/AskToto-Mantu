@@ -1,6 +1,6 @@
 /**
  * display-pointer-follow.ts — live multi-monitor pointer following when `showOnDisplay` is null
- * ("Where my pointer is").
+ * ("Whichever screen my mouse is on").
  *
  * Keeps a short dwell (250 ms) on the new monitor so briefly crossing a display boundary never
  * causes the bar or parked island to ping-pong, and never yanks an open Settings surface, an

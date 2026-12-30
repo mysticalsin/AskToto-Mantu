@@ -382,7 +382,7 @@ export function Settings({
                       <Section title="Appearance" icon={Sparkles}>
                         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                           <span className="flex items-center gap-2">
-                            {opacityStatus}
+                            Background: {opacityStatus}
                             <ManagedChip keys={settings.managedKeys} k="overlayOpacity" />
                           </span>
                           <input
@@ -404,8 +404,8 @@ export function Settings({
                         <div className="glass mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                           <MetisMark size={16} />
                           <span className="text-[12px] text-[color:var(--color-ink)]">
-                            Live bar backdrop preview. Reading panels (History, Summary, Commitments) keep a
-                            high-contrast backing.
+                            The slider changes how see-through the background is, not the text. History, Summary and
+                            Commitments stay dark so you can read them.
                           </span>
                         </div>
                         <div className="settings-appearance-body mt-3 px-1">

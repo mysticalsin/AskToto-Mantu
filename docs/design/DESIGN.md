@@ -86,6 +86,9 @@ CLI install, CLI session). R17 (vault last4) is Operator. Do not implement `#key
    gutter, so no opaque rectangle shows behind it. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
    Hide 8×2. Never Island peek. Never the live 880×325 Cmd+, crush. Closing Settings
    `leaveSettingsSurface` then parks. Identity pass lives here ([`IDENTITY-CARD.md`](IDENTITY-CARD.md)).
+   Appearance says in words what a control changes: the see-through slider changes the background, not
+   the text (History, Summary and Commitments stay dark), and "Show Métis on" offers "Whichever screen
+   my mouse is on", which follows the mouse, or one named screen.
 4. **Review / recap** — drops below the bar in the same Panel shell as History / Agenda / Brain.
    Must **fit or scroll**. Never clip. `Panel` is the one overflow-y scroller (`html`/`body`/`#root`
    stay hidden). Cap is screen-derived (`panelMaxHeight`), never `vh` / `innerHeight`: leave room for
@@ -405,7 +408,7 @@ Connect / Install must install in-flow (managed tarball, no system Node) when th
 Dust has two paths. Set up Dust does not install a CLI.
 
 - **API sign-in.** Settings → AI → Set up Dust opens the browser (native OAuth) and the user picks a workspace. A pasted API key is the same client. Both go through `createDustApi` (`src/main/llm/dust-client.ts`). Only an OAuth session is re-minted. A pasted key is left as typed. Copy must not say "No CLI" or "Installing Dust CLI".
-- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
+- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`. A tool installed while the list is open shows when the person comes back to Métis; a row that says Not installed is looked at again, with nothing to press, and not more than once in ten seconds however often the person switches windows.
 - **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
 - **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.
 

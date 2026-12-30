@@ -314,6 +314,16 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
+## Set-up and the bar
+- In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
+  Settings can be reached.
+- With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.
+- A command-line tool installed with npm while Métis is open, such as the Dust CLI, shows as installed when you come back
+  to Métis, if it is in one of the usual folders (nodenv and n now count among them).
+- The small globe you put against an edge of the screen comes back to that very spot after you open and fold the bar.
+- The button that folds the bar now says that it shrinks Métis to a small globe, and that a click on the globe opens it again.
+- Settings now says what the see-through slider changes (the background, not the text), and the screen choice reads "Whichever screen my mouse is on".
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

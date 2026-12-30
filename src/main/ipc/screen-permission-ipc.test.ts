@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CAPTURE_RIGHTS_IPC } from '@shared/capture-rights'
 import { IPC } from '@shared/ipc'
 
 // openExternal is a plain function: a vi.fn() attaches `.then`, which would hide an unhandledRejection.
+const screenAsk = vi.hoisted(() => ({ order: [] as string[] }))
 const electron = vi.hoisted(() => ({
   openCalls: [] as string[],
   openExternal: (_url: string): Promise<void> => Promise.resolve(),
@@ -41,7 +43,14 @@ vi.mock('../infra/process/exec-file', () => ({ execFileNoShell: vi.fn() }))
 vi.mock('../capture-permissions/screen-permission-runtime', () => ({
   APP_BUNDLE_ID: 'test',
   screenPermission: vi.fn(),
-  probeScreenWithHistory: async () => false
+  probeScreenWithHistory: async () => {
+    screenAsk.order.push('prompt')
+    return false
+  }
+}))
+vi.mock('../platform-perms', () => ({
+  getPlatformPermissions: () => ({ screenRecording: 'not-determined', screenDiagnosis: { state: 'not-asked' } }),
+  probeScreenCapture: async () => false
 }))
 
 import { permissionSettingsUrl, registerScreenPermissionIpc } from './screen-permission-ipc'
@@ -146,6 +155,15 @@ describe('permission pane opens settle a refusal', () => {
       return Promise.resolve()
     }
     electron.handle.mockClear()
+  })
+
+  it('steps out of the way before the Mac raises its screen prompt, which offers System Settings', async () => {
+    screenAsk.order = []
+    withPlatform('darwin', () =>
+      registerScreenPermissionIpc(() => undefined, { beforeOpenExternal: () => void screenAsk.order.push('aside') })
+    )
+    await lastHandler(CAPTURE_RIGHTS_IPC.ask)({}, 'screen')
+    expect(screenAsk.order).toEqual(['aside', 'prompt'])
   })
 
   it('openPane does not surface a refused openExternal as an unhandledRejection', async () => {
