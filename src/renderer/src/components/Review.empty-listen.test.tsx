@@ -128,6 +128,15 @@ class MiniNode {
     }
   }
 
+  // React writes a changed text here, not into textContent.
+  get nodeValue(): string {
+    return this.text
+  }
+
+  set nodeValue(value: string) {
+    this.text = value
+  }
+
   get disabled(): boolean {
     return this.hasAttribute('disabled')
   }
