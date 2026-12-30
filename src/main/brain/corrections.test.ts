@@ -706,6 +706,53 @@ describe('corrections engine', () => {
     expect(readAliasMap(s).get(M_SILVA_SLUG)).toEqual({ kind: 'person', id: M_SILVA_SLUG, displayName: 'M Silva' })
   })
 
+  it('promises name the kept person after a merge or a rename, and Undo puts the earlier name back', async () => {
+    const meeting = (name: string, promise: string): MeetingExtraction =>
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
+        people: [{ name, role: null, org: null, confidence: 'EXTRACTED' }],
+        deal: { name: 'Acme Core Banking', stage: 'discovery' },
+        commitments: [{ text: promise, by: name, quote: `"${promise}"`, confidence: 'EXTRACTED' }]
+      })
+    await ingestExtraction(
+      s,
+      meeting('Dana Whitfeld', 'send the deck'),
+      transcriptMd('2026-06-01'),
+      join(folder, 'a.md')
+    )
+    await ingestExtraction(
+      s,
+      meeting('Dana Whitfield', 'book a room'),
+      transcriptMd('2026-06-02'),
+      join(folder, 'b.md')
+    )
+    const KEPT = slugify('Dana Whitfield')
+    const names = (): string[] =>
+      [...readDeal(s, DEAL_SLUG)!.commitments, ...readPerson(s, KEPT)!.commitments]
+        .map((c) => `${c.text}: ${c.by}`)
+        .sort()
+    const before = names()
+
+    const merged = await mergeEntities(s, { kind: 'person', fromId: slugify('Dana Whitfeld'), intoId: KEPT })
+    expect(merged.ok).toBe(true)
+    expect(names()).toEqual([
+      'book a room: Dana Whitfield',
+      'book a room: Dana Whitfield',
+      'send the deck: Dana Whitfield',
+      'send the deck: Dana Whitfield'
+    ])
+
+    expect(await unmergeEntities(s, { targetSeq: merged.seq! })).toEqual({ ok: true })
+    expect(names()).toEqual(before)
+
+    expect((await renameEntity(s, { kind: 'person', id: KEPT, newName: 'Dana W. Field' })).ok).toBe(true)
+    expect(names()).toEqual([
+      'book a room: Dana W. Field',
+      'book a room: Dana W. Field',
+      'send the deck: Dana Whitfeld'
+    ])
+  })
+
   it('refuses to unmerge a targetSeq that is not a merge entry, or one with no snapshot', async () => {
     await ingestThreeMeetings(s)
     const renamed = await renameEntity(s, { kind: 'account', id: ACCOUNT_SLUG, newName: 'Acme' })

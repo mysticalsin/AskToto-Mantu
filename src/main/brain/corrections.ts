@@ -53,7 +53,7 @@ import {
 } from './store'
 import { cachedAliasMap, entityAliasMap, type AliasEntry, type AliasMap } from './alias-map-cache'
 import { acceptIsStale, VALUE_CHANGED_ERROR } from './field-provenance'
-import { changedSinceMerge, renamedByMerge, restoreRenamed } from './merge-undo'
+import { changedSinceMerge, renamedByMerge, restoreRenamed, sweepPersonNameDependents } from './merge-undo'
 import { laterEditTouchesMerge, UNMERGE_BLOCKED_ERROR } from './unmerge-guard'
 
 export { readFieldProvenance } from './field-provenance'
@@ -815,28 +815,9 @@ async function sweepAccountNameDependents(s: Settings, newName: string, surfaceF
   }
 }
 
-/** A person's identity changed (renamed, OR merged into another person — both callers below): retroactively
- *  repaint the bare display-name strings every account's `.people[]` holds (a plain array of names, not
- *  slugs — mergeExtraction pushes `p.name` verbatim, so a stale entry never self-corrects). Rewritten
- *  entries are re-deduped with the same exact-string `pushUnique` key mergeExtraction itself uses for
- *  this array, so a name change that makes two entries collide collapses them exactly like a fresh
- *  ingest would. `newName` is the entity's own new name for a rename, or the SURVIVING entity's
- *  (unchanged) current name for a merge. */
-async function sweepPersonNameDependents(s: Settings, newName: string, surfaceForms: Set<string>): Promise<void> {
-  for (const slug of listEntities(s, 'account')) {
-    const account = readAccount(s, slug)
-    if (!account || !account.people.some((n) => surfaceForms.has(slugify(n)))) continue
-    const working = cloneEntity(account)
-    const deduped: string[] = []
-    for (const n of working.people) pushUnique(deduped, surfaceForms.has(slugify(n)) ? newName : n, (x) => x)
-    working.people = deduped
-    await writeAccount(s, slug, working)
-  }
-}
-
 /** A deal's identity changed (renamed, OR merged into another deal — both callers below): retroactively
  *  repaint the bare display-name strings every account's `.deals[]` holds — the exact mirror of
- *  sweepPersonNameDependents above for the other verbatim-name array mergeExtraction pushes into
+ *  sweepPersonNameDependents (merge-undo.ts) for the other verbatim-name array mergeExtraction pushes into
  *  accounts (`pushUnique(acc.deals, deal.name, ...)`) and never refreshes. Same re-dedupe semantics:
  *  a repaint that makes two entries collide collapses them exactly like a fresh ingest would. */
 async function sweepDealNameDependents(s: Settings, newName: string, surfaceForms: Set<string>): Promise<void> {
