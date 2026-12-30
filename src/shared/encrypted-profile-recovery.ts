@@ -18,6 +18,9 @@ export const PROFILE_KEY_OUT_OF_REACH = {
   back: 'The keychain of this Mac answers again and still holds the key of your profile. Quit Métis and open it again to get everything back. Nothing was changed.'
 } as const
 
+/** What Electron puts before the sentence that main threw: the channel, then the name of the error. */
+const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*': (?:\w+: )?/
+
 export function isEncryptedProfileRecoveryMessage(message: string): boolean {
-  return message.startsWith(ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX)
+  return message.replace(IPC_INVOKE_WRAPPER, '').startsWith(ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX)
 }

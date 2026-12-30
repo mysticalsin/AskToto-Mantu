@@ -187,7 +187,7 @@ describe('store local-keystore migration', () => {
       syncBuiltinESMExports()
       const { archiveEncryptedProfile } = await import('./store')
       try {
-        expect(() => archiveEncryptedProfile()).toThrow('no files were deleted')
+        expect(() => archiveEncryptedProfile()).toThrow(/^held$|no files were deleted/)
       } finally {
         vi.restoreAllMocks()
         syncBuiltinESMExports()

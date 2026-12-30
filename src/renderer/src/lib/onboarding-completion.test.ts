@@ -33,6 +33,13 @@ describe('onboarding completion flow', () => {
         )
       )
     ).toBe(true)
+    // The page never gets main's sentence alone: Electron puts the channel and the name of the error before it.
+    const fromMain = (sentence: string): Error =>
+      new Error(`Error invoking remote method 'settings:set': KeychainKeyRecoveryError: ${sentence}`)
+    expect(isEncryptedProfileRecoveryError(fromMain(`${ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX} Unlock it.`))).toBe(
+      true
+    )
+    expect(isEncryptedProfileRecoveryError(fromMain('Keychain query timed out'))).toBe(false)
     expect(isEncryptedProfileRecoveryError(new Error('EACCES writing settings.json'))).toBe(false)
     expect(isEncryptedProfileRecoveryError(new Error('EACCES writing secret-key.bin'))).toBe(false)
     expect(isEncryptedProfileRecoveryError(new Error('Keychain query timed out'))).toBe(false)

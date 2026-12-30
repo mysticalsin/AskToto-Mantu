@@ -244,7 +244,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - "Create new local profile", for a profile whose key is gone, gives a working one. Before, the locked chats, assistants,
   memory and voice memos stayed in place and kept the new profile from saving its own. Everything that only the old key
   opens now goes into a recovery folder, and "Delete all my data" removes that folder too, with what it holds of every
-  account on this computer. A recovery that was cut off can be finished by pressing the button again.
+  account on this computer. A recovery that was cut off can be finished by pressing the button again. The set-up, which
+  such a profile goes through again, offers the button too. Before, it only said that the set-up could not be saved.
 - A Mac whose keychain gave no answer at the start no longer loses its profile to "Create new local profile": Métis says
   that the key may still be there and changes nothing.
 - When Mantu Intelligence was saved under another key, its page says so and shows the button that rebuilds it. Before, it
