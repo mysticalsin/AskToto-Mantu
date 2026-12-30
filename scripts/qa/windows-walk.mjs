@@ -52,7 +52,8 @@ export const ROWS = {
   settings: 'Every settings page',
   models: 'AI models page',
   quit: 'Quit in the middle of a meeting and start again',
-  unwritable: 'Unwritable meetings folder'
+  unwritable: 'Unwritable meetings folder',
+  crashes: 'Crashes on the way'
 }
 
 const SETTINGS_PAGES = [

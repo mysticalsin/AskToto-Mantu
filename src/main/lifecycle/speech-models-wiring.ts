@@ -2,7 +2,8 @@
 import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { app, net, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import { app, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import { appRequest } from '../net/app-request'
 import { COHERE_DEVICE_TIERS, type CohereDeviceTierId } from '@shared/cohere-device-tier'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { steppedDownEngine, type SpeechPcFacts, type SpeechSpeed } from '@shared/speech-model-choice'
@@ -162,7 +163,7 @@ function speechModels(): SpeechModelLibrary {
     automatic: automaticDownload,
     own: ownInstaller,
     // Not net.fetch: it throws on the redirect with which the model host answers every file.
-    fetchImpl: createSystemProxyFetch({ request: (options) => net.request(options) }),
+    fetchImpl: createSystemProxyFetch({ request: appRequest }),
     releaseHost: parakeetRelease,
     stopAutomatic: async (engine) => (engine === 'cohere' ? removeCohereModel() : removeWhisperDeviceModels()),
     parakeet: {

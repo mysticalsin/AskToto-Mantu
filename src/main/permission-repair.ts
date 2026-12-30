@@ -52,7 +52,12 @@ export function repairScreenPermission(deps: ScreenRepairDeps): Promise<ScreenRe
     return Promise.resolve({ ok: false, reason: 'unsupported-platform', exitCode: null, guidance: '' })
   }
   if (!REPAIRABLE_BUNDLE_IDS.includes(deps.bundleId)) {
-    return Promise.resolve({ ok: false, reason: 'bundle-not-allowed', exitCode: null, guidance: SCREEN_REPAIR_MANUAL_GUIDANCE })
+    return Promise.resolve({
+      ok: false,
+      reason: 'bundle-not-allowed',
+      exitCode: null,
+      guidance: SCREEN_REPAIR_MANUAL_GUIDANCE
+    })
   }
   return new Promise((resolve) => {
     deps.execFile(
@@ -82,6 +87,8 @@ export interface ResumeRepairDeps {
   /** One real capture attempt: registers this build with macOS and raises its prompt. */
   probe: () => Promise<boolean>
   openScreenRecordingPane: () => void
+  /** Runs before anything is shown to the person, so Métis can step out of the way. */
+  beforePrompt?: () => void
 }
 
 /**
@@ -90,6 +97,7 @@ export interface ResumeRepairDeps {
  */
 export async function resumeScreenRepair(deps: ResumeRepairDeps): Promise<void> {
   if (!deps.takePending()) return
+  deps.beforePrompt?.() // the probe's prompt and the pane below must not open under Métis
   const granted = await deps.probe().catch(() => false)
   if (!granted) deps.openScreenRecordingPane()
 }

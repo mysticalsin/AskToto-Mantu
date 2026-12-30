@@ -6,6 +6,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 ## Meetings
 - The page right after a call shows your scratchpad notes, as the page from History does.
+- "Back" from a meeting opened in History brings back the searched text and the "Needs a call type" filter.
+- After a numbered speaker such as "Speaker 2" is renamed on the page of a saved meeting, the summary on that page, also
+  in an open editor, shows the new name at once.
 - "Prep a meeting" shows past conversations as meetings, with their title, date and notes, also when meetings are saved
   encrypted. It uses the meetings the Second Brain has read into its memory, never a recruiting call.
 - A name button on the live transcript shows only where pressing it names a voice, never on your own lines.
@@ -233,6 +236,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- On a Mac, Métis's own checks and downloads use no cookies, so they no longer make macOS ask for the login password
+  after an update.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed
   running; started again, it came back without speech recognition until it was ended by force.
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
@@ -313,6 +318,16 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - "Backups & limits" also lists a limit hit in the first seconds after a start.
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
+
+## Set-up and the bar
+- In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
+  Settings can be reached.
+- With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.
+- A command-line tool installed with npm while Métis is open, such as the Dust CLI, shows as installed when you come back
+  to Métis, if it is in one of the usual folders (nodenv and n now count among them).
+- The small globe you put against an edge of the screen comes back to that very spot after you open and fold the bar.
+- The button that folds the bar now says that it shrinks Métis to a small globe, and that a click on the globe opens it again.
+- Settings now says what the see-through slider changes (the background, not the text), and the screen choice reads "Whichever screen my mouse is on".
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

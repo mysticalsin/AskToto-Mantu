@@ -28,7 +28,8 @@
 import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { dirname, join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
 import { isNetworkFailure } from '@shared/bundle-response'
 import { mainLog } from './logger'
 import {
@@ -210,7 +211,7 @@ async function downloadOne(
   let outputClosed: Promise<void> | undefined
   try {
     const url = asrModelFileUrl(spec, file)
-    const res = await net.fetch(url, { signal: ctrl.signal })
+    const res = await appFetch(url, { signal: ctrl.signal })
     stopped()
     if (!res.ok) throw new Error(`${file.path}: HTTP ${res.status}`)
     // Catch a redirect to a login/error page on the declared length rather than after streaming a

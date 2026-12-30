@@ -7,7 +7,10 @@ import {
   type ScreenRepairDeps
 } from './permission-repair'
 
-function deps(overrides: Partial<ScreenRepairDeps> = {}, execError: (Error & { code?: number | string }) | null = null) {
+function deps(
+  overrides: Partial<ScreenRepairDeps> = {},
+  execError: (Error & { code?: number | string }) | null = null
+) {
   const order: string[] = []
   const d: ScreenRepairDeps = {
     platform: 'darwin',
@@ -104,12 +107,31 @@ describe('resumeScreenRepair', () => {
     expect(openScreenRecordingPane).toHaveBeenCalledTimes(1)
   })
 
+  it('asks Métis to step out of the way before the prompt and the pane, only after a repair', async () => {
+    const order: string[] = []
+    const run = (pending: boolean) =>
+      resumeScreenRepair({
+        takePending: () => pending,
+        beforePrompt: () => void order.push('aside'),
+        probe: async () => (order.push('prompt'), false),
+        openScreenRecordingPane: () => void order.push('pane')
+      })
+    await run(false)
+    expect(order).toEqual([])
+    await run(true)
+    expect(order).toEqual(['aside', 'prompt', 'pane'])
+  })
+
   it('a probe that already works needs no trip to the pane; a throwing probe still opens it', async () => {
     const open1 = vi.fn()
     await resumeScreenRepair({ takePending: () => true, probe: async () => true, openScreenRecordingPane: open1 })
     expect(open1).not.toHaveBeenCalled()
     const open2 = vi.fn()
-    await resumeScreenRepair({ takePending: () => true, probe: async () => Promise.reject(new Error('x')), openScreenRecordingPane: open2 })
+    await resumeScreenRepair({
+      takePending: () => true,
+      probe: async () => Promise.reject(new Error('x')),
+      openScreenRecordingPane: open2
+    })
     expect(open2).toHaveBeenCalledTimes(1)
   })
 })

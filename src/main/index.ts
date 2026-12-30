@@ -3434,12 +3434,7 @@ function setMinimizedWidth(narrow: boolean): void {
     })
     if (circleRest) {
       currentWidth = circleRest.width
-      const r = orbPositionMemory.restore(
-        screen.getAllDisplays(),
-        circleRest.width,
-        circleRest.height,
-        RESIZE_EDGE_MARGIN
-      )
+      const r = orbPositionMemory.restore(screen.getAllDisplays(), circleRest.width, circleRest.height)
       if (r && win && !win.isDestroyed()) {
         userAnchor.set(r.y, r.displayId)
         win.setBounds({ x: r.x, y: r.y, width: circleRest.width, height: circleRest.height }, false)
@@ -8684,7 +8679,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         operatorRuntimeHooks,
         notifySettingsChanged,
         registerScreenListeners,
-        resumeScreenRepairOnBoot: screenPerm.resumeScreenRepairOnBoot,
+        resumeScreenRepairOnBoot: () => screenPerm.resumeScreenRepairOnBoot(onboardingWindowMode.yieldForExternalApp),
         startMeetingNotifier,
         reconcileAfterUpdate: () => void updater.reconcileAfterUpdate(createReconcileDeps()),
         initAutoUpdate: () => updater.initAutoUpdate(() => win, updateDeps)
