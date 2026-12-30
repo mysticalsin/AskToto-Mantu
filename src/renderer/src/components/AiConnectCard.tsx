@@ -24,6 +24,8 @@ import { pickReadyProvider } from '../features/settings/provider-readiness'
 
 type Variant = 'settings' | 'onboarding'
 const AI_DETECT_TIMEOUT_MS = 8_000
+/** The least time between two looks for a missing tool on the way back to Métis. */
+const LOOK_AGAIN_MS = 10_000
 const CLI_COLOR: Record<AiCliKey, string> = {
   'claude-cli': '--color-cli-claude',
   'codex-cli': '--color-cli-codex',
@@ -192,8 +194,12 @@ export function AiConnectCard({
   useEffect(() => {
     let live = true
     let looking = false
+    let lookedAt = -LOOK_AGAIN_MS
     const off = onAppActive(() => {
       if (!missing.current || looking || connectBusy.current) return
+      // A look starts a process per tool, and some tools are never installed. Quick window switching does not repeat it.
+      if (Date.now() - lookedAt < LOOK_AGAIN_MS) return
+      lookedAt = Date.now()
       looking = true
       const epoch = sweepEpoch.current
       void window.toto.aiClisDetect().then(
