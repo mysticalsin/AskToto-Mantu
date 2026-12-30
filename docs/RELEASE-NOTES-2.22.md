@@ -46,6 +46,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A decision, question or action you added to a meeting yourself can be deleted.
 - Renaming a speaker of a saved meeting: the box opens with the old name selected, and a name another speaker already
   has is asked about before the two become one.
+- A name corrected under "In this meeting" is still the corrected one when the meeting is opened again.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or

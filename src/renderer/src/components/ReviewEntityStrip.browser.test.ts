@@ -25,12 +25,18 @@ const extractions = {
     account: { name: 'Globex', sector: null, confidence: 'EXTRACTED' },
     people: [{ name: 'Jon Snow', role: null, org: null, confidence: 'EXTRACTED' }],
     deal: null
+  },
+  'c.json': {
+    account: null,
+    people: [{ name: 'Noa Berg', role: null, org: null, confidence: 'EXTRACTED' }],
+    deal: null
   }
 }
 const read = {
   people: [
     { id: 'maria-silva', name: 'Maria Silva', aliases: [] },
-    { id: 'jon-snow', name: 'Jon Snow', aliases: [] }
+    { id: 'jon-snow', name: 'Jon Snow', aliases: [] },
+    { id: 'noa-berg', name: 'Noa Bergh', aliases: ['Noa Berg'] }
   ],
   accounts: [
     { id: 'acme-corp', name: 'Acme Corp', aliases: [] },
@@ -168,6 +174,12 @@ describe('ReviewEntityStrip rename ownership across meetings', () => {
     await page.evaluate(() => window.__strip.resolveRename({ ok: true }))
     expect(await page.evaluate(() => window.__strip.chipNames())).toEqual(['Globex', 'Jon Snow'])
     expect(await editorCount()).toBe(0)
+  })
+
+  it('a corrected name is what the meeting shows when it is opened again', async () => {
+    await page.evaluate(() => window.__strip.show('c.json'))
+    await page.locator('button[title^="Correct "]').first().waitFor()
+    expect(await page.evaluate(() => window.__strip.chipNames())).toEqual(['Noa Bergh'])
   })
 
   it('a rename that resolves on the same meeting still updates its chip and closes the editor', async () => {
