@@ -1,4 +1,5 @@
 import type { BrainStatus } from '@shared/brain'
+import { INTELLIGENCE_STATUS_UNAVAILABLE } from '@shared/intelligence-pass'
 
 export function brainStatusIsWorking(
   status: Pick<BrainStatus, 'backfill' | 'live' | 'intelligenceIndex'> | null
@@ -14,6 +15,27 @@ export function brainStatusIsWorking(
 /** Main projects these fields to safe UI copy; an old terminal error is irrelevant during a retry. */
 export function brainStatusError(status: Pick<BrainStatus, 'error' | 'intelligenceIndex'> | null): string | null {
   return status?.error || (!status?.intelligenceIndex?.running && status?.intelligenceIndex?.lastError) || null
+}
+
+/**
+ * What the page says when something went wrong. A read of everything that failed knows only that it failed; when the
+ * status answers with the reason, the reason shows, because the page offers what can be done about it.
+ */
+export function brainPageError(
+  error: string | null,
+  statusError: string | null,
+  status: Pick<BrainStatus, 'error' | 'intelligenceIndex'> | null
+): string | null {
+  const said = error === INTELLIGENCE_STATUS_UNAVAILABLE ? null : error
+  return said || statusError || brainStatusError(status) || error
+}
+
+/** The reason most failing meetings share: this computer cannot read their files, or the AI refused them. */
+export function sharedFailure(status: Pick<BrainStatus, 'topError' | 'topErrorUnread'> | null): string | null {
+  if (!status?.topError) return null
+  return status.topErrorUnread
+    ? `Some saved meetings cannot be read on this computer: ${status.topError}`
+    : `Your AI provider is failing: ${status.topError}. Check Settings → AI`
 }
 
 /** Compact status remains cheap enough to poll while idle; full reads stay reserved for a transition. */
