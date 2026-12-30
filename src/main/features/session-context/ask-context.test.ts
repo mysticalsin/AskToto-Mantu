@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AskStartSchema, type AskStart } from '@shared/ipc'
 import { CloudSpeechEventSchema, type CloudSpeechEvent } from '@shared/cloud-speech'
-import { LAST_THEM_SLOT, TRANSCRIPT_SLOT, askContext } from '@shared/session-context-request'
+import { LAST_THEM_SLOT, STALE_CLAIM_MESSAGE, TRANSCRIPT_SLOT, askContext } from '@shared/session-context-request'
 import {
   MISSING_CONTEXT_MESSAGE,
   NO_CONVERSATION_MESSAGE,
@@ -301,5 +301,31 @@ describe('prior turns of the conversation', () => {
     expect(text).not.toContain(KEY)
     expect(req.history.at(-1)?.content).toBe('latest question')
     expect(text.length).toBeLessThan(8_000)
+  })
+})
+
+describe('a fact-check keeps the line it was pressed on', () => {
+  const ask = (claim: { t: number; utteranceId?: string }, w: ReturnType<typeof world>) => {
+    const req = parse({ prompt: `Claim: ${LAST_THEM_SLOT}`, context: { ...askContext('manual'), claim } })
+    return { refusal: apply(req, w), prompt: req.prompt }
+  }
+  const local = (w: ReturnType<typeof world>, at: number, text: string) =>
+    w.registry.ingestLocalLine(FRAME, { startedAt: STARTED, t: STARTED + at, speaker: 'them', text })
+
+  it('checks the same relay line on Retry, after the other side has said more', () => {
+    const w = world([['we need 22 shares', 'system']])
+    const claim = { t: STARTED + 1_000, utteranceId: '1:system:1:1' }
+    expect(ask(claim, w).prompt).toBe('Claim: we need 22 shares')
+    w.registry.ingestDelivered(FRAME, STARTED, final(2, 'the deposit is due in March'))
+    expect(ask(claim, w).prompt).toBe('Claim: we need 22 shares')
+  })
+
+  it('finds a line committed on this computer by its time, and refuses once it was taken back', () => {
+    const w = world()
+    local(w, 1_000, 'we need 22 shares')
+    local(w, 2_000, 'the deposit is due in March')
+    expect(ask({ t: STARTED + 1_000 }, w).prompt).toBe('Claim: we need 22 shares')
+    w.registry.retractLocalLine(FRAME, { startedAt: STARTED, t: STARTED + 1_000 })
+    expect(ask({ t: STARTED + 1_000 }, w).refusal).toBe(STALE_CLAIM_MESSAGE)
   })
 })

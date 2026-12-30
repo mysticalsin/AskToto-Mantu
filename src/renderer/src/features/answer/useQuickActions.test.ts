@@ -119,6 +119,18 @@ describe('factCheck, whatNext, and answerNow', () => {
 })
 
 describe('onQuickAction', () => {
+  it('names and sends the last finished line of the other side, not the one still being written', () => {
+    const lines = [
+      { speaker: 'them', text: 'we need 22 shares', t: 1_000, utteranceId: '1:system:1:1' },
+      { speaker: 'them', text: '…', t: 2_000, provisional: true }
+    ]
+    const h = harness({ listen: { lines, text: () => 'THEM: we need 22 shares', listening: true } })
+    h.api.factCheck()
+    const sent = h.ask.run.mock.calls[0][0]
+    expect(sent.label).toBe('Fact-check: "we need 22 shares"')
+    expect(sent.context.claim).toEqual({ t: 1_000, utteranceId: '1:system:1:1' })
+  })
+
   it('says screen access is off when Explain or Summarize would have had only the screen', () => {
     for (const kind of ['explain', 'summarize'] as const) {
       const off = harness({ settings: { providerReady: true, visionAvailable: true, screenAsk: false } })

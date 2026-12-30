@@ -1,3 +1,4 @@
+import { STALE_CLAIM_MESSAGE } from '@shared/session-context-request'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
@@ -325,5 +326,14 @@ describe('Answer thinking and failures are not answer content', () => {
     expect(html).toContain('role="status"')
     expect(html).not.toContain('role="alert"')
     expect(html).not.toContain('Answered by')
+  })
+
+  it('offers no Retry when the line a fact-check was about is gone: it could only refuse again', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="" streaming={false} error={STALE_CLAIM_MESSAGE} onRetry={() => {}} onOpenSettings={() => {}} />
+    )
+    expect(html).toContain('Press Fact-check again.')
+    expect(html).not.toContain('Retry')
+    expect(html).not.toContain('Open Settings')
   })
 })
