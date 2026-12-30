@@ -16,11 +16,9 @@ import { coachDay } from '@shared/live-coach/coach-day'
 import { injectionLike } from '@shared/live-coach/sources'
 import type { MantuCompassHit } from './dust-compass-lookup'
 import { isOpenAccountName } from '../../memory-partition/item-owner'
-import { extractRecapBody } from '../../brain/deterministic-extraction'
-import { noteSentences } from '../../brain/meeting-notes'
+import { savedNotes } from '../../brain/meeting-notes'
 import { decodeSavedMeetingAsync } from '../../transcripts'
 import { storageAt } from '../../infra/storage/meetings-storage'
-import { readMeetingFields } from '../meetings/meeting-document'
 
 /** How the saved meetings are read for one lookup. */
 export interface PrepMeetingRead {
@@ -168,10 +166,9 @@ const NO_NOTES = 'No notes were saved for this meeting.'
 
 /** What the meeting's notes say, in sentences. The transcript is never quoted. */
 function notesSummary(raw: string): string {
-  const { type } = readMeetingFields(raw)
-  const known = noteSentences(raw, type)
-  if (known) return known
-  const plain = extractRecapBody(raw, type)
+  const { sentences, body } = savedNotes(raw)
+  if (sentences) return sentences
+  const plain = body
     .split('\n')
     // headings, and the lines the app writes itself in italics (date and length, what was not kept)
     .filter((line) => !/^\s*(?:#|---|_.*_\s*$)/.test(line))
