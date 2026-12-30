@@ -868,3 +868,28 @@ describe('brainToDashboard — an evening meeting keeps its own day', () => {
     }
   })
 })
+
+describe('brainToDashboard — group names', () => {
+  it('names each group by its account, so two groups of one sector can be told apart', () => {
+    const data = brainToDashboard({
+      index: { warnings: [], ingested: {} },
+      graph: {
+        nodes: [
+          { id: 'account:northwind', type: 'account', label: 'Northwind' },
+          { id: 'person:nadia', type: 'person', label: 'Nadia Haddad' },
+          { id: 'account:fabrikam', type: 'account', label: 'Fabrikam' },
+          { id: 'person:lena', type: 'person', label: 'Lena Fischer' }
+        ],
+        edges: [
+          { from: 'person:nadia', to: 'account:northwind', rel: 'works-at', confidence: 'EXTRACTED' },
+          { from: 'person:lena', to: 'account:fabrikam', rel: 'works-at', confidence: 'EXTRACTED' }
+        ]
+      },
+      accounts: [
+        { name: 'Northwind', sector: 'technology' },
+        { name: 'Fabrikam', sector: 'technology' }
+      ]
+    } as unknown as BrainRead)
+    expect(data.account_graph.nodes.map((n) => n.community_label)).toEqual(['Northwind', 'Northwind', 'Fabrikam', 'Fabrikam'])
+  })
+})

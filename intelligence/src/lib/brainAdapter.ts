@@ -539,11 +539,11 @@ function communities(nodes: GraphNode[], edges: GraphEdge[]): void {
     members.get(cid)!.push(n)
   }
   for (const [, ns] of members) {
-    // Label by the dominant sector, else the account, else the first label — real groupings, no "Community N".
-    const bySector = new Map<string, number>()
-    for (const n of ns) if (n.sector) bySector.set(n.sector, (bySector.get(n.sector) ?? 0) + 1)
-    const top = [...bySector.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-    const communityLabel = top ?? ns.find((n) => n.type === 'account')?.label ?? ns[0]?.label ?? 'group'
+    // Name a group by its most connected account, else its most connected node. A sector is shared by many groups.
+    const lead = [...ns].sort(
+      (a, b) => Number(b.type === 'account') - Number(a.type === 'account') || b.degree - a.degree
+    )[0]
+    const communityLabel = lead?.label ?? 'group'
     for (const n of ns) n.community_label = communityLabel
   }
 }
