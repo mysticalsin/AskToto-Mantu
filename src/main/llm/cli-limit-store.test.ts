@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { cliLimitsSettled, restoreCliLimits, watchCliLimits } from './cli-limit-store'
-import { parkCliLimit } from './cli-limit-park'
+import { noteCliProbe, parkCliLimit, resetCliProbeMemory } from './cli-limit-park'
 import {
   isCoolingDown,
   recordAuthFailure,
@@ -20,6 +20,7 @@ let file: string
 
 beforeEach(() => {
   resetAllProviderHealth()
+  resetCliProbeMemory()
   file = join(mkdtempSync(join(tmpdir(), 'cli-limits-')), 'cli-limits.json')
 })
 
@@ -36,6 +37,15 @@ describe('a capped CLI login survives a restart', () => {
     const row = unhealthyProviders(now + HOUR).find((u) => u.provider === 'codex-cli')
     expect(row?.reason).toBe('usage-cap')
     expect(row?.until).toBe(now + 20 * HOUR)
+  })
+
+  it('keeps the saved limit on a later live check, also when the start check parked the login first', async () => {
+    writeFileSync(file, JSON.stringify([{ provider: 'claude-cli', until: now + 20 * HOUR, error: 'Usage limit.' }]))
+    const restore = watchCliLimits(file)
+    noteCliProbe('claude-cli', 'weekly-limit', 'weekly usage limit reached', now)
+    await restore(now)
+    noteCliProbe('claude-cli', 'live', '{"loggedIn":true}', now + HOUR)
+    expect(isCoolingDown('claude-cli', now + HOUR)).toBe(true)
   })
 
   it('parking through a probe is stored too', async () => {
