@@ -4,6 +4,7 @@ import { InlineOrb } from './AgentStatus'
 import { localDay } from '@shared/brain-decision-labels'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
+import { SIGN_IN_INDEX_COPY } from '../lib/intelligence-update'
 
 // ---------------------------------------------------------------------------
 // History's upcoming calendar section (moved unchanged out of RecallView.tsx)
@@ -26,9 +27,9 @@ export function stillToCome(events: CalendarEvent[], now: number): CalendarEvent
   return [...timed, ...events.filter((ev) => ev.allDay)].slice(0, 3)
 }
 
-/** The calendar did not answer just now, but it is connected. */
+/** The calendar did not answer just now, but it is connected. Without a sign-in, trying again does not help. */
 const isAway = (res: CalendarTodayResult | null): boolean =>
-  !!res?.error && !res.needsConsent && res.error !== SIGN_IN_TO_ENABLE
+  !!res?.error && !res.needsConsent && ![SIGN_IN_TO_ENABLE, SIGN_IN_INDEX_COPY].includes(res.error)
 
 async function readToday(): Promise<CalendarTodayResult> {
   const settings = await window.toto.getSettings().catch(() => null)

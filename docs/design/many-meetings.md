@@ -19,8 +19,9 @@ tab showed only a spinner until everything was read.
   other way starts at the top.
 - **History lists again when the window comes back to the front**, so a meeting synced from another device shows up.
 - **"Upcoming"** shows the next three events of today: what is over is left out, also while History stays open, and
-  whole-day events come after the meetings with a time. After midnight it reads the calendar until it has the new day.
-  Only a calendar that is not connected asks to be connected. One that does not answer says so, with a button to try again.
+  whole-day events come after the meetings with a time. After midnight an open list is read again, every half minute
+  while the calendar does not answer. Only a calendar that is not connected asks to be connected. For one that does not
+  answer the list says so, with a button to try again.
 
 ## Rules behind it
 

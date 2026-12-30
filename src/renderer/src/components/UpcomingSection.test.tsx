@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountComponent } from '../test-helpers/hook-runtime'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
+import { SIGN_IN_INDEX_COPY } from '../lib/intelligence-update'
 import { UpcomingSection } from './UpcomingSection'
 
 vi.mock('react', async (original) =>
@@ -113,6 +114,8 @@ describe('Upcoming in History', () => {
     expect(await away.text()).not.toContain('Connect your calendar')
     expect(away.canRefresh()).toBe(true)
     expect(await (await open({ ok: false, needsConsent: true })).text()).toContain('Connect your calendar')
+    const signedOut = await open({ ok: false, error: SIGN_IN_INDEX_COPY })
+    expect(await signedOut.text()).toContain('Connect your calendar')
     const without = await open({ ok: false, error: SIGN_IN_TO_ENABLE })
     expect(await without.text()).toContain(SIGN_IN_TO_ENABLE)
     expect(without.canRefresh()).toBe(false)
