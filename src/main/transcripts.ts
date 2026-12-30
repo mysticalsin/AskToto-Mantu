@@ -694,12 +694,12 @@ export async function saveDraftTranscript(
     // draft under a newly selected meetings folder.
     if (isDraftMeetingFinalized(started)) return { status: 'disabled' }
     const file = join(resolveMeetingsFolder(settings), draftFilename(started, stamp(started)))
-    const kept = summaryOnly ? ownWordsDraft(m, started, file) : m
-    if (!kept) return { status: 'disabled' }
     // Register synchronously before the first await so completed-save cleanup sees this operation.
     finishWrite = trackDraftWrite(file, started) ?? undefined
     if (!finishWrite) return { status: 'disabled' }
     return await serializeDraftWrite(file, async () => {
+      const kept = summaryOnly ? await ownWordsDraft(m, started, file) : m
+      if (!kept) return { status: 'disabled' }
       await ensureMeetingsFolder(settings)
       const title = cleanTitle(kept.title) || `${m.mode} meeting`
       refuseReservedSpeechProse(title, m.mode)

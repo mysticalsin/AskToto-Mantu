@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import type { SaveMeeting } from '@shared/ipc'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -18,9 +18,13 @@ const ownWordsDrafts = new Set<string>()
  * The draft of a meeting whose speech is not kept: only what the person wrote, and no title taken from what was said.
  * Null when there is nothing to write, or a draft with speech from before the rule applied is there: it is left alone.
  */
-export function ownWordsDraft(m: SaveMeeting, started: number, file: string): SaveMeeting | null {
+export async function ownWordsDraft(m: SaveMeeting, started: number, file: string): Promise<SaveMeeting | null> {
   if (!meetingNotesFor(started).length && !meetingMarksFor(started).length) return null
-  if (!ownWordsDrafts.has(file) && existsSync(file)) return null
+  const there = await access(file).then(
+    () => true,
+    () => false
+  )
+  if (there && !ownWordsDrafts.has(file)) return null
   ownWordsDrafts.add(file)
   return { ...m, title: '', lines: [] }
 }
