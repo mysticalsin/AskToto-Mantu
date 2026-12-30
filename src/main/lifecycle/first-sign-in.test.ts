@@ -32,6 +32,7 @@ import { createCustomMcpRegistry, createFileCustomMcpStore } from '../features/c
 import { createMeetingAudioSpool, type SpoolKeyCustody } from '../features/meetings/meeting-audio-spool'
 import { appendRecoveredTranscript } from '../features/meetings/recovered-audio-journal'
 import { createCoachConsent } from '../features/live-coach/consent-store'
+import { createInterviewService } from '../features/onboarding/interview-service'
 import { createInterviewStore } from '../features/onboarding/interview-store'
 import { fileLedgerIo } from '../memory-partition/partition-ledger'
 import { bootMemoryPartitions } from '../memory-partition/boot'
@@ -130,7 +131,13 @@ async function start() {
     ...codec,
     scope: ownerPartitionScope({ ownerSession: owner })
   })
-  return { owner, partitions, assistants, chats, workspace, consent, interview }
+  const setup = createInterviewService({
+    store: interview,
+    scope: ownerPartitionScope({ ownerSession: owner }),
+    assistants,
+    now: () => STARTED
+  })
+  return { owner, partitions, assistants, chats, workspace, consent, interview, setup }
 }
 type App = Awaited<ReturnType<typeof start>>
 
@@ -237,6 +244,27 @@ describe('the first account after a time without a sign-in', () => {
     // Chat index, turns, workspace, assistants, consent, interview.
     expect(rewritten.length).toBeGreaterThanOrEqual(6)
     for (const file of rewritten) expect(file.plain, file.path).not.toContain(localKey)
+  })
+
+  it('finds an assistant made without a sign-in again when the same set-up is confirmed, and counts it once', async () => {
+    const drafts = ['Helper', 'Second', 'Third'].map((name, i) => ({
+      name,
+      base: 'general' as const,
+      instructions: 'brief',
+      include: i === 0
+    }))
+    const setUp = async (running: App): Promise<number> => {
+      const proposed = ok(await running.setup.propose({ drafts }))
+      const request = { proposalId: proposed.proposalId, previewHash: proposed.previewHash }
+      return ok(await running.setup.confirm(request)).createdCount
+    }
+    expect(await setUp(await start())).toBe(1)
+
+    signedIn(FIRST)
+    const first = await start()
+    expect(await setUp(first)).toBe(0)
+    expect(await ownNames(first)).toEqual(['Helper'])
+    expect(ok(await first.setup.load()).meter).toMatchObject({ assistantsCreated: 1, interviewsCompleted: 1 })
   })
 
   it('leaves it to no other account and to nobody signed out', async () => {

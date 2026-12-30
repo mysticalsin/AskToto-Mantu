@@ -14,6 +14,7 @@ import {
   type MutationResult,
   type ProposeResult
 } from '@shared/assistants'
+import { formerLocalOwner } from '../../infra/storage/local-owner'
 import {
   assistantIdFor,
   idempotencyKeyFor,
@@ -146,7 +147,10 @@ export function createAssistantService(deps: AssistantServiceDeps): AssistantSer
         let added = 0
         for (const item of pending.items) {
           const idempotencyKey = idempotencyKeyFor(scope, item)
-          const existing = own.find((entity) => entity.idempotencyKey === idempotencyKey)
+          // One taken over from the time without a sign-in still carries the key made with the local user's keys.
+          const former = formerLocalOwner(scope.partitionId, scope.ownerKey)
+          const before = former ? idempotencyKeyFor(former, item) : idempotencyKey
+          const existing = own.find((e) => e.idempotencyKey === idempotencyKey || e.idempotencyKey === before)
           if (existing) {
             created.push({ assistant: viewOf(existing), created: false })
             continue
