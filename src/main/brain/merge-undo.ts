@@ -240,11 +240,13 @@ export function changedSinceMerge(current: Entity | null, from: Entity, into: En
  *  entries are re-deduped with the same exact-string `pushUnique` key mergeExtraction itself uses for
  *  this array, so a name change that makes two entries collide collapses them exactly like a fresh
  *  ingest would. `newName` is the entity's own new name for a rename, or the SURVIVING entity's
- *  (unchanged) current name for a merge. The `by` of promises is repainted the same way. */
+ *  (unchanged) current name for a merge. The `by` of promises is repainted the same way, except where it may mean
+ *  another person who goes by that name: only on `ownId`'s record is it then certainly this one. */
 export async function sweepPersonNameDependents(
   s: Settings,
   newName: string,
-  surfaceForms: Set<string>
+  surfaceForms: Set<string>,
+  ownId: string
 ): Promise<void> {
   for (const slug of listEntities(s, 'account')) {
     const account = readAccount(s, slug)
@@ -256,10 +258,16 @@ export async function sweepPersonNameDependents(
     await writeAccount(s, slug, working)
   }
   // A promise says who made it: on a person or a deal it names the same record, so it takes the new name too.
-  const hit = (name: string): boolean => surfaceForms.has(slugify(name))
+  const shared = new Set<string>()
+  for (const other of listEntities(s, 'person')) {
+    const person = other === ownId ? null : readPerson(s, other)
+    for (const known of person ? [person.name, ...person.aliases] : []) shared.add(slugify(known))
+  }
   for (const kind of PROMISE_KINDS) {
     for (const id of listEntities(s, kind)) {
       const record = readPromised(s, kind, id)
+      const own = kind === 'person' && id === ownId
+      const hit = (name: string): boolean => surfaceForms.has(slugify(name)) && (own || !shared.has(slugify(name)))
       if (!record?.commitments.some((c) => hit(c.by))) continue
       const commitments = record.commitments.map((c) => (hit(c.by) ? { ...c, by: newName } : c))
       await writePromised(s, kind, id, { ...record, commitments })

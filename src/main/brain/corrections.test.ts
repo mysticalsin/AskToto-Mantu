@@ -15,6 +15,8 @@ import {
   readPerson,
   readAccount,
   readDeal,
+  writeDeal,
+  writePerson,
   readMeetingExtraction,
   listEntities,
   purgeBrain,
@@ -751,6 +753,54 @@ describe('corrections engine', () => {
       'book a room: Dana W. Field',
       'send the deck: Dana Whitfeld'
     ])
+  })
+
+  it('leaves the promises of another person who has the same name when one of two is renamed or merged', async () => {
+    const meeting = (name: string, promise: string): MeetingExtraction =>
+      MeetingExtractionSchema.parse({
+        account: { name: 'Acme Corp', sector: 'banking', confidence: 'EXTRACTED' },
+        people: [{ name, role: null, org: null, confidence: 'EXTRACTED' }],
+        deal: { name: 'Acme Core Banking', stage: 'discovery' },
+        commitments: [{ text: promise, by: name, quote: `"${promise}"`, confidence: 'EXTRACTED' }]
+      })
+    const promises: Array<[string, string]> = [
+      ['Dana Whitfield', 'send the deck'],
+      ['Dana Second', 'book a room'],
+      ['Dana Third', 'share the notes'],
+      ['Robin Field', 'call the bank']
+    ]
+    for (const [i, [name, promise]] of promises.entries()) {
+      const day = `2026-06-0${i + 1}`
+      await ingestExtraction(s, meeting(name, promise), transcriptMd(day), join(folder, `${i}.md`))
+    }
+    // Two records of one name, as earlier renames could leave them.
+    for (const id of ['dana-second', 'dana-third']) {
+      await writePerson(s, id, { ...readPerson(s, id)!, name: 'Dana Whitfield', aliases: [] })
+      const deal = readDeal(s, DEAL_SLUG)!
+      const old = id === 'dana-second' ? 'Dana Second' : 'Dana Third'
+      await writeDeal(s, DEAL_SLUG, {
+        ...deal,
+        commitments: deal.commitments.map((c) => (c.by === old ? { ...c, by: 'Dana Whitfield' } : c))
+      })
+      const record = readPerson(s, id)!
+      await writePerson(s, id, {
+        ...record,
+        commitments: record.commitments.map((c) => ({ ...c, by: 'Dana Whitfield' }))
+      })
+    }
+    const by = (id: string): string[] => readPerson(s, id)!.commitments.map((c) => c.by)
+
+    expect((await renameEntity(s, { kind: 'person', id: 'dana-second', newName: 'Dana Whitford' })).ok).toBe(true)
+    expect(by('dana-second')).toEqual(['Dana Whitford'])
+    expect(by('dana-whitfield')).toEqual(['Dana Whitfield'])
+    expect(by('dana-third')).toEqual(['Dana Whitfield'])
+
+    const merged = await mergeEntities(s, { kind: 'person', fromId: 'dana-third', intoId: 'robin-field' })
+    expect(merged.ok).toBe(true)
+    expect(by('robin-field').sort()).toEqual(['Robin Field', 'Robin Field'])
+    expect(by('dana-whitfield')).toEqual(['Dana Whitfield'])
+    // On the deal, the one promise that is certainly the first Dana's keeps her name.
+    expect(readDeal(s, DEAL_SLUG)!.commitments.find((c) => c.text === 'send the deck')!.by).toBe('Dana Whitfield')
   })
 
   it('refuses to rename to a name another record of the same kind already has, and points to Merge', async () => {

@@ -870,7 +870,7 @@ async function applyRename(
   // entity_rename entry, nothing new) and automatically replayed (the very same call, live or replay) —
   // never a second, parallel implementation of the rename.
   if (payload.kind === 'account') await sweepAccountNameDependents(s, payload.newName, surfaceForms)
-  else if (payload.kind === 'person') await sweepPersonNameDependents(s, payload.newName, surfaceForms)
+  else if (payload.kind === 'person') await sweepPersonNameDependents(s, payload.newName, surfaceForms, payload.id)
   else await sweepDealNameDependents(s, payload.newName, surfaceForms)
   await sweepGraphNodeLabel(s, payload.kind, payload.id, payload.newName)
 
@@ -1037,7 +1037,7 @@ async function applyMerge(
   // applyRename gives its dependents, just triggered by a merge: the FROM side's surface forms repaint
   // to the surviving entity's (unchanged) current name.
   const fromSurfaceForms = surfaceFormKeys(from.name, [...from.aliases, from.id])
-  if (payload.kind === 'person') await sweepPersonNameDependents(s, target.name, fromSurfaceForms)
+  if (payload.kind === 'person') await sweepPersonNameDependents(s, target.name, fromSurfaceForms, payload.intoId)
   else if (payload.kind === 'account') await sweepAccountNameDependents(s, target.name, fromSurfaceForms)
   else await sweepDealNameDependents(s, target.name, fromSurfaceForms)
 
