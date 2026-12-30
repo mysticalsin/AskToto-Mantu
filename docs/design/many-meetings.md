@@ -18,6 +18,8 @@ tab showed only a spinner until everything was read.
 - **Back from a meeting** opened in the list returns to the same place, with "Show all" as it was. History opened any
   other way starts at the top.
 - **History lists again when the window comes back to the front**, so a meeting synced from another device shows up.
+- **"Upcoming"** shows the next three events of today: what is over is left out, and whole-day events come after the
+  meetings with a time.
 
 ## Rules behind it
 

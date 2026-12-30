@@ -28,7 +28,8 @@ Adapted from Dinggao Component 06 (MIT, license shipped at `src/renderer/src/lib
     - Speaking: live cyan (`#43d5dc`) + `TALK`
     - Working / Thinking: bright lavender (`#b388f0`) + `THINK`
     - Degraded / Confirming: warning amber (`#fac775`) + `MIC` / `WAIT`
-    - Upcoming calendar meeting: lavender + countdown label (`NEXT` or `view.label`)
+    - Upcoming calendar meeting: lavender + countdown label (`NEXT` or `view.label`). A cancelled or declined event is
+      never counted down to.
     - Quiet mode: muted lavender + `QUIET`
   - Right 7-bar symmetrical harmonic equalizer in Mantu lavender-to-purple gradient (shifting to luminous cyan-to-lavender during active `LIVE` audio), calm low breathing at idle and lively harmonic response when active.
   - Right liquid-morph satellite circle detaching and re-fusing smoothly with a surface-tension liquid neck on an 8-second loop, revealing a glowing Métis concentric orbital emblem (or pending confirmation count badge).
