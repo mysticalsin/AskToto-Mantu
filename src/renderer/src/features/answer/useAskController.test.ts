@@ -581,6 +581,23 @@ describe('submit, speculative adopt, and answer controls', () => {
     expect(window.toto.setOverlayPinned).toHaveBeenCalledWith(false)
   })
 
+  it('lets a second Enter on the empty box leave the running question alone', () => {
+    const running = { streaming: true }
+    const general = render({ input: '', ask: askHandle({ answer: answer(running) }) })
+    general.api.submit()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(general.ask.run).not.toHaveBeenCalled()
+    const listen = { lines: [], text: () => 'them', listening: true, paused: false }
+    const typed = render({ input: '', listen, suggest: askHandle({ answer: answer(running) }) })
+    typed.api.submit()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(typed.suggest.run).not.toHaveBeenCalled()
+    // A card Métis started by itself is not a question anyone is waiting on.
+    const card = answer({ streaming: true, outputIntent: 'ambient' })
+    render({ input: '', listen, suggest: askHandle({ answer: card }) }).api.submit()
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+  })
+
   it('adopts a fresh speculative card and rejects a stale or gated one', () => {
     const key = transcriptStateKey('')
     const snapshot = { generation: 1 }

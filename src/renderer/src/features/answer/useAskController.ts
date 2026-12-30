@@ -437,6 +437,10 @@ export function useAskController(deps: AskControllerDeps) {
       setInput('')
       return
     }
+    // A second Enter on the box it just emptied must not replace the answer still on its way. A card Métis
+    // started by itself is no such answer.
+    if (!q && (ask.answer?.streaming || (suggest.answer?.streaming && suggest.answer.outputIntent !== 'ambient')))
+      return
     setCaptureError(null)
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (listen.listening) {
@@ -489,6 +493,7 @@ export function useAskController(deps: AskControllerDeps) {
     input,
     ask.answer,
     ask.run,
+    suggest.answer,
     suggest.run,
     listen.listening,
     settings?.screenAsk,
