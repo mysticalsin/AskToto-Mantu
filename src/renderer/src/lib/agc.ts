@@ -31,6 +31,7 @@ export function makeAgc(): { process(buf: Float32Array, n: number): void; gain()
   const NOISE_CAP = 0.003 // the amplified noise floor stays under this, below the worklet's 0.005 emit gate
   const WARM_FRAMES = 40 // the first 0.3 s of speech snaps the gain instead of ramping (the first words count)
   const PAUSE_FRAMES = 50 // 0.4 s without speech (128-sample quanta) ends a turn
+  const TURN_FRAMES = 40
   const QUIETER = 8 // a new turn whose loudest frame is 9 dB under the level held is another, quieter voice
   const LIMIT = 0.9
   const SAFE_PEAK = 0.8 // the gain never lifts a frame's peak past this; only a transient reaches the soft limiter
@@ -92,7 +93,7 @@ export function makeAgc(): { process(buf: Float32Array, n: number): void; gain()
         }
         pause = 0
         turnTop = Math.max(turnTop, sq)
-        const quieter = ++turnFrames === WARM_FRAMES && turnTop * QUIETER < power
+        const quieter = ++turnFrames === TURN_FRAMES && turnTop * QUIETER < power
         if (quieter) power = turnTop
         target = Math.min(MAX_GAIN, Math.max(1, TARGET_RMS / Math.sqrt(power)))
         if (activeFrames <= WARM_FRAMES || quieter) gain = target
