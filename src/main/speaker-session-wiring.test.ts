@@ -32,6 +32,7 @@ import {
 } from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
+import { wordsUnlessCancelled } from './parakeet-cancelled'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
 import { crashDetail } from './infra/observability/crash-taxonomy'
 import { applyOverlayChrome } from './features/overlay-state/overlay-state'
@@ -534,6 +535,7 @@ function feedHandler(
     requireAuth: () => true,
     takeHotPath: () => true,
     parakeetTranscribe: transcribe,
+    wordsUnlessCancelled,
     appleSpeechTranscribe: transcribe,
     appleSpeechLocale: () => 'en-US',
     getSettings: () => ({ asrLanguage: 'auto' }),

@@ -5620,7 +5620,7 @@ function registerIpc(): void {
     }
     if (!onboardingExclusiveLive() || recordingPowerSaveBlockerId !== null) return
     // The persisted setting already says onboarding is live; overlayWindowTransparent identifies a replay.
-    if (!win || win.isDestroyed() || !overlayWindowTransparent) return
+    if (!win || win.isDestroyed() || !overlayWindowTransparent) return notifySettingsChanged()
     replaceTransparentOverlayWithExclusiveOnboarding()
   })
 
@@ -7805,14 +7805,14 @@ function registerIpc(): void {
         }
         if (!completed.has('rebuild')) {
           assertSaveAdmission()
-          // Join the full graph build to this receipt. Disregard closes admission and waits this promise
-          // before deleting the source transcript, including when the debounce timer already fired.
+          // Join the full graph build to this receipt. Disregard closes admission, removes the source transcript and
+          // what was made from it, and removes that again after this promise, also when the debounce timer has fired.
           let settleRebuild!: () => void
           const rebuildSettled = new Promise<void>((resolve) => {
             settleRebuild = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, rebuildSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, rebuildSettled]).then(() => undefined)
             : rebuildSettled
           try {
             await scheduleRebuild(assertSaveAdmission, settleRebuild)
@@ -7832,8 +7832,8 @@ function registerIpc(): void {
           const ingestSettled = new Promise<void>((resolve) => {
             settleIngest = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
             await enqueueIngest(

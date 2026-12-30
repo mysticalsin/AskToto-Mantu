@@ -345,18 +345,13 @@ async function cleanupDeletedMeetingDerivedData(settings: Settings, safeName: st
   })
 }
 
-/**
- * Delete a saved meeting: remove the .md file from disk, strip its row from index.md,
- * retract derived brain/wiki data, and deterministically prune it from the knowledge graph.
- * Constrains `file` to the meetings folder via basename() (mirrors the recallOpen guard — no traversal).
- */
+/** Delete a saved meeting: its file, index.md row, derived brain and wiki data, and knowledge graph nodes.
+ * basename() keeps `file` in the meetings folder, as the recallOpen guard does (no traversal). */
 export async function deleteMeeting(file: string): Promise<{ ok: boolean; error?: string }> {
   const settings = getSettings()
   const folder = resolveMeetingsFolder(settings)
   const safeName = safeMeetingBasename(file)
-  if (!safeName) {
-    return { ok: false, error: 'Invalid meeting file name.' }
-  }
+  if (!safeName) return { ok: false, error: 'Invalid meeting file name.' }
   return deleteMeetingInFolder(folder, safeName, settings)
 }
 
@@ -371,26 +366,31 @@ export async function deleteMeetingAndRetract(file: string): Promise<{ ok: boole
   return result
 }
 
-/** Delete a receipt-verified absolute path in the folder captured when it was saved. */
-export async function deleteMeetingAtPath(settings: Settings, path: string): Promise<{ ok: boolean; error?: string }> {
+/** Delete a receipt-verified path in its saved folder. Answers once the file is gone: `derived` removes the rest. */
+export async function deleteMeetingAtPath(
+  settings: Settings,
+  path: string
+): Promise<{ ok: boolean; error?: string; derived?: () => Promise<void> }> {
   const folder = resolveMeetingsFolder(settings)
   const safeName = safeMeetingBasename(path)
   if (!safeName || resolve(path) !== resolve(join(folder, safeName))) {
     return { ok: false, error: 'Meeting path does not match its saved folder.' }
   }
-  return deleteMeetingInFolder(folder, safeName, settings)
+  let derived: (() => Promise<void>) | undefined
+  return { ...(await deleteMeetingInFolder(folder, safeName, settings, (rest) => void (derived = rest))), derived }
 }
 
 async function deleteMeetingInFolder(
   folder: string,
   safeName: string,
-  settings: Settings
+  settings: Settings,
+  later: (rest: () => Promise<void>) => unknown = (rest) => rest()
 ): Promise<{ ok: boolean; error?: string }> {
   await noteFromFiles(settings, [safeName], 'before deletion').catch(() => undefined)
   const result = await withMeetingMutation(join(folder, safeName), () =>
     deleteMeetingWithMemoryPropagation(folder, safeName)
   )
-  if (result.ok) await cleanupDeletedMeetingDerivedData(settings, safeName)
+  if (result.ok) await later(() => cleanupDeletedMeetingDerivedData(settings, safeName))
   return result
 }
 

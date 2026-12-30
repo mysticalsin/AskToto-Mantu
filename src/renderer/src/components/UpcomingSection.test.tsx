@@ -28,11 +28,20 @@ const UNREACHABLE: CalendarTodayResult = { ok: false, error: 'Calendar unavailab
 async function open(...answers: CalendarTodayResult[]) {
   let asked = 0
   const calendarToday = async (): Promise<CalendarTodayResult> => answers[Math.min(asked++, answers.length - 1)]
-  vi.stubGlobal('window', { toto: { getSettings: async () => ({}), calendarToday } })
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  const shell = Object.assign(new EventTarget(), { toto: { getSettings: async () => ({}), calendarToday } })
+  vi.stubGlobal('document', page)
+  vi.stubGlobal('window', shell)
   const m = mountComponent(UpcomingSection, {})
   await m.settle()
   return {
     asked: () => asked,
+    backOnline: () => shell.dispatchEvent(new Event('online')),
+    toFront: () => shell.dispatchEvent(new Event('focus')),
+    look: (visibilityState: 'visible' | 'hidden') => {
+      page.visibilityState = visibilityState
+      page.dispatchEvent(new Event('visibilitychange'))
+    },
     canRefresh: () => m.all().some((el) => el.props['aria-label'] === 'Refresh calendar'),
     text: async (): Promise<string> => {
       await m.settle()
@@ -119,6 +128,34 @@ describe('Upcoming in History', () => {
     const without = await open({ ok: false, error: SIGN_IN_TO_ENABLE })
     expect(await without.text()).toContain(SIGN_IN_TO_ENABLE)
     expect(without.canRefresh()).toBe(false)
+  })
+
+  it('looks again when the computer is back online or the page is looked at again', async () => {
+    const day = holds(event('Fabrikam check in', '16:00', '16:30'))
+    const online = await open(UNREACHABLE, day)
+    online.backOnline()
+    expect(await online.rows()).toEqual(['Fabrikam check in'])
+    // An answered list is not asked again.
+    online.backOnline()
+    online.look('visible')
+    expect(online.asked()).toBe(2)
+
+    const seen = await open(UNREACHABLE, day)
+    seen.look('hidden')
+    seen.backOnline()
+    expect(seen.asked()).toBe(1)
+    seen.look('visible')
+    expect(await seen.rows()).toEqual(['Fabrikam check in'])
+  })
+
+  // The overlay stays "visible" behind another app, so no visibility change arrives when the person comes back.
+  it('looks again when its window comes back to the front, once', async () => {
+    const list = await open(UNREACHABLE, holds(event('Fabrikam check in', '16:00', '16:30')))
+    list.toFront()
+    list.look('visible')
+    expect(await list.rows()).toEqual(['Fabrikam check in'])
+    list.toFront()
+    expect(list.asked()).toBe(2)
   })
 
   it('says so when the day is over', async () => {

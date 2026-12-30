@@ -5,6 +5,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- On the computer's audio, a person heard far more faintly than the one before is picked up when they start after a
+  short silence. A single short word, an answer that comes at once, or one after a cough or a click can still be
+  missing. Your microphone works as before.
 - The page right after a call shows your scratchpad notes, as the page from History does.
 - "Back" from a meeting opened in History brings back the searched text and the "Needs a call type" filter.
 - After a numbered speaker such as "Speaker 2" is renamed on the page of a saved meeting, the summary on that page, also
@@ -36,6 +39,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When somebody objects to being recorded, recording stops at once. After an objection that was spoken, Métis asks whether
   to delete or keep the recording. After one in the meeting chat, or with the button, the draft is deleted.
 - A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
+- Quitting or logging out while a new meeting waits for the last words no longer starts that meeting.
+- "Disregard" removes a finished meeting's file at once, without waiting for the knowledge graph to be rebuilt.
 - Closing the summary, or starting a new meeting, while the transcript is still finishing keeps the meeting whole: one
   entry in History, with its real length and its summary.
 - The shortcut for a new chat during a meeting saves it once, with its real length, and no second "Recovered meeting"
@@ -152,7 +157,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   was found.
 - Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
   signed out, and both shortcuts stay on.
-- Quick voice memos, also the ones from your phone, are saved encrypted. Earlier ones are encrypted after the next start.
+- Quick voice memos, and the notes you send from your phone, are saved encrypted. Earlier ones are encrypted after the next start.
   If the memo file cannot be opened, a new memo is not saved and the file is left as it is.
 
 ## Mantu Intelligence
@@ -171,7 +176,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   for company research, meeting prep notes and the date of a settings backup.
 - "Upcoming" in History shows the next meetings of the day, not its first three. A cancelled or declined event is left
   out wherever Métis lists your day, and the circle does not count down to it. When the calendar cannot be reached,
-  "Upcoming" says so. It no longer asks you to connect a calendar that is connected.
+  "Upcoming" says so. It no longer asks you to connect a calendar that is connected. It looks again by itself when the
+  computer is back online or you come back to the Métis window.
 - What Ask and the coach know of your calendar follows the calendar, 90 days back. An event that was called off, moved
   or made private after Métis had read it stayed there as if it had taken place, and a person taken off the invitation
   still counted as invited. This is put right the next time Métis looks at the calendar, for example when you open Mantu
@@ -293,6 +299,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   error codes.
 - The setup forms for HubSpot and Spotlight Ref no longer show the Polo note about a write scope.
 - The Phone Companion card counts a phone as soon as it pairs, while the page is open.
+- The phone page no longer says that a voice memo was sent when nothing was kept. It says that nothing was saved, because
+  Métis cannot turn a recording into text yet.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 - Settings, Shortcuts no longer records a combination that typing or other programs need, such as Shift with a letter or

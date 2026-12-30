@@ -14,6 +14,7 @@ import { loadMembers } from '../brain/account-members'
 import { shownClaim } from '../brain/shown-claim'
 import { isUsersEntry } from '../brain/who-said'
 import { orgOfAddress } from '../calendar'
+import { noticeSubject } from './notice-subject'
 import {
   assembleCoachContext,
   resolveCoachAccount,
@@ -325,7 +326,12 @@ export async function buildExternalPreBrief(
   }
 
   const ctxCompany = ctx.kind === 'ready' || ctx.kind === 'none' ? clip(ctx.company, 120) : ''
-  const baseCompany = ctxCompany || inferCompanyName(externalInfo)
+  // The card and its notice can be seen by others: the same rule as every notice for what may be named.
+  const subject = ev.subject.trim() || 'Upcoming meeting'
+  const shownSubject = noticeSubject({ ...ev, subject })
+  // A company the brain does not hold is guessed from the title's words, so it goes where the title goes.
+  const guessHidden = shownSubject !== subject && ctx.kind !== 'ready'
+  const baseCompany = (guessHidden ? '' : ctxCompany) || inferCompanyName(externalInfo)
 
   const monid =
     enricher && externalInfo.externalAttendees.length > 0
@@ -447,7 +453,7 @@ export async function buildExternalPreBrief(
 
   return ExternalPreBriefPayloadSchema.parse({
     meetingKey: clip(`${ev.subject}@${ev.start}`, 300) || '@',
-    subject: clip(ev.subject.trim() || 'Upcoming meeting', 240),
+    subject: clip(shownSubject, 240),
     startIso: clip(ev.start.trim() || fallbackIso, 64),
     minutesUntil,
     company,
