@@ -363,6 +363,21 @@ export function masterKeyLocation(): 'keychain' | 'file' {
   return _probedInKeychain ? 'keychain' : 'file'
 }
 
+/**
+ * Before a recovery puts the profile away: may its key still be in the Keychain? One that was silent when the app first
+ * asked is not asked again in this run, so until the next start a good key looks lost. `null`: the key is really gone.
+ */
+export function masterKeyOutOfReach(): 'silent' | 'back' | null {
+  if (!macKeychainKeyMode() || !_keychainDown) return null
+  try {
+    if (readMasterKey(keychainItem())) return 'back'
+    _keychainDown = false // it answers and holds no key of this profile: the next one can be stored there
+    return null
+  } catch {
+    return 'silent' // also an item that is no key: nothing could be stored in its place either
+  }
+}
+
 /** Encryption facts for the settings view (hasEncryption mirrors store.encryptionAvailable: always true). */
 export function encryptionView(): { hasEncryption: boolean; masterKeyInKeychain: boolean } {
   return { hasEncryption: true, masterKeyInKeychain: masterKeyLocation() === 'keychain' }

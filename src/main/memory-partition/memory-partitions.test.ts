@@ -61,6 +61,26 @@ describe('memory partitions: recall status before anything is verified', () => {
   })
 })
 
+describe('memory partitions: after a profile recovery', () => {
+  it('reads the ledger anew, so the person with the new owner key adopts the data that stayed', async () => {
+    const t = setup()
+    t.world.identity = verified(TENANT_1, OWNER_A)
+    const reading = t.partitions.activate()
+    // The recovery has put the ledger away while it was still being read, and the person signs in again.
+    const forgotten = t.partitions.forget()
+    await reading
+    t.ledger.state.text = null
+    await forgotten
+    expect(t.changes).toEqual([
+      { from: null, to: 'legacy' },
+      { from: 'legacy', to: null }
+    ])
+    t.world.identity = verified(TENANT_1, OWNER_B)
+    expect(await t.partitions.activate()).toMatchObject({ status: 'ok', legacy: true, relRoot: '.brain' })
+    expect(JSON.parse(t.ledger.state.text ?? '{}').legacy.ownerKey).toBe(OWNER_B)
+  })
+})
+
 describe('memory partitions: adoption of the single-owner data', () => {
   it('the first verified owner adopts the existing data in place and the adoption is recorded', async () => {
     const t = setup()

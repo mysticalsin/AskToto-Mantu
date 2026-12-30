@@ -16,6 +16,7 @@ import { probeScreenCapture } from '../platform-perms'
 import type { RecoveredDraftCount } from '../recovered-draft-count'
 import { sweepStaleTempFiles } from '../decrypted-temp-files'
 import type { BootWork } from './boot-work'
+import { askForEarlierOwnerKey } from './earlier-owner-key'
 
 export function scheduleBootTempSweepsAndDraftRecovery(deps: {
   bootWork: BootWork
@@ -41,7 +42,11 @@ export function scheduleBootTempSweepsAndDraftRecovery(deps: {
         /* best-effort: never block startup */
       })
   }
-  bootWork.run('recoverOrphanDrafts', () => recoverAndTell(() => recoverOrphanDrafts(getSettings())))
+  // The last lines of a meeting that was cut off are found with the owner's key, which an update may still have to open.
+  bootWork.run('recoverOrphanDrafts', async () => {
+    await askForEarlierOwnerKey().catch(() => undefined)
+    await recoverAndTell(() => recoverOrphanDrafts(getSettings()))
+  })
   // Not awaited by anything: the window's reload goes on while the dead window's meetings are saved.
   bindDeadWindowRecovery((startedAts) => {
     void recoverAndTell(() => recoverDeadWindowDrafts(getSettings(), startedAts))
@@ -103,5 +108,8 @@ export function startPostWindowBootServices(deps: {
   // What the first question would otherwise read from the disk while the person waits, and the app with them.
   bootWork.run('readSkillsAhead', readSkillsAhead)
   bootWork.run('checkPackageFiles', () => checkPackageFiles(whenMeetingOver))
+  bootWork.run('askForEarlierOwnerKey', async () => {
+    if ((await askForEarlierOwnerKey()) === 'opened') notifySettingsChanged() // the personal ones can be read now
+  })
   bootWork.run('loadProviderLibrary', () => loadProviderLibrary(PROVIDERS[getSettings().provider].kind))
 }

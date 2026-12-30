@@ -18,6 +18,13 @@ const DRAFT_CARD = {
   'outlook-web': 'Draft for Outlook Web, log file shown in Downloads. Not sent yet.',
   mailto: 'Mail draft, log file shown in Downloads. Not sent yet.'
 } as const
+// What the button does on this computer, in each of its three states.
+const ROUTE_LINE = {
+  operator:
+    'Send passes the report to the Operator service of your organisation. If it cannot be reached, the report waits and goes later. If it refuses the report, a mail draft opens instead.',
+  email: 'Send opens a mail draft. It goes only when you press Send there.',
+  none: 'Save report writes it to a folder you choose. Nothing is sent.'
+} as const
 const SEGMENTS = ['problem', 'idea', 'feedback'] as const
 const PLACEHOLDER = {
   problem: 'What happened?',
@@ -142,7 +149,8 @@ export function ReporterForm({
   const [includeLogs, setIncludeLogs] = useState(true)
   const [includeScreenshot, setIncludeScreenshot] = useState(false)
   const [draftId, setDraftId] = useState<string | null>(null)
-  const [saveOnly, setSaveOnly] = useState(false)
+  const [route, setRoute] = useState<keyof typeof ROUTE_LINE | null>(null)
+  const saveOnly = route === 'none'
   const [line, setLine] = useState('')
   const [shown, setShown] = useState<FeedbackPreview | null>(null)
   const [settled, setSettled] = useState(false)
@@ -201,7 +209,7 @@ export function ReporterForm({
         }
         draftRef.current = id
         setDraftId(id)
-        setSaveOnly(result?.availability?.transport === 'none')
+        setRoute(result?.availability?.transport ?? null)
         setSettled(true)
       })
       .catch(() => {
@@ -287,7 +295,7 @@ export function ReporterForm({
       }
       draftRef.current = id
       setDraftId(id)
-      setSaveOnly(restarted?.availability?.transport === 'none')
+      setRoute(restarted?.availability?.transport ?? null)
       setLine('')
       setSettled(true)
     } catch {
@@ -404,8 +412,7 @@ export function ReporterForm({
       </div>
       <p className="m-0 text-[12px] leading-snug text-[color:var(--cl-muted-foreground)]">
         Report bugs, crashes, or feature suggestions. Redacted logs and crash diagnostics are included by default.
-        Reports notify {DEFAULT_FEEDBACK_RECIPIENTS.join(' & ')} and open an approval ticket for an agent to fix or
-        build.
+        {route ? ` ${ROUTE_LINE[route]}` : null}
       </p>
       <div className="flex flex-wrap items-center gap-1.5" data-reporter="prefill-bar">
         <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">Prefill:</span>
@@ -479,9 +486,11 @@ export function ReporterForm({
                   : 'Sent to Operator & local log bundle saved'}
             </span>
           </div>
-          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
-          </p>
+          {receipt.delivery !== 'operator' ? (
+            <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
+            </p>
+          ) : null}
           {receipt.attachedLogName ? (
             <p className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]" data-reporter="attached-log">
               Attached log file: {receipt.attachedLogName}

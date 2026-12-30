@@ -509,8 +509,9 @@ export class PhoneCompanionLanServer {
         ? Math.round(rec.durationMs)
         : undefined
 
-    if (!text.trim() && !audioBase64) {
-      sendJson(res, 400, { ok: false, error: 'empty_capture' })
+    // Nothing turns a recording into text, so one that came without words is not kept: the phone must hear that.
+    if (!text.trim()) {
+      sendJson(res, audioBase64 ? 422 : 400, { ok: false, error: audioBase64 ? 'no_words' : 'empty_capture' })
       return
     }
 

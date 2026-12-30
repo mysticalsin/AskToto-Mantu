@@ -142,6 +142,7 @@ export const TABS: SettingsTab[] = [
       'audit log',
       'screen capture',
       'screen access',
+      'screen reading',
       'background observation',
       'meeting audio',
       'conversation memory',

@@ -90,8 +90,8 @@ import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
 import * as commandSpeech from './lifecycle/command-speech-wiring'
-import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
-import { setAsideSealedMemos } from './profile-recovery-files'
+import { formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
+import { askForProfileRecovery, setLockedProfileAside } from './lifecycle/profile-recovery'
 import {
   installAsrVocabularySnapshot,
   noteAsrVocabularyInputsChanged,
@@ -158,7 +158,6 @@ import {
   testApiKey,
   hasApiKey,
   hasKeysMap,
-  archiveEncryptedProfile,
   listDustAgents,
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
@@ -5621,7 +5620,7 @@ function registerIpc(): void {
     }
     if (!onboardingExclusiveLive() || recordingPowerSaveBlockerId !== null) return
     // The persisted setting already says onboarding is live; overlayWindowTransparent identifies a replay.
-    if (!win || win.isDestroyed() || !overlayWindowTransparent) return
+    if (!win || win.isDestroyed() || !overlayWindowTransparent) return notifySettingsChanged()
     replaceTransparentOverlayWithExclusiveOnboarding()
   })
 
@@ -5870,15 +5869,16 @@ function registerIpc(): void {
   })
   // Explicit recovery for an existing file-backend profile whose key is still wrapped by a Keychain
   // this build cannot unlock. The native confirmation is deliberately before any filesystem mutation;
-  // archiveEncryptedProfile() moves the encrypted files into a hidden, reversible recovery folder.
+  // setLockedProfileAside() moves the whole locked profile into a hidden, reversible recovery folder.
   ipcMain.handle(IPC.settingsRecoverProfile, async (e) => {
     assertMainWindow(e)
-    if (!(await confirmProfileRecoveryDialog(win))) return { ok: false, canceled: true }
+    const untouched = await askForProfileRecovery(win)
+    if (untouched) return untouched
     try {
       speechDesktop?.invalidate('profile-recovery')
       resetSpeechAuthProfile()
       await credentialLifecycle.onProfileReset() // copies outside the profile files (Dust CLI seed) go before the archive
-      const archive = await setAsideSealedMemos(archiveEncryptedProfile())
+      const archive = await setLockedProfileAside()
       completeSpeechAuthProfileReset()
       recoveredDraftCount.resetForProfileRecovery()
       publishRecoveredDraftCount()
@@ -7805,14 +7805,14 @@ function registerIpc(): void {
         }
         if (!completed.has('rebuild')) {
           assertSaveAdmission()
-          // Join the full graph build to this receipt. Disregard closes admission and waits this promise
-          // before deleting the source transcript, including when the debounce timer already fired.
+          // Join the full graph build to this receipt. Disregard closes admission, removes the source transcript and
+          // what was made from it, and removes that again after this promise, also when the debounce timer has fired.
           let settleRebuild!: () => void
           const rebuildSettled = new Promise<void>((resolve) => {
             settleRebuild = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, rebuildSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, rebuildSettled]).then(() => undefined)
             : rebuildSettled
           try {
             await scheduleRebuild(assertSaveAdmission, settleRebuild)
@@ -7832,8 +7832,8 @@ function registerIpc(): void {
           const ingestSettled = new Promise<void>((resolve) => {
             settleIngest = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
             await enqueueIngest(

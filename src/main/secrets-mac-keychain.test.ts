@@ -389,6 +389,30 @@ describe('secrets — macOS master key in the login Keychain', () => {
     expect(only(kc)).toBe(stored)
   })
 
+  it('knows before a recovery whether the key may only have been out of reach at the start', async () => {
+    const opts = { failEverything: false }
+    const kc = fakeKeychain(opts)
+    await setSecurityRunnerForTests(kc.runner)
+    const { encryptSecret, resetSecretKeyCache, masterKeyLocation, masterKeyOutOfReach } = await import('./secrets')
+    encryptSecret('seed')
+    expect(masterKeyOutOfReach()).toBeNull()
+
+    // The next start finds a keychain that gives no answer. Nothing asks it again in that run.
+    resetSecretKeyCache()
+    opts.failEverything = true
+    expect(masterKeyLocation()).toBe('file')
+    expect(masterKeyOutOfReach()).toBe('silent')
+    opts.failEverything = false
+    expect(masterKeyOutOfReach()).toBe('back')
+    expect(kc.items.size).toBe(1)
+
+    // It answers and holds no key: that key is gone, and the new profile can keep its own there in the same run.
+    kc.items.clear()
+    expect(masterKeyOutOfReach()).toBeNull()
+    encryptSecret('the new profile')
+    expect(kc.items.size).toBe(1)
+  })
+
   describe('a newer secret-key.bin beside a stale Keychain item (rollback, then re-upgrade)', () => {
     const staleArchives = () =>
       readdirSync(userData)

@@ -86,7 +86,7 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
     encrypt: (plain) => encryptSecret(plain),
     decrypt: (buf) => decryptSecret(buf),
     encryptionAvailable,
-    localTicketDispatch: (report, rawBody, zip) =>
+    localTicketDispatch: (report, rawBody, zip, openDraft) =>
       dispatchFeedbackTicketAndEmail(
         report,
         rawBody,
@@ -97,7 +97,8 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
           revealLogFile: (logPath) => shell.showItemInFolder(withoutVerbatimPrefix(logPath)),
           openExternal: (url) => shell.openExternal(url).catch(() => undefined)
         },
-        zip
+        zip,
+        openDraft
       ),
     fetchImpl: globalThis.fetch.bind(globalThis)
   })

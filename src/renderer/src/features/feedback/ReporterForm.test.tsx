@@ -128,8 +128,7 @@ describe('ReporterForm', () => {
   it('keeps logs on by default across Problem, Idea, Feedback, and crash segments', async () => {
     const idea = await form('feature')
     expect(switched(idea.view, 'Include logs').props.on).toBe(true)
-    expect(idea.view.text()).toContain('twalteur@amaris.com')
-    expect(idea.view.text()).toContain('tberbessou@mantu.com')
+    expect(idea.view.text()).not.toContain('@') // the form names nobody
     press(idea.view, 'Feedback')
     await idea.view.settle()
     expect(switched(idea.view, 'Include logs').props.on).toBe(true)
@@ -194,6 +193,20 @@ describe('ReporterForm', () => {
     expect(view.text()).toContain('hello')
     expect(view.text()).not.toContain('app.log')
     view.unmount()
+  })
+
+  it('says what the button does on each kind of computer and names nobody', async () => {
+    for (const [transport, line] of [
+      ['operator', 'Send passes the report to the Operator service of your organisation.'],
+      ['email', 'Send opens a mail draft. It goes only when you press Send there.'],
+      ['none', 'Save report writes it to a folder you choose. Nothing is sent.']
+    ] as const) {
+      begin.mockResolvedValue({ ok: true, draftId: DRAFT, availability: { transport } })
+      const { view } = await form('bug')
+      expect(view.text()).toContain(line)
+      expect(view.text()).not.toContain('@')
+      view.unmount()
+    }
   })
 
   it('saves instead of sending when transport is not configured', async () => {

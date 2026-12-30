@@ -1,6 +1,10 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sourceIdOf } from '../features/data-rights/data-export'
-import { collectExtraRecords, type ExportRecordSources } from './data-rights-export-records'
+import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
+import { collectExtraRecords, voiceMemoRecords, type ExportRecordSources } from './data-rights-export-records'
 
 const MEETING_FILE = '2026-10-24_100000-synthetic.md'
 
@@ -130,5 +134,32 @@ describe('data export records beyond meetings (G82)', () => {
       })
     )
     expect(records.map((r) => r.store)).toEqual(['assistants'])
+  })
+})
+
+describe('voice memos for the export', () => {
+  const cipher = {
+    encrypt: (plain: string) => Buffer.from(plain, 'utf8').toString('base64'),
+    decrypt: (sealed: string) => Buffer.from(sealed, 'base64').toString('utf8')
+  }
+
+  it('reads the sealed memos as plain texts, and fails when they cannot be opened', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'synthetic-memos-'))
+    try {
+      const store = createVoiceMemoStore(join(userData, 'metis-workflows', 'voice-memos.json'), { cipher })
+      await store.create({ transcript: 'synthetic memo', durationSec: 3, source: 'phone', tags: ['phone'] })
+      const records = await voiceMemoRecords(userData, cipher)
+      expect(records).toHaveLength(1)
+      expect(JSON.parse(records[0]?.text ?? '{}')).toMatchObject({ transcript: 'synthetic memo', source: 'phone' })
+      const locked = {
+        ...cipher,
+        decrypt: () => {
+          throw new Error('no key')
+        }
+      }
+      await expect(voiceMemoRecords(userData, locked)).rejects.toThrow()
+    } finally {
+      rmSync(userData, { recursive: true, force: true })
+    }
   })
 })

@@ -28,6 +28,8 @@ export interface FeedbackDrainReport {
   sent: string[]
   queued: string[]
   dropped: string[]
+  /** Reports removed although the service never took them. A revoked computer's reports are not among them. */
+  untaken: FeedbackReport[]
 }
 
 interface StoredReport {
@@ -39,7 +41,8 @@ interface StoredReport {
 }
 
 export interface FeedbackOutbox {
-  enqueue(payload: FeedbackReport, nowMs: number): Promise<void>
+  /** Resolves with the older reports this one pushed out of the outbox, by age or by number. */
+  enqueue(payload: FeedbackReport, nowMs: number): Promise<FeedbackReport[]>
   drain(send: (payload: FeedbackReport) => Promise<FeedbackSendAttempt>, nowMs: number): Promise<FeedbackDrainReport>
   pending(id: string): Promise<boolean>
 }
@@ -116,81 +119,84 @@ export function createFeedbackOutbox(opts: {
     return run
   }
 
-  async function enqueue(payload: FeedbackReport, nowMs: number): Promise<void> {
-      const current = await readAll()
-      const kept = current.filter((item) => nowMs - item.enqueuedAt <= FEEDBACK_OUTBOX_MAX_AGE_MS)
-      const next: StoredReport = {
-        v: 1,
-        enqueuedAt: nowMs,
-        attempts: 0,
-        nextAttemptAt: nowMs,
-        payload: storable(payload)
+  async function enqueue(payload: FeedbackReport, nowMs: number): Promise<FeedbackReport[]> {
+    const current = await readAll()
+    const kept = current.filter((item) => nowMs - item.enqueuedAt <= FEEDBACK_OUTBOX_MAX_AGE_MS)
+    const next: StoredReport = {
+      v: 1,
+      enqueuedAt: nowMs,
+      attempts: 0,
+      nextAttemptAt: nowMs,
+      payload: storable(payload)
+    }
+    const items = [...kept.filter((item) => item.payload.reportId !== payload.reportId), next]
+    items.sort((a, b) => a.enqueuedAt - b.enqueuedAt || a.payload.reportId.localeCompare(b.payload.reportId))
+    while (items.length > FEEDBACK_OUTBOX_MAX) items.shift()
+    const untaken: FeedbackReport[] = []
+    for (const item of current) {
+      if (!items.some((keptItem) => keptItem.payload.reportId === item.payload.reportId)) {
+        untaken.push(item.payload)
+        await remove(item.payload.reportId)
       }
-      const items = [...kept.filter((item) => item.payload.reportId !== payload.reportId), next]
-      items.sort((a, b) => a.enqueuedAt - b.enqueuedAt || a.payload.reportId.localeCompare(b.payload.reportId))
-      while (items.length > FEEDBACK_OUTBOX_MAX) {
-        const dropped = items.shift()
-        if (dropped) await remove(dropped.payload.reportId)
-      }
-      for (const item of current) {
-        if (!items.some((keptItem) => keptItem.payload.reportId === item.payload.reportId)) {
-          await remove(item.payload.reportId)
-        }
-      }
-      for (const item of items) await writeItem(item)
+    }
+    for (const item of items) await writeItem(item)
+    return untaken
   }
 
   async function drain(
     send: (payload: FeedbackReport) => Promise<FeedbackSendAttempt>,
     nowMs: number
   ): Promise<FeedbackDrainReport> {
-      const current = await readAll()
-      const sent: string[] = []
-      const queued: string[] = []
-      const dropped: string[] = []
-      const due: StoredReport[] = []
-      for (const item of current) {
-        if (nowMs - item.enqueuedAt > FEEDBACK_OUTBOX_MAX_AGE_MS) {
-          dropped.push(item.payload.reportId)
-          await remove(item.payload.reportId)
-        } else due.push(item)
-      }
-      due.sort((a, b) => a.enqueuedAt - b.enqueuedAt)
-      for (const item of due) {
-        const id = item.payload.reportId
-        if (item.nextAttemptAt > nowMs) {
-          queued.push(id)
-          continue
-        }
-        let result: FeedbackSendAttempt
-        try {
-          result = await send(item.payload)
-        } catch {
-          result = { ok: false, network: true }
-        }
-        const outcome = classifyFeedbackSend(result)
-        if (outcome === 'sent') {
-          sent.push(id)
-          await remove(id)
-          continue
-        }
-        if (outcome === 'drop') {
-          const why = result.revoked ? 'revoked' : String(result.status ?? 'drop')
-          mainLog.info(`[feedback] dropped report ${id} (${why})`)
-          dropped.push(id)
-          await remove(id)
-          continue
-        }
-        if (outcome === 'wait') {
-          queued.push(id)
-          continue
-        }
-        const attempts = item.attempts + 1
-        const delay = clampRetryAfterMs(result.retryAfterMs) ?? backoffForAttempt(attempts)
-        await writeItem({ ...item, attempts, nextAttemptAt: nowMs + delay })
+    const current = await readAll()
+    const sent: string[] = []
+    const queued: string[] = []
+    const dropped: string[] = []
+    const untaken: FeedbackReport[] = []
+    const due: StoredReport[] = []
+    for (const item of current) {
+      if (nowMs - item.enqueuedAt > FEEDBACK_OUTBOX_MAX_AGE_MS) {
+        dropped.push(item.payload.reportId)
+        untaken.push(item.payload)
+        await remove(item.payload.reportId)
+      } else due.push(item)
+    }
+    due.sort((a, b) => a.enqueuedAt - b.enqueuedAt)
+    for (const item of due) {
+      const id = item.payload.reportId
+      if (item.nextAttemptAt > nowMs) {
         queued.push(id)
+        continue
       }
-      return { sent, queued, dropped }
+      let result: FeedbackSendAttempt
+      try {
+        result = await send(item.payload)
+      } catch {
+        result = { ok: false, network: true }
+      }
+      const outcome = classifyFeedbackSend(result)
+      if (outcome === 'sent') {
+        sent.push(id)
+        await remove(id)
+        continue
+      }
+      if (outcome === 'drop') {
+        const why = result.revoked ? 'revoked' : String(result.status ?? 'drop')
+        mainLog.info(`[feedback] dropped report ${id} (${why})`)
+        dropped.push(id)
+        if (!result.revoked) untaken.push(item.payload)
+        await remove(id)
+        continue
+      }
+      if (outcome === 'wait') {
+        queued.push(id)
+        continue
+      }
+      const attempts = item.attempts + 1
+      const delay = clampRetryAfterMs(result.retryAfterMs) ?? backoffForAttempt(attempts)
+      await writeItem({ ...item, attempts, nextAttemptAt: nowMs + delay })
+      queued.push(id)
+    }
+    return { sent, queued, dropped, untaken }
   }
 
   async function pending(id: string): Promise<boolean> {

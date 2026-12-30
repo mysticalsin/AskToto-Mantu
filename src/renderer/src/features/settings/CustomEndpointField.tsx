@@ -11,6 +11,7 @@ import { customEndpointError } from '@shared/custom-endpoint'
 import type { PublicSettings } from '@shared/ipc'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { ctl } from '../../ui/ctl'
+import { ManagedNote } from '../../ui/ManagedChip'
 
 const choiceBtn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-border)] bg-white/[0.03] px-2.5 py-1 font-medium ' +
@@ -82,6 +83,7 @@ export function CustomEndpointField({
         }}
         className={['min-w-0 flex-1', ctl, disabled ? 'opacity-60' : ''].join(' ')}
       />
+      <ManagedNote locked={disabled} />
       {asking && (
         <div role="alert" className="flex flex-wrap items-center gap-1.5 text-[11px] leading-snug">
           <p className="m-0 w-full text-[color:var(--cl-foreground)]">
