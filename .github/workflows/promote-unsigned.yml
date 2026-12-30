@@ -26,7 +26,7 @@ on:
         type: string
         default: ''
       residuals:
-        description: Residual risks (Markdown) required to publish; rendered into the release body
+        description: Residual risks (Markdown) required to publish; at most 10,000 characters, no user-home path or email; rendered before the SHA-256 table
         required: false
         type: string
         default: ''
@@ -106,10 +106,32 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$COMMIT&status=completed&per_page=30" \
             > "$RUNNER_TEMP/ci-runs.json"
           node --input-type=module <<'EOF'
-          import { readFileSync } from 'node:fs'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import { qualifyingCiRuns } from './scripts/release/promote-unsigned.mjs'
+          const payload = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/ci-runs.json', 'utf8'))
+          const qualifying = qualifyingCiRuns(payload.workflow_runs)
+          if (!qualifying.length) {
+            console.error('Build & Test has no successful completed push run on main for this commit')
+            process.exit(1)
+          }
+          writeFileSync(process.env.RUNNER_TEMP + '/ci-qualifying.json', JSON.stringify(qualifying.map((run) => run.id)))
+          EOF
+          mkdir -p "$RUNNER_TEMP/ci-jobs"
+          for id in $(jq -r '.[]' "$RUNNER_TEMP/ci-qualifying.json"); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+              > "$RUNNER_TEMP/ci-jobs/$id.json"
+          done
+          node --input-type=module <<'EOF'
+          import { readFileSync, readdirSync } from 'node:fs'
+          import { join } from 'node:path'
           import { greenCiProblems } from './scripts/release/promote-unsigned.mjs'
           const payload = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/ci-runs.json', 'utf8'))
-          const problems = greenCiProblems(payload.workflow_runs)
+          const jobsByRunId = {}
+          for (const name of readdirSync(process.env.RUNNER_TEMP + '/ci-jobs')) {
+            const id = name.replace(/\.json$/, '')
+            jobsByRunId[id] = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'ci-jobs', name), 'utf8')).jobs
+          }
+          const problems = greenCiProblems(payload.workflow_runs, jobsByRunId)
           if (problems.length) {
             console.error(problems.join('\n'))
             process.exit(1)
@@ -144,10 +166,60 @@ jobs:
             [ "$CONFIRM_VERSION" = "$version" ] || { echo "::error::To publish, set confirm_version to exactly $version."; exit 1; }
           fi
           node scripts/release/promote-unsigned.mjs verify unsigned-set "$NOTES_FILE"
-          if [ -n "${RESIDUALS//[[:space:]]/}" ]; then
-            printf '\n## Residual risks and known limits\n\n%s\n' "$RESIDUALS" >> "$PUBLISHED_NOTES_PATH"
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Preflight both repositories
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          VERSION: ${{ steps.stage.outputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to preflight and to publish."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
+          gh api "repos/$FEED" --jq .full_name
+          observe() {
+            local repo="$1" tag="$2" out="$3"
+            local tag_json='null' release_json='null' tag_exists=false
+            if tag_json=$(gh api "repos/$repo/git/ref/tags/$tag" 2>/dev/null); then
+              tag_exists=true
+            else
+              tag_json='null'
+            fi
+            if release_json=$(gh api "repos/$repo/releases/tags/$tag" 2>/dev/null); then
+              :
+            else
+              release_json='null'
+            fi
+            jq -n --arg tag "$tag" --argjson tagExists "$tag_exists" --argjson release "$release_json" \
+              '{tag:$tag, tagExists:$tagExists, release:(if $release == null then null else {draft:$release.draft, prerelease:$release.prerelease, html_url:$release.html_url, tag_name:$release.tag_name, assets:[$release.assets[]? | {name, size, state, digest}]} end)}' \
+              > "$out"
+          }
+          observe "$GITHUB_REPOSITORY" "metis-unsigned-v$VERSION" "$RUNNER_TEMP/source-release.json"
+          observe "$FEED" "v$VERSION" "$RUNNER_TEMP/feed-release.json"
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { dualPublishPlan, dualReleasePreflightProblems } from './scripts/release/promote-unsigned.mjs'
+          const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/source-release.json', 'utf8'))
+          const feed = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/feed-release.json', 'utf8'))
+          const sha256sums = readFileSync('unsigned-set/SHA256SUMS.txt', 'utf8')
+          const publish = process.env.PUBLISH === 'true'
+          if (!publish) {
+            const problems = dualReleasePreflightProblems(source, feed)
+            if (problems.length) {
+              console.error(problems.join('\n'))
+              process.exit(1)
+            }
+            console.log('Preflight OK, neither tag nor release exists on source or feed.')
+            process.exit(0)
+          }
+          const plan = dualPublishPlan({ source, feed, sha256sums })
+          console.log(plan.report)
+          if (plan.problems.length) {
+            console.error(plan.problems.join('\n'))
+            process.exit(1)
+          }
+          console.log(`plan action=${plan.action} source=${plan.source} feed=${plan.feed}`)
+          EOF
       - name: Dry run, list the bytes that would be published
         if: ${{ inputs.publish != true }}
         env:
@@ -155,13 +227,13 @@ jobs:
           COMMIT: ${{ steps.candidate.outputs.commit }}
         run: |
           set -euo pipefail
-          echo "Would create prereleases (never Latest), no latest*.yml, no blockmaps:"
-          echo "  $GITHUB_REPOSITORY ${SOURCE_TAG:-metis-unsigned-v$VERSION} -> $COMMIT"
+          echo "Would create drafts, prove GitHub digests against SHA256SUMS.txt, then publish prereleases (never Latest), no latest*.yml, no blockmaps:"
+          echo "  $GITHUB_REPOSITORY metis-unsigned-v$VERSION -> $COMMIT"
           echo "  $FEED v$VERSION"
           ls -l unsigned-set
           echo '--- notes ---'
           cat "$RUNNER_TEMP/published-notes.md"
-      - name: Publish identical prereleases, never Latest
+      - name: Create drafts, prove digests, then publish prereleases
         if: ${{ inputs.publish == true }}
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -173,17 +245,75 @@ jobs:
           [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to publish."; exit 1; }
           mapfile -t files < <(find unsigned-set -maxdepth 1 -type f ! -name 'latest*.yml' ! -name '*.blockmap' | sort)
           title="Métis $VERSION (unsigned lean)"
-          gh release create "metis-unsigned-v$VERSION" "${files[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$COMMIT" \
-            --prerelease \
-            --latest=false \
-            --title "$title" \
-            --notes-file "$NOTES"
-          gh release create "v$VERSION" "${files[@]}" \
-            --repo "$FEED" \
-            --prerelease \
-            --latest=false \
-            --title "$title" \
-            --notes-file "$NOTES"
-          echo "Published metis-unsigned-v$VERSION and $FEED v$VERSION as prereleases (not Latest)."
+          source_tag="metis-unsigned-v$VERSION"
+          feed_tag="v$VERSION"
+          plan=$(node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { dualPublishPlan } from './scripts/release/promote-unsigned.mjs'
+          const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/source-release.json', 'utf8'))
+          const feed = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/feed-release.json', 'utf8'))
+          const sha256sums = readFileSync('unsigned-set/SHA256SUMS.txt', 'utf8')
+          const plan = dualPublishPlan({ source, feed, sha256sums })
+          if (plan.problems.length) {
+            console.error(plan.problems.join('\n'))
+            process.exit(1)
+          }
+          process.stdout.write(JSON.stringify(plan))
+          EOF
+          )
+          action=$(jq -r .action <<<"$plan")
+          if [ "$action" = "already-published" ]; then
+            echo "Both prereleases already exist with matching SHA256SUMS.txt bytes. Nothing to publish."
+            echo "$plan" | jq -r .report
+            exit 0
+          fi
+          prove() {
+            local repo="$1" tag="$2"
+            gh api "repos/$repo/releases/tags/$tag" --jq '[.assets[] | {name, size, state, digest}]' \
+              > "$RUNNER_TEMP/uploaded.json"
+            node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { uploadedDigestProblems } from './scripts/release/promote-unsigned.mjs'
+          const sums = readFileSync('unsigned-set/SHA256SUMS.txt', 'utf8')
+          const uploaded = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/uploaded.json', 'utf8'))
+          const problems = uploadedDigestProblems(sums, uploaded)
+          if (problems.length) {
+            console.error(problems.join('\n'))
+            process.exit(1)
+          }
+          EOF
+          }
+          create_draft() {
+            local repo="$1" tag="$2"
+            local extra=()
+            if [ -n "${3:-}" ]; then extra+=(--target "$3"); fi
+            gh release create "$tag" "${files[@]}" \
+              --repo "$repo" \
+              "${extra[@]}" \
+              --draft \
+              --prerelease \
+              --latest=false \
+              --title "$title" \
+              --notes-file "$NOTES"
+          }
+          publish_draft() {
+            local repo="$1" tag="$2"
+            gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false
+          }
+          source_action=$(jq -r .source <<<"$plan")
+          feed_action=$(jq -r .feed <<<"$plan")
+          if [ "$source_action" = "create" ]; then
+            create_draft "$GITHUB_REPOSITORY" "$source_tag" "$COMMIT"
+          fi
+          if [ "$feed_action" = "create" ]; then
+            create_draft "$FEED" "$feed_tag"
+          fi
+          prove "$GITHUB_REPOSITORY" "$source_tag"
+          prove "$FEED" "$feed_tag"
+          if [ "$source_action" = "create" ] || [ "$source_action" = "publish-draft" ]; then
+            publish_draft "$GITHUB_REPOSITORY" "$source_tag"
+          fi
+          if [ "$feed_action" = "create" ] || [ "$feed_action" = "publish-draft" ]; then
+            publish_draft "$FEED" "$feed_tag"
+          fi
+          echo "Published $source_tag and $FEED $feed_tag as prereleases (not Latest)."

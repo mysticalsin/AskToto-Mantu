@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { sha256File } from '../qa/provenance.mjs'
+import { residualsProblems, sha256File } from '../qa/provenance.mjs'
 import {
   provenanceProblems,
   UNSIGNED_CHANNEL,
@@ -24,6 +24,8 @@ export const REQUIRED_CANDIDATE_JOBS = Object.freeze([
   'Unsigned Windows lean (x64)',
   'Assemble unsigned customer set'
 ])
+/** Job name on a green main push, e.g. run 52758888538. */
+export const QUALITY_GATE_JOB = 'Quality gate (all platforms)'
 
 const SHA256 = /^[0-9a-f]{64}$/
 const COMMIT = /^[0-9a-f]{40}$/
@@ -56,6 +58,12 @@ export function publishedNotesProblems(text) {
   if (!body.trim()) problems.push('published notes are empty')
   if (/Status:\s*not published/i.test(body)) {
     problems.push('published notes must not say Status: not published')
+  }
+  if (/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/i.test(body)) {
+    problems.push('published notes contain a user-home path')
+  }
+  if (/[^\s@<>]+@[^\s@<>]+\.[A-Za-z]{2,}/.test(body)) {
+    problems.push('published notes contain an email address')
   }
   for (const match of body.matchAll(/\]\(([^)\s]+)\)/g)) {
     const href = match[1]
@@ -116,15 +124,158 @@ export function candidateRunProblems(run, jobs, { expectedWorkflow = CANDIDATE_W
   return problems
 }
 
-export function greenCiProblems(runs) {
-  const list = Array.isArray(runs) ? runs : []
-  const ok = list.some(
+export function qualifyingCiRuns(runs) {
+  return (Array.isArray(runs) ? runs : []).filter(
     (run) =>
+      run?.event === 'push' &&
+      run?.head_branch === 'main' &&
       run?.status === 'completed' &&
       run?.conclusion === 'success' &&
       (run?.name === 'Build & Test' || run?.path === '.github/workflows/build.yml')
   )
-  return ok ? [] : ['Build & Test has no successful completed run on this commit']
+}
+
+export function qualityGateProblems(jobs, runId) {
+  const list = Array.isArray(jobs) ? jobs : []
+  const gate = list.find((job) => job?.name === QUALITY_GATE_JOB)
+  if (!gate) {
+    return [`Build & Test push run ${runId} is missing job ${JSON.stringify(QUALITY_GATE_JOB)}`]
+  }
+  if (gate.conclusion !== 'success') {
+    return [`Build & Test push run ${runId} job ${JSON.stringify(QUALITY_GATE_JOB)} is ${gate.conclusion}, not success`]
+  }
+  return []
+}
+
+export function greenCiProblems(runs, jobsByRunId = {}) {
+  const qualifying = qualifyingCiRuns(runs)
+  if (!qualifying.length) {
+    return ['Build & Test has no successful completed push run on main for this commit']
+  }
+  const problems = []
+  for (const run of qualifying) {
+    const jobs = jobsByRunId[run.id] ?? jobsByRunId[String(run.id)]
+    if (!Array.isArray(jobs)) {
+      problems.push(`Build & Test push run ${run.id} has no jobs payload`)
+      continue
+    }
+    const gateProblems = qualityGateProblems(jobs, run.id)
+    if (!gateProblems.length) return []
+    problems.push(...gateProblems)
+  }
+  return problems
+}
+
+export function parseSha256Sums(text) {
+  const assets = []
+  const problems = []
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    if (!line.trim()) continue
+    const match = /^([0-9a-f]{64})  (.+)$/.exec(line)
+    if (!match) {
+      problems.push(`SHA256SUMS.txt has a malformed line: ${JSON.stringify(line)}`)
+      continue
+    }
+    assets.push({ name: match[2], sha256: match[1] })
+  }
+  return { assets, problems }
+}
+
+/** Compare GitHub's reported asset digests to SHA256SUMS.txt before a draft is published. */
+export function uploadedDigestProblems(sha256sumsText, uploaded) {
+  const { assets: expected, problems } = parseSha256Sums(sha256sumsText)
+  const uploadedByName = new Map((Array.isArray(uploaded) ? uploaded : []).map((asset) => [asset?.name, asset]))
+  for (const asset of expected) {
+    const actual = uploadedByName.get(asset.name)
+    if (!actual) {
+      problems.push(`${asset.name} was not uploaded`)
+      continue
+    }
+    if (actual.state && actual.state !== 'uploaded') {
+      problems.push(`${asset.name} is ${actual.state}, not uploaded`)
+    }
+    if (!actual.digest) {
+      problems.push(`GitHub reported no digest for ${asset.name}; the uploaded bytes cannot be proven`)
+    } else if (actual.digest !== `sha256:${asset.sha256}`) {
+      problems.push(`${asset.name} digest ${actual.digest} does not match SHA256SUMS.txt sha256:${asset.sha256}`)
+    }
+  }
+  return problems
+}
+
+export function describeReleaseSide(label, side) {
+  const tag = side?.tag ? String(side.tag) : '(no tag)'
+  if (!side?.tagExists && !side?.release) return `${label}: nothing (${tag})`
+  const parts = []
+  if (side.tagExists) parts.push(`tag ${tag}`)
+  if (!side.release) {
+    parts.push('no release')
+  } else {
+    const draft = side.release.draft ? 'draft' : 'published'
+    const channel = side.release.prerelease === false ? 'full release' : 'prerelease'
+    const url = side.release.html_url ? ` ${side.release.html_url}` : ''
+    parts.push(`${draft} ${channel}${url}`)
+  }
+  return `${label}: ${parts.join(', ')}`
+}
+
+function classifySide(side, sha256sumsText) {
+  if (!side?.tagExists && !side?.release) return 'empty'
+  if (side.tagExists && !side.release) return 'tag-only'
+  if (side.release?.prerelease === false && side.release?.draft === false) return 'full-release'
+  const digestProblems = uploadedDigestProblems(sha256sumsText, side.release?.assets ?? [])
+  if (digestProblems.length) return 'mismatch'
+  if (side.release?.draft) return 'draft-match'
+  return 'published-match'
+}
+
+const SAFE_SIDE = new Set(['empty', 'draft-match', 'published-match'])
+const sideAction = (kind) => (kind === 'empty' ? 'create' : kind === 'draft-match' ? 'publish-draft' : 'keep')
+
+/**
+ * Dry-run preflight: neither tag nor release may exist on either repo. A publish rerun uses
+ * dualPublishPlan instead, so identical bytes can finish a partial delivery.
+ */
+export function dualReleasePreflightProblems(source, feed) {
+  const report = `${describeReleaseSide('source', source)}\n${describeReleaseSide('feed', feed)}`
+  const problems = []
+  if (source?.tagExists || source?.release) {
+    problems.push(`source already has a record: ${describeReleaseSide('source', source)}`)
+  }
+  if (feed?.tagExists || feed?.release) {
+    problems.push(`feed already has a record: ${describeReleaseSide('feed', feed)}`)
+  }
+  if (problems.length) problems.push(`existing records:\n${report}`)
+  return problems
+}
+
+/**
+ * Publish plan. Empty sides are created as drafts. A published or draft side whose GitHub digests
+ * match SHA256SUMS.txt can be kept or finished. Anything else is refused, with the exact records.
+ */
+export function dualPublishPlan({ source, feed, sha256sums }) {
+  const sourceKind = classifySide(source, sha256sums)
+  const feedKind = classifySide(feed, sha256sums)
+  const report = `${describeReleaseSide('source', source)}\n${describeReleaseSide('feed', feed)}`
+  if (sourceKind === 'published-match' && feedKind === 'published-match') {
+    return { action: 'already-published', source: 'keep', feed: 'keep', problems: [], report }
+  }
+  if (SAFE_SIDE.has(sourceKind) && SAFE_SIDE.has(feedKind)) {
+    return {
+      action: sourceKind === 'empty' && feedKind === 'empty' ? 'create' : 'finish',
+      source: sideAction(sourceKind),
+      feed: sideAction(feedKind),
+      problems: [],
+      report
+    }
+  }
+  return {
+    action: 'refuse',
+    source: 'refuse',
+    feed: 'refuse',
+    problems: [`cannot proceed; existing records:\n${report}`],
+    report
+  }
 }
 
 /**
@@ -201,8 +352,15 @@ export async function verifyStagedUnsignedSet({ dir, notes, expectedCommit, expe
   return { provenance, assets: hashed }
 }
 
-export function writePublishedNotes(path, { notes, assets, ...rest }) {
-  const body = wrapReleaseNotes({ ...rest, notes }) + sha256Table(assets)
+/**
+ * @param {string} path
+ * @param {{ notes: string, assets: { name: string, sha256: string }[], residuals?: string } & Record<string, unknown>} opts
+ */
+export function writePublishedNotes(path, { notes, assets, residuals, ...rest }) {
+  const residualProblems = residualsProblems(residuals)
+  if (residualProblems.length) throw new Error(residualProblems.join('\n'))
+  const residualsSection = residuals === undefined ? '' : `## Residual risks and known limits\n\n${residuals}\n`
+  const body = wrapReleaseNotes({ ...rest, notes }) + residualsSection + sha256Table(assets)
   const problems = publishedNotesProblems(body)
   if (problems.length) throw new Error(problems.join('\n'))
   writeFileSync(path, body)
@@ -233,6 +391,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     })
     const out = process.env.PUBLISHED_NOTES_PATH
     if (out) {
+      const residualsRaw = process.env.RESIDUALS
+      const residuals = residualsRaw === undefined || String(residualsRaw).trim() === '' ? undefined : residualsRaw
+      if (process.env.PUBLISH === 'true' && residuals === undefined) {
+        throw new Error('To publish, pass the residuals input; the release body must state the residual risks.')
+      }
       writePublishedNotes(out, {
         version: provenance.version,
         candidateRunId: provenance.run.id,
@@ -241,7 +404,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         candidateCommit: provenance.commit,
         promotionRunUrl: process.env.PROMOTION_RUN_URL || '',
         notes,
-        assets
+        assets,
+        residuals
       })
     }
     console.log(`[promote-unsigned] OK - ${provenance.version} ${provenance.commit}`)

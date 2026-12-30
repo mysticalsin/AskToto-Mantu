@@ -12,13 +12,16 @@ on:
     branches: [main, master]
     paths:
       - '.github/workflows/unsigned-release-candidate.yml'
+      - '.github/workflows/promote-unsigned.yml'
       - 'electron-builder.yml'
       - 'electron-builder.win.yml'
       - 'scripts/lean-release.mjs'
       - 'scripts/lib/lean-release-plan.mjs'
       - 'scripts/release/unsigned-installers.mjs'
+      - 'scripts/release/promote-unsigned.mjs'
       - 'scripts/qa/windows-msi-install-check.mjs'
       - 'scripts/qa/windows-install-check.mjs'
+      - 'docs/RELEASE-NOTES-2.22.md'
   workflow_dispatch:
 
 permissions:

@@ -9,8 +9,9 @@ This is not a signed customer release. The macOS app is ad-hoc signed and not no
 Recording and Microphone again once in System Settings > Privacy & Security, because macOS treats an ad-hoc build as a
 new app (Métis Settings > Repair helps). The Windows installers carry no Authenticode signature.
 
-On macOS, allow the first launch in System Settings → Privacy & Security → Open Anyway. On Windows, choose More info →
-Run anyway. In-app update does not offer this build, so install it by hand.
+On macOS, Gatekeeper blocks the first launch until you allow it in System Settings → Privacy & Security → Open Anyway.
+On Windows, SmartScreen blocks the first launch until you choose More info → Run anyway. In-app update does not offer
+this build, so install it by hand.
 
 ## Installers
 

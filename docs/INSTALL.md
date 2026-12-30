@@ -103,7 +103,11 @@ gates.
 After merge, wait for Build & Test on that commit of `main`, then dispatch `unsigned-release-candidate.yml` on `main`.
 When that run is green, dispatch `promote-unsigned.yml` on `main` with `candidate_run_id` set to it. Leave `publish`
 false for a dry run. To publish, set `publish=true`, `confirm_version` to the exact version, and pass residual risks.
-That creates prereleases (never Latest, no `latest*.yml` or blockmaps):
+The dry run preflights both repositories with `secrets.GH_TOKEN` so a dead token or missing feed access fails before
+any tag is created. Publish creates both releases as drafts, compares GitHub's asset digests to `SHA256SUMS.txt`, and
+only then publishes both as prereleases (never Latest, no `latest*.yml` or blockmaps). A rerun for the same candidate
+and identical bytes finishes a side that is still missing; mismatched bytes are refused and the existing records are
+printed:
 
 - this repository: `metis-unsigned-v<version>`
 - `mysticalsin/Metis-Releases`: `v<version>`

@@ -424,6 +424,14 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
     expect(promote).toContain('metis-unsigned-v')
     expect(promote).toContain('--prerelease')
     expect(promote).toContain('--latest=false')
+    expect(promote).toContain('--draft')
+    expect(promote).toContain('uploadedDigestProblems')
+    expect(promote).toContain('dualReleasePreflightProblems')
+    expect(promote).toContain('qualifyingCiRuns')
+    expect(promote).not.toContain('${SOURCE_TAG:-')
+    expect(readFileSync(join(root, 'scripts', 'release', 'promote-unsigned.mjs'), 'utf8')).toContain(
+      "QUALITY_GATE_JOB = 'Quality gate (all platforms)'"
+    )
     expect(promote).toContain('name: metis-unsigned-set')
     for (const line of promote.split('\n')) {
       const match = line.match(/^\s+- name:\s*(.*)$/)
@@ -442,6 +450,8 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
 
   it('ships notes that can be published on the feed', () => {
     expect(notes).not.toMatch(/Status:\s*not published/i)
+    expect(notes).toMatch(/Gatekeeper/)
+    expect(notes).toMatch(/SmartScreen/)
     expect(notes).toMatch(/Open Anyway/)
     expect(notes).toMatch(/Run anyway/)
     expect(notes).not.toMatch(/\]\((?!https?:\/\/|#)[^)]+\)/)
