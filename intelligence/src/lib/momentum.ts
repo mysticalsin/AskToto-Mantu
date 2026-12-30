@@ -24,6 +24,8 @@ export interface MeetingLike {
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
+/** The unit of the rate, one month, is also the shortest history that makes one. */
+const RATE_SPAN_DAYS = 30
 
 /**
  * Parses a leading `YYYY-MM-DD` off a date string as a UTC midnight timestamp, rejecting anything
@@ -152,8 +154,9 @@ export interface AccountCadence {
   lastDate: string
   daysSinceLast: number
   /** count / (days since the account's first dated meeting, in months) — a full-tenure rate, so a
-   *  cooling account's cadence visibly declines rather than freezing at its old peak frequency. */
-  meetingsPerMonth: number
+   *  cooling account's cadence visibly declines rather than freezing at its old peak frequency.
+   *  Null before there is a month of history: a few days would be stretched into a rate. */
+  meetingsPerMonth: number | null
 }
 
 /** Per-account meeting cadence, sorted stalest-first (longest quiet first) — the same "entropy is
@@ -182,13 +185,13 @@ export function accountCadence(meetings: MeetingLike[], now: number): AccountCad
     const last = dates[dates.length - 1]
     const count = dates.length
     const daysSinceLast = Math.max(0, (today - last) / DAY_MS)
-    const tenureDays = Math.max(1, (today - first) / DAY_MS)
+    const tenureDays = (today - first) / DAY_MS
     out.push({
       account,
       count,
       lastDate: toISODate(last),
       daysSinceLast: Math.floor(daysSinceLast),
-      meetingsPerMonth: (count / tenureDays) * 30
+      meetingsPerMonth: tenureDays >= RATE_SPAN_DAYS ? (count / tenureDays) * 30 : null
     })
   }
 

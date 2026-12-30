@@ -32,6 +32,7 @@ The full dashboard draws one dot for each company and deal record. Its graph eng
 |---|---|
 | Win likelihood nobody reviewed | "Good (unconfirmed)" with the existing Accept control; no colour, no chart count |
 | Stage not stated | "Stage unknown" |
+| Account cadence with under 30 days since the first meeting | The number of meetings, and "a monthly rate needs 30 days of history" |
 | Band, amount or date evidence not found in the transcript | The value stays, without the quote |
 | Unread backlog | Counts every unread meeting, although the list stops at the newest 200 |
 | Paraphrase | Plain text, no quote marks. "Quoted evidence" only when every item has a quote |
