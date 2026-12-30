@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -37,6 +37,7 @@ import { importRecapSystemPrefixFor } from '../import-recap'
 import { buildSystem } from '../personas'
 import { loadEntitySlugs, loadPerson } from '../brain/store'
 import { listMeetings } from '../history-read'
+import { localDay } from '../features/memos/daily-digest'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
 import {
   bootNextWaveRuntime,
@@ -506,6 +507,40 @@ describe('saved meetings for the local tools', () => {
       await expect(server.providers.search_meetings({ query: '' })).rejects.toThrow('did not answer')
       await expect(server.providers.get_meeting({ id: 'a.md' })).rejects.toThrow('did not answer')
       await expect(server.providers.get_daily_digest({})).rejects.toThrow('did not answer')
+    } finally {
+      running.mockRestore()
+      vi.mocked(listMeetings).mockResolvedValue([])
+    }
+  })
+
+  it('counts the words of a saved meeting in the daily digest', async () => {
+    const meetingsFolder = makeTempDir()
+    const date = '2026-12-29T15:00:00.000Z'
+    writeFileSync(
+      join(meetingsFolder, 'call.md'),
+      `---\ntype: meeting-transcript\ndate: ${date}\ntitle: "Call"\n---\n# Call\n\n## Notes & follow-ups\n\nA recap.\n\n` +
+        '## Full transcript\n\n**[10:00:00] You:** we will send the plan\n**[10:00:05] Them:** thank you\n'
+    )
+    vi.mocked(listMeetings).mockResolvedValue([{ file: 'call.md', title: 'Call', date } as never])
+    const running = vi.spyOn(LocalMcpServer.prototype, 'isRunning')
+    const runtime = createProductionNextWaveWiring({
+      ipcMain: { handle: () => {} },
+      assertMainWindow: () => {},
+      requireAuth: () => true,
+      userDataDir: makeTempDir(),
+      getMainWindow: () => null,
+      isListening: () => false,
+      getSettings: () => ({ profile: { name: 'Owner' }, meetingsFolder }) as never
+    })
+    try {
+      await runtime.dispose()
+      const server = running.mock.contexts[0] as unknown as {
+        providers: { get_daily_digest(a: { date?: string }): Promise<unknown> }
+      }
+      const digest = JSON.stringify(await server.providers.get_daily_digest({ date: localDay(new Date(date)) }))
+      expect(digest).toContain('"totalWords":7')
+      expect(digest).toContain('"wordCount":7')
+      expect(digest).not.toContain('send the plan')
     } finally {
       running.mockRestore()
       vi.mocked(listMeetings).mockResolvedValue([])
