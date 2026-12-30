@@ -1018,6 +1018,15 @@ describe('readable pages follow their record', () => {
     expect(JSON.parse(read('.metis/migration-map.json')).follows).toBe(1)
   })
 
+  it('removes an old title page that two meetings of one day shared', async () => {
+    for (const title of ['TITLEMARK sync', 'TITLEMARK: sync.'])
+      await writeMeeting(brainDir(s), { title, date: '2026-06-03', summary: title, people: [{ name: 'You' }] })
+    expect(filesContaining('TITLEMARK: sync.')).not.toEqual([])
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    expect(filesContaining('TITLEMARK')).toEqual([])
+    expect(filesContaining('titlemark')).toEqual([])
+  })
+
   it('finishes the lines of title pages at the next start when removing one of them fails', async () => {
     for (const title of ['TITLEMARK one', 'TITLEMARK two'])
       await writeMeeting(brainDir(s), {

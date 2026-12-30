@@ -18,6 +18,7 @@ import {
   withRootLock
 } from './io'
 import { applyProjection, MAP_REL, mergedAway, readMap, saveMap } from './migrate'
+import { slugifyConcept } from './slug'
 import { markdownTargets, parsePage } from './text'
 
 const RECORD_FOLDERS = ['people', 'organizations', 'projects']
@@ -211,10 +212,11 @@ function isTitlePage(text: string): boolean {
   if (!page) return false
   const { type, title, description, timestamp } = page.fields
   if (type !== 'meeting' || !title || !timestamp?.includes('T')) return false
-  if (description !== title && description !== 'Reference only.') return false
+  // Two meetings of one day whose titles share a file name share a page: it holds both titles.
+  if (description !== 'Reference only.' && slugifyConcept(description ?? '') !== slugifyConcept(title)) return false
   const you = '- Person: [You](../people/you.md)'
   const lines = page.body.split('\n').map((l) => l.trim())
-  const known = new Set(['', `# ${title}`, title, 'Reference only.', '## Links', you])
+  const known = new Set(['', `# ${title}`, title, description, 'Reference only.', '## Links', you])
   return lines.includes(you) && lines.every((l) => known.has(l))
 }
 

@@ -94,6 +94,7 @@ A reviewer can dismiss a suggested field value on the dashboard. The decision is
 ## Reorganize, Restore and Share
 
 - They work in the meetings folder in force, the default one included. Restore with nothing reorganized says Organized.
+- The pages inside `.brain` are Métis's own. What a person types into one is lost when its record changes.
 - Every delete, confidential mark and forgotten person removes the dated copy Reorganize made. While a Reorganize is
   unfinished its copy stays and the removal is not reported complete. Restore then moves the files back without a copy.
 - Share with no page for the record says: "There is no page for this record yet. While Publish meeting intelligence is

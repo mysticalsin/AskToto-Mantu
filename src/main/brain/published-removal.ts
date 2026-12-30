@@ -7,6 +7,7 @@ import { app } from 'electron'
 import { access, mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { removeStrayGraphCache } from '../graph-scope'
 import { purgeGraphArtifacts } from '../graphify'
 import { forgetHeldWrite, saveNewestLater } from '../infra/storage/held-writes'
 import { auditLog, mainLog } from '../logger'
@@ -71,6 +72,7 @@ export async function resumeRemovals(
     // What an earlier version left. Not while a rebuild still has to store the meetings and records again.
     if ((await readIndexAsync(s)).replayPending) return
     await scrubAgenda(s, '')
+    await removeStrayGraphCache(s)
     const root = brainDir(s)
     if (await cloudSyncActive(root)) return
     await removeTitlePages(root)

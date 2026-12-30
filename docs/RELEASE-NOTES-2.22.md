@@ -46,6 +46,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   writes a page with its title.
 - A delete, a confidential mark or a forgotten person also removes the copy Reorganize made of the brain. Restore
   previous layout then moves the files back without it.
+- The optional graphify map keeps its cache, which names every note, in Métis's own folder. What an earlier version
+  left in the meetings folder is removed at the next start.
 - Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
   page yet.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
