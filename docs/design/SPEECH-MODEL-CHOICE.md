@@ -6,10 +6,14 @@ Status: built (2026-12-23).
 
 | This computer | Model |
 |---|---|
-| 2 cores or 4 GB, or below 4 cores or 8 GB | Whisper Base |
+| 2 cores or 4 GB, or below 4 cores or 8 GB | TinyASR, for English, French or an unknown language; otherwise Whisper Base |
 | 4 cores and 8 GB or more | Cohere 2.0 Nano, for English and French; otherwise Whisper Base |
 | 6 cores and 16 GB or more | Parakeet v3 |
+| Existing installation | Keeps the engine it has |
 | Speed check too slow | one step down, never up, and only for a choice Métis made itself |
+
+TinyASR and the reasons for it: [TINYASR-ENGINE.md](TINYASR-ENGINE.md). When it cannot run, Whisper takes the meeting over
+as it does for Cohere.
 
 Cohere has no language detection. Measured on 2026-12-23 with the wrong language forced (English on French
 speech, French on English speech, one to three word answers, mixed speech; synthetic voices): every output

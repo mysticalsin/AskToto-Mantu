@@ -117,7 +117,7 @@ Any setting below can be given a default in the file, and locked with `locked`. 
 
 | Key | Default | Effect |
 |---|---|---|
-| `asrEngine` | `"parakeet"` | On-device speech engine. On a new profile with more than 8 GB the app may pick `whisper`. |
+| `asrEngine` | `"parakeet"` | On-device speech engine: `parakeet`, `whisper`, `cohere`, `tinyasr` or `apple` (macOS). On a new profile the app picks one by memory, processor and language ([which one](design/SPEECH-MODEL-CHOICE.md)); a managed value wins. |
 | `asrQuality` | `"best"` | `best` or `fast`. |
 | `asrLanguage` | `"auto"` | Spoken language, or `auto`. |
 | `asrCorrections` | `[]` | Words to always correct. |

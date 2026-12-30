@@ -34,6 +34,9 @@ meetings, is). A version over a limit fails the build.
 | Start to a usable bar | 6 s | 6 s | 2.0 s |
 | Speech models downloaded by itself | 1 | reported | 1 (161 MB) |
 
+The last results above were measured with Whisper Base. A weak PC now gets TinyASR (70 MB,
+[TINYASR-ENGINE.md](design/TINYASR-ENGINE.md)); figures for it in the packaged app are not yet here.
+
 ## 3. Fast with 2,000 saved meetings
 
 | | Target | Limit | Last result |

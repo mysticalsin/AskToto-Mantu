@@ -394,7 +394,7 @@ The combined effect: after `⌘⇧↵`, the overlay shows a skeleton in <50ms, f
 
 ### C.2 Component Notes
 
-**Speech engines.** `settings.asrEngine` is `parakeet`, `whisper`, `apple` (Apple Speech through the macOS helper) or `cohere`. Managed cloud speech is a further live route that asks for consent. Parakeet runs in a utility process, not in the main process as the diagram above shows.
+**Speech engines.** `settings.asrEngine` is `parakeet`, `whisper`, `apple` (Apple Speech through the macOS helper), `cohere` or `tinyasr` ([design](design/TINYASR-ENGINE.md)). Managed cloud speech is a further live route that asks for consent. Parakeet runs in a utility process, not in the main process as the diagram above shows.
 
 **Audio capture — mic vs system independence.** `useListen` opens each `Channel` ({ctx, src, worklet, stream}) independently inside `openChannel()`. A system-audio abort (ScreenCaptureKit on macOS commonly fires AbortError when a display is asleep) never masks a good microphone; the error-classification block distinguishes `isSysAbort` from a missing permission and surfaces the right error string. `armAudio(true/false)` gates the loopback via IPC so the `getDisplayMedia` permission prompt only fires on an explicit user-initiated Listen action.
 

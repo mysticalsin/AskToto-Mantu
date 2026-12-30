@@ -3,7 +3,7 @@
 For the people who install Métis on company computers and support it. Users: [QUICK-START.md](QUICK-START.md).
 
 Métis needs Windows 10 version 1809 or later (64-bit), or macOS 14.4 or later. 2 processor cores and 4 GB of memory are
-enough: the app then picks a small speech model.
+enough: the app then picks a small speech model (TinyASR for English and French, otherwise Whisper Base).
 
 ## Install and uninstall without a window
 
@@ -93,6 +93,12 @@ control blocks unknown programs, allow this file, by publisher (signed releases 
 If it is blocked, removed or stops, Métis does the same jobs with PowerShell and uses more memory. When the file is
 there but fails, the log gets a `[win-helper]` line and that job stays with PowerShell until Métis is restarted. If
 PowerShell is blocked too, what depends on those answers stops working.
+
+## The library of TinyASR
+
+`resources\tinyasr-core\tinyasr-core.win32-x64.node` runs the TinyASR speech model. It is a native library that is not
+signed on its own, also in a signed release. If your application control blocks unsigned libraries, allow it by path or
+hash. When it is blocked or removed, meetings run on Whisper and say so.
 
 ## When something is blocked
 
