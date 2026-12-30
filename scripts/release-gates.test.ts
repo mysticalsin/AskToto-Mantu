@@ -348,8 +348,9 @@ describe('unsigned lean customer set (2.22.0)', () => {
   const checkRelease = readFileSync(join(root, 'scripts', 'check-release.mjs'), 'utf8')
   const provenance = readFileSync(join(root, 'scripts', 'qa', 'provenance.mjs'), 'utf8')
 
-  it('pins a stable MSI UpgradeCode and keeps MSI out of the full-profile win.target', () => {
-    expect(builder).toContain('upgradeCode: 65BD3D3B-F138-594F-9D1B-6B882D3FFB06')
+  it('lets electron-builder derive MSI UpgradeCode from appId and keeps MSI out of the full-profile win.target', () => {
+    expect(builder).toMatch(/^appId: com\.mantu\.asktoto$/m)
+    expect(builder).not.toMatch(/^ {2}upgradeCode:/m)
     const winBlock = builder.slice(builder.indexOf('\nwin:'), builder.indexOf('\nnsis:'))
     expect(winBlock).toContain('- nsis')
     expect(winBlock).toContain('- portable')
@@ -390,6 +391,14 @@ describe('unsigned lean customer set (2.22.0)', () => {
     expect(workflow).not.toMatch(/\bAPPLE_ID\b/)
     expect(workflow).not.toMatch(/\bWIN_CSC_LINK\b/)
     expect(workflow).toContain("CSC_IDENTITY_AUTO_DISCOVERY: 'false'")
+    expect(workflow).toContain("ASKTOTO_DISABLE_CP: '1'")
+    expect(workflow).not.toContain('github.event.pull_request.head.sha')
+    const pathsBlock = workflow.slice(workflow.indexOf('paths:'), workflow.indexOf('workflow_dispatch:'))
+    expect(pathsBlock).not.toContain('src/**')
+    expect(pathsBlock).not.toContain('native/**')
+    expect(pathsBlock).not.toContain('intelligence/**')
+    expect(pathsBlock).not.toContain('package-lock.json')
+    expect(pathsBlock).not.toContain('package.json')
   })
 
   it('uploads the Setup EXE and MSI and refuses a Portable customer artifact', () => {
@@ -397,5 +406,38 @@ describe('unsigned lean customer set (2.22.0)', () => {
     expect(workflow).toContain('release/Metis-*.msi')
     expect(workflow).not.toContain('release/*.exe')
     expect(workflow).toContain('Portable EXE must not reach the unsigned customer set')
+  })
+})
+
+describe('unsigned promotion (promote-unsigned.yml)', () => {
+  const promote = readFileSync(join(root, '.github', 'workflows', 'promote-unsigned.yml'), 'utf8')
+  const notes = readFileSync(join(root, 'docs', 'RELEASE-NOTES-2.22.md'), 'utf8')
+
+  it('is dispatch-only on main, behind the release environment, and dry-run by default', () => {
+    expect(promote).toContain('workflow_dispatch:')
+    expect(promote).not.toMatch(/^  pull_request:/m)
+    expect(promote).toContain("github.ref == 'refs/heads/main'")
+    expect(promote).toContain('environment: release')
+    expect(promote).toMatch(/default: false/)
+    expect(promote).toContain('confirm_version:')
+    expect(promote).toContain('node scripts/release/promote-unsigned.mjs verify')
+    expect(promote).toContain('metis-unsigned-v')
+    expect(promote).toContain('--prerelease')
+    expect(promote).toContain('--latest=false')
+    expect(promote).toContain('name: metis-unsigned-set')
+  })
+
+  it('does not change the signed release.yml gates', () => {
+    const signed = readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8')
+    expect(signed).toContain('This workflow never')
+    expect(signed).toContain('promote-unsigned.yml')
+    expect(signed).not.toContain('promote-candidate.yml')
+  })
+
+  it('ships notes that can be published on the feed', () => {
+    expect(notes).not.toMatch(/Status:\s*not published/i)
+    expect(notes).toMatch(/Open Anyway/)
+    expect(notes).toMatch(/Run anyway/)
+    expect(notes).not.toMatch(/\]\((?!https?:\/\/|#)[^)]+\)/)
   })
 })

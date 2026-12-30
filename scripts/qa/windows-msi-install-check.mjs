@@ -11,6 +11,44 @@ import { isHostedRunner, startApp, watchWindow } from './lib/windows-host.mjs'
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const SUCCESS_CODES = new Set([0, 3010])
+const GUID = /^[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$/
+
+/** MSI Property.UpgradeCode, braces optional. */
+export function parseUpgradeCode(text) {
+  const line = String(text ?? '')
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .at(-1)
+  const guid = (line ?? '').replace(/^\{|\}$/g, '')
+  if (!GUID.test(guid)) throw new Error(`UpgradeCode is not a GUID: ${JSON.stringify(line ?? '')}`)
+  return guid.toUpperCase()
+}
+
+/** Read UpgradeCode from a built MSI via WindowsInstaller. Hosted Windows only. */
+export function readMsiUpgradeCode(msiPath, run = spawnSync) {
+  const script = [
+    '$ErrorActionPreference = "Stop"',
+    `$msi = ${JSON.stringify(msiPath)}`,
+    '$installer = New-Object -ComObject WindowsInstaller.Installer',
+    '$db = $installer.OpenDatabase($msi, 0)',
+    "$view = $db.OpenView(\"SELECT Value FROM Property WHERE Property='UpgradeCode'\")",
+    '$view.Execute()',
+    '$rec = $view.Fetch()',
+    'if (-not $rec) { throw "UpgradeCode property missing" }',
+    'Write-Output $rec.StringData(1)'
+  ].join('; ')
+  const result = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: 30_000
+  })
+  if (result.error) throw new Error(`could not read UpgradeCode: ${result.error.message}`)
+  if (result.status !== 0) {
+    throw new Error(`could not read UpgradeCode: ${(result.stderr || result.stdout || `exit ${result.status}`).trim()}`)
+  }
+  return parseUpgradeCode(result.stdout)
+}
 
 function entries(directory) {
   try {
@@ -93,8 +131,11 @@ async function main([installer], env = process.env) {
   let step = 'precondition'
   try {
     if (findMsiInstall(programFiles)) throw new Error('Metis is already installed under Program Files')
-    step = 'silent install'
+    step = 'read UpgradeCode'
     const msi = resolve(installer)
+    const upgradeCode = readMsiUpgradeCode(msi)
+    report(`UpgradeCode ${upgradeCode}`)
+    step = 'silent install'
     report(`installed silently per-machine in ${runMsiexec(['/i', msi, '/qn', '/norestart'], 'msiexec /i')} s`)
     const installed = await waitFor(() => findMsiInstall(programFiles), 60_000)
     if (!installed) throw new Error(`no Metis.exe under ${programFiles}`)

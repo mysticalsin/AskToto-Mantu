@@ -25,7 +25,8 @@ Métis ships as normal desktop installers:
      `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights, `msiexec /i Metis-<version>.msi /qn`).
      The unsigned GitHub candidate (`unsigned-release-candidate.yml`) and the Azure pipeline
      (`pipelines/windows-installer.yml`) both produce it. The MSI does not auto-update; IT ships each version.
-     Later MSIs share UpgradeCode `65BD3D3B-F138-594F-9D1B-6B882D3FFB06` so an upgrade replaces the previous copy.
+     Later MSIs keep the UpgradeCode electron-builder derives from appId, the same code Azure already ships, so an
+     upgrade replaces the previous copy.
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.
@@ -96,9 +97,15 @@ has no update mechanism and is not a customer release asset.
 ## Publish an unsigned lean set (no auto-update)
 
 Do not push a `v*` tag for this channel. That starts `release.yml`, which needs signing secrets, builds the full
-profile, and does not produce an MSI.
+profile, and does not produce an MSI. Do not create the GitHub release by hand: that skips the candidate and provenance
+gates.
 
-After merge, run the `Unsigned release candidate` workflow on `main`, download the `metis-unsigned-set` artifact, and
-create a prerelease on `mysticalsin/Metis-Releases` named `metis-unsigned-v<version>` with the DMG, Setup EXE, MSI,
-`SHA256SUMS.txt` and `provenance.json`. The notes must say the build is unsigned. Installed apps never auto-update from
-that prerelease.
+After merge, wait for Build & Test on that commit of `main`, then dispatch `unsigned-release-candidate.yml` on `main`.
+When that run is green, dispatch `promote-unsigned.yml` on `main` with `candidate_run_id` set to it. Leave `publish`
+false for a dry run. To publish, set `publish=true`, `confirm_version` to the exact version, and pass residual risks.
+That creates prereleases (never Latest, no `latest*.yml` or blockmaps):
+
+- this repository: `metis-unsigned-v<version>`
+- `mysticalsin/Metis-Releases`: `v<version>`
+
+Installed apps never auto-update from that prerelease.

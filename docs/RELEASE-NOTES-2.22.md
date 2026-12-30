@@ -1,15 +1,24 @@
-# Métis 2.22.0 release notes (unsigned lean)
+# Métis 2.22.0 (unsigned lean)
 
-Status: not published. This is the next customer set after `metis-unsigned-v2.12.1` (29 October 2026). The installers
-are unsigned lean packages for manual install. They do not auto-update. Gatekeeper (macOS) and SmartScreen (Windows)
-will warn. Check each file against `SHA256SUMS.txt` from the same GitHub run.
+Unsigned lean packages for manual install. They do not auto-update. This is the next customer set after
+`metis-unsigned-v2.12.1` (29 October 2026). Check each file against `SHA256SUMS.txt` from the same GitHub release.
+
+## First launch
+
+This is not a signed customer release. The macOS app is ad-hoc signed and not notarized. After installing, grant Screen
+Recording and Microphone again once in System Settings > Privacy & Security, because macOS treats an ad-hoc build as a
+new app (Métis Settings > Repair helps). The Windows installers carry no Authenticode signature.
+
+On macOS, allow the first launch in System Settings → Privacy & Security → Open Anyway. On Windows, choose More info →
+Run anyway. In-app update does not offer this build, so install it by hand.
 
 ## Installers
 
 - macOS Apple Silicon: `Metis-2.22.0-arm64.dmg`
 - Windows per-user: `Metis-Setup-2.22.0.exe` (no admin rights)
-- Windows per-machine: `Metis-2.22.0.msi` (`msiexec /i`, Program Files, admin). Later versions keep UpgradeCode
-  `65BD3D3B-F138-594F-9D1B-6B882D3FFB06` so an upgrade replaces this copy. An MSI install does not auto-update.
+- Windows per-machine: `Metis-2.22.0.msi` (`msiexec /i`, Program Files, admin). Later versions keep the UpgradeCode
+  electron-builder derives from appId, the same code Azure MSIs already ship, so an upgrade replaces this copy. An MSI
+  install does not auto-update.
 
 The portable Windows EXE is QA-only and is not a customer file.
 
@@ -17,11 +26,22 @@ The portable Windows EXE is QA-only and is not a customer file.
 
 2.12.1 was a full-profile package: speech models and runtimes inside, about 1.8 GB DMG and 1.5 GB Setup EXE, and no MSI.
 2.22.0 is the lean product: a small installer, speech models downloaded on this computer with consent, and a real MSI for
-IT. Meetings, answers, History, Settings and the overlay on `main` since then are listed below.
+IT.
+
+### 2.12.1 to 2.21.3
+
+Between 29 October 2026 and 17 December 2026 the product on `main` became the lean installer: speech models are downloaded
+on this computer with consent instead of sitting inside the package. Windows gained a per-user Setup EXE that needs no
+admin rights. Meetings can import WebCodecs recordings and pull Teams transcripts. Mantu Intelligence grew (people,
+accounts, deals, forget a person, confidential meetings). The live coach, History, Settings and weak-PC Windows behaviour
+were repaired in many small ways. Electron moved to 43.10.1. 2.22.0 adds the per-machine MSI and is the first unsigned
+GitHub set after 2.12.1.
+
+### Since 2.21.3
 
 What follows is the product change on `main` since 2.21.3: the merged pull requests from 699 on, since 17 December 2026.
 The figures come from the packaged Windows app; how they are measured is in
-[ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
+[ENTERPRISE-READINESS.md](https://github.com/mysticalsin/AskToto-Mantu/blob/main/docs/ENTERPRISE-READINESS.md).
 
 ## Meetings
 - The page right after a call shows your scratchpad notes, as the page from History does.
@@ -296,8 +316,8 @@ The figures come from the packaged Windows app; how they are measured is in
   error codes.
 - The setup forms for HubSpot and Spotlight Ref no longer show the Polo note about a write scope.
 - The Phone Companion card counts a phone as soon as it pairs, while the page is open.
-- There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
-  [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
+- There is an [administrator guide](https://github.com/mysticalsin/AskToto-Mantu/blob/main/docs/ADMIN-GUIDE.md). The list of [policy keys](https://github.com/mysticalsin/AskToto-Mantu/blob/main/docs/POLICY-KEYS.md) and the list of
+  [contacted hosts](https://github.com/mysticalsin/AskToto-Mantu/blob/main/docs/NETWORK-EGRESS.md) are checked against the code on every build.
 - Settings, Shortcuts no longer records a combination that typing or other programs need, such as Shift with a letter or
   Cmd or Ctrl with C, and says what to add. Shortcuts already set keep working.
 - The microphone list in Settings shows the device names while the level meter runs or after "Show device names", so a
@@ -333,7 +353,7 @@ The figures come from the packaged Windows app; how they are measured is in
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
-app, and a [threat model](security/THREAT-MODEL.md).
+app, and a [threat model](https://github.com/mysticalsin/AskToto-Mantu/blob/main/docs/security/THREAT-MODEL.md).
 
 ## Known limits
 - Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,

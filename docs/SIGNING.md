@@ -32,11 +32,12 @@ Authenticode-signed Windows installers. Local ad-hoc packages never reach the re
 
 ## What publishes a release
 
-`release.yml` is the only workflow here that publishes. On a pushed `v*` tag that points at current main, it computes a
+`release.yml` publishes signed installers. On a pushed `v*` tag that points at current main, it computes a
 release decision, builds and signs each platform, and publishes each platform on its own. A run started by hand is a dry
 run or does nothing: it publishes nothing. `unsigned-release-candidate.yml` builds the unsigned lean DMG, Setup EXE and
-MSI for a pull request or a manual run, and never publishes or tags. `release.yml` refuses to publish over a version that
-is already a prerelease on the feed.
+MSI for a pull request or a manual run, and never publishes or tags. `promote-unsigned.yml` publishes those exact tested
+bytes as owner-channel prereleases (never Latest) after a dry run, from `main` only, behind the `release` environment.
+`release.yml` refuses to publish over a version that is already a prerelease on the feed.
 
 Every command above first runs `scripts/check-sherpa-platform.mjs` (the Parakeet on-device ASR addon for the
 target platform), which hard-fails the build if the addon is missing and can't be auto-provisioned.

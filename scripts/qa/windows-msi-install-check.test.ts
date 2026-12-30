@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { findMsiInstall } from './windows-msi-install-check.mjs'
+import { findMsiInstall, parseUpgradeCode } from './windows-msi-install-check.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'metis-msi-test-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -33,9 +33,15 @@ describe('unsigned-release-candidate Windows MSI smoke', () => {
     'utf8'
   )
 
+  it('reads UpgradeCode from a built MSI as a GUID, braces optional', () => {
+    expect(parseUpgradeCode('{1c5f4dad-5acd-535c-9cc2-9f64c697ab6c}\n')).toBe('1C5F4DAD-5ACD-535C-9CC2-9F64C697AB6C')
+    expect(() => parseUpgradeCode('not-a-guid')).toThrow(/UpgradeCode is not a GUID/)
+  })
+
   it('installs, starts and uninstalls the MSI this workflow just built', () => {
     expect(workflow).toContain('node scripts/qa/windows-msi-install-check.mjs')
     expect(workflow).toMatch(/release\/Metis-\*\.msi/)
+    expect(readFileSync(join(__dirname, 'windows-msi-install-check.mjs'), 'utf8')).toContain('readMsiUpgradeCode')
   })
 
   it('does not let the MSI job replace the NSIS Setup round trip', () => {

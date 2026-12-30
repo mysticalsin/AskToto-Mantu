@@ -2,8 +2,10 @@ name: Unsigned release candidate
 
 # Builds the unsigned lean customer set (macOS arm64 DMG, Windows Setup EXE, Windows MSI), checksums
 # and provenance. It never publishes, never tags, and never uses signing secrets. A pull_request run
-# on this workflow is the dry run that proves the three installers exist. workflow_dispatch works
-# after this file is on the default branch. The signed tag path stays in release.yml.
+# builds the merge commit, records that SHA in provenance, and can never be promoted.
+# workflow_dispatch on main builds that ref's HEAD and is the only run promote-unsigned.yml will publish.
+# Automatic PR runs are limited to this release tooling so ordinary app PRs do not occupy macOS runners.
+# The signed tag path stays in release.yml.
 
 on:
   pull_request:
@@ -12,19 +14,11 @@ on:
       - '.github/workflows/unsigned-release-candidate.yml'
       - 'electron-builder.yml'
       - 'electron-builder.win.yml'
-      - 'package.json'
-      - 'package-lock.json'
       - 'scripts/lean-release.mjs'
       - 'scripts/lib/lean-release-plan.mjs'
       - 'scripts/release/unsigned-installers.mjs'
       - 'scripts/qa/windows-msi-install-check.mjs'
       - 'scripts/qa/windows-install-check.mjs'
-      - 'scripts/qa/provenance.mjs'
-      - 'src/**'
-      - 'native/**'
-      - 'build/**'
-      - 'resources/**'
-      - 'intelligence/**'
   workflow_dispatch:
 
 permissions:
@@ -45,6 +39,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
@@ -82,6 +78,9 @@ jobs:
       - name: Build the on-device OCR addon (darwin-arm64)
         if: steps.ocr-core-mac-cache.outputs.cache-hit != 'true'
         run: bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+      # Same as pipelines/mac-installer.yml and build.yml packaging: content protection off on macOS
+      # only. Windows packaging does not set ASKTOTO_DISABLE_CP. GitHub has no METIS_SSO_* secrets;
+      # Azure lean pipelines embed Entra SSO at build time, this lane does not.
       - name: Build the unsigned lean macOS installers
         env:
           ASKTOTO_DISABLE_CP: '1'
@@ -107,6 +106,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
@@ -145,6 +146,7 @@ jobs:
         if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
         shell: bash
         run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      # Windows packaging matches GitHub build.yml and Azure windows-installer.yml: no ASKTOTO_DISABLE_CP.
       - name: Build the unsigned lean Windows installers
         shell: bash
         run: node scripts/lean-release.mjs win x64
@@ -176,6 +178,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.22.3
@@ -192,8 +196,6 @@ jobs:
             exit 1
           fi
       - name: Assemble checksums and provenance
-        env:
-          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node scripts/release/unsigned-installers.mjs installers unsigned-set
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

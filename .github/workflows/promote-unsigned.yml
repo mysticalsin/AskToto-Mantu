@@ -1,0 +1,189 @@
+name: Promote unsigned
+
+# Publishes the exact bytes of one successful unsigned-release-candidate.yml run as owner-channel
+# prereleases: source metis-unsigned-v<version>, feed v<version>. Prereleases, never Latest, with no
+# latest*.yml or blockmaps. It never builds. It downloads the candidate's metis-unsigned-set, proves
+# every byte against provenance, and requires green Build & Test on that commit. A pull_request
+# candidate cannot be promoted. Signed publication stays in release.yml.
+
+run-name: Promote unsigned run ${{ inputs.candidate_run_id }} (publish ${{ inputs.publish }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Run ID of a successful unsigned-release-candidate workflow_dispatch on main
+        required: true
+        type: string
+      publish:
+        description: Publish both prereleases. When false, verify only
+        required: true
+        type: boolean
+        default: false
+      confirm_version:
+        description: Required to publish; the candidate's version, exactly
+        required: false
+        type: string
+        default: ''
+      residuals:
+        description: Residual risks (Markdown) required to publish; rendered into the release body
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: promote-unsigned
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  FEED: mysticalsin/Metis-Releases
+  NOTES_FILE: docs/RELEASE-NOTES-2.22.md
+
+jobs:
+  promote:
+    name: Promote the tested bytes
+    if: github.repository == 'mysticalsin/AskToto-Mantu' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Require the residual risks to publish
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          RESIDUALS: ${{ inputs.residuals }}
+        run: |
+          if [ "$PUBLISH" = true ] && [ -z "${RESIDUALS//[[:space:]]/}" ]; then
+            echo "::error::To publish, pass the residuals input; the release body must state the residual risks."
+            exit 1
+          fi
+      - name: Require a fully successful unsigned candidate on main
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::candidate_run_id must be a workflow run ID."
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/candidate-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/candidate-jobs.json"
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { candidateRunProblems } from './scripts/release/promote-unsigned.mjs'
+          const run = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/candidate-run.json', 'utf8'))
+          const jobs = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/candidate-jobs.json', 'utf8'))
+          const problems = candidateRunProblems(run, jobs.jobs)
+          if (problems.length) {
+            console.error(problems.join('\n'))
+            process.exit(1)
+          }
+          EOF
+          echo "commit=$(jq -r .head_sha "$RUNNER_TEMP/candidate-run.json")" >> "$GITHUB_OUTPUT"
+          echo "branch=$(jq -r .head_branch "$RUNNER_TEMP/candidate-run.json")" >> "$GITHUB_OUTPUT"
+          echo "attempt=$(jq -r .run_attempt "$RUNNER_TEMP/candidate-run.json")" >> "$GITHUB_OUTPUT"
+      - name: Require green Build & Test on that commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.candidate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$COMMIT&status=completed&per_page=30" \
+            > "$RUNNER_TEMP/ci-runs.json"
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { greenCiProblems } from './scripts/release/promote-unsigned.mjs'
+          const payload = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/ci-runs.json', 'utf8'))
+          const problems = greenCiProblems(payload.workflow_runs)
+          if (problems.length) {
+            console.error(problems.join('\n'))
+            process.exit(1)
+          }
+          EOF
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.candidate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: metis-unsigned-set
+          path: unsigned-set
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify the tested bytes and the published notes
+        id: stage
+        env:
+          CANDIDATE_COMMIT: ${{ steps.candidate.outputs.commit }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CONFIRM_VERSION: ${{ inputs.confirm_version }}
+          PUBLISH: ${{ inputs.publish }}
+          PROMOTION_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PUBLISHED_NOTES_PATH: ${{ runner.temp }}/published-notes.md
+          RESIDUALS: ${{ inputs.residuals }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version unsigned-set/provenance.json)
+          pkg=$(jq -r .version package.json)
+          [ "$version" = "$pkg" ] || { echo "::error::provenance version $version is not package.json $pkg."; exit 1; }
+          if [ "$PUBLISH" = true ]; then
+            [ "$CONFIRM_VERSION" = "$version" ] || { echo "::error::To publish, set confirm_version to exactly $version."; exit 1; }
+          fi
+          node scripts/release/promote-unsigned.mjs verify unsigned-set "$NOTES_FILE"
+          if [ -n "${RESIDUALS//[[:space:]]/}" ]; then
+            printf '\n## Residual risks and known limits\n\n%s\n' "$RESIDUALS" >> "$PUBLISHED_NOTES_PATH"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Dry run: list the bytes that would be published
+        if: ${{ inputs.publish != true }}
+        env:
+          VERSION: ${{ steps.stage.outputs.version }}
+          COMMIT: ${{ steps.candidate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          echo "Would create prereleases (never Latest), no latest*.yml, no blockmaps:"
+          echo "  $GITHUB_REPOSITORY ${SOURCE_TAG:-metis-unsigned-v$VERSION} -> $COMMIT"
+          echo "  $FEED v$VERSION"
+          ls -l unsigned-set
+          echo '--- notes ---'
+          cat "$RUNNER_TEMP/published-notes.md"
+      - name: Publish identical prereleases, never Latest
+        if: ${{ inputs.publish == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          VERSION: ${{ steps.stage.outputs.version }}
+          COMMIT: ${{ steps.candidate.outputs.commit }}
+          NOTES: ${{ runner.temp }}/published-notes.md
+        run: |
+          set -euo pipefail
+          [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to publish."; exit 1; }
+          mapfile -t files < <(find unsigned-set -maxdepth 1 -type f ! -name 'latest*.yml' ! -name '*.blockmap' | sort)
+          title="Métis $VERSION (unsigned lean)"
+          gh release create "metis-unsigned-v$VERSION" "${files[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$COMMIT" \
+            --prerelease \
+            --latest=false \
+            --title "$title" \
+            --notes-file "$NOTES"
+          gh release create "v$VERSION" "${files[@]}" \
+            --repo "$FEED" \
+            --prerelease \
+            --latest=false \
+            --title "$title" \
+            --notes-file "$NOTES"
+          echo "Published metis-unsigned-v$VERSION and $FEED v$VERSION as prereleases (not Latest)."
