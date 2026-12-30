@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mountComponent } from '../test-helpers/hook-runtime'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import { UpcomingSection } from './UpcomingSection'
 
 vi.mock('react', async (original) =>
@@ -8,31 +9,44 @@ vi.mock('react', async (original) =>
 )
 
 const NOW = new Date(2026, 10, 19, 15, 0)
+const HOUR = 60 * 60_000
 
-/** Today, in the form Microsoft gives it: the local time without a zone. */
-const event = (subject: string, start: string, end: string, allDay = false): CalendarEvent => ({
+/** An event in the form Microsoft gives it: the local time without a zone. */
+const event = (subject: string, start: string, end: string, allDay = false, day = '2026-11-19'): CalendarEvent => ({
   subject,
-  start: `2026-11-19T${start}:00.0000000`,
-  end: `2026-11-19T${end}:00.0000000`,
+  start: `${day}T${start}:00.0000000`,
+  end: `${day}T${end}:00.0000000`,
   allDay,
   online: false,
   attendees: 0
 })
+const holds = (...events: CalendarEvent[]): CalendarTodayResult => ({ ok: true, events })
+const UNREACHABLE: CalendarTodayResult = { ok: false, error: 'Calendar unavailable, try again.' }
 
-/** The open list. It answers with what it shows, one entry per row. */
-async function open(events: CalendarEvent[]): Promise<() => Promise<string[]>> {
-  const result: CalendarTodayResult = { ok: true, events }
-  vi.stubGlobal('window', { toto: { getSettings: async () => ({}), calendarToday: async () => result } })
+/** The open list. The calendar gives these answers one after the other, and then the last one again. */
+async function open(...answers: CalendarTodayResult[]) {
+  let asked = 0
+  const calendarToday = async (): Promise<CalendarTodayResult> => answers[Math.min(asked++, answers.length - 1)]
+  vi.stubGlobal('window', { toto: { getSettings: async () => ({}), calendarToday } })
   const m = mountComponent(UpcomingSection, {})
   await m.settle()
-  return async () => {
-    await m.settle()
-    const shown = m.all().flatMap((el) => (el.props.ev ? [(el.props.ev as CalendarEvent).subject] : []))
-    if (!shown.length) expect(m.text()).toContain('No upcoming events today.')
-    return shown
+  return {
+    asked: () => asked,
+    canRefresh: () => m.all().some((el) => el.props['aria-label'] === 'Refresh calendar'),
+    text: async (): Promise<string> => {
+      await m.settle()
+      return m.text()
+    },
+    /** One entry per row. */
+    rows: async (): Promise<string[]> => {
+      await m.settle()
+      const shown = m.all().flatMap((el) => (el.props.ev ? [(el.props.ev as CalendarEvent).subject] : []))
+      if (!shown.length) expect(m.text()).toContain('No upcoming events today.')
+      return shown
+    }
   }
 }
-const rows = async (events: CalendarEvent[]): Promise<string[]> => (await open(events))()
+const rows = async (...events: CalendarEvent[]): Promise<string[]> => (await open(holds(...events))).rows()
 
 describe('Upcoming in History', () => {
   beforeEach(() => {
@@ -51,41 +65,51 @@ describe('Upcoming in History', () => {
       event('Running now', '14:30', '15:30'),
       event('Fabrikam check in', '16:00', '16:30')
     ]
-    expect(await rows(day)).toEqual(['Running now', 'Fabrikam check in'])
+    expect(await rows(...day)).toEqual(['Running now', 'Fabrikam check in'])
   })
 
   it('gives a whole-day event no place that a meeting needs', async () => {
     const wholeDay = event('Company day', '00:00', '00:00', true)
     const meetings = [event('One', '15:30', '16:00'), event('Two', '16:00', '16:30'), event('Three', '17:00', '17:30')]
-    expect(await rows([wholeDay, ...meetings])).toEqual(['One', 'Two', 'Three'])
-    expect(await rows([wholeDay, meetings[0]])).toEqual(['One', 'Company day'])
+    expect(await rows(wholeDay, ...meetings)).toEqual(['One', 'Two', 'Three'])
+    expect(await rows(wholeDay, meetings[0])).toEqual(['One', 'Company day'])
   })
 
   it('lets a meeting go when it ends while History stays open', async () => {
-    const shown = await open([event('Running now', '14:30', '15:30'), event('Fabrikam check in', '16:00', '16:30')])
-    expect(await shown()).toEqual(['Running now', 'Fabrikam check in'])
-    vi.advanceTimersByTime(31 * 60_000)
-    expect(await shown()).toEqual(['Fabrikam check in'])
+    const list = await open(holds(event('Running now', '14:30', '15:30'), event('Fabrikam check in', '16:00', '16:30')))
+    expect(await list.rows()).toEqual(['Running now', 'Fabrikam check in'])
+    vi.advanceTimersByTime(HOUR / 2 + 60_000)
+    expect(await list.rows()).toEqual(['Fabrikam check in'])
+    expect(list.asked()).toBe(1)
   })
 
-  it('shows the new day after midnight while History stays open', async () => {
-    const shown = await open([event('Company day', '00:00', '00:00', true)])
-    expect(await shown()).toEqual(['Company day'])
-    const tomorrow = {
-      ...event('Kick-off', '09:00', '10:00'),
-      start: '2026-11-20T09:00:00',
-      end: '2026-11-20T10:00:00'
-    }
-    vi.stubGlobal('window', {
-      toto: { getSettings: async () => ({}), calendarToday: async () => ({ ok: true, events: [tomorrow] }) }
-    })
-    vi.advanceTimersByTime(8 * 60 * 60_000)
-    expect(await shown()).toEqual(['Company day'])
-    vi.advanceTimersByTime(61 * 60_000)
-    expect(await shown()).toEqual(['Kick-off'])
+  it('reads the new day after midnight while History stays open, until the calendar answers', async () => {
+    const tomorrow = holds(event('Kick-off', '09:00', '10:00', false, '2026-11-20'))
+    const list = await open(holds(event('Company day', '00:00', '00:00', true)), UNREACHABLE, tomorrow)
+    vi.advanceTimersByTime(8 * HOUR)
+    expect(await list.rows()).toEqual(['Company day'])
+    expect(list.asked()).toBe(1)
+    vi.advanceTimersByTime(HOUR)
+    expect(await list.text()).toContain('Calendar unavailable')
+    vi.advanceTimersByTime(30_000)
+    expect(await list.rows()).toEqual(['Kick-off'])
+    vi.advanceTimersByTime(HOUR)
+    expect(await list.rows()).toEqual(['Kick-off'])
+    expect(list.asked()).toBe(3)
+  })
+
+  it('asks to connect only a calendar that is not connected', async () => {
+    const away = await open(UNREACHABLE)
+    expect(await away.text()).toContain('Calendar unavailable')
+    expect(await away.text()).not.toContain('Connect your calendar')
+    expect(away.canRefresh()).toBe(true)
+    expect(await (await open({ ok: false, needsConsent: true })).text()).toContain('Connect your calendar')
+    const without = await open({ ok: false, error: SIGN_IN_TO_ENABLE })
+    expect(await without.text()).toContain(SIGN_IN_TO_ENABLE)
+    expect(without.canRefresh()).toBe(false)
   })
 
   it('says so when the day is over', async () => {
-    expect(await rows([event('Stand-up', '09:00', '09:15')])).toEqual([])
+    expect(await rows(event('Stand-up', '09:00', '09:15'))).toEqual([])
   })
 })

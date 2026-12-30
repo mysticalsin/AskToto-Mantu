@@ -61,13 +61,15 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   meeting, or during one that did not take place, is booked as that meeting too. A recording that is not stored counts.
 - The calendar memory follows the calendar. Métis looks when Mantu Intelligence opens or a Review shows its people, and
   when the live coach searches the brain, every half hour at most. A question in Ask starts no look. A look covers 90 days
-  back and one day ahead, or as far back as the newest 150 events go. An event that is cancelled or declined now, or
-  missing there (called off, moved or renamed), leaves the memory, unless it was recorded: then it took place. A recording
-  counts from its start until the app closes, and for good once the meeting was read. An event that is private now leaves
-  in any case. A look without an answer, or with an empty one, changes nothing.
+  back and one day ahead, or as far back as the newest 150 events go. What the calendar says of an event replaces what it
+  said before, so a person taken off the invitation leaves too. What a recording left on the event stays. An event that is
+  cancelled or declined now, or missing there (called off, moved or renamed), leaves the memory, unless it was recorded:
+  then it took place. The booking made at the start of a recording counts while the app runs, and the recording for good
+  once the meeting was read. An event that is private now leaves in any case, and its booking does not bring it back. A
+  look without an answer, or with an empty one, changes nothing.
 - An event is known by its start and its title. So one that was recorded, and later renamed or moved, stands there twice,
   and if it was made private in the same step its old entry stays until it is 180 days old. The same holds for an event
-  that is made private more than 90 days after it took place.
+  that is made private when no look reaches back to it any more.
 - The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
   the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there until the
   next rebuild, because by that name an earlier version on another computer hides the event.

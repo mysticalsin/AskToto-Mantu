@@ -40,17 +40,17 @@ export interface CalendarLook {
   whole?: { since: number; until: number }
 }
 
-/** The stored events that are still in the calendar. A private one goes in any case. One that is cancelled or declined, or
- *  missing from the time that was looked at whole (called off, moved or renamed), stays only if it was recorded, because
- *  then it took place. `isBooked` knows a recording from its start on, before it is read. */
+/** The stored events that are still in the calendar. A private one goes, unless an open one has the same start and title.
+ *  One that is cancelled or declined, or missing from the time that was looked at whole (called off, moved or renamed),
+ *  stays only if it was recorded, because then it took place. `isBooked` knows a recording before it is read. */
 export function stillInCalendar(
   records: readonly AgendaMemoryRecord[],
   { held, hidden, off, whole }: CalendarLook,
   isBooked: (id: string) => boolean
 ): AgendaMemoryRecord[] {
   return records.filter((rec) => {
-    if (hidden.has(rec.id)) return false
-    if (held.has(rec.id) || isBooked(rec.id) || recordingsOf(rec).length > 0) return true
+    if (held.has(rec.id) || hidden.has(rec.id)) return held.has(rec.id)
+    if (isBooked(rec.id) || recordingsOf(rec).length > 0) return true
     return !off.has(rec.id) && !(whole && rec.startMs >= whole.since && rec.startMs < whole.until)
   })
 }

@@ -67,6 +67,12 @@ export function onlyEvent(rec: AgendaMemoryRecord): AgendaMemoryRecord {
   return recordings.length > 0 ? { ...event, recordings } : event
 }
 
+/** An event as the calendar has it now, with what its recordings left on the stored one. */
+export function asItIsNow(now: AgendaMemoryRecord, stored: AgendaMemoryRecord): AgendaMemoryRecord {
+  const { recordings, linkedMeetingFile, coveredTopics, coveredSummary } = stored
+  return { ...now, recordings, linkedMeetingFile, coveredTopics, coveredSummary }
+}
+
 /** The marks of the recordings that the brain holds now. */
 const storedMarks = (s: Settings): Set<string> => new Set(listMeetingExtractions(s).map(markOf))
 

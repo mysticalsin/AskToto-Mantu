@@ -119,11 +119,20 @@ it.each([
   expect(readAgendaMemory(s)[0].coveredTopics).toEqual(['Discount'])
 })
 
-it('does not bring back a private event when its recording is read', async () => {
-  start('Pricing', '2026-11-25')
-  const madePrivate = event('Pricing', '2026-11-25', { sensitivity: 'private' })
+it('knows an event from its recording when it was called off before the calendar was read', async () => {
+  start('Scope', '2026-11-26')
+  expect(await look({ value: [pricing, kickOff] })).not.toContain('2026-11-26 Scope')
+  await record('Scope', '2026-11-26')
+  expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Scope', 'Pricing', 'Kick-off'])
+})
+
+it.each(['Pricing', 'Scope'])('does not bring back a private event when its recording is read: %s', async (subject) => {
+  start(subject, '2026-11-25')
+  const madePrivate = event(subject, '2026-11-25', { sensitivity: 'private' })
   expect(await look({ value: [madePrivate, kickOff] })).toEqual(['2026-11-20 Kick-off'])
-  expect(await read('Pricing', '2026-11-25')).toEqual({ linked: false })
+  // A later look that does not reach back to it does not open it again.
+  expect(await look({ value: [kickOff] })).toEqual(['2026-11-20 Kick-off'])
+  expect(await read(subject, '2026-11-25')).toEqual({ linked: false })
   expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Kick-off'])
 })
 
@@ -133,7 +142,26 @@ it('keeps nothing of a private event on an open one of that name and minute', as
   const madePrivate = event('Pricing', '2026-11-25', { sensitivity: 'private' })
   expect(await look({ value: [open, madePrivate, kickOff] })).toEqual(['2026-11-25 Pricing', '2026-11-20 Kick-off'])
   expect(readAgendaMemory(s)[0].attendees).toEqual([])
-  expect(readAgendaMemory(s)[0].coveredTopics).toBeUndefined()
+  // Nobody can tell which of the two was recorded, and the meeting itself is not private.
+  expect(readAgendaMemory(s)[0].coveredTopics).toEqual(['Discount'])
+})
+
+it('has the invitation as it is now, with what was said in the meeting', async () => {
+  await look({ value: [event('Pricing', '2026-11-25', { location: { displayName: 'Room 4' } }), kickOff] })
+  await record('Pricing', '2026-11-25')
+  const priya = { type: 'required', emailAddress: { name: 'Priya Raman', address: 'priya@fabrikam.example' } }
+  await look({ value: [event('Pricing', '2026-11-25', { attendees: [priya] }), kickOff] })
+  const [pricingNow] = readAgendaMemory(s)
+  expect(pricingNow.attendees.map((a) => a.name)).toEqual(['Priya Raman'])
+  expect(pricingNow.domains).toEqual(['fabrikam.example'])
+  expect(pricingNow.location).toBeUndefined()
+  expect(pricingNow.coveredTopics).toEqual(['Discount'])
+})
+
+it('takes the people of two open events with the same name and minute together', async () => {
+  const priya = { type: 'required', emailAddress: { name: 'Priya Raman', address: 'priya@fabrikam.example' } }
+  await look({ value: [pricing, event('Pricing', '2026-11-25', { attendees: [priya] }), kickOff] })
+  expect(readAgendaMemory(s)[0].attendees.map((a) => a.name)).toEqual(['Dana Whitfield', 'Priya Raman'])
 })
 
 it('keeps what lies before the time the answer covers', async () => {

@@ -152,7 +152,7 @@ describe('N1: a recording keeps the meeting it started in', () => {
     expect(saved.document).toContain('Sera Voss')
     expect(saved.document).not.toContain('Orin Pell')
     expect(readMeetingFields(saved.document).calendar_event).toBe(agendaEventId(events[0]!))
-    expect(bookedEvent(agendaEventId(events[0]!))).toEqual({ event: events[0], at: T0 })
+    expect(bookedEvent(agendaEventId(events[0]!))).toEqual(events[0])
 
     const imported = await composeSavedMeeting(DEFAULT_SETTINGS, meeting(T0 - 24 * 60 * MIN))
     expect(imported.title).toBe('Budget talk')

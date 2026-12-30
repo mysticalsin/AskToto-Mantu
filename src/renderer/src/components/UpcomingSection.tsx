@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Calendar, RefreshCw } from 'lucide-react'
 import { InlineOrb } from './AgentStatus'
 import { localDay } from '@shared/brain-decision-labels'
@@ -43,8 +43,10 @@ function CompactEventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
 export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () => void }): JSX.Element {
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const dayOfList = useRef('')
 
   const load = useCallback(async (): Promise<void> => {
+    const today = localDay()
     setLoading(true)
     const settings = await window.toto.getSettings().catch(() => null)
     if (settings?.microsoftAuth === 'skipped') {
@@ -54,7 +56,9 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
     }
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     try {
-      setRes(await window.toto.calendarToday(tz))
+      const answer = await window.toto.calendarToday(tz)
+      if (answer.ok) dayOfList.current = today
+      setRes(answer)
     } catch {
       setRes({ ok: false, error: 'Calendar unavailable.' })
     } finally {
@@ -62,19 +66,23 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
     }
   }, [])
 
-  const [, lookAtClock] = useState(0)
-  useEffect(() => {
-    const timer = setInterval(() => lookAtClock((n) => n + 1), LOOK_AT_CLOCK_MS)
-    return () => clearInterval(timer)
-  }, [])
-
-  // The list is that of one day: after midnight it is read again.
-  const today = localDay()
   useEffect(() => {
     void load()
-  }, [load, today])
+  }, [load])
 
-  const showConnect = !loading && (!res?.ok || res?.needsConsent)
+  const [, lookAtClock] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      lookAtClock((n) => n + 1)
+      // After midnight it is another list. It is read until the calendar answers: just after a sleep it may not.
+      if (dayOfList.current && dayOfList.current !== localDay()) void load()
+    }, LOOK_AT_CLOCK_MS)
+    return () => clearInterval(timer)
+  }, [load])
+
+  // A calendar that does not answer just now is connected all the same.
+  const unreachable = !loading && !!res?.error && !res.needsConsent && res.error !== SIGN_IN_TO_ENABLE
+  const showConnect = !loading && !unreachable && (!res?.ok || res?.needsConsent)
   const events = res?.ok && res.events ? stillToCome(res.events, Date.now()) : []
 
   return (
@@ -84,7 +92,7 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
           {loading ? <InlineOrb kind="searching" /> : <RefreshCw size={10} />}
           Upcoming
         </div>
-        {!loading && res?.ok && (
+        {!loading && (res?.ok || unreachable) && (
           <button
             type="button"
             onClick={() => void load()}
@@ -97,6 +105,8 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
       </div>
       {res?.error === SIGN_IN_TO_ENABLE ? (
         <p className="px-2 py-1.5 text-[12px] text-[color:var(--color-ink-2)]">{SIGN_IN_TO_ENABLE}</p>
+      ) : unreachable ? (
+        <p className="px-2 py-1 text-[12px] text-[color:var(--color-ink-3)]">{res?.error}</p>
       ) : showConnect ? (
         <button
           type="button"

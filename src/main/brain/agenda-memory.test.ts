@@ -376,15 +376,15 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
   })
 
   it.each([
-    ['failed', null, true],
-    ['found nothing', [], false]
-  ])('asks the recording for its event when a later look at the calendar %s', async (_look, answer, linked) => {
+    ['failed', null],
+    ['found nothing', []]
+  ])('asks the recording for its event when a later look at the calendar %s', async (_look, answer) => {
     const [event] = weekly('2026-11-18T15:00:00Z')
     const id = agendaEventId(event)
     pinRecordingInvite(1, { operatorName: null, attendees: [], subject: event.subject, event: { id, data: event } })
     await syncAgendaMemoryIfDue(settings, async () => answer && only(answer), { force: true, nowMs })
     expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'a.md'), { event: id })).toEqual({
-      linked
+      linked: true
     })
     clearRecordingInvites()
   })

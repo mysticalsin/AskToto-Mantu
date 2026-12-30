@@ -13,8 +13,8 @@ export interface RecordingInvite {
   operatorName: string | null
   attendees: string[]
   subject: string | null
-  /** The calendar event, and the name it has in the calendar memory. */
-  event?: { id: string; data: CalendarEventWithAttendees }
+  /** The calendar event, and the name it has in the calendar memory. Without `data` once the event is private. */
+  event?: { id: string; data?: CalendarEventWithAttendees }
 }
 
 const INVITE_CAP = 50
@@ -64,12 +64,16 @@ export function pinRecordingInvite(startedAt: number, invite: RecordingInvite): 
   while (invites.size > INVITE_CAP) invites.delete(invites.keys().next().value!)
 }
 
-/** The calendar event of that name as the last recording that was booked as it saw it, and when that recording began.
- *  Known until the app is closed. */
-export function bookedEvent(id: string): { event: CalendarEventWithAttendees; at: number } | undefined {
-  let last: { event: CalendarEventWithAttendees; at: number } | undefined
-  for (const [at, { event }] of invites) if (event?.id === id) last = { event: event.data, at }
+/** The calendar event of that name as the last recording that was booked as it saw it. Known until the app is closed. */
+export function bookedEvent(id: string): CalendarEventWithAttendees | undefined {
+  let last: CalendarEventWithAttendees | undefined
+  for (const { event } of invites.values()) if (event?.id === id) last = event.data
   return last
+}
+
+/** The event of that name is private now, so what its recordings saw of it is not used any more. */
+export function hideBookedEvent(id: string): void {
+  for (const invite of invites.values()) if (invite.event?.id === id) invite.event = { id }
 }
 
 /** Whether that recording was booked at all, even on an invite its call window later ruled out. */
