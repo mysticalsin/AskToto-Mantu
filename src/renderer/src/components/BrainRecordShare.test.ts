@@ -131,7 +131,7 @@ describe('BrainRecordPage company share', () => {
     for (const [error, copy] of [
       [
         'invalid',
-        'There is no page for this record yet. In Settings, Intelligence, turn on Publish meeting intelligence and press Reorganize.'
+        'There is no page for this record yet. While Publish meeting intelligence is on, Reorganize in Settings, Intelligence writes it.'
       ],
       ['signed-out', 'Sign in to share a page.'],
       ['unavailable', 'Sharing is not set up on this computer.']

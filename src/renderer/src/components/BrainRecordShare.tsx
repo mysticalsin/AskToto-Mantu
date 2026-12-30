@@ -38,7 +38,7 @@ type Model =
 function previewMessage(error: string): string {
   if (error === 'refused') return 'This page cannot be shared.'
   if (error === 'invalid')
-    return 'There is no page for this record yet. In Settings, Intelligence, turn on Publish meeting intelligence and press Reorganize.'
+    return 'There is no page for this record yet. While Publish meeting intelligence is on, Reorganize in Settings, Intelligence writes it.'
   if (error === 'signed-out') return 'Sign in to share a page.'
   if (error === 'unavailable') return 'Sharing is not set up on this computer.'
   return 'Share is not available.'
