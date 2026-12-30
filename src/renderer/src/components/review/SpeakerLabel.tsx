@@ -92,7 +92,9 @@ export async function renameSavedSpeaker(
     .catch(() => ({ ok: false, error: 'Could not rename.' }))
   if (result.ok) {
     savedLinesChanged.notify()
-    for (const listener of speakerRenamed) listener(name, from)
+    // As the file writes it.
+    const written = RenameSpeakerPayloadSchema.shape.to.safeParse(to).data ?? to
+    for (const listener of speakerRenamed) listener(name, from, written)
   }
   return result
 }

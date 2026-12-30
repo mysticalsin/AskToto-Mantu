@@ -26,7 +26,7 @@ export const savedLinesChanged = {
 }
 
 /** Told of each speaker renamed in a saved meeting: the file's name and the name that was replaced. */
-export const speakerRenamed = new Set<(file: string, from: string) => void>()
+export const speakerRenamed = new Set<(file: string, from: string, to: string) => void>()
 
 // A summary written to the file carries owners the text on screen may not have yet.
 recapWritten.add(savedLinesChanged.notify)
@@ -101,8 +101,22 @@ export async function draftWithFileOwners(file: string, draft: string, opened: s
 }
 
 /**
+ * The text in an open editor after the file renamed voice `from` to `to`. A line the file still holds as it is (a
+ * quote) is left; every other line takes the new name, so saving does not write the old one back.
+ */
+function renamedInEditor(text: string, saved: string, from: string, to: string): string {
+  if (!/^Speaker \d+$/.test(from)) return text // the file renames a numbered voice only
+  const held = new Set(saved.split('\n'))
+  const label = new RegExp(`\\b(?:Them|Speaker) \\(${from}\\)|\\b${from}(?!\\d)`, 'g')
+  return text
+    .split('\n')
+    .map((line) => (held.has(line) ? line : line.replace(label, () => to)))
+    .join('\n')
+}
+
+/**
  * Keeps the summary on screen (`shown`, made from the text `base`) in step with its file. A speaker renamed in the file
- * is renamed in its summary too, so that text is taken as a saved edit is. While the summary is still being written
+ * is renamed in its summary too, so the page takes that text, and `follow` changes an open editor the same way. While the summary is still being written
  * after the meeting was left, this gives what to say: nothing may be edited from the cut copy on screen, and once it
  * has landed `reopen` reads the meeting again.
  */
@@ -112,20 +126,22 @@ export function useOwedRecap(
   shown: string,
   base: string | undefined,
   setEdited: (edited: { base: string; text: string }) => void,
-  onSaved: ((text: string) => void) | undefined
+  onSaved: ((text: string) => void) | undefined,
+  follow: (change: (text: string) => string) => void
 ): string | undefined {
-  const page = useRef({ shown, base, setEdited, onSaved })
-  page.current = { shown, base, setEdited, onSaved }
+  const page = useRef({ shown, base, setEdited, onSaved, follow })
+  page.current = { shown, base, setEdited, onSaved, follow }
   useEffect(() => {
     const file = savedPath?.split(/[\\/]/).pop()
     if (!file) return
     let open = true
-    const take = async (renamed: string, from: string): Promise<void> => {
+    const take = async (renamed: string, from: string, to: string): Promise<void> => {
       if (renamed !== file || !page.current.shown.includes(from)) return
       const saved = await window.toto.recallRead(file).catch(() => null)
       if (!open || !saved?.ok || !saved.recap) return
       const text = certainOwners(saved.recap, [])
       if (text === page.current.shown) return
+      page.current.follow((open) => renamedInEditor(open, text, from, to))
       page.current.setEdited({ base: page.current.base ?? '', text })
       page.current.onSaved?.(text)
     }

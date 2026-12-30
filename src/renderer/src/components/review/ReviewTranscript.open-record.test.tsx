@@ -241,13 +241,14 @@ describe('the summary on screen after a speaker is renamed in the saved meeting'
   function page(savedPath: string) {
     const setEdited = vi.fn()
     const onSaved = vi.fn()
+    const follow = vi.fn()
     const recallRead = vi.fn(async () => ({ ok: true, recap: after }))
     vi.stubGlobal('window', { toto: { recallRead, renameSavedSpeaker: vi.fn(async () => ({ ok: true })) } })
     function Summary(): null {
-      useOwedRecap(savedPath, false, before, before, setEdited, onSaved)
+      useOwedRecap(savedPath, false, before, before, setEdited, onSaved, follow)
       return null
     }
-    return { setEdited, onSaved, recallRead, screen: mountComponent(Summary, {}) }
+    return { setEdited, onSaved, follow, recallRead, screen: mountComponent(Summary, {}) }
   }
 
   it('is the text the file holds, without opening the page again', async () => {
@@ -256,6 +257,19 @@ describe('the summary on screen after a speaker is renamed in the saved meeting'
     await screen.settle()
     expect(setEdited.mock.calls).toEqual([[{ base: before, text: after }]])
     expect(onSaved.mock.calls).toEqual([[after]])
+  })
+
+  it('is changed in an open editor too, so saving does not write the old name back', async () => {
+    const { follow, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
+    await screen.settle()
+    const change = follow.mock.calls[0]?.[0] as ((text: string) => string) | undefined
+    // The editor as opened and untouched is what the file holds now.
+    expect(change?.(before)).toBe(after)
+    // A line the person typed keeps their words and takes the new name; another number is another voice.
+    expect(change?.(`${before}\nAsk Them (Speaker 2), not Speaker 20.`)).toBe(
+      `${after}\nAsk Ada Quill, not Speaker 20.`
+    )
   })
 
   it('is left alone for another meeting and for a name it does not hold', async () => {

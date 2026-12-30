@@ -40,7 +40,8 @@ voice of the meeting already has that name: then Métis asks, naming both, becau
 no undo. The chips have a light background, so they do not read as part of the label.
 
 The file renames the voice in its summary too where the summary used its number ("Speaker 2"). The page shows that
-saved text at once, so the summary, the record and the transcript agree.
+saved text at once, so the summary, the record and the transcript agree. An open summary editor takes the new name too,
+also on the lines the person has changed, so Save does not write the old one back.
 
 ## A confidential meeting
 

@@ -348,13 +348,18 @@ export const Review = memo(function Review({
     !coldCall.coaching?.streaming
   const announcement = useRecapAnnouncement(!!recap?.streaming, recapText, !!recap?.error)
 
+  const recapBaseRef = useRef('') // the summary as the editor opened it: owners may be gained while it is open
   const owed = useOwedRecap(
     savedPath,
     isPastMeeting && onOpenPastMeeting,
     recapText,
     recap?.text,
     setEditedRecap,
-    onRecapSaved
+    onRecapSaved,
+    (change) => {
+      recapBaseRef.current = change(recapBaseRef.current)
+      setRecapDraft(change)
+    }
   )
   const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving && !owed
   const changeRecap = (change: (text: string) => string): void =>
@@ -371,7 +376,6 @@ export const Review = memo(function Review({
       onUpdateRecap,
       onRecapSaved
     })
-  const recapBaseRef = useRef('') // the summary as the editor opened it: owners may be gained while it is open
   const recapDirty = editingRecap && keepGainedOwners(recapDraft, recapBaseRef.current, recapText) !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
