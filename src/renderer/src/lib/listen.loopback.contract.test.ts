@@ -251,6 +251,24 @@ describe('MQA-267: loopback acquisition keeps rendered system audio unprocessed'
 })
 
 describe('MQA-268: owned audio channels preserve the limiter graph and serialized recovery', () => {
+  it('lets only the call audio follow a quieter voice at once, never the microphone', async () => {
+    vi.stubGlobal('AudioContext', FakeAudioContext)
+    vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode)
+    FakeAudioContext.actualSampleRate = 16000
+    const host = channelHost()
+    const channels = createListenAudioChannels(() => host)
+
+    await expect(channels.open('them', fakeStream(fakeTrack()), 1)).resolves.toBe(true)
+    await expect(channels.open('you', fakeStream(fakeTrack()), 1)).resolves.toBe(true)
+
+    const options = (speaker: 'you' | 'them'): unknown =>
+      (channels.current[speaker]?.worklet as unknown as FakeAudioWorkletNode).options.processorOptions
+    expect(options('them')).toEqual({ sourceSampleRate: 16000, followQuieter: true })
+    expect(options('you')).toEqual({ sourceSampleRate: 16000 })
+    channels.close('them')
+    channels.close('you')
+  })
+
   it('passes the actual source rate to the worklet and admits only 16 kHz audio callbacks', async () => {
     vi.stubGlobal('AudioContext', FakeAudioContext)
     vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode)

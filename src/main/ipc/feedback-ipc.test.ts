@@ -75,7 +75,7 @@ async function harness(
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, status: 'received' }), { status: 200 }))
   let now = 1_700_000_000_000
   let enroll = overrides.enroll ?? 'enrolled'
-  registerFeedbackIpc({
+  const feedback = registerFeedbackIpc({
     ipcMain: { handle: (channel: string, handler: unknown) => handlers.set(channel, handler as Handler) },
     assertMainWindow,
     requireAuth: () => overrides.auth !== false,
@@ -119,6 +119,7 @@ async function harness(
     exportDirectory,
     audit,
     fetchImpl,
+    drain: feedback.drain,
     setEnroll: (value: 'unenrolled' | 'enrolled' | 'revoked') => {
       enroll = value
     },
@@ -206,8 +207,10 @@ describe('feedback IPC', () => {
     const bad = await h.call(FEEDBACK_IPC.preview, { ...draft, draftId: began.draftId, path: '/tmp/secret' })
     expect(bad.ok).toBe(false)
 
-    const revoked = await harness({ enroll: 'revoked' })
+    const revoked = await harness({ enroll: 'revoked', localTicketDispatch: vi.fn() })
     const beganRevoked = await revoked.call(FEEDBACK_IPC.begin)
+    // The form offers no Send that send() would then refuse.
+    expect(beganRevoked).toMatchObject({ availability: { transport: 'none' } })
     const result = await revoked.call(FEEDBACK_IPC.send, { ...draft, draftId: beganRevoked.draftId })
     expect(result).toMatchObject({ ok: false, status: 'cancelled' })
     expect(revoked.fetchImpl).not.toHaveBeenCalled()
@@ -304,25 +307,45 @@ describe('feedback IPC', () => {
     expect(h.audit).toHaveBeenCalledWith('feedback.send', expect.objectContaining({ queued: false }))
   })
 
-  it('also dispatches local ticket receipt best-effort when enrolled in Operator', async () => {
-    const dispatch = vi.fn(async () => ({
-      ok: true,
-      ticketId: 'MFB-22222222',
-      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
-    }))
-    const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
+  it('opens no mail for a report the Operator service took or holds, and one for a report it refused', async () => {
+    for (const [status, expected, openDraft] of [
+      [200, { ok: true, status: 'sent', ticketId: 'MFB-22222222', delivery: 'operator' }, false],
+      [503, { ok: true, status: 'queued', ticketId: 'MFB-22222222', delivery: 'operator' }, false],
+      [400, { ok: true, status: 'sent', ticketId: 'MFB-22222222', delivery: 'mailto', mailtoUrl: 'mailto:x' }, true]
+    ] as const) {
+      const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222', mailtoUrl: 'mailto:x' }))
+      const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
+      h.fetchImpl.mockResolvedValueOnce(new Response('{}', { status }))
+      const began = await h.call(FEEDBACK_IPC.begin)
+      expect(began).toMatchObject({ ok: true, availability: { transport: 'operator' } })
+      const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
+      expect(sent).toEqual(expected)
+      expect(dispatch).toHaveBeenCalledWith(expect.anything(), expect.any(String), null, openDraft)
+    }
+  })
+
+  it('opens the mail draft when the service refuses a report that was queued, never during a meeting', async () => {
+    let active = false
+    const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222' }))
+    const h = await harness({ localTicketDispatch: dispatch, captureActive: () => active })
+    h.fetchImpl.mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    h.fetchImpl.mockResolvedValueOnce(new Response('{}', { status: 403 }))
     const began = await h.call(FEEDBACK_IPC.begin)
-    expect(began).toMatchObject({ ok: true, availability: { transport: 'operator' } })
-    const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
-    expect(sent).toEqual({
-      ok: true,
-      status: 'sent',
-      ticketId: 'MFB-22222222',
-      delivery: 'operator',
-      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
-    })
+    const input = { ...draft, draftId: began.draftId, includeScreenshot: false }
+    await expect(h.call(FEEDBACK_IPC.send, input)).resolves.toMatchObject({ status: 'queued' })
+    h.setNow(1_700_000_000_000 + 2 * 60 * 60 * 1000)
+    active = true
+    await h.drain()
     expect(h.fetchImpl).toHaveBeenCalledOnce()
-    expect(dispatch).toHaveBeenCalledOnce()
+    active = false
+    await h.drain()
+    expect(dispatch).toHaveBeenCalledTimes(2)
+    expect(dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reportId: '22222222-2222-4222-8222-222222222222' }),
+      expect.any(String),
+      null,
+      true
+    )
   })
 
   describe('diagnostics zip', () => {

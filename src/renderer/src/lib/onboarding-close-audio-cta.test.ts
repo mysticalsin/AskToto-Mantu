@@ -102,9 +102,9 @@ describe('closing onboarding hard-stops the Goldberg Aria', () => {
     expect(v2.indexOf('haltAllOnboardingAudio()')).toBeLessThan(v2.indexOf('onboardingDone: true'))
 
     const replay = settings.slice(settings.indexOf('const replayOnboarding = async'))
-    expect(replay.indexOf('const saved = await patch({ onboardingDone: false })')).toBeGreaterThan(-1)
+    expect(replay.indexOf('const saved = await window.toto.setSettings({ onboardingDone: false })')).toBeGreaterThan(-1)
     expect(replay.indexOf('haltAllOnboardingAudio()')).toBeGreaterThan(-1)
-    expect(replay.indexOf('const saved = await patch({ onboardingDone: false })')).toBeLessThan(
+    expect(replay.indexOf('const saved = await window.toto.setSettings({ onboardingDone: false })')).toBeLessThan(
       replay.indexOf('haltAllOnboardingAudio()')
     )
     expect(replay.indexOf('haltAllOnboardingAudio()')).toBeLessThan(replay.indexOf('window.toto.onboardingEnter()'))
@@ -193,10 +193,10 @@ describe('closing onboarding hard-stops the Goldberg Aria', () => {
     expect(exit.indexOf('lockOnboardingAudioInRenderer(win)')).toBeLessThan(exit.indexOf('leaveExclusiveOsFullscreen'))
 
     const replay = settings.slice(settings.indexOf('const replayOnboarding = async'))
-    expect(replay.indexOf('const saved = await patch({ onboardingDone: false })')).toBeGreaterThan(-1)
+    expect(replay.indexOf('const saved = await window.toto.setSettings({ onboardingDone: false })')).toBeGreaterThan(-1)
     expect(replay.indexOf('unlockOnboardingAudio()')).toBeGreaterThan(-1)
     expect(replay.indexOf('haltAllOnboardingAudio()')).toBeLessThan(replay.indexOf('unlockOnboardingAudio()'))
-    expect(replay.indexOf('const saved = await patch({ onboardingDone: false })')).toBeLessThan(
+    expect(replay.indexOf('const saved = await window.toto.setSettings({ onboardingDone: false })')).toBeLessThan(
       replay.indexOf('unlockOnboardingAudio()')
     )
     expect(replay.indexOf('unlockOnboardingAudio()')).toBeLessThan(replay.indexOf('window.toto.onboardingEnter()'))

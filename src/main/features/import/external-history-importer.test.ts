@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +9,7 @@ import {
   parseDictationSqliteArchive,
   scanZoomRecordings
 } from './external-history-importer'
+import { sweepDictationDatabaseCopies } from './read-dictation-database'
 
 /** Names a listing shows as plain files although they cannot be read, as a cloud-only file does while offline. */
 const unreadable = vi.hoisted(() => new Set<string>())
@@ -181,7 +183,7 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     expect(first.errors).toEqual([])
     expect(first.scanned).toBe(3)
     expect(first.items).toHaveLength(1)
-    expect(first.skipped).toBe(2)
+    expect(first).toMatchObject({ skipped: 1, empty: 1 })
     expect(first.items[0]).toMatchObject({
       text: 'Send the Q4 forecast before 5 PM.',
       rawText: 'send the q four forecast before five pm',
@@ -194,7 +196,7 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     const existingHashes = new Set(first.items.map((item) => item.contentHash))
     const directRepeat = parseDictationSqliteArchive(rows, { existingHashes })
     expect(directRepeat.items).toEqual([])
-    expect(directRepeat.skipped).toBe(3)
+    expect(directRepeat).toMatchObject({ skipped: 2, empty: 1 })
   })
 
   it('imports JSON and CSV external dictation archives cleanly', async () => {
@@ -222,5 +224,43 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     expect(csvRes.items).toHaveLength(1)
     expect(csvRes.items[0].text).toBe('Reviewed budget, approved phase 2.')
     expect(csvRes.items[0].appName).toBe('Notes')
+  })
+})
+
+describe('the time of a dictation row', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const read = (timestamp: unknown) => parseDictationSqliteArchive([{ text: 'Words.', timestamp }]).items[0]!
+
+  it.each(['0', 0, '20261105'])('takes %j for no time, and still knows the row as it was hashed before', (value) => {
+    const entry = read(value)
+    expect(entry.createdAt).toBeUndefined()
+    const seconds = new Date(Number(value) * 1000).toISOString()
+    expect(entry.contentHash).toBe(
+      createHash('sha256').update(`external-dictation-archive\0${seconds}\0Words.\0`).digest('hex')
+    )
+  })
+
+  it('keeps a date without a time of day on that day, west of Greenwich too', () => {
+    vi.stubEnv('TZ', 'America/Toronto')
+    expect(read('2026-11-05').createdAt).toBe('2026-11-05T05:00:00.000Z')
+  })
+})
+
+describe('a database copy left behind by a quit', () => {
+  it('is removed at the next start, and nothing else is', async () => {
+    const dir = await makeTempDir()
+    const hourAgo = new Date(Date.now() - 3_600_000)
+    for (const name of ['metis-dictation-db-old', 'metis-dictation-db-now', 'someone-else']) {
+      await mkdir(join(dir, name))
+      await writeFile(join(dir, name, 'archive.sqlite'), 'rows')
+      if (name !== 'metis-dictation-db-now') await utimes(join(dir, name), hourAgo, hourAgo)
+    }
+
+    await sweepDictationDatabaseCopies(dir)
+
+    expect((await readdir(dir)).sort()).toEqual(['metis-dictation-db-now', 'someone-else'])
   })
 })

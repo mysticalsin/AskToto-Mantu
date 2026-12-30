@@ -2,6 +2,8 @@ import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { IncrementalMeetingRecordSchema } from '@shared/incremental-meeting'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { accountScope } from '../../account-settings'
+import { formerLocalOwner } from '../../infra/storage/local-owner'
 import type { ContentKeyUnwrapResult, WrappedKeyFileReadResult } from '../../infra/security/content-key-wrap'
 import { createStorageGateway } from '../../infra/storage/gateway'
 import { MEETING_JOURNAL_ID, resolveMeetingJournalRoot } from '../../infra/storage/meeting-journal-purge'
@@ -113,9 +115,14 @@ export function lineIdentityKey(line: TranscriptLine): string | null {
   return `cloud:${speech.captureId}:${speech.captureGeneration}:${stream.generation}:${stream.track}:${stream.epoch}:${index}`
 }
 
-/** The owners a journal at launch may belong to: whoever is signed in now, then a signed-out meeting. */
+/**
+ * The owners a journal at launch may belong to: whoever is signed in now, then (for the holder of the existing data)
+ * the local single user of the time without a sign-in, then a signed-out meeting.
+ */
 export function ownerCandidates(currentOwnerKey: string | null): Array<string | null> {
-  return currentOwnerKey ? [currentOwnerKey, null] : [null]
+  if (!currentOwnerKey) return [null]
+  const former = formerLocalOwner(accountScope(), currentOwnerKey)
+  return former ? [currentOwnerKey, former.ownerKey, null] : [currentOwnerKey, null]
 }
 
 /** Opens one journal's store read-only. The caller releases it by calling `storage.dispose()`. */

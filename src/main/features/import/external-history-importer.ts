@@ -45,7 +45,8 @@ export interface ImportedDictationEntry {
   contentHash: string
   text: string
   rawText?: string
-  createdAt: string
+  /** When it was dictated; absent for a row whose time is missing or unreadable. */
+  createdAt?: string
   appName?: string
   language?: string
   durationMs?: number
@@ -55,13 +56,27 @@ export interface ImportedDictationEntry {
 export interface ImportBatchResult<T> {
   items: T[]
   skipped: number
-  /** Files with no words in them: neither imported nor already imported. */
+  /** Files or archive rows with no words in them: neither imported nor already imported. */
   empty?: number
+  /** Recordings with audio and no transcript or chat: not imported, and tried again next time. */
+  untranscribed?: number
   scanned: number
   errors: string[]
 }
 
-export type DictationSqliteReader = (filePath: string) => Promise<readonly Record<string, unknown>[]>
+/** The dictation rows of a database, or null when it has no table of them. */
+export type DictationSqliteReader = (filePath: string) => Promise<readonly Record<string, unknown>[] | null>
+
+/** The names a row or a database column may carry each value under, the preferred one first. */
+export const DICTATION_FIELDS = {
+  text: ['formattedText', 'formatted_text', 'text', 'transcript', 'content', 'body', 'asrText', 'asr_text'],
+  rawText: ['asrText', 'asr_text', 'rawText', 'raw_text'],
+  createdAt: ['timestamp', 'createdAt', 'created_at', 'date', 'recorded_at'],
+  appName: ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'],
+  language: ['language', 'lang'],
+  durationMs: ['durationMs', 'duration_ms'],
+  durationSec: ['duration', 'duration_seconds']
+} as const
 
 const TRANSCRIPT_EXTS = new Set(['.md', '.txt', '.vtt', '.srt'])
 const ZOOM_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T_](\d{2})\.(\d{2})\.(\d{2})(?:\s+(.+))?$/
@@ -156,6 +171,8 @@ export async function scanZoomRecordings(
   const seen = new Set<string>(options.existingHashes ?? [])
   const maxDepth = options.maxDepth ?? 2
   let skipped = 0
+  let empty = 0
+  let untranscribed = 0
   let scanned = 0
 
   async function walk(dirPath: string, depth: number): Promise<void> {
@@ -207,7 +224,11 @@ export async function scanZoomRecordings(
       const title = titled(match ? (match[5] ?? '').trim() || match[1]! : folderName.trim(), 'Zoom Recording')
       const contentHash = sha256(['zoom-meeting', folderName, audioSize, transcriptText, chatText])
       if (seen.has(contentHash)) skipped += 1
-      else {
+      else if (!transcriptText && !chatText) {
+        // No words to save. The hash is not kept, so a transcript added later is imported.
+        if (resolvedAudio) untranscribed += 1
+        else empty += 1
+      } else {
         seen.add(contentHash)
         items.push({
           id: `zoom-${contentHash.slice(0, 16)}`,
@@ -232,7 +253,7 @@ export async function scanZoomRecordings(
   }
 
   await walk(rootDir, 0)
-  return { items, skipped, scanned, errors }
+  return { items, skipped, empty, untranscribed, scanned, errors }
 }
 
 function extractTitleFromText(text: string, fallbackStem: string): string {
@@ -319,7 +340,7 @@ function pickString(row: Record<string, unknown>, keys: readonly string[]): stri
   return undefined
 }
 
-function parseTimestampIso(value: unknown): string {
+function parseTimestampIso(value: unknown): string | undefined {
   const num =
     typeof value === 'number'
       ? value
@@ -334,13 +355,26 @@ function parseTimestampIso(value: unknown): string {
     const parsed = Date.parse(value.trim())
     if (!Number.isNaN(parsed)) return new Date(parsed).toISOString()
   }
-  return new Date(0).toISOString()
+  return undefined
 }
 
+// No dictation program is older than this: a smaller number (0 for "no time", 20261105 read as seconds) is no time.
+const EARLIEST_DICTATION_MS = Date.UTC(2000, 0, 1)
+
+/** The time to show for a row. A date with no time of day is that day where the person is, not midnight in UTC. */
+function dictatedAt(value: unknown, iso: string | undefined): string | undefined {
+  if (!iso || Date.parse(iso) < EARLIEST_DICTATION_MS) return undefined
+  const day = typeof value === 'string' ? value.trim() : ''
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00`).toISOString() : iso
+}
+
+const firstValue = (row: Record<string, unknown>, keys: readonly string[]): unknown =>
+  keys.map((key) => row[key]).find((value) => value !== undefined && value !== null)
+
 function parseDurationMs(row: Record<string, unknown>): number | undefined {
-  const msVal = Number(row.durationMs ?? row.duration_ms)
+  const msVal = Number(firstValue(row, DICTATION_FIELDS.durationMs))
   if (Number.isFinite(msVal) && msVal >= 0) return Math.round(msVal)
-  const secVal = Number(row.duration ?? row.duration_seconds)
+  const secVal = Number(firstValue(row, DICTATION_FIELDS.durationSec))
   return Number.isFinite(secVal) && secVal >= 0 ? Math.round(secVal * 1000) : undefined
 }
 
@@ -352,28 +386,23 @@ export function parseDictationSqliteArchive(
   const items: ImportedDictationEntry[] = []
   const seen = new Set<string>(options.existingHashes ?? [])
   let skipped = 0
+  let empty = 0
 
   for (const row of rows) {
-    const text = pickString(row, [
-      'formattedText',
-      'formatted_text',
-      'text',
-      'transcript',
-      'content',
-      'body',
-      'asrText',
-      'asr_text'
-    ])
+    const text = pickString(row, DICTATION_FIELDS.text)
     if (!text) {
-      skipped += 1
+      empty += 1
       continue
     }
-    const rawText = pickString(row, ['asrText', 'asr_text', 'rawText', 'raw_text'])
-    const createdAt = parseTimestampIso(row.timestamp ?? row.createdAt ?? row.created_at ?? row.date ?? row.recorded_at)
-    const appName = pickString(row, ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'])
-    const language = pickString(row, ['language', 'lang'])
+    const rawText = pickString(row, DICTATION_FIELDS.rawText)
+    const time = firstValue(row, DICTATION_FIELDS.createdAt)
+    const readIso = parseTimestampIso(time)
+    const createdAt = dictatedAt(time, readIso)
+    const appName = pickString(row, DICTATION_FIELDS.appName)
+    const language = pickString(row, DICTATION_FIELDS.language)
     const durationMs = parseDurationMs(row)
-    const contentHash = sha256(['external-dictation-archive', createdAt, text])
+    // Hashed on the time as it was always read, the epoch for none, so a row imported before is still known.
+    const contentHash = sha256(['external-dictation-archive', readIso ?? new Date(0).toISOString(), text])
     if (seen.has(contentHash)) {
       skipped += 1
       continue
@@ -384,14 +413,14 @@ export function parseDictationSqliteArchive(
       contentHash,
       text,
       ...(rawText && rawText !== text ? { rawText } : {}),
-      createdAt,
+      ...(createdAt ? { createdAt } : {}),
       ...(appName ? { appName } : {}),
       ...(language ? { language } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
       source: 'external-dictation-archive'
     })
   }
-  return { items, skipped, scanned: rows.length, errors: [] }
+  return { items, skipped, empty, scanned: rows.length, errors: [] }
 }
 
 function parseCsvRows(raw: string): Record<string, unknown>[] {
@@ -442,7 +471,16 @@ export async function importDictationArchive(
           scanned: 0,
           errors: ['No SQLite reader is configured for external dictation database (flow.sqlite) imports.']
         }
-      return parseDictationSqliteArchive(await sqliteReader(filePath), options)
+      const refused = (why: string): ImportBatchResult<ImportedDictationEntry> => ({
+        items: [],
+        skipped: 0,
+        scanned: 0,
+        errors: [`${basename(filePath)} ${why}`]
+      })
+      const rows = await sqliteReader(filePath).catch(() => undefined)
+      if (rows === undefined) return refused('could not be read. It may be damaged, locked or not a database.')
+      if (rows === null) return refused('holds no table of dictations.')
+      return parseDictationSqliteArchive(rows, options)
     }
     const raw = await readFile(filePath, 'utf8')
     if (ext === '.json') {
@@ -469,6 +507,8 @@ export async function importDictationArchive(
       errors: [`Unsupported external dictation archive format: ${ext || 'unknown'}`]
     }
   } catch (error) {
-    return { items: [], skipped: 0, scanned: 0, errors: [`Could not import ${filePath}: ${errMsg(error)}`] }
+    // The card shows this as it stands: the file's name, and none of the parser's words or folders.
+    const why = error instanceof SyntaxError ? ' It is not a complete JSON file.' : ''
+    return { items: [], skipped: 0, scanned: 0, errors: [`${basename(filePath)} could not be read.${why}`] }
   }
 }

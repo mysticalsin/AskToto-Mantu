@@ -315,6 +315,8 @@ export function createListenAudioChannels(
         channelInterpretation: 'speakers',
         processorOptions: {
           sourceSampleRate: context.sampleRate,
+          // Never the microphone: after the user's own voice, the far end's echo must stay too quiet to transcribe.
+          ...(speaker === 'them' ? { followQuieter: true } : {}),
           ...(spool ? { spool: true } : {}),
           ...(readBridgedDeviceTier() === 'ultra-low-end' ? { skipPartials: true } : {})
         }

@@ -264,14 +264,6 @@ export function SmartDictationPanel({
         managedChip={managed}
       />
       <ToggleRow
-        label="Recover interrupted clips"
-        on={dictation.clipRecovery !== false}
-        onChange={(v) => patch({ voiceActions: { clipRecovery: v } })}
-        disabled={managedKeys.includes('voiceActions') || disabled}
-        describedBy={describedBy}
-        managedChip={managed}
-      />
-      <ToggleRow
         label="Voice insights"
         on={dictation.voiceInsights !== false}
         onChange={(v) => patch({ voiceActions: { voiceInsights: v } })}

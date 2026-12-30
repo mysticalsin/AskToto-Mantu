@@ -80,8 +80,19 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
   const toggleClient = (clientId: McpClientId, installed: boolean): void => {
     void runAction(async () => {
       const res = installed ? await api!.mcpUninstallClient(clientId) : await api!.mcpInstallClient(clientId)
-      if (res.ok) setMcp(res.status)
-      else setNotice('Could not update client configuration.')
+      if (res.ok) {
+        setMcp(res.status)
+        return
+      }
+      // Say which file was not changed, and why, from a fresh look at it.
+      const after = await api!.mcpStatus()
+      if (after.ok) setMcp(after.status)
+      const client = after.ok ? after.status.clients.find((c) => c.id === clientId) : undefined
+      setNotice(
+        client
+          ? `Could not change ${client.configPath}. ${client.detail ?? 'Check that Métis may write to this file.'}`
+          : 'Could not update client configuration.'
+      )
     })
   }
 

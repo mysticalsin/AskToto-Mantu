@@ -194,6 +194,34 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(revealLogFile).not.toHaveBeenCalled()
   })
 
+  it('keeps the ticket folder and opens no mail when no draft is wanted', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'metis-ticket-no-draft-'))
+    dirs.push(root)
+    const openExternal = vi.fn(async (_url: string) => undefined)
+    const openEmlDraft = vi.fn(async () => true)
+    const revealLogFile = vi.fn()
+    const report = sampleReport()
+
+    const result = await dispatchFeedbackTicketAndEmail(
+      report,
+      JSON.stringify(report),
+      {
+        userDataPath: join(root, 'userData'),
+        downloadsPath: join(root, 'Downloads'),
+        openExternal,
+        openEmlDraft,
+        revealLogFile
+      },
+      null,
+      false
+    )
+
+    expect((await stat(result.diagnosticsLogPath)).isFile()).toBe(true)
+    expect(openEmlDraft).not.toHaveBeenCalled()
+    expect(openExternal).not.toHaveBeenCalled()
+    expect(revealLogFile).not.toHaveBeenCalled()
+  })
+
   describe('diagnostics zip', () => {
     const ZIP_NAME = 'diagnostics-MFB-A1B2C3D4.zip'
     const zipBytes = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('zip-body-'.repeat(60))])

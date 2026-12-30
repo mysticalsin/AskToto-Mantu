@@ -154,6 +154,22 @@ describe('LocalToolsSection', () => {
     expect(card.text()).toContain('Installed')
   })
 
+  it('names the file and the reason when a program cannot be set up', async () => {
+    const api = createApi()
+    const status = makeMcpStatus(true, false)
+    status.clients[0] = { ...status.clients[0]!, detail: 'Métis cannot read it as JSON, so it was left as it is.' }
+    api.mcpStatus = vi.fn(async () => ({ ok: true as const, status }))
+    api.mcpInstallClient = vi.fn(async () => ({ ok: false as const, error: 'call_failed' as const }))
+    const card = track(mountComponent(LocalToolsSection, { api }))
+    await card.settle()
+
+    buttonByText(card, 'Claude Code').props.onClick()
+    await card.settle()
+    expect(card.text()).toContain(
+      'Could not change /Users/test/.claude.json. Métis cannot read it as JSON, so it was left as it is.'
+    )
+  })
+
   it('says a program with an old key must be installed again, and a press installs it', async () => {
     const api = createApi()
     const status = makeMcpStatus(true, true)
