@@ -15,7 +15,13 @@ export const WARNINGS: Readonly<Record<SpeechModelProblem, string>> = {
   disk: 'Not enough free disk space',
   'language-detection': 'Choose a language: this model cannot detect it',
   language: 'Does not cover your language',
-  component: 'Cannot run on this computer. Whisper does the meetings.'
+  component: 'Cannot run on this computer.'
+}
+
+/** A card's warning. Whisper is named only where it does this model's meetings. */
+export function warningOf(card: Pick<SpeechModelCard, 'problem' | 'whisperStandsIn'>): string | undefined {
+  if (!card.problem) return undefined
+  return card.whisperStandsIn ? `${WARNINGS[card.problem]} Whisper does the meetings.` : WARNINGS[card.problem]
 }
 
 function status(card: SpeechModelCard): string {
@@ -86,7 +92,7 @@ export function SpeechModelCardList({
             <span>
               {status(card)} · {coverage(card.languages)}
             </span>
-            {card.problem ? <span>{WARNINGS[card.problem]}</span> : null}
+            {card.problem ? <span>{warningOf(card)}</span> : null}
           </div>
           <div className="flex gap-2">
             {card.update && card.state !== 'downloading' ? (
@@ -95,6 +101,8 @@ export function SpeechModelCardList({
             {ACTIONS[card.state]
               // Parakeet ships or downloads as its own pack: it is not removed from here.
               .filter(([, action]) => action !== 'remove' || card.id !== 'parakeet-v3')
+              // Nothing to fetch or use where it cannot run; its files can still be removed.
+              .filter(([, action]) => card.problem !== 'component' || (action !== 'download' && action !== 'use'))
               .map(([label, action]) => (
                 <TextButton key={action} onClick={() => onAction(action, card)}>
                   {action === 'remove' && removing === card.id ? 'Confirm removal' : label}

@@ -158,6 +158,7 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
         progress: progress ?? 0,
         picked: row.id === picked,
         problem: dead[index] ? 'component' : speechModelProblems(row, input)[0],
+        ...(dead[index] && !cloud && row.engine === wanted ? { whisperStandsIn: true } : {}),
         ...(error ? { error } : {}),
         ...(parakeet?.update ? { update: true } : {})
       }
@@ -267,6 +268,8 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     const locked = deps.lockedEngine()
     if (locked && row.engine !== locked) return
     const tier = deps.tier(row)
+    // Nothing is fetched or selected for a model that cannot run here.
+    if ((action === 'download' || action === 'use') && (await deps.runnable?.(row)) === false) return
     if (action === 'download') return download(row)
     if (action === 'remove') return remove(row)
     if (action === 'cancel') {

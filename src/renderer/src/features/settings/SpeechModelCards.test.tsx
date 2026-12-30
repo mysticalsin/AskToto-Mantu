@@ -45,3 +45,16 @@ describe('a model with a long list of languages', () => {
     expect(render({ languages: ['en', 'fr'] })).toContain('EN, FR')
   })
 })
+
+describe('a model that cannot run on this computer', () => {
+  it('offers no download and names Whisper only for the chosen engine', () => {
+    const other = render({ id: 'tinyasr-v1', problem: 'component' })
+    expect(other).toContain('Cannot run on this computer.')
+    expect(other).not.toContain('Whisper does the meetings.')
+    expect(other).not.toContain('Download</')
+    const chosen = render({ id: 'tinyasr-v1', problem: 'component', state: 'ready', whisperStandsIn: true })
+    expect(chosen).toContain('Whisper does the meetings.')
+    expect(chosen).toContain('Remove')
+    expect(chosen).not.toContain('>Use<')
+  })
+})

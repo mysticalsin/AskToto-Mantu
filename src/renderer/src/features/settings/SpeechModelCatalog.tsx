@@ -12,7 +12,7 @@ import { SPEECH_MODELS, type SpeechModelId } from '@shared/speech-model-table'
 import { isWindows } from '../../lib/keys'
 import { tinyAsrCardOf, tinyAsrDownloadSize, tinyAsrOnDisk } from '../../lib/listen-tinyasr'
 import { refreshSpeechTierState, useSpeechTierState } from './speech-tier-store'
-import { WARNINGS } from './SpeechModelCards'
+import { WARNINGS, warningOf } from './SpeechModelCards'
 
 export type SpeechCatalogSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
   Partial<Pick<PublicSettings, 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
@@ -233,7 +233,8 @@ export function SpeechModelCatalog({
       title: 'TinyASR',
       meta: [`${TINYASR_LANGUAGES.length} languages`, tinySize, 'Apache-2.0'].filter(Boolean).join(' · '),
       desc: `Telegram's small speech model. ${tinyOff ?? tinyState}`.trim(),
-      ...(tiny?.problem ? { warning: WARNINGS[tiny.problem] } : {}),
+      ...(tiny?.problem ? { warning: warningOf(tiny) } : {}),
+      disabled: tiny?.problem === 'component',
       ...(tinyPct !== undefined ? { downloadingPct: tinyPct } : {})
     },
     {

@@ -15,8 +15,9 @@ on-device engines: live meetings, dictation, voice commands, voice memos and imp
 - An existing installation keeps the engine it has.
 - A company can lock `asrEngine` to `tinyasr`, or to any other value to rule it out. The cards then say "Your
   organization manages this".
-- Where the addon is missing, the TinyASR cards say "Cannot run on this computer. Whisper does the meetings."
-  and nothing is downloaded for it.
+- Where TinyASR cannot run (no addon, or it or a file did not load), its cards say "Cannot run on this computer.",
+  with "Whisper does the meetings." when it is the chosen engine. Nothing is downloaded for it, its engine button is
+  off, and only Remove is offered.
 
 ## Who gets it by itself
 
