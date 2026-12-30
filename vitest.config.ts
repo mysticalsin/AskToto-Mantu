@@ -3,7 +3,7 @@ import { join, resolve } from 'path'
 import { defineConfig } from 'vitest/config'
 import { createHermeticSandbox, hermeticEnv } from './scripts/hermetic/sandbox-env.mjs'
 
-// W0-HERMETIC / MQA-348 — every test worker gets a fresh, empty home directory. Production code derives
+// W0-HERMETIC / MQA-348 — every run gets a fresh, empty home directory. Production code derives
 // real user locations from the home directory (detectOneDrive → ~/Library/CloudStorage/OneDrive-*, then
 // the one-time "AskToto Meetings" copy-forward into "Métis Meetings"), so a test that never pins a
 // meetings folder was reading and WRITING the developer's real OneDrive meeting store. Under the sandbox
@@ -125,6 +125,7 @@ const vitestConfig = defineConfig({
     testTimeout: 30_000,
     hookTimeout: 30_000,
     env: hermeticHomeEnv,
+    setupFiles: ['src/test-helpers/own-folders.setup.ts'],
     ...ciRootReporterOptions,
     coverage: {
       provider: 'v8',

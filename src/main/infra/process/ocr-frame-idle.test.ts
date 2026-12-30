@@ -72,6 +72,24 @@ describe('OCR frame helper stays warm while reads come, and goes away when they 
     parent.stop()
   })
 
+  it('rest() during a read is kept: the helper goes once that read and its second pass are through', async () => {
+    vi.useFakeTimers()
+    const { fork, state } = answeringFork()
+    const parent = createOcrFrameParent({ fork, idleMs: 120_000 })
+    const running = parent.readText('QUJD')
+    parent.rest()
+    await expect(running).resolves.toBe('ok')
+    await expect(parent.readText('QUJD')).resolves.toBe('ok')
+    expect(state).toEqual({ forks: 1, killed: 0 })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(state).toEqual({ forks: 1, killed: 1 })
+    // Nobody asked the next helper to rest: it has the normal idle time.
+    await expect(parent.readText('QUJD')).resolves.toBe('ok')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(state).toEqual({ forks: 2, killed: 1 })
+    parent.stop()
+  })
+
   it('a read still in flight is never cut by the idle release', async () => {
     vi.useFakeTimers()
     const helper: { onMessage: ((message: unknown) => void) | null; lastId: string; killed: number } = {

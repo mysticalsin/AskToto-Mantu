@@ -21,6 +21,7 @@ function makeHarness(advertisedRamGB?: number, ocr = false, platform: NodeJS.Pla
     describeBody: 'A code editor with an error panel.' as string | null,
     ramGB: advertisedRamGB ?? 16,
     shotError: null as string | null,
+    whileCapturing: null as (() => void) | null,
     streams: 0,
     gates: {
       batterySaver: false,
@@ -36,6 +37,7 @@ function makeHarness(advertisedRamGB?: number, ocr = false, platform: NodeJS.Pla
     getScreenshot: async () => {
       if (state.shotError) throw new Error(state.shotError)
       shots += 1
+      state.whileCapturing?.()
       return {
         image: state.image,
         width: 1280,
@@ -111,6 +113,23 @@ describe('createScreenPreprocess — a static screen stops being captured every 
     expect(src).toMatch(/staticScreenHoldMs\(/)
     expect(src).not.toMatch(/if \(now\(\) < holdUntil\) return/)
     expect(src).toMatch(/holdUntil \+ CONTEXT_TTL_MS/)
+  })
+
+  it('a meeting that begins during the screenshot stops that look, and the screen is read once it is over', async () => {
+    const h = makeHarness(16, true)
+    h.sp.refresh()
+    h.setWindow('w1')
+    const tick = tickOf(h)
+    const listening = (on: boolean): void => {
+      h.state.gates = { ...h.state.gates, listenHeadroomLow: on }
+    }
+    h.state.whileCapturing = () => listening(true)
+    await tick()
+    expect([h.shots(), h.reads()]).toEqual([1, 0])
+    h.state.whileCapturing = null
+    listening(false)
+    await tick()
+    expect([h.shots(), h.reads()]).toEqual([2, 1])
   })
 
   it('hashes every 6s and does not read again while the picture is unchanged', async () => {

@@ -99,7 +99,7 @@ export interface OcrFrameParent {
   engineReport(): { active: 'rust' | 'system' | 'unset'; reason: string | null }
   /** False once the utility child reports it lacks Electron `nativeImage` so main skips wasted bitmap IPC. */
   canEncode?(): boolean
-  /** Releases the helper now if no read is running; the next read starts a fresh one. */
+  /** Releases the helper: now, or right after the read that is running. The next read starts a fresh one. */
   rest(): void
   stop(): void
 }
@@ -118,6 +118,8 @@ export interface OcrFrameParentOptions {
 const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
 export const OCR_FRAME_IDLE_MS = 120_000
+/** `rest()` met a running read: long enough for the second pass of that read, then the helper goes. */
+const REST_AFTER_READ_MS = 1_000
 
 /** Idle release from this machine's profile. It outlasts the slowest read pace, so a read does not restart it. */
 function tierIdleMs(): number {
@@ -191,6 +193,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   const now = options.now ?? (() => Date.now())
   let child: FrameChild | null = null
   let childAccurateWarm = false
+  let restAsked = false
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
   let reason: string | null = null
@@ -235,6 +238,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     try {
       child = fork()
       childAccurateWarm = false
+      restAsked = false
     } catch {
       return null
     }
@@ -271,10 +275,14 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     idleTimer = null
   }
 
-  /** Release an idle helper. Not a crash: no backoff, and the next read forks a fresh one at once. */
+  /** Release the helper. Not a crash: no backoff, and the next read forks a fresh one at once. */
   const rest = (): void => {
     const idle = child
-    if (!idle || pending.size > 0) return
+    if (!idle) return
+    if (pending.size > 0) {
+      restAsked = true
+      return
+    }
     clearIdle()
     stopping = true
     child = null
@@ -287,8 +295,9 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
 
   const armIdle = (): void => {
     clearIdle()
-    if (!child || pending.size > 0 || !(idleMs > 0)) return
-    idleTimer = setTimeout(rest, idleMs)
+    const waitMs = restAsked ? REST_AFTER_READ_MS : idleMs
+    if (!child || pending.size > 0 || !(waitMs > 0)) return
+    idleTimer = setTimeout(rest, waitMs)
     idleTimer.unref?.()
   }
 
