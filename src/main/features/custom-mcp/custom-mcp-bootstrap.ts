@@ -21,7 +21,7 @@ import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } fro
 import { catalogEntries, createCatalogDraft } from './catalog'
 import { m365Refusal, ownServersRefusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
-import { createResearchSource } from './research-source'
+import { createResearchSource, type ResearchGathered } from './research-source'
 import { activateCompanyBrainLink, createCompanyBrainLink } from '../../brain/foundation/company-link'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
@@ -174,16 +174,17 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     service
   })
   const research = {
-    gather: async (prompt: string, signal?: AbortSignal, waitMs?: number) => {
-      const [base, company] = await Promise.all([
-        baseResearch.gather(prompt, signal, waitMs),
-        companyBrain.askBlock(prompt, { signal, waitMs }).catch(() => null)
-      ])
-      if (!company || signal?.aborted) return base
-      return {
-        blocks: [...base.blocks, company.block],
-        sources: [...base.sources, company.source]
+    gather: async (prompt: string, signal?: AbortSignal, onFound?: (found: ResearchGathered) => void) => {
+      const askCompany = async (): Promise<ResearchGathered> => {
+        const found = await companyBrain.askBlock(prompt, { signal }).catch(() => null)
+        if (!found) return { blocks: [], sources: [] }
+        const gathered = { blocks: [found.block], sources: [found.source] }
+        onFound?.(gathered)
+        return gathered
       }
+      const [base, company] = await Promise.all([baseResearch.gather(prompt, signal, onFound), askCompany()])
+      if (signal?.aborted) return base
+      return { blocks: [...base.blocks, ...company.blocks], sources: [...base.sources, ...company.sources] }
     }
   }
   return {

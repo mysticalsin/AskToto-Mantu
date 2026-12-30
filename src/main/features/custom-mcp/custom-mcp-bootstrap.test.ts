@@ -58,7 +58,7 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
     expect(await wired.research.gather('a typed question')).toEqual({ blocks: [], sources: [] })
   })
 
-  it('leaves out only the servers that are too slow for this answer, and the knowledge server then rests', async () => {
+  it('tells what a ticked tool and the knowledge server found while a slow tool is still at work', async () => {
     const quick = 'https://docs.example/mcp'
     const slow = 'https://wiki.example/mcp'
     const knowledge = 'https://knowledge.example/mcp'
@@ -96,7 +96,9 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
     for (const url of [quick, slow]) await on(url, { researchTools: ['search_docs'] })
     await on(knowledge, { catalogId: 'company-brain' })
     const callTool = vi.fn(async (target: { url?: string }) =>
-      target.url === quick ? { content: [{ type: 'text', text: 'quick find' }] } : new Promise<never>(() => {})
+      target.url === slow
+        ? new Promise<never>(() => {})
+        : { content: [{ type: 'text', text: target.url === quick ? 'quick find' : 'company fact' }] }
     )
     const { research } = bootstrapCustomMcp({
       ipcMain: { handle: vi.fn() },
@@ -116,15 +118,15 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
       confirm: { issue: vi.fn() } as never,
       catalogRevision: () => 1
     })
-    const ask = (question: string) =>
-      Promise.race([
-        research.gather(question, undefined, 400),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000))
-      ])
-    expect((await ask('a typed question'))?.blocks.join()).toContain('quick find')
+    const stop = new AbortController()
+    const found: string[] = []
+    const all = research.gather('a typed question', stop.signal, (part) => found.push(...part.blocks))
+    await vi.waitFor(() => expect(found).toHaveLength(2), { timeout: 15_000 })
+    expect(found.join()).toContain('quick find')
+    expect(found.join()).toContain('company fact')
     expect(callTool).toHaveBeenCalledTimes(3)
-    expect((await ask('another question'))?.blocks.join()).toContain('quick find')
-    expect(callTool).toHaveBeenCalledTimes(5)
+    stop.abort()
+    await all
   })
 
   it('registers catalog list and draft-from-catalog on the same policy', async () => {

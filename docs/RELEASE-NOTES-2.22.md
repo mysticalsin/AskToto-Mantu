@@ -75,12 +75,11 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - On Windows a local tool program that the company approved also starts when it is installed under Program Files. Most of
   them were refused there.
 - Tool servers that the company approved have a Connect button in Settings, Connections. When the company has a rule for
-  tool servers, it also counts for the ones people added themselves. Those can now be removed from the list. Where the
-  company's rule gives a server a `catalog`, each such server that is on asks once for a new review after the update.
+  tool servers, it also counts for the ones people added themselves. Those can now be removed from the list.
 - A tool switched on with Use for Ask is now also asked when a typed question is about your own work, such as "Which
   reference do we have in the energy sector?". Before, only general questions reached it. The question behind a coach
   card no longer goes there, because its words come from the meeting. At most three tools are asked; the page says so when
-  a fourth is switched on.
+  a fourth is switched on. When one of them is slow, the answer goes out with what the others found.
 - The company's knowledge server says, before it is turned on and afterwards, that it gets each question typed in Ask. A
   search in History stays on this computer.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of

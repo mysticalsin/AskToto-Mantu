@@ -35,10 +35,9 @@ export interface CompanyBrainLink {
   status(): Promise<{ connected: boolean; line: string; serverId: string | null }>
   bindServer(id: string): Promise<{ ok: boolean; line: string }>
   search(query: string, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<CompanyHit[]>
-  /** `waitMs`: how long the answer still waits for this server. */
   askBlock(
     query: string,
-    opts?: { signal?: AbortSignal; waitMs?: number }
+    opts?: { signal?: AbortSignal }
   ): Promise<{ block: string; source: ContextManifestEntry } | null>
   sharePreview(page: CompanySharePage): Promise<{ ok: true; line: string } | { ok: false; error: string; line: string }>
   share(page: CompanySharePage, ownerWebContentsId?: number): Promise<{ ok: boolean; line: string }>
@@ -164,7 +163,7 @@ export function createCompanyBrainLink(deps: CompanyBrainLinkDeps): CompanyBrain
     timeoutMs: number,
     outerSignal?: AbortSignal
   ): Promise<{ reg: Registration; toolName: string; hits: CompanyHit[]; rawText: string } | null> {
-    if (!deps.enabled() || timeoutMs <= 0) return null
+    if (!deps.enabled()) return null
     if (now() < downUntil) return null
     const trimmed = query.trim()
     if (!trimmed) return null
@@ -257,7 +256,7 @@ export function createCompanyBrainLink(deps: CompanyBrainLinkDeps): CompanyBrain
     },
 
     async askBlock(query, opts) {
-      const result = await runReadCall(query, Math.min(askWaitMs, opts?.waitMs ?? askWaitMs), opts?.signal)
+      const result = await runReadCall(query, askWaitMs, opts?.signal)
       if (!result) return null
       const summaryText =
         result.hits.length > 0

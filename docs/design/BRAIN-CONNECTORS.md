@@ -59,8 +59,8 @@ brain pages already saved from a retired connector stay on disk.
   what will be turned on.
 - **Use for Ask** takes at most three tools over all servers that are on. A further tick is refused with a sentence. A
   server that failed and is on again keeps only the ticks that still fit.
-- Each tool gets as long as the answer still waits, at most eight seconds. So a slow one is left out alone, and what the
-  others found goes along.
+- When the answer's wait ends, it takes along what the tools have found by then. A slow tool is left out alone and is
+  stopped. A question goes to each tool once, also when another AI takes over.
 - What went wrong stands in the tile or the row whose button was pressed, because the end of the list can be out of
   sight. **Connect** takes the tile away, so the page brings the new row into view, and what went wrong at its first check
   stands there. It stands below the list when that server is gone or no server was pressed.

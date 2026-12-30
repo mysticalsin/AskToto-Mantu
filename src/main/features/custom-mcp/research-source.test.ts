@@ -172,22 +172,18 @@ describe('research source gather', () => {
     expect(r.sources.map((s) => s.sourceId)).toEqual([`mcp-${ID2}-search_docs`])
   })
 
-  it('a tool gets no more time than the answer still waits; without any time left nothing is asked', async () => {
-    const { source, callTool } = setup([reg(ID1), reg(ID2)], {
+  it('tells each find as soon as its tool answers, while a slow tool is still at work', async () => {
+    const { source } = setup([reg(ID1), reg(ID2)], {
       callTool: async (input) => (input.id === ID1 ? new Promise(() => {}) : text('fast'))
     })
-    const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000))
-    const r = await Promise.race([source.gather('q', undefined, 40), late])
-    expect(r?.sources.map((s) => s.sourceId)).toEqual([`mcp-${ID2}-search_docs`])
-    expect(callTool).toHaveBeenCalledTimes(2)
-    expect(await source.gather('q', undefined, 0)).toEqual({ blocks: [], sources: [] })
-    expect(callTool).toHaveBeenCalledTimes(2)
-  })
-
-  it('a longer wait does not lengthen the time limit of a tool', async () => {
-    const { source } = setup([reg(ID1)], { timeoutMs: 30, callTool: async () => new Promise(() => {}) })
-    const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000))
-    expect(await Promise.race([source.gather('q', undefined, 60_000), late])).toEqual({ blocks: [], sources: [] })
+    const ac = new AbortController()
+    const found: { blocks: string[]; sources: { sourceId: string }[] }[] = []
+    const all = source.gather('q', ac.signal, (part) => found.push(part))
+    await vi.waitFor(() => expect(found).toHaveLength(1), { timeout: 15_000 })
+    expect(found[0].blocks.join()).toContain('fast')
+    expect(found[0].sources.map((s) => s.sourceId)).toEqual([`mcp-${ID2}-search_docs`])
+    ac.abort()
+    expect(await all).toEqual({ blocks: [], sources: [] })
   })
 
   it('abort stops every call (signal reaches the service and the m365 reader) and returns nothing', async () => {

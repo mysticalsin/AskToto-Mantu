@@ -142,9 +142,10 @@ or turn off Use for Ask for a tool.
   does this slide say?") is not sent either. Results reach the model under their own "connected research tools" header,
   cited by source, not as past meetings. Microsoft Graph is not called for an Ask. The model never chooses or triggers
   tool calls.
-- An answer waits up to eight seconds for these servers. When the AI is a command-line tool, it waits 1.5 seconds,
-  counted from the look into the person's own notes. Then it goes out with what has arrived; only the slow server is
-  left out. A knowledge server that failed or was too slow is asked again after 30 seconds.
+- Each of these servers has up to eight seconds. The answer waits up to ten seconds in all, and 1.5 seconds when the AI
+  is a command-line tool, counted from the look into the person's own notes. Then it goes out with what has arrived; only
+  the slow server is left out. A question goes to each server once, also when another AI takes over. A knowledge server
+  that failed or needed more than eight seconds is asked again after 30 seconds.
 - A change of the `customMcp` block, except of a `label`, asks people to press **Review and turn on** again for the
   servers that are on, and to tick Use for Ask again. One that reads Degraded, because its last check failed,
   needs **Refresh tools** first. A server the new rules do not admit (another address, path,
