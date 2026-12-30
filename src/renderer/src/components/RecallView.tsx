@@ -541,8 +541,8 @@ export function RecallView({
         next.delete(file)
         return next
       })
+      if (r.error !== 'cancelled') chatDeleted(file) // also after a half-done delete: the original may be gone
       if (r.ok) {
-        chatDeleted(file) // a saved chat leaves the follow-up memory with it
         focusAfterRemoval(file) // before the row unmounts, so focus never falls through to <body>
         edit(file, null)
         setSelectedFile((s) => (s === file ? null : s))
