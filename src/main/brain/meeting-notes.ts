@@ -82,7 +82,10 @@ export interface AskedWords {
 const MEETING = String.raw`(?:meetings?|calls?|reunions?|appels?|rencontres?)`
 /** "last, latest, previous or recent meeting or call", yesterday's too, in English or French (accents removed). */
 const RECENT_MEETING = [
-  String.raw`\b(?:last|latest|previous|recent|yesterday's|derniere?s?|precedente?s?|recente?s?)\s+(?:[\w'-]+\s+)?${MEETING}\b`,
+  // Up to two words between ("last steering committee meeting"), never the ones that start another phrase.
+  String.raw`\b(?:last|latest|previous|recent|yesterday's|derniere?s?|precedente?s?|recente?s?)\s+(?:(?!(?:to|the|a|an|of|i|we|you|hire)\b)[\w'-]+\s+){0,2}${MEETING}\b`,
+  String.raw`\b${MEETING}\s+(?:from\s+)?last\s+week\b`,
+  String.raw`\b${MEETING}\s+(?:de\s+)?la\s+semaine\s+(?:derniere|passee)\b`,
   String.raw`\b${MEETING}\s+(?:precedente?s?|passee?s?|recente?s?|derniere)\b`,
   String.raw`\b(?:yesterday|hier)\b[^.?!]{0,40}\b${MEETING}\b`,
   String.raw`\b${MEETING}\b[^.?!]{0,40}\b(?:yesterday|hier)\b`
