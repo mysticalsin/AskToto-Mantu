@@ -25,7 +25,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
-- Today's Digest counts the words said in each meeting. It showed 0 for every meeting.
+- Today's Digest counts the words said in each meeting. It showed 0 for every meeting. It opens only the meetings of
+  the day asked for, so an older day shows its meetings too, and a meeting that cannot be opened just now says "not
+  read".
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or

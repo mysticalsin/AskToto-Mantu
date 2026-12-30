@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildDailyDigest } from './daily-digest'
+import { buildDailyDigest, meetingsOfDay } from './daily-digest'
 
 describe('daily-digest', () => {
   it('groups meetings, voice memos, and dictations chronologically into 15-minute blocks with word counts and markdown', () => {
@@ -70,5 +70,39 @@ describe('daily-digest', () => {
     expect(empty.blocks).toEqual([])
     expect(empty.totalWords).toBe(0)
     expect(empty.markdown).toContain('No captured activity for this day.')
+  })
+})
+
+describe('the saved meetings of one day', () => {
+  const day = '2026-03-02'
+  const row = (file: string, date: string) => ({ file, title: file, date })
+  // 80 saved meetings, newest first. Three are of the asked day, one of them older than the 60 newest.
+  const rows = Array.from({ length: 80 }, (_, i) =>
+    row(`m${i}.md`, [1, 2, 70].includes(i) ? `${day}T10:00:00` : '2026-03-09T10:00:00')
+  )
+  const said = '## Full transcript\n\n**[10:00:00] You:** we will send the plan\n'
+
+  it('opens only the files of that day, however old, and counts their words', async () => {
+    const opened: string[] = []
+    const meetings = await meetingsOfDay(day, rows, async (files) => {
+      opened.push(...files)
+      return files.map(() => ({ text: said }))
+    })
+    expect(opened).toEqual(['m1.md', 'm2.md', 'm70.md'])
+    expect(buildDailyDigest({ date: day, meetings }).totalWords).toBe(15)
+    expect(JSON.stringify(meetings)).not.toContain('send the plan')
+  })
+
+  it('never says 0 words for a meeting it could not read', async () => {
+    const meetings = await meetingsOfDay(day, rows, async (files) =>
+      files.map((file) => ({ text: file === 'm2.md' ? '' : said }))
+    )
+    const digest = buildDailyDigest({ date: day, meetings })
+    expect(digest.markdown).toContain('Words: at least 10')
+    expect(digest.markdown).toContain('m2.md (words not read)')
+    expect(digest.markdown).not.toContain('(0 words')
+    const none = buildDailyDigest({ date: day, meetings: await meetingsOfDay(day, rows, async () => []) })
+    expect(none.markdown).toContain('Words: not read')
+    expect(none.markdown).not.toContain('0 words')
   })
 })

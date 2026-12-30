@@ -5,7 +5,14 @@
  * (`YYYY-MM-DD`) into tidy 15-minute timeline blocks with word counts and a
  * clean markdown output ready for 1-click copy.
  */
-import type { DailyDigestBlock, DailyDigestEntry, DailyDigestSummary, VoiceMemoRecord } from '@shared/meeting-workflows'
+import {
+  digestWordTotal,
+  type DailyDigestBlock,
+  type DailyDigestEntry,
+  type DailyDigestSummary,
+  type VoiceMemoRecord
+} from '@shared/meeting-workflows'
+import { spokenWordCount } from '../meetings/legacy-transcript'
 
 export interface DigestMeetingItem {
   id: string
@@ -14,6 +21,8 @@ export interface DigestMeetingItem {
   text?: string
   wordCount?: number
   durationSec?: number
+  /** Its words could not be read just now, so they are not counted. */
+  unread?: boolean
 }
 
 export interface DigestDictationItem {
@@ -57,13 +66,38 @@ export function localDay(at: Date): string {
 /** A 'Z' timestamp names an instant, so its day and clock are local ones. One without it already is local. */
 const isUtc = (timestamp: string): boolean => /T.*Z$/i.test(timestamp)
 
-function extractDateKey(timestamp: string): string | null {
+function digestDay(timestamp: string): string | null {
   if (isUtc(timestamp) && !Number.isNaN(Date.parse(timestamp))) return localDay(new Date(timestamp))
   const isoPrefix = timestamp.match(/^(\d{4}-\d{2}-\d{2})/)
   if (isoPrefix) return isoPrefix[1]
   const parsed = Date.parse(timestamp)
   if (Number.isNaN(parsed)) return null
   return localDay(new Date(parsed))
+}
+
+/**
+ * The saved meetings of one day with the words said in each. Only the files of that day are opened: most PCs are
+ * weak. A meeting whose body cannot be read just now (a cloud or locked file) has no count, never a count of 0.
+ */
+export async function meetingsOfDay(
+  day: string,
+  rows: ReadonlyArray<{ file: string; title?: string; date?: string; durationMin?: number }>,
+  read: (files: string[]) => Promise<ReadonlyArray<{ text: string } | null>>
+): Promise<DigestMeetingItem[]> {
+  const now = new Date().toISOString()
+  const ofDay = rows.filter((row) => digestDay(row.date || now) === day)
+  const bodies = await read(ofDay.map((row) => row.file))
+  return ofDay.map((row, i) => {
+    const text = bodies[i]?.text
+    return {
+      // The count only: no transcript text goes into the digest's preview.
+      ...(text ? { wordCount: spokenWordCount(text) } : { unread: true }),
+      id: row.file,
+      title: row.title || 'Meeting',
+      timestamp: row.date || now,
+      durationSec: typeof row.durationMin === 'number' ? row.durationMin * 60 : undefined
+    }
+  })
 }
 
 function extractTimeSlot(timestamp: string): {
@@ -113,11 +147,18 @@ function kindLabel(kind: DailyDigestEntry['kind']): string {
   return 'Dictation'
 }
 
+/** A sum that leaves out an unread meeting is never shown as the whole. */
+function wordsLabel(entries: readonly DailyDigestEntry[]): string {
+  const { count, partial } = digestWordTotal(entries)
+  if (!partial) return String(count)
+  return count ? `at least ${count}` : 'not read'
+}
+
 export function formatDailyDigestMarkdown(summary: Omit<DailyDigestSummary, 'markdown'>): string {
   const lines: string[] = [
     `# Daily Digest (${summary.date})`,
     '',
-    `Meetings: ${summary.meetingCount} | Voice Memos: ${summary.memoCount} | Dictations: ${summary.dictationCount} | Words: ${summary.totalWords}`
+    `Meetings: ${summary.meetingCount} | Voice Memos: ${summary.memoCount} | Dictations: ${summary.dictationCount} | Words: ${wordsLabel(summary.blocks.flatMap((block) => block.entries))}`
   ]
 
   if (summary.blocks.length === 0) {
@@ -126,13 +167,16 @@ export function formatDailyDigestMarkdown(summary: Omit<DailyDigestSummary, 'mar
   }
 
   for (const block of summary.blocks) {
-    lines.push('', `## ${block.slotStart} - ${block.slotEnd} (${block.wordCount} words)`)
+    const words = wordsLabel(block.entries)
+    const heading = words === 'not read' ? 'words not read' : `${words} words`
+    lines.push('', `## ${block.slotStart} - ${block.slotEnd} (${heading})`)
     for (const entry of block.entries) {
       const durationSuffix =
         typeof entry.durationSec === 'number' && entry.durationSec > 0
           ? `, ${Math.max(1, Math.round(entry.durationSec / 60))}m`
           : ''
-      lines.push(`- [${kindLabel(entry.kind)}] ${entry.title} (${entry.wordCount} words${durationSuffix})`)
+      const count = entry.wordCount === undefined ? 'words not read' : `${entry.wordCount} words`
+      lines.push(`- [${kindLabel(entry.kind)}] ${entry.title} (${count}${durationSuffix})`)
       if (entry.preview) {
         lines.push(`  ${entry.preview}`)
       }
@@ -162,7 +206,7 @@ export function buildDailyDigest(input: BuildDailyDigestInput): DailyDigestSumma
   let dictationCount = 0
 
   for (const m of input.meetings ?? []) {
-    if (extractDateKey(m.timestamp) !== targetDate) continue
+    if (digestDay(m.timestamp) !== targetDate) continue
     const slot = extractTimeSlot(m.timestamp)
     if (!slot) continue
     meetingCount += 1
@@ -173,7 +217,7 @@ export function buildDailyDigest(input: BuildDailyDigestInput): DailyDigestSumma
         kind: 'meeting',
         title: m.title.trim() || 'Untitled meeting',
         timestamp: m.timestamp,
-        wordCount: m.wordCount ?? countWords(m.text),
+        wordCount: m.unread ? undefined : (m.wordCount ?? countWords(m.text)),
         durationSec: m.durationSec,
         preview: makePreview(m.text)
       }
@@ -181,7 +225,7 @@ export function buildDailyDigest(input: BuildDailyDigestInput): DailyDigestSumma
   }
 
   for (const memo of input.memos ?? []) {
-    if (extractDateKey(memo.createdAt) !== targetDate) continue
+    if (digestDay(memo.createdAt) !== targetDate) continue
     const slot = extractTimeSlot(memo.createdAt)
     if (!slot) continue
     memoCount += 1
@@ -200,7 +244,7 @@ export function buildDailyDigest(input: BuildDailyDigestInput): DailyDigestSumma
   }
 
   for (const dict of input.dictations ?? []) {
-    if (extractDateKey(dict.timestamp) !== targetDate) continue
+    if (digestDay(dict.timestamp) !== targetDate) continue
     const slot = extractTimeSlot(dict.timestamp)
     if (!slot) continue
     dictationCount += 1
@@ -227,13 +271,13 @@ export function buildDailyDigest(input: BuildDailyDigestInput): DailyDigestSumma
     const existing = blockMap.get(key)
     if (existing) {
       existing.entries.push(item.entry)
-      existing.wordCount += item.entry.wordCount
+      existing.wordCount += item.entry.wordCount ?? 0
     } else {
       blockMap.set(key, {
         slotStart: item.slotStart,
         slotEnd: item.slotEnd,
         slotStartMs: item.slotStartMs,
-        wordCount: item.entry.wordCount,
+        wordCount: item.entry.wordCount ?? 0,
         entries: [item.entry]
       })
     }

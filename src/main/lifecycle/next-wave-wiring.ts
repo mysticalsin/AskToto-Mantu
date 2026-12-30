@@ -28,7 +28,6 @@ import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
 import { listMeetings, readMeetings } from '../history-read'
-import { spokenWordCount } from '../features/meetings/legacy-transcript'
 import { resolveMeetingsFolder } from '../transcripts'
 import {
   saveImportedTranscripts,
@@ -56,6 +55,7 @@ import { openWindowTitles } from '../open-window-titles'
 import { noteCallWindowTitles } from '../recording-invite'
 import {
   buildDailyDigest,
+  meetingsOfDay,
   localDay,
   type DigestDictationItem,
   type DigestMeetingItem
@@ -87,7 +87,7 @@ export interface NextWaveWiringDeps {
   userDataDir: string
   getMainWindow: () => BrowserWindow | null
   isListening: () => boolean
-  listSavedMeetings: () => Promise<DigestMeetingItem[]>
+  listSavedMeetings: (day: string) => Promise<DigestMeetingItem[]>
   searchMeetings: (query: string, limit?: number) => Promise<unknown>
   getMeeting: (id: string) => Promise<unknown>
   searchBrain: (query: string, limit?: number) => Promise<unknown>
@@ -262,7 +262,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const buildDigestForDate = async (date?: string) => {
     const iso = date || localDay(new Date())
     const [meetings, memos, dictations] = await Promise.all([
-      deps.listSavedMeetings(),
+      deps.listSavedMeetings(iso),
       voiceMemos.list().catch(() => []),
       deps.listDictations(100).catch(() => [])
     ])
@@ -441,9 +441,9 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       }),
     saveScratchpadNotes: (input) => saveScratchpadToMeetingFile(input.filePath, input.notes, input.timestamp),
     voiceMemos,
-    getDigestSources: async () => {
+    getDigestSources: async (date) => {
       const [meetings, dictations] = await Promise.all([
-        deps.listSavedMeetings(),
+        deps.listSavedMeetings(date),
         deps.listDictations(100).catch(() => [])
       ])
       return { meetings, dictations }
@@ -647,22 +647,10 @@ export function createProductionNextWaveWiring(host: {
     },
     isListening: host.isListening,
     // A list that cannot be read throws: the local tools then answer "failed", never "no meetings".
-    listSavedMeetings: async () => {
-      const rows = (await listMeetings()).slice(0, 60)
-      const read = await readMeetings(
-        resolveMeetingsFolder(host.getSettings()),
-        rows.map((row) => row.file)
-      )
-      return rows.map((row, i) => ({
-        // The count only: no transcript text goes into the digest's preview.
-        wordCount: spokenWordCount(read[i]?.text ?? ''),
-        id: row.file,
-        title: row.title || 'Meeting',
-        timestamp: row.date || new Date().toISOString(),
-        durationSec: typeof row.durationMin === 'number' ? row.durationMin * 60 : undefined,
-        preview: row.topics?.join(', ') || ''
-      }))
-    },
+    listSavedMeetings: async (day) =>
+      meetingsOfDay(day, await listMeetings(), (files) =>
+        readMeetings(resolveMeetingsFolder(host.getSettings()), files)
+      ),
     searchMeetings: async (query, limit = 10) => {
       const q = query.trim().toLowerCase()
       const rows = await listMeetings()

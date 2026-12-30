@@ -16,7 +16,8 @@ vi.mock('../brain/store', async (importOriginal) => ({
 }))
 vi.mock('../history-read', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../history-read')>()),
-  listMeetings: vi.fn(async () => [])
+  listMeetings: vi.fn(async () => []),
+  readMeetings: vi.fn((await importOriginal<typeof import('../history-read')>()).readMeetings)
 }))
 vi.mock('../speech-cache-exclusion', () => ({ excludeSpeechCachesFromBackup: vi.fn(async () => undefined) }))
 vi.mock('../infra/scheduler/meeting-detect-poll', () => ({
@@ -36,7 +37,7 @@ import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
 import { importRecapSystemPrefixFor } from '../import-recap'
 import { buildSystem } from '../personas'
 import { loadEntitySlugs, loadPerson } from '../brain/store'
-import { listMeetings } from '../history-read'
+import { listMeetings, readMeetings } from '../history-read'
 import { localDay } from '../features/memos/daily-digest'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
 import {
@@ -541,6 +542,43 @@ describe('saved meetings for the local tools', () => {
       expect(digest).toContain('"totalWords":7')
       expect(digest).toContain('"wordCount":7')
       expect(digest).not.toContain('send the plan')
+    } finally {
+      running.mockRestore()
+      vi.mocked(listMeetings).mockResolvedValue([])
+    }
+  })
+
+  it('opens only the meetings of the asked day for the digest, however old', async () => {
+    const meetingsFolder = makeTempDir()
+    const at = (i: number): string => ([1, 2, 70].includes(i) ? '2026-03-02T10:00:00' : '2026-03-09T10:00:00')
+    const rows = Array.from({ length: 80 }, (_, i) => ({ file: `m${i}.md`, title: `M${i}`, date: at(i) }))
+    for (const row of rows)
+      writeFileSync(
+        join(meetingsFolder, row.file),
+        `---\ntype: meeting-transcript\ndate: ${row.date}\n---\n## Full transcript\n\n**[10:00:00] You:** thank you\n`
+      )
+    vi.mocked(listMeetings).mockResolvedValue(rows as never)
+    const opened = vi.mocked(readMeetings)
+    opened.mockClear()
+    const running = vi.spyOn(LocalMcpServer.prototype, 'isRunning')
+    const runtime = createProductionNextWaveWiring({
+      ipcMain: { handle: () => {} },
+      assertMainWindow: () => {},
+      requireAuth: () => true,
+      userDataDir: makeTempDir(),
+      getMainWindow: () => null,
+      isListening: () => false,
+      getSettings: () => ({ profile: { name: 'Owner' }, meetingsFolder }) as never
+    })
+    try {
+      await runtime.dispose()
+      const server = running.mock.contexts[0] as unknown as {
+        providers: { get_daily_digest(a: { date?: string }): Promise<unknown> }
+      }
+      const digest = JSON.stringify(await server.providers.get_daily_digest({ date: '2026-03-02' }))
+      expect(opened.mock.calls.map(([, files]) => files)).toEqual([['m1.md', 'm2.md', 'm70.md']])
+      expect(digest).toContain('"meetingCount":3')
+      expect(digest).toContain('"totalWords":6')
     } finally {
       running.mockRestore()
       vi.mocked(listMeetings).mockResolvedValue([])
