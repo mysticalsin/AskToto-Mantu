@@ -479,9 +479,11 @@ export function ReporterForm({
                   : 'Sent to Operator & local log bundle saved'}
             </span>
           </div>
-          <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-            To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
-          </p>
+          {receipt.delivery !== 'operator' ? (
+            <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              To: {DEFAULT_FEEDBACK_RECIPIENTS.join(', ')}
+            </p>
+          ) : null}
           {receipt.attachedLogName ? (
             <p className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]" data-reporter="attached-log">
               Attached log file: {receipt.attachedLogName}

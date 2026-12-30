@@ -78,7 +78,8 @@ export interface FeedbackIpcDependencies {
   localTicketDispatch?: (
     report: FeedbackReport,
     rawBody: string,
-    zip?: Buffer | null
+    zip?: Buffer | null,
+    openDraft?: boolean
   ) => Promise<{
     ok: boolean
     ticketId: string
@@ -284,49 +285,38 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
           (payload) => sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
           at
         )
+        const result = finishSend(built, report, deps, await queue.pending(built.payload.reportId))
+        // One way per report: a mail is opened only for a report the service refused. A queued one goes later.
         const localReceipt = deps.localTicketDispatch
-          ? await Promise.resolve(deps.localTicketDispatch(built.payload, built.body)).catch(() => undefined)
+          ? await Promise.resolve(deps.localTicketDispatch(built.payload, built.body, null, !result.ok)).catch(
+              () => undefined
+            )
           : undefined
         drafts.delete(draftId)
-        const result = finishSend(built, report, deps, await queue.pending(built.payload.reportId))
-        if (result.ok && localReceipt?.ok) {
-          return {
-            ...result,
-            ticketId: localReceipt.ticketId,
-            delivery: 'operator',
-            ...(localReceipt.attachedLogName ? { attachedLogName: localReceipt.attachedLogName } : {}),
-            ...(typeof localReceipt.attachedLogFiles === 'number'
-              ? { attachedLogFiles: localReceipt.attachedLogFiles }
-              : {}),
-            ...(typeof localReceipt.attachedLogBytes === 'number'
-              ? { attachedLogBytes: localReceipt.attachedLogBytes }
-              : {}),
-            ...(localReceipt.outlookWebUrl ? { outlookWebUrl: localReceipt.outlookWebUrl } : {}),
-            ...(localReceipt.mailtoUrl ? { mailtoUrl: localReceipt.mailtoUrl } : {}),
-            ...(localReceipt.copyText ? { copyText: localReceipt.copyText } : {})
-          }
+        if (!localReceipt?.ok) return result
+        if (!result.ok) {
+          deps.audit('feedback.send', sendMeta(built, false))
+          return draftResult(localReceipt)
         }
-        return result
+        return {
+          ...result,
+          ticketId: localReceipt.ticketId,
+          delivery: 'operator',
+          ...(localReceipt.attachedLogName ? { attachedLogName: localReceipt.attachedLogName } : {}),
+          ...(typeof localReceipt.attachedLogFiles === 'number'
+            ? { attachedLogFiles: localReceipt.attachedLogFiles }
+            : {}),
+          ...(typeof localReceipt.attachedLogBytes === 'number'
+            ? { attachedLogBytes: localReceipt.attachedLogBytes }
+            : {})
+        }
       }
       if (deps.localTicketDispatch) {
         const dispatched = await deps.localTicketDispatch(built.payload, built.body, built.zip?.bytes ?? null)
         if (!dispatched.ok) return { ok: false, status: 'cancelled', error: SAVE_INSTEAD }
         drafts.delete(draftId)
         deps.audit('feedback.send', sendMeta(built, false))
-        return {
-          ok: true,
-          status: 'sent',
-          ticketId: dispatched.ticketId,
-          delivery: dispatched.delivery ?? (dispatched.outlookWebUrl ? 'outlook-web' : 'mailto'),
-          ...(dispatched.attachedLogName ? { attachedLogName: dispatched.attachedLogName } : {}),
-          ...(typeof dispatched.attachedLogFiles === 'number' ? { attachedLogFiles: dispatched.attachedLogFiles } : {}),
-          ...(typeof dispatched.attachedLogBytes === 'number' ? { attachedLogBytes: dispatched.attachedLogBytes } : {}),
-          ...(dispatched.attachedZipName ? { attachedZipName: dispatched.attachedZipName } : {}),
-          ...(typeof dispatched.attachedZipBytes === 'number' ? { attachedZipBytes: dispatched.attachedZipBytes } : {}),
-          ...(dispatched.outlookWebUrl ? { outlookWebUrl: dispatched.outlookWebUrl } : {}),
-          ...(dispatched.mailtoUrl ? { mailtoUrl: dispatched.mailtoUrl } : {}),
-          ...(dispatched.copyText ? { copyText: dispatched.copyText } : {})
-        }
+        return draftResult(dispatched)
       }
       if (state === 'unenrolled') {
         await queue.enqueue(built.payload, at)
@@ -431,6 +421,26 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
 
   return {
     drain: () => drainQueued(now())
+  }
+}
+
+type LocalTicket = Awaited<ReturnType<NonNullable<FeedbackIpcDependencies['localTicketDispatch']>>>
+
+/** The answer for a report that now waits in a mail for the person to send. */
+function draftResult(ticket: LocalTicket): FeedbackSendResult {
+  return {
+    ok: true,
+    status: 'sent',
+    ticketId: ticket.ticketId,
+    delivery: ticket.delivery ?? (ticket.outlookWebUrl ? 'outlook-web' : 'mailto'),
+    ...(ticket.attachedLogName ? { attachedLogName: ticket.attachedLogName } : {}),
+    ...(typeof ticket.attachedLogFiles === 'number' ? { attachedLogFiles: ticket.attachedLogFiles } : {}),
+    ...(typeof ticket.attachedLogBytes === 'number' ? { attachedLogBytes: ticket.attachedLogBytes } : {}),
+    ...(ticket.attachedZipName ? { attachedZipName: ticket.attachedZipName } : {}),
+    ...(typeof ticket.attachedZipBytes === 'number' ? { attachedZipBytes: ticket.attachedZipBytes } : {}),
+    ...(ticket.outlookWebUrl ? { outlookWebUrl: ticket.outlookWebUrl } : {}),
+    ...(ticket.mailtoUrl ? { mailtoUrl: ticket.mailtoUrl } : {}),
+    ...(ticket.copyText ? { copyText: ticket.copyText } : {})
   }
 }
 

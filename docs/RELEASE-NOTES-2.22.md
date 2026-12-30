@@ -312,6 +312,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
+- On a computer enrolled with the Operator service, a report that was sent or queued no longer also opens a mail draft.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

@@ -304,25 +304,21 @@ describe('feedback IPC', () => {
     expect(h.audit).toHaveBeenCalledWith('feedback.send', expect.objectContaining({ queued: false }))
   })
 
-  it('also dispatches local ticket receipt best-effort when enrolled in Operator', async () => {
-    const dispatch = vi.fn(async () => ({
-      ok: true,
-      ticketId: 'MFB-22222222',
-      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
-    }))
-    const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
-    const began = await h.call(FEEDBACK_IPC.begin)
-    expect(began).toMatchObject({ ok: true, availability: { transport: 'operator' } })
-    const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
-    expect(sent).toEqual({
-      ok: true,
-      status: 'sent',
-      ticketId: 'MFB-22222222',
-      delivery: 'operator',
-      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
-    })
-    expect(h.fetchImpl).toHaveBeenCalledOnce()
-    expect(dispatch).toHaveBeenCalledOnce()
+  it('opens no mail for a report the Operator service took or holds, and one for a report it refused', async () => {
+    for (const [status, expected, openDraft] of [
+      [200, { ok: true, status: 'sent', ticketId: 'MFB-22222222', delivery: 'operator' }, false],
+      [503, { ok: true, status: 'queued', ticketId: 'MFB-22222222', delivery: 'operator' }, false],
+      [400, { ok: true, status: 'sent', ticketId: 'MFB-22222222', delivery: 'mailto', mailtoUrl: 'mailto:x' }, true]
+    ] as const) {
+      const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222', mailtoUrl: 'mailto:x' }))
+      const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
+      h.fetchImpl.mockResolvedValueOnce(new Response('{}', { status }))
+      const began = await h.call(FEEDBACK_IPC.begin)
+      expect(began).toMatchObject({ ok: true, availability: { transport: 'operator' } })
+      const sent = await h.call(FEEDBACK_IPC.send, { ...draft, draftId: began.draftId, includeScreenshot: false })
+      expect(sent).toEqual(expected)
+      expect(dispatch).toHaveBeenCalledWith(expect.anything(), expect.any(String), null, openDraft)
+    }
   })
 
   describe('diagnostics zip', () => {
