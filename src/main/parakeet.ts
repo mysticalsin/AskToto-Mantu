@@ -19,6 +19,8 @@ import { cohereIsoLanguageCode } from '../shared/cohere-device-tier'
 import { computeLowResourceProfile, marketedRamGB } from '../shared/device-budget'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import type { CohereSherpaModelFiles, WhisperSherpaModelFiles } from './parakeet-decode-config'
+import type { TinyAsrModelFiles } from '../shared/tinyasr-packs'
+import type { TinyAsrSpeech } from './tiny-asr-host-engine'
 import {
   ASR_ASSETS_MISSING,
   PARAKEET_MODEL_NAME,
@@ -70,7 +72,7 @@ export interface CohereSherpaFiles {
   tokens: string
 }
 
-type AnyHostFiles = ModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles
+type AnyHostFiles = ModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles | TinyAsrModelFiles
 
 function isWhisperHostFiles(files: AnyHostFiles): files is WhisperSherpaModelFiles {
   return 'kind' in files && files.kind === 'whisper'
@@ -86,6 +88,8 @@ function hostModelKey(files: AnyHostFiles, language?: string): string {
     const isoLang = cohereIsoLanguageCode(language ?? files.language)
     return `cohere:${files.encoder}:${files.decoder}:${files.tokens}:${isoLang}`
   }
+  // One key for every language: the helper keeps the language files it has loaded.
+  if ('kind' in files && files.kind === 'tinyasr') return 'tinyasr'
   return 'parakeet'
 }
 
@@ -333,20 +337,22 @@ async function requestHost(
     | { type: 'probe' }
     | { type: 'speaker-warmup'; model: string }
     | { type: 'speaker-embed'; model: string; pcm: ArrayBuffer }
-    | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string }
+    | { type: 'warmup'; files: AnyHostFiles; vocabulary?: string[]; language?: string; speech?: TinyAsrSpeech }
     | {
         type: 'transcribe'
         files: AnyHostFiles
         pcm: ArrayBuffer
         vocabulary?: string[]
         language?: string
+        speech?: TinyAsrSpeech
       },
   revision = operationRevision
 ): Promise<HostResponse> {
   assertCurrentOperation(revision)
   let requestForHost = request
   const isAux = request.type === 'probe' || request.type === 'speaker-warmup' || request.type === 'speaker-embed'
-  const isCustomSherpa = !isAux && (isWhisperHostFiles(request.files) || isCohereHostFiles(request.files))
+  // Only Parakeet's files are resolved by this module; every other model brings its own.
+  const isCustomSherpa = !isAux && 'kind' in request.files
   const desiredKey = isAux ? null : hostModelKey(request.files, request.language)
   // Switching between Parakeet, Sherpa Whisper, and Cohere Transcribe (or Cohere language, since
   // sherpa-onnx-node cannot free a native OfflineRecognizer arena in-process) recycles the helper so
@@ -675,6 +681,44 @@ export async function cohereSherpaTranscribe(
             ...(vocabulary.length > 0 ? { vocabulary } : {}),
             language
           },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
+  )
+}
+
+/**
+ * Transcribe one mono 16kHz Float32 PCM window with TinyASR in the same helper. It has its own addon, so the sherpa
+ * runtime is not asked for. An empty window loads the files ahead of the first words.
+ */
+export async function tinyAsrHostTranscribe(
+  samples: Float32Array,
+  files: TinyAsrModelFiles,
+  speech: TinyAsrSpeech,
+  options?: { vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
+): Promise<string> {
+  if (samples.length === 0) {
+    return admitted(0, async (revision) => {
+      await requestHost({ type: 'warmup', files, speech }, revision)
+      return ''
+    })
+  }
+  if (validatePcmAndCheckSilent(samples, 'TinyASR')) return ''
+  const admittedBytes = samples.byteLength
+  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        const pcm = new Float32Array(samples).buffer
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const response = await requestHost(
+          { type: 'transcribe', files, pcm, speech, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
           revision
         )
         return String(response.text ?? '').trim()
