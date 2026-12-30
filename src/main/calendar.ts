@@ -136,13 +136,7 @@ export async function calendarTodayForAlert(tz: string): Promise<CalendarTodayRe
     if (outcome.reason === 'transient') return { ok: false, error: 'Calendar unavailable \u2014 try again.' }
     return { ok: false, needsConsent: true }
   }
-  // Reminders and auto record must never act on a cancelled or declined meeting.
-  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(
-    outcome.token,
-    tz,
-    toAlertEvent,
-    COACH_EVENT_SELECT
-  )
+  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(outcome.token, tz, toAlertEvent)
   return result
 }
 
@@ -187,9 +181,9 @@ export interface CalendarEventWithSensitivity {
 }
 
 const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
-const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity'
-/** The coach also needs to know which events are off the calendar for the owner; the agenda read does not ask. */
-const COACH_EVENT_SELECT = `${EVENT_SELECT},isCancelled,responseStatus`
+/** Every read asks for the last two: an event that was cancelled or declined is no meeting, wherever a day is shown. */
+const EVENT_SELECT =
+  'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled,responseStatus'
 
 /** Second-level endings under a country code (`acme.com.br`, `acme.co.uk`): the company is one label further left. */
 const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu'])
@@ -241,7 +235,7 @@ const isOffCalendar = (ev: unknown): boolean => {
 const COACH_HORIZON_MS = 24 * 60 * 60_000
 const ACTIVE_ATTENDEES_PAST_MS = 15 * 60_000
 const ACTIVE_ATTENDEES_FUTURE_MS = 20 * 60_000
-const ATTENDEE_EVENT_SELECT = `${COACH_EVENT_SELECT},organizer`
+const ATTENDEE_EVENT_SELECT = `${EVENT_SELECT},organizer`
 
 export interface CalendarAttendeeEntry {
   name?: string
@@ -399,7 +393,7 @@ export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarE
     const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
     const url =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${COACH_EVENT_SELECT}&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
@@ -420,8 +414,7 @@ async function fetchCalendarToday(
   token: string,
   tz: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mapper: (ev: any) => CalendarEvent = toEvent,
-  select: string = EVENT_SELECT
+  mapper: (ev: any) => CalendarEvent = toEvent
 ): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
@@ -429,7 +422,7 @@ async function fetchCalendarToday(
     const { start, end } = todayBounds(zone)
     let url: string | null =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${select}&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const rows: unknown[] = []
     for (let page = 0; url && page < MAX_DAY_PAGES; page++) {
       const res: Response = await fetch(url, {
@@ -453,8 +446,7 @@ async function fetchCalendarToday(
       url = typeof next === 'string' && next.startsWith(`${GRAPH}/`) ? next : null
     }
     if (url) mainLog.warn(`[calendar] day cut after ${MAX_DAY_PAGES} pages: later meetings are not seen`)
-    // Only the read that asked for the two flags can act on them.
-    const events = (select === EVENT_SELECT ? rows : rows.filter((ev) => !isOffCalendar(ev))).map(mapper)
+    const events = rows.filter((ev) => !isOffCalendar(ev)).map(mapper)
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies
     return { ok: true, events, healthSignal: 'operation_succeeded' }
   } catch {
