@@ -5,6 +5,7 @@ import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { canNameLiveVoice } from '@shared/speaker-names'
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { ReviewMarks } from './ReviewMarks'
@@ -192,11 +193,14 @@ const TranscriptRows = memo(function TranscriptRows({
               }
             >
               <SpeakerLabel file={file} label={speakerDisplay(l)} onRename={rename} />
-              <SpeakerNameChoices
-                labels={choiceLabels}
-                current={speakerDisplay(l)}
-                onChoose={file ? (to) => void rename(speakerDisplay(l), to) : undefined}
-              />
+              {/* A saved meeting renames in its file. Before that, a press renames the live voice, where there is one. */}
+              {(file || canNameLiveVoice(l)) && (
+                <SpeakerNameChoices
+                  labels={choiceLabels}
+                  current={speakerDisplay(l)}
+                  onChoose={file ? (to) => void rename(speakerDisplay(l), to) : undefined}
+                />
+              )}
               {speakerConfirmationBadge(l) ? (
                 <span
                   data-speaker-badge="confirmed"
