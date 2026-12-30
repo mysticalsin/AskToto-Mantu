@@ -227,9 +227,7 @@ export async function removeTitlePages(root: string): Promise<void> {
     for (const file of await listFiles(join(root, 'meetings'))) {
       if (file.rel.includes('/') || !file.rel.endsWith('.md') || file.rel === 'index.md') continue
       const abs = join(root, 'meetings', file.rel)
-      if (!isTitlePage((await readText(abs)) ?? '')) continue
-      await removeBounded(abs)
-      names.push(file.rel)
+      if (isTitlePage((await readText(abs)) ?? '')) names.push(file.rel)
     }
     if (!names.length) return
     for (const file of await listFiles(join(root, 'people'))) {
@@ -238,6 +236,8 @@ export async function removeTitlePages(root: string): Promise<void> {
     }
     if (await exists(join(root, 'log.md')))
       await dropLines(join(root, 'log.md'), (l) => names.some((n) => l.endsWith(` meetings/${n}`)))
+    // The pages last: while one is still there, the next start finds it and takes its lines out again.
+    for (const name of names) await removeBounded(join(root, 'meetings', name))
     await rebuildIndexes(root)
   })
 }

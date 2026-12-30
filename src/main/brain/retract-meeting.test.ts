@@ -1018,6 +1018,30 @@ describe('readable pages follow their record', () => {
     expect(JSON.parse(read('.metis/migration-map.json')).follows).toBe(1)
   })
 
+  it('finishes the lines of title pages at the next start when removing one of them fails', async () => {
+    for (const title of ['TITLEMARK one', 'TITLEMARK two'])
+      await writeMeeting(brainDir(s), {
+        title,
+        date: '2026-06-03',
+        summary: title,
+        people: [{ name: 'You' }],
+        now: '2026-06-03T10:00:00.000Z'
+      })
+    const contain = await import('./foundation/contain')
+    const real = contain.removeBounded
+    let calls = 0
+    const spy = vi.spyOn(contain, 'removeBounded').mockImplementation(async (path) => {
+      calls += 1
+      if (calls === 2) throw Object.assign(new Error('held'), { code: 'EPERM' })
+      return real(path)
+    })
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    spy.mockRestore()
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    expect(filesContaining('TITLEMARK')).toEqual([])
+    expect(filesContaining('titlemark')).toEqual([])
+  })
+
   const C = '2026-06-05_100000-bravo-again.md'
   const datedCopy = (): string => `${brainDir(s)}.backup-${OLD_BACKUP}`
 
