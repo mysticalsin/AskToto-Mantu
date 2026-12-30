@@ -491,4 +491,28 @@ describe('CompanyPrepPanel', () => {
       vi.useRealTimers()
     }
   })
+
+  it('says the news sources are off, not that nothing was found, when none was searched', async () => {
+    const brief: IntelBrief = {
+      company: 'Contoso',
+      generatedAtMs: 1,
+      bullets: [],
+      news: 'off',
+      dossier: {
+        newsRecap: [],
+        memoryContext: [{ title: 'Contoso Review', summary: 'Asked for a plan.', source: 'meeting' }],
+        howToWorkWithThem: [],
+        callGamePlan: []
+      }
+    }
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'ready', brief })
+    })
+    await mounted.settle()
+    for (const text of [mounted.text(), formatBriefForClipboard('Contoso', brief, [])]) {
+      expect(text).toContain('Major media sources are currently off for Company Prep.')
+      expect(text).not.toContain('No recent major-media headlines')
+    }
+  })
 })

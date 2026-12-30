@@ -597,7 +597,7 @@ const DOSSIER_SYSTEM_PROMPT =
 
 function buildLlmUserPrompt(company: string, newsRecap: readonly string[], memory: readonly PrepMemoryItem[]): string {
   const parts: string[] = [`Company: ${company}`]
-  parts.push(newsRecap.length > 0 ? 'Verified news:' : 'Verified news: none found.')
+  parts.push(newsRecap.length > 0 ? 'Verified news:' : 'Verified news: none.')
   newsRecap.forEach((line, i) => parts.push(`[N${i + 1}] > ${line}`))
   const line = (item: PrepMemoryItem, tag: string): string =>
     `[${tag}] > [${item.source}] ${item.title}${item.date ? ` (${item.date})` : ''}: ${item.summary}`

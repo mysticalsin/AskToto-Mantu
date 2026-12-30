@@ -23,6 +23,7 @@ Reach every high-value Metis capability in one keystroke and under 16 ms: prepar
 - Result rows: 36px height, crisp 14px icon, plain imperative title (2-4 words), right-aligned OS-adaptive shortcut pill. No multi-line subtitles.
 
 ## 2. On-Demand Company Prep Dossier & Headline-First Major Media Ranking (Coach-Only)
+- A brief without headlines says "No recent major-media headlines found" only when a news source was asked and answered. With the sources off it says that they are off.
 
 ### Purpose
 Make Metis's live BBC, Forbes, Financial Times, Reuters, Bloomberg, WSJ, CNBC, Guardian, and TechCrunch customer intelligence immediately usable for any account in ~1.2 seconds, without waiting for a calendar match or digging through Settings.

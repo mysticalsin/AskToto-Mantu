@@ -54,6 +54,13 @@ const CITATION_PILL =
 const CITATION_LINK =
   'no-drag cl-focus inline-flex items-center gap-1 rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2 py-px text-[11px] text-[color:var(--color-ink-2)] transition-colors hover:border-[var(--color-hair-strong)] hover:text-[color:var(--color-ink)]'
 
+const NEWS_OFF = 'Major media sources are currently off for Company Prep.'
+
+/** What a brief without headlines says. "Found none" only where news was searched. */
+function noNewsLine(brief: IntelBrief, company: string): string {
+  return brief.news === 'off' ? NEWS_OFF : `No recent major-media headlines found for ${company}.`
+}
+
 const FUNDING_RE = /\b(fund(?:ed|ing)|raise[sd]?|series\s+[a-f]|invest(?:ment|ed|ing|or))\b/i
 const MA_RE = /\b(acquir(?:e[sd]?|ing)|acquisition|merger|buyout)\b/i
 const HIRING_RE = /\b(hir(?:ing|es|ed)|open roles?|headcount|engineers)\b/i
@@ -127,7 +134,7 @@ export function formatBriefForClipboard(company: string, brief: IntelBrief, open
     } else if (dossier.newsRecap.length > 0) {
       for (const item of dossier.newsRecap) lines.push(`- ${item}`)
     } else {
-      lines.push(`- No recent major-media headlines found for ${title}.`)
+      lines.push(`- ${noNewsLine(brief, title)}`)
     }
 
     lines.push('', `${memoryHeading(dossier.memoryContext)}:`)
@@ -450,9 +457,7 @@ export function CompanyPrepPanel({
 
       {state.phase === 'needs-sources' && (
         <div className={cardClass} data-prep-needs-sources>
-          <p className="text-[12px] text-[color:var(--color-ink-2)]">
-            Major media sources are currently off for Company Prep.
-          </p>
+          <p className="text-[12px] text-[color:var(--color-ink-2)]">{NEWS_OFF}</p>
           {onEnableMajorMedia && (
             <div className="pt-1">
               <button
@@ -590,7 +595,7 @@ export function CompanyPrepPanel({
                   </ul>
                 ) : (
                   <p className="text-[12px] text-[color:var(--color-ink-2)]">
-                    {`No recent major-media headlines found for ${state.company}.`}
+                    {noNewsLine(state.brief, state.company)}
                   </p>
                 )}
               </div>

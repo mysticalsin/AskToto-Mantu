@@ -40,6 +40,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Company prep and voice notes
 - Prep a meeting lists only real conversations, each dated by the day on this computer. The app's own log is not one of them.
 - A voice memo can be read in full and deleted in History, Today's Digest, also an earlier one under "Earlier memos".
+- With the news sources off, Prep a meeting says they are off. It no longer says that no headlines were found.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.

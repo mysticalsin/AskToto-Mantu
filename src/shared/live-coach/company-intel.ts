@@ -243,7 +243,9 @@ export const IntelBriefSchema = z
     company: z.string().min(1).max(80),
     generatedAtMs: z.number().int().nonnegative(),
     bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX),
-    dossier: PrepDossierSchema.optional()
+    dossier: PrepDossierSchema.optional(),
+    /** No news source was on, so the brief rests on local notes alone. Absent: news was searched. */
+    news: z.literal('off').optional()
   })
   .strict()
 export type IntelBrief = z.infer<typeof IntelBriefSchema>

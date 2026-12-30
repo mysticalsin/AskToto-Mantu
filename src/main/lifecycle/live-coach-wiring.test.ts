@@ -489,6 +489,8 @@ describe('bootstrapLiveCoach', () => {
       const first = await runPrep('Airbus')
       expect(first.kind).toBe('ready')
       expect(first.brief?.dossier?.memoryContext[0]?.title).toBe('Airbus Steering Sync')
+      // No news source ran, and the brief says so: the page must not report a search that found nothing.
+      expect(first.brief?.news).toBe('off')
 
       // 2. Delete the local file on disk: repeat Prep open within 10 minutes hits the dossier cache (<5ms)
       //    and returns the cached brief without rescanning disk.
@@ -498,6 +500,7 @@ describe('bootstrapLiveCoach', () => {
       expect(Date.now() - t0).toBeLessThan(50)
       expect(cached.kind).toBe('ready')
       expect(cached.brief?.dossier?.memoryContext[0]?.title).toBe('Airbus Steering Sync')
+      expect(cached.brief?.news).toBe('off')
 
       // 3. Sign-out calls intel.reset() and clears the PrepDossier cache: subsequent Prep sees 'off'.
       revoked({}, 'sign-out')
