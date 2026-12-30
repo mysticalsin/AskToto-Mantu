@@ -123,7 +123,10 @@ One program can serve several servers, for example two scripts for PowerShell. G
 its own `args`; an entry with exactly these arguments goes before one without `args`. In `stdioExecutables` a path counts
 once, with the first hash listed for it.
 
-Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
+Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of
+the quality matrix in `build.yml`. The packaged app was tried once on two hosted Windows machines, from Connect to the
+answer ([what was tried](../qa/CAP-30-WINDOWS-TEST-PLAN.md#3-tried-in-the-packaged-app)). A PC managed by a company, with
+a standard user, has not been tried.
 
 ## 3. Kill switch
 

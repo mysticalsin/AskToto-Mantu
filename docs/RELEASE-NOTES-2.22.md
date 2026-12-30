@@ -33,8 +33,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   kept too, and used again only while those meetings are unchanged and none is confidential. "Ask again" gets a fresh one.
 - Text on the screen is read on this computer. AI answers through Cloudflare and remote screen reading are gone.
 - An error says whether the fault is the provider's or the connection's, and offers Retry.
-- When an AI does not answer and another one takes over, the answer still knows your meeting notes. Before, they were left
-  out when the first AI took longer than the wait for the notes, 10 seconds at most.
+- When an AI does not answer and another one takes over, your meeting notes get a wait of their own again. Before, they
+  were left out when the first AI had taken longer than that wait, 10 seconds at most.
 - The live coach speaks only when what was said supports the hint.
 
 ## Mantu Intelligence
