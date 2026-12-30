@@ -1,16 +1,16 @@
-# External 5-Minute Pre-Meeting Recap Popup
+# External 10-Minute Pre-Meeting Recap Popup
 
 Status: Implemented
 
 ## Purpose
 
-Give users a fast, private, scannable recap five minutes before an external meeting (with anyone outside Mantu Group, its brands, and the signed-in user's own domain), while firing the standard meeting start alert right when any meeting actually begins (`T = 0`).
+Give users a fast, private, scannable recap ten minutes before an external meeting (with anyone outside Mantu Group, its brands, and the signed-in user's own domain), while firing the standard meeting start alert right when any meeting actually begins (`T = 0`).
 
 This feature respects `DESIGN.md` (overlay tokens, dark glass, no em dashes, no raw hex literals, top-center placement, non-activating reveal, and strict on-device privacy).
 
 ## Internal Mantu Group and Official Brand Domains (`mantu.com/brands`)
 
-Meetings where every valid human attendee belongs to one of these canonical lowercase domains (or any subdomain such as `agence.mantu.com`, `valuement.mantu.com`, or `fr.amaris.com`) or the signed-in user's own domain(s) are classified as **internal** and never trigger the 5-minute external pre-brief popup:
+Meetings where every valid human attendee belongs to one of these canonical lowercase domains (or any subdomain such as `agence.mantu.com`, `valuement.mantu.com`, or `fr.amaris.com`) or the signed-in user's own domain(s) are classified as **internal** and never trigger the 10-minute external pre-brief popup:
 
 - `mantu.com` (Mantu Group, Agence Mantu `agence.mantu.com`, Valuement `valuement.mantu.com`)
 - `amaris.com` (Amaris Consulting)
@@ -31,8 +31,8 @@ Resource room and automated calendar addresses (such as `*.resource.calendar.goo
 
 | Stage | Window (`msUntil = startMs - now`) | Applies to | Surface |
 |---|---|---|---|
-| **5-Min External Pre-Brief** | `60_000 < msUntil <= 300_000` (`T - 5 min` down to `T - 1 min`) | External, non-private meetings only | Floating glassmorphic popup (`ExternalPreBriefPopup`) in the overlay + concise OS notification fallback when overlay is hidden |
-| **Meeting Start Alert** | `-30_000 <= msUntil <= 10_000` (`T = 0`, plus existing 60 s in-flight late-join grace) | All meetings (internal and external) | OS notification via `showQuietNotification`: title `"Meeting starting now"`, body `"<subject> is starting now"` |
+| **10-Min External Pre-Brief** | `60_000 < msUntil <= 600_000` (`T - 10 min` down to `T - 1 min`) | External, non-private meetings only | Floating glassmorphic popup (`ExternalPreBriefPopup`) in the overlay + concise OS notification fallback when overlay is hidden |
+| **Meeting Start Alert** | `-30_000 <= msUntil <= 10_000` (`T = 0`, plus existing 60 s in-flight late-join grace) | All meetings (internal and external) | OS notification via `showQuietNotification`: title `"Meeting starting now"`, body `"<subject> is starting now"`, or `"<subject> starts in less than a minute"` when more than 10 s are left |
 
 - Deduplication sets (`preBriefKeys` and `notifiedKeys`) are bounded (`1_000` entries) and cleared on every auth generation change (`bindOwner(gen)`).
 - The card "Record this call?" in the app and its notification name the meeting by the same rule: a private or confidential event reads "A private meeting", never its title.
@@ -41,7 +41,7 @@ Resource room and automated calendar addresses (such as `*.resource.calendar.goo
 - So does the line that offers to post the recording notice in a Teams chat: its button reads "A private meeting" with the start time.
 - **Start Listen** on this card and **Record** on the "Record this call?" card start listening with that one click.
 - Under Settings, Commands, **Return** on "Start listening" clicks that row, so it starts listening like a mouse click.
-- The popup automatically dismisses once `startIso` is reached (or after 5 minutes if the timestamp is invalid) so it hands off cleanly to the `T = 0` start alert without overlapping chrome.
+- The popup automatically dismisses once `startIso` is reached (or after 10 minutes if the timestamp is invalid) so it hands off cleanly to the `T = 0` start alert without overlapping chrome.
 - Errors or timeouts in pre-brief context loading never block or crash the notifier tick; the context read is capped at `1_500 ms`.
 
 ## Privacy and Confidentiality Guarantees
