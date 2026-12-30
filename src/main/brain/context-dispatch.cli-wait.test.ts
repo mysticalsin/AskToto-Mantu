@@ -352,6 +352,20 @@ describe('brain context dispatch with a wait cap', () => {
     expect(t.applied.at(-1)).toEqual([])
   })
 
+  it('says that notes were left out only while that is true for the attempt that answers', async () => {
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    const t = setup(async () => gathered, { ready: true })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    expect(t.brain.cut()).toBe(true)
+
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(t.req.brainContext).toContain('Maria promised pricing.')
+    expect(t.brain.cut()).toBe(false)
+  })
+
   it('aborts the research fan-out once the dispatch went out without it', async () => {
     let signal: AbortSignal | undefined
     const t = setup((_prompt, s) => {
@@ -434,7 +448,36 @@ describe('one ask waits at most one cap across the brain read and the dispatch',
     expect(recall).not.toHaveBeenCalled()
 
     await t.brain.refresh()
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
     expect(gather).not.toHaveBeenCalled()
+    expect(recall).not.toHaveBeenCalled()
+  })
+
+  it('gives a later attempt the notes and the finds of the first, however long the first AI took', async () => {
+    const gather = vi.fn(async () => gathered)
+    const record = { id: 'm1', sourceId: 's1', origin: 'document' as const, text: 'synthetic memory', revision: 1 }
+    const recall = vi.fn(async () => ({ status: 'found' as const, value: [record] }))
+    const t = setup(gather, { ready: true, recall })
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(true), 20))
+    )
+    await readBrain(t, 100)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(30_000) // the first AI never answered
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(t.req.brainContext).toContain('Maria promised pricing.')
+    expect(t.req.brainContext).toContain('synthetic memory')
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+    expect(t.brain.cut()).toBe(false)
+    expect(gather).toHaveBeenCalledTimes(1)
+    expect(recall).toHaveBeenCalledTimes(1)
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementation(async () => true)
   })
 
   it('waits only for what the brain read left of the cap', async () => {

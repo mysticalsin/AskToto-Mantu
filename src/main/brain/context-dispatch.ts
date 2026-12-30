@@ -302,33 +302,39 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     return sources
   }
 
-  /**
-   * One fan-out per ask, shared by every provider attempt (retry, failover, auth replay): no tool gets the question twice.
-   * `found` grows as the tools answer.
-   */
-  let researchRun: { owner: BrainContextOwner; found: Gathered; done: Promise<void> } | undefined
-  /** An attempt went out. From then on `refresh` asks no tool and waits for none. */
+  /** What the server memory and the tools answered so far. `found` grows as the tools answer. */
+  type RemoteRun = {
+    owner: BrainContextOwner
+    memory: MemoryServerResult<MemoryServerRecord[]>
+    found: Gathered
+    done: Promise<unknown>
+  }
+  /** One round per ask, shared by every provider attempt (retry, failover, auth replay): nobody gets the question twice. */
+  let remoteRun: RemoteRun | undefined
+  /** An attempt went out. From then on nobody is asked or waited for. */
   let sent = false
 
-  const startResearch = (question: string, owner: BrainContextOwner): void => {
+  const askMemory = async (run: RemoteRun, question: string, lookup?: Lookup): Promise<void> => {
+    try {
+      run.memory = await (deps.memoryServer?.recall ?? recallMemoryForCurrentOwner)(question)
+    } catch (err) {
+      if (!lookup?.abandoned) deps.onError(err) // after the cap the ask already went out: nothing to report
+    }
+  }
+
+  const askTools = async (run: RemoteRun, question: string): Promise<void> => {
     const ac = new AbortController()
     researchAbort = ac
-    const run = { owner, found: { blocks: [], sources: [] } as Gathered, done: Promise.resolve() }
     // Inside the ask's cancel hold (dispatch() aborts this signal with the hold). A failure never reaches the prompt or
     // onError: it only means that what had not arrived is missing.
-    run.done = Promise.resolve()
-      .then(() =>
-        deps.research!.gather(question, ac.signal, ({ blocks, sources }) => {
-          run.found = { blocks: [...run.found.blocks, ...blocks], sources: [...run.found.sources, ...sources] }
-        })
-      )
-      .then(
-        (all) => {
-          if (!ac.signal.aborted) run.found = all
-        },
-        () => {}
-      )
-    researchRun = run
+    try {
+      const all = await deps.research!.gather(question, ac.signal, ({ blocks, sources }) => {
+        run.found = { blocks: [...run.found.blocks, ...blocks], sources: [...run.found.sources, ...sources] }
+      })
+      if (!ac.signal.aborted) run.found = all
+    } catch {
+      /* what had arrived stays */
+    }
   }
 
   const setApplied = (local: string | undefined, remote: readonly ContextManifestEntry[]): void => {
@@ -367,7 +373,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     } catch {
       researchOn = false
     }
-    const recallOn = serverEnabled && !!query && !lookup?.noTime
+    const recallOn = serverEnabled && !!query
     if (!recallOn && !researchOn) return localOnly(filesCurrent)
 
     let ownerBefore: BrainContextOwner
@@ -376,46 +382,39 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     } catch {
       return localOnly(filesCurrent)
     }
-    const recall = deps.memoryServer?.recall ?? recallMemoryForCurrentOwner
-    let result: MemoryServerResult<MemoryServerRecord[]> = { status: 'unavailable' }
-    const recalled = recallOn
-      ? recall(query).then(
-          (found) => {
-            result = found
-          },
-          (err) => {
-            if (!lookup?.abandoned) deps.onError(err) // after the cap the ask already went out: nothing to report
-          }
-        )
-      : undefined
-    // Research runs beside the recall.
-    const mayWait = lookup ? !lookup.noTime : !sent
-    if (researchOn && !researchRun && mayWait) startResearch(question!, ownerBefore)
-    const run = researchOn ? researchRun : undefined
+    const mayWait = !sent && !lookup?.noTime
+    if (mayWait && !remoteRun) {
+      const next: RemoteRun = {
+        owner: ownerBefore,
+        memory: { status: 'unavailable' },
+        found: { blocks: [], sources: [] },
+        done: Promise.resolve()
+      }
+      next.done = Promise.all([recallOn && askMemory(next, query, lookup), researchOn && askTools(next, query)])
+      remoteRun = next
+    }
+    const run = remoteRun
 
     const attach = (): void => {
       const local = applyLocal(filesCurrent)
       const aborted = researchAbort?.signal.aborted ?? false
-      const current = ownerStillCurrent(ownerBefore) && !aborted
+      // The shared round is only used while the owner it ran for is still in force.
+      const current = run && ownerStillCurrent(ownerBefore) && ownerStillCurrent(run.owner) && !aborted
       const remote =
-        current && result.status === 'found'
-          ? renderServerRecords(result.value, Math.max(0, budgetChars - (local?.length ?? 0)))
+        current && recallOn && run.memory.status === 'found'
+          ? renderServerRecords(run.memory.value, Math.max(0, budgetChars - (local?.length ?? 0)))
           : { block: undefined, sources: [] }
       const used = (local?.length ?? 0) + (remote.block?.length ?? 0)
-      // The shared fan-out is only reused while the owner it ran for is still in force.
       const research =
-        current && run && ownerStillCurrent(run.owner)
-          ? acceptResearch(run.found, Math.max(0, budgetChars - used))
-          : { blocks: [], sources: [] }
+        current && researchOn ? acceptResearch(run.found, Math.max(0, budgetChars - used)) : { blocks: [], sources: [] }
       const parts = [local, remote.block].filter((part): part is string => !!part)
       deps.req.brainContext = parts.length ? parts.join('\n\n') : undefined
       deps.req.researchContext = research.blocks.length ? research.blocks.join('\n\n') : undefined
       setApplied(local, [...remote.sources, ...research.sources])
     }
     if (lookup) lookup.attach = attach
-    const awaited = [recalled, mayWait ? run?.done : undefined].filter((work) => work !== undefined)
-    if (!awaited.length) return attach()
-    return Promise.all(awaited).then(() => {
+    if (!run || !mayWait) return attach()
+    return run.done.then(() => {
       if (!lookup?.abandoned) attach() // else the dispatch already went out with what was there
     })
   }
@@ -455,7 +454,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   }
 
   return {
-    /** True once found meeting notes were left out because proving them took too long. */
+    /** True when the last attempt went out without found meeting notes, because proving them took too long. */
     cut: (): boolean => cutOff,
     set: (next: BrainContextEnvelope | undefined): void => {
       envelope = next
@@ -493,7 +492,8 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
      * Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. With
      * `maxWaitMs` (see contextWaitCapMs) the dispatch goes out with what is there once that long has passed, and a
      * late result is never attached to a request that already left. Time the brain read already spent under `hold`
-     * is deducted, so the read and this wait together stay within one cap.
+     * is deducted, so the read and this wait together stay within one cap. A later attempt starts a wait of its own:
+     * the time an AI took before it failed was no wait for the context.
      */
     dispatch: (
       race: { addCleanup(fn: () => void): void } | undefined,
@@ -501,10 +501,9 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       maxWaitMs?: number
     ): void => {
       if (refusedByGate()) return
-      const waitMs =
-        maxWaitMs === undefined
-          ? undefined
-          : dispatchWaitMs(deps.req.mode, maxWaitMs, readStartedAt === undefined ? 0 : Date.now() - readStartedAt)
+      cutOff = false
+      const waited = sent || readStartedAt === undefined ? 0 : Date.now() - readStartedAt
+      const waitMs = maxWaitMs === undefined ? undefined : dispatchWaitMs(deps.req.mode, maxWaitMs, waited)
       const lookup: Lookup = { abandoned: false, noTime: waitMs !== undefined && waitMs <= 0 }
       const refreshing = refresh(lookup)
       const send = (): void => {

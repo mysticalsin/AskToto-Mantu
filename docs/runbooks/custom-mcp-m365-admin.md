@@ -144,8 +144,9 @@ or turn off Use for Ask for a tool.
   tool calls.
 - Each of these servers has up to eight seconds. The answer waits up to ten seconds in all, and 1.5 seconds when the AI
   is a command-line tool, counted from the look into the person's own notes. Then it goes out with what has arrived; only
-  the slow server is left out. A question goes to each server once, also when another AI takes over. A knowledge server
-  that failed or needed more than eight seconds is asked again after 30 seconds.
+  the slow server is left out. When the look into the notes takes all that time, no server is asked. A question goes to
+  each server once, also when another AI takes over. A knowledge server that failed, or gave no answer in its eight
+  seconds, is asked again after 30 seconds.
 - A change of the `customMcp` block, except of a `label`, asks people to press **Review and turn on** again for the
   servers that are on, and to tick Use for Ask again. One that reads Degraded, because its last check failed,
   needs **Refresh tools** first. A server the new rules do not admit (another address, path,
