@@ -1234,7 +1234,7 @@ export function App(): JSX.Element {
     firedRef: objectionStopFiredRef,
     stopped: consentObjectionStopped,
     setStopped: setConsentObjectionStopped,
-    onStopping: () => (startWatchdog.disarm(), stoppingForObjection()),
+    onStopping: () => (startWatchdog.disarm(), setCollapsed(false), stoppingForObjection()),
     onStopped: useCallback(() => {
       advanceMeetingSession(meetingSessionRef, 'drained')
       setView('answer')

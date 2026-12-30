@@ -143,6 +143,21 @@ describe('a meeting thrown away while Stop waits for the model', () => {
   })
 })
 
+describe('an objection heard while the model is still loading', () => {
+  it.each(['with the Stop itself', 'during the drain'])('promises no save while it finishes (%s)', async (when) => {
+    const s = session(() => new Promise(() => {}))
+    const controller = s.controller as unknown as {
+      stop: (done?: () => void, end?: 'objected') => void
+      endStopWait: () => boolean
+    }
+    if (when === 'during the drain') controller.stop()
+    controller.stop(undefined, 'objected')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(s.phase.current.error).not.toBe(drain.FINISHING_MSG)
+    expect(controller.endStopWait()).toBe(true) // still waiting for the words
+  })
+})
+
 describe('the 30 minute bound', () => {
   it('says new speech is no longer kept, also while the model is loading', () => {
     const queue = { current: [] as Window[] }

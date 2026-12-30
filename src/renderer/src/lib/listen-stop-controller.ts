@@ -325,8 +325,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
 
   /** A Disregard or an objection that arrives while a Stop is already draining. */
   const endAs = (operation: StopDrainOperation, end: StopEnd): void => {
-    operation.end = end
-    operation.giveUp = true
+    if (operation.end !== 'discard') operation.end = end
+    if (end === 'discard') operation.giveUp = true
     setState((s) => (s.error === FINISHING_MSG ? { ...s, error: null } : s))
   }
 
@@ -455,7 +455,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       // 'loading' while the model Stop asked for is on its way; then whether it arrived.
       let model: 'none' | 'loading' | 'ready' | 'failed' = 'none'
       const load =
-        !operation.end && !readyNow() && leastOutstanding > 0 && !loadFailedRef.current
+        operation.end !== 'discard' && !readyNow() && leastOutstanding > 0 && !loadFailedRef.current
           ? loadModelForStop(engineRef.current, {
               language: getHost().asrLanguageRef?.current ?? 'auto',
               isOpen: () => sessionEpochRef.current === myEpoch && stopDrainRef.current === operation,
@@ -610,7 +610,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       flushIncomplete: false,
       drainIncomplete: false,
       end: end || undefined,
-      giveUp: !!end,
+      giveUp: end === 'discard',
       beginDrain
     }
     stopDrainRef.current = operation

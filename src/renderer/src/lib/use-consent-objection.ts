@@ -52,12 +52,18 @@ export function useConsentObjection(deps: ConsentObjectionDeps): {
       const startedAt = meetingStartRef.current
       // Thrown away at the press, not after the drain: a Quit in between must find nothing to keep.
       if (!heard && startedAt > 0) discard(startedAt)
-      stopListening(() => {
-        onStopped()
-        if (heard) setHeld(startedAt)
-        setStopped(true)
-        void window.toto.notifyConsentRecordingStopped?.()
-      }, !heard && 'discard')
+      // Said at once too: capture has stopped, whatever is still being transcribed.
+      setStopped(true)
+      void window.toto.notifyConsentRecordingStopped?.()
+      stopListening(
+        () => {
+          onStopped()
+          if (!heard) return
+          setHeld(startedAt)
+          setStopped(true) // the two choices wait for the whole transcript, also when the notice was closed
+        },
+        heard ? 'objected' : 'discard'
+      )
     },
     [listening, stopListening, onStopping, onStopped, meetingStartRef, discardedRef, firedRef, setStopped]
   )

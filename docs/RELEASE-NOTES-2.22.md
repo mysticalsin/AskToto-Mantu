@@ -5,6 +5,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- After an objection, Métis says at once that recording stopped, and no longer says that the meeting will be saved while
+  it finishes.
 - A recording thrown away by an objection (button or meeting chat), or by Disregard while the transcript was still
   finishing, no longer comes back after a restart, and the rest of its audio is not transcribed.
 - The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.

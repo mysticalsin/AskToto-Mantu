@@ -87,8 +87,11 @@ export function stopBannerError(
   return error
 }
 
-/** Why a Stop differs from an ordinary one. 'discard': the meeting is thrown away, so nobody waits for its words. */
-export type StopEnd = 'discard'
+/**
+ * Why a Stop differs from an ordinary one. 'discard': the meeting is thrown away, so nobody waits for its words.
+ * 'objected': a participant may have objected, so the words are finished but no save is promised.
+ */
+export type StopEnd = 'discard' | 'objected'
 
 export interface StopDrainOperation {
   epoch: number

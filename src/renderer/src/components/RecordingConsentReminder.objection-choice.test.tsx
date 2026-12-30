@@ -26,6 +26,11 @@ describe('the sheet after a spoken objection stopped the recording', () => {
     expect(html).not.toContain('aria-label="Dismiss"')
   })
 
+  it('says so while the capture is still closing down', () => {
+    const html = renderToStaticMarkup(createElement(RecordingConsentReminder, { ...props, listening: true }))
+    expect(html).toContain('did not consent')
+  })
+
   it('only offers to dismiss when nothing waits for a choice', () => {
     const html = renderToStaticMarkup(createElement(RecordingConsentReminder, props))
     expect(html).not.toContain('Delete recording')
