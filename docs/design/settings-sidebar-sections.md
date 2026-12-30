@@ -36,4 +36,5 @@ Inside the existing `880x800` Settings sheet frame (`SETTINGS_SHEET_FRAME_CLASS`
 - **Keyboard navigation**: Roving tabindex on the vertical tablist supports `ArrowDown`, `ArrowUp`, `ArrowRight`, `ArrowLeft`, `Home`, and `End`.
 - **Legacy tab resolution**: `resolveSettingsTab` maps `calendar` to `meetings` and `coach` to `modes`, and recognizes all 11 active section IDs.
 - **Search**: Every `<Section title="...">` remains indexed verbatim in its owning section's `keywords` list. Non-matching sidebar items dim via `var(--color-ink-3)` while matching sections show a primary inset ring.
+- **Provider limits**: main tells the window when a provider starts cooling (rate limit, credit, usage window, rejected key), so "Backups & limits" lists it while the page is open.
 - **Standalone `IntelligenceTab`**: Defaults `section` to `'all'` so direct callers and unit tests keep full rendering while `SettingsRoot` splits `'connections'` and `'intelligence'` without duplicate `<BrainConnectionsSection />` mounts or wasted background polling on the Connections pane.

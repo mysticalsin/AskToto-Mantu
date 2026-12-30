@@ -8412,11 +8412,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('warmCliSessions', async () => {
         void prewarmBrainMatchKeys(getSettings())
         if (await autoSelectCliSessions()) notifySettingsChanged()
+        await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'), Date.now(), notifySettingsChanged)
         const s0 = getSettings()
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
           // MQA-062: check the session those flags claim, once per launch (a `claude logout` between runs).
-          await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'))
           void verifyCliSessions()
         }
       })
