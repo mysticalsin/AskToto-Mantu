@@ -13,7 +13,8 @@ import { beganAt, during, recordingMark, recordingsOf } from './agenda-covered'
 import { readOwnFile } from './confidential-flags'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { listSavedMeetingFiles } from './confidential-sources'
-import { readIndexAsync } from './store'
+import { extractionSlug } from './inputs'
+import { loadMeetingExtraction } from './store'
 
 export interface ConfidentialNote {
   mark: string
@@ -55,13 +56,11 @@ export function withoutNote(notes: readonly ConfidentialNote[], file: string): r
   return notes.some((note) => note.mark === mark) ? notes.filter((note) => note.mark !== mark) : notes
 }
 
-/** Whether a file that gives no answer, as when it is only in the cloud, may be a confidential meeting. Only one that was
- *  read and stored is known not to be. */
+/** Whether a file that gives no answer, as when it is only in the cloud, may be a confidential meeting. Only one the brain
+ *  holds is known not to be: marking a meeting takes out what was read in it. */
 async function mayBeConfidential(s: Settings, folder: string, file: string): Promise<boolean> {
   const found = (await storageAt(folder).classify([file])).get(file)
-  if (found?.status === 'missing') return false
-  const row = (await readIndexAsync(s)).ingested[file]
-  return !row?.ok || row.skipped !== undefined
+  return found?.status !== 'missing' && !(await loadMeetingExtraction(s, extractionSlug(file)))
 }
 
 /** The notes after asking these meetings. The file of each decides; one that gives no answer changes nothing, except

@@ -71,7 +71,7 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   like the events, and "Delete all my data" removes it with everything else. Until there is one, the time in the name of
   the file decides, on the clock of this computer.
 - A file that gives no answer, as when it is only in the cloud, counts as confidential while it exists. When it is deleted,
-  it gets a note made from its name, unless the meeting was read and stored before.
+  it gets a note made from its name, unless the brain holds what was read in the meeting: marking one takes that out.
 - An earlier version that uses the same folder on another computer writes the calendar memory back without the notes. The
   next look at the calendar makes them again for every meeting whose file can be read. For a deleted one nothing can: its
   event shows again, as it always does in that version.

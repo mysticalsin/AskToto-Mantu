@@ -38,8 +38,10 @@ import {
 import { meetingOpenTarget } from './history-actions'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { noteFromFiles, readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
-import { readIndex, writeIndex } from './brain/store'
+import { extractionSlug } from './brain/inputs'
+import { readIndex, writeIndex, writeMeetingExtraction } from './brain/store'
 import { publishMeetingCard, wikiDir } from './brain/publish'
+import { MeetingExtractionSchema } from '@shared/brain'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -1776,10 +1778,14 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     // Marked by an earlier version, which leaves no note, and only in the cloud since.
     const marked = await save(layoffs)
     await setMeetingConfidential(testSettings, marked, true)
-    // An ordinary one, read and stored before it went to the cloud, and one that is gone already.
+    // An ordinary one, and one that is gone already.
     const stored = await save(pricing)
-    await writeIndex(testSettings, { ...readIndex(testSettings), ingested: { [stored]: { at: 1, ok: true } } })
     const gone = await save(townHall)
+    // Both were read before they went to the cloud. Marking the first took out what was read in it, not its row.
+    const row = { at: 1, ok: true }
+    await writeIndex(testSettings, { ...readIndex(testSettings), ingested: { [marked]: row, [stored]: row } })
+    const read = { ...MeetingExtractionSchema.parse({ title24: 'Pricing' }), source_file: stored }
+    await writeMeetingExtraction(testSettings, extractionSlug(stored), read)
     rmSync(join(folder, gone))
     for (const file of [marked, stored]) cloudOnly.add(join(folder, file))
     reads = []
