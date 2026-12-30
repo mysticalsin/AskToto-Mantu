@@ -45,9 +45,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
 - The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
-- A meeting with the number 11 in its title is no longer taken for a one-on-one.
+- A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
+  read that way stays Internal until you change its call type in History, which reads it again.
 - The full dashboard shows each date as your own calendar day, also for an evening meeting.
-- An account page no longer lists somebody who has since moved to another of your accounts.
+- An account page no longer lists somebody who has since moved to another company.
 - An account without decisions names the real place where one is recorded.
 - Numbers shows a monthly meeting rate for an account only after 30 days of history, and the count before that.
 - Relationships names each group by its most connected account, so groups can be told apart.
