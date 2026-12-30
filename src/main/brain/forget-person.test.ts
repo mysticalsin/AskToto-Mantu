@@ -882,3 +882,83 @@ describe('forgetPerson and the first name used alone', () => {
     expect(texts).toEqual(['we will send the plan'])
   })
 })
+
+describe('forgetPerson and a first name that could mean something else', () => {
+  const file = '2026-06-04_090000-planning.md'
+
+  async function forget(id: string, people: string[], promises: Array<[string, string]>): Promise<string[]> {
+    writeFileSync(join(folder, file), meetingMd(file, '2026-06-04T09:00:00'))
+    const x = MeetingExtractionSchema.parse({
+      people: people.map((name) => ({ name, role: null, org: 'Litware' })),
+      deal: { name: 'Litware Rollout', stage: 'proposal' },
+      commitments: promises.map(([by, text]) => ({ text, by, quote: '', confidence: 'EXTRACTED' }))
+    })
+    x.source_file = file
+    x.date = '2026-06-04'
+    await mergeExtraction(s, x, ref(file, '2026-06-04'))
+    await writeMeetingExtraction(s, slugify(file), x)
+    expect(await forgetPerson(s, id)).toMatchObject({ ok: true, complete: true })
+    return readMeetingExtraction(s, slugify(file))!.commitments.map((c) => c.text)
+  }
+
+  it('leaves a word that is the surname of somebody else in the meeting', async () => {
+    const order = 'send the signed order on Monday'
+    const texts = await forget(
+      'martin-dubois',
+      ['Martin Dubois', 'Paul Martin'],
+      [
+        ['Paul Martin', order],
+        ['you', 'ask Martin for the figures']
+      ]
+    )
+    expect(texts).toEqual([order, 'ask Martin for the figures'])
+    expect(readPerson(s, 'paul-martin')!.commitments.map((c) => c.text)).toEqual([order])
+    expect(readDeal(s, 'litware-rollout')!.commitments.map((c) => c.text)).toContain(order)
+  })
+
+  it('leaves a word that is the surname of the user', async () => {
+    s = { ...s, profile: { name: 'Anne Thomas' } } as Settings
+    const texts = await forget('thomas-leroy', ['Thomas Leroy'], [['Anne Thomas', 'prepare the pricing sheet']])
+    expect(texts).toEqual(['prepare the pricing sheet'])
+  })
+
+  it('leaves a word that follows another name in the text', async () => {
+    const texts = await forget('martin-dubois', ['Martin Dubois'], [['you', 'copy the note to Paul Martin']])
+    expect(texts).toEqual(['copy the note to Paul Martin'])
+  })
+
+  const ordinary: Array<[string, string]> = [
+    ['Will Turner', 'Will send the deck by Friday'],
+    ['Mark Hill', 'Mark the invoice as paid'],
+    ['Grant Cole', 'Grant access to the test system'],
+    ['May Lin', 'May need a second workshop'],
+    ['Bill Ward', 'Bill the client in March'],
+    ['Rose Park', 'Rose to 40 percent in Q3'],
+    ['Pierre Blanc', 'Visit the Saint Pierre site']
+  ]
+  for (const [name, text] of ordinary) {
+    it(`leaves "${text}" when ${name} is forgotten`, async () => {
+      const texts = await forget(slugify(name), [name], [['you', text]])
+      expect(texts).toEqual([text])
+    })
+  }
+
+  it('still removes an ordinary word written as a name inside a sentence, and another name anywhere', async () => {
+    const texts = await forget(
+      'will-turner',
+      ['Will Turner'],
+      [
+        ['you', 'thank Will for the plan'],
+        ['you', 'send Will the deck'],
+        ['you', 'Will owes us a date'],
+        ['you', 'book a room']
+      ]
+    )
+    expect(texts).toEqual(['Will owes us a date', 'book a room'])
+  })
+
+  it('still removes a name that starts a text', async () => {
+    const texts = await forget('nadia-haddad', ['Nadia Haddad'], [['you', 'Nadia sends the recap']])
+    expect(texts).toEqual([])
+  })
+})

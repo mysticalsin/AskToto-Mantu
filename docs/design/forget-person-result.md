@@ -21,8 +21,9 @@ card, which offers "Try again" as before.
 ## What a first name counts for
 
 A promise or note that names the person by first name alone goes too, but only from a meeting they took part in where
-nobody else there, the user included, has that first name, and only where it is written with a capital. Anywhere else it
-stays, because a removal cannot be undone. The same holds when such a meeting is read again. The rule is in
+that word is no part of the name of anyone else there, the user included, and only where it is written with a capital. A
+first name that is also an ordinary word (Will, Mark, May) counts only inside a sentence, with no capital word beside it.
+Anywhere else it stays, because a removal cannot be undone. The same holds when such a meeting is read again. The rule is in
 `src/main/brain/forget-scrub.ts`.
 
 ## Where

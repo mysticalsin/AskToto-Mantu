@@ -12,8 +12,9 @@
  * pass.
  *
  * The first name used alone counts only where it can mean nobody else (`clearFirstNames`): in a meeting the person took
- * part in, when no one else there, the user included, goes by it, and only written as a name, with a capital. Elsewhere
- * it stays, because a removal cannot be undone.
+ * part in, when it is no part of the name of anyone else there, the user included, and only written as a name, with a
+ * capital. A first name that is also an ordinary word counts only inside a sentence with no capital word beside it.
+ * Elsewhere it stays, because a removal cannot be undone.
  */
 import { hash } from 'node:crypto'
 import {
@@ -122,9 +123,27 @@ export function makeHashMatcher(salt: string, hashes: ReadonlySet<string>): Matc
 
 /** A word written as a name. */
 const CAPITAL_WORD = /\p{Lu}[\p{L}\p{M}]*(?:-[\p{L}\p{M}]+)*/gu
-/** Such a word and the capitalised words right after it: a full name, when another one follows the first. */
+/** Capitalised words side by side: a full name, when one of them is a first name. */
 const CAPITAL_RUN = /\p{Lu}[\p{L}\p{M}'\u2019-]*(?:[ \t]+\p{Lu}[\p{L}\p{M}'\u2019-]+){0,4}/gu
 const TITLES = new Set(['dr', 'mr', 'mrs', 'ms', 'mme', 'mlle', 'm', 'prof', 'sir'])
+
+/** First names that are ordinary English or French words or places too: a capital alone does not make them a name. */
+const ORDINARY_WORDS = new Set(
+  (
+    'aimee amber angel april art august autumn bill blanche case chase claire colin crystal dawn dean drew earl faith ' +
+    'france frank gene grace grant guy hope iris jack joy june king major mark max may miles olive pat pearl penny ' +
+    'pierre ray rich rob rose ruby rue sky skip sue summer victor victoria violet wade will'
+  ).split(' ')
+)
+/** What a text, a line or a sentence begins after. */
+const SENTENCE_START = /(?:^|[.!?:;\n\u2026])[\s"'\u2018\u201c\u00ab([\]*_#>\u2022\u00b7\u2013\u2014-]*$/
+
+/** The capitalised words of a text that stand together, each with whether it opens a sentence. */
+const capitalRuns = (text: string): Array<{ words: string[]; opens: boolean }> =>
+  [...text.normalize('NFC').matchAll(CAPITAL_RUN)].map((run) => ({
+    words: run[0].split(/[ \t]+/),
+    opens: SENTENCE_START.test(run.input.slice(Math.max(0, run.index - 12), run.index))
+  }))
 
 const nameWords = (name: string): string[] =>
   (name.normalize('NFC').match(/[\p{L}\p{M}]+(?:-[\p{L}\p{M}]+)*/gu) ?? []).filter((w) => !TITLES.has(fold(w)))
@@ -145,7 +164,14 @@ const stringsOf = (value: unknown): string[] => {
 export const namesAlone =
   (has: (folded: string) => boolean): Matcher =>
   (text) =>
-    (text.normalize('NFC').match(CAPITAL_WORD) ?? []).some((word) => has(fold(word)))
+    capitalRuns(text).some(({ words, opens }) =>
+      words.some((word, i) =>
+        (word.match(CAPITAL_WORD) ?? []).some((part) => {
+          const folded = fold(part)
+          return has(folded) && !(ORDINARY_WORDS.has(folded) && (words.length > 1 || (opens && i === 0)))
+        })
+      )
+    )
 
 export interface MeetingNames {
   x: MeetingExtraction
@@ -161,31 +187,34 @@ export interface MeetingNames {
 export function clearFirstNames(has: (folded: string) => boolean, meeting: MeetingNames): (folded: string) => boolean {
   const { x, transcript, others = [], isHers, userName } = meeting
   const taken = new Set<string>()
-  const user = nameWords(userName)[0]
-  if (user) taken.add(fold(user))
+  // Any word of another name: a first name here is somebody's surname there.
+  const take = (name: string): void => {
+    for (const word of nameWords(name)) taken.add(fold(word))
+  }
+  take(userName)
   const listed = [
     ...others,
     ...x.people.map((p) => p.name),
     ...(transcript === undefined ? [] : counterpartNames(transcript)),
     x.recruiting?.candidate ?? ''
   ]
-  for (const name of listed) {
-    const first = nameWords(name)[0]
-    if (first && !isHers(name)) taken.add(fold(first))
-  }
-  // A company or an opportunity called by the word.
-  for (const name of [x.account?.name ?? '', x.deal?.name ?? '']) {
-    if (!isHers(name)) for (const word of nameWords(name)) taken.add(fold(word))
+  // A company or an opportunity called by the word counts like a person.
+  for (const name of [...listed, x.account?.name ?? '', x.deal?.name ?? '']) {
+    if (!isHers(name)) take(name)
   }
   // Somebody else's full name written in what was said or read from it.
   for (const text of [...stringsOf(x), transcript ?? '']) {
-    for (const [run] of text.normalize('NFC').matchAll(CAPITAL_RUN)) {
-      const words = run.split(/[ \t]+/)
+    for (const { words, opens } of capitalRuns(text)) {
+      const hers = (from: number, to: number): boolean => isHers(words.slice(from, to).join(' '))
       words.forEach((word, i) => {
-        const first = fold(word.replace(/['\u2019]s?$/, ''))
-        if (i === words.length - 1 || !has(first) || /['\u2019]/.test(word)) return
-        const hers = words.slice(i + 1).some((_, n) => isHers(words.slice(i, i + n + 2).join(' ')))
-        if (!hers) taken.add(first)
+        const name = fold(word.replace(/['\u2019]s?$/, ''))
+        if (!has(name)) return
+        // A surname: it follows a capital word that does not merely open the sentence ("Ask Nadia").
+        const surname = i > 0 && !(i === 1 && opens) && !words.slice(0, i).some((_, from) => hers(from, i + 1))
+        // A first name: somebody else's surname follows it.
+        const first =
+          i < words.length - 1 && !/['\u2019]/.test(word) && !words.slice(i + 1).some((_, n) => hers(i, i + n + 2))
+        if (surname || first) taken.add(name)
       })
     }
   }
