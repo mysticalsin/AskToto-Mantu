@@ -48,3 +48,9 @@ when the mark is taken off and the meeting has been read again.
 
 Scratchpad notes and marked moments are the person's own. A summary Métis writes (again, another mode, late) replaces
 the summary only and leaves them. They go only when the person removes them while editing the notes.
+
+## A saved typed chat
+
+It is no meeting. It has its own page: its title, then each question (to the right, as typed) and each answer
+(formatted as in the answer window), and "Back to history". No speakers line, summary heading, "Generate recap", notes
+editing or "Resume session", which starts a recording; no way leads from a chat to one.

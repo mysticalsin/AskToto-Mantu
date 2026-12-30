@@ -1,6 +1,7 @@
 /**
  * Copies sealed asks into the meetings folder the first time history is read, then skips a repeat.
- * A failure here never blanks the meeting list. The sealed store is not opened for deletion.
+ * A failure here never blanks the meeting list. Copying deletes nothing from the sealed store: deleting a saved
+ * chat does, through the remover installed here (ask-original.ts).
  */
 import { join } from 'node:path'
 import { mapWithConcurrency } from '../../infra/concurrency'
@@ -14,6 +15,7 @@ import {
   hasPendingAskAttachments,
   hydrateAskAttachments
 } from './ask-attachments'
+import { installAskRemover } from './ask-original'
 import type { LoadedAsks } from './ask-source'
 import { settleAskMigration } from './migrate-asks'
 
@@ -26,10 +28,25 @@ type LoadAsks = (hint: { fingerprint: string; pending: boolean }) => Promise<Loa
 let loadAsks: LoadAsks | null = null
 let fingerprint = ''
 let depth = 0
+/** The copy pass in flight. */
+let running: Promise<void> = Promise.resolve()
 
-export function installAskHistorySource(next: LoadAsks | null): void {
+export function installAskHistorySource(
+  next: LoadAsks | null,
+  remove: ((conversationId: string) => Promise<boolean>) | null = null
+): void {
   loadAsks = next
   fingerprint = ''
+  installAskRemover(
+    remove &&
+      (async (id) => {
+        if (!(await remove(id))) return false
+        // A pass that read the chat before it was removed writes its copy first, so the delete gets that copy too.
+        await running
+        clearNotedAttachments([id], false)
+        return true
+      })
+  )
 }
 
 async function readAsk(folder: string, name: string, stored: string): Promise<string | null> {
@@ -89,9 +106,10 @@ async function migrateNow(): Promise<void> {
 export function migrateAsksIfInstalled(): Promise<void> {
   if (!loadAsks || depth > 0) return Promise.resolve()
   depth += 1
-  return migrateNow()
+  running = migrateNow()
     .catch(() => undefined)
     .finally(() => {
       depth -= 1
     })
+  return running
 }

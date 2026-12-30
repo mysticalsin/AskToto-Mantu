@@ -164,6 +164,18 @@ describe('conversations wiring (G49)', () => {
     expect(source).toContain('c_[0-9a-f]{32}')
   })
 
+  it('takes the workspace rows of a removed chat with it', async () => {
+    const w = wiring({ owner: KEY_A, tenant: TENANT, partition: PARTITION })
+    const opened = (await w.call(CONVERSATION_IPC.open, { assistantId: 'sys-general' })) as {
+      conversation: { id: string }
+    }
+    const id = opened.conversation.id
+    await w.call(WORKSPACE_IPC.select, { conversationId: id })
+    expect(await w.service.remove(id)).toEqual({ ok: true })
+    const sealed = readFileSync(join(w.root.path, 'conversation-workspace', `${PARTITION}.bin`))
+    expect(open(sealed)).not.toContain(id)
+  })
+
   it('keeps the workspace state sealed in its own file per partition and refuses a bad partition or any name', async () => {
     const w = wiring({ owner: KEY_A, tenant: TENANT, partition: PARTITION })
     const opened = (await w.call(CONVERSATION_IPC.open, { assistantId: 'sys-general' })) as {

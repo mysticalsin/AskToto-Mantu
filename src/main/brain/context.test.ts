@@ -35,6 +35,10 @@ vi.mock('./store', async (importOriginal) => {
     },
     // WP04A: matched records are read once through the stable snapshot reader (bytes + digest), so
     // that read is the one that counts as opening the entity file for MQA-010.
+    loadMeetingExtraction: (s: Settings, slug: string) => {
+      opened.push(`meeting/${slug}`)
+      return actual.loadMeetingExtraction(s, slug)
+    },
     readBrainEntitySnapshot: ((s: Settings, kind: 'person' | 'account' | 'deal', slug: string) => {
       opened.push(`${kind}/${slug}`)
       return actual.readBrainEntitySnapshot(s, kind, slug)
@@ -145,6 +149,58 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     expect(matched).toBe(true)
     expect(block).toContain('Maria Silva')
     expect(opened).toEqual(['person/maria-silva'])
+  })
+
+  it('names the latest meeting, reason and remarks by date, whatever order the meetings were read in', async () => {
+    const meeting = (file: string, date: string, title: string) => ({ file, date, title, sourceRootId: ROOT })
+    // Read order: the newer meeting first, then an old recording imported later.
+    const meetings = [
+      meeting('2026-07-20_090000-new.md', '2026-07-20', 'Fresh call'),
+      meeting('2026-06-10_090000-old.md', '2026-06-10', 'Old call')
+    ]
+    const [fresh, old] = [meetings[0].file, meetings[1].file]
+    await writePerson(s, 'dana-ortiz', PersonEntitySchema.parse({ id: 'dana-ortiz', name: 'Dana Ortiz', meetings }))
+    await writeAccount(
+      s,
+      'fabrikam',
+      AccountEntitySchema.parse({
+        id: 'fabrikam',
+        name: 'Fabrikam',
+        meetings,
+        loss_reasons: [
+          { statement: 'fresh risk', meeting: fresh },
+          { statement: 'old risk', meeting: old }
+        ],
+        win_reasons: [
+          { statement: 'fresh strength', meeting: fresh },
+          { statement: 'old strength', meeting: old }
+        ]
+      })
+    )
+    const said = (statement: string, file: string) => ({ kind: 'neutral' as const, statement, meeting: file })
+    await writeDeal(
+      s,
+      'harbor-upgrade',
+      DealEntitySchema.parse({
+        id: 'harbor-upgrade',
+        name: 'Harbor Upgrade',
+        meetings,
+        signals: [
+          said('fresh one', fresh),
+          said('fresh two', fresh),
+          said('fresh three', fresh),
+          said('old remark', old)
+        ]
+      })
+    )
+    await seedReceipts([fresh, old])
+
+    const { block } = await buildBrainContext(s, 'When did we last meet Dana Ortiz about Fabrikam Harbor Upgrade?')
+    expect(block.match(/most recent "[^"]+"/g)).toEqual(Array(3).fill('most recent "Fresh call"'))
+    expect(block).toContain('Risk: fresh risk')
+    expect(block).toContain('Strength: fresh strength')
+    expect(block).toContain('Said: fresh three')
+    expect(block).not.toContain('old remark')
   })
 
   it('returns bounded local source references alongside the existing cited context', async () => {
@@ -581,14 +637,19 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
   ].join('\n')
 
   /** Meetings that were read and stored: their files, what was read in them and their rows in the ingest log. */
-  async function ingest(texts: Record<string, string>, root = folder, category = 'sales'): Promise<void> {
+  async function ingest(
+    texts: Record<string, string>,
+    root = folder,
+    category = 'sales',
+    title = 'Synthetic'
+  ): Promise<void> {
     const sourceRootId = (await canonicalSourceRootId(root))!
     const index = readIndex(s)
     const ingested = { ...index.ingested }
     for (const [file, text] of Object.entries(texts)) {
       writeFileSync(join(root, file), text)
       const key = root === folder ? file : `team/${basename(root)}/${file}`
-      const stored = MeetingExtractionSchema.parse({ title24: 'Synthetic', call_type: { category } })
+      const stored = MeetingExtractionSchema.parse({ title24: title, call_type: { category } })
       await writeMeetingExtraction(s, extractionSlug(key), { ...stored, source_file: key })
       const sourceDigest = createHash('sha256').update(text).digest('hex')
       ingested[key] = { at: 1, ok: true, sourceRootId, sourceDigest, sourceVersion: `${Date.now()}:1` }
@@ -738,6 +799,104 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     'Write questions for a recent hire meeting'
   ])('is not a question about a recent meeting: %s', (prompt) => {
     expect(asksAboutRecentMeeting(typed(prompt))).toBe(false)
+  })
+
+  describe('a question that names a saved meeting', () => {
+    const DAYS = ['2026-07-01', '2026-07-08', '2026-07-14']
+    const fileOf = (day: string): string => `${day}_100000-${day}.md`
+    const note = (day: string, flag = ''): string => `---\ndate: ${day}\n${flag}---\n## Decisions\n- Agreed on ${day}\n`
+    const ask = async (prompt: string) => {
+      const hit = await buildBrainContextWithSources(s, prompt, 8000, typed(prompt))
+      return { hit, sent: hit.block.match(/Agreed on \d{4}-\d{2}-\d{2}/g)?.map((x) => x.slice(-10)) ?? [] }
+    }
+    const weekly = (title: string, days = DAYS, flag = ''): Promise<void> =>
+      ingest(Object.fromEntries(days.map((day) => [fileOf(day), note(day, flag)])), folder, 'sales', title)
+
+    beforeEach(() => {
+      // A Wednesday.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 6, 15, 12) })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('by its title, newest first, and by week, weekday or date within that title', async () => {
+      await weekly('Weekly pipeline')
+      const all = [...DAYS].reverse()
+      expect((await ask('What was decided in the Weekly pipeline?')).sent).toEqual(all)
+      expect((await ask("What was decided in last week's Weekly pipeline?")).sent).toEqual(['2026-07-08'])
+      expect((await ask('What did we decide in the Weekly pipeline on July 1?')).sent).toEqual(['2026-07-01'])
+      expect((await ask('What did we decide in the meeting on Tuesday?')).sent).toEqual(['2026-07-14'])
+      expect((await ask('Qu’a-t-on décidé à la réunion du 8 juillet ?')).sent).toEqual(['2026-07-08'])
+      const { hit } = await ask('What was said in the call on 2026-07-01?')
+      expect(hit.block).toContain('never say that there was no such meeting')
+      expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+    })
+
+    it('by the title its file carries, when the extraction named it in other words', async () => {
+      const file = fileOf('2026-07-08')
+      const text = note('2026-07-08').replace('---\n', '---\ntitle: "Harbor review"\n')
+      await ingest({ [file]: text }, folder, 'sales', 'Forecast of the pipeline')
+      expect((await ask('What was decided in the Harbor review?')).sent).toEqual(['2026-07-08'])
+      expect((await ask('What was decided about the forecast of the pipeline?')).sent).toEqual(['2026-07-08'])
+    })
+
+    it('not by a day alone when the words ask for something still to come', async () => {
+      await weekly('Weekly pipeline')
+      for (const prompt of [
+        'Draft an email to propose a call on Tuesday',
+        'Remind me to call the dentist on Tuesday',
+        'Write an invite for a meeting on Tuesday',
+        'Can we move the meeting to July 8?'
+      ])
+        expect((await ask(prompt)).hit.block).toBe('')
+    })
+
+    it('keeps the last meeting when the day may be what was talked about', async () => {
+      await weekly('Weekly pipeline')
+      const { sent } = await ask('In our last meeting, what did we plan for July 1?')
+      expect(sent).toEqual(['2026-07-14', '2026-07-01', '2026-07-08'])
+      expect((await ask("What was decided in last week's meeting?")).sent).toEqual(['2026-07-08'])
+    })
+
+    it('by a date together with a company name, past the three newest of that company', async () => {
+      const days = ['2026-06-10', '2026-06-17', '2026-06-24', ...DAYS]
+      await weekly('Synthetic', days)
+      const { ingested } = readIndex(s)
+      const meetings = days.map((day) => {
+        const { sourceRootId } = ingested[fileOf(day)]!
+        return { file: fileOf(day), date: day, title: 'Synthetic', sourceRootId }
+      })
+      await writeAccount(s, 'fabrikam', AccountEntitySchema.parse({ id: 'fabrikam', name: 'Fabrikam', meetings }))
+      const { sent } = await ask('What did we decide with Fabrikam on June 17?')
+      expect(sent).toEqual(['2026-06-17', '2026-07-14', '2026-07-08'])
+    })
+
+    it('not by a title made of general words alone', async () => {
+      await weekly('Weekly sync')
+      expect((await ask('What did we say about the weekly sync?')).sent).toEqual([])
+    })
+
+    it('a confidential one sends the fixed sentence alone, which still goes out', async () => {
+      await weekly('Harbor plan', ['2026-07-08'], 'confidential: true\n')
+      for (const prompt of ['What was decided in the Harbor plan?', 'What was decided in the meeting on July 8?']) {
+        const { hit, sent } = await ask(prompt)
+        expect(sent).toEqual([])
+        expect(hit.block).toContain('never say that there was no such meeting')
+        expect(hit.block).not.toContain('Harbor')
+        expect(hit.sourceReferences).toEqual([])
+        const envelope = createBrainContextEnvelope(owner, hit)
+        expect(envelope.status).toBe('ready')
+        expect(await brainContextFilesCurrent(() => s, envelope)).toBe(true)
+      }
+    })
+
+    it('opens no stored meeting for a question that is about none', async () => {
+      await weekly('Weekly pipeline')
+      opened.length = 0
+      expect((await ask('How do I write a short email?')).hit.block).toBe('')
+      expect(opened).toEqual([])
+    })
   })
 
   it('sends what a named account asked for: its deal remarks and the open questions', async () => {

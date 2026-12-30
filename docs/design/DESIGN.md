@@ -98,6 +98,8 @@ The post-meeting **Summary** the owner opens after a session lives in Review ins
 recap/note bodies that share that shell follow the same rule: fit cleanly, or scroll to the last
 line. Safe-area / overlay Bar height is respected. Content never sits under the glass bar or the
 window frame. Defaults stay the friendly path.
+The file row under an answer card (name, size, actions) wraps onto a further line rather than cutting a
+button's words.
 
 ## Rules (from §6.2 + Cluely fidelity)
 - ONE accent (`accent`). Everything else is white-alpha on dark glass.
