@@ -357,9 +357,7 @@ describe('unsigned lean customer set (2.22.0)', () => {
   })
 
   it('asks lean Windows packaging for NSIS, MSI and Portable while signed release stays NSIS-only', () => {
-    const winPlan = leanReleasePlan({ target: 'win', arch: 'x64', hostArch: 'x64' })
-      .steps.map(formatStep)
-      .join('\n')
+    const winPlan = leanReleasePlan({ target: 'win', arch: 'x64', hostArch: 'x64' }).steps.map(formatStep).join('\n')
     expect(winPlan).toContain('--win nsis msi portable')
     const signed = releaseCommands('win').join('\n')
     expect(signed).toContain('electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never')
@@ -372,7 +370,7 @@ describe('unsigned lean customer set (2.22.0)', () => {
   })
 
   it('names the MSI next to the Setup EXE on the Windows candidate asset list', () => {
-    expect(provenance).toContain("`Metis-Setup-${version}.exe`, `Metis-${version}.msi`")
+    expect(provenance).toContain('`Metis-Setup-${version}.exe`, `Metis-${version}.msi`')
   })
 
   it('builds unsigned lean installers, never publishes, and never requests signing secrets', () => {

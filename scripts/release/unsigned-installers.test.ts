@@ -73,10 +73,7 @@ describe('unsigned customer installer names', () => {
 
   it('refuses Portable and a misnamed installer so the EXE path cannot be swapped', () => {
     expect(
-      unsignedSetProblems(
-        [required.dmg, required.exe, required.msi, 'Metis-Portable-2.22.0.exe'],
-        VERSION
-      )
+      unsignedSetProblems([required.dmg, required.exe, required.msi, 'Metis-Portable-2.22.0.exe'], VERSION)
     ).toContain('Metis-Portable-2.22.0.exe is QA-only Portable and must not be in the unsigned customer set')
     expect(unsignedSetProblems([required.dmg, 'Metis-2.22.0.exe', required.msi], VERSION)).toEqual([
       'missing required installer: Metis-Setup-2.22.0.exe',
@@ -134,9 +131,9 @@ describe('assembleUnsignedInstallers', () => {
     const source = scratch('unsigned-missing-')
     const out = scratch('unsigned-missing-out-')
     seed(source, [required.dmg, required.exe])
-    await expect(
-      assembleUnsignedInstallers({ sourceDir: source, outDir: out, version: VERSION, env })
-    ).rejects.toThrow(/missing required installer: Metis-2\.22\.0\.msi/)
+    await expect(assembleUnsignedInstallers({ sourceDir: source, outDir: out, version: VERSION, env })).rejects.toThrow(
+      /missing required installer: Metis-2\.22\.0\.msi/
+    )
     expect(() => readFileSync(join(out, 'SHA256SUMS.txt'))).toThrow()
   })
 })
