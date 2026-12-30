@@ -5,10 +5,12 @@ import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { loadProviderLibrary } from '../llm'
 import { logInBackground } from '../logger'
 import { readSkillsAhead } from '../mode-skills'
-import { startPostWindowBootServices } from './boot-post-window'
+import { sweepDictationDatabaseCopies } from '../features/import/read-dictation-database'
+import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './boot-post-window'
 
 // Every job here is only queued, never run: the stand-ins keep the modules behind them out.
 vi.mock('../apple-speech', () => ({ sweepAppleSpeechTemp: vi.fn() }))
+vi.mock('../features/import/read-dictation-database', () => ({ sweepDictationDatabaseCopies: vi.fn() }))
 vi.mock('../features/components/speech-pack/package-runtime-state', () => ({ checkPackageFiles: vi.fn() }))
 vi.mock('../features/meetings/dead-window-drafts', () => ({ bindDeadWindowRecovery: vi.fn() }))
 vi.mock('../features/meetings/draft-recovery', () => ({
@@ -74,5 +76,19 @@ describe('startPostWindowBootServices', () => {
     expect(loadProviderLibrary).toHaveBeenCalledWith(kind)
     await queued.get('checkPackageFiles')?.()
     expect(checkPackageFiles).toHaveBeenCalledWith(whenMeetingOver)
+  })
+})
+
+describe('scheduleBootTempSweepsAndDraftRecovery', () => {
+  it('queues the sweep of database copies a quit left behind', () => {
+    const queued = new Map<string, () => unknown>()
+    scheduleBootTempSweepsAndDraftRecovery({
+      bootWork: { run: (name, job) => void queued.set(name, job), releaseAfterFirstShow: vi.fn() },
+      getSettings: vi.fn(),
+      recoveredDraftCount: { revisionToken: vi.fn(), recordRecovered: vi.fn() } as never,
+      auditLog: vi.fn(),
+      publishRecoveredDraftCount: vi.fn()
+    })
+    expect(queued.get('sweepDictationDatabaseCopies')).toBe(sweepDictationDatabaseCopies)
   })
 })

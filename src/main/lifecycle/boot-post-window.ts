@@ -2,6 +2,7 @@ import type { Settings } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
 import { sweepAppleSpeechTemp } from '../apple-speech'
 import { checkPackageFiles } from '../features/components/speech-pack/package-runtime-state'
+import { sweepDictationDatabaseCopies } from '../features/import/read-dictation-database'
 import { bindDeadWindowRecovery } from '../features/meetings/dead-window-drafts'
 import { recoverDeadWindowDrafts, recoverOrphanDrafts } from '../features/meetings/draft-recovery'
 import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
@@ -27,6 +28,7 @@ export function scheduleBootTempSweepsAndDraftRecovery(deps: {
   const { bootWork, getSettings, recoveredDraftCount, auditLog, publishRecoveredDraftCount } = deps
   bootWork.run('sweepStaleTempFiles', sweepStaleTempFiles)
   bootWork.run('sweepAppleSpeechTemp', sweepAppleSpeechTemp)
+  bootWork.run('sweepDictationDatabaseCopies', sweepDictationDatabaseCopies)
   // The person is told the same way whether the meeting was found at launch or after a window died.
   const recoverAndTell = (recover: () => Promise<{ recovered: number }>): Promise<void> => {
     const recoveryRevision = recoveredDraftCount.revisionToken()

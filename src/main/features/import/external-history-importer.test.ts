@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import {
   parseDictationSqliteArchive,
   scanZoomRecordings
 } from './external-history-importer'
+import { sweepDictationDatabaseCopies } from './read-dictation-database'
 
 /** Names a listing shows as plain files although they cannot be read, as a cloud-only file does while offline. */
 const unreadable = vi.hoisted(() => new Set<string>())
@@ -245,5 +246,21 @@ describe('the time of a dictation row', () => {
   it('keeps a date without a time of day on that day, west of Greenwich too', () => {
     vi.stubEnv('TZ', 'America/Toronto')
     expect(read('2026-11-05').createdAt).toBe('2026-11-05T05:00:00.000Z')
+  })
+})
+
+describe('a database copy left behind by a quit', () => {
+  it('is removed at the next start, and nothing else is', async () => {
+    const dir = await makeTempDir()
+    const hourAgo = new Date(Date.now() - 3_600_000)
+    for (const name of ['metis-dictation-db-old', 'metis-dictation-db-now', 'someone-else']) {
+      await mkdir(join(dir, name))
+      await writeFile(join(dir, name, 'archive.sqlite'), 'rows')
+      if (name !== 'metis-dictation-db-now') await utimes(join(dir, name), hourAgo, hourAgo)
+    }
+
+    await sweepDictationDatabaseCopies(dir)
+
+    expect((await readdir(dir)).sort()).toEqual(['metis-dictation-db-now', 'someone-else'])
   })
 })

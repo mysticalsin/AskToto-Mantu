@@ -3,10 +3,13 @@
  * owns the database finds its files as it left them, and only the columns the parser knows are read: such a database
  * can hold audio.
  */
-import { chmod, copyFile, mkdtemp, rm } from 'node:fs/promises'
+import { chmod, copyFile, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DICTATION_FIELDS, type DictationSqliteReader } from './external-history-importer'
+
+const COPY_PREFIX = 'metis-dictation-db-'
+const STALE_COPY_MS = 60_000
 
 const KNOWN_COLUMNS: ReadonlySet<string> = new Set(Object.values(DICTATION_FIELDS).flat())
 const TEXT_COLUMNS: ReadonlySet<string> = new Set(DICTATION_FIELDS.text)
@@ -35,7 +38,7 @@ function readRows(file: string): Record<string, unknown>[] | null {
 }
 
 export const readDictationDatabase: DictationSqliteReader = async (filePath) => {
-  const folder = await mkdtemp(join(tmpdir(), 'metis-dictation-db-'))
+  const folder = await mkdtemp(join(tmpdir(), COPY_PREFIX))
   try {
     const copy = join(folder, 'archive.sqlite')
     await copyFile(filePath, copy)
@@ -52,5 +55,22 @@ export const readDictationDatabase: DictationSqliteReader = async (filePath) => 
     return readRows(copy)
   } finally {
     await rm(folder, { recursive: true, force: true })
+  }
+}
+
+/**
+ * At start: a quit or a crash during an import leaves the copy of the whole database in the temporary folder. A folder
+ * younger than a minute may be another copy of the app reading now. Never throws.
+ */
+export async function sweepDictationDatabaseCopies(dir: string = tmpdir()): Promise<void> {
+  const names = await readdir(dir).catch(() => [])
+  for (const name of names) {
+    if (!name.startsWith(COPY_PREFIX)) continue
+    const folder = join(dir, name)
+    try {
+      if (Date.now() - (await stat(folder)).mtimeMs > STALE_COPY_MS) await rm(folder, { recursive: true, force: true })
+    } catch {
+      /* already gone, or not ours to remove */
+    }
   }
 }
