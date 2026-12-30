@@ -11,8 +11,9 @@
  * The new owner is recorded only after the cleanup finished with no failure, so a clearer that failed (a locked
  * file, a denied keystore) is retried at the next sign-in instead of being forgotten.
  */
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { renameWhenFree } from './infra/storage/durable-write'
 import { auditLog } from './logger'
 
 export interface AccountSwitchDeps {
@@ -75,7 +76,8 @@ export function ownerRecordStore(userDataDir: string): {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       const tmp = `${path}.tmp`
       await writeFile(tmp, ownerKey, { mode: 0o600 })
-      await rename(tmp, path)
+      // A save lost to a virus scanner's short hold would make the next sign-in clean up what this person added.
+      await renameWhenFree(tmp, path)
     }
   }
 }
