@@ -7320,18 +7320,18 @@ function registerIpc(): void {
           return
         }
         auditLog('provider.request', { provider, model, mode: req.mode, tier, retry: attempted.length > 0 })
-        // Tell the waiting UI WHO is answering ("Asking your Dust agent…") — re-sent on retry/failover so
-        // the display follows the live attempt. Metadata only (provider id + tier), never the model/agent id.
-        turn.send(IPC.streamMeta, {
-          id: req.id,
-          provider,
-          tier,
-          usedScreen: screenGrounded,
-          deeper: stepUp.taken,
-          brainSkipped: askMemory.skippedNotes() || brain.cut()
-        })
-        // Per-tier idle budget: a live suggest gives up fast to stay real-time; recaps + deep answers get the
-        // full headroom. Bounds time-to-first-token and triggers failover when a provider stalls before a token.
+        // Tell the waiting UI who answers, on every attempt. Metadata only (provider id + tier), never the model id.
+        brain.report(() =>
+          turn.send(IPC.streamMeta, {
+            id: req.id,
+            provider,
+            tier,
+            usedScreen: screenGrounded,
+            deeper: stepUp.taken,
+            brainSkipped: askMemory.skippedNotes() || brain.cut()
+          })
+        )
+        // Per-tier idle budget (a live suggest gives up fast): bounds time-to-first-token and triggers failover.
         const baseIdleMs =
           req.mode === 'suggest'
             ? 15_000

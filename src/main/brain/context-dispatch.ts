@@ -202,6 +202,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let refused = false
   let readStartedAt: number | undefined
   let cutOff = false
+  let tellAttempt: (() => void) | undefined
   const budgetChars = askBrainPolicy(deps.req.mode ?? 'answer').budgetChars
   deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
@@ -342,6 +343,11 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   const setApplied = (local: string | undefined, remote: readonly ContextManifestEntry[]): void => {
     const text = [deps.req.brainContext, deps.req.researchContext].filter((part): part is string => !!part).join('\n\n')
     deps.onApplied?.(text || undefined, appliedSources(local, remote))
+    // Dust refreshes once more before it builds its message: notes that join there were not left out after all.
+    if (cutOff && local) {
+      cutOff = false
+      tellAttempt?.()
+    }
   }
 
   const localOnly = (filesCurrent: boolean): void => {
@@ -458,6 +464,11 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   return {
     /** True when the last attempt went out without found meeting notes, because proving them took too long. */
     cut: (): boolean => cutOff,
+    /** Runs `tell` now, and again if a later refresh attaches notes this attempt had gone out without. */
+    report: (tell: () => void): void => {
+      tellAttempt = tell
+      tell()
+    },
     set: (next: BrainContextEnvelope | undefined): void => {
       envelope = next
     },
