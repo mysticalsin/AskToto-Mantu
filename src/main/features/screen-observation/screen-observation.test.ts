@@ -7,6 +7,7 @@ import {
   type ScreenObservationDeps,
   type ScreenRevocationReason
 } from './screen-observation'
+import { screenOffNotice } from '@shared/screen-observation'
 
 class PrivateViewError extends Error {
   constructor() {
@@ -55,7 +56,7 @@ function makeHarness(
     screenAccess: () => state.access,
     backgroundAllowed: () => state.background,
     prewarmAllowed: () => state.prewarm,
-    askAllowed: () => state.ask,
+    screenOff: () => (state.ask ? null : screenOffNotice()),
     now: () => clock,
     audit: (event, data) => {
       audits.push({ event, data })
@@ -802,7 +803,7 @@ function harnessDeps(h: ReturnType<typeof makeHarness>): ScreenObservationDeps {
     screenAccess: () => h.state.access,
     backgroundAllowed: () => h.state.background,
     prewarmAllowed: () => h.state.prewarm,
-    askAllowed: () => h.state.ask
+    screenOff: () => (h.state.ask ? null : screenOffNotice())
   }
 }
 
@@ -816,5 +817,18 @@ describe('screen access switched off', () => {
     await h.observation.capture({ reason: 'check', phase: 'screen-check' })
     expect(h.captureOnce).toHaveBeenCalledTimes(1)
     await expect(h.observation.capture({ reason: 'ask' })).rejects.toMatchObject({ code: 'screen-off' })
+  })
+
+  it('does not send a picture taken before it went off, so a replay cannot use it', async () => {
+    const h = makeHarness()
+    const { image } = await h.observation.capture({ reason: 'ask' })
+    expect(h.observation.checkSend(image).ok).toBe(true)
+    h.state.ask = false
+    expect(h.observation.checkSend(image)).toMatchObject({
+      ok: false,
+      message: 'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+    })
+    h.state.ask = true
+    expect(h.observation.checkSend(image).ok).toBe(false)
   })
 })

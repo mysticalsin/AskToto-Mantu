@@ -16,6 +16,7 @@ import {
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { isSetupPrompt } from '@shared/quick-actions'
+import { isScreenOffNotice } from '@shared/screen-observation'
 import { STALE_CLAIM_MESSAGE } from '@shared/session-context-request'
 import { Markdown } from './Markdown'
 import { stripHiddenRecapSections } from './recap-section-parser'
@@ -86,6 +87,9 @@ function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
 /** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
  *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
 function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  // Asking again is refused while screen access is off. Only the person's own switch has somewhere to go.
+  if (isScreenOffNotice(error))
+    return { sentence: error, detail: null, fix: /Settings/.test(error) ? 'settings' : null, setup: true }
   // Retry would ask about the same missing line: the sentence itself says what to press.
   if (error === STALE_CLAIM_MESSAGE) return { sentence: error, detail: null, fix: null, setup: true }
   // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.

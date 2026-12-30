@@ -131,6 +131,8 @@ answer/vision (not live suggest, not recap/summary, not fact-check). Post-filter
 ## Answer card
 - An error card has one action at most: Open Settings, or Retry. A rate limit offers Retry. A fact-check whose line is
   gone from the transcript offers neither: its sentence says to press Fact-check again.
+- A Retry or Go deeper of a picture while screen access is off is refused with the screen-off sentence: Open Settings
+  when the person turned it off, no button when the company did.
 - Each block of an answer reads in the direction of its own text; code stays left to right.
 
 ## Enterprise LLM client

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
+  screenOffNotice,
   screenSourceId,
   type ScreenObservationIdentity,
   type ScreenRegion,
@@ -30,6 +31,7 @@ const CAPTURE_REASONS: ReadonlySet<string> = new Set<ScreenCaptureReason>(['ask'
 export type ScreenRevocationReason =
   | 'permission-revoked'
   | 'private-view'
+  | 'screen-off'
   | 'signed-out'
   | 'screen-locked'
   | 'suspended'
@@ -47,7 +49,7 @@ export type ScreenRefusalCode =
 
 const REFUSAL_MESSAGES: Record<ScreenRefusalCode, string> = {
   idle: 'Métis only looks at the screen when you ask it to.',
-  'screen-off': 'Screen access is off, so Métis did not look at your screen.',
+  'screen-off': screenOffNotice(),
   'background-off': 'Background screen context is off.',
   'prewarm-off': 'Métis does not capture the screen on hover.',
   locked: 'Métis does not look at the screen while it is locked or the computer is asleep.',
@@ -58,8 +60,8 @@ const STALE_SEND_MESSAGE = 'That screenshot is no longer current. Capture the sc
 
 export class ScreenObservationRefusedError extends Error {
   readonly code: ScreenRefusalCode
-  constructor(code: ScreenRefusalCode) {
-    super(REFUSAL_MESSAGES[code])
+  constructor(code: ScreenRefusalCode, message = REFUSAL_MESSAGES[code]) {
+    super(message)
     this.name = 'ScreenObservationRefusedError'
     this.code = code
   }
@@ -98,8 +100,11 @@ export interface ScreenObservationDeps {
   privateViewBlockedError: () => Error
   /** The OS answer for Screen Recording: 'granted', 'denied', 'restricted', 'not-determined' or 'unknown'. */
   screenAccess: () => string
-  /** The `screenAsk` setting: off means no frame on request. The Settings self-check is the person's own test. */
-  askAllowed: () => boolean
+  /**
+   * Null while the `screenAsk` setting is on, else the sentence that says it is off. Off means no frame on request and
+   * no earlier frame sent. The Settings self-check is the person's own test.
+   */
+  screenOff: () => string | null
   /** The opt-in `backgroundScreenContext` setting, read at the moment a background capture is requested. */
   backgroundAllowed: () => boolean
   /** The opt-in `screenHoverPrewarm` setting (R-11: a hover does not capture unless the user allowed it). */
@@ -159,6 +164,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
   let suspended = false
   let lastGranted: boolean | null = null
   let lastPrivateView: boolean | null = null
+  let lastScreenOff: boolean | null = null
   let reusable: { shot: ScreenShot; at: number; reason: ScreenCaptureReason } | null = null
   const issued = new Map<string, ScreenObservationIdentity>()
 
@@ -200,6 +206,9 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     const privateView = deps.privateViewOn()
     if (privateView && lastPrivateView === false) revoke('private-view')
     lastPrivateView = privateView
+    const screenOff = deps.screenOff() !== null
+    if (screenOff && lastScreenOff === false) revoke('screen-off')
+    lastScreenOff = screenOff
   }
 
   function remember(identity: ScreenObservationIdentity, image: string): void {
@@ -220,9 +229,10 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     const quiet = reason === 'prewarm'
     const tag = phase ? { phase } : {}
     reconcile()
-    if ((reason === 'ask' || reason === 'prewarm') && !deps.askAllowed()) {
+    const off = reason === 'ask' || reason === 'prewarm' ? deps.screenOff() : null
+    if (off !== null) {
       if (!quiet) audit('capture.blocked', { reason: 'screen_off', ...tag })
-      throw new ScreenObservationRefusedError('screen-off')
+      throw new ScreenObservationRefusedError('screen-off', off)
     }
     if (reason === 'background' && !deps.backgroundAllowed()) throw new ScreenObservationRefusedError('background-off')
     if (reason === 'prewarm' && !deps.prewarmAllowed()) throw new ScreenObservationRefusedError('prewarm-off')
@@ -326,7 +336,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
       reconcile() // a Screen Recording grant withdrawn without an event is still withdrawn at the moment of sending
       const identity = issued.get(fingerprint(image))
       if (!identity || identity.generation !== generation) {
-        return { ok: false, reason: 'stale', message: STALE_SEND_MESSAGE }
+        return { ok: false, reason: 'stale', message: deps.screenOff() ?? STALE_SEND_MESSAGE }
       }
       return { ok: true, known: true, identity }
     }

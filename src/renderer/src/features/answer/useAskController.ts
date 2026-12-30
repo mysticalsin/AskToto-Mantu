@@ -22,7 +22,6 @@ import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
   SCREEN_CONTEXT_LOST_NOTICE,
   screenMissedNotice,
-  screenOffNotice,
   assistAsk,
   fieldContext,
   hasDisplayMismatch,
@@ -31,6 +30,7 @@ import {
   screenRunContext,
   typedCallAsk
 } from '../../lib/ask-context'
+import { screenOffNotice } from '@shared/screen-observation'
 
 const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 

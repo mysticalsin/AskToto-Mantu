@@ -20,9 +20,9 @@ import {
   fieldContext,
   fixedAction,
   promptContext,
-  screenOffNotice,
   withContext
 } from '../../lib/ask-context'
+import { screenOffNotice } from '@shared/screen-observation'
 
 import type { useAskController } from './useAskController'
 

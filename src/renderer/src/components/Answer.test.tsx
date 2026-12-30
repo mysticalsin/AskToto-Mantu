@@ -2,6 +2,7 @@ import { STALE_CLAIM_MESSAGE } from '@shared/session-context-request'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { spotlightRefUnavailableMessage } from '@shared/quick-actions'
+import { screenOffNotice } from '@shared/screen-observation'
 import { Answer } from './Answer'
 
 describe('Answer capture recovery', () => {
@@ -350,5 +351,22 @@ describe('Answer thinking and failures are not answer content', () => {
     expect(html).toContain('data-answer-status')
     expect(html).toContain('Retry')
     expect(html).not.toContain('Open Settings</button>')
+  })
+
+  it('offers no Retry when a replay is refused because screen access is off', () => {
+    const card = (managed: string[]): string =>
+      renderToStaticMarkup(
+        <Answer
+          text=""
+          streaming={false}
+          error={screenOffNotice(managed)}
+          onRetry={() => {}}
+          onOpenSettings={() => {}}
+        />
+      )
+    expect(card([])).toContain('Open Settings')
+    expect(card([])).not.toContain('Retry')
+    expect(card(['screenAsk'])).not.toContain('Retry')
+    expect(card(['screenAsk'])).not.toContain('Open Settings')
   })
 })

@@ -712,7 +712,7 @@ import { postTeamsRecordingStoppedNotice, tellTeamsMeetingChat } from './teams-m
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
 import { captureReasonForPhase, createScreenObservation } from './features/screen-observation/screen-observation'
-import { ScreenScopeSchema, type ScreenRegion, type ScreenScope } from '@shared/screen-observation'
+import { ScreenScopeSchema, screenOffNotice, type ScreenRegion, type ScreenScope } from '@shared/screen-observation'
 import {
   enqueueIngest,
   exciseDeletedMeeting,
@@ -4596,7 +4596,7 @@ const screenObservation = createScreenObservation({
   privateViewBlockedError: () => new PrivateViewBlockedError(),
   screenAccess: () =>
     process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
-  askAllowed: () => getSettings().screenAsk !== false,
+  screenOff: () => (getSettings().screenAsk !== false ? null : screenOffNotice(getLockedKeys())),
   backgroundAllowed: () => getSettings().backgroundScreenContext === true,
   prewarmAllowed: () => getSettings().screenHoverPrewarm === true,
   onSourceChange: (sourceId, at, revoked) => {

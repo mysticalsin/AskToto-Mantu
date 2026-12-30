@@ -22,7 +22,7 @@ function harness(issuedLimit?: number) {
     screenAccess: () => access,
     backgroundAllowed: () => false,
     prewarmAllowed: () => false,
-    askAllowed: () => true,
+    screenOff: () => null,
     now: () => clock
   }
   const observation = createScreenObservation(issuedLimit === undefined ? deps : { ...deps, issuedLimit })
