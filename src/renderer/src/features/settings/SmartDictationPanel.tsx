@@ -10,6 +10,7 @@ import {
   type SmartLinkRule,
   type VoiceSnippetRule
 } from '@shared/dictation-options'
+import { safeHref } from '@shared/safe-url'
 import { ctl } from '../../ui/ctl'
 import { ToggleRow } from '../../ui/Toggle'
 
@@ -61,6 +62,7 @@ export function SmartDictationPanel({
   const [linkTrigger, setLinkTrigger] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [linkUrl, setLinkUrl] = useState('')
+  const [linkRefused, setLinkRefused] = useState(false)
 
   const [snippetTrigger, setSnippetTrigger] = useState('')
   const [snippetExpansion, setSnippetExpansion] = useState('')
@@ -101,6 +103,11 @@ export function SmartDictationPanel({
     const label = linkLabel.trim()
     const url = linkUrl.trim()
     if (!trigger || !label || !url) return
+    // Dictation skips any other address, so it would never be typed.
+    if (!safeHref(url)) {
+      setLinkRefused(true)
+      return
+    }
     const next = [
       ...smartLinks.filter((r) => r.trigger.toLowerCase() !== trigger.toLowerCase()),
       { trigger, label, url }
@@ -408,7 +415,10 @@ export function SmartDictationPanel({
               disabled={disabled}
               placeholder="https://..."
               aria-label="Smart link URL"
-              onChange={(e) => setLinkUrl(e.target.value)}
+              onChange={(e) => {
+                setLinkUrl(e.target.value)
+                setLinkRefused(false)
+              }}
               className={ctl}
             />
             <button
@@ -421,6 +431,11 @@ export function SmartDictationPanel({
               Add
             </button>
           </div>
+        )}
+        {addingSmartLink && linkRefused && (
+          <p role="alert" className={SUB_LABEL}>
+            That is not a web address. Start it with https://, http:// or mailto:.
+          </p>
         )}
       </div>
 

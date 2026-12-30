@@ -410,8 +410,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     <div
       ref={setRoot}
       {...(minimized ? {} : windowDrag)}
-      // Auto-hide (MQA-274): enter reveals the bar from the peek strip, leave arms the grace collapse (reducer).
-      // No hover-expand while parked on the top-center Pill, so its record circle can be clicked calmly.
+      // Auto-hide (MQA-274): enter reveals from the peek strip, leave arms the grace collapse. Not on the Pill.
       onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
       data-morphing={isMorphing ? '' : undefined}
@@ -419,14 +418,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       data-surface-view={`${view}:${panelOpen ? 'panel' : 'bar'}:${showListeningChrome ? 'listen' : 'idle'}:${transcriptShown ? 'tx' : 'notx'}`}
       className={[
         'relative flex w-full flex-col gap-2',
-        // Settings fills the 880×800 surface (without h-full its last rows clipped); circle rest must not keep
-        // h-full or the hug becomes a Settings-tall gray slab.
+        // Settings fills the 880×800 surface; circle rest must not keep h-full (a Settings-tall gray slab).
         overlayShowsSettingsSheet(view, minimized) ? 'h-full min-h-0' : '',
-        // The absolutely positioned right-edge drawer needs its host to fill the 360×560 sidecar window.
         rightEdgeDockVisible ? 'h-full min-h-0' : '',
         // Stealth (contentProtection) paints a halo ~34px past the widget (.aw-hidden-rainbow) that the hugging
-        // window would clip into a flat band, so the transparent margin widens only while invisible; Settings is
-        // opaque glass and skips the 20px stealth pad.
+        // window would clip, so the margin widens only while invisible; opaque Settings skips that stealth pad.
         overlayPeeked
           ? 'p-0'
           : rightEdgeDockVisible
@@ -442,7 +438,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
       {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
-      <CommandProposalHost state={commandState} ownRow={!barHidden && !overlayShowsSettingsSheet(view, minimized)} />
+      <CommandProposalHost
+        state={commandState}
+        minimized={minimized}
+        ownRow={!barHidden && !overlayShowsSettingsSheet(view, minimized)}
+      />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
       <FeedbackOpenBridge openSettings={typeof openSettings === 'function' ? openSettings : undefined} />
       {overlayToasts ?? (

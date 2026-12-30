@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, Check, Square, Voicemail } from 'lucide-react'
+import { AlertCircle, Check, Loader2, Square, Voicemail } from 'lucide-react'
 
 export interface QuickVoiceMemoButtonProps {
   /** External recording state when controlled by parent. */
@@ -13,6 +13,8 @@ export interface QuickVoiceMemoButtonProps {
   /** What happened to the microphone, or to a memo that ended on its own or was saved incomplete. */
   notice?: string | null
   disabled?: boolean
+  /** The recording has stopped and the memo is still being written. */
+  transcribing?: boolean
 }
 
 function formatDuration(seconds: number): string {
@@ -31,7 +33,8 @@ export function QuickVoiceMemoButton({
   onStopAndSave,
   errorMessage = null,
   notice = null,
-  disabled = false
+  disabled = false,
+  transcribing = false
 }: QuickVoiceMemoButtonProps): JSX.Element {
   const [internalRecording, setInternalRecording] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
@@ -96,18 +99,21 @@ export function QuickVoiceMemoButton({
     }
   }
 
-  const showNotice = !isRecording && Boolean(notice)
-  const showError = !isRecording && !justSaved && !showNotice && (saveFailed || Boolean(errorMessage))
+  const working = transcribing && !isRecording
+  const showNotice = !isRecording && !working && Boolean(notice)
+  const showError = !isRecording && !working && !justSaved && !showNotice && (saveFailed || Boolean(errorMessage))
   const errorLabel = errorMessage || 'No speech heard'
   const label = isRecording
     ? `Stop voice memo (${formatDuration(elapsedSec)})`
-    : showNotice
-      ? (notice as string)
-      : justSaved
-        ? 'Voice memo saved'
-        : showError
-          ? errorLabel
-          : 'Quick voice memo'
+    : working
+      ? 'Transcribing…'
+      : showNotice
+        ? (notice as string)
+        : justSaved
+          ? 'Voice memo saved'
+          : showError
+            ? errorLabel
+            : 'Quick voice memo'
 
   return (
     <button
@@ -118,7 +124,15 @@ export function QuickVoiceMemoButton({
       disabled={disabled}
       data-quick-voice-memo
       data-quick-voice-memo-state={
-        isRecording ? 'recording' : justSaved || showNotice ? 'saved' : showError ? 'error' : 'idle'
+        isRecording
+          ? 'recording'
+          : working
+            ? 'transcribing'
+            : justSaved || showNotice
+              ? 'saved'
+              : showError
+                ? 'error'
+                : 'idle'
       }
       onClick={() => void handleClick()}
       className={[
@@ -141,6 +155,13 @@ export function QuickVoiceMemoButton({
               {notice}
             </span>
           ) : null}
+        </>
+      ) : working ? (
+        <>
+          <Loader2 size={13} aria-hidden="true" className="animate-spin" />
+          <span role="status" className="text-[11px] font-medium">
+            {label}
+          </span>
         </>
       ) : showNotice ? (
         <>

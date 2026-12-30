@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { applyAmbientScreenContext } from './ambient-screen'
 
-const base = { redact: false, log: () => undefined }
+const settings = { redactSensitive: false, screenAsk: true }
+const base = { settings, log: () => undefined }
 
 describe('ambient screen context (the foreground reader cache, moved out of index.ts)', () => {
   it('fills screenContext from the fresh description with the recent tail', () => {
@@ -41,7 +42,7 @@ describe('ambient screen context (the foreground reader cache, moved out of inde
     }
     expect(applyAmbientScreenContext(req, { ...base, fresh: () => null })).toBe(false)
     applyAmbientScreenContext(req, {
-      redact: true,
+      settings: { ...settings, redactSensitive: true },
       log: () => undefined,
       fresh: () => ({ description: 'key sk-abcdefghijklmnopqrstuvwx', capturedAt: 1 })
     })
@@ -57,7 +58,7 @@ describe('ambient screen context (the foreground reader cache, moved out of inde
     }
     const logged: string[] = []
     const grounded = applyAmbientScreenContext(req, {
-      redact: false,
+      settings,
       log: (m) => logged.push(m),
       fresh: () => {
         throw new Error('boom')
@@ -65,5 +66,12 @@ describe('ambient screen context (the foreground reader cache, moved out of inde
     })
     expect(grounded).toBe(false)
     expect(logged[0]).toContain('boom')
+  })
+
+  it('adds nothing while screen access is off, so a replay gets no screen text either', () => {
+    const req = { mode: 'answer', wantsScreenContext: true, screenContext: undefined as string | undefined }
+    const fresh = () => ({ description: 'TEXT ON SCREEN NOW', capturedAt: 1 })
+    expect(applyAmbientScreenContext(req, { ...base, settings: { ...settings, screenAsk: false }, fresh })).toBe(false)
+    expect(req.screenContext).toBeUndefined()
   })
 })

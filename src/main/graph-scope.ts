@@ -1,4 +1,5 @@
 /** What the notes graph reads and where it is kept, for the open account. Kept out of graphify.ts. */
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { wikiDir } from './brain/wiki-files'
@@ -24,4 +25,16 @@ export async function graphMarkArgs(s: Settings): Promise<string[]> {
   if (s.publishBrainPages) return []
   const listing = await storageAt(resolveMeetingsFolder(s)).list('')
   return [`--marks=${visibleMarks(listing.status === 'ok' ? listing.names : []).join(',')}`]
+}
+
+/**
+ * graphify's cache names every note it read. Earlier versions let it lie in the folder with the notes, where no
+ * removal looks. A graphify folder with anything else in it is the person's own.
+ */
+export async function removeStrayGraphCache(s: Settings): Promise<void> {
+  for (const folder of [wikiDir(s), resolveMeetingsFolder(s)]) {
+    const found = await storageAt(folder).list('graphify-out')
+    if (found.status !== 'ok' || found.names.filter((name) => name !== '.DS_Store').join() !== 'cache') continue
+    await rm(join(folder, 'graphify-out'), { recursive: true, force: true })
+  }
 }

@@ -110,7 +110,8 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         workspaceName: null,
         balanceUsd: null,
         heldUsd: null,
-        error: 'Sign in first.'
+        error: 'Sign in first.',
+        notSaved: true
       }
     }
     const parsed = MonidSaveKeyPayloadSchema.safeParse(raw)
@@ -123,7 +124,8 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         workspaceName: null,
         balanceUsd: null,
         heldUsd: null,
-        error: 'Enter a valid Monid API key.'
+        error: 'Enter a valid Monid API key.',
+        notSaved: true
       }
     }
     const wallet = await deps.client.checkWallet(undefined, parsed.data.apiKey)
@@ -136,7 +138,8 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         workspaceName: null,
         balanceUsd: null,
         heldUsd: null,
-        error: wallet.error
+        error: wallet.error,
+        notSaved: true
       }
     }
     try {
@@ -150,7 +153,8 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         workspaceName: null,
         balanceUsd: null,
         heldUsd: null,
-        error: 'Could not store Monid API key securely.'
+        error: 'Could not store Monid API key securely.',
+        notSaved: true
       }
     }
     deps.prep.reset()
