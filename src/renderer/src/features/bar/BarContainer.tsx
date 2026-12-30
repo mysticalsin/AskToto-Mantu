@@ -436,7 +436,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               : hiddenFromScreenShare(settings?.contentProtection) && !minimized
                 ? 'p-5 stealth-glow'
                 : 'p-1.5',
-        showListeningChrome ? 'listening' : ''
+        showListeningChrome ? 'listening' : '',
+        navigationGuardRequest ? 'min-h-52' : '' // the window hugs this box: a question needs room in a short bar
       ].join(' ')}
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
