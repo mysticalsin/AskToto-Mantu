@@ -45,7 +45,8 @@ export interface ImportedDictationEntry {
   contentHash: string
   text: string
   rawText?: string
-  createdAt: string
+  /** When it was dictated; absent for a row whose time is missing or unreadable. */
+  createdAt?: string
   appName?: string
   language?: string
   durationMs?: number
@@ -319,14 +320,14 @@ function pickString(row: Record<string, unknown>, keys: readonly string[]): stri
   return undefined
 }
 
-function parseTimestampIso(value: unknown): string {
+function parseTimestampIso(value: unknown): string | undefined {
   const num =
     typeof value === 'number'
       ? value
       : typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())
         ? Number(value.trim())
         : Number.NaN
-  if (Number.isFinite(num)) {
+  if (num > 0) {
     const d = new Date(num > 1e12 ? num : num * 1000)
     if (!Number.isNaN(d.getTime())) return d.toISOString()
   }
@@ -334,7 +335,7 @@ function parseTimestampIso(value: unknown): string {
     const parsed = Date.parse(value.trim())
     if (!Number.isNaN(parsed)) return new Date(parsed).toISOString()
   }
-  return new Date(0).toISOString()
+  return undefined
 }
 
 function parseDurationMs(row: Record<string, unknown>): number | undefined {
@@ -373,7 +374,8 @@ export function parseDictationSqliteArchive(
     const appName = pickString(row, ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'])
     const language = pickString(row, ['language', 'lang'])
     const durationMs = parseDurationMs(row)
-    const contentHash = sha256(['external-dictation-archive', createdAt, text])
+    // A row without a time counts as the epoch here, as it did before, so it is still known on the next import.
+    const contentHash = sha256(['external-dictation-archive', createdAt ?? new Date(0).toISOString(), text])
     if (seen.has(contentHash)) {
       skipped += 1
       continue
@@ -384,7 +386,7 @@ export function parseDictationSqliteArchive(
       contentHash,
       text,
       ...(rawText && rawText !== text ? { rawText } : {}),
-      createdAt,
+      ...(createdAt ? { createdAt } : {}),
       ...(appName ? { appName } : {}),
       ...(language ? { language } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),

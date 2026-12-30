@@ -20,6 +20,10 @@ vi.mock('../history-read', async (importOriginal) => ({
   listMeetings: vi.fn(async () => []),
   readMeetings: vi.fn((await importOriginal<typeof import('../history-read')>()).readMeetings)
 }))
+vi.mock('../import-audio', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../import-audio')>()),
+  presentOpenDialogOverOverlay: vi.fn(async () => ({ canceled: true, filePaths: [] as string[] }))
+}))
 vi.mock('../speech-cache-exclusion', () => ({ excludeSpeechCachesFromBackup: vi.fn(async () => undefined) }))
 vi.mock('../infra/scheduler/meeting-detect-poll', () => ({
   startMeetingDetectPoll: vi.fn(() => ({ sync: vi.fn(), wake: vi.fn(), stop: vi.fn(), isArmed: vi.fn(() => false) }))
@@ -39,6 +43,7 @@ import { importRecapSystemPrefixFor } from '../import-recap'
 import { buildSystem } from '../personas'
 import { loadEntitySlugs, loadPerson } from '../brain/store'
 import { listMeetings, readMeetings } from '../history-read'
+import { presentOpenDialogOverOverlay } from '../import-audio'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { localDay } from '../features/memos/daily-digest'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
@@ -660,5 +665,31 @@ describe('local tools server and the programs set up with it', () => {
     } finally {
       await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: false })
     }
+  })
+})
+
+describe('importing a dictation archive', () => {
+  async function importArchive(name: string, content: string): Promise<{ transcript: string; createdAt: string }[]> {
+    const dir = makeTempDir('metis-dictation-import-')
+    const archive = join(dir, name)
+    writeFileSync(archive, content)
+    vi.mocked(presentOpenDialogOverOverlay).mockResolvedValueOnce({ canceled: false, filePaths: [archive] })
+    const { handlers } = bootWithTempDir(join(dir, 'userData'))
+    await expect(handlers.get('import:run-dictation-archive')!({})).resolves.toMatchObject({ ok: true })
+    return (await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})) as {
+      transcript: string
+      createdAt: string
+    }[]
+  }
+
+  it.each([
+    ['rows.json', JSON.stringify([{ text: 'Dated.', timestamp: '2026-03-05T09:00:00Z' }, { text: 'Undated.' }])],
+    ['rows.csv', 'timestamp,text\n2026-03-05T09:00:00Z,Dated.\nnot a time,Undated.\n']
+  ])('keeps the time each row of %s was dictated, and dates a row without one at the import', async (name, rows) => {
+    const before = Date.now()
+    const memos = await importArchive(name, rows)
+    const at = new Map(memos.map((memo) => [memo.transcript, memo.createdAt]))
+    expect(at.get('Dated.')).toBe('2026-03-05T09:00:00.000Z')
+    expect(Date.parse(at.get('Undated.')!)).toBeGreaterThanOrEqual(before)
   })
 })

@@ -520,7 +520,8 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
           transcript: item.text,
           durationSec: 0,
           source: 'desktop',
-          tags: ['imported', 'dictation']
+          tags: ['imported', 'dictation'],
+          createdAt: item.createdAt
         })
       }
       await rememberHashes(items.map((i) => i.contentHash))
