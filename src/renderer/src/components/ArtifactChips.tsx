@@ -140,10 +140,13 @@ export function ArtifactChipList({
               e.preventDefault()
               onDrag(chip.artifactId)
             }}
-            className="answer__artifact flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-2)]"
+            className="answer__artifact flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-[color:var(--color-ink-2)]"
           >
-            <FileText size={11} />
-            <span className="truncate">{chip.displayName}</span>
+            {/* One unit, so that the icon stays beside the name when a long one is cut short. */}
+            <span className="flex min-w-0 items-center gap-x-1.5">
+              <FileText size={11} className="shrink-0" />
+              <span className="truncate">{chip.displayName}</span>
+            </span>
             <span className="text-[color:var(--color-ink-3)]">{formatBytes(chip.bytes)}</span>
             <TextButton ariaLabel={`Open ${chip.displayName}`} onClick={() => onOpen(chip.artifactId)}>
               Open

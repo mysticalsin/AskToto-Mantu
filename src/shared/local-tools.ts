@@ -43,6 +43,8 @@ export const McpClientStatusSchema = z.object({
   label: z.string().min(1).max(60),
   detected: z.boolean(),
   installed: z.boolean(),
+  /** Installed, but with another address or key than the running server's. */
+  outdated: z.boolean().optional(),
   configPath: z.string().min(1),
   detail: z.string().max(160).optional()
 })

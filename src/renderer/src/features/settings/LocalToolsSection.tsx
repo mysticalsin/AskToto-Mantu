@@ -131,24 +131,30 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
 
           {mcp && mcp.clients.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-1">
-              {mcp.clients.map((client) => (
-                <button
-                  key={client.id}
-                  type="button"
-                  disabled={busy || !mcpEnabled}
-                  onClick={() => toggleClient(client.id, client.installed)}
-                  className={[
-                    'no-drag cl-focus flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors disabled:opacity-50',
-                    client.installed
-                      ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-foreground)]'
-                      : 'border-[var(--cl-border)] bg-white/[0.03] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]'
-                  ].join(' ')}
-                >
-                  {client.installed && <Check size={12} />}
-                  <span>{client.label}</span>
-                  <span className="opacity-75">{client.installed ? 'Installed' : 'Install'}</span>
-                </button>
-              ))}
+              {mcp.clients.map((client) => {
+                // An entry with an old key is refused: a press writes it anew, it does not remove it.
+                const works = client.installed && !client.outdated
+                return (
+                  <button
+                    key={client.id}
+                    type="button"
+                    disabled={busy || !mcpEnabled}
+                    onClick={() => toggleClient(client.id, works)}
+                    className={[
+                      'no-drag cl-focus flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-medium transition-colors disabled:opacity-50',
+                      works
+                        ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-foreground)]'
+                        : 'border-[var(--cl-border)] bg-white/[0.03] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]'
+                    ].join(' ')}
+                  >
+                    {works && <Check size={12} />}
+                    <span>{client.label}</span>
+                    <span className="opacity-75">
+                      {works ? 'Installed' : client.installed ? 'Install again' : 'Install'}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           )}
         </div>

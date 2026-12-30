@@ -251,6 +251,22 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
   where to remove them.
 
+- Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
+  reads "Install again".
+
+- A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown, and it says why in a
+  plain sentence instead of the command line. While your settings allow no graph, the card says what to turn on.
+
+- The time-saved log no longer holds the names of meetings and notes. Older entries are converted after a start.
+
+- A damaged corrections file is said in a plain sentence that leads to "Reset corrections lock".
+
+- In Relationships, groups shown together have different colours, as long as there are at most ten.
+
+- "Backups & limits" also lists a limit hit in the first seconds after a start.
+
+- The buttons of a saved note's file row wrap onto a second line instead of being cut off.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

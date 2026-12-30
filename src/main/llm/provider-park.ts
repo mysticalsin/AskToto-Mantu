@@ -10,7 +10,7 @@ import { parkCliLimit } from './cli-limit-park'
 import { resetProviderHealth, unhealthyProviders } from './provider-health'
 
 export { parkCliLimit }
-export { restoreCliLimits } from './cli-limit-store'
+export { watchCliLimits } from './cli-limit-store'
 
 export interface Hop {
   from: string

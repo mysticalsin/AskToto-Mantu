@@ -251,6 +251,7 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     'prewarmCli',
     'verifyCliSessions',
     'retireCloudflareAiKey',
+    'hashLoggedNames',
     'reconcileLaunchAtLogin',
     'sweepStaleTempFiles',
     'recoverOrphanDrafts',
