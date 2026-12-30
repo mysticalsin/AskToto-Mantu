@@ -837,6 +837,7 @@ import {
   bindRendererResets,
   createOwnerSessionWiring,
   currentMeetingContexts,
+  lastSavedAskAt,
   ownerSessionLifecycle
 } from './lifecycle/owner-session-wiring'
 import { applyAskContext, createAskContextGate, prewarmText } from './features/session-context/ask-context'
@@ -1417,7 +1418,7 @@ function captureActiveForWindowRestart(): boolean {
     cloudSttActive: cloudSttIpcOwner !== null
   })
 }
-let lastPlainAskAt = 0 // 0 = no live follow-up window; the next plain ask always starts clean
+let lastPlainAskAt: number | null = null // 0 = boundary, starts clean; null = the saved chat holds the clock
 let lastBarHeight = BAR_HEIGHT // remember the bar's content height to restore on settings exit
 // The top edge the USER last put the window at (drag, hotkey move, display reanchor). resizeTo slides the
 // window up when a growing panel would run off the bottom, but that slide used to be permanent: it wrote
@@ -3196,7 +3197,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     resetDustConversation()
     discardActiveLiveSpeakerSession()
     setListeningActive(false)
-    lastPlainAskAt = 0
+    lastPlainAskAt = null
     audioSelfTest = false
     setAudioArmed(false)
     setTrayRecording(false)
@@ -6856,9 +6857,8 @@ function registerIpc(): void {
           return
         }
       }
-      // Fresh-question boundary (see the state block above): a plain interactive ask outside a live meeting
-      // starts clean unless the user opted into follow-up memory (expires after ASK_MEMORY_IDLE_MS idle).
-      // Pinned/cascaded requests and mid-meeting asks keep their continuity; other modes carried no chat history.
+      // Fresh-question boundary: a plain ask outside a live meeting starts clean unless follow-up memory is on and
+      // not ASK_MEMORY_IDLE_MS idle. Pinned, cascaded and mid-meeting asks keep their continuity.
       const listeningActive = isMeetingListening()
       if (
         (req.mode === 'answer' || req.mode === 'vision') &&
@@ -6866,6 +6866,7 @@ function registerIpc(): void {
         !req.providerOverride &&
         !listeningActive
       ) {
+        lastPlainAskAt ??= await lastSavedAskAt()
         if (!followUpMemoryContinues() || !s.askFollowUpMemory || Date.now() - lastPlainAskAt > ASK_MEMORY_IDLE_MS) {
           req.history = []
           resetDustConversation()
@@ -7693,9 +7694,8 @@ function registerIpc(): void {
     askTiming.cancel(streams, id)
     askTurns.cancel(id)
   })
-  // Explicit "New chat" from the renderer (History screen button / Cmd+Shift+R). The renderer clears its
-  // own history refs; this clears the main-owned carriers: the Dust conversation, the follow-up-memory
-  // idle clock and the last capture held for follow-ups.
+  // Explicit "New chat" (History button / Cmd+Shift+R). The renderer clears its own history; this clears what
+  // main holds: the Dust conversation, the follow-up idle clock and the last capture held for follow-ups.
   ipcMain.handle(IPC.askResetContext, (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return

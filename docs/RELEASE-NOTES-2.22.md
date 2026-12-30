@@ -64,6 +64,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
+- With saved chats on, the first follow-up after a restart knows the chat on screen. Turns older than the 10 idle
+  minutes are no longer sent with the second one.
 
 ## Live coach
 - The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off

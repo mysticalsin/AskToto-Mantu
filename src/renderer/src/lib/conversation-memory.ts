@@ -1,6 +1,6 @@
 import { heldQuestion } from './ask-context'
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from 'react'
-import type { ChatTurn } from '@shared/ipc'
+import { ASK_MEMORY_IDLE_MS, type ChatTurn } from '@shared/ipc'
 import type { AnswerState } from '../state'
 import { setActiveMode } from './active-mode'
 import { answerThread } from './answer-thread'
@@ -84,6 +84,8 @@ export function useConversationMemory(
     // thread and never enters the current mode's follow-up context.
     const thread = answerThread(a.modeId, assistantId)
     if (thread.current) {
+      // Turns past the idle window are gone, as main already ruled for the question just answered.
+      if (Date.now() - lastTurnAt.current > ASK_MEMORY_IDLE_MS) history.current = []
       const question: ChatTurn = { role: 'user', content: p.q }
       rememberTurn(question, a.id)
       const next: ChatTurn[] = [...history.current, question, { role: 'assistant', content: a.text }]

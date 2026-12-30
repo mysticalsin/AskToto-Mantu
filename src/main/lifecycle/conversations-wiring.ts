@@ -55,6 +55,10 @@ function savedChatsEnabled(): boolean {
 const PARTITION = /^(?:legacy|[0-9a-f]{24})$/
 const CONVERSATION = /^c_[0-9a-f]{32}$/
 
+let savedAskAt: () => Promise<number> = async () => 0
+/** When a saved chat last got a turn, for the follow-up clock after a restart or a page crash. 0 = none. */
+export const lastSavedAskAt = (): Promise<number> => savedAskAt()
+
 /**
  * Builds the conversation store and service (G49) under `<userData>/conversations/<partition>.bin` (the index: records
  * and drafts) and `<userData>/conversations/<partition>/<conversationId>.bin` (one turn file per conversation), both
@@ -155,6 +159,11 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     audit: (phase, detail) => deps.audit({ phase, ...detail })
   })
   installAskHistorySource(asksFromConversationService(service))
+  savedAskAt = async () => {
+    const listed = await service.list().catch(() => null)
+    if (!listed?.ok) return 0
+    return Math.max(0, ...listed.conversations.filter((c) => c.turnCount > 0).map((c) => c.updatedAt))
+  }
   registerConversationsIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,

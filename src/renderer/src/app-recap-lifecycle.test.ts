@@ -3119,6 +3119,92 @@ describe('the cancel latch after reset', () => {
       vi.resetModules()
     }
   })
+
+  it('a follow-up after the idle window leaves the older turns behind', async () => {
+    vi.resetModules()
+    type Effect = { fn: () => void }
+    const store: {
+      refs: Array<{ current: unknown }>
+      deps: Array<unknown[] | undefined>
+      pending: Effect[]
+      cursor: number
+    } = {
+      refs: [],
+      deps: [],
+      pending: [],
+      cursor: 0
+    }
+    const useEffect = (fn: () => void, deps?: unknown[]) => {
+      const slot = store.cursor++
+      const prev = store.deps[slot]
+      const same = deps && prev && deps.length === prev.length && deps.every((d, i) => Object.is(d, prev[i]))
+      store.deps[slot] = deps
+      if (!same) store.pending.push({ fn })
+    }
+    const useRef = (initial: unknown) => {
+      const slot = store.cursor++
+      return (store.refs[slot] ??= { current: initial })
+    }
+    const playCue = vi.fn()
+    vi.doMock('react', () => ({ useEffect, useLayoutEffect: useEffect, useRef }))
+    vi.doMock('./lib/sound', () => ({ playCue, playClick: vi.fn(), setSoundsEnabled: vi.fn() }))
+    vi.doMock('./lib/conversation-persistence', () => ({
+      assistantIdForMode: (mode: string) => `assistant-${mode}`,
+      useConversationPersistence: () => ({ record: vi.fn(), activeConversationId: null, newThread: vi.fn() })
+    }))
+    vi.doMock('./lib/active-mode', () => ({ setActiveMode: vi.fn() }))
+    const g = globalThis as Record<string, unknown>
+    const priorWindow = g.window
+    try {
+      const { useAppSoundCues } = await import('./lib/app-sound-cues')
+      const { useConversationMemory } = await import('./lib/conversation-memory')
+      g.window = {
+        toto: { onSessionOutputsStale: () => () => undefined },
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      }
+      const s = stopHost()
+      const ctx = s.ctx
+      const memoryArgs = appCallArgs('useConversationMemory').join(', ')
+      expect(memoryArgs).toContain('ownerKey')
+      const soundArgs = appCallArgs('useAppSoundCues').join(', ')
+      const history = ctx.historyRef as { current: Array<{ role: string; content: string }> }
+      const render = (answer: AnswerState | null) => {
+        ctx.ask.answer = answer
+        store.cursor = 0
+        store.pending = []
+        // App's own order: follow-up memory first, then the sound cues.
+        useConversationMemory(...evaluate<[never, never, never, never]>(`[${memoryArgs}]`, ctx))
+        useAppSoundCues(...evaluate<[never, never, never]>(`[${soundArgs}]`, ctx))
+        for (const effect of store.pending) effect.fn()
+      }
+      const answer = (streaming: boolean): AnswerState => ({
+        id: 'ask-1',
+        prompt: 'q',
+        text: streaming ? 'par' : 'A full synthetic answer.',
+        streaming,
+        error: null,
+        completion: streaming ? 'pending' : 'complete'
+      })
+      render(null)
+      // Turns restored from the saved chat, the last one older than the idle window.
+      history.current = [
+        { role: 'user', content: 'Old question' },
+        { role: 'assistant', content: 'Old answer' }
+      ]
+      ;(ctx.lastTurnAtRef as { current: number }).current = Date.now() - 11 * 60_000
+      ctx.pendingUserRef.current = { id: 'ask-1', q: 'What changed?' }
+      render(answer(false))
+      expect(history.current.map((turn) => turn.content)).toEqual(['What changed?', 'A full synthetic answer.'])
+    } finally {
+      g.window = priorWindow
+      vi.doUnmock('react')
+      vi.doUnmock('./lib/sound')
+      vi.doUnmock('./lib/conversation-persistence')
+      vi.doUnmock('./lib/active-mode')
+      vi.resetModules()
+    }
+  })
 })
 
 describe('New meeting and Resume go through the Listen rights preflight', () => {
