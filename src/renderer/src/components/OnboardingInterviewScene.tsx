@@ -158,8 +158,9 @@ function InterviewProgress({ step }: { step: number }): JSX.Element {
 /**
  * The role interview (G56): four one-line questions. Answering the last one creates the three default
  * assistants through the G48 propose and confirm path, with no team slide. Every transition is saved
- * (debounced, flushed on unmount) so a quit resumes at the same question. A completed interview shows its
- * assistants instead of the questions, so Replay never creates them again.
+ * (debounced, flushed on unmount) so a quit resumes at the same question. A completed interview shows a
+ * summary instead of the questions, so Replay never creates them again. No screen shows or uses the
+ * assistants yet, so the words here speak of the answers only.
  */
 export function OnboardingInterviewScene({
   initial,
@@ -171,7 +172,6 @@ export function OnboardingInterviewScene({
   const [state, dispatch] = useReducer(interviewReducer, INITIAL_INTERVIEW_STATE, (s) =>
     interviewReducer(s, { type: 'restore', view: initial })
   )
-  const [names, setNames] = useState<string[]>([])
   const startedRef = useRef(false)
   const pendingRef = useRef<{ timer: ReturnType<typeof setTimeout>; flush: () => void } | null>(null)
   const firstRef = useRef(true)
@@ -207,22 +207,6 @@ export function OnboardingInterviewScene({
   )
 
   useEffect(() => {
-    if (state.status !== 'complete' || state.createdIds.length === 0) return
-    let live = true
-    void window.toto.assistants
-      ?.list()
-      .then((result) => {
-        if (!live || !result.ok) return
-        const ids = new Set(state.createdIds)
-        setNames(result.assistants.filter((a) => ids.has(a.assistantId)).map((a) => a.name))
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-    }
-  }, [state.status, state.createdIds])
-
-  useEffect(() => {
     if (state.status === 'complete') return
     // Start over returns to the questions. A ref left true would show the quiet line and never continue.
     if (state.status !== 'declined' && state.step < INTERVIEW_PROPOSAL_STEP) {
@@ -246,8 +230,7 @@ export function OnboardingInterviewScene({
       <div key="interview-summary" className="scene-enter onboard-interview flex flex-col items-center gap-5">
         <div className="onboard-act4-heading flex flex-col items-center gap-2">
           <p className="onboard-act4-kicker">Already set up</p>
-          <h2 className="onboard-act4-title">Your assistants</h2>
-          {names.length > 0 && <p className="onboard-act4-lead">{names.join(', ')}</p>}
+          <h2 className="onboard-act4-title">Your answers are saved</h2>
         </div>
         <div className="flex items-center gap-4">
           <button
@@ -280,7 +263,7 @@ export function OnboardingInterviewScene({
 
   return (
     <p role="status" className="onboard-act4-lead">
-      {state.status === 'declined' ? 'Continuing.' : 'Setting up your assistants.'}
+      {state.status === 'declined' ? 'Continuing.' : 'Saving your answers.'}
     </p>
   )
 }

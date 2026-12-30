@@ -53,7 +53,7 @@
     "src/renderer/src/components/Bar.tsx": 936,
     "src/renderer/src/components/BrainRecordPage.tsx": 802,
     "src/renderer/src/components/BrainView.tsx": 991,
-    "src/renderer/src/components/OnboardingExperience.tsx": 1485,
+    "src/renderer/src/components/OnboardingExperience.tsx": 1483,
     "src/renderer/src/components/RecallView.tsx": 883,
     "src/renderer/src/components/Review.tsx": 1817,
     "src/renderer/src/features/bar/BarContainer.tsx": 889,

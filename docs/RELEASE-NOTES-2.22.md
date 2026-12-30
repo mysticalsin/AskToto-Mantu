@@ -322,6 +322,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
 ## Set-up and the bar
+- After the four questions of the first start, set-up says that your answers are saved. It no longer speaks of
+  assistants, which no screen shows yet.
 - In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
   Settings can be reached.
 - With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.
