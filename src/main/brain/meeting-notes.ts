@@ -28,7 +28,8 @@ export function citeTitle(ref: MeetingRef): string {
 }
 
 /**
- * One cited line per recent meeting with what its saved summary holds: overview, decisions and action items.
+ * One cited line per recent meeting with what its saved summary holds: overview, decisions, action items
+ * and open questions.
  * Only a file that still has the bytes ingestion saw is read, the same proof its citation carries at send time.
  */
 export async function meetingNotesLines(
@@ -58,6 +59,7 @@ export async function meetingNotesLines(
       const parts = [
         recap.decisions.length ? sentence('Decisions', recap.decisions) : '',
         actions.length ? sentence('Action items', actions) : '',
+        recap.openQuestions.length ? sentence('Open questions', recap.openQuestions) : '',
         recap.overview ? `Overview: ${recap.overview}` : ''
       ].filter(Boolean)
       if (parts.length === 0) return ''

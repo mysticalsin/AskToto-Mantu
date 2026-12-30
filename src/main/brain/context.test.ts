@@ -566,6 +566,9 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     '',
     '## Action items',
     '- Send the proposal | Owner: Sam | Due: Friday',
+    '',
+    '## Open questions',
+    '- Which region holds the backups',
     ''
   ].join('\n')
 
@@ -679,6 +682,37 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     'Explain the latest version of the standard'
   ])('is not a question about a recent meeting: %s', (prompt) => {
     expect(asksAboutRecentMeeting(typed(prompt))).toBe(false)
+  })
+
+  it('sends what a named account asked for: its deal remarks and the open questions', async () => {
+    const meetings = readIndex(s).ingested
+    const meeting = {
+      file: FILE,
+      date: '2026-06-01',
+      title: 'Northwind pilot',
+      sourceRootId: meetings[FILE]!.sourceRootId
+    }
+    await writeAccount(
+      s,
+      'northwind',
+      AccountEntitySchema.parse({ id: 'northwind', name: 'Northwind', deals: ['Pilot'], meetings: [meeting] })
+    )
+    await writeDeal(
+      s,
+      'pilot',
+      DealEntitySchema.parse({
+        id: 'pilot',
+        name: 'Pilot',
+        meetings: [meeting],
+        signals: [{ kind: 'neutral', statement: 'Northwind asked for a second reference', meeting: FILE }]
+      })
+    )
+    await settleBrainWritesForTests()
+    resetMatchKeyCacheForTests()
+    const hit = await buildBrainContextWithSources(s, 'What did Northwind ask for?', 8000)
+    expect(hit.block).toContain('Said: Northwind asked for a second reference')
+    expect(hit.block).toContain('Open questions: Which region holds the backups.')
+    expect(hit.sourceReferencesComplete).toBe(true)
   })
 
   it('keeps a live suggestion small: no saved notes are read for it', async () => {
