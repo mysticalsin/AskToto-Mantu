@@ -77,13 +77,35 @@ describe('formatImportSummary', () => {
     )
   })
 
-  it('says in plain words how many files were empty and how many items were not saved', () => {
+  it('says in plain words how many items were empty and how many items were not saved', () => {
     expect(formatImportSummary({ ok: true, imported: 0, skipped: 0, scanned: 1, empty: 1 })).toBe(
-      'Imported 0 new items, skipped 0 already imported. 1 file was empty.'
+      'Imported 0 new items, skipped 0 already imported. 1 item was empty.'
     )
     expect(formatImportSummary({ ok: true, imported: 1, skipped: 0, scanned: 5, empty: 2, failed: 2 })).toBe(
-      'Imported 1 new item, skipped 0 already imported. 2 files were empty. 2 items could not be saved.'
+      'Imported 1 new item, skipped 0 already imported. 2 items were empty. 2 items could not be saved.'
     )
+  })
+
+  it('says which recordings had no transcript and where their audio is turned into text', () => {
+    expect(formatImportSummary({ ok: true, imported: 0, skipped: 0, scanned: 1, untranscribed: 1 })).toBe(
+      'Imported 0 new items, skipped 0 already imported. 1 recording had no transcript and was not imported. To turn its audio into text, use Import meetings in History.'
+    )
+    expect(formatImportSummary({ ok: true, imported: 2, skipped: 0, scanned: 4, untranscribed: 2 })).toContain(
+      '2 recordings had no transcript and were not imported. To turn their audio into text, use Import meetings in History.'
+    )
+  })
+
+  it('does not send the person to a button that a summary-only policy has turned off', () => {
+    const said = formatImportSummary({
+      ok: true,
+      imported: 0,
+      skipped: 0,
+      scanned: 1,
+      untranscribed: 1,
+      audioImportBlocked: true
+    })
+    expect(said).toContain('not imported. Your organization’s summary-only policy prevents recording import.')
+    expect(said).not.toContain('use Import meetings')
   })
 
   it('says how many items could not be read, and how many auto-delete would have removed again', () => {

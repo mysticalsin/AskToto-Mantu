@@ -5,10 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { runDictationPipeline } from './dictation-pipeline'
 import { AudioHealthMonitor } from './audio-health'
-import { ClipRecoveryStore } from './clip-recovery'
 import { emitCorrectionLearned, resetDictionaryChangedForTest } from './dictation-dictionary-changed'
 import { targetFromSnapshot } from './dictation-insert-mac'
-import { decodePcm16Wav } from './dictation-pcm-wav'
 import { createDictationRuntime } from './dictation-runtime'
 import { installDictationAssist } from './dictation-assist-registry'
 import { DictationSession } from './dictation-session'
@@ -53,7 +51,7 @@ describe('runDictationPipeline assist extensions (R11, R12, R14)', () => {
 })
 
 describe('DictationSession assist port wiring (R8, R9, R11, R15, R16)', () => {
-  it('invokes mediaAutoPause, clipRecovery, audioHealth, smartSpacing, and voiceInsights across a full turn', async () => {
+  it('invokes mediaAutoPause, audioHealth, smartSpacing, and voiceInsights across a full turn', async () => {
     let nowMs = 1_700_000_000_000
     const target = (): DictationTarget => ({
       appId: 'com.microsoft.Outlook',
@@ -70,8 +68,6 @@ describe('DictationSession assist port wiring (R8, R9, R11, R15, R16)', () => {
 
     const pauseIfPlaying = vi.fn(async () => ({ paused: true, targets: ['Spotify'] }))
     const resumeIfPaused = vi.fn(async () => ({ resumed: true, targets: ['Spotify'] }))
-    const beginCapture = vi.fn(async () => ({ ok: true }))
-    const completeCapture = vi.fn(async () => ({ ok: true }))
     const recordUtterance = vi.fn(async () => true)
     const onAudioHealth = vi.fn()
     let insertedText = ''
@@ -114,14 +110,12 @@ describe('DictationSession assist port wiring (R8, R9, R11, R15, R16)', () => {
         mediaAutoPause: { pauseIfPlaying, resumeIfPaused },
         audioHealth: new AudioHealthMonitor(),
         onAudioHealth,
-        clipRecovery: { beginCapture, completeCapture },
         voiceInsights: { recordUtterance },
         readSurrounding: () => ({ before: 'Thanks,', after: '' }),
         readSettings: () => ({
           mediaAutoPause: true,
           audioHealthAlerts: true,
           smartSpacing: true,
-          clipRecovery: true,
           voiceInsights: true
         })
       }
@@ -132,7 +126,6 @@ describe('DictationSession assist port wiring (R8, R9, R11, R15, R16)', () => {
     await vi.waitFor(() => expect(session.snapshot().state).toBe('listening'))
 
     expect(pauseIfPlaying).toHaveBeenCalledTimes(1)
-    expect(beginCapture).toHaveBeenCalledWith('turn-res-1', { language: 'en', appName: 'com.microsoft.Outlook' })
 
     // Feed a clipping PCM frame while listening
     const clipped = new Float32Array(1024).fill(0.99)
@@ -146,10 +139,6 @@ describe('DictationSession assist port wiring (R8, R9, R11, R15, R16)', () => {
 
     await vi.waitFor(() => expect(session.snapshot().state).toBe('done'))
     expect(insertedText).toBe(' tomorrow looks great')
-    expect(completeCapture).toHaveBeenCalledWith('turn-res-1', {
-      transcript: ' tomorrow looks great',
-      durationMs: 3_000
-    })
     expect(recordUtterance).toHaveBeenCalledWith({
       ts: nowMs,
       words: 3,
@@ -290,11 +279,10 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
     while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
   })
 
-  it('wires registry, PCM audio frames, WAV clip recovery, audio warnings, caret anchor, whispers, and paste hints', async () => {
+  it('wires registry, PCM audio frames, audio warnings, caret anchor, whispers, and paste hints', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'metis-assist-rt-'))
     dirs.push(dir)
     const nowMs = 1_700_000_100_000
-    const clipRecovery = new ClipRecoveryStore({ rootDir: join(dir, 'clips'), enabled: () => true, now: () => nowMs })
     const voiceInsights = new VoiceInsightsStore({
       rootDir: join(dir, 'insights'),
       enabled: () => true,
@@ -307,11 +295,10 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
     })
     const audioHealth = new AudioHealthMonitor()
     installDictationAssist({
-      clipRecovery,
       voiceInsights,
       mediaAutoPause,
       audioHealth,
-      ports: { clipRecovery, voiceInsights, mediaAutoPause, audioHealth }
+      ports: { voiceInsights, mediaAutoPause, audioHealth }
     })
 
     // Verify targetFromSnapshot preserves caretRect and bounded surrounding chars
@@ -366,7 +353,6 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
       dispose: () => undefined
     }
 
-    let chordCb: ((ev: { type: 'armed' } | { type: 'released'; reason: 'release' }) => void) | null = null
     const dictionaryRemove = vi.fn(async () => ({ ok: true, count: 1 }))
     const runtime = createDictationRuntime({
       platform: 'darwin',
@@ -379,7 +365,6 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
             enabled: true,
             hudStyle: 'caret',
             hudDisplayId: '2',
-            clipRecovery: true,
             voiceInsights: true,
             audioHealthAlerts: true,
             memoryWhisper: true,
@@ -455,83 +440,6 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
     expect(sendWhisper).toHaveBeenLastCalledWith(null)
     expect(dictionaryRemove).toHaveBeenCalledWith({ id: 'a'.repeat(32) })
 
-    // Verify WAV encode/decode round-trip via real PCM frame push
-    void chordCb
-    const rawClipped = new Float32Array(1024).fill(0.995)
-    // Start a real turn via a tiny chord stub that captures callback
     runtime.dispose()
-
-    let fireChord!: (ev: { type: 'armed' } | { type: 'released'; reason: 'release' }) => void
-    const runtime2 = createDictationRuntime({
-      platform: 'darwin',
-      qaIdentity: true,
-      getSettings: () => ({
-        voiceActions: {
-          ...DEFAULT_VOICE_ACTIONS_SETTINGS,
-          dictation: {
-            ...DEFAULT_VOICE_ACTIONS_SETTINGS.dictation,
-            enabled: true,
-            clipRecovery: true,
-            audioHealthAlerts: true
-          }
-        }
-      }),
-      requireAuth: () => true,
-      currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
-      authority: { activeLease: null, hasMeetingReservation: false, hardStop: () => undefined },
-      activation: { mint: () => true, revoke: () => undefined },
-      window: () => null,
-      onboardingActive: () => false,
-      availability: () => ({ ok: true }),
-      parakeet: { ensure: async () => undefined },
-      voiceChordMask: () => 0,
-      voiceTurnBusy: () => false,
-      chordRecorderActive: () => false,
-      chord: undefined,
-      capture,
-      ports: {
-        target: { captureTarget: async () => observed },
-        insertion: {
-          insert: async (req) => ({
-            outcome: 'verified',
-            evidenceId: 'ev-2',
-            receipt: {
-              operationId: req.args.operationId,
-              targetFingerprint: req.args.targetFingerprint,
-              textHash: req.args.textHash,
-              argsHash: req.argsHash
-            }
-          })
-        }
-      },
-      newTurnId: () => 'turn-live-2',
-      now: () => nowMs
-    })
-    void fireChord
-    void rawClipped
-    runtime2.dispose()
-
-    // Direct session-level check for WAV decode roundtrip on real ClipRecoveryStore
-    await clipRecovery.beginCapture('turn-wav-1', { language: 'en', appName: 'Slack' })
-    const wavBytes = await (async () => {
-      const { encodePcm16Wav } = await import('./dictation-pcm-wav')
-      return encodePcm16Wav([new Float32Array([0, 0.5, -0.5, 0.25])], 16_000)
-    })()
-    await clipRecovery.completeCapture('turn-wav-1', {
-      transcript: 'Hello world',
-      durationMs: 500,
-      audioBuffer: wavBytes
-    })
-    const clips = await clipRecovery.listRecoverableClips()
-    expect(clips[0]?.hasAudio).toBe(true)
-    const retried = await clipRecovery.retranscribeClip('turn-wav-1', {
-      transcribeFn: async (buf) => {
-        const samples = decodePcm16Wav(buf)
-        expect(samples.length).toBe(4)
-        expect(samples[1]).toBeCloseTo(0.5, 2)
-        return 'Re-transcribed'
-      }
-    })
-    expect(retried).toMatchObject({ ok: true, text: 'Re-transcribed' })
   })
 })

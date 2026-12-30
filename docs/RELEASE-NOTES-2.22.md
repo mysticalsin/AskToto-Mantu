@@ -67,6 +67,11 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   the day asked for, so an older day shows its meetings too, and a meeting that cannot be opened just now says "not
   read".
 - An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
+- A Zoom recording with audio only no longer becomes a meeting with a made-up line. The import says it has no
+  transcript.
+- "Save note" under an answer says "Note saved", also when transcripts are encrypted.
+- A dictation archive that cannot be read is named in a plain sentence.
+- Imported dictations keep the date they were dictated, and a `flow.sqlite` database can now be imported.
 - A file that is not a recording is named as that when you pick it, and the other files still import.
 - The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
 - Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
@@ -155,6 +160,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When no source could be asked about a company, Prep a meeting and "Show the brief" say so.
 - When news sources cannot be reached, Prep a meeting and "Show the brief" name them instead of reporting that nothing
   was found.
+- Métis keeps no recording of a finished dictation. The words stay only if "Remember what I dictate" is on. The switch
+  "Recover interrupted clips" is gone.
+- The text under "Use Speak to Text (Dictation)" says that the switch governs the shortcut, and that the Mic button in
+  the bar records when you press it.
 - Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
   signed out, and both shortcuts stay on.
 - Quick voice memos, and the notes you send from your phone, are saved encrypted. Earlier ones are encrypted after the next start.

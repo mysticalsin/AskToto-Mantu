@@ -135,6 +135,66 @@ describe('registerExternalImportIpc', () => {
     expect(archiveRes).toMatchObject({ ok: true, imported: 1, skipped: 0, scanned: 1 })
   })
 
+  it('makes no meeting of a recording with audio only, says so, and imports it once it has a transcript', async () => {
+    const zoomRoot = await makeTempDir()
+    const meeting = join(zoomRoot, '2026-05-02 10.00.00 Voice Only')
+    await mkdir(meeting)
+    await writeFile(join(meeting, 'audio_only.m4a'), 'audio-bytes')
+    const seen = new Set<string>()
+    const persistZoomMeetings = vi.fn(async (items: readonly { contentHash: string }[]) => {
+      for (const item of items) seen.add(item.contentHash)
+    })
+    const { handlers } = setupIpc({
+      defaultZoomDir: zoomRoot,
+      getExistingHashes: async () => seen,
+      persistZoomMeetings
+    })
+    const run = () => handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: zoomRoot })
+
+    await expect(run()).resolves.toMatchObject({ ok: true, imported: 0, skipped: 0, untranscribed: 1 })
+    expect(persistZoomMeetings).not.toHaveBeenCalled()
+
+    await writeFile(join(meeting, 'audio_transcript.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello.\n')
+    await expect(run()).resolves.toMatchObject({ ok: true, imported: 1, skipped: 0 })
+  })
+
+  it('says that a policy keeps the audio of a recording from being turned into text', async () => {
+    const zoomRoot = await makeTempDir()
+    const meeting = join(zoomRoot, '2026-05-02 10.00.00 Voice Only')
+    await mkdir(meeting)
+    await writeFile(join(meeting, 'audio_only.m4a'), 'audio-bytes')
+    const { handlers } = setupIpc({ defaultZoomDir: zoomRoot, recordingImportBlocked: () => true })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: zoomRoot })).resolves.toMatchObject({
+      untranscribed: 1,
+      audioImportBlocked: true
+    })
+  })
+
+  it('counts a row without text as empty, not as already imported', async () => {
+    const archive = join(await makeTempDir(), 'rows.csv')
+    await writeFile(archive, 'timestamp,text\n2026-03-05T09:00:00Z,Words.\n2026-03-05T09:01:00Z,\n')
+    const { handlers } = setupIpc({ pickArchiveFile: async () => archive })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 1,
+      skipped: 0,
+      empty: 1
+    })
+  })
+
+  it('names a broken archive in a plain sentence, without its folder or the words of the parser', async () => {
+    const archive = join(await makeTempDir(), 'broken.json')
+    await writeFile(archive, '{"entries": [{"text": "cut')
+    const { handlers } = setupIpc({ pickArchiveFile: async () => archive })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({})).resolves.toMatchObject({
+      ok: false,
+      error: 'broken.json could not be read. It is not a complete JSON file.'
+    })
+  })
+
   it('rejects arbitrary renderer-supplied filesystem paths across all import handlers', async () => {
     const root = await makeTempDir()
     const zoomRoot = join(root, 'Zoom')
