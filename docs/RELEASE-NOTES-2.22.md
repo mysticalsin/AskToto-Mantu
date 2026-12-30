@@ -50,6 +50,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Decisions, open questions and actions fill in as soon as the summary is made, and show an action the coach saved.
 - Editing a decision, a question, an action or the meeting notes starts with the caret after the text.
 - Back from a meeting returns to the same place in History, with "Show all" as it was.
+- On a Mac, the line about voice names says "this Mac".
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
