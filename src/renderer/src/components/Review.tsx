@@ -1271,7 +1271,8 @@ export const Review = memo(function Review({
         lines={lines}
         startedAt={startedAt ?? 0}
         savedPath={savedPath}
-        meetingTitle={named.title ?? null}
+        meetingTitle={meetingMeta?.title ?? null}
+        sentTitle={named.title ?? null}
         coach={coach}
         onOpenTranscript={() => setTranscriptOpen(true)}
       />

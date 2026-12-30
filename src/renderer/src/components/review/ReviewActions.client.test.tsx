@@ -328,6 +328,7 @@ function installDocument(): MiniDoc {
       recallSetConfidential: () => Promise.resolve({ ok: true, flagSaved: true }),
       meetingAudio: { status: () => Promise.resolve({ state: 'none' }) },
       recallRead: () => Promise.resolve(savedMeeting),
+      liveCoach: { contextLink },
       brainStatus: () => Promise.resolve(null),
       brainMeetingExtraction: () => Promise.resolve(null),
       brainRead: () => Promise.resolve(null),
@@ -401,9 +402,11 @@ const openMailDraft =
 
 /** What `recallRead` answers: the saved meeting's file. */
 let savedMeeting: { ok: boolean; lines: TranscriptLine[]; title?: string; startedAt?: number }
+const contextLink = vi.fn(async (_request: { file: string; title: string | null }) => ({ ok: true }))
 
 beforeEach(() => {
   savedMeeting = { ok: true, lines: [] }
+  contextLink.mockClear()
   openMailDraft.mockReset()
   openMailDraft.mockResolvedValue({ via: 'mail', opened: true, copied: false })
 })
@@ -805,6 +808,15 @@ describe('Review names the meeting it sends', () => {
       })
     )
     expect(past.textContent).not.toContain('Push to CRM')
+  })
+
+  it('asks the coach to link the call just ended without a name of its own', async () => {
+    savedMeeting = { ok: true, lines: [SPEECH], title: 'Pilot plan', startedAt }
+    await mount(page({ coach: { enabled: true, snapshot: null } }))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    expect(contextLink.mock.calls).toEqual([[{ file: 'pilot.md', title: null }]])
   })
 
   it('uses the title of the summary while the meeting is not saved yet', async () => {
