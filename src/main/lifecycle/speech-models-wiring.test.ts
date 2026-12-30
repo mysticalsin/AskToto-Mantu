@@ -28,7 +28,9 @@ const electron = vi.hoisted(() => ({
   acted: [] as string[],
   tinyAsr: { canRun: true, removed: false },
   present: false,
-  loadChecks: [] as string[]
+  loadChecks: [] as string[],
+  cards: [] as { id: string; state: string }[],
+  installed: false
 }))
 
 vi.mock('electron', () => ({
@@ -39,7 +41,7 @@ vi.mock('../speech-model-library', () => ({
   createSpeechModelLibrary: (deps: NonNullable<typeof electron.library>) => {
     electron.library = deps
     return {
-      list: async () => [],
+      list: async () => electron.cards,
       act: async (action: string, id: string) => void electron.acted.push(`${action} ${id}`),
       present: async () => electron.present,
       finished: async () => undefined,
@@ -60,7 +62,8 @@ vi.mock('../tiny-asr', () => ({
   tinyAsrModelTier: (language: string) => ({ root: '/models/tinyasr', baseUrl: language, files: [] }),
   removeTinyAsrModels: async () => undefined,
   onTinyAsrLoadFailure: () => undefined,
-  checkTinyAsrLoads: async (language: string) => void electron.loadChecks.push(language)
+  checkTinyAsrLoads: async (language: string) => void electron.loadChecks.push(language),
+  installedTinyAsr: async () => (electron.installed ? {} : null)
 }))
 vi.mock('../speech-downloads-blocked', () => ({
   speechDownloadsBlocked: () => false,
@@ -80,7 +83,12 @@ vi.mock('../whisper-device-provisioner', () => ({
   stopWhisperDownload: () => undefined
 }))
 
-import { autoInstallTinyAsr, fetchChosenSpeechModel, registerSpeechModels } from './speech-models-wiring'
+import {
+  autoInstallTinyAsr,
+  fetchChosenSpeechModel,
+  registerSpeechModels,
+  tinyAsrModelPending
+} from './speech-models-wiring'
 
 describe('speech model card downloads', () => {
   it('receives the redirect of the model host instead of failing on it', async () => {
@@ -165,5 +173,24 @@ describe('TinyASR fetched by itself', () => {
 
   it('downloads Whisper Base instead where TinyASR cannot run', async () => {
     expect(await run({ canRun: false })).toEqual(['download whisper-base'])
+  })
+})
+
+describe('what the Parakeet backup waits for on a TinyASR computer', () => {
+  it('is the TinyASR files, until they are here, removed or not to be had', async () => {
+    electron.settings = { asrEngine: 'tinyasr', asrLanguage: 'auto' }
+    electron.tinyAsr = { canRun: true, removed: false }
+    electron.installed = false
+    electron.cards = [{ id: 'tinyasr-v1', state: 'downloading' }]
+    expect(await tinyAsrModelPending()).toBe(true)
+    electron.cards = [{ id: 'tinyasr-v1', state: 'failed' }]
+    expect(await tinyAsrModelPending()).toBe(false)
+    electron.installed = true
+    expect(await tinyAsrModelPending()).toBe(false)
+    electron.installed = false
+    electron.tinyAsr = { canRun: true, removed: true }
+    expect(await tinyAsrModelPending()).toBe(false)
+    electron.tinyAsr = { canRun: false, removed: false }
+    expect(await tinyAsrModelPending()).toBeNull()
   })
 })

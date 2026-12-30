@@ -47,6 +47,7 @@ import {
 import { writeChosenTier } from '../speech-chosen-tier'
 import {
   checkTinyAsrLoads,
+  installedTinyAsr,
   onTinyAsrLoadFailure,
   removeTinyAsrModels,
   TINYASR_MODEL_ID,
@@ -275,6 +276,18 @@ export async function autoInstallTinyAsr(options: { resetUserRemoved?: boolean }
     await speechModels().finished(TINYASR_MODEL_ID)
   }
   if (await speechModels().present(TINYASR_MODEL_ID)) await checkTinyAsrLoads(settings.asrLanguage || 'auto')
+}
+
+/**
+ * Whether TinyASR's own files are still to come: false once they are here, removed by the person, or not to be had.
+ * Null where TinyASR cannot run, so that Whisper is the model to wait for.
+ */
+export async function tinyAsrModelPending(): Promise<boolean | null> {
+  const language = getSettings().asrLanguage || 'auto'
+  if (!(await tinyAsrCanRun(language))) return null
+  if ((await tinyAsrUserRemoved()) || (await installedTinyAsr(language))) return false
+  const card = (await speechModels().list()).find((entry) => entry.id === TINYASR_MODEL_ID)
+  return card?.state !== 'failed' && card?.state !== 'blocked'
 }
 
 /** Settings changed the engine: fetch its model. TinyASR's files also follow the meeting language. */
