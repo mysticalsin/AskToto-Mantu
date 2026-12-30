@@ -3,7 +3,8 @@
 ## What you need
 
 - macOS 14.4 or later, or Windows 10 version 1809 or later (64-bit).
-- 2 processor cores and 4 GB of memory are enough: Métis then picks a small speech model.
+- 2 processor cores and 4 GB of memory are enough: Métis then picks a small speech model (TinyASR for English and
+  French, otherwise Whisper Base).
 
 Métis ships as normal desktop installers:
 

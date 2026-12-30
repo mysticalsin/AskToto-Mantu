@@ -75,6 +75,25 @@ The sources are the names of the pages on <https://huggingface.co>.
 - **Distribution**: downloaded. Métis picks it by itself for English and French where it suits the computer; otherwise it
   comes when a person presses Download.
 
+### TinyASR speech models
+
+- **Publisher**: Telegram (`TelegramMessenger/TinyASR`).
+- **License**: Apache License 2.0, for the models as for the code.
+- **Training data**: as named by the maker, primarily YODAS v3 (ESPnet, CC BY 3.0, Creative Commons licensed YouTube
+  audio; per-source attribution is on the page of that data set). The Uzbek model was trained in collaboration with
+  kotib.ai. The language detector uses a Whisper-tiny encoder (OpenAI, MIT License).
+- **Used for**: speech to text on the device, and telling the spoken language.
+- **Distribution**: downloaded. Métis picks it by itself for English and French on a weak computer; otherwise it comes
+  when a person presses Download.
+
+### Silero VAD (the voice detector of TinyASR)
+
+- **Publisher**: the Silero Team (<https://github.com/snakers4/silero-vad>); the file is the one in
+  `TelegramMessenger/TinyASR`.
+- **License**: MIT License, Copyright (c) 2020-present Silero Team.
+- **Used for**: finding the speech in a window.
+- **Distribution**: downloaded.
+
 ### Voxtral Mini 4B Realtime, from an earlier version
 
 - **Publisher**: Mistral AI (`mistralai/Voxtral-Mini-4B-Realtime-2602`); converted to GGUF by ggml-org.
@@ -177,6 +196,14 @@ The sources are the names of the pages on <https://huggingface.co>.
   `objc2`, `objc2-foundation`: Copyright 2026 Mads Marquart); MIT License or Apache License 2.0 (`png`, `windows`);
   Zlib License, Apache License 2.0 or MIT License (`objc2-vision`, `objc2-core-foundation`).
 - **Used for**: reading text on the screen on the device, both packages. All versions are in `native/ocr-core/Cargo.lock`.
+
+### tinyasr library and its wrapper (`native/tinyasr-core`)
+
+- **Publisher**: the tinyasr library by Telegram, built from source at one pinned commit (`native/tinyasr-core/vendor`).
+- **License**: Apache License 2.0 (tinyasr); MIT License (`napi`, `napi-derive`: Copyright (c) 2020-present LongYinan,
+  Copyright (c) 2018 GitHub).
+- **Used for**: running the TinyASR models on the device, both packages. All versions are in
+  `native/tinyasr-core/Cargo.lock`.
 
 ## Licence texts
 

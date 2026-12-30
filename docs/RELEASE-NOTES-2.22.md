@@ -4,6 +4,12 @@ Status: not released. This page describes what is on `main` since 2.21.3: the me
 December 17, 2026. The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
+## Speech
+- TinyASR, a new speech model by Telegram (Apache-2.0), can be chosen in Settings, AI Models. It runs on your computer
+  and is downloaded (about 70 MB for English and French).
+- A new installation on a weak computer that works in English or French now gets TinyASR instead of Whisper Base.
+  Nothing changes for an existing installation.
+
 ## Meetings
 - The page right after a call shows your scratchpad notes, as the page from History does.
 - "Prep a meeting" shows past conversations as meetings, with their title, date and notes, also when meetings are saved

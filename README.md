@@ -25,7 +25,7 @@ including Dust for your own agents (used for asks pinned to it, or when chosen a
 Three core actions:
 - **Ask** — type a question, get a streamed answer (rich markdown, code, tables).
 - **Capture** — the text on your screen is read on the computer and only that text is sent.
-- **Listen** — live mic + system-audio transcription, on-device by default (Whisper / Cohere / Parakeet), real-time
+- **Listen** — live mic + system-audio transcription, on-device by default (Whisper / Cohere / Parakeet / TinyASR), real-time
   suggestions. You start Listen with the hotkey or button. Two settings, both off by default, add help: call
   detection offers to start Listen, and calendar auto-record starts it for a meeting.
 
