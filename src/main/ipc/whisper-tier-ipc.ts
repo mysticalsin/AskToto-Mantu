@@ -3,6 +3,7 @@
  * Kept separate from src/main/ipc/asr-feed-ipc.ts to preserve exact handler ordering contracts.
  */
 import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { wordsUnlessCancelled } from '../parakeet-cancelled'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { IPC } from '@shared/ipc'
@@ -329,12 +330,13 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
         : typeof p.language === 'string' && p.language.trim() && p.language.trim() !== 'auto'
           ? p.language.trim()
           : sessionLang
-    const decode =
+    const decode = wordsUnlessCancelled(
       engine === 'cohere'
         ? cohereSherpaTranscribe
           ? cohereSherpaTranscribe(p.samples, resolved.files, { language })
           : Promise.resolve('')
         : whisperSherpaTranscribe(p.samples, resolved.files, { language })
+    )
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )
