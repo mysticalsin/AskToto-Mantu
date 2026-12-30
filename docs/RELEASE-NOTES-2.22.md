@@ -149,7 +149,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   was found.
 - Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
   signed out, and both shortcuts stay on.
-- Quick voice memos, also the ones from your phone, are saved encrypted. Earlier ones are encrypted after the next start.
+- Quick voice memos, and the notes you send from your phone, are saved encrypted. Earlier ones are encrypted after the next start.
   If the memo file cannot be opened, a new memo is not saved and the file is left as it is.
 
 ## Mantu Intelligence
@@ -278,6 +278,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   error codes.
 - The setup forms for HubSpot and Spotlight Ref no longer show the Polo note about a write scope.
 - The Phone Companion card counts a phone as soon as it pairs, while the page is open.
+- The phone page no longer says that a voice memo was sent when nothing was kept. It says that nothing was saved, because
+  Métis cannot turn a recording into text yet.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 - Settings, Shortcuts no longer records a combination that typing or other programs need, such as Shift with a letter or
