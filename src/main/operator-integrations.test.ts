@@ -388,6 +388,17 @@ describe('MQA-295 fetchOperatorIntegrations credential isolation', () => {
     expect(pushToMcpMock).not.toHaveBeenCalled()
   })
 
+  it('says what is wrong with an Operator address it refuses', async () => {
+    const withPassword = { ...customMcp, baseUrl: 'https://user:secret@example.test/mcp' }
+    const noAddress = { ...hubspot, baseUrl: 'not an address' }
+    setOperatorIntegrationsFetchForTests((async () =>
+      jsonResponse({ ok: true, version: 1, integrations: [withPassword, noAddress] })) as typeof fetch)
+    await fetchOperatorIntegrations(SETTINGS)
+    const said = (id: string): string | undefined => registeredOperatorMcpServers().find((m) => m.id === id)?.refused
+    expect(said(withPassword.id)).toBe('Not used: its address holds a password. Ask your administrator to change it.')
+    expect(said(noAddress.id)).toBe('Not used: its address is not valid. Ask your administrator to change it.')
+  })
+
   it('replaces the registry on a version-bumped fetch with a rotated credential', async () => {
     setOperatorIntegrationsFetchForTests((async () =>
       jsonResponse({ ok: true, version: 1, integrations: [customMcp] })) as typeof fetch)

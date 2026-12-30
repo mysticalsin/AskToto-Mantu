@@ -72,9 +72,10 @@ export interface OperatorMcpRegistration {
 
 /** The same address rule as a connection of the user's own that may run on this computer. */
 function addressRefusal(baseUrl: string): string | undefined {
-  return mcpEndpointError('bidstack', baseUrl)
-    ? 'Not used: its address is not https. Ask your administrator to change it.'
-    : undefined
+  if (!mcpEndpointError('bidstack', baseUrl)) return undefined
+  const url = URL.canParse(baseUrl.trim()) ? new URL(baseUrl.trim()) : null
+  const why = !url ? 'is not valid' : url.username || url.password ? 'holds a password' : 'is not https'
+  return `Not used: its address ${why}. Ask your administrator to change it.`
 }
 
 /**
