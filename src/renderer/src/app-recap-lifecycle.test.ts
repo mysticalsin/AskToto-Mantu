@@ -3165,6 +3165,7 @@ describe('the cancel latch after reset', () => {
       }
       const s = stopHost()
       const ctx = s.ctx
+      ctx.listen.listening = false
       const memoryArgs = appCallArgs('useConversationMemory').join(', ')
       expect(memoryArgs).toContain('ownerKey')
       const soundArgs = appCallArgs('useAppSoundCues').join(', ')
