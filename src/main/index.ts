@@ -1011,7 +1011,7 @@ import { registerOverlayAirIpc, registerWindowControlsIpc } from './ipc/overlay-
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
 import { devEnv, devToolsEnabled } from './dev-env'
-import { credentialLifecycle, disconnectProvider } from './lifecycle/credential-lifecycle-wiring'
+import { credentialLifecycle, disconnectProvider, keepOwnerKeySalt } from './lifecycle/credential-lifecycle-wiring'
 import { applySettingsSetGuards } from './settings/settings-set-guards'
 import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId, SIGNED_OUT_ANSWER } from './ask-stream-registry'
@@ -5883,7 +5883,7 @@ function registerIpc(): void {
       speechDesktop?.invalidate('profile-recovery')
       resetSpeechAuthProfile()
       await credentialLifecycle.onProfileReset() // copies outside the profile files (Dust CLI seed) go before the archive
-      const archive = await setAsideSealedMemos(archiveEncryptedProfile())
+      const archive = await keepOwnerKeySalt(() => setAsideSealedMemos(archiveEncryptedProfile()))
       completeSpeechAuthProfileReset()
       recoveredDraftCount.resetForProfileRecovery()
       publishRecoveredDraftCount()

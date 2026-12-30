@@ -8,6 +8,7 @@ import { forgetMeetingPeople } from '../features/speaker-attribution/active-meet
 import { currentOwnerSession } from './owner-session-wiring'
 
 export { disconnectProvider } from '../credential-clearers'
+export { keepOwnerKeySalt } from './owner-session-authority'
 
 /**
  * The credential lifecycle main uses (Métis 2.12 G20): sign-out cleanup on every session end, the account-switch

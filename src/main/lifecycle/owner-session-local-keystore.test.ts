@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
     decryptStringAsync: vi.fn()
   },
   macKeyMode: false,
+  /** The master key by name; null while its store gives no answer. */
+  masterKey: 'own' as string | null,
   readFile: vi.fn(),
   writeFile: vi.fn(),
   mkdir: vi.fn(),
@@ -38,15 +40,23 @@ vi.mock('../auth', () => ({
 }))
 vi.mock('../secrets', () => ({
   isMacKeychainKeyMode: () => mocks.macKeyMode,
-  encryptSecret: (plain: string) => Buffer.from(`own(${plain})`),
+  encryptSecret: (plain: string) => {
+    if (!mocks.masterKey) throw new Error('no answer')
+    return Buffer.from(`${mocks.masterKey}(${plain})`)
+  },
   decryptSecret: (sealed: Buffer) => {
-    const plain = /^own\((.*)\)$/.exec(sealed.toString())
-    if (!plain) throw new Error('not under this key')
-    return plain[1]
+    const [, key, plain] = /^(\w+)\((.*)\)$/.exec(sealed.toString()) ?? []
+    if (!key || key !== mocks.masterKey) throw new Error('not under this key')
+    return plain
   }
 }))
 
-import { createMainOwnerSessionAuthority, deriveOwnerKey, openEarlierOwnerKey } from './owner-session-authority'
+import {
+  createMainOwnerSessionAuthority,
+  deriveOwnerKey,
+  keepOwnerKeySalt,
+  openEarlierOwnerKey
+} from './owner-session-authority'
 
 const SALT = Buffer.alloc(32, 7)
 const wrapped = Buffer.from(`dpapi(${SALT.toString('base64')})`)
@@ -72,6 +82,7 @@ beforeEach(() => {
   vi.stubEnv('ASKTOTO_LOCAL_KEYSTORE', '')
   onPlatform('win32')
   mocks.macKeyMode = false
+  mocks.masterKey = 'own'
   mocks.app.isPackaged = true
   mocks.app.getPath.mockReturnValue('/synthetic/qa-profile')
   disk.clear()
@@ -109,7 +120,7 @@ describe('owner-session salt backend selection', () => {
     expect(basename(temporaryPath)).toMatch(/^owner-key-salt\.v1\.tmp-[a-f0-9]+$/)
     expect(bytes).toBeInstanceOf(Buffer)
     expect(bytes).toHaveLength(32)
-    expect(mode).toEqual({ mode: 0o600 })
+    expect(mode).toEqual({ mode: 0o600, flush: true })
     expect(mocks.mkdir).toHaveBeenCalledWith(qaIdentityDir, { recursive: true, mode: 0o700 })
     expect(mocks.rename).toHaveBeenCalledWith(temporaryPath, qaSaltPath)
     expectNoPlatformCredentials()
@@ -220,5 +231,107 @@ describe('the salt of the packaged Mac app', () => {
     expect(await openEarlierOwnerKey(async () => true)).toBe('refused')
     expect(authority.currentOwnerKey()).toBeNull()
     expect([...disk]).toEqual([[qaSaltPath, fromMetis221]])
+  })
+})
+
+describe('the salt and the profile recovery', () => {
+  const recoveryFolder = join('/synthetic/qa-profile', '.metis-recovery-abc')
+  const aside = join(recoveryFolder, 'owner-key-salt.v1')
+  const ownerKey = deriveOwnerKey(SALT, 'qa@example.invalid')
+  const under = (key: string): Buffer => Buffer.from(`ATKAES1\n${key}(${SALT.toString('base64')})`)
+  const fromMetis221 = Buffer.concat([Buffer.from('v10'), Buffer.alloc(48, 9)])
+  const nobody = async (): Promise<boolean> => false
+  /** What the recovery does with the master key: it moves into the folder, and the next secret makes a new one. */
+  const archive = vi.fn<() => Promise<{ backupDir: string }>>()
+
+  beforeEach(() => {
+    onPlatform('darwin')
+    mocks.macKeyMode = true
+    archive.mockImplementation(async () => {
+      mocks.masterKey = 'fresh'
+      return { backupDir: recoveryFolder }
+    })
+  })
+
+  it('stays the same salt, sealed with the key of the new profile', async () => {
+    disk.set(qaSaltPath, under('own'))
+    const authority = createMainOwnerSessionAuthority(() => 0)
+    expect(await keepOwnerKeySalt(archive)).toEqual({ backupDir: recoveryFolder })
+    expect(authority.currentOwnerKey()).toBe(ownerKey)
+    // The old file lies beside the old key, so the former profile can still be put back whole.
+    expect([...disk].sort()).toEqual(
+      [
+        [aside, under('own')],
+        [qaSaltPath, under('fresh')]
+      ].sort()
+    )
+    const next = createMainOwnerSessionAuthority(() => 0)
+    await openEarlierOwnerKey(nobody)
+    expect(next.currentOwnerKey()).toBe(ownerKey)
+  })
+
+  it.each([
+    ['whose key is gone', under('lost')],
+    ['of Métis 2.21 that nobody opened', fromMetis221]
+  ])('puts a salt %s into the recovery folder and makes a new one', async (_what, file) => {
+    disk.set(qaSaltPath, file)
+    const authority = createMainOwnerSessionAuthority(() => 0)
+    await openEarlierOwnerKey(nobody)
+    expect(authority.currentOwnerKey()).toBeNull()
+    await keepOwnerKeySalt(archive)
+    expect(disk.get(aside)).toEqual(file)
+    const fresh = authority.currentOwnerKey()
+    expect(fresh).toMatch(/\w/)
+    expect(fresh).not.toBe(ownerKey)
+    const next = createMainOwnerSessionAuthority(() => 0)
+    expect(await openEarlierOwnerKey(nobody)).toBe('none')
+    expect(next.currentOwnerKey()).toBe(fresh)
+  })
+
+  it('never leaves a salt behind that only the archived key opens', async () => {
+    disk.set(qaSaltPath, under('own'))
+    createMainOwnerSessionAuthority(() => 0)
+    await openEarlierOwnerKey(nobody)
+    // Not stored as it is first: then the recovery does not begin.
+    mocks.writeFile.mockRejectedValueOnce(new Error('disk full'))
+    await expect(keepOwnerKeySalt(archive)).rejects.toThrow('disk full')
+    expect(archive).not.toHaveBeenCalled()
+    expect([...disk]).toEqual([[qaSaltPath, under('own')]])
+    // No answer from the key store afterwards: it stays as it is, and the next start seals it.
+    archive.mockImplementation(async () => {
+      mocks.masterKey = null
+      return { backupDir: recoveryFolder }
+    })
+    await keepOwnerKeySalt(archive)
+    expect(disk.get(qaSaltPath)).toEqual(SALT)
+    mocks.masterKey = 'fresh'
+    const next = createMainOwnerSessionAuthority(() => 0)
+    await openEarlierOwnerKey(nobody)
+    expect(next.currentOwnerKey()).toBe(ownerKey)
+    expect(disk.get(qaSaltPath)).toEqual(under('fresh'))
+  })
+
+  it('wins over the question about the salt of Métis 2.21 that is still on screen', async () => {
+    disk.set(qaSaltPath, fromMetis221)
+    const authority = createMainOwnerSessionAuthority(() => 0)
+    const answer = await openEarlierOwnerKey(async () => {
+      await keepOwnerKeySalt(archive)
+      return true
+    })
+    expect(answer).toBe('none')
+    expect(mocks.safeStorage.decryptStringAsync).not.toHaveBeenCalled()
+    expect(authority.currentOwnerKey()).not.toBe(ownerKey)
+    expect(disk.get(aside)).toEqual(fromMetis221)
+  })
+
+  it('leaves a salt on Windows alone, which the archived key does not seal', async () => {
+    onPlatform('win32')
+    mocks.macKeyMode = false
+    disk.set(qaSaltPath, wrapped)
+    const authority = createMainOwnerSessionAuthority(() => 0)
+    await keepOwnerKeySalt(archive)
+    expect(authority.currentOwnerKey()).toBe(ownerKey)
+    expect([...disk]).toEqual([[qaSaltPath, wrapped]])
+    expect(mocks.writeFile).not.toHaveBeenCalled()
   })
 })

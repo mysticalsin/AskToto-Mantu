@@ -232,7 +232,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 ## Settings, accounts and administration
 - On a Mac, macOS no longer asks for the login password when Métis starts after an update. When 2.21 was used before,
-  Métis asks once, with its window open, whether it may unlock the saved chats and the memory of that version.
+  Métis asks once, with its window open, whether it may unlock the saved chats, the memory and the personal settings of
+  that version.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed
   running; started again, it came back without speech recognition until it was ended by force.
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
@@ -320,6 +321,8 @@ app, and a [threat model](security/THREAT-MODEL.md).
 
 ## Known limits
 - Going back from 2.22 to 2.21 on a Mac: saved chats and the memory stay locked there until 2.22 is back. Nothing is lost.
+- "Create new local profile", for a profile that cannot be unlocked any more, now gives a working one. After a reset of the
+  Mac's keychain, chats, the memory and personal settings stayed locked in the new profile too.
 - Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
   Intune, a proxy with sign-in, endpoint protection), and a signed installer.
 - A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"

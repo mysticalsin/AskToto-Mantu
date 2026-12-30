@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { app, safeStorage, webContents } from 'electron'
 import { OwnerSessionRefSchema } from '@shared/contracts/owner-session'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
@@ -239,7 +239,7 @@ export function createOwnerSessionAuthority(deps: OwnerSessionAuthorityDeps): Ow
 
 export interface OwnerKeySaltIo {
   readFile(p: string): Promise<Buffer>
-  writeFile(p: string, data: Buffer, opts: { mode: number }): Promise<void>
+  writeFile(p: string, data: Buffer, opts: { mode: number; flush: boolean }): Promise<void>
   mkdir(p: string, opts: { recursive: true; mode: number }): Promise<unknown>
   rename(from: string, to: string): Promise<void>
   rm(p: string): Promise<void>
@@ -256,7 +256,8 @@ const unwrapSalt = (stored: Buffer, crypto: OwnerKeySaltCrypto): Buffer =>
 
 /**
  * Stores the salt, wrapped where this build wraps it. The new file is read back beside the old one and takes its place
- * only when it gives the same salt: everything a person has here is stored under a key made from it.
+ * only when it gives the same salt and is on the disk itself, not in a cache that a power cut empties: everything a
+ * person has here is stored under a key made from it.
  */
 async function storeOwnerKeySalt(
   path: string,
@@ -268,7 +269,7 @@ async function storeOwnerKeySalt(
 ): Promise<void> {
   const tmp = `${path}.tmp-${random(8).toString('hex')}`
   try {
-    await io.writeFile(tmp, payload, { mode: 0o600 })
+    await io.writeFile(tmp, payload, { mode: 0o600, flush: true })
     if (!unwrapSalt(await io.readFile(tmp), crypto).equals(salt)) throw new Error('owner-key salt: read back differs')
     await io.rename(tmp, path)
   } catch (error) {
@@ -363,6 +364,7 @@ function ownerKeySaltCrypto(): OwnerKeySaltCrypto {
 }
 
 let openEarlierSalt: ((confirm: () => Promise<boolean>) => Promise<EarlierOwnerKey>) | null = null
+let holdSalt: (() => Promise<(recoveryFolder: string) => Promise<void>>) | null = null
 export type EarlierOwnerKey = 'none' | 'later' | 'opened' | 'refused'
 
 /**
@@ -371,6 +373,19 @@ export type EarlierOwnerKey = 'none' | 'later' | 'opened' | 'refused'
  */
 export const openEarlierOwnerKey = (confirm: () => Promise<boolean>): Promise<EarlierOwnerKey> =>
   openEarlierSalt ? openEarlierSalt(confirm) : Promise.resolve('none')
+
+/**
+ * Runs the archive step of the profile recovery, which takes the key of the profile away. A salt that can be opened
+ * stays: it is stored as it is before that step and sealed with the new key after it. One that cannot be opened (the
+ * login keychain was reset, for example) goes into the recovery folder with the rest and a new one is made. Left behind
+ * under a key that is gone, it would keep chats, memory and personal settings locked for good.
+ */
+export async function keepOwnerKeySalt<T extends { backupDir: string }>(archive: () => Promise<T>): Promise<T> {
+  const storeAgain = await holdSalt?.()
+  const archived = await archive()
+  await storeAgain?.(archived.backupDir)
+  return archived
+}
 
 /**
  * The documented no-SSO pass-through (unpackaged dev, managed-config allowNoSso, ASKTOTO_ALLOW_NO_SSO=1 on a harness launch) has no
@@ -402,6 +417,8 @@ export function createMainOwnerSessionAuthority(currentContextRevision: () => nu
     const sealed = await io.readFile(path).catch(() => null)
     if (!sealed?.subarray(0, SAFE_STORAGE_MARK.length).equals(SAFE_STORAGE_MARK)) return 'none'
     if (!(await confirm())) return 'later'
+    // A profile recovery while the question was open has put that file away and made a new salt.
+    if (salt) return 'none'
     try {
       const opened = Buffer.from((await safeStorage.decryptStringAsync(sealed)).result, 'base64')
       if (opened.length !== SALT_BYTES) return 'refused'
@@ -410,6 +427,21 @@ export function createMainOwnerSessionAuthority(currentContextRevision: () => nu
       return 'opened'
     } catch {
       return salt ? 'opened' : 'refused'
+    }
+  }
+  holdSalt = async () => {
+    await loaded
+    salt ??= await loadOwnerKeySalt(path, io, crypto) // the key store may have been silent at the start only
+    const sealed = await io.readFile(path).catch(() => null)
+    const underMasterKey = isMacKeychainKeyMode()
+    if (salt && underMasterKey) await storeOwnerKeySalt(path, salt, salt, io, crypto, randomBytes)
+    return async (recoveryFolder) => {
+      const aside = join(recoveryFolder, basename(path))
+      if (!salt) await io.rename(path, aside).catch(() => undefined)
+      else if (sealed && underMasterKey) {
+        await io.writeFile(aside, sealed, { mode: 0o600, flush: true }).catch(() => undefined)
+      }
+      salt = (await loadOwnerKeySalt(path, io, crypto)) ?? salt
     }
   }
   return createOwnerSessionAuthority({

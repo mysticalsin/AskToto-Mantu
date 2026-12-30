@@ -39,11 +39,13 @@ the macOS release gate has not completed; wait for the signed release.
 
 ## Updating from 2.21 on a Mac
 
-Version 2.21 locked the key of your saved chats and memory with your Mac's keychain, and macOS asks for the login password
-before another version may use it. The first start of 2.22 therefore shows "Your saved chats and memory are still locked":
+Version 2.21 locked the key of your saved chats, memory and personal settings with your Mac's keychain, and macOS asks for
+the login password before another version may use it. The first start of 2.22 therefore shows "Your saved chats, memory and
+personal settings are still locked":
 
 - **Continue**: macOS asks for the password you log in to this Mac with. Métis never sees it. This happens once.
-- **Later**: Métis works, but the chats and the memory saved with 2.21 stay locked. It asks again at the next start.
+- **Later**: Métis listens and answers, but your chats, memory and personal settings stay locked, and changes to those
+  settings are not saved. It asks again at the next start.
 
 A Mac that never ran 2.21 sees neither question.
 
