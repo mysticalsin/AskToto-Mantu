@@ -11,6 +11,7 @@
  * neither kept nor broken is genuinely open rather than one the user already struck out.
  */
 
+import { localDay } from '../../../src/shared/brain-decision-labels'
 import { dayOf } from './dates'
 
 export interface CommitmentLike {
@@ -81,6 +82,9 @@ export function agingBuckets<T extends CommitmentLike>(commitments: T[], now: nu
   const byLabel = new Map<AgeBucketLabel, T[]>(AGE_BUCKET_LABELS.map((l) => [l, []]))
   const undated: T[] = []
 
+  // Calendar days, from the person's own today.
+  const today = Date.parse(`${localDay(new Date(now))}T00:00:00Z`)
+
   for (const row of commitments) {
     const status = (row.status ?? 'open').toLowerCase()
     if (status !== 'open') continue
@@ -89,7 +93,7 @@ export function agingBuckets<T extends CommitmentLike>(commitments: T[], now: nu
       undated.push(row)
       continue
     }
-    const ageDays = Math.max(0, (now - t) / (24 * 60 * 60 * 1000))
+    const ageDays = Math.max(0, (today - t) / (24 * 60 * 60 * 1000))
     const label: AgeBucketLabel = ageDays < 7 ? '<7d' : ageDays < 30 ? '7-30d' : ageDays < 90 ? '30-90d' : '>90d'
     byLabel.get(label)!.push(row)
   }
