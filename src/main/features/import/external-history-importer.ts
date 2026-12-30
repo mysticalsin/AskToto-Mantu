@@ -62,7 +62,19 @@ export interface ImportBatchResult<T> {
   errors: string[]
 }
 
-export type DictationSqliteReader = (filePath: string) => Promise<readonly Record<string, unknown>[]>
+/** The dictation rows of a database, or null when it has no table of them. */
+export type DictationSqliteReader = (filePath: string) => Promise<readonly Record<string, unknown>[] | null>
+
+/** The names a row or a database column may carry each value under, the preferred one first. */
+export const DICTATION_FIELDS = {
+  text: ['formattedText', 'formatted_text', 'text', 'transcript', 'content', 'body', 'asrText', 'asr_text'],
+  rawText: ['asrText', 'asr_text', 'rawText', 'raw_text'],
+  createdAt: ['timestamp', 'createdAt', 'created_at', 'date', 'recorded_at'],
+  appName: ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'],
+  language: ['language', 'lang'],
+  durationMs: ['durationMs', 'duration_ms'],
+  durationSec: ['duration', 'duration_seconds']
+} as const
 
 const TRANSCRIPT_EXTS = new Set(['.md', '.txt', '.vtt', '.srt'])
 const ZOOM_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T_](\d{2})\.(\d{2})\.(\d{2})(?:\s+(.+))?$/
@@ -338,10 +350,13 @@ function parseTimestampIso(value: unknown): string | undefined {
   return undefined
 }
 
+const firstValue = (row: Record<string, unknown>, keys: readonly string[]): unknown =>
+  keys.map((key) => row[key]).find((value) => value !== undefined && value !== null)
+
 function parseDurationMs(row: Record<string, unknown>): number | undefined {
-  const msVal = Number(row.durationMs ?? row.duration_ms)
+  const msVal = Number(firstValue(row, DICTATION_FIELDS.durationMs))
   if (Number.isFinite(msVal) && msVal >= 0) return Math.round(msVal)
-  const secVal = Number(row.duration ?? row.duration_seconds)
+  const secVal = Number(firstValue(row, DICTATION_FIELDS.durationSec))
   return Number.isFinite(secVal) && secVal >= 0 ? Math.round(secVal * 1000) : undefined
 }
 
@@ -355,24 +370,15 @@ export function parseDictationSqliteArchive(
   let skipped = 0
 
   for (const row of rows) {
-    const text = pickString(row, [
-      'formattedText',
-      'formatted_text',
-      'text',
-      'transcript',
-      'content',
-      'body',
-      'asrText',
-      'asr_text'
-    ])
+    const text = pickString(row, DICTATION_FIELDS.text)
     if (!text) {
       skipped += 1
       continue
     }
-    const rawText = pickString(row, ['asrText', 'asr_text', 'rawText', 'raw_text'])
-    const createdAt = parseTimestampIso(row.timestamp ?? row.createdAt ?? row.created_at ?? row.date ?? row.recorded_at)
-    const appName = pickString(row, ['appName', 'app_name', 'app', 'target_app', 'bundleId', 'bundle_id'])
-    const language = pickString(row, ['language', 'lang'])
+    const rawText = pickString(row, DICTATION_FIELDS.rawText)
+    const createdAt = parseTimestampIso(firstValue(row, DICTATION_FIELDS.createdAt))
+    const appName = pickString(row, DICTATION_FIELDS.appName)
+    const language = pickString(row, DICTATION_FIELDS.language)
     const durationMs = parseDurationMs(row)
     // A row without a time counts as the epoch here, as it did before, so it is still known on the next import.
     const contentHash = sha256(['external-dictation-archive', createdAt ?? new Date(0).toISOString(), text])
@@ -444,7 +450,16 @@ export async function importDictationArchive(
           scanned: 0,
           errors: ['No SQLite reader is configured for external dictation database (flow.sqlite) imports.']
         }
-      return parseDictationSqliteArchive(await sqliteReader(filePath), options)
+      const refused = (why: string): ImportBatchResult<ImportedDictationEntry> => ({
+        items: [],
+        skipped: 0,
+        scanned: 0,
+        errors: [`${basename(filePath)} ${why}`]
+      })
+      const rows = await sqliteReader(filePath).catch(() => undefined)
+      if (rows === undefined) return refused('could not be read. It may be damaged, locked or not a database.')
+      if (rows === null) return refused('holds no table of dictations.')
+      return parseDictationSqliteArchive(rows, options)
     }
     const raw = await readFile(filePath, 'utf8')
     if (ext === '.json') {

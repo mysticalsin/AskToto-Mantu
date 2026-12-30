@@ -81,6 +81,7 @@ import { createMainStallMonitor } from '../infra/scheduler/main-stall-monitor'
 import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
 import { startSmartAutoStopPoll } from '../infra/scheduler/smart-auto-stop-poll'
 import { registerExternalImportIpc } from '../ipc/external-import-ipc'
+import { readDictationDatabase } from '../features/import/read-dictation-database'
 import { registerLocalToolsIpc } from '../ipc/local-tools-ipc'
 import { registerMeetingWorkflowsIpc } from '../ipc/meeting-workflows-ipc'
 import { gateOverlaySender, type AuthorizeSender, type SenderEventLike } from '../ipc/sender-auth'
@@ -508,6 +509,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       })
       return res.canceled ? null : (res.filePaths[0] ?? null)
     },
+    sqliteReader: readDictationDatabase,
     getExistingHashes: async () => new Set(await importedHashesStore.read()),
     persistZoomMeetings: async (items) =>
       importedMeetings ? saveImportedZoomMeetings(importedMeetings, items) : { failed: items.length },

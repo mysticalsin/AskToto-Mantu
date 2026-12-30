@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LOCAL_TOOLS_IPC } from '@shared/local-tools'
 import { MEETING_WORKFLOWS_IPC } from '@shared/meeting-workflows'
@@ -691,5 +692,68 @@ describe('importing a dictation archive', () => {
     const at = new Map(memos.map((memo) => [memo.transcript, memo.createdAt]))
     expect(at.get('Dated.')).toBe('2026-03-05T09:00:00.000Z')
     expect(Date.parse(at.get('Undated.')!)).toBeGreaterThanOrEqual(before)
+  })
+})
+
+describe('importing a flow.sqlite database', () => {
+  async function importDatabase(archive: string) {
+    vi.mocked(presentOpenDialogOverOverlay).mockResolvedValueOnce({ canceled: false, filePaths: [archive] })
+    const { handlers } = bootWithTempDir(join(makeTempDir('metis-sqlite-import-'), 'userData'))
+    const result = await handlers.get('import:run-dictation-archive')!({})
+    const memos = (await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})) as {
+      title: string
+      transcript: string
+      createdAt: string
+    }[]
+    return { result, memos }
+  }
+
+  it('reads what the running program has written, and leaves its folder as it was', async () => {
+    const dir = makeTempDir('metis-flow-')
+    const archive = join(dir, 'flow.sqlite')
+    const program = new DatabaseSync(archive)
+    try {
+      program.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA wal_autocheckpoint = 0;
+        CREATE TABLE Dictionary (text TEXT);
+        INSERT INTO Dictionary VALUES ('A word, not a dictation.');
+        CREATE TABLE History (formattedText TEXT, asrText TEXT, timestamp TEXT, app TEXT, audio BLOB);
+        INSERT INTO History VALUES ('Send the forecast.', 'send the forecast', '2026-03-05 09:00:00.000 +00:00', 'Notes', x'00ff');
+      `)
+      const files = () =>
+        readdirSync(dir)
+          .sort()
+          .map((name) => [name, readFileSync(join(dir, name)).toString('base64')])
+      const before = files()
+
+      const { result, memos } = await importDatabase(archive)
+
+      expect(result).toMatchObject({ ok: true, imported: 1, scanned: 1 })
+      expect(memos).toMatchObject([
+        { title: 'Imported dictation (Notes)', transcript: 'Send the forecast.', createdAt: '2026-03-05T09:00:00.000Z' }
+      ])
+      expect(files()).toEqual(before)
+    } finally {
+      program.close()
+    }
+  })
+
+  it('says in plain words that a file is no database, or has no dictations in it', async () => {
+    const dir = makeTempDir('metis-flow-')
+    writeFileSync(join(dir, 'notes.db'), 'not a database at all, only some words that fill a page'.repeat(20))
+    const other = new DatabaseSync(join(dir, 'other.sqlite'))
+    other.exec('CREATE TABLE settings (name TEXT, value TEXT)')
+    other.close()
+
+    await expect(importDatabase(join(dir, 'notes.db'))).resolves.toMatchObject({
+      result: { ok: false, error: 'notes.db could not be read. It may be damaged, locked or not a database.' },
+      memos: []
+    })
+    await expect(importDatabase(join(dir, 'other.sqlite'))).resolves.toMatchObject({
+      result: { ok: false, error: 'other.sqlite holds no table of dictations.' },
+      memos: []
+    })
+    expect(readdirSync(dir).sort()).toEqual(['notes.db', 'other.sqlite'])
   })
 })
