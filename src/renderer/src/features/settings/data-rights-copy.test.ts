@@ -49,6 +49,9 @@ describe('data rights copy (G82)', () => {
     const text = exceptionText(settings?.reason ?? '')
     for (const kept of ['Settings', 'profile', 'CV', 'context documents']) expect(text).toContain(kept)
     expect(text).not.toContain('Reset')
+    // Settings themselves have no remove control, and a company can lock the profile.
+    expect(text).not.toContain('Remove them')
+    expect(text).toContain('unless your organization manages them')
     for (const page of ['Account', 'Live assistance']) {
       expect(TABS.map((tab) => tab.label)).toContain(page)
       expect(text).toContain(page)

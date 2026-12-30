@@ -104,7 +104,7 @@ Every section title and usual action is a keyword of the page that shows it; `se
 ### Erase receipt
 
 The line for what is kept names settings, the profile and CV and the context documents, and the pages (Account, Live
-assistance) where they are removed.
+assistance) where the profile, CV and documents are removed, unless the company manages them.
 
 ## Tokens and type
 
