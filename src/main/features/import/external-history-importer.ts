@@ -495,6 +495,8 @@ export async function importDictationArchive(
       errors: [`Unsupported external dictation archive format: ${ext || 'unknown'}`]
     }
   } catch (error) {
-    return { items: [], skipped: 0, scanned: 0, errors: [`Could not import ${filePath}: ${errMsg(error)}`] }
+    // The card shows this as it stands: the file's name, and none of the parser's words or folders.
+    const why = error instanceof SyntaxError ? ' It is not a complete JSON file.' : ''
+    return { items: [], skipped: 0, scanned: 0, errors: [`${basename(filePath)} could not be read.${why}`] }
   }
 }

@@ -171,6 +171,17 @@ describe('registerExternalImportIpc', () => {
     })
   })
 
+  it('names a broken archive in a plain sentence, without its folder or the words of the parser', async () => {
+    const archive = join(await makeTempDir(), 'broken.json')
+    await writeFile(archive, '{"entries": [{"text": "cut')
+    const { handlers } = setupIpc({ pickArchiveFile: async () => archive })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({})).resolves.toMatchObject({
+      ok: false,
+      error: 'broken.json could not be read. It is not a complete JSON file.'
+    })
+  })
+
   it('rejects arbitrary renderer-supplied filesystem paths across all import handlers', async () => {
     const root = await makeTempDir()
     const zoomRoot = join(root, 'Zoom')
