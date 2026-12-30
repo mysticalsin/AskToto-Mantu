@@ -8,6 +8,8 @@
  * recenters on the shifted bar midpoint instead of returning to where the user
  * placed the orb.
  */
+import { ORB_PAD_PX, settleOrbPosition } from './orb-placement'
+
 export interface WorkAreaRect {
   readonly x: number
   readonly y: number
@@ -29,21 +31,14 @@ export interface OrbPositionMemory {
   /** Inspect the saved anchor, if any. */
   peek(): SavedOrbAnchor | null
   /**
-   * Resolve the target `{ x, y }` for collapsing back into the minimized orb,
-   * clamped into the target display's `workArea`. Returns null if no orb anchor
-   * was saved (or if the saved display is no longer connected).
+   * Resolve the target `{ x, y }` for collapsing back into the minimized orb, on the saved display, by the same
+   * rule that settles a drag. Returns null if no orb anchor was saved (or if that display is gone).
    */
   restore(
     displays: ReadonlyArray<{ id: number; workArea: WorkAreaRect }>,
     orbWidth: number,
-    orbHeight: number,
-    edgeMargin: number
+    orbHeight: number
   ): { x: number; y: number; displayId: number } | null
-}
-
-function clamp(value: number, min: number, max: number): number {
-  if (max < min) return min
-  return Math.max(min, Math.min(max, value))
 }
 
 export function createOrbPositionMemory(): OrbPositionMemory {
@@ -60,20 +55,12 @@ export function createOrbPositionMemory(): OrbPositionMemory {
     peek() {
       return saved
     },
-    restore(displays, orbWidth, orbHeight, edgeMargin) {
+    restore(displays, orbWidth, orbHeight) {
       if (!saved) return null
       const match = displays.find((d) => d.id === saved!.displayId)
       if (!match) return null
-      const { workArea } = match
-      const minX = workArea.x + edgeMargin
-      const maxX = workArea.x + workArea.width - orbWidth - edgeMargin
-      const minY = workArea.y + edgeMargin
-      const maxY = workArea.y + workArea.height - orbHeight - edgeMargin
-      return {
-        x: clamp(saved.x, minX, maxX),
-        y: clamp(saved.y, minY, maxY),
-        displayId: match.id
-      }
+      const at = { x: saved.x, y: saved.y, width: orbWidth, height: orbHeight }
+      return { ...settleOrbPosition(at, ORB_PAD_PX, [match.workArea]), displayId: match.id }
     }
   }
 }

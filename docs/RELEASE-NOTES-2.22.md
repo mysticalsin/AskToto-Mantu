@@ -317,6 +317,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   Settings can be reached.
 - With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.
 - A command-line tool installed while Métis is open, such as the Dust CLI, shows as installed when you come back to Métis.
+- The small globe you put against an edge of the screen comes back to that very spot after you open and fold the bar.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

@@ -11,15 +11,24 @@ describe('MET-006: createOrbPositionMemory', () => {
   it('restores dragged orb coordinates on display 2 across expand -> collapse', () => {
     const mem = createOrbPositionMemory()
     mem.record(3980, 1200, 2)
-    expect(mem.restore(displays, 51, 51, 8)).toEqual({ x: 3980, y: 1200, displayId: 2 })
+    expect(mem.restore(displays, 51, 51)).toEqual({ x: 3980, y: 1200, displayId: 2 })
+  })
+
+  it('brings the globe back flush against an edge, where a drag is allowed to leave it', () => {
+    // The 51px window keeps a 5px shadow margin around the globe, which may hang past the work area.
+    const mem = createOrbPositionMemory()
+    mem.record(-5, 20, 1)
+    expect(mem.restore(displays, 51, 51)).toEqual({ x: -5, y: 20, displayId: 1 })
+    mem.record(1466, 936, 1)
+    expect(mem.restore(displays, 51, 51)).toEqual({ x: 1466, y: 936, displayId: 1 })
   })
 
   it('clamps restored orb coordinates inside the saved display workArea on negative-X display 3', () => {
     const mem = createOrbPositionMemory()
     mem.record(-1918, 1040, 3)
-    expect(mem.restore(displays, 51, 51, 8)).toEqual({
-      x: -1912,
-      y: 996,
+    expect(mem.restore(displays, 51, 51)).toEqual({
+      x: -1918,
+      y: 1009,
       displayId: 3
     })
   })
@@ -27,9 +36,9 @@ describe('MET-006: createOrbPositionMemory', () => {
   it('returns null after clear() or when the saved display disconnects', () => {
     const mem = createOrbPositionMemory()
     mem.record(3980, 1200, 2)
-    expect(mem.restore([displays[0]], 51, 51, 8)).toBeNull()
+    expect(mem.restore([displays[0]], 51, 51)).toBeNull()
     mem.clear()
-    expect(mem.restore(displays, 51, 51, 8)).toBeNull()
+    expect(mem.restore(displays, 51, 51)).toBeNull()
   })
 })
 

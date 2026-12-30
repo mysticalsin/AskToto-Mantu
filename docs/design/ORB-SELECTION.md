@@ -60,6 +60,7 @@ Clicking Circle or Jarvis must **not** auto-minimize. Collapse to the 41 rest on
 - `overlayUsesJarvisOrb(layout, style)` is Bar and style is `obsidian` only. That path mounts `ObsidianOrb` + `data-orb-engine="jarvis-particles"`.
 - `overlayShowsSettingsSheet(view, minimized)` is true only when Settings is the view and the Circle pill is not up. No `.cl-root` sheet when `view !== 'settings'` or when minimized.
 - Hide park stays 8×2. Island peek stays 132×15.
+- A folded globe comes back where it was put, against an edge of the screen too: opening and folding the bar does not move it.
 - No em dash in user-facing copy. No Vibe Island trademark strings.
 
 ## Persist
