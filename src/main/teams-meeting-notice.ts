@@ -32,6 +32,7 @@ import {
   calendarRowsSummary,
   currentTeamsJoinUrls,
   currentTeamsMeetings,
+  offerName,
   threadIdFromJoinUrl
 } from './teams-notice-calendar'
 import { meetingShownByCall } from './teams-notice-proof'
@@ -635,7 +636,7 @@ function report(told: TeamsNoticeOutcome | Unread, deps: TeamsNoticeDeps, mine: 
   // Stop arrived first: there is no running call left to speak about.
   if (outcome === 'stopped' || (outcome !== 'posted' && mine !== run)) return outcome
   // A message posted as the user must not look the same whether the room was told or not: say which.
-  const offers = offered?.meetings.map((m) => m.subject.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Teams meeting')
+  const offers = offered?.meetings.map(offerName)
   // With no Teams meeting the line says what the listening reminder says: whoever turned that off sees it in passing.
   const passing = told === 'no-teams-meeting' && deps.reminderOff?.() === true
   const extra: TeamsNoticeExtra | undefined =

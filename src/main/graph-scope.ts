@@ -1,6 +1,7 @@
 /** What the notes graph reads and where it is kept, for the open account. Kept out of graphify.ts. */
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
+import { refusalFor } from '@shared/graph-refusal'
 import type { Settings } from '@shared/ipc'
 import { wikiDir } from './brain/wiki-files'
 import { storageAt } from './infra/storage/meetings-storage'
@@ -39,9 +40,7 @@ export async function removeStrayGraphCache(s: Settings): Promise<void> {
   }
 }
 
-/** What Show connections says with no graph. A company lock is not the person's to undo, so it asks for nothing. */
+/** What Show connections says with no graph. */
 export function noGraphReason(refusal: string | null, lockedKeys: () => readonly string[]): string {
-  if (!refusal) return 'No graph yet — build it first.'
-  if (!lockedKeys().includes('publishBrainPages')) return refusal
-  return refusal.replace(/Turn on .*$/, 'Your organization turned "Publish meeting intelligence" off.')
+  return refusal ? refusalFor(refusal, lockedKeys()) : 'No graph yet — build it first.'
 }

@@ -23,7 +23,11 @@ export const open = (sealed: Buffer): string => {
   return Buffer.from(sealed.map((byte) => byte ^ 0x5a)).toString('utf8')
 }
 
-export function memoryIo(): SealedScopedIo & { files: Map<string, Buffer>; writes: number } {
+export function memoryIo(): SealedScopedIo & {
+  files: Map<string, Buffer>
+  writes: number
+  remove(partitionId: string, name?: string): Promise<void>
+} {
   const files = new Map<string, Buffer>()
   const io = {
     files,
@@ -34,6 +38,9 @@ export function memoryIo(): SealedScopedIo & { files: Map<string, Buffer>; write
     async write(partitionId: string, data: Buffer, name?: string) {
       io.writes += 1
       files.set(`${partitionId}/${name ?? 'index'}`, data)
+    },
+    async remove(partitionId: string, name?: string) {
+      files.delete(`${partitionId}/${name ?? 'index'}`)
     }
   }
   return io

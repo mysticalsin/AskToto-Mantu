@@ -264,4 +264,49 @@ describe('Intelligence graph status', () => {
     expect(buttonNamed(mounted, 'Retry')).toBeUndefined()
     expect(loadingOrbs(mounted)).toEqual([])
   })
+
+  it('says a failed rebuild left the older graph on screen', async () => {
+    graphifyStatus.mockResolvedValue(readyStatus())
+    graphifyRebuild.mockResolvedValue(readyStatus({ error: 'Graph tool refused the folder.' }))
+    const mounted = mountGraph()
+    await mounted.settle()
+    buttonNamed(mounted, 'Rebuild now')?.props.onClick()
+    await mounted.settle()
+    expect(mounted.text()).toContain('4 nodes · 7 links')
+    expect(mounted.text()).toContain('The last rebuild failed, so the graph shown is the older one.')
+    expect(mounted.text()).toContain('Graph tool refused the folder.')
+  })
+
+  it('says what stands in the way and offers no rebuild while the settings allow no graph', async () => {
+    const blocked = { encryptTranscripts: true, publishBrainPages: false }
+    graphifyStatus.mockResolvedValue(readyStatus({ hasGraph: false, nodes: undefined, edges: undefined }))
+    const mounted = mountGraph(blocked)
+    await mounted.settle()
+    expect(mounted.text()).toContain('Turn on "Publish meeting intelligence"')
+    expect(mounted.text()).not.toContain('Select Rebuild now')
+    expect(buttonNamed(mounted, 'Rebuild now')?.props.disabled).toBe(true)
+
+    mounted.update({ settings: settings({ ...blocked, managedKeys: ['publishBrainPages'] }) })
+    await mounted.settle()
+    expect(mounted.text()).toContain('Your organization turned "Publish meeting intelligence" off.')
+
+    mounted.update({ settings: settings({ ...blocked, publishBrainPages: true }) })
+    await mounted.settle()
+    expect(mounted.text()).toContain('No graph yet. Select Rebuild now to create one.')
+    expect(buttonNamed(mounted, 'Rebuild now')?.props.disabled).toBe(false)
+  })
+
+  it('asks again when publishing is switched, because the graph is then built from another folder', async () => {
+    const none = { hasGraph: false, nodes: undefined, edges: undefined }
+    graphifyStatus
+      .mockResolvedValueOnce(readyStatus({ ...none, error: 'Graph tool refused the folder.' }))
+      .mockResolvedValue(readyStatus(none))
+    const mounted = mountGraph({ publishBrainPages: false })
+    await mounted.settle()
+    expect(mounted.text()).toContain('Graph tool refused the folder.')
+    mounted.update({ settings: settings({ publishBrainPages: true }) })
+    await mounted.settle()
+    expect(graphifyStatus).toHaveBeenCalledTimes(2)
+    expect(mounted.text()).not.toContain('Graph tool refused the folder.')
+  })
 })

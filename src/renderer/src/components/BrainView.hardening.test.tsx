@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainRead, BrainStatus } from '@shared/brain'
 import { mountComponent, textOf } from '../test-helpers/hook-runtime'
 import { BrainView } from './BrainView'
+import { DealRow } from './BrainDealRow'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 
 vi.mock('react', async (original) =>
@@ -123,6 +124,30 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     return { view, brainStatus, brainOpenDashboard, setHidden }
   }
 
+  it('dates a deal by its latest meeting, also when an older one was read after it', () => {
+    const ref = (file: string, date: string) => ({ file, date, title: file })
+    const view = mountComponent(DealRow, {
+      deal: {
+        id: 'deal-1',
+        name: 'Harbor Upgrade',
+        account: '',
+        stage: '',
+        outcome: 'open',
+        win_likelihood_band: null,
+        band_evidence: '',
+        velocity: { signal: 'no-hard-date-found', evidence: '' },
+        meetings: [ref('new.md', '2026-12-29T12:00:00'), ref('old.md', '2026-12-10T12:00:00')]
+      } as never,
+      decision: undefined,
+      onSetOutcome: () => undefined,
+      onSaveDecision: () => Promise.resolve(null),
+      onOpenRecord: () => undefined,
+      accountIdByName: new Map<string, string>()
+    })
+    mounted.push(view)
+    expect(textOf(view.tree())).toContain(new Date('2026-12-29T12:00:00').toLocaleDateString())
+  })
+
   it('never renders NaNd for a commitment with an unparseable date', async () => {
     const { view } = mountBrainView(false)
     await view.settle()
@@ -207,5 +232,14 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     expect(brainOpenDashboard).toHaveBeenCalledTimes(1)
     expect(textOf(view.tree())).toContain('Sign in with your Mantu account first.')
     expect(textOf(view.tree())).not.toContain('Error invoking remote method')
+  })
+
+  it('says on the overview that what the damaged corrections file holds is not applied again', async () => {
+    const { view, brainStatus } = mountBrainView(false)
+    brainStatus.mockResolvedValue({ ...sampleBrainStatus(), corruptionBlocked: true })
+    await view.settle()
+
+    expect(textOf(view.tree())).toContain('A copy of it is kept, and what it holds is not applied again.')
+    expect(textOf(view.tree())).toContain('Reset corrections lock')
   })
 })

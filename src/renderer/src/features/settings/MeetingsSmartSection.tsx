@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { FileText, Plus, Radio, Trash2 } from 'lucide-react'
 import {
   DEFAULT_MEETING_DETECTION_CONFIG,
+  SaveRecapTemplateInputSchema,
   type MeetingDetectionConfig,
   type RecapTemplate,
   type SaveRecapTemplateInput
@@ -38,9 +39,23 @@ export interface MeetingsSmartSectionProps {
   /** Null: each recap follows its meeting mode. */
   selectedTemplateId?: string | null
   onUpdateConfig?: (patch: Partial<MeetingDetectionConfig>) => void | Promise<void>
-  onSelectTemplate?: (templateId: string | null) => void
+  onSelectTemplate?: (templateId: string | null) => void | Promise<void>
   onSaveTemplate?: (input: SaveRecapTemplateInput) => void | Promise<void>
   onDeleteTemplate?: (id: string) => void | Promise<void>
+}
+
+/** Why a new template cannot be stored, in words, or null. The limits are the ones main enforces. */
+function templateRefusal(input: SaveRecapTemplateInput, templates: RecapTemplate[]): string | null {
+  const name = input.name.toLowerCase()
+  if (!name || input.sections.length === 0) return 'Give the template a name and at least one section.'
+  const parsed = SaveRecapTemplateInputSchema.safeParse(input)
+  if (!parsed.success) {
+    const [key, index] = parsed.error.issues[0].path
+    if (key === 'name') return 'Use a name of up to 80 characters.'
+    return index === undefined ? 'Use up to 16 sections.' : 'Keep each section to 100 characters or fewer.'
+  }
+  if (templates.some((t) => t.name.toLowerCase() === name)) return 'A template with this name already exists.'
+  return null
 }
 
 const FIELD_CLS =
@@ -65,18 +80,47 @@ export function MeetingsSmartSection({
   const [tplName, setTplName] = useState('')
   const [tplSections, setTplSections] = useState('')
 
+  const [templateError, setTemplateError] = useState<string | null>(null)
+  const saving = useRef(false)
+
+  const attempt = async (work: () => void | Promise<void>, failed: string): Promise<boolean> => {
+    setTemplateError(null)
+    try {
+      await work()
+      return true
+    } catch {
+      setTemplateError(failed)
+      return false
+    }
+  }
+
   const handleAddTemplate = async (): Promise<void> => {
-    const name = tplName.trim()
-    const sections = tplSections
-      .split(/[,\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-    if (!name || sections.length === 0) return
-    await onSaveTemplate?.({ name, description: 'Custom recap template', sections, matchKeywords: [] })
+    if (saving.current) return
+    const input: SaveRecapTemplateInput = {
+      name: tplName.trim(),
+      description: 'Custom recap template',
+      sections: tplSections
+        .split(/[,\n]/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      matchKeywords: []
+    }
+    const refusal = templateRefusal(input, templates)
+    if (refusal) {
+      setTemplateError(refusal)
+      return
+    }
+    saving.current = true
+    const saved = await attempt(() => onSaveTemplate?.(input), 'Could not save the template. Try again.')
+    saving.current = false
+    if (!saved) return
     setTplName('')
     setTplSections('')
     setShowTemplateForm(false)
   }
+
+  const choose = (id: string | null): void =>
+    void attempt(() => onSelectTemplate?.(id), 'Could not choose that template. Try again.')
 
   return (
     <div className="flex flex-col gap-3">
@@ -150,7 +194,7 @@ export function MeetingsSmartSection({
           <button
             type="button"
             aria-pressed={selectedTemplateId === null}
-            onClick={() => onSelectTemplate?.(null)}
+            onClick={() => choose(null)}
             className={`no-drag cl-focus rounded-lg border px-2.5 py-1.5 text-[12px] font-medium ${
               selectedTemplateId === null
                 ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-foreground)]'
@@ -174,7 +218,7 @@ export function MeetingsSmartSection({
                 <button
                   type="button"
                   aria-pressed={active}
-                  onClick={() => onSelectTemplate?.(tpl.id)}
+                  onClick={() => choose(tpl.id)}
                   className="no-drag cl-focus text-left font-medium"
                 >
                   {tpl.name}
@@ -183,7 +227,9 @@ export function MeetingsSmartSection({
                   <button
                     type="button"
                     aria-label={`Delete template ${tpl.name}`}
-                    onClick={() => void onDeleteTemplate?.(tpl.id)}
+                    onClick={() =>
+                      void attempt(() => onDeleteTemplate?.(tpl.id), 'Could not delete that template. Try again.')
+                    }
                     className="no-drag cl-focus rounded p-0.5 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-destructive)]"
                   >
                     <Trash2 size={11} aria-hidden="true" />
@@ -194,7 +240,10 @@ export function MeetingsSmartSection({
           })}
           <button
             type="button"
-            onClick={() => setShowTemplateForm((open) => !open)}
+            onClick={() => {
+              setTemplateError(null)
+              setShowTemplateForm((open) => !open)
+            }}
             className="no-drag cl-focus inline-flex items-center gap-1 rounded-lg border border-dashed border-[var(--cl-border)] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
           >
             <Plus size={12} aria-hidden="true" /> New template
@@ -222,7 +271,10 @@ export function MeetingsSmartSection({
             <div className="flex justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setShowTemplateForm(false)}
+                onClick={() => {
+                  setTemplateError(null)
+                  setShowTemplateForm(false)
+                }}
                 className="no-drag cl-focus rounded-md bg-white/[0.06] px-2.5 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
               >
                 Cancel
@@ -236,6 +288,11 @@ export function MeetingsSmartSection({
               </button>
             </div>
           </div>
+        )}
+        {templateError && (
+          <p role="alert" className="mt-1.5 text-[11px] text-[color:var(--color-danger)]">
+            {templateError}
+          </p>
         )}
       </Section>
     </div>

@@ -232,6 +232,8 @@ function KeyRecorder({
     const acc = keyEventToAccelerator(e)
     if (acc === null) {
       setPreview(null)
+      // The refusal was about the keys before these ones.
+      setConflictMsg(null)
       return
     }
     const err = onChange(acc)

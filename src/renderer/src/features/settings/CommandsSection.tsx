@@ -244,6 +244,15 @@ export function CommandsSection({
     if (e.key === 'Enter') {
       const target = visibleCommands[boundedIndex]
       if (!target) return
+      if (target.id === 'toggle-listen' && !listening) {
+        // Listening may start only from a click on the marked row, which run() is not. With the row in focus and the
+        // key press left to run, Return is that click.
+        const row = e.currentTarget
+          .closest('[data-quick-commands]')
+          ?.querySelector<HTMLElement>('[data-command-id="toggle-listen"]')
+        row?.focus()
+        return
+      }
       e.preventDefault()
       target.run()
     }
@@ -302,6 +311,8 @@ export function CommandsSection({
                       role="option"
                       aria-selected={isActive}
                       data-command-id={item.id}
+                      // Listening may start only from a marked click (preload).
+                      data-metis-meeting-start={item.id === 'toggle-listen' && !listening ? '' : undefined}
                       onMouseEnter={() => setActiveIndex(flatIndex)}
                       onClick={() => item.run()}
                       className={[

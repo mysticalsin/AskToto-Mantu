@@ -2933,6 +2933,17 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(recapRuns(s.recapRun)).toEqual(['recap'])
   })
 
+  it('Resume on a saved typed chat starts no recording', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.ctx.pastMeeting = { recap: 'user: a question', chat: [{ role: 'user', text: 'a question' }] }
+    s.resumePastMeeting()
+    s.finishDrain(drainTail)
+    await settle()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+  })
+
   it('Resume while a start already waits for the drain keeps the past meeting open and starts nothing of its own', async () => {
     const s = stopHost()
     s.endReview()

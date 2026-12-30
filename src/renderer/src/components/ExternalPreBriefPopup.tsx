@@ -352,6 +352,7 @@ export function ExternalPreBriefPopup({
           <button
             type="button"
             onClick={onStartListen}
+            data-metis-meeting-start=""
             className="focus-ring rounded-[var(--radius-control)] border border-[var(--color-re-chip-border)] bg-[var(--color-accent-soft)] px-3 py-1.5 text-[12px] font-semibold text-[var(--color-accent-text)] transition-opacity hover:opacity-90"
           >
             Start Listen

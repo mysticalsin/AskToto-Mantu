@@ -79,12 +79,14 @@ export function asksFromConversationService(
     if (completeList && fingerprint === hint.fingerprint && !hint.pending) {
       return { asks: [], fingerprint, skipped: true }
     }
-    const times = rows.map((row) => row.updatedAt)
+    // A conversation without a turn is no chat yet (a thread opens before its first answer): it is not copied.
+    const chats = rows.filter((row) => row.turnCount > 0)
+    const times = chats.map((row) => row.updatedAt)
     const newestAt = times.length ? Math.max(...times) : 0
     const newestUnique = times.filter((time) => time === newestAt).length === 1
     const asks: SavedAsk[] = []
     let complete = true
-    for (const row of rows) {
+    for (const row of chats) {
       const turns = await everyTurn(service, row.id)
       if (!turns) {
         complete = false

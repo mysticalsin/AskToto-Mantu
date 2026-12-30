@@ -1877,7 +1877,7 @@ export function App(): JSX.Element {
   useOpenSourceRequests(guardReviewNav, openPastMeeting, minimized ? unminimize : undefined) // from Intelligence
   // Resume session: re-enter the meeting live; the prior recap seeds the copilot memory once the start lands, also after a drain.
   const resumePastMeeting = useCallback(() => {
-    if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
+    if (newMeetingWaitRef.current || pastMeeting?.chat) return // a saved chat never records; a waiting start wins
     const pm = pastMeeting
     rightsStart.start('resume', settings?.audioSource, () => {
       startListen(true, undefined, () => {
@@ -2183,7 +2183,7 @@ export function App(): JSX.Element {
         }}
         onSave={pm ? undefined : manualSave}
         onDiscard={pm ? undefined : discardMeeting}
-        onResume={pm ? resumePastMeeting : undefined}
+        onResume={pm && !pm.chat ? resumePastMeeting : undefined}
         onOpenPastMeeting={openPastMeeting}
         isPastMeeting={!!pm}
         navigationGuard={navigationGuard}
