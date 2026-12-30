@@ -18,6 +18,7 @@ vi.mock('../../lib/keys', async (importOriginal) => ({
 }))
 
 import { ApiKeyOne } from './ApiKeyOne'
+import { CustomEndpointField } from './CustomEndpointField'
 
 const hooks = vi.hoisted(() => ({
   slots: new Map<number, { current: unknown }>(),
@@ -765,5 +766,59 @@ describe('ApiKeyOne', () => {
       await flush()
       expect(ui.detectKey).toHaveBeenLastCalledWith(shared)
     }
+  })
+
+  it('asks before a new address removes the saved key, and saves nothing until it is confirmed', async () => {
+    hooks.slots.clear()
+    const patch = vi.fn()
+    const onSaved = vi.fn()
+    const view = () => {
+      hooks.next = 0
+      const props = { value: 'https://llm.example/v1', required: true, disabled: false, hasKey: true, patch, onSaved }
+      const tree = CustomEndpointField(props)
+      return { all: elements(tree), text: textOf(tree) }
+    }
+    const input = () => view().all.find((el) => el.type === 'input')!
+    const button = (label: string) => view().all.find((el) => el.type === 'button' && textOf(el) === label)!
+    const edit = async (): Promise<void> => {
+      input().props.onChange({ target: { value: 'https://llm.example/v2' } })
+      input().props.onKeyDown({ key: 'Enter' })
+      input().props.onBlur()
+      await flush()
+    }
+    await edit()
+    expect(patch).not.toHaveBeenCalled()
+    expect(view().text).toContain('Changing the address removes the saved key')
+    button('Cancel').props.onClick()
+    expect(input().props.value).toBe('https://llm.example/v1')
+    expect(view().text).not.toContain('removes the saved key')
+    await edit()
+    button('Save address and remove key').props.onClick()
+    await flush()
+    expect(patch).toHaveBeenCalledWith({ customBaseUrl: 'https://llm.example/v2' })
+    expect(onSaved).toHaveBeenCalledWith('https://llm.example/v2')
+  })
+
+  it('keeps the address field and asks for the key again after the address changed', async () => {
+    const stored = settings({
+      hasKeys: { custom: true },
+      customBaseUrl: 'https://llm.example/v1',
+      keyTails: { custom: 'cust' }
+    })
+    const ui = mount({ settings: stored })
+    const testButton = ui.view().all.find((el) => String(el.props['aria-label']).startsWith('Test Custom'))!
+    await testButton.props.onClick()
+    await flush()
+    expect(ui.view().text).toContain('Works ✓')
+    expect(ui.endpoint()?.props.hasKey).toBe(true)
+    // The new address is stored and main removes the key that was bound to the old one.
+    const saved = ui.endpoint()!.props.onSaved as (url: string) => void
+    stored.customBaseUrl = 'https://llm.example/v2'
+    stored.hasKeys = {}
+    saved('https://llm.example/v2')
+    await flush()
+    expect(ui.view().text).toContain('Paste the key for this address.')
+    expect(ui.view().text).not.toContain('Works ✓')
+    expect(ui.endpoint()?.props.value).toBe('https://llm.example/v2')
   })
 })

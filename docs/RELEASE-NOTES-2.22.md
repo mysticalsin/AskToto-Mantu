@@ -86,6 +86,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   search in History stays on this computer.
 - Your own OpenAI-compatible endpoint can be set up in Settings, AI Models: paste the key, choose Custom, enter the
   address. A short key is taken too.
+- Changing the address of your own endpoint asks before the saved key is removed, and the address field stays.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

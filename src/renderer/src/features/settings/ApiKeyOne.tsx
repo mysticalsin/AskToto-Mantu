@@ -12,6 +12,7 @@ import { Section } from '../../ui/Section'
 import { apiKeyAreaCopy, apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
 import { CustomEndpointField } from './CustomEndpointField'
 import { activationPatch, cleanKeyInput, endpointAddress } from './key-input'
+import { choosesModel, modelOptions } from './model-choices'
 import { pickReadyProvider } from './provider-readiness'
 
 type Phase =
@@ -41,28 +42,6 @@ function rowStatus(id: ProviderId, phase: Phase, unhealthy: PublicSettings['unhe
   return 'Saved'
 }
 
-/** Merge curated models first, then any live-discovered models and the user's current choice. */
-function modelOptions(id: ProviderId, current: string, discovered?: readonly string[]): string[] {
-  const out: string[] = []
-  const seen = new Set<string>()
-  const add = (model: string): void => {
-    if (!model || seen.has(model)) return
-    seen.add(model)
-    out.push(model)
-  }
-  if (current) add(current)
-  for (const model of PROVIDERS[id].models) add(model)
-  if (discovered) {
-    for (const model of discovered) add(model)
-  }
-  return out
-}
-
-/** Anthropic's models are a cost guardrail, not a choice. Empty model lists have nothing to pick. */
-function choosesModel(id: ProviderId, discovered?: readonly string[]): boolean {
-  return id !== 'anthropic' && (PROVIDERS[id].models.length > 0 || (discovered?.length ?? 0) > 0)
-}
-
 const rowBtn = [
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-border)] bg-white/[0.03]',
   'px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-foreground)] hover:bg-white/[0.07]'
@@ -82,6 +61,7 @@ function savedKeyRow(args: {
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
   patch: (p: Partial<PublicSettings>) => void
+  onKeyDetached: () => void
 }): JSX.Element {
   const { id, settings, phase, discovered, providerLocked, modelsLocked, confirmRemove } = args
   const label = PROVIDERS[id].label
@@ -245,7 +225,9 @@ function savedKeyRow(args: {
           value={settings.customBaseUrl}
           required={settings.provider === 'custom'}
           disabled={settings.managedKeys.includes('customBaseUrl')}
+          hasKey={!fromEnv}
           patch={args.patch}
+          onSaved={fromEnv ? undefined : args.onKeyDetached}
         />
       ) : null}
     </li>
@@ -722,7 +704,11 @@ export function ApiKeyOne({
               onRemove,
               onArmRemove,
               onCancelRemove,
-              patch
+              patch,
+              onKeyDetached: () => {
+                nextTicket()
+                setPhase({ kind: 'address', note: 'Paste the key for this address.' })
+              }
             })
           )}
         </ul>

@@ -29,6 +29,9 @@ Status: Implemented
 - A key for Custom is checked against the person's own server, so the address comes first. With none set (or the
   placeholder), choosing Custom shows the address field under the paste box; once the address is saved, the key still in
   the paste box is checked and saved. The field stays when that check fails.
+- A saved key is bound to its address: changing the address removes it (main, `settings-set-guards.ts`). The field
+  asks first ("Save address and remove key" or "Cancel"; leaving the field saves nothing), and after saving the card
+  keeps the address field and asks for the key of the new address.
 - A short key of an own server (under 20 characters, no known prefix) is not guessed: the card offers Custom, and nothing
   is checked until it is chosen.
 
