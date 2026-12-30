@@ -64,6 +64,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
 - A Zoom recording with audio only no longer becomes a meeting with a made-up line. The import says it has no
   transcript.
+- "Save note" under an answer says "Note saved", also when transcripts are encrypted.
 - A dictation archive that cannot be read is named in a plain sentence.
 - Imported dictations keep the date they were dictated, and a `flow.sqlite` database can now be imported.
 - A file that is not a recording is named as that when you pick it, and the other files still import.

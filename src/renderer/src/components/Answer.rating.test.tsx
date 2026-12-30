@@ -66,8 +66,10 @@ class MiniNode {
   parentNode: MiniNode | null = null
   ownerDocument: MiniDoc
   namespaceURI: string | null
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
+  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } & Record<
+    string,
+    string
+  >
   attributes = new Map<string, string>()
   className = ''
   classList: {
@@ -102,7 +104,10 @@ class MiniNode {
       },
       remove: (...tokens: string[]) => {
         const drop = new Set(tokens)
-        this.className = this.className.split(/\s+/).filter((token) => token && !drop.has(token)).join(' ')
+        this.className = this.className
+          .split(/\s+/)
+          .filter((token) => token && !drop.has(token))
+          .join(' ')
       },
       contains: (token: string) => this.className.split(/\s+/).includes(token)
     }
@@ -239,7 +244,10 @@ class MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -318,7 +326,10 @@ class MiniDoc extends MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -594,5 +605,28 @@ describe('Answer selected thumb (MF-3)', () => {
       askId: 'ask-1',
       answer: 'The reply body.'
     })
+  })
+
+  // A sealed note gets no file row (refetch false), and the menu closes on the click.
+  it('says outside the closed menu that the note was saved', async () => {
+    const host = await mount(vi.fn(async () => undefined))
+    const menu = host.querySelector('[role="menu"]')!
+    const status = (): string =>
+      host
+        .querySelectorAll('[role="status"]')
+        .filter((node) => !menu.contains(node))
+        .map((node) => node.textContent)
+        .join('')
+    expect(status()).not.toContain('Note saved')
+
+    await act(async () => {
+      host.querySelector('[aria-haspopup="menu"]')!.click()
+    })
+    await act(async () => {
+      buttonText(host, 'Save note').click()
+    })
+
+    expect(menu.hasAttribute('hidden')).toBe(true)
+    expect(status()).toContain('Note saved')
   })
 })
