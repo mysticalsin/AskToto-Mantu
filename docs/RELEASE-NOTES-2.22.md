@@ -45,6 +45,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A meeting with the number 11 in its title is no longer taken for a one-on-one.
 - The full dashboard shows each date as your own calendar day, also for an evening meeting.
 - An account page no longer lists somebody who has since moved to another of your accounts.
+- An account without decisions names the real place where one is recorded.
 - Time saved: the smallest and the largest time per meeting can no longer contradict each other.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
