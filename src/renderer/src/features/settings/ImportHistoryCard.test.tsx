@@ -95,6 +95,19 @@ describe('formatImportSummary', () => {
     )
   })
 
+  it('does not send the person to a button that a summary-only policy has turned off', () => {
+    const said = formatImportSummary({
+      ok: true,
+      imported: 0,
+      skipped: 0,
+      scanned: 1,
+      untranscribed: 1,
+      audioImportBlocked: true
+    })
+    expect(said).toContain('not imported. Your organization’s summary-only policy prevents recording import.')
+    expect(said).not.toContain('use Import meetings')
+  })
+
   it('says how many items could not be read, and how many auto-delete would have removed again', () => {
     const errors = ['Could not read /a.txt: offline', 'Could not read /b.txt: offline']
     expect(formatImportSummary({ ok: true, imported: 3, skipped: 0, scanned: 5, errors })).toBe(

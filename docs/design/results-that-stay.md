@@ -24,7 +24,8 @@ Pressing every button in the running app showed results that did not last:
   would delete them. One import runs at a time. A file called only by its date is titled "Imported Transcript" and that
   date. Files imported by an earlier version can be imported once more.
 - A Zoom recording with audio only (no transcript, no chat) is not saved as a meeting. The result line counts such
-  recordings and points to "Import meetings" in History, which turns audio into text. Its folder is not remembered, so
+  recordings and points to "Import meetings" in History, which turns audio into text (under a summary-only policy it
+  says instead that the policy prevents recording import). Its folder is not remembered, so
   it is imported once it has a transcript. Placeholder meetings an earlier version made stay as they are.
 - A dictation imported from an archive keeps the time it was dictated; an entry without a readable time gets the time
   of the import. A `flow.sqlite` database is read from a temporary copy (with its `-wal` file), so the source is not

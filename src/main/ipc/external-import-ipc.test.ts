@@ -158,6 +158,19 @@ describe('registerExternalImportIpc', () => {
     await expect(run()).resolves.toMatchObject({ ok: true, imported: 1, skipped: 0 })
   })
 
+  it('says that a policy keeps the audio of a recording from being turned into text', async () => {
+    const zoomRoot = await makeTempDir()
+    const meeting = join(zoomRoot, '2026-05-02 10.00.00 Voice Only')
+    await mkdir(meeting)
+    await writeFile(join(meeting, 'audio_only.m4a'), 'audio-bytes')
+    const { handlers } = setupIpc({ defaultZoomDir: zoomRoot, recordingImportBlocked: () => true })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: zoomRoot })).resolves.toMatchObject({
+      untranscribed: 1,
+      audioImportBlocked: true
+    })
+  })
+
   it('counts a row without text as empty, not as already imported', async () => {
     const archive = join(await makeTempDir(), 'rows.csv')
     await writeFile(archive, 'timestamp,text\n2026-03-05T09:00:00Z,Words.\n2026-03-05T09:01:00Z,\n')

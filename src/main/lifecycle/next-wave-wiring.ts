@@ -36,6 +36,7 @@ import {
   saveImportedZoomMeetings,
   type ImportedMeetingDeps
 } from '../features/import/save-imported-meetings'
+import { canRetainImportedTranscript } from '../import-retention-policy'
 import { isErasureFenced } from '../memory-partition/erasure-fence'
 import { localMark } from '../memory-partition/item-owner'
 import { saveMeeting } from '../transcripts'
@@ -510,6 +511,8 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       return res.canceled ? null : (res.filePaths[0] ?? null)
     },
     sqliteReader: readDictationDatabase,
+    recordingImportBlocked: () =>
+      importedMeetings !== undefined && !canRetainImportedTranscript(importedMeetings.getSettings()),
     getExistingHashes: async () => new Set(await importedHashesStore.read()),
     persistZoomMeetings: async (items) =>
       importedMeetings ? saveImportedZoomMeetings(importedMeetings, items) : { failed: items.length },

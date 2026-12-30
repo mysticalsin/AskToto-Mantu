@@ -35,6 +35,8 @@ export interface ExternalImportSummary {
   empty?: number
   /** Recordings with no transcript, left out. */
   untranscribed?: number
+  /** Company policy keeps no transcript, so their audio cannot be turned into text either. */
+  audioImportBlocked?: boolean
   /** Items found but not saved; the next import tries them again. */
   failed?: number
   /** Items left out because auto-delete would remove them again. */
@@ -63,6 +65,7 @@ export interface ExternalImportIpcDeps {
   pickDirectory?: (title: string) => Promise<string | null>
   pickArchiveFile?: (title: string) => Promise<string | null>
   sqliteReader?: DictationSqliteReader
+  recordingImportBlocked?: () => boolean
   getExistingHashes?: () => Promise<ReadonlySet<string>>
   persistZoomMeetings?: (items: readonly ImportedZoomMeeting[]) => Promise<ImportSaveResult | void>
   persistTranscripts?: (items: readonly ImportedTranscriptItem[]) => Promise<ImportSaveResult | void>
@@ -234,7 +237,8 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
     const res = await scanZoomRecordings(targetDir, { existingHashes })
     const saved = res.items.length > 0 ? await deps.persistZoomMeetings?.(res.items) : undefined
-    return meetingImportSummary(res, saved)
+    const blocked = Boolean(res.untranscribed) && deps.recordingImportBlocked?.() === true
+    return { ...meetingImportSummary(res, saved), ...(blocked ? { audioImportBlocked: true } : {}) }
   })
 
   handleImport('runFolder', async (raw) => {
