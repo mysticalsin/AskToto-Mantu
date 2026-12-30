@@ -68,6 +68,10 @@ describe('onboarding Coach scene', () => {
     expect(later).not.toMatch(/opacity-0/)
   })
 
+  it('tells the window controls when sign-in is missing, on every step', () => {
+    expect(SRC.match(/<OnboardingWindowControls signedOut=\{signInRequired\} \/>/g)).toHaveLength(2)
+  })
+
   it('has no Skip control', () => {
     expect(html).not.toMatch(/skip/i)
   })

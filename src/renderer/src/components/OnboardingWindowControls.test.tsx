@@ -20,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount(settings: { onboardingDone: boolean; onboardingDoneAt: number }) {
+async function mount(settings: { onboardingDone: boolean; onboardingDoneAt: number }, signedOut = false) {
   const sent: unknown[] = []
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
   const doc = installDocument()
@@ -37,7 +37,7 @@ async function mount(settings: { onboardingDone: boolean; onboardingDoneAt: numb
   })
   const host = doc.createElement('div')
   const root = createRoot(host as unknown as Element)
-  await act(async () => root.render(createElement(OnboardingWindowControls)))
+  await act(async () => root.render(createElement(OnboardingWindowControls, { signedOut })))
   return { host, root, sent }
 }
 
@@ -60,5 +60,11 @@ describe('leaving a replay of set-up', () => {
       expect(back(host)).toBeNull()
       await act(async () => root.unmount())
     }
+  })
+
+  it('is not offered while sign-in is required: set-up cannot be saved then', async () => {
+    const { host, root } = await mount({ onboardingDone: false, onboardingDoneAt: 1 }, true)
+    expect(back(host)).toBeNull()
+    await act(async () => root.unmount())
   })
 })

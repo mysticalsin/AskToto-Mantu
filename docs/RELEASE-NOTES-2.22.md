@@ -92,7 +92,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   microphone can be chosen.
 - A replayed set-up shows the Coach as on when it is on, and "Turn on later" switches it off. A Coach the company
   locked cannot be changed there, and the step says so.
-- A replayed set-up can be left with "Back to Métis", also after a restart.
+- A replayed set-up can be left with "Back to Métis", also after a restart, once any required sign-in is done.
 - At the end of set-up, a stopped speech download is no longer headed "Finishing your setup…".
 - The screen capture check says what it does: it reads one frame on this device and asks no AI.
 - A shorter auto-delete window deletes the old meetings as soon as it is confirmed.

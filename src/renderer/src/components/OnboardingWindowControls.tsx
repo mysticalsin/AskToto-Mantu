@@ -5,7 +5,8 @@ import { clearOnboardingResumeSetup } from './OnboardingScreenSetup'
 
 /**
  * A replay of set-up can be left. A first run has no way out but to finish: `onboardingDoneAt` is 0 until set-up
- * was finished once, and it survives the replay and a restart.
+ * was finished once, and it survives the replay and a restart. Signed out where sign-in is required, main saves
+ * nothing, so the button is not offered there.
  */
 function BackToApp(): JSX.Element | null {
   const [replay, setReplay] = useState(false)
@@ -68,9 +69,12 @@ function BackToApp(): JSX.Element | null {
  * A replay of set-up also gets "Back to Métis", top left.
  */
 export function OnboardingWindowControls({
-  quitTitle = 'Quit Métis (setup starts again next time)'
+  quitTitle = 'Quit Métis (setup starts again next time)',
+  signedOut = false
 }: {
   quitTitle?: string
+  /** Sign-in is required and nobody is signed in. */
+  signedOut?: boolean
 } = {}): JSX.Element {
   const [windowed, setWindowed] = useState(false)
 
@@ -112,7 +116,7 @@ export function OnboardingWindowControls({
   return (
     <>
       {windowed && <div className="onboard-drag-strip" data-onboarding-drag-strip aria-hidden="true" />}
-      <BackToApp />
+      {!signedOut && <BackToApp />}
       <div
         className="onboard-window-controls"
         data-onboarding-window-controls

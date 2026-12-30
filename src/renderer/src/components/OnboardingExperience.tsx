@@ -1065,7 +1065,7 @@ export function OnboardingExperience({
   if (screenAfterLadyNext(signInRequired) === 'sign-in' && scene !== 'hero' && authStatus && onSignIn) {
     return (
       <div className="onboard-root relative z-10 flex h-full w-full items-center justify-center px-6">
-        <OnboardingWindowControls />
+        <OnboardingWindowControls signedOut={signInRequired} />
         <OnboardingSignInScene authStatus={authStatus} onSignIn={onSignIn} onOpenSettings={onOpenSettings} />
       </div>
     )
@@ -1083,7 +1083,7 @@ export function OnboardingExperience({
         onPointerDown={music.start}
       >
         {shouldMountKineticGrid(scene) && <KineticGrid />}
-        <OnboardingWindowControls />
+        <OnboardingWindowControls signedOut={signInRequired} />
         <button
           type="button"
           className="onboard-mute no-drag focus-ring"
