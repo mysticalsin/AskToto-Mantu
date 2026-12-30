@@ -47,6 +47,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A meeting that is not a sales or cold call no longer opens with a sales question.
 - A command that needs the Live Coach asks before it turns the coach on, the demo too.
 - A paused coach no longer says twice that there is nothing to add.
+- Live assistance now names the right Settings tab for adding a connection.
 - Marked moments are no longer lost when the app stops in the middle of a meeting.
 
 ## Mantu Intelligence
