@@ -8684,7 +8684,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         operatorRuntimeHooks,
         notifySettingsChanged,
         registerScreenListeners,
-        resumeScreenRepairOnBoot: screenPerm.resumeScreenRepairOnBoot,
+        resumeScreenRepairOnBoot: () => screenPerm.resumeScreenRepairOnBoot(onboardingWindowMode.yieldForExternalApp),
         startMeetingNotifier,
         reconcileAfterUpdate: () => void updater.reconcileAfterUpdate(createReconcileDeps()),
         initAutoUpdate: () => updater.initAutoUpdate(() => win, updateDeps)

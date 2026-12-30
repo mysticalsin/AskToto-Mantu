@@ -312,6 +312,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
+## Set-up and the bar
+- In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
+  Settings can be reached.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).
