@@ -11,7 +11,12 @@ describe('what counts as asking Métis to remember (G57)', () => {
     ["I'm working on Project Atlas", { kind: 'project-context', text: 'Working on Project Atlas' }],
     ['My current project is the Q4 renewal', { kind: 'project-context', text: 'Working on the Q4 renewal' }],
     ['My project is called Heron', { kind: 'project-context', text: 'Working on Heron' }],
-    ['My project is Atlas.', { kind: 'project-context', text: 'Working on Atlas' }]
+    ['My project is Atlas.', { kind: 'project-context', text: 'Working on Atlas' }],
+    [
+      "Remember that I'm working on the pricing model",
+      { kind: 'project-context', text: 'Working on the pricing model' }
+    ],
+    ['Please remember I am working on my slides', { kind: 'project-context', text: 'Working on my slides' }]
   ])('%s', (turn, expected) => {
     expect(parseRememberIntent(turn)).toEqual(expected)
   })

@@ -24,9 +24,11 @@ export function parseRememberIntent(turn: string): RememberIntent | null {
     (/^(?:please\s+)?(?:remember\s+(?:that\s+)?)?(?:i(?:'|’)m|i am)\s+(?:currently\s+)?working\s+on\s+(.+)$/i.exec(t) ??
       /^(?:please\s+)?(?:remember\s+(?:that\s+)?)?my\s+(?:current\s+)?project\s+is\s+(.+)$/i.exec(t))?.[1]
   // "I'm working on it" and "my project is late" are remarks. Only a name counts: "called X", or a leading capital.
+  // "Remember that I'm working on ..." asks for it outright, so whatever follows is the project.
+  const asked = /^(?:please\s+)?remember\s+(?:that\s+)?(?:i(?:'|’)m|i am)\s+(?:currently\s+)?working\s+on\s/i.test(t)
   const named =
     said && (/^(?:called|named)\s+(.+)$/i.exec(said)?.[1] ?? (/^(?:(?:the|a|an)\s+)?\p{Lu}/u.test(said) ? said : ''))
-  const project = stripEnd(named ?? '')
+  const project = stripEnd((asked ? said : named) ?? '')
   if (project) return { kind: 'project-context', text: `Working on ${project}` }
 
   const callMe = /^(?:please\s+)?call\s+me\s+(.+)$/i.exec(t)
