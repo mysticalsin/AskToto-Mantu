@@ -6,6 +6,17 @@ import { ReporterPreview } from './ReporterPreview'
 
 const QUEUED = 'Queued; it will send when Métis is online.'
 const FAILED = 'The report could not be sent.'
+// A draft that Métis only opened is not a sent report: the person still presses Send in the mail program.
+const DRAFT_READY = {
+  'outlook-desktop-eml': 'Your report is ready as a mail in Outlook. It is sent only when you press Send there.',
+  'outlook-web': 'Your report is ready as a mail in Outlook Web. It is sent only when you press Send there.',
+  mailto: 'Your report is ready as a mail. It is sent only when you press Send in your mail app.'
+} as const
+const DRAFT_CARD = {
+  'outlook-desktop-eml': 'Opened in Outlook with log file attached. Not sent yet.',
+  'outlook-web': 'Draft for Outlook Web, log file shown in Downloads. Not sent yet.',
+  mailto: 'Mail draft, log file shown in Downloads. Not sent yet.'
+} as const
 const SEGMENTS = ['problem', 'idea', 'feedback'] as const
 const PLACEHOLDER = {
   problem: 'What happened?',
@@ -21,6 +32,7 @@ const PREFILL_TEMPLATES = {
 } as const
 
 interface SentReceipt {
+  queued: boolean
   ticketId?: string
   delivery?: FeedbackSendResult['delivery']
   attachedLogName?: string
@@ -297,9 +309,19 @@ export function ReporterForm({
       if (result?.ok) {
         sentRef.current = true
         setDone(true)
-        setLine(result.status === 'queued' ? QUEUED : result.status === 'saved' ? 'Saved' : 'Sent')
+        const { delivery } = result
+        setLine(
+          result.status === 'queued'
+            ? QUEUED
+            : result.status === 'saved'
+              ? 'Saved'
+              : delivery && delivery !== 'operator'
+                ? DRAFT_READY[delivery]
+                : 'Sent'
+        )
         if (result.ticketId || result.outlookWebUrl || result.mailtoUrl || result.copyText) {
           setReceipt({
+            queued: result.status === 'queued',
             ticketId: result.ticketId,
             delivery: result.delivery,
             attachedLogName: result.attachedLogName,
@@ -463,11 +485,11 @@ export function ReporterForm({
               {receipt.ticketId ? `Ticket ${receipt.ticketId}` : 'Report ready'}
             </span>
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              {receipt.delivery === 'operator'
-                ? 'Sent to Operator & local log bundle saved'
-                : receipt.delivery === 'outlook-desktop-eml'
-                  ? 'Opened in Outlook with log file attached'
-                  : 'Prefilled in Outlook Web & log file revealed in Downloads'}
+              {receipt.delivery && receipt.delivery !== 'operator'
+                ? DRAFT_CARD[receipt.delivery]
+                : receipt.queued
+                  ? 'Waiting to go to Operator & local log bundle saved'
+                  : 'Sent to Operator & local log bundle saved'}
             </span>
           </div>
           <p className="m-0 text-[11px] text-[color:var(--cl-muted-foreground)]">

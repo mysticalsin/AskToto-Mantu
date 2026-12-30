@@ -519,6 +519,38 @@ describe('ReporterForm', () => {
     view.unmount()
   })
 
+  it.each([
+    ['outlook-desktop-eml', 'Your report is ready as a mail in Outlook. It is sent only when you press Send there.'],
+    ['outlook-web', 'Your report is ready as a mail in Outlook Web. It is sent only when you press Send there.'],
+    ['mailto', 'Your report is ready as a mail. It is sent only when you press Send in your mail app.']
+  ] as const)('says the report is not sent yet when only a draft was opened (%s)', async (delivery, expected) => {
+    send.mockResolvedValueOnce({ ok: true, status: 'sent', ticketId: 'MFB-1234ABCD', delivery })
+    const { view } = await form('bug')
+    await type(view, 'once')
+    press(view, 'Send')
+    await view.settle()
+    expect(textOf(view.one((el) => el.props['aria-live'] === 'polite', 'result line'))).toBe(expected)
+    const receipt = textOf(view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'receipt'))
+    expect(receipt).toContain('Not sent yet')
+    view.unmount()
+  })
+
+  it('keeps Sent for a report Métis delivered itself, and says when it is still waiting', async () => {
+    for (const [status, line, card] of [
+      ['sent', 'Sent', 'Sent to Operator & local log bundle saved'],
+      ['queued', 'Queued; it will send when Métis is online.', 'Waiting to go to Operator & local log bundle saved']
+    ] as const) {
+      send.mockResolvedValueOnce({ ok: true, status, ticketId: 'MFB-1234ABCD', delivery: 'operator' })
+      const { view } = await form('bug')
+      await type(view, 'once')
+      press(view, 'Send')
+      await view.settle()
+      expect(textOf(view.one((el) => el.props['aria-live'] === 'polite', 'result line'))).toBe(line)
+      expect(textOf(view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'receipt'))).toContain(card)
+      view.unmount()
+    }
+  })
+
   it('PLATFORM-AC-37: a crash report sends with logs on, previews the zip entries and names the zip in the receipt', async () => {
     preview.mockResolvedValue({
       ok: true,
