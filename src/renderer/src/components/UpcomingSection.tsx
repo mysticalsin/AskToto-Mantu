@@ -26,6 +26,20 @@ export function stillToCome(events: CalendarEvent[], now: number): CalendarEvent
   return [...timed, ...events.filter((ev) => ev.allDay)].slice(0, 3)
 }
 
+/** The calendar did not answer just now, but it is connected. */
+const isAway = (res: CalendarTodayResult | null): boolean =>
+  !!res?.error && !res.needsConsent && res.error !== SIGN_IN_TO_ENABLE
+
+async function readToday(): Promise<CalendarTodayResult> {
+  const settings = await window.toto.getSettings().catch(() => null)
+  if (settings?.microsoftAuth === 'skipped') return { ok: false, error: SIGN_IN_TO_ENABLE }
+  try {
+    return await window.toto.calendarToday(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  } catch {
+    return { ok: false, error: 'Calendar unavailable.' }
+  }
+}
+
 function CompactEventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
   return (
     <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-white/[0.06]">
@@ -43,27 +57,16 @@ function CompactEventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
 export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () => void }): JSX.Element {
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [loading, setLoading] = useState(true)
-  const dayOfList = useRef('')
+  /** The day for which the calendar last gave an answer. */
+  const answeredFor = useRef('')
 
   const load = useCallback(async (): Promise<void> => {
     const today = localDay()
     setLoading(true)
-    const settings = await window.toto.getSettings().catch(() => null)
-    if (settings?.microsoftAuth === 'skipped') {
-      setRes({ ok: false, error: SIGN_IN_TO_ENABLE })
-      setLoading(false)
-      return
-    }
-    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-    try {
-      const answer = await window.toto.calendarToday(tz)
-      if (answer.ok) dayOfList.current = today
-      setRes(answer)
-    } catch {
-      setRes({ ok: false, error: 'Calendar unavailable.' })
-    } finally {
-      setLoading(false)
-    }
+    const answer = await readToday()
+    if (!isAway(answer)) answeredFor.current = today
+    setRes(answer)
+    setLoading(false)
   }, [])
 
   useEffect(() => {
@@ -75,14 +78,13 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
     const timer = setInterval(() => {
       lookAtClock((n) => n + 1)
       // After midnight it is another list. It is read until the calendar answers: just after a sleep it may not.
-      if (dayOfList.current && dayOfList.current !== localDay()) void load()
+      if (answeredFor.current && answeredFor.current !== localDay()) void load()
     }, LOOK_AT_CLOCK_MS)
     return () => clearInterval(timer)
   }, [load])
 
-  // A calendar that does not answer just now is connected all the same.
-  const unreachable = !loading && !!res?.error && !res.needsConsent && res.error !== SIGN_IN_TO_ENABLE
-  const showConnect = !loading && !unreachable && (!res?.ok || res?.needsConsent)
+  const away = !loading && isAway(res)
+  const showConnect = !loading && !away && (!res?.ok || res?.needsConsent)
   const events = res?.ok && res.events ? stillToCome(res.events, Date.now()) : []
 
   return (
@@ -92,7 +94,7 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
           {loading ? <InlineOrb kind="searching" /> : <RefreshCw size={10} />}
           Upcoming
         </div>
-        {!loading && (res?.ok || unreachable) && (
+        {!loading && (res?.ok || away) && (
           <button
             type="button"
             onClick={() => void load()}
@@ -105,7 +107,7 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
       </div>
       {res?.error === SIGN_IN_TO_ENABLE ? (
         <p className="px-2 py-1.5 text-[12px] text-[color:var(--color-ink-2)]">{SIGN_IN_TO_ENABLE}</p>
-      ) : unreachable ? (
+      ) : away ? (
         <p className="px-2 py-1 text-[12px] text-[color:var(--color-ink-3)]">{res?.error}</p>
       ) : showConnect ? (
         <button

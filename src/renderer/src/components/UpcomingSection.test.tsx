@@ -98,6 +98,15 @@ describe('Upcoming in History', () => {
     expect(list.asked()).toBe(3)
   })
 
+  it('does not go on asking after midnight when the calendar is not connected any more', async () => {
+    const list = await open(holds(event('Company day', '00:00', '00:00', true)), { ok: false, needsConsent: true })
+    vi.advanceTimersByTime(9 * HOUR)
+    expect(await list.text()).toContain('Connect your calendar')
+    vi.advanceTimersByTime(HOUR)
+    expect(await list.text()).toContain('Connect your calendar')
+    expect(list.asked()).toBe(2)
+  })
+
   it('asks to connect only a calendar that is not connected', async () => {
     const away = await open(UNREACHABLE)
     expect(await away.text()).toContain('Calendar unavailable')

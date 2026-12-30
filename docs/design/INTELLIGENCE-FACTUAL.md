@@ -65,11 +65,13 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   said before, so a person taken off the invitation leaves too. What a recording left on the event stays. An event that is
   cancelled or declined now, or missing there (called off, moved or renamed), leaves the memory, unless it was recorded:
   then it took place. The booking made at the start of a recording counts while the app runs, and the recording for good
-  once the meeting was read. An event that is private now leaves in any case, and its booking does not bring it back. A
-  look without an answer, or with an empty one, changes nothing.
-- An event is known by its start and its title. So one that was recorded, and later renamed or moved, stands there twice,
-  and if it was made private in the same step its old entry stays until it is 180 days old. The same holds for an event
-  that is made private when no look reaches back to it any more.
+  once the meeting was read. An event that is private now leaves in any case. A look without an answer, or with an empty
+  one, changes nothing. An event that no look has seen yet comes from the booking when its meeting is read, but only if
+  the calendar was not read since the recording began. After that the calendar decides.
+- An event is known by its start and its title. So one that was recorded, and later renamed or moved, stands there twice.
+  If it was renamed, moved or called off before the first look that would have found it, it has no entry with what was
+  covered. The meeting itself is read as always. An entry of a recorded event that was renamed and made private in one
+  step stays until it is 180 days old, like that of an event made private when no look reaches back to it any more.
 - The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
   the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there until the
   next rebuild, because by that name an earlier version on another computer hides the event.

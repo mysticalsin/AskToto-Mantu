@@ -31,7 +31,7 @@ import type { ReadResult } from '../infra/storage/gateway'
 import { answersFromMemory } from '../infra/storage/known-files'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { onStorePurge } from '../memory-partition/store-purge'
-import { bookedEvent, hideBookedEvent } from '../recording-invite'
+import { bookedEvent } from '../recording-invite'
 import { decodeSavedResult, readSavedFile, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import {
   askFiles,
@@ -116,6 +116,8 @@ const seen = new Set<string>()
 let changes = 0
 let writeChain: Promise<void> = Promise.resolve()
 const lastSyncByDir = new Map<string, number>()
+/** When the calendar last answered. A try that failed says nothing about an event. */
+const lastAnswerByDir = new Map<string, number>()
 const inflightSyncByDir = new Map<string, Promise<number>>()
 
 function forgetLooks(): void {
@@ -129,6 +131,7 @@ onStorePurge(forgetLooks)
 export function resetAgendaMemoryCacheForTests(): void {
   forgetLooks()
   lastSyncByDir.clear()
+  lastAnswerByDir.clear()
   inflightSyncByDir.clear()
 }
 
@@ -493,7 +496,6 @@ export async function recordAgendaEvents(
     if (rec) incoming.push(rec)
   }
   const held = new Set(incoming.map((rec) => rec.id))
-  for (const id of out.hidden) if (!held.has(id)) hideBookedEvent(id)
   if (held.size + out.hidden.size + out.off.size === 0) {
     const existing = loadIndexSync(s)
     return { saved: 0, total: existing?.records.length ?? 0 }
@@ -564,11 +566,11 @@ export async function enrichAgendaWithMeetingExtraction(
   const confidential = saved.confidential || x.retention_skipped === 'confidential'
   // While the company has the brain switched off, nothing comes in. Hiding an event still counts.
   if (!file || x.source_team || (x.retention_skipped === 'brain_disabled' && !confidential)) return { linked: false }
-  // The calendar is read every half hour at most, so the event may be known from the recording only, also when it was
-  // called off, moved or renamed since. Once a look found it private, the recording does not know it any more either.
+  // The calendar is read every half hour at most, so the event may still be known from the recording only. Once it was
+  // read after that, the calendar decides: the event may have become private since, under another title too.
   const bookedAs = saved.event
   const booked = bookedAs && !confidential ? bookedEvent(bookedAs) : undefined
-  if (booked) await recordAgendaEvents(s, [booked])
+  if (booked && booked.at > (lastAnswerByDir.get(brainDir(s)) ?? 0)) await recordAgendaEvents(s, [booked.event])
   // The words of an interview stay out of the calendar memory too. That it was recorded still counts.
   const words = x.retention_skipped || x.call_type?.category === 'recruiting' ? null : summarizeExtraction(x)
   return withAgendaWriteLock(async () => {
@@ -1000,6 +1002,7 @@ export function syncAgendaMemoryIfDue(
       const whole = await fetchHistory()
       const res = whole?.events.length ? await recordAgendaEvents(s, whole.events, { nowMs, whole }) : undefined
       lastSyncByDir.set(dir, nowMs)
+      if (whole) lastAnswerByDir.set(dir, nowMs)
       if (res) mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
       await seeAgendaMemory(s)
       const held = loadIndexSync(s)

@@ -119,16 +119,13 @@ it.each([
   expect(readAgendaMemory(s)[0].coveredTopics).toEqual(['Discount'])
 })
 
-it('knows an event from its recording when it was called off before the calendar was read', async () => {
-  start('Scope', '2026-11-26')
-  expect(await look({ value: [pricing, kickOff] })).not.toContain('2026-11-26 Scope')
-  await record('Scope', '2026-11-26')
-  expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Scope', 'Pricing', 'Kick-off'])
-})
-
-it.each(['Pricing', 'Scope'])('does not bring back a private event when its recording is read: %s', async (subject) => {
+it.each([
+  ['stored before', 'Pricing', 'Pricing'],
+  ['never stored', 'Scope', 'Scope'],
+  ['renamed in the same step', 'Scope', 'Salaries']
+])('does not bring back a private event when its recording is read: %s', async (_what, subject, title) => {
   start(subject, '2026-11-25')
-  const madePrivate = event(subject, '2026-11-25', { sensitivity: 'private' })
+  const madePrivate = event(title, '2026-11-25', { sensitivity: 'private' })
   expect(await look({ value: [madePrivate, kickOff] })).toEqual(['2026-11-20 Kick-off'])
   // A later look that does not reach back to it does not open it again.
   expect(await look({ value: [kickOff] })).toEqual(['2026-11-20 Kick-off'])
@@ -146,11 +143,13 @@ it('keeps nothing of a private event on an open one of that name and minute', as
   expect(readAgendaMemory(s)[0].coveredTopics).toEqual(['Discount'])
 })
 
-it('has the invitation as it is now, with what was said in the meeting', async () => {
+it.each(['before', 'after'])('has the invitation as it is now when the meeting was read %s that', async (when) => {
+  start('Pricing', '2026-11-25')
   await look({ value: [event('Pricing', '2026-11-25', { location: { displayName: 'Room 4' } }), kickOff] })
-  await record('Pricing', '2026-11-25')
+  if (when === 'before') await record('Pricing', '2026-11-25')
   const priya = { type: 'required', emailAddress: { name: 'Priya Raman', address: 'priya@fabrikam.example' } }
   await look({ value: [event('Pricing', '2026-11-25', { attendees: [priya] }), kickOff] })
+  if (when === 'after') await record('Pricing', '2026-11-25')
   const [pricingNow] = readAgendaMemory(s)
   expect(pricingNow.attendees.map((a) => a.name)).toEqual(['Priya Raman'])
   expect(pricingNow.domains).toEqual(['fabrikam.example'])
