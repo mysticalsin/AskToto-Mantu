@@ -1,11 +1,11 @@
 /**
- * prep-dossier.ts: builds an Executive Pre-Call Dossier grounded in verified major-media news and local
- * Second Brain / past meeting memory. Always produces a sharp deterministic baseline immediately, then
+ * prep-dossier.ts: builds an Executive Pre-Call Dossier grounded in verified major-media news and saved
+ * past meetings. Always produces a sharp deterministic baseline immediately, then
  * optionally refines the strategic bullets through a tightly bounded (3.5s) fast model call with strict
  * grounding checks and zero-throw fallback.
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import {
   shortDate,
   type IntelBrief,
@@ -17,19 +17,23 @@ import { coachDay } from '@shared/live-coach/coach-day'
 import { injectionLike } from '@shared/live-coach/sources'
 import type { MantuCompassHit } from './dust-compass-lookup'
 import { isOpenAccountName } from '../../memory-partition/item-owner'
-import { memoryRelRoot } from '../../memory-partition/memory-access'
+import { extractRecapBody } from '../../brain/deterministic-extraction'
+import { noteSentences } from '../../brain/meeting-notes'
+import { decodeSavedMeetingAsync } from '../../transcripts'
+import { readMeetingFields } from '../meetings/meeting-document'
 
-export interface PrepBrainHit {
-  text: string
-  source: string
-  date?: string | null
+/** How the saved meetings are read for one lookup. */
+export interface PrepMeetingRead {
+  meetingsRoot?: string | null
+  /** False for a meeting that this reader may not use (a recruiting call). */
+  mayRead?: (file: string) => Promise<boolean>
+  /** The company's redaction, when it is on. */
+  redact?: (text: string) => string
 }
 
-export interface PrepDossierInput {
+export interface PrepDossierInput extends PrepMeetingRead {
   company: string
   brief: IntelBrief | null
-  meetingsRoot?: string | null
-  brainSearch?: (company: string) => Promise<readonly PrepBrainHit[]>
   mantuCompassLookup?: (company: string) => Promise<MantuCompassHit | null>
   /** Optional pre-fetched memory items (e.g. overlapped with intel lookup in live-coach-wiring). */
   preloadedLocalMemory?: readonly PrepMemoryItem[]
@@ -42,11 +46,10 @@ export interface PrepDossierInput {
 
 const MAX_MEMORY_ITEMS = 5
 const MAX_DOSSIER_MEMORY_ITEMS = 8
-const MAX_BRAIN_SCAN_FILES = 40
-const MAX_MEETING_SCAN_FILES = 40
+/** Newest first, until enough of them are about the company. */
+const MAX_MEETING_SCAN_FILES = 200
 const MAX_FILE_BYTES = 256 * 1024
 const READ_CONCURRENCY = 8
-const BRAIN_SEARCH_TIMEOUT_MS = 600
 const DEFAULT_LLM_TIMEOUT_MS = 3_500
 const MAX_SUMMARY_CHARS = 260
 const MAX_LINE_CHARS = 240
@@ -55,7 +58,6 @@ const MAX_TITLE_CHARS = 140
 // log.md is the Second Brain's own activity log, not a conversation with anyone.
 const IGNORED_MD = new Set(['readme.md', 'index.md', 'log.md'])
 const DRAFT_PREFIX = '.autosave-draft-'
-const ENCRYPTED_PREFIX = 'ATKENC'
 const FILENAME_DATE_RE = /^(\d{4}-\d{2}-\d{2})(?:[_-]\d{6})?[-_ ]*/
 
 const EXPANSION_RE =
@@ -70,11 +72,6 @@ const DIGITAL_RE =
 const REGULATORY_RE =
   /\b(regulat|compliance|fine|probe|investigation|lawsuit|tariff|sanction|esg|net[- ]?zero|emission|safety|audit|gdpr|sec|8-k|10-k|10-q|filing)\b/i
 const HIRING_RE = /\b(hir(?:ing|es|ed)|open roles?|headcount|engineers|talent|recruiting)\b/i
-
-const PRIORITY_HEADING_RE = /^#{1,4}\s*(?:action items?|follow[- ]?ups?|next steps?|open questions?|commitments?)\b/i
-const SUMMARY_HEADING_RE =
-  /^#{1,4}\s*(?:overview|summary|notes\s*&\s*follow[- ]?ups|key takeaways?|decisions?|context|highlights?)\b/i
-const TRANSCRIPT_HEADING_RE = /^#{1,3}\s*(?:full transcript|retention|raw transcript)\b/i
 
 /** A full timestamp inside a note's text: read by a person as its day. */
 const TIMESTAMP_RE = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g
@@ -162,196 +159,66 @@ function parseMarkdownDocument(raw: string, filename: string) {
   }
 }
 
-function extractSummaryFromMarkdown(body: string, pattern: RegExp): string {
-  const lines = body.split('\n')
-  const followUps: string[] = []
-  const summaries: string[] = []
-  let mode: 'none' | 'priority' | 'summary' = 'none'
+/** A meeting that kept no notes says so, and no advice quotes it. */
+const NO_NOTES = 'No notes were saved for this meeting.'
 
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim()
-    if (!trimmed) continue
-    if (TRANSCRIPT_HEADING_RE.test(trimmed)) break
-    if (PRIORITY_HEADING_RE.test(trimmed)) {
-      mode = 'priority'
-      continue
-    }
-    if (SUMMARY_HEADING_RE.test(trimmed)) {
-      mode = 'summary'
-      continue
-    }
-    if (trimmed.startsWith('## ')) {
-      mode = 'none'
-      continue
-    }
-    if (trimmed.startsWith('#')) continue
-
-    const isTask = /^[-*]\s*\[[ ]\]\s+/.test(trimmed) || /^(?:follow[- ]?up|next step|action)\s*:/i.test(trimmed)
-    const cleaned = cleanText(trimmed.replace(/^[-*]\s*(?:\[[ xX]\]\s*)?/, '').replace(/^\d+\.\s+/, ''))
-    if (!cleaned || cleaned.length < 10 || /^none\.?$/i.test(cleaned)) continue
-    if ((isTask || mode === 'priority') && followUps.length < 2) followUps.push(cleaned)
-    else if (mode === 'summary' && summaries.length < 2) summaries.push(cleaned)
-  }
-
-  const chosen = [...followUps.slice(0, 1), ...summaries.slice(0, 1)]
-  if (chosen.length === 0) {
-    const matchLine = lines
-      .map((l) => cleanText(l.replace(/^[-*#>\s]+/, '')))
-      .find((l) => l.length >= 12 && pattern.test(l))
-    if (matchLine) chosen.push(matchLine)
-  }
-  if (chosen.length === 0) {
-    const firstLine = lines.map((l) => cleanText(l.replace(/^[-*#>\s]+/, ''))).find((l) => l.length >= 16)
-    if (firstLine) chosen.push(firstLine)
-  }
-  return clip(chosen.join(' | ') || 'Mentioned in past notes.', MAX_SUMMARY_CHARS)
+/** What the meeting's notes say, in sentences. The transcript is never quoted. */
+function notesSummary(raw: string): string {
+  const { type } = readMeetingFields(raw)
+  const known = noteSentences(raw, type)
+  if (known) return known
+  const plain = extractRecapBody(raw, type)
+    .split('\n')
+    // headings, and the lines the app writes itself in italics (date and length, what was not kept)
+    .filter((line) => !/^\s*(?:#|---|_.*_\s*$)/.test(line))
+    .map((line) => cleanText(line.replace(/^\s*(?:[-*>]|\d+\.)\s*(?:\[[ xX]\]\s*)?/, '')))
+    .filter(Boolean)
+    .map((line) => (/[.!?…:]$/.test(line) ? line : `${line}.`))
+  return plain.join(' ') || NO_NOTES
 }
 
-interface CandidateFile {
-  fullPath: string
-  name: string
-  source: 'meeting' | 'second-brain'
-  kind: 'md' | 'json'
-  sortHint: string
-}
-
-async function listCandidatesInDir(
-  dir: string,
-  source: 'meeting' | 'second-brain',
-  extensions: readonly ('md' | 'json')[]
-): Promise<CandidateFile[]> {
+/** The saved meetings of the open account, newest first. Nothing else is a past conversation. */
+async function listMeetingFiles(dir: string): Promise<string[]> {
   try {
     const entries = await readdir(dir, { withFileTypes: true })
-    const out: CandidateFile[] = []
-    for (const entry of entries) {
-      if (!entry.isFile()) continue
-      const lower = entry.name.toLowerCase()
-      if (lower.startsWith(DRAFT_PREFIX)) continue
-      if (source === 'meeting' && !isOpenAccountName(entry.name)) continue
-      if (extensions.includes('md') && lower.endsWith('.md') && !IGNORED_MD.has(lower)) {
-        out.push({
-          fullPath: join(dir, entry.name),
-          name: entry.name,
-          source,
-          kind: 'md',
-          sortHint: FILENAME_DATE_RE.exec(entry.name)?.[1] ?? ''
-        })
-      } else if (extensions.includes('json') && lower.endsWith('.json')) {
-        out.push({ fullPath: join(dir, entry.name), name: entry.name, source, kind: 'json', sortHint: '' })
-      }
-    }
-    return out
+    const dated = (name: string): string => FILENAME_DATE_RE.exec(name)?.[1] ?? ''
+    return entries
+      .filter((entry) => {
+        const lower = entry.name.toLowerCase()
+        if (!entry.isFile() || !lower.endsWith('.md')) return false
+        return !lower.startsWith(DRAFT_PREFIX) && !IGNORED_MD.has(lower) && isOpenAccountName(entry.name)
+      })
+      .map((entry) => entry.name)
+      .sort((a, b) => dated(b).localeCompare(dated(a)) || b.localeCompare(a))
+      .slice(0, MAX_MEETING_SCAN_FILES)
   } catch {
     return []
   }
 }
 
-const BRAIN_SUBDIRS: ReadonlyArray<{ rel: string; exts: readonly ('md' | 'json')[] }> = [
-  { rel: 'brain/entities/account', exts: ['json', 'md'] },
-  { rel: 'brain/entities/deal', exts: ['json', 'md'] },
-  { rel: 'brain/entities/person', exts: ['json', 'md'] },
-  { rel: 'brain/cards', exts: ['md'] },
-  { rel: 'brain', exts: ['md'] },
-  { rel: '.brain/entities/account', exts: ['json', 'md'] },
-  { rel: '.brain/entities/deal', exts: ['json', 'md'] },
-  { rel: '.brain/entities/person', exts: ['json', 'md'] },
-  { rel: '.brain', exts: ['md'] },
-  { rel: 'dossiers', exts: ['md'] },
-  { rel: 'accounts', exts: ['md'] }
-]
-
-function filenameMatchScore(file: CandidateFile, pattern: RegExp): number {
-  const spaced = file.name.replace(/\.(?:md|json)$/i, '').replace(/[-_]+/g, ' ')
-  return pattern.test(file.name) || pattern.test(spaced) ? 1 : 0
-}
-
-async function collectLocalCandidates(meetingsRoot: string, pattern: RegExp): Promise<CandidateFile[]> {
-  const [rootMeetings, ...subLists] = await Promise.all([
-    listCandidatesInDir(meetingsRoot, 'meeting', ['md']),
-    ...BRAIN_SUBDIRS.map((sub) =>
-      listCandidatesInDir(join(meetingsRoot, sub.rel.replace(/^\.brain\b/, memoryRelRoot())), 'second-brain', sub.exts)
-    )
-  ])
-  const brainFiles = subLists.flat()
-  brainFiles.sort(
-    (a, b) =>
-      filenameMatchScore(b, pattern) - filenameMatchScore(a, pattern) ||
-      b.sortHint.localeCompare(a.sortHint) ||
-      b.name.localeCompare(a.name)
-  )
-  rootMeetings.sort((a, b) => b.sortHint.localeCompare(a.sortHint) || b.name.localeCompare(a.name))
-  return [...brainFiles.slice(0, MAX_BRAIN_SCAN_FILES), ...rootMeetings.slice(0, MAX_MEETING_SCAN_FILES)]
-}
-
-function extractMemoryFromEntityJson(raw: string, filename: string, pattern: RegExp): PrepMemoryItem | null {
-  let data: unknown
+/** One meeting about the company, read the same way whether it is saved encrypted or not. */
+async function readMeetingMemory(
+  root: string,
+  name: string,
+  pattern: RegExp,
+  read: PrepMeetingRead
+): Promise<PrepMemoryItem | null> {
   try {
-    data = JSON.parse(raw)
-  } catch {
-    return null
-  }
-  if (!data || typeof data !== 'object') return null
-  const rec = data as Record<string, unknown>
-  const str = (key: string): string => (typeof rec[key] === 'string' ? rec[key].trim() : '')
-  const aliases = Array.isArray(rec.aliases) ? rec.aliases.filter((v): v is string => typeof v === 'string') : []
-  const name = str('name')
-  const role = str('role')
-  const org = str('org')
-  const stage = str('stage')
-  const sector = str('sector')
-  if (!pattern.test([name, ...aliases, role, org, str('account'), sector].join(' '))) return null
-
-  const meetings = Array.isArray(rec.meetings) ? (rec.meetings as Array<{ title?: unknown; date?: unknown }>) : []
-  const latest = meetings
-    .map((m) => ({
-      title: typeof m?.title === 'string' ? m.title.trim() : '',
-      date: normalizeDate(typeof m?.date === 'string' ? m.date : undefined)
-    }))
-    .sort((a, b) => dateSortKey(b.date).localeCompare(dateSortKey(a.date)))[0]
-
-  const openCommitment = Array.isArray(rec.commitments)
-    ? (rec.commitments as Array<{ status?: unknown; text?: unknown; by?: unknown }>).find(
-        (c) => c?.status === 'open' && typeof c.text === 'string' && c.text.trim()
-      )
-    : undefined
-
-  const notes: string[] = []
-  if (role && org) notes.push(`${role} at ${org}`)
-  else if (role) notes.push(role)
-  if (stage) notes.push(`Deal stage: ${stage}`)
-  if (sector) notes.push(`Sector: ${sector}`)
-  if (openCommitment) {
-    const by = typeof openCommitment.by === 'string' && openCommitment.by.trim() ? `${openCommitment.by.trim()}: ` : ''
-    notes.push(`Open follow-up: ${by}${String(openCommitment.text)}`)
-  }
-  if (latest?.title) notes.push(`Last meeting: ${latest.title}`)
-  if (notes.length === 0)
-    notes.push(meetings.length > 0 ? `Tracked across ${meetings.length} meetings` : 'Tracked in Second Brain')
-
-  return {
-    title: clip(name || basename(filename, '.json').replace(/[-_]+/g, ' '), MAX_TITLE_CHARS),
-    ...(latest?.date ? { date: latest.date } : {}),
-    summary: clip(notes.join('; '), MAX_SUMMARY_CHARS),
-    source: 'second-brain'
-  }
-}
-
-async function readCandidateMemory(file: CandidateFile, pattern: RegExp): Promise<PrepMemoryItem | null> {
-  try {
-    const info = await stat(file.fullPath)
+    const path = join(root, name)
+    const info = await stat(path)
     if (!info.isFile() || info.size === 0 || info.size > MAX_FILE_BYTES) return null
-    const raw = await readFile(file.fullPath, 'utf8')
-    if (raw.startsWith(ENCRYPTED_PREFIX)) return null
-    if (file.kind === 'json') return extractMemoryFromEntityJson(raw, file.name, pattern)
-
-    const parsed = parseMarkdownDocument(raw, file.name)
+    const decoded = await decodeSavedMeetingAsync(await readFile(path), false, path)
+    if (!decoded.ok) return null
+    const parsed = parseMarkdownDocument(decoded.text, name)
     if (parsed.confidential) return null
-    if (!pattern.test(parsed.title) && !pattern.test(file.name) && !pattern.test(parsed.body)) return null
+    if (!pattern.test(parsed.title) && !pattern.test(name) && !pattern.test(parsed.body)) return null
+    if (read.mayRead && !(await read.mayRead(name))) return null
+    const redact = read.redact ?? ((text: string) => text)
     return {
-      title: parsed.title,
+      title: redact(parsed.title),
       date: parsed.date ?? coachDay(info.mtime.toISOString()),
-      summary: extractSummaryFromMarkdown(parsed.body, pattern),
-      source: file.source
+      summary: clip(redact(notesSummary(decoded.text)), MAX_SUMMARY_CHARS),
+      source: 'meeting'
     }
   } catch {
     return null
@@ -372,63 +239,25 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T
   return results
 }
 
-async function queryBrainHits(
-  company: string,
-  brainSearch?: (company: string) => Promise<readonly PrepBrainHit[]>
-): Promise<PrepMemoryItem[]> {
-  if (!brainSearch) return []
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const raced = await Promise.race([
-      Promise.resolve()
-        .then(() => brainSearch(company))
-        .catch(() => [] as readonly PrepBrainHit[]),
-      new Promise<readonly PrepBrainHit[]>((resolve) => {
-        timer = setTimeout(() => resolve([]), BRAIN_SEARCH_TIMEOUT_MS)
-      })
-    ])
-    const out: PrepMemoryItem[] = []
-    for (const hit of raced) {
-      const summary = clip(hit.text ?? '', MAX_SUMMARY_CHARS)
-      const title = clip(hit.source || company, MAX_TITLE_CHARS)
-      if (!summary || !title) continue
-      const date = normalizeDate(hit.date)
-      out.push({ title, ...(date ? { date } : {}), summary, source: 'second-brain' })
-    }
-    return out
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
-}
-
-/** Searches local meetings folder and Second Brain notes for a company. Never throws. */
-export async function findLocalMemoryContext(input: {
-  company: string
-  meetingsRoot?: string | null
-  brainSearch?: (company: string) => Promise<readonly PrepBrainHit[]>
-}): Promise<PrepMemoryItem[]> {
+/** The past meetings with a company. Never throws. */
+export async function findLocalMemoryContext(input: PrepMeetingRead & { company: string }): Promise<PrepMemoryItem[]> {
   const cleanCompany = input.company.trim()
-  if (cleanCompany.length < 2) return []
+  const root = input.meetingsRoot?.trim()
+  if (cleanCompany.length < 2 || !root) return []
   const pattern = companyPattern(cleanCompany)
+  const files = await listMeetingFiles(root)
 
-  const [brainItems, localItems] = await Promise.all([
-    queryBrainHits(cleanCompany, input.brainSearch),
-    (async (): Promise<PrepMemoryItem[]> => {
-      const root = input.meetingsRoot?.trim()
-      if (!root) return []
-      const candidates = await collectLocalCandidates(root, pattern)
-      if (candidates.length === 0) return []
-      const matched = await mapLimited(candidates, READ_CONCURRENCY, (file) => readCandidateMemory(file, pattern))
-      return matched.filter((item): item is PrepMemoryItem => item !== null)
-    })()
-  ])
-
-  const combined = [...brainItems, ...localItems]
-  combined.sort((a, b) => dateSortKey(b.date).localeCompare(dateSortKey(a.date)))
+  const found: PrepMemoryItem[] = []
+  for (let i = 0; i < files.length && found.length < MAX_MEMORY_ITEMS; i += READ_CONCURRENCY) {
+    const batch = files.slice(i, i + READ_CONCURRENCY)
+    const read = await mapLimited(batch, READ_CONCURRENCY, (name) => readMeetingMemory(root, name, pattern, input))
+    found.push(...read.filter((item): item is PrepMemoryItem => item !== null))
+  }
+  found.sort((a, b) => dateSortKey(b.date).localeCompare(dateSortKey(a.date)))
 
   const seen = new Set<string>()
   const deduped: PrepMemoryItem[] = []
-  for (const item of combined) {
+  for (const item of found) {
     const key = `${item.title.toLowerCase()}|${item.date ?? ''}|${item.summary.slice(0, 60).toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
@@ -500,7 +329,8 @@ export function buildDeterministicDossier(input: {
 
   const howToWorkWithThem: string[] = []
   const usedKinds = new Set<SignalKind>()
-  if (memory.length > 0) {
+  const noted = (item: PrepMemoryItem | undefined): boolean => Boolean(item) && item!.summary !== NO_NOTES
+  if (noted(memory[0])) {
     const latest = memory[0]!
     howToWorkWithThem.push(
       clip(
@@ -518,7 +348,7 @@ export function buildDeterministicDossier(input: {
       clip(WORK_ANGLE_TEMPLATES[kind](company, cleanTopic(bullet.text, 64), bullet.sourceName), MAX_LINE_CHARS)
     )
   }
-  if (howToWorkWithThem.length < 3 && memory.length > 1) {
+  if (howToWorkWithThem.length < 3 && noted(memory[1])) {
     const second = memory[1]!
     howToWorkWithThem.push(
       clip(
@@ -565,7 +395,7 @@ export function buildDeterministicDossier(input: {
     ? `Discovery angle: Probe the execution bottlenecks behind "${cleanTopic(secondBullet.text, 58)}" (${secondBullet.sourceName}) and who owns the budget.`
     : topBullet && latestMemory
       ? `Discovery angle: Ask how "${cleanTopic(topBullet.text, 56)}" affects the open thread from ${formatMemoryRef(latestMemory)}.`
-      : latestMemory
+      : latestMemory && noted(latestMemory)
         ? `Discovery angle: Clarify blockers, decision owners, and target timing around "${cleanTopic(latestMemory.summary, 70)}".`
         : topBullet
           ? `Discovery angle: Uncover whether ${company} is resourcing "${cleanTopic(topBullet.text, 58)}" internally or looking for external partners.`
@@ -719,7 +549,7 @@ function expandCompassMemoryItems(hit: MantuCompassHit | null): PrepMemoryItem[]
 
 /**
  * Enriches a company intel brief with a 4-section Executive Pre-Call Dossier grounded in verified news
- * and local Second Brain / past meeting history. Returns null only when both news and local memory are empty.
+ * and saved past meetings. Returns null only when both news and local memory are empty.
  */
 export async function enrichBriefWithPrepDossier(input: PrepDossierInput): Promise<IntelBrief | null> {
   const cleanCompany = cleanText(input.brief?.company || input.company)
@@ -728,11 +558,7 @@ export async function enrichBriefWithPrepDossier(input: PrepDossierInput): Promi
   const [localMemory, compassHit] = await Promise.all([
     input.preloadedLocalMemory !== undefined
       ? Promise.resolve([...input.preloadedLocalMemory])
-      : findLocalMemoryContext({
-          company: cleanCompany,
-          meetingsRoot: input.meetingsRoot,
-          brainSearch: input.brainSearch
-        }),
+      : findLocalMemoryContext({ ...input, company: cleanCompany }),
     input.preloadedCompassHit !== undefined
       ? Promise.resolve(input.preloadedCompassHit)
       : input.mantuCompassLookup

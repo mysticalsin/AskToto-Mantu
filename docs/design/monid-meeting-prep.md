@@ -65,3 +65,7 @@ Typical cost per new external meeting (1 company + 1 attendee): **$0.015 to $0.0
 - **Pre-Brief Popup (`ExternalPreBriefPopup.tsx`)**: Preserves existing `--color-*` tokens (`--color-hair`, `--color-chip-wash`, `--color-ink`, `--color-ink-2`, `--color-ink-3`, `--color-accent-soft`, `--color-accent-text`). Optional `linkedinUrl`, `headline`, `seniority`, `pastRole` on attendees and optional `companySnapshot` strip (industry, headcount, tech highlights, latest LinkedIn post).
 - **Agenda (`AgendaView.tsx`)**: Adds a compact "Prep 360" button on meetings when Monid is configured, rendering an inline snapshot panel with attendee LinkedIn cards, company snapshot, and a "Save to Second Brain" button.
 - Zero raw hex literals (`scripts/check-color-literals.mjs` passes). Zero em dashes in user-facing copy.
+
+## Past conversations on the dossier
+
+A past conversation is a saved meeting about the company: its title, its date and what its notes say, in sentences. It is read the same way whether meetings are saved encrypted or not. Confidential meetings and recruiting calls stay out, and redaction applies. Records of the memory that belong to no meeting are not a source. A company with no meeting shows "No prior Mantu Intelligence history".
