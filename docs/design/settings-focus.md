@@ -94,6 +94,11 @@ and the quoted words are the ones on the screen.
 Every control the company locked carries the "Managed by your organization" chip at the control, not only the pill in
 the header. A picker that is dimmed because it is saving carries none.
 
+### Search
+
+Every section title and usual action is a keyword of the page that shows it; `settings-tabs.test.ts` fails when a new
+`<Section title>` has none.
+
 ## Tokens and type
 
 Only existing tokens (`var(--cl-*)`, `var(--color-ink-3)`) and the MF-48 sizes (`11px`, `12px`, `13px`). No new

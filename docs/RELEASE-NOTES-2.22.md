@@ -97,6 +97,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A shorter auto-delete window deletes the old meetings as soon as it is confirmed.
 - A setting the company locked says "Managed by your organization" also on the profile, custom instructions, microphone
   and appearance controls.
+- Settings search finds every section title and the usual actions, such as deleting everything, exporting your data,
+  importing existing history or finding the job description and CV fields.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
