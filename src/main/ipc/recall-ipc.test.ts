@@ -36,6 +36,7 @@ const mocks = vi.hoisted(() => ({
   scheduleRebuild: vi.fn(async () => {}),
   setMeetingPushMarker: vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true })),
   reingestAfterUnflag: vi.fn(async (..._a: unknown[]) => true),
+  updateIndex: vi.fn(async (..._a: unknown[]) => {}),
   onMemoryPartitionChange: vi.fn((_listener: (change: { from: string | null; to: string | null }) => void) => () => {})
 }))
 
@@ -63,11 +64,13 @@ vi.mock('../brain/ingest', () => ({
   acknowledgeMetadataEdit: mocks.acknowledgeMetadataEdit,
   meetingSourceVersion: mocks.meetingSourceVersion,
   exciseDeletedMeeting: mocks.exciseDeletedMeeting,
-  requestSourceRefresh: mocks.requestSourceRefresh
+  requestSourceRefresh: mocks.requestSourceRefresh,
+  updateIndex: mocks.updateIndex
 }))
 vi.mock('../brain/retract-meeting', () => ({
   retractMeeting: mocks.retractMeeting,
-  pendingRetractions: mocks.pendingRetractions
+  pendingRetractions: mocks.pendingRetractions,
+  pruneWarnings: (warnings: string[], needles: string[]) => warnings.filter((w) => !needles.some((n) => w.includes(n)))
 }))
 vi.mock('../brain/publish', () => ({
   publishAll: mocks.publishAll,
@@ -286,6 +289,19 @@ describe('recall IPC', () => {
       flagSaved: true,
       error: expect.stringContaining(join(dirs.brain, 'Second-Brain'))
     })
+  })
+
+  it('moves the brain to a new revision when a meeting is flagged confidential, so open dashboards reload', async () => {
+    const { handler } = setup()
+    mocks.retractMeeting.mockResolvedValueOnce({ complete: true, warningNeedles: ['a.md'] } as never)
+    expect(await handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })).toEqual({ ok: true })
+    const mutate = mocks.updateIndex.mock.calls[0]?.[1] as ((idx: object) => void) | undefined
+    const index = { revision: 1, warnings: ['a.md could not be read', 'other'] }
+    mutate?.(index)
+    expect(index).toEqual({ revision: 2, warnings: ['other'] })
+    expect(mocks.updateIndex.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.retractMeeting.mock.invocationCallOrder[0]
+    )
   })
 
   it('exports the decrypted copy through the shared export service', async () => {
