@@ -27,9 +27,14 @@ export type PastMeeting = {
   clickupPushedKey?: string
   nextStepsPushedKeys?: string[]
   recapEdited?: boolean
+  /** Set only for a saved typed chat (no recording to resume): its questions and answers. */
+  chat?: RecallReadResult['chat']
 }
 
-type PastMeetingMarkers = Pick<PastMeeting, 'crmPushedKey' | 'clickupPushedKey' | 'nextStepsPushedKeys' | 'recapEdited'>
+type PastMeetingMarkers = Pick<
+  PastMeeting,
+  'crmPushedKey' | 'clickupPushedKey' | 'nextStepsPushedKeys' | 'recapEdited' | 'chat'
+>
 
 /** The durable markers a meeting read carries, in the shape the snapshot stores. */
 export function pastMeetingMarkers(r: RecallReadResult): PastMeetingMarkers {
@@ -37,7 +42,8 @@ export function pastMeetingMarkers(r: RecallReadResult): PastMeetingMarkers {
     crmPushedKey: r.crmPushedKey,
     clickupPushedKey: r.clickupPushedKey,
     nextStepsPushedKeys: r.nextStepsPushedKeys,
-    recapEdited: r.recapEdited === true
+    recapEdited: r.recapEdited === true,
+    chat: r.chat
   }
 }
 

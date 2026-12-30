@@ -154,6 +154,21 @@ describe('LocalToolsSection', () => {
     expect(card.text()).toContain('Installed')
   })
 
+  it('says a program with an old key must be installed again, and a press installs it', async () => {
+    const api = createApi()
+    const status = makeMcpStatus(true, true)
+    status.clients[0] = { ...status.clients[0]!, outdated: true }
+    api.mcpStatus = vi.fn(async () => ({ ok: true as const, status }))
+    const card = track(mountComponent(LocalToolsSection, { api }))
+    await card.settle()
+
+    expect(textOf(buttonByText(card, 'Claude Code'))).toContain('Install again')
+    buttonByText(card, 'Claude Code').props.onClick()
+    await card.settle()
+    expect(api.mcpInstallClient).toHaveBeenCalledWith('claude-code')
+    expect(api.mcpUninstallClient).not.toHaveBeenCalled()
+  })
+
   it('toggles Phone Companion to reveal QR SVG and 6-digit PIN', async () => {
     const api = createApi()
     const card = track(mountComponent(LocalToolsSection, { api }))

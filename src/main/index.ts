@@ -189,7 +189,7 @@ import {
   resetProviderHealth,
   unhealthyProviders
 } from './llm/provider-health'
-import { markCliConnected, restoreCliLimits, withParkReason } from './llm/provider-park'
+import { markCliConnected, watchCliLimits, withParkReason } from './llm/provider-park'
 
 /** Wave 2 — session-scoped last successful failover hop for the one-shot UI chip. Never persisted. */
 let lastFailoverNotice: { from: string; to: string; at: number; reason: string } | null = null
@@ -1037,7 +1037,7 @@ import { isReadOnlyMcpKind, redactConnectorToken } from '@shared/brain-connector
 import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
 import { registerPipedreamConnectIpc } from './ipc/pipedream-connect-ipc'
 import { cancelActivePipedreamOAuth } from './mcp/pipedream-oauth'
-import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
+import { appendTimeSavedEvent, hashLoggedNames, summarizeTimeSaved } from './time-saved-log'
 import { estimateEmailSummaryMinutes, estimateNoteTakingMinutes, wordsFromTexts } from '@shared/time-saved-events'
 import { outlookWriteStatus, runConnectorWrite } from './features/connectors/connector-runtime'
 import {
@@ -8412,10 +8412,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       }
       // At boot (M2-0518, behind the first show): build the brain's match keys, connect the user's own signed-in CLI
       // (read-only detection, never an install), and when a CLI is connected warm its session.
+      const restoreCliLimits = watchCliLimits(join(app.getPath('userData'), 'cli-limits.json'), notifySettingsChanged)
       bootWork.run('warmCliSessions', async () => {
         void prewarmBrainMatchKeys(getSettings())
         if (await autoSelectCliSessions()) notifySettingsChanged()
-        await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'), Date.now(), notifySettingsChanged)
+        await restoreCliLimits()
         const s0 = getSettings()
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
@@ -8424,12 +8425,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       bootWork.run('retireCloudflareAiKey', () => void retireCloudflareAiKey().then(notifySettingsChanged))
+      bootWork.run('hashLoggedNames', () => void hashLoggedNames())
       applyBootOperatorEnvOverrides(app.getPath('userData'), getSettings, setSettings)
-      // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
-      // memory checks, but startup never provisions a model on the user's behalf.
+      // Local AI boot is readiness-only: it may warm a downloaded model, and never provisions one.
       {
-        // Warm only an eligible, downloaded model. Re-read opt-in and policy because either can change
-        // while provisioning is in flight. Startup never waits for this optional work.
+        // Only a downloaded model; opt-in and policy are read again, both can change. Startup never waits.
         const warmLocalIfReady = (): void => {
           try {
             const cur = getSettings()

@@ -925,7 +925,7 @@ export function BrainView({
               <div className="text-[11px] text-[color:var(--color-ink-2)]">
                 {data?.index.replayError
                   ? `A rebuild could not re-apply your saved corrections: ${data.index.replayError}`
-                  : 'The correction journal on this device was locked after a corruption was detected and preserved. Your prior corrections are safe in a preserved copy.'}
+                  : 'The file that holds your corrections is damaged. A copy of it is kept, and what it holds is not applied again.'}
               </div>
               {status?.corruptionBlocked && (
                 <button

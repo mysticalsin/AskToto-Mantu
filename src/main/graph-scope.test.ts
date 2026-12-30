@@ -1,10 +1,12 @@
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { wikiDir } from './brain/wiki-files'
+import { runnerLine } from './graph-outcome'
 import { removeStrayGraphCache } from './graph-scope'
 
 /** The parts of graphify the runner calls. Like the real one it reads GRAPHIFY_OUT once and keeps its cache there. */
@@ -30,6 +32,28 @@ beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), 'metis-graph-scope-'))
 })
 afterEach(() => rmSync(folder, { recursive: true, force: true }))
+
+describe('a run of the graph tool that fails', () => {
+  it.skipIf(!python)('says why on its last line, although it exits with 1', async () => {
+    mkdirSync(join(folder, 'lib', 'graphify'), { recursive: true })
+    for (const [name, text] of Object.entries(GRAPHIFY)) writeFileSync(join(folder, 'lib', 'graphify', name), text)
+    mkdirSync(join(folder, 'notes'))
+    const run = promisify(execFile)(
+      python!,
+      [
+        resolve('resources/graphify_runner.py'),
+        'build',
+        '--input',
+        join(folder, 'notes'),
+        '--out',
+        join(folder, 'out')
+      ],
+      { encoding: 'utf8', env: { ...process.env, PYTHONPATH: join(folder, 'lib') } }
+    )
+    await expect(run).rejects.toMatchObject({ code: 1 })
+    expect(JSON.parse(await runnerLine(run))).toEqual({ ok: false, error: 'No notes found to graph yet.' })
+  })
+})
 
 describe('the cache graphify keeps of the notes it read', () => {
   it.skipIf(!python)('is written beside the graph, not into the folder with the notes', () => {

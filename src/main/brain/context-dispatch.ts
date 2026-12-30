@@ -11,6 +11,7 @@ import type { Settings } from '@shared/ipc'
 import { contextRecord, quoteAsData } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import { areBrainContextRecordsCurrent, areBrainContextSourcesCurrent } from './context'
+import { ASKED_MAY_BE_MISSING } from './meeting-notes'
 import { brainContextForProvider, isBrainContextEnvelopeCurrent, staleBrainContextEnvelope } from './context-envelope'
 import type { BrainContextEnvelope, BrainContextOwner } from './context-envelope'
 import { MemoryServerRecordSchema, type MemoryServerRecord, type MemoryServerResult } from '../memory-server/contract'
@@ -24,6 +25,9 @@ export async function brainContextFilesCurrent(
   envelope: BrainContextEnvelope
 ): Promise<boolean> {
   const settings = getSettings()
+  // The fixed sentence about a named meeting holds nothing from disk, so there is nothing to prove.
+  if (envelope.block === ASKED_MAY_BE_MISSING)
+    return !envelope.sourceReferences.length && !envelope.recordFingerprints?.length
   // A block about the newest meetings rests on no record: its meeting sources prove it, and there must be one.
   return (
     (envelope.recordFingerprints?.length === 0 ||

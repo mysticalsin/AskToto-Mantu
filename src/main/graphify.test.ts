@@ -48,8 +48,11 @@ import {
   renderNativeGraphHtml,
   buildGraph,
   graphifyStatus,
-  scheduleRebuild
+  scheduleRebuild,
+  syncGraphFromBrain
 } from './graphify'
+import { writeGraph } from './brain/store'
+import { BrainGraphSchema } from '@shared/brain'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 
 // Graph shaped like real graphify output: each concept node is owned by ONE note (its source_file),
@@ -361,6 +364,21 @@ describe('a graph build that outlives a purge (T34)', () => {
     expect((await graphifyStatus()).hasGraph).toBe(true)
   })
 
+  it('a graph written from the meetings after a failed rebuild is not called the older one', async () => {
+    h.execFileImpl.mockImplementation(async (_file: string, args?: string[]) => ({
+      stdout: String(args?.[0]).endsWith('graphify_runner.py') ? '{"ok":false,"error":"made-up failure"}\n' : '',
+      stderr: ''
+    }))
+    expect((await buildGraph(false)).error).toBe('The graph could not be built. Select Rebuild now to try again.')
+
+    await writeGraph(
+      store.settings,
+      BrainGraphSchema.parse({ nodes: [{ id: 'meeting:a', type: 'meeting', label: 'A' }] })
+    )
+    expect(await syncGraphFromBrain(store.settings)).toBe(true)
+    expect((await graphifyStatus()).error).toBeNull()
+  })
+
   it('the first build is discarded too when the purge found nothing to remove', async () => {
     const build = buildGraph(false)
     await runnerStarted.promise
@@ -497,6 +515,90 @@ describe('a graph asked for while the disk does not say which meetings are confi
 
     expect(status.error).toContain('could not read which meetings are confidential')
     expect(status.building).toBe(false)
+    expect((await graphifyStatus()).error).toBe(status.error)
+    // Publishing builds from the wiki, which holds no confidential meeting.
+    store.settings = { ...store.settings, publishBrainPages: true }
+    expect((await graphifyStatus()).error).toBeNull()
     expect(h.execFileImpl.mock.calls.filter(([, args]) => String(args?.[0]).endsWith('graphify_runner.py'))).toEqual([])
+  })
+})
+
+describe('what stands in the way of a graph', () => {
+  let folder: string
+  const getPath = app.getPath as ReturnType<typeof vi.fn>
+  /** What Node gives for a program that exits with an error: the whole command and what the tool wrote. */
+  const failing = (how: { code?: number; killed?: boolean; stdout: string }): void => {
+    h.execFileImpl.mockImplementation(async (_file: string, args?: string[]) => {
+      if (!String(args?.[0]).endsWith('graphify_runner.py')) return { stdout: '', stderr: '' }
+      throw Object.assign(new Error(`Command failed: python3 ${args?.join(' ')}\n[graphify] chunk 1/1 failed`), how)
+    })
+  }
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-graphway-'))
+    getPath.mockImplementation((name: string) => join(folder, name))
+    ;(app as unknown as { getAppPath: () => string }).getAppPath = vi.fn(() => join(folder, 'app'))
+    store.settings = {
+      graphifyEnabled: true,
+      publishBrainPages: true,
+      meetingsFolder: join(folder, 'meetings'),
+      graphifyBackend: 'openai'
+    } as Settings
+    store.keys = { openai: 'sk-openai' }
+    store.allowed = ['openai']
+    h.execFileImpl.mockReset()
+  })
+  afterEach(() => {
+    const sandbox = process.env.ASKTOTO_TEST_SANDBOX_ROOT ?? '/tmp/asktoto-test-fallback'
+    getPath.mockImplementation((name: string) => join(sandbox, name === 'userData' ? 'userdata' : name))
+    store.locked = []
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  it('is said before the first press, and is gone once the settings allow a graph', async () => {
+    h.execFileImpl.mockResolvedValue({ stdout: '', stderr: '' })
+    store.settings = { ...store.settings, encryptTranscripts: true, publishBrainPages: false }
+    expect((await graphifyStatus()).error).toMatch(/Turn on "Publish meeting intelligence"/)
+    expect((await buildGraph(false)).error).toMatch(/Turn on "Publish meeting intelligence"/)
+    store.locked = ['publishBrainPages']
+    expect((await graphifyStatus()).error).toMatch(/Your organization turned "Publish meeting intelligence" off\.$/)
+
+    store.locked = []
+    store.settings = { ...store.settings, publishBrainPages: true }
+    expect((await graphifyStatus()).error).toBeNull()
+  })
+
+  it.each([
+    ['No notes found to graph yet.', /^There are no notes to build a graph from yet\.$/],
+    ['notes folder not found: /made-up/wiki', /^There are no notes to build a graph from yet\.$/],
+    ['extraction produced no nodes', /^The AI returned nothing the graph could be built from\./],
+    ['extraction failed (claude-cli): /made-up/a-private-title.md', /^The AI returned nothing the graph/],
+    ['graphify import failed: /made-up/site-packages', /^The knowledge-graph tool is installed but did not start\./]
+  ])('is read from the last line of a run that exits with 1: %s', async (error, sentence) => {
+    failing({ code: 1, stdout: `reading notes\n${JSON.stringify({ ok: false, error })}\n` })
+    const said = (await buildGraph(false)).error
+    expect(said).toMatch(sentence)
+    expect(said).not.toContain('/made-up')
+  })
+
+  it.each([
+    ['a run that ends without a word', { code: 1, stdout: '' }, 'The graph could not be built. Select Rebuild now'],
+    ['a last line that is no result', { code: 1, stdout: 'Segmentation fault' }, 'The graph could not be built.'],
+    ['a run stopped at its time limit', { killed: true, stdout: '{"ok":' }, 'Building the graph took too long']
+  ])('names no folder and no command: %s', async (_what, how, sentence) => {
+    failing(how)
+    const said = (await buildGraph(false)).error
+    expect(said).toContain(sentence)
+    expect(said).not.toMatch(/Command failed|graphify_runner|chunk/)
+  })
+
+  it('leaves nothing to say when the graph is then written from the meetings', async () => {
+    failing({ code: 1, stdout: '{"ok":false,"error":"extraction produced no nodes"}\n' })
+    await writeGraph(
+      store.settings,
+      BrainGraphSchema.parse({ nodes: [{ id: 'meeting:a', type: 'meeting', label: 'A' }] })
+    )
+    const status = await buildGraph(true)
+    expect(status.error).toBeNull()
+    expect(status.hasGraph).toBe(true)
   })
 })
