@@ -106,7 +106,8 @@ describe('store local-keystore migration', () => {
     writeFileSync(memos, 'sealed-under-the-old-key')
 
     const { archiveEncryptedProfile, setSettings } = await import('./store')
-    const archive = archiveEncryptedProfile()
+    const { setAsideSealedMemos } = await import('./profile-recovery-files')
+    const archive = await setAsideSealedMemos(archiveEncryptedProfile())
 
     expect(archive.files).toEqual(expect.arrayContaining(['secret-key.bin', 'settings.json', 'key-openai.bin']))
     expect(archive.files).toContain('.cloudflare-key-seeded')

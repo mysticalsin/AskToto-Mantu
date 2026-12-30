@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -64,20 +64,6 @@ describe('secrets — corrupt wrapped key recovery', () => {
     prepareFileKeyForWrite()
     expect(readFileSync(join(userData, 'secret-key.bin'))).toEqual(originalKey)
     expect(decryptSecret(encryptSecret('brain-data'))).toBe('brain-data')
-  })
-
-  it('mints no new key beside sealed voice memos, and does beside readable ones of an earlier version', async () => {
-    const memos = join(userData, 'metis-workflows', 'voice-memos.json')
-    mkdirSync(join(userData, 'metis-workflows'))
-    writeFileSync(memos, 'sealed-under-a-lost-key')
-    const { encryptSecret, resetSecretKeyCache, KeychainKeyRecoveryError } = await import('./secrets')
-    resetSecretKeyCache()
-
-    expect(() => encryptSecret('new memo')).toThrow(KeychainKeyRecoveryError)
-    expect(existsSync(join(userData, 'secret-key.bin'))).toBe(false)
-
-    writeFileSync(memos, '{"version":1,"memos":[]}')
-    expect(() => encryptSecret('new memo')).not.toThrow()
   })
 
   describe('D7-5 a zero-byte wrapped key file', () => {
