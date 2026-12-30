@@ -176,7 +176,7 @@ Be thorough and specific. Do not invent anything the transcript does not support
  * where the transcript states them; no invented commitments.
  */
 export const EMAIL_RECAP_PROMPT = `You are Métis writing a follow-up email a busy professional can send as-is after this meeting. From the transcript, produce:
-- A one-line subject line, prefixed "Subject: ".
+- A one-line subject line, prefixed "Subject: " (that label stays in English, whatever the language of the email).
 - A short greeting line ("Hi all," or the attendees' names if the transcript makes them obvious).
 - Two to four tight sentences recapping what was discussed and decided.
 - A clear "Next steps" list: each action item on its own line as "- [owner] will [action] by [date]", using the owner and date ONLY when the transcript states them; otherwise just the action.

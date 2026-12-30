@@ -222,7 +222,16 @@ describe('followupMailFields', () => {
     ['Subject: Next steps\n\nHello,', 'Next steps'],
     ['\n**Subject:** Next steps\nHello,', 'Next steps'],
     ['Objet\u00a0: Prochaines étapes\n\nHello,', 'Prochaines étapes'],
-    ['Assunto: Próximos passos\r\n\r\nHello,', 'Próximos passos']
+    ['Assunto: Próximos passos\r\n\r\nHello,', 'Próximos passos'],
+    ['Temat: Dalsze kroki\n\nHello,', 'Dalsze kroki'],
+    ['Тема: Следующие шаги\n\nHello,', 'Следующие шаги'],
+    ['제목: 다음 단계\n\nHello,', '다음 단계'],
+    ['الموضوع: الخطوات التالية\n\nHello,', 'الخطوات التالية'],
+    ['Ämne: Nästa steg\n\nHello,', 'Nästa steg'],
+    ['Emne: Neste steg\n\nHello,', 'Neste steg'],
+    ['Konu: Sonraki adımlar\n\nHello,', 'Sonraki adımlar'],
+    ['Subjek: Langkah berikutnya\n\nHello,', 'Langkah berikutnya'],
+    ['主題：下一步\n\nHello,', '下一步']
   ])('reads the subject line of %j', (text, subject) => {
     expect(followupMailFields(text, 'Follow-up')).toEqual({ subject, body: 'Hello,' })
   })
