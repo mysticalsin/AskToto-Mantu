@@ -20,8 +20,10 @@ import {
   selectActiveCalendarMeeting,
   setActiveMeetingContext
 } from './meeting-attendees-context'
+import { registerMeetingAttendeesIpc } from '../../ipc/meeting-attendees-ipc'
 import { noteCallWindowTitles, noteRecording, pinRecordingInvite } from '../../recording-invite'
 import type { CalendarEventWithAttendees } from '../../calendar'
+import { IPC } from '@shared/ipc'
 
 const NOW = Date.parse('2026-11-30T14:00:00Z')
 const MIN = 60_000
@@ -200,5 +202,30 @@ describe('refreshActiveMeetingAttendees and 1-on-1 safety invariant', () => {
     expect(activeSingleAttendeeName()).toBeNull()
     expect(resolveSingleAttendeeForLiveCluster('Speaker 1', 1)).toBeNull()
     noteRecording(false)
+  })
+})
+
+describe('invitees asked for by the page after a call', () => {
+  /** The handler as the app registers it; the calendar as of now already holds the next meeting. */
+  function ask(startedAt?: number): Promise<{ attendees: string[] }> {
+    const handlers = new Map<string, (event: unknown, startedAt?: number) => Promise<{ attendees: string[] }>>()
+    registerMeetingAttendeesIpc({
+      ipcMain: { handle: (channel: string, handler: never) => void handlers.set(channel, handler) },
+      assertMainWindow: () => {},
+      requireAuth: () => true,
+      refreshAttendees: async () => ({ operatorName: null, attendees: ['Orin Pell'] })
+    })
+    return handlers.get(IPC.meetingActiveAttendees)!(undefined, startedAt)
+  }
+
+  it('are those of the invite the recording is booked on, never of the meeting that runs now', async () => {
+    const startedAt = NOW + 10 * MIN
+    noteRecording(true, startedAt, startedAt)
+    pinRecordingInvite(startedAt, { operatorName: null, attendees: ['Sera Voss'], subject: 'Product sync' })
+    expect((await ask(startedAt)).attendees).toEqual(['Orin Pell'])
+    noteRecording(false)
+    expect((await ask(startedAt)).attendees).toEqual(['Sera Voss'])
+    // A recording without an invite names nobody.
+    expect((await ask(startedAt + 1)).attendees).toEqual([])
   })
 })

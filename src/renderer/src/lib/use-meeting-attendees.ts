@@ -25,31 +25,34 @@ function sameList(left: readonly string[], right: readonly string[]): boolean {
 }
 
 /**
- * Fetches active calendar meeting attendee display names while `active` is true,
+ * Fetches the invitees of the meeting recorded since `startedAt` (without it, of the meeting running now) while
+ * `active` is true,
  * syncing them into speaker voice memory for live spoken-address matching and returning
  * a reference-stable array for SpeakerNameChoices.
  */
-export function useMeetingAttendeeNames(active: boolean): readonly string[] {
-  const [attendees, setAttendees] = useState<readonly string[]>(EMPTY_ATTENDEES)
+export function useMeetingAttendeeNames(active: boolean, startedAt?: number): readonly string[] {
+  // Kept with the recording they were asked for: one page shows one meeting after another.
+  const [held, setHeld] = useState({ of: startedAt, names: EMPTY_ATTENDEES })
 
   useEffect(() => {
     if (!active) return
     if (typeof window === 'undefined') return
     const fetchAttendees = (
       window as unknown as {
-        toto?: { meetingActiveAttendees?: () => Promise<{ attendees?: string[] }> }
+        toto?: { meetingActiveAttendees?: (startedAt?: number) => Promise<{ attendees?: string[] }> }
       }
     ).toto?.meetingActiveAttendees
     if (typeof fetchAttendees !== 'function') return
 
     let cancelled = false
     const pull = (): void => {
-      void fetchAttendees()
+      void fetchAttendees(startedAt)
         .then((res) => {
           if (cancelled) return
           const next = cleanAttendeeList(res?.attendees)
           setLiveMeetingAttendees(next)
-          setAttendees((prev) => (sameList(prev, next) ? prev : next.length === 0 ? EMPTY_ATTENDEES : next))
+          const names = next.length === 0 ? EMPTY_ATTENDEES : next
+          setHeld((prev) => (prev.of === startedAt && sameList(prev.names, next) ? prev : { of: startedAt, names }))
         })
         .catch(() => undefined)
     }
@@ -59,7 +62,7 @@ export function useMeetingAttendeeNames(active: boolean): readonly string[] {
       cancelled = true
       clearInterval(timer)
     }
-  }, [active])
+  }, [active, startedAt])
 
-  return attendees
+  return active && held.of === startedAt ? held.names : EMPTY_ATTENDEES
 }

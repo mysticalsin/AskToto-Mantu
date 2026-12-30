@@ -27,20 +27,19 @@ export function collectReviewParticipants(
 
 /**
  * Compact participant chip for the Review metadata bar, combining named speakers from the transcript
- * with Outlook calendar invitation attendees for the active/just-ended meeting.
+ * with the Outlook invitees of the meeting just recorded. A meeting from History shows its speakers only.
  */
 export function ReviewParticipantsChip({
   lines,
-  isPastMeeting
+  isPastMeeting,
+  startedAt
 }: {
   lines: readonly TranscriptLine[]
   isPastMeeting?: boolean
+  startedAt?: number
 }): JSX.Element | null {
-  const invited = useMeetingAttendeeNames(!isPastMeeting)
-  const names = useMemo(
-    () => collectReviewParticipants(lines, isPastMeeting ? [] : invited),
-    [lines, invited, isPastMeeting]
-  )
+  const invited = useMeetingAttendeeNames(!isPastMeeting, startedAt)
+  const names = useMemo(() => collectReviewParticipants(lines, invited), [lines, invited])
   if (names.length === 0) return null
   const shown = names.slice(0, MAX_VISIBLE)
   const extra = names.length - shown.length

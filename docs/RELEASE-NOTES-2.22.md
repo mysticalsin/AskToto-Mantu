@@ -12,6 +12,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   the computer too slow for it, it can now step down to TinyASR for English and French, where it stepped to Whisper.
 
 ## Meetings
+- The page right after a call names only the people invited to the meeting you recorded, or nobody, never those of the
+  next meeting in your calendar.
+- With cloud speech chosen on a computer that has no account for it, Start listening now goes on with speech
+  recognition on this computer and says so, or says what to do. A company that allows cloud speech only never does.
 - On the computer's audio, a person heard far more faintly than the one before is picked up when they start after a
   short silence. A single short word, an answer that comes at once, or one after a cough or a click can still be
   missing. Your microphone works as before.
@@ -374,6 +378,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   organization".
 
 ## Set-up and the bar
+- After the four questions of the first start, set-up says that your answers are saved. It no longer speaks of
+  assistants, which no screen shows yet.
 - In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
   Settings can be reached.
 - With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.

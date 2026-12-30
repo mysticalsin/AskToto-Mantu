@@ -292,3 +292,30 @@ describe('the summary on screen after a speaker is renamed in the saved meeting'
     expect(setEdited).not.toHaveBeenCalled()
   })
 })
+
+describe('the invitees offered as names in a transcript', () => {
+  function open(file: string | null) {
+    const meetingActiveAttendees = vi.fn(async () => ({ attendees: ['Sera Voss'] }))
+    vi.stubGlobal('window', { toto: { meetingActiveAttendees } })
+    vi.useFakeTimers()
+    mountComponent(TranscriptDisclosure, {
+      file,
+      startedAt: 1_700_000_000_000,
+      speechLines: [],
+      open: true,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    return meetingActiveAttendees
+  }
+
+  it('are asked for by the start of the recording on the page after a call', () => {
+    expect(open(null)).toHaveBeenCalledWith(1_700_000_000_000)
+  })
+
+  it('are not asked for on a meeting opened from History', () => {
+    expect(open('2026-10-26-sync.md')).not.toHaveBeenCalled()
+  })
+})

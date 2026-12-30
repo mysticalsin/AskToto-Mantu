@@ -77,6 +77,9 @@ lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `
 "Back to Métis", which keeps it finished and returns to the app. Where sign-in is required and nobody is signed in,
 the button is not shown, because nothing can be saved then.
 
+The interview's words speak of the answers only ("Saving your answers.", "Your answers are saved"): it still makes
+three assistants, but no screen shows or uses them, so the set-up does not promise any.
+
 ## Component notes (moved from `OnboardingExperience.tsx`, G56)
 
 Métis onboarding as an EXPERIENCE: a six-act narrative per docs/ONBOARDING-EXPERIENCE.md, closed by Act 6 (Ready, MQA-283): hero, staged problem story, reveal, live environment-scan magic moment, personalization, [license, optional], appearance, Ready, finish (anatomy extracted from the Vibe Island reference: welcome, demo, config, vibe, license, ready).
