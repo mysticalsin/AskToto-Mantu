@@ -28,11 +28,13 @@ vi.mock('electron')
 const wiki = vi.hoisted(() => ({ fail: false, refuse: false }))
 const copies = vi.hoisted(() => ({ unreadable: 0 }))
 const silentReads = vi.hoisted(() => new Set<string>())
+const onRead = vi.hoisted(() => ({ tell: (_path: string): void => undefined }))
 vi.mock('../transcripts', async (orig) => {
   const real = await orig<typeof import('../transcripts')>()
   return {
     ...real,
     readSavedFile: (path: string): string => {
+      onRead.tell(path)
       if (silentReads.has(path)) throw Object.assign(new Error('no answer'), { code: 'EIO' })
       return real.readSavedFile(path)
     }
@@ -960,5 +962,38 @@ describe('forgetPerson and a first name that could mean something else', () => {
   it('still removes a name that starts a text', async () => {
     const texts = await forget('nadia-haddad', ['Nadia Haddad'], [['you', 'Nadia sends the recap']])
     expect(texts).toEqual([])
+  })
+})
+
+describe('forgetPerson over many meetings', () => {
+  it('reads each transcript once and gives the windows a turn on the way', async () => {
+    const files = Array.from({ length: 25 }, (_, i) => `2026-05-${String(i + 1).padStart(2, '0')}_090000-sync.md`)
+    for (const [i, file] of files.entries()) {
+      const day = file.slice(0, 10)
+      writeFileSync(join(folder, file), meetingMd(file, `${day}T09:00:00`))
+      const x = MeetingExtractionSchema.parse({ people: [{ name: i ? 'Dana Roe' : 'Nadia Haddad' }] })
+      x.source_file = file
+      x.date = day
+      if (!i) await mergeExtraction(s, x, ref(file, day))
+      await writeMeetingExtraction(s, slugify(file), x)
+    }
+    let turns = 0
+    let done = false
+    const tick = (): void => {
+      turns += 1
+      if (!done) setImmediate(tick)
+    }
+    setImmediate(tick)
+    const reads: Array<{ path: string; turn: number }> = []
+    onRead.tell = (path) => {
+      if (path.startsWith(folder) && path.endsWith('-sync.md')) reads.push({ path, turn: turns })
+    }
+    await forgetPerson(s, 'nadia-haddad')
+    done = true
+    onRead.tell = () => undefined
+    const absent = reads.filter((r) => !r.path.endsWith(files[0]))
+    expect(absent).toHaveLength(24)
+    // The windows got a turn within the walk over them.
+    expect(absent[20].turn).toBeGreaterThan(absent[1].turn)
   })
 })

@@ -24,7 +24,9 @@ import {
   clearFirstNames,
   counterpartNames,
   firstNameOf,
+  fold,
   makeMatcher,
+  nameWords,
   namesAlone,
   scrubAlone,
   scrubEntity,
@@ -166,6 +168,16 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   }
 }
 
+/** A turn for the windows after every few meetings or records: reading thousands in one go stops the whole app. The
+ *  entity lock is held, so nothing else writes them meanwhile. */
+function giveWay(): () => Promise<void> {
+  let done = 0
+  return async () => {
+    done += 1
+    if (done % 10 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
 /**
  * The meetings, by file, where the person's first name alone can only mean them, with the names for each: they took part
  * and nobody else there goes by it. None while a person record gives no answer: it may be somebody of that name.
@@ -174,36 +186,47 @@ async function firstNameMeetings(
   s: Settings,
   person: PersonEntity,
   own: ReadonlySet<string>,
-  isHers: Matcher
+  isHers: Matcher,
+  transcript: (x: MeetingExtraction) => string | undefined
 ): Promise<Map<string, { alone: Matcher; date: string; names: string[] }>> {
   const out = new Map<string, { alone: Matcher; date: string; names: string[] }>()
   const names = [...new Set([person.name, ...person.aliases].map(firstNameOf).filter((n) => n !== null))]
   if (names.length === 0) return out
-  const others: PersonEntity[] = []
+  const pause = giveWay()
+  // Only somebody with one of these words in their name can make it unclear.
+  const others: Array<{ names: string[]; files: Set<string>; named: Matcher }> = []
   const unread: StoredFile[] = []
   for (const other of listEntities(s, 'person')) {
+    await pause()
     if (own.has(other)) continue
     const record = readPerson(s, other)
-    if (!record) unread.push(['person', other])
-    else if (!isHers(record.name)) others.push(record)
+    if (!record) {
+      unread.push(['person', other])
+      continue
+    }
+    const called = [record.name, ...record.aliases]
+    if (isHers(record.name) || !called.some((n) => nameWords(n).some((w) => names.includes(fold(w))))) continue
+    others.push({ names: called, files: new Set(record.meetings.map((mt) => mt.file)), named: makeMatcher(called) })
   }
   if (await anyUnseen(s, unread)) return out
   const took = new Set(person.meetings.map((mt) => mt.file))
+  const userName = s.profile?.name ?? ''
   for (const fileSlug of listMeetingExtractions(s)) {
+    await pause()
     const x = readMeetingExtraction(s, fileSlug)
     if (!x?.source_file) continue
     const file = x.source_file
-    const transcript = transcriptOf(s, x)
-    const labels = transcript === undefined ? [] : counterpartNames(transcript)
+    const said = transcript(x)
+    const labels = said === undefined ? [] : counterpartNames(said)
     if (!took.has(file) && ![...x.people.map((p) => p.name), ...labels].some(isHers)) continue
-    const written = `${JSON.stringify(x)}\n${transcript ?? ''}`
-    const present = others.filter((o) => o.meetings.some((mt) => mt.file === file) || makeMatcher([o.name])(written))
-    const userName = s.profile?.name ?? ''
-    const meeting = { x, transcript, others: present.map((o) => o.name), isHers, userName }
-    const clear = clearFirstNames((w) => names.includes(w), meeting)
-    const meant = names.filter(clear)
+    const written = `${JSON.stringify(x)}\n${said ?? ''}`
+    const folded = fold(written)
+    if (!names.some((n) => folded.includes(n))) continue
+    const present = others.filter((o) => o.files.has(file) || o.named(written)).flatMap((o) => o.names)
+    const meeting = { x, transcript: said, others: present, isHers, userName }
+    const meant = names.filter(clearFirstNames((w) => names.includes(w), meeting))
     if (meant.length === 0) continue
-    const date = transcript === undefined ? '' : readMeetingFields(transcript).date
+    const date = said === undefined ? '' : readMeetingFields(said).date
     out.set(file, { alone: namesAlone((w) => meant.includes(w)), date, names: meant })
   }
   return out
@@ -260,7 +283,13 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   }
 
   // Read before anything is removed: who else was in a meeting is what says whether a first name is clear there.
-  const byFirstName = await firstNameMeetings(s, person, new Set([slug, id, ...tombIds]), m)
+  const transcripts = new Map<string, string | undefined>() // each is read, and decrypted, once
+  const transcript = (x: MeetingExtraction): string | undefined => {
+    const file = x.source_file ?? ''
+    if (!transcripts.has(file)) transcripts.set(file, transcriptOf(s, x))
+    return transcripts.get(file)
+  }
+  const byFirstName = await firstNameMeetings(s, person, new Set([slug, id, ...tombIds]), m, transcript)
   await addSuppressedFirstNames(
     s,
     [...byFirstName.values()].filter((meeting) => meeting.date)
@@ -268,14 +297,16 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
 
   // 2. Stored meeting extractions.
   const notRead: StoredFile[] = []
+  const pause = giveWay()
   for (const fileSlug of listMeetingExtractions(s)) {
+    await pause()
     const x = readMeetingExtraction(s, fileSlug)
     if (!x) {
       notRead.push(['meeting', fileSlug])
       continue
     }
     const alone = byFirstName.get(x.source_file ?? '')?.alone
-    const r = scrubExtractionOf(x, alone ? (t) => m(t) || alone(t) : m, transcriptOf(s, x))
+    const r = scrubExtractionOf(x, alone ? (t) => m(t) || alone(t) : m, transcript(x))
     if (r.items === 0) continue
     await writeMeetingExtraction(s, fileSlug, r.x)
     counts.extractions += 1
@@ -294,6 +325,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   for (const kind of KINDS) {
     for (const other of listEntities(s, kind)) {
       if (kind === 'person' && (other === slug || tombIds.includes(other))) continue
+      await pause()
       const e =
         kind === 'person' ? readPerson(s, other) : kind === 'account' ? readAccount(s, other) : readDeal(s, other)
       if (!e) {
@@ -302,11 +334,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
         continue
       }
       const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
-      const r = scrubEntity(kind, e, m, (record, tally) => {
-        let out = record
-        for (const [file, { alone }] of byFirstName) out = scrubAlone(out, alone, new Set([file]), tally)
-        return out
-      })
+      const r = scrubEntity(kind, e, m, (record, tally) => scrubAlone(record, byFirstName, tally))
       if (r.kept) unscrubbed = true
       for (const c of 'commitments' in r.e ? r.e.commitments : []) keptKeys.add(keyFp(c.text))
       for (const c of 'commitments' in e ? e.commitments : []) {

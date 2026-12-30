@@ -145,7 +145,7 @@ const capitalRuns = (text: string): Array<{ words: string[]; opens: boolean }> =
     opens: SENTENCE_START.test(run.input.slice(Math.max(0, run.index - 12), run.index))
   }))
 
-const nameWords = (name: string): string[] =>
+export const nameWords = (name: string): string[] =>
   (name.normalize('NFC').match(/[\p{L}\p{M}]+(?:-[\p{L}\p{M}]+)*/gu) ?? []).filter((w) => !TITLES.has(fold(w)))
 
 /** The first name a full name can be called by; null for a single word, a short one, or "Surname, First". */
@@ -289,15 +289,17 @@ export const tallyTotal = (t: ScrubTally): number => t.removed + t.blanked
 /**
  * The first-name rule on a record that gathers many meetings: only what came from the meetings in `clear` is looked at.
  */
-export function scrubAlone<T>(value: T, alone: Matcher, clear: ReadonlySet<string>, tally: ScrubTally): T {
-  const fromClear = (v: unknown): boolean =>
-    !!v &&
-    typeof v === 'object' &&
-    ['meeting', 'source_file', 'file'].some((k) => clear.has((v as Record<string, string>)[k]))
+export function scrubAlone<T>(value: T, clear: ReadonlyMap<string, { alone: Matcher }>, tally: ScrubTally): T {
+  const aloneFor = (v: unknown): Matcher | undefined => {
+    if (!v || typeof v !== 'object') return undefined
+    const of = v as Record<string, string>
+    return (clear.get(of.meeting) ?? clear.get(of.source_file) ?? clear.get(of.file))?.alone
+  }
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) {
       return v.flatMap((el) => {
-        if (!fromClear(el)) return [walk(el)]
+        const alone = aloneFor(el)
+        if (!alone) return [walk(el)]
         if (isMeetingRef(el)) return scrubDeep([el], alone, tally)
         if (!leafMentions(el, alone)) return [el]
         tally.removed += 1
@@ -305,7 +307,8 @@ export function scrubAlone<T>(value: T, alone: Matcher, clear: ReadonlySet<strin
       })
     }
     if (!v || typeof v !== 'object') return v
-    if (fromClear(v)) return scrubDeep(v, alone, tally)
+    const alone = aloneFor(v)
+    if (alone) return scrubDeep(v, alone, tally)
     return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, walk(val)]))
   }
   return walk(value) as T
