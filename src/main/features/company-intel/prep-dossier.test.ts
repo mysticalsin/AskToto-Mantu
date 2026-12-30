@@ -1,8 +1,9 @@
 import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IntelBriefSchema, type IntelBrief } from '@shared/live-coach/company-intel'
+import { useStorageForTests } from '../../infra/storage/meetings-storage'
 import { buildDeterministicDossier, enrichBriefWithPrepDossier } from './prep-dossier'
 
 const BANNED_WORDS_RE =
@@ -47,7 +48,10 @@ async function makeTempMeetingsDir(): Promise<string> {
   return dir
 }
 
+beforeEach(() => useStorageForTests())
+
 afterEach(async () => {
+  vi.restoreAllMocks()
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
     await rm(dir, { recursive: true, force: true })
@@ -429,5 +433,27 @@ describe('research is not history', () => {
     expect(said).not.toMatch(/Continue the thread|Pick up directly|Agent research/)
     expect(said).toContain('No prior Mantu Intelligence history on Contoso')
     expect(dossier.memoryContext).toHaveLength(1)
+  })
+
+  it('never opens a meeting that is only in the cloud', async () => {
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'dataless' as const])) }
+    })
+    const dir = await makeTempMeetingsDir()
+    await writeFile(join(dir, '2026-12-01_100000-a.md'), '# First\nContoso came up.', 'utf8')
+
+    expect(await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })).toBeNull()
+  })
+
+  it('stops reading older meetings once the lookup has taken too long', async () => {
+    const dir = await makeTempMeetingsDir()
+    await Promise.all(
+      Array.from({ length: 8 }, (_, i) => writeFile(join(dir, `2026-12-0${i + 1}_100000-standup.md`), 'Internal.'))
+    )
+    await writeFile(join(dir, '2026-09-02_100000-older.md'), '# Older\nContoso came up.', 'utf8')
+    let now = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000))
+
+    expect(await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })).toBeNull()
   })
 })

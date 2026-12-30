@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COMPANY_INTEL_IPC, type IntelTestReply } from '@shared/live-coach/company-intel'
 import { MeetingExtractionSchema } from '@shared/brain'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
@@ -9,6 +9,7 @@ import type { BriefResult } from '@shared/live-coach/brief'
 import { QA_CHANNELS } from '@shared/live-coach/qa'
 import { extractionSlug } from '../brain/inputs'
 import { writeMeetingExtraction } from '../brain/store'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { noteRecording } from '../features/live-coach/recording-session'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { bootstrapLiveCoach } from './live-coach-wiring'
@@ -431,6 +432,7 @@ describe('bootstrapLiveCoach', () => {
 
   describe('company intel prep dossier enrichment & caching', () => {
     const tempDirs: string[] = []
+    beforeEach(() => useStorageForTests())
     /** What the memory holds for a saved meeting once it has read it. */
     const stored = (meetingsFolder: string, file: string, category?: 'recruiting') =>
       writeMeetingExtraction(

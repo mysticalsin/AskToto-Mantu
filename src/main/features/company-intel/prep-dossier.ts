@@ -4,7 +4,7 @@
  * optionally refines the strategic bullets through a tightly bounded (3.5s) fast model call with strict
  * grounding checks and zero-throw fallback.
  */
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   shortDate,
@@ -20,6 +20,7 @@ import { isOpenAccountName } from '../../memory-partition/item-owner'
 import { extractRecapBody } from '../../brain/deterministic-extraction'
 import { noteSentences } from '../../brain/meeting-notes'
 import { decodeSavedMeetingAsync } from '../../transcripts'
+import { storageAt } from '../../infra/storage/meetings-storage'
 import { readMeetingFields } from '../meetings/meeting-document'
 
 /** How the saved meetings are read for one lookup. */
@@ -49,6 +50,8 @@ const MAX_DOSSIER_MEMORY_ITEMS = 8
 /** Newest first, until enough of them are about the company. */
 const MAX_MEETING_SCAN_FILES = 200
 const MAX_FILE_BYTES = 256 * 1024
+/** A company never met is looked for in every file: on a slow disk the lookup stops here with what it has. */
+const MAX_SCAN_MS = 4_000
 const READ_CONCURRENCY = 8
 const DEFAULT_LLM_TIMEOUT_MS = 3_500
 const MAX_SUMMARY_CHARS = 260
@@ -204,10 +207,10 @@ async function readMeetingMemory(
   read: PrepMeetingRead
 ): Promise<PrepMemoryItem | null> {
   try {
-    const path = join(root, name)
-    const info = await stat(path)
-    if (!info.isFile() || info.size === 0 || info.size > MAX_FILE_BYTES) return null
-    const decoded = await decodeSavedMeetingAsync(await readFile(path), false, path)
+    // The gateway never downloads a file that is only in the cloud: it answers without opening it.
+    const file = await storageAt(root).read(name, { maxBytes: MAX_FILE_BYTES })
+    if (file.status !== 'ok' || file.bytes.length === 0) return null
+    const decoded = await decodeSavedMeetingAsync(file.bytes, false, join(root, name))
     if (!decoded.ok) return null
     const parsed = parseMarkdownDocument(decoded.text, name)
     if (parsed.confidential) return null
@@ -216,7 +219,7 @@ async function readMeetingMemory(
     const redact = read.redact ?? ((text: string) => text)
     return {
       title: redact(parsed.title),
-      date: parsed.date ?? coachDay(info.mtime.toISOString()),
+      date: parsed.date ?? coachDay(new Date(file.version.mtimeMs).toISOString()),
       summary: clip(redact(notesSummary(decoded.text)), MAX_SUMMARY_CHARS),
       source: 'meeting'
     }
@@ -246,12 +249,14 @@ export async function findLocalMemoryContext(input: PrepMeetingRead & { company:
   if (cleanCompany.length < 2 || !root) return []
   const pattern = companyPattern(cleanCompany)
   const files = await listMeetingFiles(root)
+  const deadline = Date.now() + MAX_SCAN_MS
 
   const found: PrepMemoryItem[] = []
   for (let i = 0; i < files.length && found.length < MAX_MEMORY_ITEMS; i += READ_CONCURRENCY) {
     const batch = files.slice(i, i + READ_CONCURRENCY)
     const read = await mapLimited(batch, READ_CONCURRENCY, (name) => readMeetingMemory(root, name, pattern, input))
     found.push(...read.filter((item): item is PrepMemoryItem => item !== null))
+    if (Date.now() > deadline) break
   }
   found.sort((a, b) => dateSortKey(b.date).localeCompare(dateSortKey(a.date)))
 
