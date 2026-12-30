@@ -42,7 +42,13 @@ import {
   meetingTime
 } from './review/review-format'
 import { PassageNotFound, ReviewTranscript, reviewFiles } from './review/ReviewTranscript'
-import { draftWithFileOwners, savedLinesChanged, useOwedRecap, useReviewLines } from './review/useReviewLines'
+import {
+  draftWithFileOwners,
+  meetingName,
+  savedLinesChanged,
+  useOwedRecap,
+  useReviewLines
+} from './review/useReviewLines'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
@@ -241,7 +247,8 @@ export const Review = memo(function Review({
 }): JSX.Element {
   const askToConfirm = useConfirm()
   const [editingRecap, setEditingRecap] = useState(false)
-  const { note: carefulNote, lines, better, savedRecap } = useReviewLines(savedPath, liveLines, editingRecap, recap)
+  const reviewed = useReviewLines(savedPath, liveLines, editingRecap, recap)
+  const { note: carefulNote, lines, better, savedRecap, savedName } = reviewed
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -328,6 +335,7 @@ export const Review = memo(function Review({
   const shownRecap = displayedRecapText(editedRecap, recap?.text, isPastMeeting ? undefined : lines)
   const recapText = withSavedOwners(shownRecap, savedRecap) // owners the file gained once the voices were named
   const hasSummary = recapText.trim().length > 0
+  const named = meetingName(meetingMeta, savedName, recapText, startedAt) // for what is sent or exported
   const noSpeech = !emptyMeeting.canGenerate(lines)
   const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting, !!savedPath)
   const coldCallShowsEmpty =
@@ -539,7 +547,7 @@ export const Review = memo(function Review({
 
   // Editable follow-up draft: seeded from the streaming followupDraft.text until the user edits it, so
   // their edits never get clobbered by a late token — a fresh draft (new id) re-arms seeding.
-  const outlookDraftSubject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
+  const outlookDraftSubject = named.title ? `Follow-up: ${named.title}` : 'Follow-up'
   // startedAt is stable when a live meeting's savedPath arrives later; a regeneration id is not identity.
   const outlookDraftMeeting = startedAt
     ? `started:${startedAt}`
@@ -577,7 +585,7 @@ export const Review = memo(function Review({
     }
   }, [followupDraft?.text, followupEdited, outlookDraftMeeting, outlookDraftSubject, outlookDraftLifecycle])
 
-  const emailRecap = useEmailRecap(recapText, meetingMeta, startedAt, !!recap?.streaming)
+  const emailRecap = useEmailRecap(recapText, named, startedAt, !!recap?.streaming)
   const followupMail = useMailDraft()
   const [outlook, setOutlook] = useState<{ signedIn: boolean; canDraft: boolean } | null>(null)
   const [outlookNeedsSignIn, setOutlookNeedsSignIn] = useState(false)
@@ -623,14 +631,7 @@ export const Review = memo(function Review({
     }
   }, [crmTools, pushTool])
 
-  const crmPayload: CrmPayload = useMemo(
-    () => ({
-      title: meetingMeta?.title || 'Untitled meeting',
-      date: meetingMeta?.date || new Date(startedAt ?? Date.now()).toISOString(),
-      summary: recapText
-    }),
-    [meetingMeta?.title, meetingMeta?.date, recapText, startedAt]
-  )
+  const crmPayload: CrmPayload = { title: named.title || 'Untitled meeting', date: named.stamp, summary: recapText }
   // MQA-092: fold this meeting's DURABLE marker into the session memory the moment it is known. The Set
   // alone only survives until the app quits, and the push panel has no other recollection — reopen the
   // meeting tomorrow and the chip is armed again over a record the CRM already holds.
@@ -644,7 +645,8 @@ export const Review = memo(function Review({
   // ...and stamp a push that beat the meeting's own autosave, once the file finally exists. Guarded on
   // the fingerprint matching THIS payload, so a marker can never land on a different meeting's file.
   const activeCrmId = activeCrmConn?.id
-  const crmPayloadKey = crmPushKey(crmPayload, activeCrmId)
+  const pushRecord = { summary: recapText, startedAt }
+  const crmPayloadKey = crmPushKey(pushRecord, activeCrmId)
   useEffect(() => {
     if (!savedPath || pendingCrmMarker !== crmPayloadKey) return
     pendingCrmMarker = null
@@ -652,7 +654,7 @@ export const Review = memo(function Review({
   }, [savedPath, crmPayloadKey])
   // Not just `pushState.phase === 'sent'`: that memory dies with the component, and this meeting may have
   // been pushed earlier in the session — or in an earlier session (see pushedCrmPayloads / crm_pushed).
-  const crmPushed = crmPushDone(pushState.phase, crmPayload, activeCrmId)
+  const crmPushed = crmPushDone(pushState.phase, pushRecord, activeCrmId)
 
   const sendToCrm = async (): Promise<void> => {
     if (pushState.phase === 'sending') return
@@ -682,14 +684,14 @@ export const Review = memo(function Review({
       return
     }
     if (r.ok) {
-      markCrmPushed(payload, connectionId)
+      markCrmPushed(pushRecord, connectionId)
       setPushState({ phase: 'sent', error: null })
       // Durable half. Best-effort on purpose: the push itself already succeeded, and failing to write a
       // dedupe marker must never be reported as a failed push — the session memory above still covers
       // this run. `file` is captured before the await for the same reason payload is; with no file yet
       // (a live meeting whose autosave is still retrying) the marker is parked for the effect above.
-      if (file) void window.toto.recallSetCrmPushed(file, crmPushKey(payload, connectionId)).catch(() => {})
-      else pendingCrmMarker = crmPushKey(payload, connectionId)
+      if (file) void window.toto.recallSetCrmPushed(file, crmPushKey(pushRecord, connectionId)).catch(() => {})
+      else pendingCrmMarker = crmPushKey(pushRecord, connectionId)
     } else {
       setPushState({ phase: 'error', error: r.error || 'Push failed.' })
     }
@@ -771,11 +773,7 @@ export const Review = memo(function Review({
   }, [recapText, nextStepsOpen, nextStepsLoading, nextStepsSource, recap?.streaming])
 
   const nextStepDescription = (item: RecapExport['actionItems'][number]): string => {
-    const lines = [
-      item.text,
-      '',
-      `From meeting: ${meetingMeta?.title || 'Untitled meeting'} (${meetingMeta?.date || new Date(startedAt ?? Date.now()).toISOString()})`
-    ]
+    const lines = [item.text, '', `From meeting: ${named.title || 'Untitled meeting'} (${named.stamp})`]
     if (item.owner) lines.push(`Owner: ${item.owner}`)
     if (item.dueDateText) lines.push(`Mentioned due: ${item.dueDateText}`)
     return lines.join('\n')
@@ -828,7 +826,7 @@ export const Review = memo(function Review({
         if (!tool) continue
         const args = nextStepArgs(item, i, conn.id)
         const key = `${i}:${conn.id}`
-        if (nextStepPushed(stepStatus[key]?.phase ?? 'idle', conn.id, args)) continue
+        if (nextStepPushed(stepStatus[key]?.phase ?? 'idle', conn.id, args, startedAt)) continue
         setStepStatus((s) => ({ ...s, [key]: { phase: 'sending', error: null } }))
         let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
         try {
@@ -844,14 +842,14 @@ export const Review = memo(function Review({
           continue
         }
         if (r.ok) {
-          markNextStepPushed(conn.id, args)
+          markNextStepPushed(conn.id, args, startedAt)
           // Durable half (Q07, D4-6): the task exists, so recording it is best-effort and never a push failure.
           if (savedPath) {
             void window.toto
               .recallSetPushMarker(
                 savedPath.split(/[/\\]/).pop() || savedPath,
                 'next_steps_pushed',
-                nextStepPushKey(conn.id, args)
+                nextStepPushKey(conn.id, args, startedAt)
               )
               .catch(() => {})
           }
@@ -1024,7 +1022,7 @@ export const Review = memo(function Review({
       {/* Entities in this meeting (Task MI-3) — the moment-of-truth correction strip. Renders nothing
           until the meeting's extraction lands (and never when the brain is off), so it can't shift the
           layout for anyone else; dismissible; blocks no other Review interaction. */}
-      <ReviewEntityStrip file={confidentialFlag ? null : savedPath} title={meetingMeta?.title} />
+      <ReviewEntityStrip file={confidentialFlag ? null : savedPath} title={named.title} />
 
       {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
@@ -1170,7 +1168,7 @@ export const Review = memo(function Review({
               jsonCopied={jsonCopied}
               onExportJson={exportJson}
               pdfMarkdown={recapText}
-              pdfTitle={meetingMeta?.title}
+              pdfTitle={named.title}
               onEmail={emailRecap.canSend ? emailRecap.send : undefined}
             />
           )
@@ -1275,6 +1273,7 @@ export const Review = memo(function Review({
         startedAt={startedAt ?? 0}
         savedPath={savedPath}
         meetingTitle={meetingMeta?.title ?? null}
+        sentTitle={named.title ?? null}
         coach={coach}
         onOpenTranscript={() => setTranscriptOpen(true)}
       />
@@ -1439,7 +1438,7 @@ export const Review = memo(function Review({
                   {outlookDraftLocalError || outlookDraftSession.error}
                 </div>
               )}
-              <FollowupFooter title={meetingMeta?.title} />
+              <FollowupFooter title={named.title} />
             </div>
           ) : (
             <TextButton icon={Sparkles} onClick={onGenerateFollowup}>
@@ -1698,7 +1697,7 @@ export const Review = memo(function Review({
                           const args = nextStepArgs(item, i, conn.id)
                           const key = `${i}:${conn.id}`
                           const status = stepStatus[key]
-                          const done = nextStepPushed(status?.phase ?? 'idle', conn.id, args)
+                          const done = nextStepPushed(status?.phase ?? 'idle', conn.id, args, startedAt)
                           return (
                             <div
                               key={key}

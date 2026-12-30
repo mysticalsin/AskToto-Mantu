@@ -26,6 +26,8 @@ export interface ImportJobView {
   createdAt: number
   updatedAt: number
   queuePosition?: number
+  /** Set by the page on a saved import that waits because Métis closed, not because a policy holds it. */
+  restartHeld?: boolean
 }
 
 /** Main-owned, content-free view of recoverable jobs and policy-held checkpoint identities. */

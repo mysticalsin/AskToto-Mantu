@@ -15,14 +15,11 @@ import { ImportQueueSection } from ${modulePath('components/ImportQueueSection.t
 import { useImportQueue } from ${modulePath('components/useImportQueue.ts')}
 
 let policyBlocked = true
+let heldJobIds = ['held-job']
 const settingsListeners = new Set()
-const heldJob = {
-  jobId: 'held-job', title: 'Saved import', state: 'policy-held', cursor: 0,
-  totalChunks: 0, pct: null, createdAt: 0, updatedAt: 0
-}
 window.toto = {
   importJobsList: async () => ({
-    jobs: [], policyBlocked, heldJobIds: ['held-job'], policyHeldJobIds: ['held-job'],
+    jobs: [], policyBlocked, heldJobIds, policyHeldJobIds: ['held-job'],
     inventoryOverflow: false, policyHoldOverflow: false
   }),
   onSettingsChanged: (listener) => { settingsListeners.add(listener); return () => settingsListeners.delete(listener) },
@@ -33,7 +30,7 @@ function Probe() {
   const refreshList = useCallback(() => {}, [])
   const queue = useImportQueue(refreshList)
   return createElement(ImportQueueSection, {
-    jobs: [heldJob], policyBlocked: queue.policyBlocked, policyHeldJobIds: queue.policyHeldJobIds,
+    jobs: queue.jobs, policyBlocked: queue.policyBlocked, policyHeldJobIds: queue.policyHeldJobIds,
     inventoryOverflow: queue.inventoryOverflow, policyHoldOverflow: queue.policyHoldOverflow,
     error: queue.error, assets: queue.assets, dragOver: queue.dragOver,
     onCancel: queue.cancel, onResume: queue.resume, onDismiss: queue.dismiss, onOpenMeeting: () => {}
@@ -44,6 +41,14 @@ flushSync(() => root.render(createElement(Probe)))
 window.__summaryOnly = {
   restorePolicy() {
     policyBlocked = false
+    for (const listener of settingsListeners) listener()
+  },
+  addImportPausedByClosing() {
+    heldJobIds = ['held-job', 'closed-job']
+    for (const listener of settingsListeners) listener()
+  },
+  blockAgain() {
+    policyBlocked = true
     for (const listener of settingsListeners) listener()
   },
   unmount() { root.unmount() }
@@ -110,5 +115,28 @@ describe('summary-only import UI follows trusted settings changes', () => {
         page.getByText('Saved imports paused while your organization’s summary-only policy was active').isVisible()
       )
       .toBe(true)
+  })
+
+  it('says on each row why its saved import is paused', async () => {
+    await page.evaluate(() =>
+      (
+        window as unknown as { __summaryOnly: { addImportPausedByClosing(): void } }
+      ).__summaryOnly.addImportPausedByClosing()
+    )
+    const rows = (text: string): Promise<number> => page.getByText(text, { exact: true }).count()
+    await expect.poll(() => rows('Paused after the app restarted')).toBe(1)
+    expect(await rows('Import paused by policy')).toBe(1)
+    expect(await rows('Choose Resume to continue.')).toBe(1)
+    expect(await page.getByText('Saved imports are paused after the app restarted').count()).toBe(1)
+    expect(await page.getByText('Saved imports paused while your organization’s').count()).toBe(1)
+  })
+
+  it('does not ask for Resume while the policy holds every import', async () => {
+    await page.evaluate(() =>
+      (window as unknown as { __summaryOnly: { blockAgain(): void } }).__summaryOnly.blockAgain()
+    )
+    const rows = (text: string): Promise<number> => page.getByText(text, { exact: true }).count()
+    await expect.poll(() => rows('Import paused by policy')).toBe(2)
+    expect(await rows('Choose Resume to continue.')).toBe(0)
   })
 })

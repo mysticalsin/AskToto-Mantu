@@ -70,6 +70,11 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Editing a decision, a question, an action or the meeting notes starts with the caret after the text.
 - Back from a meeting returns to the same place in History, with "Show all" as it was.
 - On a Mac, the line about voice names says "this Mac".
+- A meeting pushed to the CRM or to a task list still shows as pushed after a restart or a rename. One pushed with an
+  earlier version may be offered once more.
+- Right after a call, what goes to the CRM, a task list, mail or PDF carries the saved meeting's title and date.
+- A saved import paused because Métis closed says so on its row. Only an import your organization holds says "policy".
+- History opened right after a restart now lists the saved imports as soon as they are found.
 
 ## Answers
 - A question can name a saved meeting by its title, its week or its date ("last week's", "on December 16"), and its

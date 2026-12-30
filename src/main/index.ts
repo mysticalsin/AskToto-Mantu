@@ -8665,7 +8665,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       const recoverImports = (): Promise<unknown> | undefined =>
         scheduleImportRecovery({
           signedIn: requireAuth,
-          recover: () => importJobs?.recover() ?? Promise.resolve(),
+          recover: () => (importJobs?.recover() ?? Promise.resolve()).then(notifySettingsChanged), // lists re-read
           timers: backgroundTimers,
           pending: importRecoverRetry,
           warn: (message, error) => mainLog.warn(message, error),

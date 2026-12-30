@@ -145,6 +145,28 @@ describe('recall — language tags round-trip through save → recallRead', () =
     expect((await recallRead(file)).durationMs).toBeUndefined()
   })
 
+  // What the page's memory of a push is made of: review-push-memory.test.ts goes on from these three.
+  it('gives back the start, the summary and the marker of a CRM push', async () => {
+    const startedAt = 1_700_000_000_000
+    setMeetingMark(startedAt, { t: startedAt + 5_000, note: 'budget' })
+    const file = basename(
+      await saveMeeting(testSettings, {
+        title: 'Synthetic push check',
+        mode: 'meeting',
+        startedAt,
+        recap: '## Overview\r\nPrice the pilot.\r\n',
+        lines: [{ t: startedAt, speaker: 'unknown', text: 'Synthetic speech.' }]
+      })
+    )
+    resetMeetingMarks()
+    expect((await setMeetingCrmPushed(testSettings, file, '1abc9z')).ok).toBe(true)
+    const read = await recallRead(file)
+    expect(read).toMatchObject({ startedAt, crmPushedKey: '1abc9z' })
+    expect(read.recap?.replaceAll('\r\n', '\n')).toMatch(
+      /^## Overview\nPrice the pilot\.\n+## Marked moments\n+- \d\d:\d\d:\d\d: budget$/
+    )
+  })
+
   it('re-derives lang on reparse so formatTranscript re-emits the same switch markers', async () => {
     const t0 = 1_700_000_000_000
     const meeting: SaveMeeting = {
