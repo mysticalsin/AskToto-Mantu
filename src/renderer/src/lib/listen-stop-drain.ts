@@ -115,7 +115,7 @@ const NOT_A_PROBLEM = new Set([
 ])
 
 export const MIC_WAS_UNAVAILABLE =
-  'Nothing was transcribed because the microphone could not be opened. Allow microphone access for Métis, then start Listen again.'
+  'Nothing was transcribed because the microphone could not be opened. Check that a microphone is connected, free and allowed for Métis, then start Listen again.'
 const MIC_WAS_LOST =
   'Nothing was transcribed because microphone input stopped. Check your microphone, then start Listen again.'
 const NOT_HEARD = `Nothing was heard. Check the call volume and that ${

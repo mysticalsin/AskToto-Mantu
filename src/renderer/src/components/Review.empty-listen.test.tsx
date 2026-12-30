@@ -1024,6 +1024,8 @@ describe('Review after Stop, when a live note was the last thing Listen said', (
     const open = vi.fn(async () => undefined)
     Object.assign((globalThis as unknown as { window: { toto: object } }).window.toto, { openPermissionSettings: open })
     expect(host.textContent).toContain('Nothing was transcribed because the microphone could not be opened.')
+    // The same note covers a missing or busy microphone, so the next step names those too.
+    expect(host.textContent).toContain('Check that a microphone is connected, free and allowed for Métis')
     expect(host.textContent).not.toContain('Listening to system audio only')
     await act(async () => {
       named(host, 'Open Microphone settings')?.click()
