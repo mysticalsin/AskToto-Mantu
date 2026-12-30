@@ -20,13 +20,13 @@ export function parseRememberIntent(turn: string): RememberIntent | null {
   const t = turn.trim()
   if (t.length < 6 || t.length > USER_MEMORY_TEXT_MAX_CHARS || /[\r\n?]/.test(t)) return null
 
-  const working =
-    /^(?:please\s+)?(?:remember\s+(?:that\s+)?)?(?:i(?:'|’)m|i am)\s+(?:currently\s+)?working\s+on\s+(.+)$/i.exec(t)
-  const said = /^(?:please\s+)?(?:remember\s+(?:that\s+)?)?my\s+(?:current\s+)?project\s+is\s+(.+)$/i.exec(t)?.[1]
-  // "My project is late" describes it. Only a name counts: "called X", or words that start with a capital.
+  const said =
+    (/^(?:please\s+)?(?:remember\s+(?:that\s+)?)?(?:i(?:'|’)m|i am)\s+(?:currently\s+)?working\s+on\s+(.+)$/i.exec(t) ??
+      /^(?:please\s+)?(?:remember\s+(?:that\s+)?)?my\s+(?:current\s+)?project\s+is\s+(.+)$/i.exec(t))?.[1]
+  // "I'm working on it" and "my project is late" are remarks. Only a name counts: "called X", or a leading capital.
   const named =
     said && (/^(?:called|named)\s+(.+)$/i.exec(said)?.[1] ?? (/^(?:(?:the|a|an)\s+)?\p{Lu}/u.test(said) ? said : ''))
-  const project = stripEnd(working?.[1] ?? named ?? '')
+  const project = stripEnd(named ?? '')
   if (project) return { kind: 'project-context', text: `Working on ${project}` }
 
   const callMe = /^(?:please\s+)?call\s+me\s+(.+)$/i.exec(t)
