@@ -150,6 +150,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When no source could be asked about a company, Prep a meeting and "Show the brief" say so.
 - When news sources cannot be reached, Prep a meeting and "Show the brief" name them instead of reporting that nothing
   was found.
+- Métis keeps no recording of a finished dictation. The words stay only if "Remember what I dictate" is on. The switch
+  "Recover interrupted clips" is gone.
 - Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
   signed out, and both shortcuts stay on.
 - Quick voice memos, also the ones from your phone, are saved encrypted. Earlier ones are encrypted after the next start.

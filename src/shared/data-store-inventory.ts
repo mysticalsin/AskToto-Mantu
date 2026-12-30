@@ -239,14 +239,14 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'dictation-assist',
-    label: 'Interrupted dictation clip recovery and local voice insights',
+    label: 'Local voice insights (counts only, never words)',
     dataClass: 'dictation',
     location: 'user-data',
     encryptedAtRest: 'never',
     scope: 'device',
     exportable: false,
     phase: 2,
-    recreatedBy: ['dictation recovery', 'voice insights'],
+    recreatedBy: ['voice insights'],
     names: ['dictation-recovery', 'dictation-insights'],
     owner: 'lifecycle/dictation-assist-wiring.ts',
     paths: ['dictation-recovery', 'dictation-insights']

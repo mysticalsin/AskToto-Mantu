@@ -7,7 +7,6 @@
 import type { DictationPolishLevels, SmartLinkRule, VoiceSnippetRule } from '@shared/dictation-options'
 import type { DictationTarget } from '../desktop-contract'
 import type { AudioHealthMetrics, AudioHealthMonitor } from './audio-health'
-import type { ClipRecoveryStore } from './clip-recovery'
 import type { DictationPipelineOptions } from './dictation-pipeline'
 import type { BoundTarget } from './dictation-ports'
 import type { MediaAutoPauseController } from './media-auto-pause'
@@ -24,7 +23,6 @@ export interface DictationAssistSettings {
   readonly emailSignOff?: string
   readonly smartLinks?: readonly SmartLinkRule[]
   readonly voiceSnippets?: readonly VoiceSnippetRule[]
-  readonly clipRecovery?: boolean
   readonly voiceInsights?: boolean
   readonly autoLists?: boolean
 }
@@ -34,9 +32,7 @@ export interface DictationAssistPorts {
   readonly audioHealth?: Pick<AudioHealthMonitor, 'analyzeFrame' | 'reset'>
   readonly onAudioHealth?: (metrics: AudioHealthMetrics) => void
   readonly voiceInsights?: Pick<VoiceInsightsStore, 'recordUtterance'>
-  readonly clipRecovery?: Pick<ClipRecoveryStore, 'beginCapture' | 'completeCapture'>
   readonly contactsIndex?: Pick<ContactsNameIndex, 'list'>
-  readonly readTurnAudio?: () => Uint8Array | undefined
   readonly readSurrounding?: () => SurroundingContext | null
   readonly readSettings?: () => DictationAssistSettings | undefined
 }
@@ -78,11 +74,6 @@ export function assistOnListening(ports: DictationAssistPorts | undefined, ctx: 
   const cfg = safeSettings(ports)
   if (cfg?.mediaAutoPause === true && ports.mediaAutoPause) {
     void ports.mediaAutoPause.pauseIfPlaying().catch(() => undefined)
-  }
-  if (cfg?.clipRecovery !== false && ports.clipRecovery) {
-    void ports.clipRecovery
-      .beginCapture(ctx.turnId, { language: ctx.language, appName: ctx.appId })
-      .catch(() => undefined)
   }
 }
 
@@ -175,22 +166,6 @@ export function assistOnDelivered(
   if (!ports || !ctx) return
   const cfg = safeSettings(ports)
   const durationMs = Math.max(0, nowMs - ctx.startedAtMs)
-  if (cfg?.clipRecovery !== false && ports.clipRecovery) {
-    let audioBuffer: Uint8Array | undefined
-    try {
-      const wav = ports.readTurnAudio?.()
-      if (wav && wav.byteLength > 0) audioBuffer = wav
-    } catch {
-      /* fail-open */
-    }
-    void ports.clipRecovery
-      .completeCapture(ctx.turnId, {
-        transcript: text,
-        durationMs,
-        ...(audioBuffer ? { audioBuffer } : {})
-      })
-      .catch(() => undefined)
-  }
   if (cfg?.voiceInsights !== false && ports.voiceInsights) {
     const words = countSpokenWords(text)
     if (words > 0) {

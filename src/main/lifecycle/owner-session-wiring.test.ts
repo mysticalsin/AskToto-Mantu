@@ -133,8 +133,6 @@ describe('owner session wiring', () => {
       IPC.appendMeetingJournal,
       ...Object.values(MEETING_AUDIO_IPC),
       ...Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }),
-      DICTATION_ASSIST_IPC.listRecoverableClips,
-      DICTATION_ASSIST_IPC.retranscribeLastClip,
       DICTATION_ASSIST_IPC.getVoiceInsights,
       DICTATION_ASSIST_IPC.transformSelection,
       ARTIFACT_IPC.forTurn,

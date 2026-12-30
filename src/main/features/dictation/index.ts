@@ -63,7 +63,6 @@ export {
   installDictationAssist,
   type DictationAssistBundle
 } from './dictation-assist-registry'
-export { decodePcm16Wav, encodePcm16Wav } from './dictation-pcm-wav'
 export { onCorrectionLearned, onDictionaryChanged, type LearnedCorrection } from './dictation-dictionary-changed'
 export { createMemoryKeyring, type DictationKeyCustody, type MemoryKeyring } from './dictation-memory-crypto'
 export {
@@ -108,17 +107,6 @@ export {
   isSafeSmartLinkUrl,
   type SmartLinksAndSnippetsOptions
 } from './smart-links'
-export {
-  ClipRecoveryStore,
-  CLIP_RECOVERY_TTL_MS,
-  MAX_RECOVERY_CLIPS,
-  type ClipCaptureMeta,
-  type ClipRecoveryStoreOptions,
-  type RecoverableClip,
-  type RecoverableClipStatus,
-  type RetranscribeClipOptions,
-  type RetranscribeClipResult
-} from './clip-recovery'
 export {
   VoiceInsightsStore,
   TYPING_BASELINE_WPM,

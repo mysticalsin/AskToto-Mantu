@@ -1,3 +1,6 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { InputSessionLease } from '@shared/input-session'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS, voiceChordMask } from '@shared/voice-actions-settings'
@@ -9,9 +12,13 @@ import type { DictationTarget } from '../desktop-contract'
 import { DICTATION_STATUS_IPC, DictationStatusSchema } from '@shared/dictation-status'
 import { DICTATION_REASON_COPY } from './dictation-status'
 import { createDictationRuntime, type DictationRuntimeDeps } from './dictation-runtime'
+import { bootstrapDictationAssist } from '../../lifecycle/dictation-assist-wiring'
+import { installDictationAssist } from './dictation-assist-registry'
+import type { DictationCaptureHost, DictationCaptureSink } from './dictation-capture-port'
 import type { DictationHostPorts } from './dictation-ports'
 
 vi.mock('../../logger', () => ({ auditLog: vi.fn() }))
+vi.mock('../../lifecycle/command-speech-wiring', () => ({ transcribeCommandSpeech: vi.fn() }))
 // The helper gateway is replaced: no test here ever spawns the real metis-mac-helper.
 const helper = vi.hoisted(() => ({ present: false, run: vi.fn(async (): Promise<unknown> => null) }))
 vi.mock('../../mac-helper', () => ({
@@ -854,5 +861,73 @@ describe('dictation runtime: the recognizer is released after the burst', () => 
     open!()
     await flush()
     expect(ensure.mock.calls.length).toBe(armedCalls)
+  })
+})
+
+describe('dictation runtime: nothing of a finished dictation stays on this computer', () => {
+  it('keeps no recording and no text once the words are delivered, with remembering off', async () => {
+    vi.useRealTimers()
+    const userData = mkdtempSync(join(tmpdir(), 'metis-dictation-disk-'))
+    installDictationAssist(
+      bootstrapDictationAssist({
+        ipcMain: { handle: vi.fn() },
+        authorizeSender: vi.fn(),
+        requireAuth: () => true,
+        userDataPath: () => userData,
+        readSettings: () => null
+      })
+    )
+    let sink: DictationCaptureSink | undefined
+    const begin = vi.fn()
+    const capture: DictationCaptureHost = {
+      attach: (s) => void (sink = s),
+      begin,
+      end: () => undefined,
+      busy: () => false,
+      canShow: () => true,
+      show: () => undefined,
+      configure: () => undefined,
+      dispose: () => undefined
+    }
+    const insert: DictationHostPorts['insertion']['insert'] = async (req) => ({
+      outcome: 'verified',
+      evidenceId: 'ev-1',
+      receipt: {
+        operationId: req.args.operationId,
+        targetFingerprint: req.args.targetFingerprint,
+        textHash: req.args.textHash,
+        argsHash: req.argsHash
+      }
+    })
+    const h = setup({
+      capture,
+      ports: {
+        target: { captureTarget: async () => ({ kind: 'target', target: target() }) },
+        insertion: { insert }
+      }
+    })
+    try {
+      h.runtime.start()
+      h.wiring().onChordEvent?.(armed)
+      await vi.waitFor(() => expect(begin).toHaveBeenCalled())
+      sink!.capturing('turn-a')
+      sink!.onAudioFrame?.(new Float32Array(1600).fill(0.2))
+      h.wiring().onChordEvent?.({ type: 'released', reason: 'release' })
+      sink!.transcript('turn-a', 'send the quarterly figures on friday')
+      await vi.waitFor(() => expect(h.runtime.snapshot().state).toBe('done'))
+      const counts = join('dictation-insights', 'voice-insights.json')
+      await vi.waitFor(() => expect(existsSync(join(userData, counts))).toBe(true))
+      await new Promise((resolve) => setTimeout(resolve, 300))
+
+      const files = readdirSync(userData, { recursive: true, encoding: 'utf8' }).filter((name) =>
+        statSync(join(userData, name)).isFile()
+      )
+      expect(files).toEqual([counts])
+      expect(readFileSync(join(userData, counts), 'utf8')).not.toContain('quarterly')
+    } finally {
+      h.runtime.dispose()
+      installDictationAssist(null)
+      rmSync(userData, { recursive: true, force: true })
+    }
   })
 })

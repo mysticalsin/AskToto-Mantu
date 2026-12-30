@@ -343,7 +343,6 @@ export const TABS: SettingsTab[] = [
       'continuous hands-free (hotmic)',
       'fact-guarded ai polish',
       'transform highlighted text',
-      'recover interrupted clips',
       'voice insights',
       'spell known names correctly',
       ...AUDIO_ENGINE_KEYWORDS

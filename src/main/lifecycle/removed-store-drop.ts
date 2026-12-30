@@ -1,6 +1,6 @@
 /**
- * Deletes leftover files from the removed Microsoft 365 research connector, link handoff, routines and
- * suggestion cards. Other files in the same folder, including routine-notes, are left alone. A bad root
+ * Deletes leftover files from the removed Microsoft 365 research connector, link handoff, routines,
+ * suggestion cards and other retired features. Other files in the same folder, including routine-notes, are left alone. A bad root
  * or a file that cannot be removed does not throw: the next launch tries again.
  */
 import { rm } from 'node:fs/promises'
@@ -17,7 +17,7 @@ const FILES = [
   'key-mcp-plane-refresh.bin',
   'key-mcp-plane-client.bin'
 ] as const
-const DIRS = ['routines', 'suggestions'] as const
+const DIRS = ['routines', 'suggestions', 'dictation-recovery'] as const
 
 export async function dropRemovedConnectorStores(root: string): Promise<void> {
   if (typeof root !== 'string' || root.trim() === '') return

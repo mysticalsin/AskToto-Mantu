@@ -41,7 +41,7 @@ export interface DictationCaptureSink {
   nothing(turnId: string, reason: DictationCaptureEmpty): void
   /** The person (Escape) or the system (the focused app changed) asked to abandon the turn. */
   abandon(why: 'escape' | 'focus'): void
-  /** Live 16 kHz mono PCM frame for audio health monitoring and crash-recovery clip buffering. */
+  /** Live 16 kHz mono PCM frame for audio health monitoring. */
   onAudioFrame?(samples: Float32Array): void
   /** Interactive HUD button click (whisper undo, language, sliver actions). */
   onHudAction?(action: HudActionKind, id?: string): void

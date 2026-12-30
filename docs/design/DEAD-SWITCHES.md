@@ -8,4 +8,5 @@ Rule: a control works, or it is not shown. Values a person saved earlier stay on
 - **Webhooks and voice routes**: removed. Nothing fired them, and there was no per-hook switch to agree to sending meeting data. Stored hooks and secrets are untouched.
 - **Delete all my data**: the description names conversations, assistants and remembered preferences, which it now removes.
 - **Smart auto-stop**: the row no longer says "audio ends".
+- **Recover interrupted clips** (Settings, Speak to Text, Smart dictation): removed. No screen used it. Métis keeps no recording of a finished dictation. A saved or company value of `clipRecovery` is still accepted and does nothing.
 - **Import audio command**: a failure opens History and shows why.

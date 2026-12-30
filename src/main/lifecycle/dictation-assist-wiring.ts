@@ -1,24 +1,21 @@
 /**
- * Lifecycle wiring for dictation assist capabilities (R8, R9, R13, R15, R16).
+ * Lifecycle wiring for dictation assist capabilities (R8, R9, R13, R16).
  *
  * Keeps `src/main/index.ts` and `dictation-memory-wiring.ts` untouched while wiring
- * `ClipRecoveryStore`, `VoiceInsightsStore`, `MediaAutoPauseController`, `AudioHealthMonitor`,
+ * `VoiceInsightsStore`, `MediaAutoPauseController`, `AudioHealthMonitor`,
  * and `registerDictationAssistIpc` cleanly from `owner-session-wiring.ts`.
  */
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
 import {
   AudioHealthMonitor,
-  ClipRecoveryStore,
   MediaAutoPauseController,
   VoiceInsightsStore,
-  decodePcm16Wav,
   type DictationAssistPorts,
   type SurroundingContext
 } from '../features/dictation'
 import { registerDictationAssistIpc } from '../ipc/dictation-assist-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
-import { transcribeCommandSpeech } from './command-speech-wiring'
 import type { SettingsObservation } from '../settings-observation'
 
 export interface DictationAssistWiringDeps {
@@ -27,15 +24,10 @@ export interface DictationAssistWiringDeps {
   readonly requireAuth: () => boolean
   readonly userDataPath: () => string
   readonly readSettings: () => SettingsObservation | null
-  readonly transcribeClip?: (
-    audio: Uint8Array,
-    opts: { readonly engine: string; readonly language: string; readonly sampleRate: number }
-  ) => Promise<string>
   readonly readSurrounding?: () => SurroundingContext | null
 }
 
 export interface DictationAssistWiring {
-  readonly clipRecovery: ClipRecoveryStore
   readonly voiceInsights: VoiceInsightsStore
   readonly mediaAutoPause: MediaAutoPauseController
   readonly audioHealth: AudioHealthMonitor
@@ -44,11 +36,6 @@ export interface DictationAssistWiring {
 
 export function bootstrapDictationAssist(deps: DictationAssistWiringDeps): DictationAssistWiring {
   const dictationSettings = () => deps.readSettings()?.settings.voiceActions?.dictation
-
-  const clipRecovery = new ClipRecoveryStore({
-    rootDir: () => join(deps.userDataPath(), 'dictation-recovery'),
-    enabled: () => dictationSettings()?.clipRecovery !== false
-  })
 
   const voiceInsights = new VoiceInsightsStore({
     rootDir: () => join(deps.userDataPath(), 'dictation-insights'),
@@ -61,29 +48,12 @@ export function bootstrapDictationAssist(deps: DictationAssistWiringDeps): Dicta
 
   const audioHealth = new AudioHealthMonitor()
 
-  const transcribeClip =
-    deps.transcribeClip ??
-    (async (
-      audio: Uint8Array,
-      opts: { readonly engine: string; readonly language: string; readonly sampleRate: number }
-    ): Promise<string> => {
-      const samples = decodePcm16Wav(audio)
-      if (samples.length === 0) return ''
-      const language = opts.language && opts.language !== 'auto' ? opts.language : undefined
-      return transcribeCommandSpeech(samples, { priority: 'dictation', ...(language ? { language } : {}) })
-    })
-
   registerDictationAssistIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,
-    clipRecovery,
-    voiceInsights,
-    transcribeClip
+    voiceInsights
   })
-
-  // Quarantine any interrupted active dictation clip from a prior crash without blocking startup.
-  void clipRecovery.quarantineInterruptedOnBoot().catch(() => undefined)
 
   const readSurrounding = (): SurroundingContext | null => {
     try {
@@ -97,7 +67,6 @@ export function bootstrapDictationAssist(deps: DictationAssistWiringDeps): Dicta
     mediaAutoPause,
     audioHealth,
     voiceInsights,
-    clipRecovery,
     readSurrounding,
     readSettings: () => {
       const d = dictationSettings()
@@ -110,11 +79,10 @@ export function bootstrapDictationAssist(deps: DictationAssistWiringDeps): Dicta
         emailSignOff: d.emailSignOff,
         smartLinks: d.smartLinks,
         voiceSnippets: d.voiceSnippets,
-        clipRecovery: d.clipRecovery,
         voiceInsights: d.voiceInsights
       }
     }
   }
 
-  return { clipRecovery, voiceInsights, mediaAutoPause, audioHealth, ports }
+  return { voiceInsights, mediaAutoPause, audioHealth, ports }
 }

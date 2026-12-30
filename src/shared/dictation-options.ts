@@ -183,7 +183,7 @@ export const DictationSettingsSchema = z.object({
   smartLinks: z.array(SmartLinkSchema).max(50).default([]),
   /** Spoken trigger phrases that expand into reusable text snippets. */
   voiceSnippets: z.array(VoiceSnippetSchema).max(50).default([]),
-  /** Crash recovery for interrupted dictation clips + 1-click re-transcribe with another model/language. */
+  /** Retired: nothing reads it. Still accepted, so a settings or company file that names it stays valid. */
   clipRecovery: z.boolean().default(true),
   /** Personal WPM and time-saved insights strip feeding into adoption ROI. */
   voiceInsights: z.boolean().default(true),

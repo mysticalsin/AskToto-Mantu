@@ -1,5 +1,5 @@
 /**
- * Shared IPC contract for dictation assist capabilities (R13, R15, R16).
+ * Shared IPC contract for dictation assist capabilities (R13, R16).
  *
  * Lives in its own module (like `dictation-memory.ts`) so `src/shared/ipc.ts` stays untouched.
  * Every channel is renderer -> main, gated by `authorizeSender` + `requireAuth()`, with strict Zod validation.
@@ -7,62 +7,12 @@
 import { z } from 'zod'
 
 export const DICTATION_ASSIST_IPC = {
-  retranscribeLastClip: 'dictation-assist:retranscribeLastClip',
-  listRecoverableClips: 'dictation-assist:listRecoverableClips',
   getVoiceInsights: 'dictation-assist:getVoiceInsights',
   transformSelection: 'dictation-assist:transformSelection'
 } as const
 
 export const APP_SURFACES = ['code', 'terminal', 'chat', 'email', 'docs', 'default'] as const
 export type SharedAppSurface = (typeof APP_SURFACES)[number]
-
-export const RecoverableClipViewSchema = z
-  .object({
-    id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
-    status: z.enum(['interrupted', 'completed']),
-    createdAtMs: z.number().int().nonnegative(),
-    updatedAtMs: z.number().int().nonnegative(),
-    language: z.string().min(1).max(32),
-    engine: z.string().min(1).max(64),
-    appName: z.string().max(80),
-    sampleRate: z.number().int().positive(),
-    durationMs: z.number().int().nonnegative(),
-    hasAudio: z.boolean(),
-    lastTranscript: z.string().max(32_000).optional()
-  })
-  .strict()
-export type RecoverableClipView = z.infer<typeof RecoverableClipViewSchema>
-
-export const RecoverableClipListSchema = z
-  .object({
-    clips: z.array(RecoverableClipViewSchema).max(16)
-  })
-  .strict()
-export type RecoverableClipList = z.infer<typeof RecoverableClipListSchema>
-
-export const RetranscribeClipRequestSchema = z
-  .object({
-    clipId: z
-      .string()
-      .regex(/^[a-zA-Z0-9_-]{1,64}$/)
-      .optional(),
-    engine: z.string().trim().min(1).max(64).optional(),
-    language: z.string().trim().min(1).max(32).optional()
-  })
-  .strict()
-export type RetranscribeClipRequest = z.infer<typeof RetranscribeClipRequestSchema>
-
-export const RetranscribeClipReplySchema = z
-  .object({
-    ok: z.boolean(),
-    clipId: z.string().max(64),
-    text: z.string().max(32_000).optional(),
-    engine: z.string().max(64).optional(),
-    language: z.string().max(32).optional(),
-    reason: z.string().max(64).optional()
-  })
-  .strict()
-export type RetranscribeClipReply = z.infer<typeof RetranscribeClipReplySchema>
 
 export const VoiceInsightBucketSchema = z
   .object({

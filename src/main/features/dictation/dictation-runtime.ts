@@ -25,8 +25,6 @@ import {
 } from '@shared/dictation-options'
 import { resolveDictationPasteApps } from '@shared/dictation-app-rules'
 import {
-  HUD_ARM_AUDIO_MS,
-  HUD_MAX_TURN_MS,
   HUD_SAMPLE_RATE,
   HUD_WARM_MS,
   type AudioHealthWarning,
@@ -56,7 +54,6 @@ import { noteDictationKeyDown } from './dictation-dictionary'
 import { onCorrectionLearned } from './dictation-dictionary-changed'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
-import { encodePcm16Wav } from './dictation-pcm-wav'
 import type { DictationAssistPorts } from './dictation-assist-hooks'
 import { currentDictationAssist, type DictationAssistBundle } from './dictation-assist-registry'
 import { LivePreviewTranscript } from './live-preview-transcript'
@@ -319,15 +316,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     speculativeStream.attachDecoder(dictation()?.fastStreamingPreDecode !== false ? speculativeDecoder : null)
   }
   syncSpeculativeDecoder()
-  const MAX_RECOVERY_SAMPLES = Math.floor(((HUD_MAX_TURN_MS + HUD_ARM_AUDIO_MS) / 1000) * HUD_SAMPLE_RATE)
-  let turnPcmChunks: Float32Array[] = []
-  let turnPcmSamples = 0
   let lastWarningKind: AudioHealthWarning['kind'] | null = null
   let boundSurrounding: SurroundingContext | null = null
   const clearTurnAudio = (): void => {
-    for (const chunk of turnPcmChunks) chunk.fill(0)
-    turnPcmChunks = []
-    turnPcmSamples = 0
     hotMicSpeechSamples = 0
     hotMicSilenceSamples = 0
     speculativeStream.reset()
@@ -375,19 +366,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     const base = deps.refine ? deps.refine(rawText) : rawText
     return typeof base === 'string' ? applyPostRefine(base) : base.then((next) => applyPostRefine(next))
   }
-  const appendTurnAudio = (samples: Float32Array): void => {
-    if (samples.length === 0 || turnPcmSamples >= MAX_RECOVERY_SAMPLES) return
-    const room = MAX_RECOVERY_SAMPLES - turnPcmSamples
-    const slice = samples.length <= room ? new Float32Array(samples) : new Float32Array(samples.subarray(0, room))
-    turnPcmChunks.push(slice)
-    turnPcmSamples += slice.length
-  }
-  const takeTurnWav = (): Uint8Array | undefined => {
-    if (turnPcmChunks.length === 0) return undefined
-    const wav = encodePcm16Wav(turnPcmChunks, HUD_SAMPLE_RATE)
-    clearTurnAudio()
-    return wav.byteLength > 0 ? wav : undefined
-  }
   const hudWarningFor = (warning: 'clipping' | 'noisy' | 'silent' | null): AudioHealthWarning | null => {
     if (warning === 'clipping') return { kind: 'clipping', message: 'Mic is clipping' }
     if (warning === 'noisy') return { kind: 'low-snr', message: 'Noisy room detected' }
@@ -430,13 +408,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     voiceInsights: {
       recordUtterance: (record) => assistBundle()?.voiceInsights.recordUtterance(record) ?? Promise.resolve(false)
     },
-    clipRecovery: {
-      beginCapture: (id, meta, audioBuffer) =>
-        assistBundle()?.clipRecovery.beginCapture(id, meta, audioBuffer) ?? Promise.resolve({ ok: false }),
-      completeCapture: (id, details) =>
-        assistBundle()?.clipRecovery.completeCapture(id, details) ?? Promise.resolve({ ok: false })
-    },
-    readTurnAudio: () => (dictation()?.clipRecovery !== false ? takeTurnWav() : undefined),
     readSurrounding: () => boundSurrounding ?? assistBundle()?.ports.readSurrounding?.() ?? null,
     contactsIndex,
     readSettings: () => {
@@ -450,7 +421,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
         emailSignOff,
         smartLinks,
         voiceSnippets,
-        clipRecovery,
         voiceInsights,
         autoLists
       } = d
@@ -462,7 +432,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
         emailSignOff,
         smartLinks,
         voiceSnippets,
-        clipRecovery,
         voiceInsights,
         autoLists
       }
@@ -679,7 +648,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     onAudioFrame: (samples) => {
       session.onAudioFrame(samples)
       if (dictation()?.fastStreamingPreDecode !== false) speculativeStream.push(samples)
-      if (dictation()?.clipRecovery !== false) appendTurnAudio(samples)
       stepHotMicEndpoint(samples)
     },
     onHudAction: (action, id) => {
