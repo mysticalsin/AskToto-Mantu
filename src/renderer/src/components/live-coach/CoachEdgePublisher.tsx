@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { CoachEdgePrepState } from '@shared/coach-edge'
 import { visibleCue } from '@shared/live-coach/next-question'
 import type { CoachCue } from '@shared/live-coach/types'
@@ -47,7 +47,11 @@ export function CoachEdgeLivePublisher({
   onClearRequestedTool
 }: PublisherProps): null {
   const brief = useCoachBrief()
-  const scratchpad = useSyncExternalStore(meetingNotes.subscribe, meetingNotes.get, meetingNotes.get)
+  const [scratchpad, setScratchpad] = useState(meetingNotes.get)
+  useEffect(() => {
+    setScratchpad(meetingNotes.get())
+    return meetingNotes.subscribe(() => setScratchpad(meetingNotes.get()))
+  }, [])
   const context = useCoachContext(contextActive(coach, listening, stopping))
   const [prep, setPrep] = useState<CoachEdgePrepState | null>(null)
   const prepGenRef = useRef(0)
