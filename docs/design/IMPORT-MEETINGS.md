@@ -58,7 +58,7 @@ Live Listen’s `asr-model://` protocol keeps serving bundled files. If a bundle
 
 ### Intake
 
-- Native dialog: `properties: ['openFile', 'multiSelections']`. Same filters. Same 500 MB cap **per file**. Oversized files are skipped with a clear line; the rest still start.
+- Native dialog: `properties: ['openFile', 'multiSelections']`. Same filters. Same 500 MB cap **per file**. Oversized files, and files that are not audio or video, are skipped with a clear line; the rest still start.
 - Drop: Recall’s import surface accepts several files. Preload calls `webUtils.getPathForFile` and immediately exchanges paths for tokens via `import-audio:offer`. The renderer API is `importAudioDrop(File[])` — it never sees a path string.
 - Each accepted file gets its own single-use token. `consumePickedAudio` still re-stats and `sniffMediaFile()`s before the job is created.
 

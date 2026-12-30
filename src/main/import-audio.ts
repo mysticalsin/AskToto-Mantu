@@ -118,6 +118,10 @@ function stagePath(path: string): { file?: ImportAudioPickedFile; skipped?: Impo
   if (stat.size > MAX_SOURCE_BYTES) {
     return { skipped: { name: basename(path), error: 'That file is larger than 500 MB. Choose a smaller recording.' } }
   }
+  // Said here, where each file gets its own reason: a batch start would only count it as dropped.
+  if (!sniffMediaFile(path)) {
+    return { skipped: { name: basename(path), error: IMPORT_NOT_MEDIA } }
+  }
   const token = randomBytes(24).toString('base64url')
   const source = { path, name: basename(path), sizeBytes: stat.size, mtimeMs: stat.mtimeMs, pickedAt: Date.now() }
   pendingPicks.set(token, source)

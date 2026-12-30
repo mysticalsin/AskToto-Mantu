@@ -26,6 +26,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
 - An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
+- A file that is not a recording is named as that when you pick it, and the other files still import.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or

@@ -26,6 +26,7 @@ import {
   consumePickedAudio,
   MAX_SOURCE_BYTES
 } from './import-audio'
+import { IMPORT_NOT_MEDIA } from './import-magic'
 
 function writeId3(path: string, body = 'audio'): void {
   writeFileSync(path, Buffer.concat([Buffer.from('ID3'), Buffer.from(body)]))
@@ -77,6 +78,23 @@ describe('offerAudioPaths', () => {
     expect(readFileSync(join(__dirname, 'import-audio.ts'), 'utf8')).toMatch(
       /That file is larger than 500 MB\. Choose a smaller recording/
     )
+  })
+})
+
+describe('a picked file that is no recording', () => {
+  it('is left out at the pick with that reason, and the good one is still staged', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metis-import-wrong-'))
+    try {
+      const good = join(dir, 'standup.wav')
+      const wrong = join(dir, 'wrong.wav')
+      writeId3(good)
+      writeFileSync(wrong, 'just some text')
+      const picked = offerAudioPaths([wrong, good])
+      expect(picked.files?.map((file) => file.name)).toEqual(['standup.wav'])
+      expect(picked.skipped).toEqual([{ name: 'wrong.wav', error: IMPORT_NOT_MEDIA }])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
