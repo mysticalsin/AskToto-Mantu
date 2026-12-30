@@ -28,6 +28,7 @@ import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
 import { listMeetings, readMeetings } from '../history-read'
+import { spokenWordCount } from '../features/meetings/legacy-transcript'
 import { resolveMeetingsFolder } from '../transcripts'
 import {
   saveImportedTranscripts,
@@ -648,9 +649,11 @@ export function createProductionNextWaveWiring(host: {
     isListening: host.isListening,
     // A list that cannot be read throws: the local tools then answer "failed", never "no meetings".
     listSavedMeetings: async (day) =>
-      meetingsOfDay(day, await listMeetings(), (files) =>
-        readMeetings(resolveMeetingsFolder(host.getSettings()), files)
-      ),
+      meetingsOfDay(day, await listMeetings(), async (files) => {
+        const read = await readMeetings(resolveMeetingsFolder(host.getSettings()), files)
+        // The count only: no transcript text goes into the digest.
+        return read.map((meeting) => (meeting?.text ? spokenWordCount(meeting.text) : undefined))
+      }),
     searchMeetings: async (query, limit = 10) => {
       const q = query.trim().toLowerCase()
       const rows = await listMeetings()

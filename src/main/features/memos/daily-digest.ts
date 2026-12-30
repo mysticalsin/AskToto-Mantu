@@ -12,7 +12,6 @@ import {
   type DailyDigestSummary,
   type VoiceMemoRecord
 } from '@shared/meeting-workflows'
-import { spokenWordCount } from '../meetings/legacy-transcript'
 
 export interface DigestMeetingItem {
   id: string
@@ -76,22 +75,21 @@ function digestDay(timestamp: string): string | null {
 }
 
 /**
- * The saved meetings of one day with the words said in each. Only the files of that day are opened: most PCs are
- * weak. A meeting whose body cannot be read just now (a cloud or locked file) has no count, never a count of 0.
+ * The saved meetings of one day with the words said in each. Only the files of that day are read: most PCs are
+ * weak. A meeting `count` cannot read just now (a cloud or locked file) has no count, never a count of 0.
  */
 export async function meetingsOfDay(
   day: string,
   rows: ReadonlyArray<{ file: string; title?: string; date?: string; durationMin?: number }>,
-  read: (files: string[]) => Promise<ReadonlyArray<{ text: string } | null>>
+  count: (files: string[]) => Promise<ReadonlyArray<number | undefined>>
 ): Promise<DigestMeetingItem[]> {
   const now = new Date().toISOString()
   const ofDay = rows.filter((row) => digestDay(row.date || now) === day)
-  const bodies = await read(ofDay.map((row) => row.file))
+  const words = await count(ofDay.map((row) => row.file))
   return ofDay.map((row, i) => {
-    const text = bodies[i]?.text
+    const wordCount = words[i]
     return {
-      // The count only: no transcript text goes into the digest's preview.
-      ...(text ? { wordCount: spokenWordCount(text) } : { unread: true }),
+      ...(wordCount === undefined ? { unread: true } : { wordCount }),
       id: row.file,
       title: row.title || 'Meeting',
       timestamp: row.date || now,

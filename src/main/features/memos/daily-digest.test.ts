@@ -80,22 +80,19 @@ describe('the saved meetings of one day', () => {
   const rows = Array.from({ length: 80 }, (_, i) =>
     row(`m${i}.md`, [1, 2, 70].includes(i) ? `${day}T10:00:00` : '2026-03-09T10:00:00')
   )
-  const said = '## Full transcript\n\n**[10:00:00] You:** we will send the plan\n'
-
-  it('opens only the files of that day, however old, and counts their words', async () => {
+  it('reads only the files of that day, however old, and adds up their words', async () => {
     const opened: string[] = []
     const meetings = await meetingsOfDay(day, rows, async (files) => {
       opened.push(...files)
-      return files.map(() => ({ text: said }))
+      return files.map(() => 5)
     })
     expect(opened).toEqual(['m1.md', 'm2.md', 'm70.md'])
     expect(buildDailyDigest({ date: day, meetings }).totalWords).toBe(15)
-    expect(JSON.stringify(meetings)).not.toContain('send the plan')
   })
 
   it('never says 0 words for a meeting it could not read', async () => {
     const meetings = await meetingsOfDay(day, rows, async (files) =>
-      files.map((file) => ({ text: file === 'm2.md' ? '' : said }))
+      files.map((file) => (file === 'm2.md' ? undefined : 5))
     )
     const digest = buildDailyDigest({ date: day, meetings })
     expect(digest.markdown).toContain('Words: at least 10')
