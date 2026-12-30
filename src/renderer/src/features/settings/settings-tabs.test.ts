@@ -323,11 +323,11 @@ const PAGE_FILES: Record<string, string> = {
   ai: 'AiSection AccountSection ApiKeyOne DustSetup CodingLevelSetting CustomInstructionsSection',
   audio:
     'DictationSection SmartDictationPanel IndicatorGallery SpeechPackSection OptionalComponentsSection ' +
-    'SpeechModelCards SpeechBackupStatus CloudSpeechSection WhisperQualityRow',
-  connections: 'BrainConnectionsSection LocalToolsSection CustomMcpSection',
+    'SpeechModelCards SpeechModelCatalog SpeechBackupStatus CloudSpeechSection WhisperQualityRow',
+  connections: 'BrainConnectionsSection LocalToolsSection CustomMcpSection PipedreamConnectionCard ProductConnections',
   intelligence: 'TimeSavedSettings',
   shortcuts: 'CommandsSection',
-  about: 'AboutTab AdminSettingsToggle'
+  about: 'AboutTab DiagnosticsSection AdminSettingsToggle'
 }
 
 const BY_SECTION: Record<string, Record<string, string>> = {
@@ -369,14 +369,34 @@ const OTHER_NAMES: Record<string, string[]> = {
     DICTATION_COPY.testLabel,
     'Voice insights'
   ],
-  connections: ['Advanced: Custom MCP URL or JSON-RPC']
+  about: ['Report a problem or suggest a feature']
 }
 
+// Three shapes: a named component, a heading, and a row title drawn with a plain element in the medium or bold weight.
 const NAMED =
-  /<(Section|ExpandableSection|ToggleRow|WorkflowSwitchRow|Toggle|LanguageSelect)\b(?:(?!\/?>\s*\n|<[A-Z])[\s\S])*?\b(?:title|label)="([^"]+)"|<(h[2-4])\b[^>]*>\s*([^<>{}]+?)\s*<\/h[2-4]>/g
+  /<(Section|ExpandableSection|ToggleRow|WorkflowSwitchRow|Toggle|LanguageSelect)\b(?:(?!\/?>\s*\n|<[A-Z])[\s\S])*?\b(?:title|label)="([^"]+)"|<(h[2-4])\b[^>]*>\s*([^<>{}]+?)\s*<\/h[2-4]>|<(div|span|p|label|summary)\b[^<]*?\bfont-(?:medium|semibold)\b[^<]*?>\s*([^<>{}]+?)\s*<\/\5>/g
+
+/** Drawn like a row title, but a state, a badge or a message: not something a person searches for. */
+const NOT_A_NAME = new Set([
+  'Μῆτις · Greek Mythology',
+  'In use',
+  'Device default',
+  'Works ✓',
+  'Waiting for you to finish in your browser…',
+  'Settings',
+  'Managed by your organization',
+  'Needs endpoint',
+  'Not configured: no Operator is connected, so nothing is reported.',
+  'Review this optional install'
+])
 
 function namesIn(source: string): { tag: string; name: string }[] {
-  return [...source.matchAll(NAMED)].map((m) => ({ tag: m[1] ?? m[3], name: (m[2] ?? m[4]).replace(/\s+/g, ' ') }))
+  return [...source.matchAll(NAMED)]
+    .map((m) => ({
+      tag: m[1] ?? m[3] ?? m[5],
+      name: (m[2] ?? m[4] ?? m[6]).replace(/\s+/g, ' ').replace(/&amp;/g, '&')
+    }))
+    .filter(({ name }) => !NOT_A_NAME.has(name))
 }
 
 function namesByPage(): [string, string][] {
