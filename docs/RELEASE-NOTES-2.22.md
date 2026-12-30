@@ -5,6 +5,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- A quiet voice that answers a much louder one is transcribed. Before, after a normal voice, a person heard far more
+  faintly on the same side of the call could be missing from the transcript.
 - The page right after a call shows your scratchpad notes, as the page from History does.
 - "Prep a meeting" shows past conversations as meetings, with their title, date and notes, also when meetings are saved
   encrypted. It uses the meetings the Second Brain has read into its memory, never a recruiting call.

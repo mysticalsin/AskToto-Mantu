@@ -13,6 +13,8 @@
  *  - the gain follows the level of ACTIVE frames only (a frame counts as speech when it is clearly above a tracked
  *    noise floor and above an absolute floor), with a fast attack and slow release, so pauses and silence do not
  *    drag the gain around;
+ *  - a voice far quieter than the last one, heard after a pause, is followed at once: the slow release alone leaves a
+ *    second person on the same channel under the worklet's floors for the whole of their turn;
  *  - noise-floor aware: outside speech the gain is capped so the amplified noise floor never exceeds NOISE_CAP,
  *    which is below the worklet's emit gate, so a quiet room or a fan is not lifted into a window;
  *  - a soft peak limiter keeps loud transients (a cough, a door) from clipping after the lift.
@@ -28,6 +30,8 @@ export function makeAgc(): { process(buf: Float32Array, n: number): void; gain()
   const BLOCK = 4096 // the noise floor is the minimum frame level over the last four blocks (about one second)
   const NOISE_CAP = 0.003 // the amplified noise floor stays under this, below the worklet's 0.005 emit gate
   const WARM_FRAMES = 40 // the first 0.3 s of speech snaps the gain instead of ramping (the first words count)
+  const PAUSE_FRAMES = 50 // 0.4 s without speech (128-sample quanta) ends a turn
+  const QUIETER = 8 // a new turn whose loudest frame is 9 dB under the level held is another, quieter voice
   const LIMIT = 0.9
   const SAFE_PEAK = 0.8 // the gain never lifts a frame's peak past this; only a transient reaches the soft limiter
   const ring = [Infinity, Infinity, Infinity, Infinity] // minimum smoothed level of each recent block
@@ -39,6 +43,9 @@ export function makeAgc(): { process(buf: Float32Array, n: number): void; gain()
   let smooth = -1 // lightly smoothed frame RMS, for the floor tracker only
   let power = 0 // mean-square level of active frames
   let activeFrames = 0
+  let pause = 0 // frames without speech since the last one with it
+  let turnFrames = 0 // speech frames of the turn that followed the last pause
+  let turnTop = 0 // mean square of its loudest frame
   let target = 1
   let gain = 1 // gain applied to speech
   let applied = 1 // gain actually applied on the last quantum (speech gain or the noise-capped one)
@@ -74,12 +81,23 @@ export function makeAgc(): { process(buf: Float32Array, n: number): void; gain()
         const sq = rms * rms
         // The level jumps up at once while the gain is still warming up, so the first (quietest) frames of a word cannot
         // set an enormous gain that then clips the rest of it.
-        power = activeFrames === 0 ? sq : power + (sq - power) * (sq > power ? (activeFrames <= WARM_FRAMES ? 1 : 0.15) : 0.004)
+        power =
+          activeFrames === 0
+            ? sq
+            : power + (sq - power) * (sq > power ? (activeFrames <= WARM_FRAMES ? 1 : 0.15) : 0.004)
         activeFrames++
+        if (pause >= PAUSE_FRAMES) {
+          turnFrames = 0
+          turnTop = 0
+        }
+        pause = 0
+        turnTop = Math.max(turnTop, sq)
+        const quieter = ++turnFrames === WARM_FRAMES && turnTop * QUIETER < power
+        if (quieter) power = turnTop
         target = Math.min(MAX_GAIN, Math.max(1, TARGET_RMS / Math.sqrt(power)))
-        if (activeFrames <= WARM_FRAMES) gain = target
+        if (activeFrames <= WARM_FRAMES || quieter) gain = target
         else gain += (target - gain) * (target > gain ? 0.002 : 0.05)
-      }
+      } else pause++
 
       // Fast attack: a louder voice after a quiet one (the gain is held through pauses) is brought down at once, so the
       // limiter below only ever sees the odd transient, not a whole word.

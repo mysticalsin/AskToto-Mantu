@@ -31,7 +31,8 @@ function noise(seconds: number, rms: number, seed = 1): Float32Array {
 function run(pcm: Float32Array): { out: Float32Array; agc: ReturnType<typeof makeAgc> } {
   const agc = makeAgc()
   const out = new Float32Array(pcm)
-  for (let i = 0; i < out.length; i += Q) agc.process(out.subarray(i, Math.min(out.length, i + Q)), Math.min(Q, out.length - i))
+  for (let i = 0; i < out.length; i += Q)
+    agc.process(out.subarray(i, Math.min(out.length, i + Q)), Math.min(Q, out.length - i))
   return { out, agc }
 }
 
@@ -124,6 +125,24 @@ describe('automatic gain for the live worklet', () => {
   it('snaps to the level during the first words, so the start of a quiet meeting is not lost', () => {
     const { out } = run(speech(2, 0.002))
     expect(rmsOf(out, Math.round(0.6 * SR), Math.round(1.2 * SR))).toBeGreaterThan(0.04)
+  })
+
+  it('lifts a quiet voice that answers a loud one after a pause', () => {
+    const pcm = new Float32Array(9 * SR)
+    pcm.set(speech(4, 0.1), 0)
+    pcm.set(speech(4, 0.004), 5 * SR) // -48 dBFS, one second after the loud voice
+    const { out } = run(pcm)
+    expect(rmsOf(out, 6 * SR, 9 * SR)).toBeGreaterThan(0.06)
+  })
+
+  it('leaves two normal voices with a pause between them unchanged', () => {
+    const pcm = new Float32Array(9 * SR)
+    pcm.set(speech(4, 0.2), 0)
+    pcm.set(speech(4, 0.13), 5 * SR)
+    const { out } = run(pcm)
+    let worst = 0
+    for (let i = 0; i < pcm.length; i++) worst = Math.max(worst, Math.abs(out[i] - pcm[i]))
+    expect(worst).toBeLessThan(1e-6)
   })
 
   it('is deterministic and handles an empty block', () => {
