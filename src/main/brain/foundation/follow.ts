@@ -117,14 +117,17 @@ async function follow(root: string, opts: FollowOptions): Promise<number> {
   const gone = new Set([...(opts.gone ?? [])].map(recordRel))
   const changed = new Set([...(opts.changed ?? [])].map(recordRel))
   const all = !opts.changed && !opts.gone
-  const wanted = map.projections.filter((p) => all || gone.has(p.from) || changed.has(p.from))
+  const wanted = map.projections.filter((p) => all || p.owed || gone.has(p.from) || changed.has(p.from))
+  const before = JSON.stringify(map)
   let failed = 0
   const dropped = new Set<string>()
+  const away = new Set<string>() // gone or merged away: no page to write now
   const removed: typeof wanted = []
   const decisions = new Set<string>()
   for (const item of wanted) {
     const state = gone.has(item.from) ? 'gone' : await recordState(root, item.from)
-    if (state !== 'live') dropped.add(item.from)
+    if (state === 'gone') dropped.add(item.from)
+    if (state !== 'live') away.add(item.from)
     try {
       const links = await decisionLinks(root, item.to)
       const ok = await removeOurs(root, item.to, RECORD_TYPES, RECORD_LINE, () => {
@@ -151,19 +154,26 @@ async function follow(root: string, opts: FollowOptions): Promise<number> {
       if (!ok) failed += 1
     }
   }
+  let written = 0
   if (opts.write) {
-    for (const item of removed) {
-      if (dropped.has(item.from)) continue
-      if (!(await applyProjection(root, item).catch(() => false))) failed += 1
+    for (const item of removed) if (!dropped.has(item.from)) item.owed = true
+    const due = wanted.filter((item) => item.owed && !away.has(item.from))
+    // Noted before any page is written, so that a quit from here on is finished at the next start.
+    if (due.length) await saveMap(root, { ...map, follows: undefined })
+    for (const item of due) {
+      // A page that is there by now is the person's own.
+      if (await exists(join(root, item.to))) delete item.owed
+      else if (await applyProjection(root, item).catch(() => false)) {
+        delete item.owed
+        written += 1
+      } else failed += 1
     }
   }
-  if (dropped.size || (failed && map.follows)) {
-    map.projections = map.projections.filter((p) => !dropped.has(p.from))
-    // A page left behind is tried again by the pass at the next start.
-    if (failed) delete map.follows
-    await saveMap(root, map)
-  }
-  if (removed.length) await rebuildIndexes(root)
+  map.projections = map.projections.filter((p) => !dropped.has(p.from))
+  // A page left behind is tried again by the pass at the next start.
+  if (failed) delete map.follows
+  if (written || JSON.stringify(map) !== before) await saveMap(root, map)
+  if (removed.length || written) await rebuildIndexes(root)
   return failed
 }
 

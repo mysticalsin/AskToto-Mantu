@@ -165,3 +165,53 @@ describe('two records of one name', () => {
     await forgetBoth(root)
   })
 })
+
+describe('a page that was taken for a moment comes back', () => {
+  const ada = { id: 'ada', name: 'Ada Vale', commitments: [{ text: 'send the plan', date: '2026-06-01' }] }
+
+  async function reorganized(): Promise<{ folder: string; root: string; record: string }> {
+    const folder = await mkdtemp(join(tmpdir(), 'brain-owed-'))
+    roots.push(folder)
+    const root = join(folder, '.brain')
+    const record = join(root, 'entities/person/ada.json')
+    await mkdir(join(root, 'entities/person'), { recursive: true })
+    await writeFile(record, JSON.stringify(ada))
+    expect((await startReorganize({ meetingsFolder: folder })).ok).toBe(true)
+    return { folder, root, record }
+  }
+
+  const change = (root: string): Promise<number> => followRecords(root, { write: true, changed: ['person:ada'] })
+
+  it('after a merge is undone', async () => {
+    const { folder, root, record } = await reorganized()
+    await writeFile(record, JSON.stringify({ id: 'ada', merged_into: 'bob' }))
+    expect(await change(root)).toBe(0)
+    // Reorganize writes no page for the small file a merge leaves.
+    await startReorganize({ meetingsFolder: folder })
+    await expect(readFile(join(root, 'people/ada.md'), 'utf8')).rejects.toThrow()
+    await writeFile(record, JSON.stringify(ada))
+    expect(await change(root)).toBe(0)
+    expect(await readFile(join(root, 'people/ada.md'), 'utf8')).toContain('send the plan')
+  })
+
+  it('drops the path of a merged record once that record is gone', async () => {
+    const { root, record } = await reorganized()
+    await writeFile(record, JSON.stringify({ id: 'ada', merged_into: 'bob' }))
+    await change(root)
+    await rm(record)
+    await followRecords(root, { write: true, changed: [] })
+    expect(await readFile(join(root, '.metis/migration-map.json'), 'utf8')).not.toContain('people/ada.md')
+  })
+
+  it('at the next start when writing it failed', async () => {
+    const { root } = await reorganized()
+    await followOnce(root, { write: true, again: false })
+    // A file where the decisions folder belongs: the page can be removed, not written again.
+    await rm(join(root, 'decisions'), { recursive: true })
+    await writeFile(join(root, 'decisions'), '')
+    expect(await change(root)).toBeGreaterThan(0)
+    await rm(join(root, 'decisions'))
+    await followOnce(root, { write: true, again: false })
+    expect(await readFile(join(root, 'people/ada.md'), 'utf8')).toContain('send the plan')
+  })
+})

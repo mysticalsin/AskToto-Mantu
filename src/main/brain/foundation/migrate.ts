@@ -45,6 +45,8 @@ export interface MigrationPlan {
 interface StoredMove extends PlannedMove {
   convert: boolean
   done: boolean
+  /** Its page was taken for a moment (a rewrite or a merge) and is still to be written (follow.ts). */
+  owed?: boolean
 }
 
 interface MapFile {
@@ -294,7 +296,7 @@ function projectFacts(raw: string, fallback: string): { title: string; date: str
 export async function applyProjection(root: string, move: PlannedMove): Promise<boolean> {
   if (await exists(join(root, move.to))) return false
   const raw = await readText(join(root, move.from))
-  if (raw == null) return false
+  if (raw == null || mergedAway(raw)) return false
   const kind = legacyConceptKind(move.from)
   if (!kind.folder || kind.type === 'unknown' || kind.type === 'engine' || kind.type === 'meeting') return false
   const fallback = (move.from.split('/').pop() ?? 'note').replace(/\.json$/i, '')
