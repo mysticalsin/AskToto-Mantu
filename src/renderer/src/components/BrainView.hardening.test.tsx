@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrainRead, BrainStatus } from '@shared/brain'
+import { INTELLIGENCE_STATUS_UNAVAILABLE } from '@shared/intelligence-pass'
 import { mountComponent, textOf } from '../test-helpers/hook-runtime'
 import { BrainView } from './BrainView'
 import { DealRow } from './BrainDealRow'
+import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
 import { IntelligenceUpdateButton } from './IntelligenceUpdateButton'
 
 vi.mock('react', async (original) =>
@@ -203,6 +205,22 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     expect(
       view.all().find((el) => el.type === IntelligenceUpdateButton && el.props.variant === 'accent')?.props
     ).toMatchObject({ disabled: true })
+  })
+
+  it('offers to rebuild an index under another key, although the read of everything fails', async () => {
+    vi.useFakeTimers()
+    const reason = "The index can't be read: it was encrypted with a key this device doesn't have."
+    const { view } = mountBrainView(false)
+    vi.mocked(window.toto.brainRead).mockRejectedValue(new Error('no index'))
+    vi.mocked(window.toto.brainStatus).mockResolvedValue({ ...sampleBrainStatus(), error: reason })
+    for (const ms of [0, 2_000]) {
+      await vi.advanceTimersByTimeAsync(ms)
+      await flushMicrotasks()
+    }
+    const rendered = textOf(view.tree())
+    expect(rendered).toContain(reason)
+    expect(rendered).not.toContain(INTELLIGENCE_STATUS_UNAVAILABLE)
+    expect(view.all().find((el) => el.type === BrainIndexErrorBanner)?.props).toMatchObject({ error: reason })
   })
 
   it('pauses brainStatus polling while document.hidden is true and refreshes when visible', async () => {

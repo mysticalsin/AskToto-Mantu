@@ -11,6 +11,7 @@ import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { timedDecode } from './speech-behind'
 import { mainLog } from './logger'
 import { endHelper } from './end-helper'
+import { ParakeetCancelledError } from './parakeet-cancelled'
 import { parakeetHeld } from './parakeet-hold'
 import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
@@ -150,7 +151,7 @@ function modelFiles(dir: string): ModelFiles {
 }
 
 function assertCurrentOperation(revision: number): void {
-  if (revision !== operationRevision) throw new Error('Parakeet processing was cancelled.')
+  if (revision !== operationRevision) throw new ParakeetCancelledError()
 }
 
 async function admitted<T>(
@@ -689,7 +690,7 @@ export async function parakeetRelease(): Promise<void> {
   operationRevision += 1
   if (releaseGate) return releaseGate
   if (!current) return
-  return terminateGeneration(current, new Error('Parakeet processing was cancelled.'))
+  return terminateGeneration(current, new ParakeetCancelledError())
 }
 
 /** Release the Parakeet helper immediately if it is idle (no active/queued requests) to reclaim ONNX arena RAM. */

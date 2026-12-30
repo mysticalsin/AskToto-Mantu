@@ -42,14 +42,14 @@
    - `src/main/features/local-mcp/mcp-server.ts` + `mcp-client-installer.ts` + `src/main/ipc/local-mcp-ipc.ts`:
      - Auth-scoped, loopback-only (`127.0.0.1`) JSON-RPC MCP + REST endpoint with rotating bearer token exposing read-only Metis context (`search_meetings`, `get_meeting`, `list_dictations`, `list_memos`, `get_daily_digest`, `search_brain`, `get_person_brief`, `list_commitments`).
      - 1-click config writers (non-destructive merge, backup first) for Claude Code, Codex, Cursor, VS Code, Windsurf, Antigravity, Claude Desktop, and Gemini CLI.
-     - The key is new at every start. Turning the server on writes it, and the address, into the entries Métis installed (no backup, nothing else changed). A program whose entry holds another key reads "Install again".
+     - The key is new at every start. Turning the server on writes it, and the address, into the entries Métis installed (no backup, nothing else changed). A program reads "Installed" only while the server runs and its entry holds that address and key; otherwise it reads "Install again". A press that fails names the file and the reason.
 2. **HMAC-Signed Meeting Lifecycle Webhooks (Persistent Retry Outbox) & Voice Command Routing:**
    - `src/main/features/webhooks/meeting-webhooks.ts` + `voice-command-router.ts` + `src/main/ipc/webhooks-ipc.ts`:
      - Disk-backed retry outbox (`meeting.started`, `meeting.completed`, `meeting.recap_ready`) with HMAC-SHA256 `X-Metis-Signature`, exponential backoff (up to 6 retries), and a live "Test webhook" button.
      - Voice Command Router: route spoken commands (e.g. `"send to webhook..."`, `"ask claude code..."`) to configured webhooks or local AI CLIs with streaming response back into Metis Ask.
 3. **Opt-In Phone Companion (Local Wi-Fi QR Capture):**
    - `src/main/features/phone-companion/lan-server.ts` + `src/main/ipc/phone-companion-ipc.ts`:
-     - Serves a clean, single-page mobile web recorder/dictation UI over local Wi-Fi paired via a rotating 6-digit PIN + QR code (rendered as crisp inline SVG in Settings -> Connections). Audio/text captured on a phone flows straight into Metis Voice Memos / Dictation with zero cloud relay and zero iOS App Store friction.
+     - Serves a clean, single-page mobile web recorder/dictation UI over local Wi-Fi paired via a rotating 6-digit PIN + QR code (rendered as crisp inline SVG in Settings -> Connections). Text typed or dictated on the phone is saved in Metis Voice Memos, with zero cloud relay and zero iOS App Store friction. Nothing turns a recording from the page into text, so a recording without words is refused: the page says that nothing was saved.
 - **UI Placement:** Settings -> Connections (`LocalToolsSection.tsx` with 3 clean collapsible cards: Local AI Tools / MCP, Automations & Webhooks, Phone Companion).
 
 ### Track C: Auto-Detect Calls & Smart Stop, Templates, Auto-Filing, Continuation, Scratchpad, Voice Memos & Daily Digest

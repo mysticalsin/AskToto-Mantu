@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX } from '@shared/encrypted-profile-recovery'
+import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX, PROFILE_KEY_OUT_OF_REACH } from '@shared/encrypted-profile-recovery'
 import type { PublicSettings } from '@shared/ipc'
 import {
   ONBOARDING_COMPLETION_ERROR,
@@ -33,6 +33,13 @@ describe('onboarding completion flow', () => {
         )
       )
     ).toBe(true)
+    // The page never gets main's sentence alone: Electron puts the channel and the name of the error before it.
+    const fromMain = (sentence: string): Error =>
+      new Error(`Error invoking remote method 'settings:set': KeychainKeyRecoveryError: ${sentence}`)
+    expect(isEncryptedProfileRecoveryError(fromMain(`${ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX} Unlock it.`))).toBe(
+      true
+    )
+    expect(isEncryptedProfileRecoveryError(fromMain('Keychain query timed out'))).toBe(false)
     expect(isEncryptedProfileRecoveryError(new Error('EACCES writing settings.json'))).toBe(false)
     expect(isEncryptedProfileRecoveryError(new Error('EACCES writing secret-key.bin'))).toBe(false)
     expect(isEncryptedProfileRecoveryError(new Error('Keychain query timed out'))).toBe(false)
@@ -49,6 +56,13 @@ describe('onboarding completion flow', () => {
     expect(message).toContain('No data was deleted')
     expect(message).not.toContain('not changed')
     expect(message).not.toContain('/private/user-data')
+  })
+
+  it('says why a recovery did not begin while the key of the profile may still be there', () => {
+    for (const reason of Object.values(PROFILE_KEY_OUT_OF_REACH)) {
+      expect(encryptedProfileRecoveryFailureMessage({ error: reason })).toBe(reason)
+      expect(reason).toContain('Nothing was changed')
+    }
   })
 
   it('makes no encrypted-data promise when the profile-recovery IPC rejects', () => {

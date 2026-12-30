@@ -9,6 +9,7 @@ function setup(options: { signedIn?: boolean; allowSender?: boolean; senderRefus
   const calls: string[] = []
   const service: DataRightsService = {
     preview: async () => (calls.push('preview'), { ok: false, reason: 'signed-out' }),
+    signedOut: () => ({ ok: false, reason: 'signed-out' }),
     confirm: async () => (calls.push('confirm'), { ok: false, reason: 'unknown-proposal' }),
     lastReceipt: async () => (calls.push('last'), { ok: true, receipt: null }),
     exportData: async () => (calls.push('export'), { ok: true, records: 0, skipped: 0 }),
@@ -26,7 +27,7 @@ function setup(options: { signedIn?: boolean; allowSender?: boolean; senderRefus
     requireAuth: () => options.signedIn !== false,
     service
   })
-  return { handlers, calls, gates, call: (c: string, raw?: unknown) => handlers.get(c)!({}, raw) }
+  return { handlers, calls, gates, service, call: (c: string, raw?: unknown) => handlers.get(c)!({}, raw) }
 }
 
 describe('data rights IPC (G82)', () => {
@@ -91,5 +92,18 @@ describe('data rights IPC (G82)', () => {
     const t = setup()
     await t.call(DATA_RIGHTS_IPC.confirm, { proposalId: 'a'.repeat(32), previewHash: 'b'.repeat(64) })
     expect(t.calls).toEqual(['confirm'])
+  })
+})
+
+describe('signed-out preview', () => {
+  it('answers with what the service knows about an organisation, without previewing', async () => {
+    const t = setup({ senderRefusal: 'signed-out' })
+    t.service.signedOut = () => ({ ok: false, reason: 'signed-out', organisation: false })
+    await expect(t.call(DATA_RIGHTS_IPC.preview, undefined)).resolves.toEqual({
+      ok: false,
+      reason: 'signed-out',
+      organisation: false
+    })
+    expect(t.calls).toEqual([])
   })
 })

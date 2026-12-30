@@ -45,6 +45,8 @@ export interface DataExportDeps {
   readMeeting(file: string): Promise<MeetingRead>
   /** Records from the other exportable stores (assistants, user memory, derived knowledge), already decrypted by main. */
   extraRecords(): Promise<readonly ExtraRecord[]>
+  /** The voice memos, opened from their sealed file. Throws when the file is there and cannot be opened. */
+  voiceMemos?(): Promise<readonly ExtraRecord[]>
   exportDirectory(request: ExportDirectoryRequest): Promise<ExportOutcome>
   now(): Date
   appVersion(): string
@@ -67,6 +69,7 @@ interface ManifestRecord {
 }
 interface ManifestSkip {
   store: DataStoreId
+  name?: string
   sourceId?: string
   reason: SkipReason
 }
@@ -111,7 +114,13 @@ export function createDataExport(deps: DataExportDeps): () => Promise<DataExport
       })
     }
     const counters = new Map<string, number>()
-    for (const extra of await deps.extraRecords()) {
+    const extras = [...(await deps.extraRecords())]
+    try {
+      extras.push(...((await deps.voiceMemos?.()) ?? []))
+    } catch {
+      skipped.push({ store: 'metis-workflows', name: 'voice-memos.json', reason: 'unreadable' })
+    }
+    for (const extra of extras) {
       const n = (counters.get(extra.store) ?? 0) + 1
       counters.set(extra.store, n)
       add(extra.store, `${extra.store}-${String(n).padStart(4, '0')}.json`, extra.sourceId, extra.text, {

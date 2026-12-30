@@ -9,6 +9,8 @@ import { ReviewTranscript, reviewFiles, TranscriptDisclosure } from './ReviewTra
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { SpeakerLabel } from './SpeakerLabel'
 import { RecapWriteCoordinator } from '../../lib/recap-write-coordinator'
+import { renameSavedSpeaker } from './SpeakerLabel'
+import { useOwedRecap } from './useReviewLines'
 
 vi.mock('react', async (original) => {
   const { installHookRuntime } = await import('../../test-helpers/hook-runtime')
@@ -228,5 +230,65 @@ describe("the person's own notes on the page after a call", () => {
     await screen.settle()
 
     expect(screen.byType(ReviewMarks)).toHaveLength(1)
+  })
+})
+
+describe('the summary on screen after a speaker is renamed in the saved meeting', () => {
+  const before = '## Summary\n\nSpeaker 2 will send the plan.'
+  const after = '## Summary\n\nAda Quill will send the plan.'
+
+  /** The page's summary as Review holds it: what is shown, and what is done with a new text. */
+  function page(savedPath: string) {
+    const setEdited = vi.fn()
+    const onSaved = vi.fn()
+    const follow = vi.fn()
+    const recallRead = vi.fn(async () => ({ ok: true, recap: after }))
+    vi.stubGlobal('window', { toto: { recallRead, renameSavedSpeaker: vi.fn(async () => ({ ok: true })) } })
+    function Summary(): null {
+      useOwedRecap(savedPath, false, before, before, setEdited, onSaved, follow)
+      return null
+    }
+    return { setEdited, onSaved, follow, recallRead, screen: mountComponent(Summary, {}) }
+  }
+
+  it('is the text the file holds, without opening the page again', async () => {
+    const { setEdited, onSaved, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
+    await screen.settle()
+    const change = setEdited.mock.calls[0]?.[0] as (held: object | null) => object
+    expect(change(null)).toEqual({ base: before, text: after, renamed: true })
+    expect(onSaved.mock.calls).toEqual([[after, false]])
+  })
+
+  it('does not count as an edit of the notes, and keeps an earlier edit counted', async () => {
+    const { setEdited, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
+    await screen.settle()
+    // Regenerate asks about replacing edited notes unless the copy came from renames alone.
+    const change = setEdited.mock.calls[0]?.[0] as (held: object | null) => { renamed?: boolean }
+    expect(change({ base: before, text: before, renamed: true }).renamed).toBe(true)
+    expect(change({ base: before, text: before }).renamed).toBeFalsy()
+  })
+
+  it('is changed in an open editor too, so saving does not write the old name back', async () => {
+    const { follow, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
+    await screen.settle()
+    const change = follow.mock.calls[0]?.[0] as ((text: string) => string) | undefined
+    // The editor as opened and untouched is what the file holds now.
+    expect(change?.(before)).toBe(after)
+    // A line the person typed keeps their words and takes the new name; another number is another voice.
+    expect(change?.(`${before}\nAsk Them (Speaker 2), not Speaker 20.`)).toBe(
+      `${after}\nAsk Ada Quill, not Speaker 20.`
+    )
+  })
+
+  it('is left alone for another meeting and for a name it does not hold', async () => {
+    const { setEdited, recallRead, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('b.md', 'Speaker 2', 'Ada Quill')
+    await renameSavedSpeaker('a.md', 'Speaker 3', 'Bo Reed')
+    await screen.settle()
+    expect(recallRead).not.toHaveBeenCalled()
+    expect(setEdited).not.toHaveBeenCalled()
   })
 })

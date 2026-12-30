@@ -31,6 +31,13 @@ Inside the existing `880x800` Settings sheet frame (`SETTINGS_SHEET_FRAME_CLASS`
 10. `privacy` (`Privacy`): Screen capture, Screen access, Background observation, Meeting audio, Conversation memory, Recording consent, Sensitive data, Permissions, Usage, Organisation reporting.
 11. `about` (`About`): Why "Métis", Thanks, Ratings, Updates, Feedback & Support links.
 
+Export or erase: when the export leaves something out, the line says how many and that `manifest.json` in the export
+says why. The voice memos are part of the export. Signed out, the erase sheet and its result line name an
+organisation's records only when this computer reports to one.
+
+A control the company locked is disabled and marked with `ManagedChip` or `ManagedNote`: also the provider, the model
+ids, the own endpoint address, the second brain folder and the time-saved numbers.
+
 ## Compatibility & Accessibility
 
 - **Keyboard navigation**: Roving tabindex on the vertical tablist supports `ArrowDown`, `ArrowUp`, `ArrowRight`, `ArrowLeft`, `Home`, and `End`.

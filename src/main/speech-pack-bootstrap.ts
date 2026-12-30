@@ -1,4 +1,5 @@
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appRequest } from './net/app-request'
 import { cpus, totalmem } from 'node:os'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -390,7 +391,7 @@ export function startSpeechPackDesktop(options: {
   configurePackageRuntimeContractProvider(packageRuntimeContract)
   // Package facts are read once at this explicit startup boundary and reused by status and runtime consumers.
   void packageRuntimeContract().catch(() => undefined)
-  const downloadFetch = createSystemProxyFetch({ request: (requestOptions) => net.request(requestOptions) })
+  const downloadFetch = createSystemProxyFetch({ request: appRequest })
   const service = createSpeechPackService({
     ...options,
     createEngine: (engineOptions) => createSpeechPackEngine({ ...engineOptions, fetch: downloadFetch }),

@@ -57,7 +57,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.sealed = false
     this.paused = false
     this.vad = makeVad()
-    this.agc = makeAgc() // lifts quiet speech before the floors and the VAD see it
+    this.agc = makeAgc(options?.processorOptions?.followQuieter === true) // lifts quiet speech before the floors and the VAD see it
     this.spool = options?.processorOptions?.spool === true ? new Float32Array(SPOOL_SAMPLES) : null
     this.spoolFill = 0
     // Ultra-low-end devices skip the mid-utterance preview chunk: the final emit re-sends the whole turn,

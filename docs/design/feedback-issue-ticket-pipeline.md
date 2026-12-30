@@ -35,7 +35,7 @@ Give every Métis user a 1-click path from any Settings section to report a bug,
    - Writes `<userData>/feedback-tickets/${ticketId}.json` (`schema: 'metis.feedback.ticket.v1'`, `status: 'pending_approval'`, `agentSpec.targetTag: 'metis-factory'`, `agentSpec.mode: 'build-feature' | 'fix-bug'`).
    - Writes `<downloads>/Metis-Ticket-${ticketId}/` containing `ticket.json`, `report.json`, `diagnostics.log`, and optional `screenshot.jpg`.
    - Opens a bounded URL-encoded `mailto:<primary-owner-email>,<secondary-owner-email>?subject=...&body=...` URL (`<= 1,900` chars) via a settled `shell.openExternal(...).catch(() => undefined)` call.
-   - Wired through `support-wiring.ts` into `registerFeedbackIpc`, adding `'email'` transport availability when Operator enrollment is absent so users always get a working `Send` action, while enrolled installs send to Operator AND save the local ticket receipt best-effort.
+   - Wired through `support-wiring.ts` into `registerFeedbackIpc`, adding `'email'` transport availability when Operator enrollment is absent so users always get a working `Send` action, while enrolled installs send to Operator and save the local ticket folder best-effort; they open a mail draft only when Operator refused the report.
 
 5. **Owner Approval CLI (`approve-ticket.ts` & `scripts/feedback/approve-ticket.mjs`)**
    - `node scripts/feedback/approve-ticket.mjs --list [--user-data <dir>]` lists local tickets.

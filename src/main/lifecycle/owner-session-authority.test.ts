@@ -517,7 +517,8 @@ function fakeIo(files = new Map<string, Buffer>()) {
   const log = {
     mkdirs: [] as Array<{ path: string; mode: number }>,
     writes: [] as Array<{ path: string; mode: number }>,
-    renames: [] as Array<{ from: string; to: string }>
+    renames: [] as Array<{ from: string; to: string }>,
+    removed: [] as string[]
   }
   const io: OwnerKeySaltIo = {
     async readFile(p) {
@@ -537,6 +538,10 @@ function fakeIo(files = new Map<string, Buffer>()) {
       const data = files.get(from)
       if (data) files.set(to, data)
       files.delete(from)
+    },
+    async rm(p) {
+      log.removed.push(p)
+      files.delete(p)
     }
   }
   return { io, files, log }
@@ -605,5 +610,44 @@ describe('loadOwnerKeySalt', () => {
     expect(wrapped.log.writes).toHaveLength(0)
     expect(wrapped.log.renames).toHaveLength(0)
     expect(wrapped.files.get(path)).toEqual(Buffer.from('opaque-bytes'))
+  })
+
+  const wrapping: OwnerKeySaltCrypto = {
+    wrap: true,
+    encrypt: (plain) => Buffer.from(`enc:${plain}`),
+    decrypt: (buf) => buf.toString().slice(4)
+  }
+  const raw = Buffer.alloc(32, 7)
+  const refuse = (): never => {
+    throw new Error('the key store gives no answer')
+  }
+
+  it('reads a salt that was stored as it is, and wraps it from then on', async () => {
+    const { io, files, log } = fakeIo(new Map([[path, raw]]))
+    expect(await loadOwnerKeySalt(path, io, wrapping, fixedRandom)).toEqual(raw)
+    expect(files.get(path)).toEqual(Buffer.from(`enc:${raw.toString('base64')}`))
+    expect(await loadOwnerKeySalt(path, io, wrapping, fixedRandom)).toEqual(raw)
+    expect(log.writes).toHaveLength(1)
+  })
+
+  it.each([
+    ['refuses', { ...wrapping, encrypt: refuse }],
+    [
+      'gives back another salt',
+      { ...wrapping, encrypt: () => Buffer.from(`enc:${Buffer.alloc(32, 1).toString('base64')}`) }
+    ]
+  ])('keeps the stored salt when the key store %s', async (_what, crypto: OwnerKeySaltCrypto) => {
+    const { io, files } = fakeIo(new Map([[path, raw]]))
+    expect(await loadOwnerKeySalt(path, io, crypto, fixedRandom)).toEqual(raw)
+    expect([...files]).toEqual([[path, raw]])
+  })
+
+  it('gives a new install its salt although the key store refuses, and wraps it at the next start', async () => {
+    const { io, files } = fakeIo()
+    const refusing = { ...wrapping, encrypt: refuse }
+    expect(await loadOwnerKeySalt(path, io, refusing, fixedRandom)).toEqual(raw)
+    expect([...files]).toEqual([[path, raw]])
+    expect(await loadOwnerKeySalt(path, io, wrapping, fixedRandom)).toEqual(raw)
+    expect(files.get(path)).toEqual(Buffer.from(`enc:${raw.toString('base64')}`))
   })
 })

@@ -5,6 +5,7 @@
  * Echo defense is unchanged: a THEM window labeled echo returns no text.
  */
 import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { wordsUnlessCancelled } from '../parakeet-cancelled'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { IPC } from '@shared/ipc'
@@ -173,7 +174,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
       session: getSettings().asrLanguage,
       detected: typeof p.language === 'string' ? p.language : undefined
     })
-    const decode = parakeetTranscribe(p.samples, hint ? { language: hint } : undefined)
+    const decode = wordsUnlessCancelled(parakeetTranscribe(p.samples, hint ? { language: hint } : undefined), p)
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )

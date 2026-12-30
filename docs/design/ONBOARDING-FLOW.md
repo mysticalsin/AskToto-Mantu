@@ -54,6 +54,9 @@ the owner: right after the demo of how it works, ask where it lives, then jump i
 hero → problem → reveal → appearance → setup → personalize → [license if enabled] → ready
 ```
 
+Whenever a step sends the person to System Settings, or raises a Mac prompt that offers to (the screen permission), the
+full-screen set-up first becomes a normal window that is not on top. It does not come back in front by itself.
+
 | helper | lands on |
 | --- | --- |
 | `sceneAfterReveal()` | `appearance` |

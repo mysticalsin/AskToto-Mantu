@@ -18,7 +18,7 @@ From any non-About Settings section, clicking the header "Report issue" button o
 nothing of the page behind shows through the form. On About, clicking either button opens the About tab's single `ReporterForm` instance so two forms never mount simultaneously.
 
 The closed About tab shows one button: "Report a problem or suggest a feature".
-The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text naming the canonical recipients (the primary and secondary product owners, loaded from `src/shared/feedback-recipients.ts`) and the agent-approval ticket workflow, a text box, two settings switches (the same rows as the rest of Settings, so on and off can be seen), Preview, and Send or Save report…, plus Cancel.
+The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text saying what the button does on this computer (Operator service, mail draft or saved folder), with no person's name, a text box, two settings switches (the same rows as the rest of Settings, so on and off can be seen), Preview, and Send or Save report…, plus Cancel.
 
 Preview lists the scrubbed words, each attached file's name, size, and redaction count,
 and the scrubbed file text, then the total size. A screenshot, when included, is the Métis window only.
@@ -36,10 +36,15 @@ The form stays blank until the draft id returns. Empty, whitespace-only, and tex
 leave Send disabled. Include logs starts ON (`true`) by default across Problem, Crash, Idea, and Feedback, and stays on when switching segments unless the user toggles it off.
 Include a screenshot starts off.
 
-Send is the label when a transport exists (`operator` or `email`). Save report… is the label when transport is `none`.
+Send is the label when a transport exists (`operator` or `email`). Save report… is the label when transport is `none`,
+which is also what a revoked computer gets.
 The result line is Sent, Queued; it will send when Métis is online., Saved, or The report could not be sent.
 "Sent" is only for a report Métis delivered itself. When it only opened or prepared a mail draft, the line says the report
 is ready as a mail and is sent only when the person presses Send there, and the ticket card says "Not sent yet".
+One way per report: on an enrolled computer a mail is opened only when the service refused the report. A report that
+is sent or queued opens nothing, and its card names no mail recipient. A queued report that leaves the queue without
+the service having taken it (refused, older than 14 days, or pushed out by five newer ones) opens its mail draft then,
+never while Métis is listening. A revoked computer's queued reports are removed without a draft.
 
 Closing the form before a successful send cancels the draft once. Escape cancels.
 A second click while the first send is still running does nothing.

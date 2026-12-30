@@ -39,6 +39,8 @@ export interface DataRightsServiceDeps {
   appendReceipt(receipt: ErasureReceipt): Promise<void>
   readLastReceipt(): Promise<ErasureReceipt | null>
   exportData(): Promise<DataExportResult>
+  /** Whether an organisation can keep records about this computer. */
+  organisation?(): boolean
   /** Outcome tokens only. */
   audit?(phase: string, detail: { reason?: string; count?: number }): void
 }
@@ -48,6 +50,8 @@ export interface DataRightsService {
   confirm(input: { proposalId: string; previewHash: string }): Promise<ConfirmResult>
   lastReceipt(): Promise<LastReceiptResult>
   exportData(): Promise<DataExportResult>
+  /** The answer to a signed-out preview. */
+  signedOut(): DataRightsRefusal
   /** Sign-out, revocation or an owner switch: the pending proposal is forgotten. */
   onOwnerChange(): void
 }
@@ -75,12 +79,24 @@ export function createDataRightsService(deps: DataRightsServiceDeps): DataRights
     return refuse(reason)
   }
 
+  // Only a clear no leaves the organisation out: when the app cannot tell, the sentence stays.
+  const signedOut = (): DataRightsRefusal => {
+    let none = false
+    try {
+      none = deps.organisation?.() === false
+    } catch {
+      none = false
+    }
+    return { ...refused('signed-out'), ...(none ? { organisation: false as const } : {}) }
+  }
+
   return {
     onOwnerChange: () => proposals.clear(),
+    signedOut,
 
     async preview() {
       const scope = deps.scope()
-      if (!scope) return refused('signed-out')
+      if (!scope) return signedOut()
       if (deps.hasOpenSession()) return refused('meeting-recording')
       let counts: Partial<Record<DataStoreId, number>> = {}
       try {

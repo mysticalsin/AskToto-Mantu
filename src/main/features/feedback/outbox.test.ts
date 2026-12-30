@@ -149,7 +149,11 @@ describe('feedback outbox', () => {
     const now = 1_700_000_000_000
     const capped = await box()
     const ids = Array.from({ length: 6 }, (_, i) => `7777777${i}-7777-4777-8777-77777777777${i}`)
-    for (let i = 0; i < ids.length; i += 1) await capped.outbox.enqueue(payload(ids[i], `item-${i}`), now + i)
+    const pushed: string[] = []
+    for (let i = 0; i < ids.length; i += 1) {
+      for (const out of await capped.outbox.enqueue(payload(ids[i], `item-${i}`), now + i)) pushed.push(out.reportId)
+    }
+    expect(pushed).toEqual([ids[0]])
     const names = await files(capped.userData)
     expect(names).toHaveLength(5)
     expect(names).not.toContain(`${ids[0]}.bin`)
@@ -159,10 +163,14 @@ describe('feedback outbox', () => {
     const aged = '88888888-8888-4888-8888-888888888888'
     await agedBox.outbox.enqueue(payload(aged, 'aged'), now)
     let sent = 0
-    await agedBox.outbox.drain(async () => {
-      sent += 1
-      return { ok: true }
-    }, now + 15 * DAY)
+    const old = await agedBox.outbox.drain(
+      async () => {
+        sent += 1
+        return { ok: true }
+      },
+      now + 15 * DAY
+    )
+    expect(old.untaken.map((item) => item.reportId)).toEqual([aged])
     expect(sent).toBe(0)
     expect(await files(agedBox.userData)).not.toContain(`${aged}.bin`)
 
@@ -171,6 +179,7 @@ describe('feedback outbox', () => {
     await revokedBox.outbox.enqueue(payload(revoked, 'revoked'), now)
     const report = await revokedBox.outbox.drain(async () => ({ ok: false, revoked: true }), now)
     expect(report.dropped).toContain(revoked)
+    expect(report.untaken).toEqual([])
     expect(await files(revokedBox.userData)).not.toContain(`${revoked}.bin`)
 
     const plain = await box(false)

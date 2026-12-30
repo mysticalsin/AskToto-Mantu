@@ -4,6 +4,9 @@ The question a bank asks first. A web address written out in the app's code and 
 (`scripts/egress-docs.test.ts`). The test cannot see an address that the code puts together from parts, so add such a host
 by hand, in the same change. Last read against the code in full: 2026-12-24.
 
+Requests Métis's main process sends through Chromium's network carry no cookies and store none; the update library
+uses a session of its own that is kept in memory only.
+
 ## What never leaves the device
 
 - Screen captures and API keys are never sent to Mantu. Live transcripts go only to the AI provider the user or IT

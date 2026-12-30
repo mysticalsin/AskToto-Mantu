@@ -2,6 +2,7 @@ import { Timer } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { TimeSavedView } from '../../components/TimeSavedView'
+import { ManagedNote } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 
 function TimeSavedNumberRow({
@@ -70,6 +71,7 @@ export function TimeSavedSettings({
           </div>
         ) : (
           <>
+            <ManagedNote locked={locked} />
             <div className="flex flex-col gap-0.5">
               <TimeSavedNumberRow
                 label="Write-up time, as % of the meeting"
@@ -107,7 +109,7 @@ export function TimeSavedSettings({
             </div>
             <div className="mt-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
               Currently crediting ~{saved.perMeetingAvgMin} min of write-up avoided per meeting. This is an estimate,
-              not a measured figure.{locked ? ' Managed by your organization.' : ''}
+              not a measured figure.
             </div>
           </>
         )}

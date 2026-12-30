@@ -75,6 +75,15 @@ describe('DataRightsSection export while signed out', () => {
   })
 })
 
+describe('DataRightsSection export with something left out', () => {
+  it('does not claim that what was left out is only not downloaded', async () => {
+    toto.dataRights.exportData.mockResolvedValue({ ok: true, records: 2, skipped: 1 } as never)
+    const mounted = pressExport()
+    await mounted.settle()
+    expect(mounted.text()).toContain('Exported 2 items. 1 could not be included. manifest.json in the export says why.')
+  })
+})
+
 describe('DataRightsSection export when the dialog chain fails', () => {
   it('shows a clear error and leaves Export, never an endless Exporting label', async () => {
     toto.dataRights.exportData.mockRejectedValue(new Error('save dialog did not open'))
@@ -121,6 +130,16 @@ describe('DataRightsSection export does not start twice', () => {
     await mounted.settle()
     expect(mounted.text()).toContain('Cancelled. Nothing was exported.')
     expect(mounted.text()).not.toContain('Exporting')
+  })
+})
+
+describe('DataRightsSection erase while signed out with no organisation', () => {
+  it('names no organisation, on the sheet or after it', async () => {
+    toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'signed-out', organisation: false } as never)
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked[0]?.message).toContain('stay until you sign in')
+    expect(`${asked[0]?.message} ${mounted.text()}`).not.toContain('organisation')
   })
 })
 

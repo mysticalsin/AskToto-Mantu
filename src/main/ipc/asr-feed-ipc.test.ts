@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { readModuleSource } from '../../test-helpers/module-source'
+import { noteRecording } from '../features/live-coach/recording-session'
 
 type Feed = (event: IpcMainInvokeEvent, payload: unknown) => Promise<unknown>
 
@@ -173,9 +174,42 @@ describe('asr feed handlers', () => {
     await expect(
       feed(IPC.appleSpeechFeed)(event(), { samples: speech(), speaker: 'you', startedAt: 1 })
     ).resolves.toEqual({ text: 'hello' })
-    await expect(
-      feed(IPC.speakerEmbed)(event(), { samples: speech(), speaker: 'you', startedAt: 1 })
-    ).resolves.toEqual({})
+    await expect(feed(IPC.speakerEmbed)(event(), { samples: speech(), speaker: 'you', startedAt: 1 })).resolves.toEqual(
+      {}
+    )
+  })
+
+  const cancelled = (): Error =>
+    Object.assign(new Error('Parakeet processing was cancelled.'), { name: 'ParakeetCancelledError' })
+  const window = { samples: speech(), speaker: 'you', startedAt: 1 }
+
+  // Main's recording goes off at Stop, and the last words are still fed after that.
+  it('answers a cancelled decode of an ended meeting with no words, not with an error', async () => {
+    noteRecording(true, 0, 1)
+    noteRecording(false)
+    const { feed } = await loadFeeds({
+      parakeetTranscribe: vi.fn(async () => {
+        throw cancelled()
+      })
+    })
+    await expect(feed(IPC.parakeetFeed)(event(), window)).resolves.toEqual({ text: '' })
+  })
+
+  // A model removed mid-meeting, or a dictation: the caller still waits for the words and tries again.
+  it.each([
+    ['of a meeting that still runs', 1],
+    ['of a window that is no meeting window', 999]
+  ])('keeps a cancelled decode %s a failure', async (_case, startedAt) => {
+    noteRecording(true, 0, 1)
+    const { feed } = await loadFeeds({
+      parakeetTranscribe: vi.fn(async () => {
+        throw cancelled()
+      })
+    })
+    await expect(feed(IPC.parakeetFeed)(event(), { ...window, startedAt })).rejects.toMatchObject({
+      name: 'ParakeetCancelledError'
+    })
+    noteRecording(false)
   })
 
   it('captures the live key before decode so a later meeting cannot steal the window', async () => {
@@ -200,45 +234,45 @@ describe('asr feed handlers', () => {
     await expect(pending).resolves.toEqual({ text: 'meeting A', name: 'live:100' })
   })
 
-  it.each(['parakeetFeed', 'appleSpeechFeed'] as const)(
-    '%s refuses a bad sender, a signed-out caller, a full hot path, and an oversized buffer before decode',
-    async (channel) => {
-      const order: string[] = []
-      const { feed, deps } = await loadFeeds({
-        assertMainWindow: vi.fn(() => {
-          order.push('assert')
-        }),
-        requireAuth: vi.fn(() => {
-          order.push('auth')
-          return true
-        }),
-        takeHotPath: vi.fn(() => {
-          order.push('hot')
-          return true
-        })
+  it.each([
+    'parakeetFeed',
+    'appleSpeechFeed'
+  ] as const)('%s refuses a bad sender, a signed-out caller, a full hot path, and an oversized buffer before decode', async (channel) => {
+    const order: string[] = []
+    const { feed, deps } = await loadFeeds({
+      assertMainWindow: vi.fn(() => {
+        order.push('assert')
+      }),
+      requireAuth: vi.fn(() => {
+        order.push('auth')
+        return true
+      }),
+      takeHotPath: vi.fn(() => {
+        order.push('hot')
+        return true
       })
-      const run = feed(IPC[channel])
-      deps.assertMainWindow.mockImplementationOnce(() => {
-        throw new Error('wrong-window')
-      })
-      await expect(run(event(), { samples: speech(), speaker: 'them' })).rejects.toThrow(/wrong-window/)
-      expect(deps.requireAuth).not.toHaveBeenCalled()
+    })
+    const run = feed(IPC[channel])
+    deps.assertMainWindow.mockImplementationOnce(() => {
+      throw new Error('wrong-window')
+    })
+    await expect(run(event(), { samples: speech(), speaker: 'them' })).rejects.toThrow(/wrong-window/)
+    expect(deps.requireAuth).not.toHaveBeenCalled()
 
-      deps.requireAuth.mockReturnValueOnce(false)
-      await expect(run(event(), { samples: speech(), speaker: 'them' })).resolves.toBe('')
-      deps.takeHotPath.mockReturnValueOnce(false)
-      await expect(run(event(), { samples: speech(), speaker: 'them' })).resolves.toBe('')
-      await expect(run(event(), { samples: [0.1], speaker: 'them' })).resolves.toBe('')
-      await expect(run(event(), null)).resolves.toBe('')
-      const huge = new Float32Array(16_000 * 30 + 1)
-      await expect(run(event(), { samples: huge, speaker: 'them' })).resolves.toBe('')
-      expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
-      expect(deps.appleSpeechTranscribe).not.toHaveBeenCalled()
-      expect(order[0]).toBe('assert')
-      expect(order.indexOf('assert')).toBeLessThan(order.indexOf('auth'))
-      expect(order.indexOf('auth')).toBeLessThan(order.indexOf('hot'))
-    }
-  )
+    deps.requireAuth.mockReturnValueOnce(false)
+    await expect(run(event(), { samples: speech(), speaker: 'them' })).resolves.toBe('')
+    deps.takeHotPath.mockReturnValueOnce(false)
+    await expect(run(event(), { samples: speech(), speaker: 'them' })).resolves.toBe('')
+    await expect(run(event(), { samples: [0.1], speaker: 'them' })).resolves.toBe('')
+    await expect(run(event(), null)).resolves.toBe('')
+    const huge = new Float32Array(16_000 * 30 + 1)
+    await expect(run(event(), { samples: huge, speaker: 'them' })).resolves.toBe('')
+    expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
+    expect(deps.appleSpeechTranscribe).not.toHaveBeenCalled()
+    expect(order[0]).toBe('assert')
+    expect(order.indexOf('assert')).toBeLessThan(order.indexOf('auth'))
+    expect(order.indexOf('auth')).toBeLessThan(order.indexOf('hot'))
+  })
 
   it('speaker embed degrades to an empty result when labeling rejects', async () => {
     const { feed } = await loadFeeds({

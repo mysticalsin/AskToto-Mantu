@@ -1,7 +1,9 @@
+import { join } from 'node:path'
 import type { DictationHistoryList } from '@shared/dictation-library'
 import type { DictionaryList } from '@shared/dictation-memory'
 import type { UserMemoryList } from '@shared/user-memory'
 import { sourceIdOf, type ExtraRecord } from '../features/data-rights/data-export'
+import { createVoiceMemoStore, type VoiceMemoCipher } from '../features/memos/voice-memo-store'
 
 export interface ExportedEntity {
   kind: 'person' | 'account' | 'deal'
@@ -96,4 +98,17 @@ export async function collectExtraRecords(sources: ExportRecordSources): Promise
     })
 
   return out
+}
+
+/** The voice memos as the other exported texts. Read through their store, which opens the seal and writes nothing. */
+export async function voiceMemoRecords(userData: string, cipher: VoiceMemoCipher): Promise<ExtraRecord[]> {
+  const store = createVoiceMemoStore(join(userData, 'metis-workflows', 'voice-memos.json'), { cipher })
+  return (await store.list()).map(({ id, ...memo }) => ({
+    store: 'metis-workflows',
+    name: id,
+    sourceId: sourceIdOf(id),
+    origin: 'user-typed',
+    modifiedAt: Date.parse(memo.createdAt) || 0,
+    text: JSON.stringify(memo)
+  }))
 }

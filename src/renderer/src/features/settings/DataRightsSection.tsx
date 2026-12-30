@@ -46,10 +46,11 @@ export function DataRightsSection(): JSX.Element {
       const preview = await window.toto.dataRights.preview()
       if (!preview.ok && preview.reason === 'signed-out') {
         // The sheet is a question, so it speaks in the present. The line left behind is the past result.
-        const sheet = signedOutEraseConfirmation()
+        const organisation = preview.organisation !== false
+        const sheet = signedOutEraseConfirmation(organisation)
         const signIn = await askToConfirm(sheet)
         if (!signIn) {
-          setMessage(signedOutEraseAudit().summary)
+          setMessage(signedOutEraseAudit(organisation).summary)
           return
         }
         setMessage(null)
@@ -80,7 +81,7 @@ export function DataRightsSection(): JSX.Element {
       if (result.cancelled) return setMessage('Cancelled. Nothing was exported.')
       setMessage(
         `Exported ${result.records} item${result.records === 1 ? '' : 's'}.` +
-          (result.skipped > 0 ? ` ${result.skipped} not downloaded to this device were skipped.` : '')
+          (result.skipped > 0 ? ` ${result.skipped} could not be included. manifest.json in the export says why.` : '')
       )
     } catch {
       setMessage(refusalText('unavailable'))
