@@ -70,7 +70,8 @@ Appearance copy stays `ONBOARDING_APPEARANCE_HEADING` ("How should Métis look?"
 
 G56 adds the role interview after personalize when signed in: `sceneAfterPersonalize(license, interviewAvailable)`
 lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `ready`. `GUIDED_SCENES` gains
-`interview`. There is No Skip.
+`interview`. There is No Skip. A replay from Settings is different: set-up was finished once, so every step shows
+"Back to Métis", which keeps it finished and returns to the app.
 
 ## Component notes (moved from `OnboardingExperience.tsx`, G56)
 

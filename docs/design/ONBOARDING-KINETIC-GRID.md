@@ -19,7 +19,8 @@ the owner 11:34–35pm America/Toronto. Exclusive first-run is one scene. The fi
 1. First image is the lady-and-universe clip. That is the only space shot.
 2. After Next (the owner: “once you log in”), KineticGrid is the only background until Ready finishes the tour.
 3. Mouse warps **tiles**. The stage does not slide. Canvas `pointer-events: none`. CTAs stay visible.
-4. Users cannot skip. Replay after a completed tour (Settings) still works and still halts Goldberg first.
+4. Users cannot skip a first run. Replay after a completed tour (Settings) still works and still halts Goldberg first.
+   A replay shows "Back to Métis" (top left), which keeps set-up as done and returns to the bar.
 
 ## First beat — lady + universe (HARD)
 

@@ -91,6 +91,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The microphone list in Settings shows the device names while the level meter runs or after "Show device names", so a
   microphone can be chosen.
 - A replayed set-up shows the Coach as on when it is on, and "Turn on later" switches it off.
+- A replayed set-up can be left with "Back to Métis", also after a restart.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
