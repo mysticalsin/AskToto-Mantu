@@ -1,18 +1,22 @@
 # TinyASR: a fifth on-device speech engine
 
-Status: being built (2026-12-30). This note is the design; the figures are measurements made before it was built.
+Status: built (2026-12-30). The figures under "Measured" were taken before it was built. It was then tried in the
+app on an Apple Silicon Mac set to report two processors and 4 GB; the Windows and packaged builds were not run.
 
 TinyASR is a speech model by Telegram, Apache License 2.0, models included. It does the same job as the other
 on-device engines: live meetings, dictation, voice commands, voice memos and imports. Its audio stays on the computer.
 
 ## What a person sees
 
-- Settings, AI Models: a card **TinyASR** beside the other speech models, saying that it is made by Telegram and under
+- Settings, Speech & dictation: a card **TinyASR** beside the other speech models, saying that it is made by Telegram and under
   which licence, with the states and actions of the other cards ([SPEECH-MODEL-CHOICE.md](SPEECH-MODEL-CHOICE.md)).
 - Settings, speech engine list: TinyASR is one of the engines a person can choose.
 - A new installation on a weak computer that works in English or French gets TinyASR without being asked.
 - An existing installation keeps the engine it has.
-- A company can set `asrEngine` to `tinyasr`, or any other value to rule it out.
+- A company can lock `asrEngine` to `tinyasr`, or to any other value to rule it out. The cards then say "Your
+  organization manages this".
+- Where the addon is missing, the TinyASR cards say "Cannot run on this computer. Whisper does the meetings."
+  and nothing is downloaded for it.
 
 ## Who gets it by itself
 
@@ -92,8 +96,10 @@ Limits of these figures:
 
 | What happens | What the person gets |
 |---|---|
-| The addon is missing, blocked by the company, or a file is damaged | The meeting runs on Whisper, by the path that exists for Cohere, and says so as it does for Cohere |
+| The addon is missing | The cards say that it cannot run; the meeting runs on Whisper |
+| The addon is blocked from loading, or a file is damaged | The meeting runs on Whisper, by the path that exists for Cohere, without a message during the meeting. The cards look only for the files, so they keep saying "In use" |
 | The meeting language is one TinyASR does not know | Whisper |
+| Not all files are here when a meeting starts | It runs on the lighter model already here, says that the chosen one was not ready, and the download starts |
 | A download fails or a checksum is wrong | The file is not used; the card says that the download failed |
 | The company blocks speech downloads or `huggingface.co` | Nothing is downloaded |
 

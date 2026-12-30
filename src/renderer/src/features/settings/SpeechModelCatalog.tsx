@@ -180,6 +180,9 @@ export function SpeechModelCatalog({
   const tinyReady = tinyAsrOnDisk(tiny)
   const tinySize = tinyAsrDownloadSize(settings.asrLanguage ?? 'auto')
   const tinyPct = tiny?.state === 'downloading' ? Math.round(tiny.progress * 100) : undefined
+  // Where it cannot run or may not be used, nothing below about its files would be true.
+  const tinyOff =
+    tiny?.state === 'blocked' ? 'Your organization manages this.' : tiny?.problem === 'component' ? '' : undefined
   const tinyState = !tinySize
     ? 'It does not know your meeting language, so Whisper does those meetings.'
     : tinyPct !== undefined
@@ -229,7 +232,7 @@ export function SpeechModelCatalog({
       id: 'tinyasr',
       title: 'TinyASR',
       meta: [`${TINYASR_LANGUAGES.length} languages`, tinySize, 'Apache-2.0'].filter(Boolean).join(' · '),
-      desc: `Telegram's small speech model. ${tinyState}`,
+      desc: `Telegram's small speech model. ${tinyOff ?? tinyState}`.trim(),
       ...(tiny?.problem ? { warning: WARNINGS[tiny.problem] } : {}),
       ...(tinyPct !== undefined ? { downloadingPct: tinyPct } : {})
     },
@@ -296,7 +299,7 @@ export function SpeechModelCatalog({
               live === card.id &&
               !(card.id === 'cohere' && !cohereReady) &&
               !(card.id === 'parakeet' && !parakeetReady) &&
-              !(card.id === 'tinyasr' && !tinyReady) &&
+              !(card.id === 'tinyasr' && (!tinyReady || tinyOff !== undefined)) &&
               !(card.id === 'whisper' && hasBridge && !tierState?.ready)
             return (
               <button

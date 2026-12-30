@@ -216,10 +216,10 @@ export function evaluateCohereHardware(specs: CohereDeviceHardwareSpecs): Cohere
       ? `High-spec device (${ramGB} GB RAM, ${cpuCores} cores): ready for ${spec.label} (${threads} threads)`
       : `Balanced device (${ramGB} GB RAM, ${cpuCores} cores): ready for ${spec.label} (${threads} threads)`
     : ramGB < COHERE_MIN_RAM_GB || cpuCores < COHERE_MIN_CORES
-      ? `Requires >= ${COHERE_MIN_RAM_GB} GB RAM and >= ${COHERE_MIN_CORES} cores; staying on compact Whisper Base / Parakeet`
+      ? `Requires >= ${COHERE_MIN_RAM_GB} GB RAM and >= ${COHERE_MIN_CORES} cores; staying on a lighter model`
       : freeDisk !== null && freeDisk < COHERE_MIN_DISK_BYTES
         ? 'Needs at least 1.2 GB free disk space for Cohere Transcribe 2 Nano'
-        : 'Low free memory right now; staying on compact Whisper Base / Parakeet'
+        : 'Low free memory right now; staying on a lighter model'
 
   return {
     eligible,

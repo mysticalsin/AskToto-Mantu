@@ -228,6 +228,16 @@ describe('the TinyASR card', () => {
     expect(ready).toContain('>In use<')
   })
 
+  it('says nothing about its files where it may not be used or cannot run', () => {
+    const blocked = tiny('auto', { state: 'blocked' })
+    expect(blocked).toContain('Your organization manages this.')
+    expect(blocked).not.toContain('Download it under')
+    const dead = tiny('auto', { state: 'selected', problem: 'component' })
+    expect(dead).toContain('Whisper does the meetings.')
+    expect(dead).not.toContain('Installed offline')
+    expect(dead).not.toContain('>In use<')
+  })
+
   it('names no size for a language it does not know, and says Whisper takes those meetings', () => {
     const card = tiny('Welsh', { state: 'ready' })
     expect(card).toContain('73 languages · Apache-2.0')
