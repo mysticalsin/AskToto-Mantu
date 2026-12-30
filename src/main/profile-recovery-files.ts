@@ -1,3 +1,5 @@
+import { readFileSync, renameSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { CREDENTIAL_INVENTORY } from '@shared/credential-inventory'
 
 /**
@@ -39,4 +41,26 @@ export function isProfileRecoveryFileName(name: string): boolean {
  */
 export function isEncryptedProfileFileName(name: string): boolean {
   return name === 'auth-session.bin' || /^key-.+\.bin$/.test(name)
+}
+
+/** The voice memos are sealed under the file key too, in a folder of their own below the profile root. */
+const MEMOS = join('metis-workflows', 'voice-memos.json')
+
+/** A readable file of an earlier version is not one: a new key loses nothing of it. */
+export function hasSealedMemos(root: string): boolean {
+  try {
+    return !readFileSync(join(root, MEMOS), 'utf8').startsWith('{')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+}
+
+/**
+ * Recovery: a new key cannot open the sealed memos, and the app never writes over them. They are renamed in their
+ * own folder, after the recovery folder, so "Delete all my data" still removes them.
+ */
+export function setAsideSealedMemos(root: string, recoveryFolder: string): void {
+  if (!hasSealedMemos(root)) return
+  renameSync(join(root, MEMOS), join(root, MEMOS.replace(/json$/, `${basename(recoveryFolder).slice(1)}.json`)))
 }

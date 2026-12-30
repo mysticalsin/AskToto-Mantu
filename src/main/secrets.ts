@@ -40,7 +40,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { renameWhenFreeSync } from './infra/storage/durable-write'
 import { dirname, join } from 'node:path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
-import { isEncryptedProfileFileName } from './profile-recovery-files'
+import { hasSealedMemos, isEncryptedProfileFileName } from './profile-recovery-files'
 import {
   deleteMasterKey,
   masterKeyAccount,
@@ -301,7 +301,10 @@ function isLegacyPlainKeyFile(dir: string, name: string): boolean {
 /** True when this profile already holds files only the lost or emptied key could open (D7-5, D7-8). */
 function encryptedProfileFilesExist(dir: string): boolean {
   try {
-    return readdirSync(dir).some((name) => isEncryptedProfileFileName(name) && !isLegacyPlainKeyFile(dir, name))
+    return (
+      readdirSync(dir).some((name) => isEncryptedProfileFileName(name) && !isLegacyPlainKeyFile(dir, name)) ||
+      hasSealedMemos(dir)
+    )
   } catch {
     return false
   }

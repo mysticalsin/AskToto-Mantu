@@ -16,7 +16,7 @@ export async function confirmProfileRecoveryDialog(win: BrowserWindow | null): P
     title: 'Create a new local profile?',
     message: 'Métis cannot unlock your existing encrypted profile.',
     detail:
-      'Métis will preserve the existing encrypted settings, API keys, and sign-in cache in a hidden recovery folder inside its data folder, then start a fresh local profile. Nothing is deleted. Restore Keychain access later and the archived files can be put back to recover the old profile.',
+      'Métis will preserve the existing encrypted settings, API keys, and sign-in cache in a hidden recovery folder inside its data folder and set any saved voice memos aside, then start a fresh local profile. Nothing is deleted. Restore Keychain access later and the archived files can be put back to recover the old profile.',
     buttons: ['Create new local profile', 'Cancel'],
     defaultId: 1,
     cancelId: 1

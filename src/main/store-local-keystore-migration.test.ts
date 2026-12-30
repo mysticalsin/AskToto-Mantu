@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCipheriv, randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { app as ElectronApp, safeStorage as ElectronSafeStorage } from 'electron'
@@ -101,6 +101,10 @@ describe('store local-keystore migration', () => {
     writeFileSync(join(userData, 'key-openai.bin'), Buffer.from('encrypted-provider-key'), { mode: 0o600 })
     writeFileSync(join(userData, '.cloudflare-key-seeded'), '', { mode: 0o600 })
 
+    const memos = join(userData, 'metis-workflows', 'voice-memos.json')
+    mkdirSync(join(userData, 'metis-workflows'))
+    writeFileSync(memos, 'sealed-under-the-old-key')
+
     const { archiveEncryptedProfile, setSettings } = await import('./store')
     const archive = archiveEncryptedProfile()
 
@@ -110,6 +114,11 @@ describe('store local-keystore migration', () => {
     expect(existsSync(join(userData, 'settings.json'))).toBe(false)
     expect(readFileSync(join(archive.backupDir, 'secret-key.bin'))).toEqual(wrappedKey)
     expect(readFileSync(join(archive.backupDir, 'settings.json'))).toEqual(settings)
+    // The memos cannot be opened with the new key: they are renamed in their folder, so a new memo can be saved.
+    expect(existsSync(memos)).toBe(false)
+    const [aside] = readdirSync(join(userData, 'metis-workflows'))
+    expect(aside).toMatch(/^voice-memos\.metis-recovery-.+\.json$/)
+    expect(readFileSync(join(userData, 'metis-workflows', aside), 'utf8')).toBe('sealed-under-the-old-key')
 
     const fresh = setSettings({ recordingConsent: true })
     expect(fresh.recordingConsent).toBe(true)

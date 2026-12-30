@@ -108,7 +108,7 @@ import {
 } from './fresh-lean-speech-defaults'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
 import { mergeCliConnectedWrite } from '@shared/ai-clis'
-import { isProfileRecoveryFileName } from './profile-recovery-files'
+import { isProfileRecoveryFileName, setAsideSealedMemos } from './profile-recovery-files'
 import { noteOpenedSettings, noteSealedSettings, sealedBeforeKeySaved } from './settings-key-pending'
 
 const dir = () => app.getPath('userData')
@@ -943,7 +943,6 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
   if (!files.length) {
     throw new Error('No encrypted profile files were found to archive.')
   }
-
   const backupDir = mkdtempSync(join(d, '.metis-recovery-'))
   const moved: string[] = []
   try {
@@ -951,6 +950,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
       renameSync(join(d, name), join(backupDir, name))
       moved.push(name)
     }
+    setAsideSealedMemos(d, backupDir)
   } catch (error) {
     let rollbackFailed = false
     for (const name of [...moved].reverse()) {
