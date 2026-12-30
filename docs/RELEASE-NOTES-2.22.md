@@ -62,6 +62,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   the day asked for, so an older day shows its meetings too, and a meeting that cannot be opened just now says "not
   read".
 - An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
+- A Zoom recording with audio only no longer becomes a meeting with a made-up line. The import says it has no
+  transcript.
 - Imported dictations keep the date they were dictated, and a `flow.sqlite` database can now be imported.
 - A file that is not a recording is named as that when you pick it, and the other files still import.
 - The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.

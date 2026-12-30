@@ -135,6 +135,29 @@ describe('registerExternalImportIpc', () => {
     expect(archiveRes).toMatchObject({ ok: true, imported: 1, skipped: 0, scanned: 1 })
   })
 
+  it('makes no meeting of a recording with audio only, says so, and imports it once it has a transcript', async () => {
+    const zoomRoot = await makeTempDir()
+    const meeting = join(zoomRoot, '2026-05-02 10.00.00 Voice Only')
+    await mkdir(meeting)
+    await writeFile(join(meeting, 'audio_only.m4a'), 'audio-bytes')
+    const seen = new Set<string>()
+    const persistZoomMeetings = vi.fn(async (items: readonly { contentHash: string }[]) => {
+      for (const item of items) seen.add(item.contentHash)
+    })
+    const { handlers } = setupIpc({
+      defaultZoomDir: zoomRoot,
+      getExistingHashes: async () => seen,
+      persistZoomMeetings
+    })
+    const run = () => handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: zoomRoot })
+
+    await expect(run()).resolves.toMatchObject({ ok: true, imported: 0, skipped: 0, untranscribed: 1 })
+    expect(persistZoomMeetings).not.toHaveBeenCalled()
+
+    await writeFile(join(meeting, 'audio_transcript.vtt'), 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nHello.\n')
+    await expect(run()).resolves.toMatchObject({ ok: true, imported: 1, skipped: 0 })
+  })
+
   it('rejects arbitrary renderer-supplied filesystem paths across all import handlers', async () => {
     const root = await makeTempDir()
     const zoomRoot = join(root, 'Zoom')

@@ -13,6 +13,7 @@ export interface ExternalImportOutcome {
   imported: number
   skipped: number
   empty?: number
+  untranscribed?: number
   failed?: number
   expired?: number
   scanned: number
@@ -51,8 +52,11 @@ function resolveBridge(propApi?: ExternalImportBridge): ExternalImportBridge | n
 
 /** Formats a clear deduped summary sentence for a completed import run. */
 export function formatImportSummary(result: ExternalImportOutcome): string {
-  const { imported, skipped, empty = 0, failed = 0, expired = 0, errors = [] } = result
+  const { imported, skipped, empty = 0, untranscribed = 0, failed = 0, expired = 0, errors = [] } = result
   const extra = [
+    untranscribed
+      ? `${untranscribed} ${untranscribed === 1 ? 'recording had no transcript and was' : 'recordings had no transcript and were'} not imported. To turn ${untranscribed === 1 ? 'its' : 'their'} audio into text, use Import meetings in History.`
+      : '',
     empty ? `${empty} ${empty === 1 ? 'file was' : 'files were'} empty.` : '',
     errors.length ? `${errors.length} ${errors.length === 1 ? 'item' : 'items'} could not be read.` : '',
     failed ? `${failed} ${failed === 1 ? 'item' : 'items'} could not be saved.` : '',

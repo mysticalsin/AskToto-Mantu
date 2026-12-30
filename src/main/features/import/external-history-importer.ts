@@ -58,6 +58,8 @@ export interface ImportBatchResult<T> {
   skipped: number
   /** Files with no words in them: neither imported nor already imported. */
   empty?: number
+  /** Recordings with audio and no transcript or chat: not imported, and tried again next time. */
+  untranscribed?: number
   scanned: number
   errors: string[]
 }
@@ -169,6 +171,8 @@ export async function scanZoomRecordings(
   const seen = new Set<string>(options.existingHashes ?? [])
   const maxDepth = options.maxDepth ?? 2
   let skipped = 0
+  let empty = 0
+  let untranscribed = 0
   let scanned = 0
 
   async function walk(dirPath: string, depth: number): Promise<void> {
@@ -220,7 +224,11 @@ export async function scanZoomRecordings(
       const title = titled(match ? (match[5] ?? '').trim() || match[1]! : folderName.trim(), 'Zoom Recording')
       const contentHash = sha256(['zoom-meeting', folderName, audioSize, transcriptText, chatText])
       if (seen.has(contentHash)) skipped += 1
-      else {
+      else if (!transcriptText && !chatText) {
+        // No words to save. The hash is not kept, so a transcript added later is imported.
+        if (resolvedAudio) untranscribed += 1
+        else empty += 1
+      } else {
         seen.add(contentHash)
         items.push({
           id: `zoom-${contentHash.slice(0, 16)}`,
@@ -245,7 +253,7 @@ export async function scanZoomRecordings(
   }
 
   await walk(rootDir, 0)
-  return { items, skipped, scanned, errors }
+  return { items, skipped, empty, untranscribed, scanned, errors }
 }
 
 function extractTitleFromText(text: string, fallbackStem: string): string {

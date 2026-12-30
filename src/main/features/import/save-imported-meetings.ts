@@ -131,7 +131,7 @@ export function saveImportedZoomMeetings(
     items.map((item) => ({
       contentHash: item.contentHash,
       title: item.title,
-      text: item.transcriptText || item.chatText || `Imported Zoom recording: ${item.title}`,
+      text: item.transcriptText || item.chatText,
       cueMs: item.transcriptText ? item.cueMs : undefined,
       startedAt: async () => {
         // Zoom names its folders in local time, so the trailing Z is dropped.

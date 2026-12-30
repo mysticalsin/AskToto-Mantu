@@ -86,6 +86,15 @@ describe('formatImportSummary', () => {
     )
   })
 
+  it('says which recordings had no transcript and where their audio is turned into text', () => {
+    expect(formatImportSummary({ ok: true, imported: 0, skipped: 0, scanned: 1, untranscribed: 1 })).toBe(
+      'Imported 0 new items, skipped 0 already imported. 1 recording had no transcript and was not imported. To turn its audio into text, use Import meetings in History.'
+    )
+    expect(formatImportSummary({ ok: true, imported: 2, skipped: 0, scanned: 4, untranscribed: 2 })).toContain(
+      '2 recordings had no transcript and were not imported. To turn their audio into text, use Import meetings in History.'
+    )
+  })
+
   it('says how many items could not be read, and how many auto-delete would have removed again', () => {
     const errors = ['Could not read /a.txt: offline', 'Could not read /b.txt: offline']
     expect(formatImportSummary({ ok: true, imported: 3, skipped: 0, scanned: 5, errors })).toBe(

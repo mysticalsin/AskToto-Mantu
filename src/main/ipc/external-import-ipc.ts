@@ -33,6 +33,8 @@ export interface ExternalImportSummary {
   imported: number
   skipped: number
   empty?: number
+  /** Recordings with no transcript, left out. */
+  untranscribed?: number
   /** Items found but not saved; the next import tries them again. */
   failed?: number
   /** Items left out because auto-delete would remove them again. */
@@ -105,7 +107,14 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 function meetingImportSummary(
-  res: { items: readonly unknown[]; skipped: number; empty?: number; scanned: number; errors: string[] },
+  res: {
+    items: readonly unknown[]
+    skipped: number
+    empty?: number
+    untranscribed?: number
+    scanned: number
+    errors: string[]
+  },
   saved: ImportSaveResult | void
 ): ExternalImportSummary {
   const failed = saved?.failed ?? 0
@@ -116,11 +125,12 @@ function meetingImportSummary(
     saved?.error ??
     (nothingSaved ? `Could not save ${failed === 1 ? '1 item' : `${failed} items`}. Try again.` : res.errors[0])
   return {
-    ok: !nothingSaved && (res.errors.length === 0 || imported > 0 || res.skipped > 0 || expired > 0),
+    ok: !nothingSaved && (res.errors.length === 0 || imported + res.skipped + expired + (res.untranscribed ?? 0) > 0),
     imported,
     skipped: res.skipped,
     scanned: res.scanned,
     ...(res.empty ? { empty: res.empty } : {}),
+    ...(res.untranscribed ? { untranscribed: res.untranscribed } : {}),
     ...(failed ? { failed } : {}),
     ...(expired ? { expired } : {}),
     ...(res.errors.length > 0 ? { errors: res.errors } : {}),
