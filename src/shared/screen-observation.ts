@@ -10,6 +10,20 @@ import { z } from 'zod'
  * the exact frame it is about.
  */
 
+/**
+ * Why the screen is not looked at while "Let Métis see your screen on request" is off, in the words the answer page
+ * shows. A company lock is not the person's to undo, so that sentence names no setting.
+ */
+export function screenOffNotice(managedKeys?: readonly string[]): string {
+  return managedKeys?.includes('screenAsk')
+    ? 'Your organization turned screen access off, so Métis did not look at your screen.'
+    : 'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+}
+
+export function isScreenOffNotice(text: string | null | undefined): boolean {
+  return text === screenOffNotice() || text === screenOffNotice(['screenAsk'])
+}
+
 /** A rectangle on one display, as fractions of the display (0 to 1), so it survives a DPI or scale change. */
 export const ScreenRegionSchema = z
   .object({

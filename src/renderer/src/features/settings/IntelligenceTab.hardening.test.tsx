@@ -3,6 +3,7 @@ import type { PublicSettings } from '@shared/ipc'
 import { AgentStatus } from '../../components/AgentStatus'
 import { mountComponent, textOf } from '../../test-helpers/hook-runtime'
 import { IntelligenceTab, OperatorMcpServersSection } from './IntelligenceTab'
+import { TimeSavedSettings } from './TimeSavedSettings'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -184,5 +185,46 @@ describe('IntelligenceTab & OperatorMcpServersSection hardening', () => {
     await Promise.resolve()
     expect(brainStructure.mock.calls.length).toBeGreaterThan(initialBrainCalls)
     expect(operatorStatus.mock.calls.length).toBeGreaterThan(initialMcpCalls)
+  })
+})
+
+/** Every element in a component's own output, without rendering its children. */
+function elementsOf(node: unknown): Array<{ props: Record<string, unknown> }> {
+  if (Array.isArray(node)) return node.flatMap(elementsOf)
+  if (!node || typeof node !== 'object' || !('props' in node)) return []
+  const element = node as { props: Record<string, unknown> }
+  return [element, ...elementsOf(element.props.children)]
+}
+
+describe('Time saved: the minimum stays at or below the maximum', () => {
+  const sliders = (floorMin: number, capMin: number) => {
+    const sent: Array<Partial<PublicSettings>> = []
+    const settings = {
+      ...makeSettings(),
+      usageStats: { meetingsSummarized: 1, conversationMinutes: 40, firstMeetingAt: 1 },
+      timeSaved: { writeupRatio: 0.2, floorMin, capMin }
+    } as PublicSettings
+    const all = elementsOf(TimeSavedSettings({ settings, patch: (p) => void sent.push(p) }))
+    const row = (label: string) => all.find((e) => e.props.label === label)!.props
+    return {
+      sent,
+      minimum: row('Minimum credited per meeting') as { value: number; onChange: (v: number) => void },
+      maximum: row('Maximum credited per meeting') as { value: number; onChange: (v: number) => void },
+      says: all.some((e) => String(e.props.children).includes('The minimum stays at or below the maximum.'))
+    }
+  }
+
+  it('moves the other slider along', () => {
+    const up = sliders(5, 5)
+    up.minimum.onChange(30)
+    expect(up.sent.at(-1)?.timeSaved).toMatchObject({ floorMin: 30, capMin: 30 })
+    const down = sliders(30, 45)
+    down.maximum.onChange(5)
+    expect(down.sent.at(-1)?.timeSaved).toMatchObject({ floorMin: 5, capMin: 5 })
+    expect(down.says).toBe(true)
+  })
+
+  it('shows the maximum that is counted for a pair saved the wrong way round', () => {
+    expect(sliders(30, 5).maximum.value).toBe(30)
   })
 })

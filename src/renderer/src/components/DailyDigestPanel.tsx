@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { CalendarDays, Check, Copy } from 'lucide-react'
-import type { DailyDigestEntryKind, DailyDigestSummary } from '@shared/meeting-workflows'
+import { digestWordTotal, type DailyDigestEntryKind, type DailyDigestSummary } from '@shared/meeting-workflows'
 
 export interface DailyDigestPanelProps {
   digest: DailyDigestSummary
@@ -34,6 +34,9 @@ function kindMeta(kind: DailyDigestEntryKind): { label: string; badgeClass: stri
  */
 export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: DailyDigestPanelProps): JSX.Element {
   const [copied, setCopied] = useState(false)
+  // A meeting that could not be read is not in the sum, so the sum does not claim to be all of it.
+  const { partial } = digestWordTotal(digest.blocks.flatMap((block) => block.entries))
+  const total = `${digest.totalWords} ${digest.totalWords === 1 ? 'word' : 'words'}`
 
   const handleCopy = async (): Promise<void> => {
     if (onCopyDigest) {
@@ -95,7 +98,7 @@ export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: Daily
           ...(digest.dictationCount > 0
             ? [`${digest.dictationCount} ${digest.dictationCount === 1 ? 'dictation' : 'dictations'}`]
             : []),
-          `${digest.totalWords} ${digest.totalWords === 1 ? 'word' : 'words'}`
+          !partial ? total : digest.totalWords ? `at least ${total}` : 'words not read'
         ].join(' · ')}
       </p>
 
@@ -129,7 +132,9 @@ export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: Daily
                         <span className="min-w-0 flex-1 truncate font-medium text-[color:var(--color-ink)]">
                           {entry.title}
                         </span>
-                        <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">{entry.wordCount}w</span>
+                        <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
+                          {entry.wordCount === undefined ? 'not read' : `${entry.wordCount}w`}
+                        </span>
                       </div>
                       {entry.preview && (
                         <p className="line-clamp-2 pl-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">

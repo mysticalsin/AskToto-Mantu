@@ -7,10 +7,13 @@ import { app } from 'electron'
 import { access, mkdir, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { removeStrayGraphCache } from '../graph-scope'
 import { purgeGraphArtifacts } from '../graphify'
 import { forgetHeldWrite, saveNewestLater } from '../infra/storage/held-writes'
 import { auditLog, mainLog } from '../logger'
 import { brainDir } from './brain-root'
+import { followOnce, followRecords, removeTitlePages } from './foundation/follow'
+import { cloudSyncActive } from './foundation/io'
 import { purgeOkfMirror } from './okf-mirror'
 import { scrubAgenda } from './retract-copies'
 import { resumePendingRetractions, type UpdateIndex } from './retract-meeting'
@@ -43,7 +46,8 @@ export async function removePublishedFiles(s: Settings): Promise<{ ok: boolean }
   } catch (error) {
     mainLog.warn(`[publish] second brain pages could not be removed: ${String(error)}`)
   }
-  const ok = wiki.ok && left === 0
+  const records = await followRecords(brainDir(s), { write: false })
+  const ok = wiki.ok && left === 0 && records === 0
   if (ok) await removalDone()
   return { ok }
 }
@@ -54,7 +58,7 @@ export async function resumeRemovals(
   excise: (s: Settings, file: string) => Promise<unknown>,
   updateIndex: UpdateIndex
 ): Promise<void> {
-  await resumePendingRetractions(s, excise, updateIndex).catch(() => 0)
+  const retried = await resumePendingRetractions(s, excise, updateIndex).catch(() => 0)
   try {
     const unfinished = await access(marker()).then(
       () => true,
@@ -65,8 +69,14 @@ export async function resumeRemovals(
       // `s` can be older than the person's change. The marker is then that of a removal that has just begun.
       else if (!publishingRevoked()) await removalDone()
     }
-    // Text of meetings deleted by an earlier version. Not while a rebuild still has to store the meetings again.
-    if (!(await readIndexAsync(s)).replayPending) await scrubAgenda(s, '')
+    // What an earlier version left. Not while a rebuild still has to store the meetings and records again.
+    if ((await readIndexAsync(s)).replayPending) return
+    await scrubAgenda(s, '')
+    await removeStrayGraphCache(s)
+    const root = brainDir(s)
+    if (await cloudSyncActive(root)) return
+    await removeTitlePages(root)
+    await followOnce(root, { write: !!s.publishBrainPages, again: retried > 0 })
   } catch (error) {
     mainLog.warn(`[brain] an earlier removal could not be finished: ${String(error)}`)
   }

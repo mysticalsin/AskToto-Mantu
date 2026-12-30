@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   publishEntity: vi.fn(async () => {}),
   publishRenamed: vi.fn(async () => {}),
   publishRecords: vi.fn(async () => {}),
+  followRecords: vi.fn(async (..._args: unknown[]) => 0),
   dismissEntityField: vi.fn(async (..._args: unknown[]) => ({ ok: true }) as { ok: boolean; error?: string })
 }))
 
@@ -73,6 +74,12 @@ vi.mock('../brain/corrections', () => ({
 }))
 vi.mock('../brain/field-dismiss', () => ({ dismissEntityField: mocks.dismissEntityField }))
 vi.mock('../brain/publish', () => ({ publishEntity: mocks.publishEntity, removeFromWiki: vi.fn(async () => true) }))
+vi.mock('../brain/foundation/follow', () => ({
+  followRecords: mocks.followRecords,
+  followOnce: vi.fn(),
+  removeTitlePages: vi.fn(),
+  removeDatedCopies: vi.fn()
+}))
 vi.mock('../brain/publish-correction', () => ({
   publishRenamed: mocks.publishRenamed,
   publishRecords: mocks.publishRecords
@@ -652,6 +659,9 @@ describe('brain IPC: published pages follow a correction', () => {
         ['person', 'quentin-vale']
       ]
     ])
+    expect(mocks.followRecords.mock.calls).toEqual([
+      ['/tmp/mock-brain', { write: false, changed: ['deal:resolved-acme', 'person:quentin-vale'] }]
+    ])
   })
 
   it('publishes around the records after a rename, a merge and an unmerge', async () => {
@@ -670,6 +680,9 @@ describe('brain IPC: published pages follow a correction', () => {
       [settings, 'person', ['quentin-vale', 'q-vale']],
       [settings, 'person', ['q-vale', 'quentin-vale']]
     ])
+    // A name also stands on other records' readable pages, so every one of them follows.
+    const every = ['/tmp/mock-brain', { write: false }]
+    expect(mocks.followRecords.mock.calls).toEqual([every, every, every])
   })
 
   it('still reports a saved change when its page cannot be written', async () => {

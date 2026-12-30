@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
@@ -10,7 +10,8 @@ import { AGENDA_MEMORY_FILE, readAgendaMemory, resetAgendaMemoryCacheForTests } 
 import { brainDir } from '../brain/brain-root'
 import { exciseDeletedMeeting, ingestExtraction, resumeBackfillIfPending, updateIndex } from '../brain/ingest'
 import { publishAll, removeWiki, wikiDir } from '../brain/publish'
-import { resumeRemovals } from '../brain/published-removal'
+import { removePublishedFiles, resumeRemovals } from '../brain/published-removal'
+import { startReorganize } from '../brain/foundation/maintain'
 import { retractMeeting } from '../brain/retract-meeting'
 import { readMeetingExtraction, slugify, writeAccount, writeMeetingExtraction } from '../brain/store'
 import { createDatalessDetector } from '../infra/storage/dataless'
@@ -277,6 +278,16 @@ describe('at the next start', () => {
     await resumeBackfillIfPending()
     expect(existsSync(card())).toBe(true)
     expect(existsSync(marker())).toBe(false)
+  })
+
+  it('removes the record pages Reorganize wrote when publishing is turned off', async () => {
+    await seed()
+    expect((await startReorganize(on())).ok).toBe(true)
+    const records = join(brainDir(s), 'organizations')
+    const written = (): string[] => readdirSync(records).filter((name) => name !== 'index.md')
+    expect(written().length).toBeGreaterThan(0)
+    expect((await removePublishedFiles(off())).ok).toBe(true)
+    expect(written()).toEqual([])
   })
 
   it('keeps the marker of a removal that begins while the app is starting', async () => {

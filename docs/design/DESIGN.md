@@ -128,6 +128,14 @@ System rail: `ANSWER_FIRST_RAIL` in `src/shared/answer-first.ts`, appended by `b
 answer/vision (not live suggest, not recap/summary, not fact-check). Post-filter:
 `stripLeadingFiller` / `AnswerFirstFilter` on the enterprise client stream. Tests lock both.
 
+## Answer card
+- An error card has one action at most: Open Settings, or Retry. A rate limit offers Retry. A fact-check whose line is
+  gone from the transcript offers neither: its sentence says to press Fact-check again.
+- A Retry or Go deeper of a picture while screen access is off is refused with the screen-off sentence: Open Settings
+  when the person turned it off, no button when the company did.
+- An empty card under the screen-off sentence invites a question only, never a capture.
+- Each block of an answer reads in the direction of its own text; code stays left to right.
+
 ## Enterprise LLM client
 Every provider (local llama-server, Apple FM, OpenAI-compatible, Anthropic, Dust, CLI) enters
 through `createStream` → `wrapEnterpriseStream`. Contract: hard timeout, cancel, retry-with-jitter
@@ -398,3 +406,8 @@ Dust has two paths. Set up Dust does not install a CLI.
 - **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
 - **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
 - **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.
+
+## Today's Digest (History)
+
+Only the meetings of the day shown are opened, however old the day. A meeting whose words cannot be read just now says
+"not read" in place of its count, and the total says "at least", or "words not read" when nothing could be counted.

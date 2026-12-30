@@ -41,7 +41,7 @@ const render = (deals: DecisionDeal[], unavailable = false) =>
 describe('DecisionsSection', () => {
   it('says plainly that nothing is recorded yet', () => {
     const html = render([deal('Open one')])
-    expect(html).toContain('No decisions recorded for this customer yet. Record one from the deal in Métis: Brain, deal, Record decision.')
+    expect(html).toContain('No decisions recorded for this customer yet. Record one in Métis: History, Intelligence, then Record decision on the deal.')
   })
 
   it('says when decisions cannot be read on this device', () => {

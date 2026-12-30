@@ -44,6 +44,7 @@ vi.mock('./store', async (importOriginal) => {
 
 import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatchKeyCacheForTests } from './context'
 import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
+import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
 import { canonicalSourceRootId } from './inputs'
 import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -144,6 +145,33 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     expect(result.sourceReferences.length).toBeLessThanOrEqual(64)
   })
 
+  it('gives the live coach the meeting title and date of a fact, whatever the title holds', async () => {
+    const long = 'Planning '.repeat(20).trim()
+    const titles: [slug: string, title: string, source: string][] = [
+      ['cite-alpha', 'Kickoff, phase 2', 'Kickoff, phase 2'],
+      ['cite-bravo', '[Acme] weekly', '(Acme) weekly'],
+      ['cite-carol', 'Release 2.22', 'Release 2.22'],
+      ['cite-delta', 'Q1/Q2 review', 'Q1/Q2 review'],
+      ['cite-echo', 'Sync with Dr. Lee', 'Sync with Dr. Lee'],
+      ['cite-foxtrot', 'The """ call\nnotes', "The ''' call notes"],
+      ['cite-golf', long, long.slice(0, 100).trim()]
+    ]
+    for (const [slug, title, source] of titles) {
+      const file = `${slug}.md`
+      const person = PersonEntitySchema.parse({
+        id: slug,
+        name: titleCase(slug),
+        meetings: [{ file, date: '2026-05-20', title, sourceRootId: ROOT }],
+        commitments: [{ text: 'send the plan', by: titleCase(slug), meeting: file, date: '2026-05-20' }]
+      })
+      await writePerson(s, slug, person)
+      await seedReceipts([file])
+      const lookup = brainLookupFrom(await buildBrainContextWithSources(s, `What does ${titleCase(slug)} owe?`))
+      const owed = lookup.ok ? lookup.hits.find((hit) => hit.text.includes('owes:')) : undefined
+      expect([owed?.source, owed?.date], title).toEqual([source, '2026-05-20'])
+    }
+  })
+
   it('gates person, account, and deal fields by provenance and records verified field sources', async () => {
     const person = PersonEntitySchema.parse({
       id: 'provenance-person',
@@ -217,15 +245,17 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
       s,
       'Summarize Provenance Person Provenance Account Provenance Deal.'
     )
-    expect(result.block).toContain('Verified Role [person-role.md, 2026-05-20]')
+    expect(result.block).toContain('Verified Role [Role review, 2026-05-20]')
     expect(result.block).toContain('Pinned Organization (edited by you)')
     expect(result.block).not.toContain('Legacy Role')
     expect(result.block).not.toContain('Legacy Organization')
-    expect(result.block).toContain('banking [account-sector.md, 2026-05-21]')
+    expect(result.block).toContain('banking [Sector review, 2026-05-21]')
     expect(result.block).not.toContain('retail')
     expect(result.block).not.toContain('strategic')
     expect(result.block).toContain('contract (edited by you)')
-    expect(result.block).toContain('concerning likelihood [deal-outlook.md, 2026-05-22]')
+    expect(result.block).toContain('concerning likelihood [Outlook review, 2026-05-22]')
+    // The answer is told to repeat these cites, so they name the meeting, never its file.
+    expect(result.block).not.toMatch(/\[[^\]]*\.md/)
     expect(result.block).not.toContain('Unproven Deal Account')
     expect(result.block).not.toContain('legacy stage')
     expect(result.block).not.toContain('good likelihood')
@@ -268,7 +298,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
       s,
       'Summarize Collision Person First and Collision Account Later.'
     )
-    expect(result.block).toContain('Verified role [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('Verified role [Shared review, ' + fieldDate + ']')
     expect(
       result.sourceReferences.filter((reference) => reference.source === source && reference.sourceRootId === ROOT)
     ).toEqual([refFor('provenance', source, fieldDate)])
@@ -305,7 +335,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
       s,
       'Summarize Collision Person Generic and Collision Account Verified.'
     )
-    expect(result.block).toContain('banking [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('banking [Shared review, ' + fieldDate + ']')
     expect(
       result.sourceReferences.filter((reference) => reference.source === source && reference.sourceRootId === ROOT)
     ).toEqual([refFor('provenance', source, fieldDate)])
@@ -337,7 +367,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     await seedReceipts(meetings.map((meeting) => meeting.file))
 
     const result = await buildBrainContextWithSources(s, 'Summarize Budget Person 64.')
-    expect(result.block).toContain('Verified budget role [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('Verified budget role [Budget review 0, ' + fieldDate + ']')
     expect(result.sourceReferences).toHaveLength(64)
     expect(
       result.sourceReferences.filter((reference) => reference.source === source && reference.sourceRootId === ROOT)
@@ -370,7 +400,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     await seedReceipts(meetings.map((meeting) => meeting.file))
 
     const result = await buildBrainContextWithSources(s, 'Summarize Budget Person 65.')
-    expect(result.block).toContain('Verified overflow role [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('Verified overflow role [Budget overflow review 0, ' + fieldDate + ']')
     expect(result.sourceReferences).toHaveLength(64)
     expect(result.sourceReferences.length).toBeLessThanOrEqual(64)
     expect(
@@ -466,7 +496,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     await writeDeal(s, grounded.id, grounded)
 
     const result = await buildBrainContextWithSources(s, 'What is happening with the Velocity Deal?')
-    expect(result.block).toContain(`Velocity ${value.signal}: ${value.evidence} [${MEETING.file}, ${MEETING.date}].`)
+    expect(result.block).toContain(`Velocity ${value.signal}: ${value.evidence} [${MEETING.title}, ${MEETING.date}].`)
     expect(result.sourceReferences).toContainEqual(refFor('provenance', MEETING.file, MEETING.date))
     expect(result.sourceReferences.filter((r) => r.source === MEETING.file)).toHaveLength(1)
     expect(result.sourceReferencesComplete).toBe(true)
