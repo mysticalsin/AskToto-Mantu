@@ -158,8 +158,11 @@ export function createTinyAsrEngine(loadNative: () => TinyAsrNative = loadTinyAs
     return detector
   }
 
+  // The detector names a variant where a language has two ("ku-Sorani"); the files and candidates name the language.
+  const base = (language: string): string => language.split('-')[0]
+
   function packFor(files: TinyAsrModelFiles, language: string): string {
-    const pack = files.packs.find((candidate) => candidate.languages.includes(language))
+    const pack = files.packs.find((candidate) => candidate.languages.includes(base(language)))
     if (!pack) throw new Error('No TinyASR model for this language.')
     return pack.path
   }
@@ -167,12 +170,12 @@ export function createTinyAsrEngine(loadNative: () => TinyAsrNative = loadTinyAs
   async function languageOf(files: TinyAsrModelFiles, speech: TinyAsrSpeech, samples: Float32Array): Promise<string> {
     if (speech.candidates.length === 1) return speech.candidates[0]
     const known = lastLanguage.get(speech.side)
-    const kept = known && speech.candidates.includes(known) ? known : speech.fallback
+    const kept = known && speech.candidates.includes(base(known)) ? known : speech.fallback
     if (speech.partial && samples.length < SAMPLE_RATE * TINYASR_TUNING.detectMinSeconds) return kept
     if (!files.detector) throw new Error('The TinyASR language detector is missing.')
     const loaded = await loadedDetector(files.detector, files.voiceDetector)
     const found = await loaded.detect(samples, [...speech.candidates])
-    if (!found || !speech.candidates.includes(found.language)) return kept
+    if (!found || !speech.candidates.includes(base(found.language))) return kept
     lastLanguage.set(speech.side, found.language)
     return found.language
   }

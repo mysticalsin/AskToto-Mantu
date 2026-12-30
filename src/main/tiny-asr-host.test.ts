@@ -112,6 +112,16 @@ describe('TinyASR in the speech process', () => {
     expect(await send(window('fr', 1), auto('you'))).toMatchObject({ text: 'said fr' })
   })
 
+  it('takes a variant the detector names for a listed language', async () => {
+    const addon = fakeAddon()
+    addon.detect.mockResolvedValueOnce({ language: 'ku-Kurmanji', probability: 0.9 })
+    const send = host(() => addon.native)
+    const kurdish = { ...files, packs: [...files.packs, { path: packed('kurdish-pack'), languages: ['ku'] }] }
+    const speech = { candidates: ['en', 'fr', 'ku'], fallback: 'en', side: 'them', partial: false }
+    expect(await send(window('en'), speech, { files: kurdish })).toMatchObject({ text: 'said ku-Kurmanji' })
+    expect(addon.decoded[0].pack).toBe('kurdish-pack')
+  })
+
   it('needs no detector for one language', async () => {
     const addon = fakeAddon()
     const send = host(() => addon.native)
