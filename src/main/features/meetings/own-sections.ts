@@ -1,8 +1,8 @@
 /**
  * The person's own sections of a saved meeting that its summary does not hold, so the app can show them beside it:
- * the scratchpad, which is always outside the summary.
+ * the scratchpad, which is always outside the summary, and marked moments of a meeting that has no summary around them.
  */
-const OWN_SECTION = /^## Scratchpad notes\r?\n\r?\n(?:- .*(?:\r?\n|$))+/gm
+const OWN_SECTION = /^## (?:Scratchpad notes|Marked moments)\r?\n\r?\n(?:- .*(?:\r?\n|$))+/gm
 
 export function ownSections(text: string, recap: string): string {
   const transcript = text.search(/^## Full transcript\b/m)

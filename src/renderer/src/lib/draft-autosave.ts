@@ -1,4 +1,5 @@
 import type { ConversationMode, SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
+import { liveMeetingMarks } from './meeting-marks-live'
 import { meetingNotes } from './meeting-notes-live'
 
 interface DraftAutosaveOptions {
@@ -42,7 +43,7 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
   const tick = (early: boolean, written = false): void => {
     if (!active) return
     const startedAt = options.getStartedAt()
-    meetingNotes.attach(startedAt)
+    if (!written) meetingNotes.attach(startedAt)
     const lines = options.getLines()
     if (!lines.length) return
     if (written) {
@@ -97,17 +98,21 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
   }
   // What the person writes goes into the draft at once: a crash must not take it.
   let notes = meetingNotes.get().notes
-  const unsubscribe = meetingNotes.subscribe(() => {
-    if (meetingNotes.get().notes === notes) return
+  let marks = liveMeetingMarks.get()
+  const onWritten = (): void => {
+    const next = liveMeetingMarks.get()
+    if (meetingNotes.get().notes === notes && (next === marks || next === null)) return
     notes = meetingNotes.get().notes
+    marks = next
     tick(true, true)
-  })
+  }
+  const unsubscribe = [meetingNotes.subscribe(onWritten), liveMeetingMarks.subscribe(onWritten)]
   meetingNotes.attach(options.getStartedAt())
   const iv = setInterval(() => tick(false), 60_000)
   const early = EARLY_SNAPSHOT_MS.map((after) => setTimeout(() => tick(true), after))
   return () => {
     active = false
-    unsubscribe()
+    for (const off of unsubscribe) off()
     clearInterval(iv)
     for (const timer of early) clearTimeout(timer)
   }

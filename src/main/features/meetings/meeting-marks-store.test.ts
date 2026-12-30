@@ -1,6 +1,6 @@
 import fc from 'fast-check'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { buildDraftTranscriptDocument } from './draft-transcript-document'
+import { buildDraftTranscriptDocument, promoteDraftTranscript } from './draft-transcript-document'
 import { buildMeetingSaveDocument, marksSection } from './meeting-save-document'
 import { ownSections } from './own-sections'
 import { meetingMarksFor, resetMeetingMarks, setMeetingMark, setMeetingNotes } from './meeting-marks-store'
@@ -115,5 +115,33 @@ describe('scratchpad notes of a meeting', () => {
     const doc = saved(['a floor price', '## Full transcript'], false)
     expect(ownSections(doc, '')).toBe('## Scratchpad notes\n\n- a floor price\n- ## Full transcript')
     expect(ownSections(saved([], false), '')).toBe('')
+  })
+})
+
+describe('marked moments before the meeting is saved', () => {
+  const draft = (startedAt: number) =>
+    buildDraftTranscriptDocument(
+      { title: 'Sync', mode: 'meeting', startedAt, lines: [], recap: '' },
+      startedAt,
+      'Sync',
+      ''
+    )
+
+  it('are written into the draft of that meeting and stay in the recovered one, shown beside its summary', () => {
+    setMeetingMark(100, { t: 1_700_000_000_000, note: 'pricing' })
+    setMeetingNotes(100, ['ask about the renewal'])
+    const recovered = promoteDraftTranscript(draft(100))
+    expect(recovered).toMatch(/## Marked moments\n\n- \d\d:\d\d:\d\d: pricing\n/)
+    expect(recovered.indexOf('## Marked moments')).toBeLessThan(recovered.indexOf('## Full transcript'))
+    expect(draft(200)).not.toContain('Marked moments')
+    const shown = ownSections(recovered, '')
+    expect(shown).toContain('- ask about the renewal')
+    expect(shown).toContain('pricing')
+  })
+
+  it('are not shown a second time when the summary already holds them', () => {
+    const section = marksSection([{ t: 1_700_000_000_000, note: 'pricing' }], false)
+    const doc = `# Sync\n\n## Notes & follow-ups\n\nDone.\n\n${section}## Full transcript\n\n`
+    expect(ownSections(doc, `Done.\n\n${section.trim()}`)).toBe('')
   })
 })

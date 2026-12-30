@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
 import { startDraftAutosave } from './draft-autosave'
+import { liveMeetingMarks } from './meeting-marks-live'
 import { meetingNotes } from './meeting-notes-live'
 
 const line = { t: 1, speaker: 'them', text: 'hello' } as TranscriptLine
@@ -183,6 +184,20 @@ describe('startDraftAutosave and what the person writes during the meeting', () 
     })
     return { save, stop, startedAt }
   }
+
+  it('writes the draft as soon as a moment is marked or given a note', async () => {
+    const { save, stop, startedAt } = start()
+    await vi.advanceTimersByTimeAsync(70_000)
+    const before = save.mock.calls.length
+    const mark = liveMeetingMarks.add(startedAt)!
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 1)
+    liveMeetingMarks.setNote(startedAt, mark.t, 'pricing')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 2)
+    stop()
+    liveMeetingMarks.clear()
+  })
 
   it('writes the draft as soon as a scratchpad note changes, and not after the meeting', async () => {
     const { save, stop } = start()
