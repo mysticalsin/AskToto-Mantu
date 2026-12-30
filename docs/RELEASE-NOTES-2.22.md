@@ -168,7 +168,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   for company research, meeting prep notes and the date of a settings backup.
 - "Upcoming" in History shows the next meetings of the day, not its first three. A cancelled or declined event is left
   out wherever Métis lists your day, and the circle does not count down to it. When the calendar cannot be reached,
-  "Upcoming" says so. It no longer asks you to connect a calendar that is connected.
+  "Upcoming" says so. It no longer asks you to connect a calendar that is connected. It looks again by itself when the
+  computer is back online or you return to the page.
 - What Ask and the coach know of your calendar follows the calendar, 90 days back. An event that was called off, moved
   or made private after Métis had read it stayed there as if it had taken place, and a person taken off the invitation
   still counted as invited. This is put right the next time Métis looks at the calendar, for example when you open Mantu

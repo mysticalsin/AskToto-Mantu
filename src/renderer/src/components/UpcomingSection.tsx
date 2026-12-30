@@ -60,18 +60,34 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
   const [loading, setLoading] = useState(true)
   /** The day for which the calendar last gave an answer. */
   const answeredFor = useRef('')
+  /** The calendar did not answer the last time. */
+  const unanswered = useRef(false)
 
   const load = useCallback(async (): Promise<void> => {
     const today = localDay()
     setLoading(true)
     const answer = await readToday()
-    if (!isAway(answer)) answeredFor.current = today
+    unanswered.current = isAway(answer)
+    if (!unanswered.current) answeredFor.current = today
     setRes(answer)
     setLoading(false)
   }, [])
 
   useEffect(() => {
     void load()
+  }, [load])
+
+  // Back online, or looked at again: a calendar that did not answer is asked once more.
+  useEffect(() => {
+    const lookAgain = (): void => {
+      if (unanswered.current && document.visibilityState !== 'hidden') void load()
+    }
+    window.addEventListener('online', lookAgain)
+    document.addEventListener('visibilitychange', lookAgain)
+    return () => {
+      window.removeEventListener('online', lookAgain)
+      document.removeEventListener('visibilitychange', lookAgain)
+    }
   }, [load])
 
   const [, lookAtClock] = useState(0)
