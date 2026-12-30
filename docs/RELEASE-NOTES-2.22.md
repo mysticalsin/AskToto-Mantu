@@ -270,9 +270,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - On a Mac, macOS no longer asks for the login password when Métis starts after an update. When 2.21 was used before,
   Métis asks once, with its window open, whether it may unlock the saved chats, the memory and the personal settings of
   that version. macOS then asks for the login password twice in a row.
-- On a Mac, a question of Métis itself is in front of every window of the app, also when another app is active, and
-  Métis goes on and can be quit while it is open. Before, it could open behind Métis, which stood still until it was
-  answered.
+- On a Mac, the questions about the saved chats of 2.21, a damaged settings file and taking control of another app are
+  in front of every window of Métis, also when another app is active, and Métis goes on and can be quit while they are
+  open. Before, they could open behind Métis, which stood still until they were answered. The question about speech that
+  would be lost by quitting is in front too, and that speech is still transcribed while it is open.
 - On a Mac, Métis's own checks and downloads use no cookies, so they no longer make macOS ask for the login password
   after an update.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed

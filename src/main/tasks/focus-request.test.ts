@@ -19,6 +19,7 @@ function build(overrides: Partial<FocusRequestDeps> = {}) {
   const deps: FocusRequestDeps = {
     capturePrevious: vi.fn(() => void order.push('capture')),
     restoreFocus: vi.fn(async () => undefined),
+    handBack: vi.fn(async () => undefined),
     preflight: vi.fn(async () => (order.push('preflight'), { ok: true as const })),
     decide: vi.fn(async () => (order.push('decide'), 'granted' as const)),
     grantMaySkip: () => false,
@@ -44,6 +45,7 @@ describe('focus-request step (G40)', () => {
       'task.focus_requested',
       expect.objectContaining({ actionId: 'desktop.photo_booth_capture', decision: 'granted', viaGrant: 'no' })
     )
+    expect(h.deps.handBack).not.toHaveBeenCalled()
   })
 
   it('refuses with its own copy when the person declines, and never arms control', async () => {
@@ -52,6 +54,7 @@ describe('focus-request step (G40)', () => {
     expect(result).toEqual({ ok: false, reason: 'focus_declined', copy: FOCUS_REFUSAL_COPY.focus_declined })
     expect(h.escape.hold).not.toHaveBeenCalled()
     expect(h.audit).toHaveBeenCalledWith('task.focus_requested', expect.objectContaining({ decision: 'declined' }))
+    expect(h.deps.handBack).toHaveBeenCalledOnce()
   })
 
   it('a grant does not skip the decision by default', async () => {
@@ -86,6 +89,7 @@ describe('focus-request step (G40)', () => {
     const result = await h.step.run(REQUEST, input())
     expect(result).toEqual({ ok: false, reason: 'focus_preflight_failed', copy: 'Métis needs Accessibility.' })
     expect(h.deps.decide).not.toHaveBeenCalled()
+    expect(h.deps.handBack).not.toHaveBeenCalled()
   })
 
   it('refuses control that cannot be given back: no Escape means no foreground', async () => {

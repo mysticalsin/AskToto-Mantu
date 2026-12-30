@@ -4,7 +4,9 @@ vi.mock('electron', () => ({ globalShortcut: {} }))
 vi.mock('../lifecycle/overlay-native-dialog', () => ({ showOverlayMessageBox: vi.fn() }))
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
 
+import { showOverlayMessageBox } from '../lifecycle/overlay-native-dialog'
 import {
+  createDesktopActionFocusStep,
   createFocusDecisionDialog,
   createGlobalShortcutEscapeSource,
   releasingEscapeSource
@@ -129,5 +131,37 @@ describe('focus decision dialog (G40)', () => {
     fire()
     expect(await pending).toBe('declined')
     expect(open.closed()).toBe(true)
+  })
+})
+
+describe('the keyboard after "Not now"', () => {
+  const METIS = { pid: 1, windowId: 'com.mantu.asktoto' }
+  const EDITOR = { pid: 42, windowId: 'com.example.editor' }
+  const MAIL = { pid: 77, windowId: 'com.example.mail' }
+
+  it.each([
+    ['goes back to the app the person was in', METIS, [[42]]],
+    ['stays where the person went meanwhile', MAIL, []]
+  ])('%s', async (_name, atTheEnd, activated) => {
+    let front = EDITOR
+    const activatePid = vi.fn(async () => true)
+    vi.mocked(showOverlayMessageBox).mockImplementation(async () => {
+      front = atTheEnd
+      return { response: 0, checkboxChecked: false }
+    })
+    const step = createDesktopActionFocusStep({
+      platform: 'darwin',
+      ownPid: METIS.pid,
+      frontmost: () => front,
+      activatePid,
+      blurWindow: vi.fn(),
+      preflight: async () => ({ ok: true })
+    })
+    const result = await step.run(
+      { id: 'desktop.photo_booth_capture', args: {} },
+      { viaGrant: false, signal: new AbortController().signal, stop: vi.fn() }
+    )
+    expect(result).toMatchObject({ ok: false, reason: 'focus_declined' })
+    expect(activatePid.mock.calls).toEqual(activated)
   })
 })

@@ -25,6 +25,8 @@ describe('G17 overlay reconciler wiring in main', () => {
 
   it('binds each overlay window when it is created and captures intent at every overlay transition note', () => {
     expect(body(index, 'applyOverlayAlwaysOnTop(win)\n    overlayReconciler.bindWindow(win)')).toBeTruthy()
+    // Pinned as the overlay, not as any window: that is what gives a click into Ask its keyboard.
+    expect(body(index, 'function applyOverlayAlwaysOnTop(')).toMatch(/pinOverlayOnAllWorkspaces\(w\)/)
     expect(body(index, 'function noteOverlay(cause: OverlayTransitionCause): void {')).toMatch(
       /overlayReconciler\.captureDesired\(\)/
     )

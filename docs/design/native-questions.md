@@ -11,7 +11,8 @@ app, and they must not keep Métis from being quit.
 | Why not on the bar | The bar folds when it loses the keyboard, hides, and is made anew after the set-up. The question would go with it. A question that a press in the page asks for, such as "Delete this meeting?", may hang on the bar: the person is there. |
 | While it is open | Métis goes on. It can be quit, except for the question about speech that would be lost, which holds the quit until it is answered. |
 | A time limit, or Stop, while it is open | The question about taking control closes by itself. Nothing would come of a later answer. |
-| Windows and Linux | As before: a large visible window owns the question, and it steps down from its level while the question is open. |
+| "Not now" to that question | The app the person was in gets the keyboard back, unless they went on to another one meanwhile. |
+| Windows and Linux | A large visible window owns the question, and it steps down from its level while the question is open. |
 
 ## The keyboard
 

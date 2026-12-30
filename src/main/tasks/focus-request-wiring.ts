@@ -166,6 +166,10 @@ export function createDesktopActionFocusStep(host: DesktopActionFocusHost): Focu
   return createFocusRequestStep({
     capturePrevious: () => focus.capture(),
     restoreFocus: () => focus.release('cancelled'),
+    handBack: () => {
+      const front = host.frontmost()
+      return focus.release(front && front.pid !== host.ownPid ? 'moved_on' : 'cancelled')
+    },
     preflight: host.preflight,
     decide: createFocusDecisionDialog({ showMessageBox: (options) => showOverlayMessageBox(options) }),
     grantMaySkip: () => false,
