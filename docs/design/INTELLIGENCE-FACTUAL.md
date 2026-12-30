@@ -26,7 +26,8 @@ The same letters, digits and `& + #` in any script, plus the same legal form in 
 
 The full dashboard draws one dot for each company and deal record. Its graph engine never merges two of them by a similar name. A group on
 Relationships is named by its most connected account, else its most connected dot. Its colour goes by its place among the groups shown, so two groups
-share one only when there are more groups than colours.
+share one only when there are more groups than colours. In a large graph a group keeps its colour when an account is picked, and a search result of a
+group not drawn has one too.
 
 The promises of a merged or renamed person carry the kept name, and Undo puts the earlier one back. Where another person goes by the earlier name too, only the promises on the renamed or kept person's own record change. A rename to a name another
 person, account or deal already has is refused on the record page: "Another person already has that name. Use "Merge into

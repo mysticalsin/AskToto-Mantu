@@ -1,6 +1,6 @@
 import { dueText, shortDate } from '../lib/dates'
 import { Source } from '../components/Source'
-import { scopeGraph } from '../lib/graphScope'
+import { groupColourOrder, scopeGraph } from '../lib/graphScope'
 import { AccountPicker } from '../components/AccountPicker'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -178,7 +178,8 @@ export function GraphView({ data }: Props) {
     return Array.from(m.entries()).sort((a, b) => a[0] - b[0])
   }, [graph.nodes])
   // By a group's place among those shown, not by its id: two share a colour only when the colours run out.
-  const communityColor = (id: number): string => COMMUNITY_PALETTE[communityGroups.findIndex(([g]) => g === id) % COMMUNITY_PALETTE.length]
+  const colourOrder = useMemo(() => groupColourOrder(fullGraph, graph), [fullGraph, graph])
+  const communityColor = (id: number): string => COMMUNITY_PALETTE[colourOrder.indexOf(id) % COMMUNITY_PALETTE.length]
 
   const relationshipRisk = useMemo(
     () => graph.nodes.filter((n) => n.single_threaded || n.unmapped),
