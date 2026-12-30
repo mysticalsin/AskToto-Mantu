@@ -5,10 +5,11 @@ import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-devi
 import { selectHardwareSpeechProfile, type SpeechEngineOption } from '@shared/speech-hardware-tier'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { resolveSpeechSlot } from '@shared/speech-slot'
-import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { SpeechModelCard } from '@shared/speech-model-cards'
+import { TINYASR_LANGUAGES } from '@shared/tinyasr-packs'
 import { SPEECH_MODELS, type SpeechModelId } from '@shared/speech-model-table'
 import { isWindows } from '../../lib/keys'
+import { liveSpeechEngine, tinyAsrCardOf, tinyAsrDownloadSize, tinyAsrOnDisk } from '../../lib/listen-tinyasr'
 import { refreshSpeechTierState, useSpeechTierState } from './speech-tier-store'
 import { WARNINGS } from './SpeechModelCards'
 
@@ -173,6 +174,21 @@ export function SpeechModelCatalog({
   const whisperDownloading = tierState?.status === 'downloading'
   const whisperPct = tierState ? Math.max(0, Math.min(100, Math.round(tierState.progress * 100))) : 0
 
+  // TinyASR's state is its card under "Speech on this computer"; its size is that of the meeting language.
+  const tiny = tinyAsrCardOf(models)
+  const tinyReady = tinyAsrOnDisk(tiny)
+  const tinySize = tinyAsrDownloadSize(settings.asrLanguage ?? 'auto')
+  const tinyPct = tiny?.state === 'downloading' ? Math.round(tiny.progress * 100) : undefined
+  const tinyState = !tinySize
+    ? 'It does not know your meeting language, so Whisper does those meetings.'
+    : tinyPct !== undefined
+      ? `Downloading for your device (${tinyPct}%)...`
+      : tinyReady
+        ? 'Installed offline for live meetings, Speak to Text, and imported recordings.'
+        : tiny?.state === 'failed'
+          ? 'The download failed. Try again under Speech on this computer.'
+          : 'Download it under Speech on this computer. A meeting that needs it asks for it too.'
+
   const engineCards: EngineCardDef[] = [
     {
       id: 'parakeet',
@@ -209,6 +225,14 @@ export function SpeechModelCatalog({
       ...(cohereDownloading ? { downloadingPct: coherePct } : {})
     },
     {
+      id: 'tinyasr',
+      title: 'TinyASR',
+      meta: [`${TINYASR_LANGUAGES.length} languages`, tinySize, 'Apache-2.0'].filter(Boolean).join(' · '),
+      desc: `Telegram's small speech model. ${tinyState}`,
+      ...(tiny?.problem ? { warning: WARNINGS[tiny.problem] } : {}),
+      ...(tinyPct !== undefined ? { downloadingPct: tinyPct } : {})
+    },
+    {
       id: 'apple',
       title: 'Apple Speech',
       meta: platformWindows ? 'Only on a Mac' : 'macOS built-in · Zero extra RAM',
@@ -219,10 +243,10 @@ export function SpeechModelCatalog({
     }
   ]
 
-  // The engine a meeting would run: none under cloud speech, Whisper for a language Parakeet lacks.
+  // The engine a meeting would run: none under cloud speech, Whisper for a language Parakeet or TinyASR lacks.
   const live =
     resolveSpeechSlot(settings) === 'local'
-      ? liveEngineForLanguage(settings.asrEngine, settings.asrLanguage ?? 'auto')
+      ? liveSpeechEngine(settings.asrEngine, settings.asrLanguage ?? 'auto')
       : null
 
   const isUsingHardwareDefault = settings.asrEngine === hw.recommendedEngine
@@ -271,6 +295,7 @@ export function SpeechModelCatalog({
               live === card.id &&
               !(card.id === 'cohere' && !cohereReady) &&
               !(card.id === 'parakeet' && !parakeetReady) &&
+              !(card.id === 'tinyasr' && !tinyReady) &&
               !(card.id === 'whisper' && hasBridge && !tierState?.ready)
             return (
               <button

@@ -69,9 +69,11 @@ export function asrImportModelDescription(state: AsrImportModelState, engine: Pu
       ? ' Parakeet is selected, so imports still use Parakeet.'
       : engine === 'cohere'
         ? ' Cohere Transcribe 2 is selected, so imports use Cohere Transcribe 2 when installed.'
-        : ''
+        : engine === 'tinyasr'
+          ? ' TinyASR is selected, so imports use TinyASR when it is installed and knows the language.'
+          : ''
   // Main takes a model from "Speech on this computer" before this one, and loads this one only with 16 GB of
-  // memory in total and 5 GB free (whisper-import.ts), never while Parakeet or Cohere is selected (onDecodeAdmission).
+  // memory in total and 5 GB free (whisper-import.ts), never while Parakeet, Cohere or TinyASR is selected (onDecodeAdmission).
   const order = tooSmall
     ? ' This computer has too little memory for it (it needs 16 GB usable by the system): Whisper imports use a' +
       ' model from Speech on this computer, or else the compact base model.'

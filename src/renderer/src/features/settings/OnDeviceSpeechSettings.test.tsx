@@ -102,3 +102,17 @@ describe('Cohere in the engine list', () => {
     expect(option).toMatch(/\sdisabled(?:=|>|\s)/)
   })
 })
+
+describe('TinyASR in the engine list', () => {
+  it('can be chosen', () => {
+    const html = renderToStaticMarkup(
+      createElement(OnDeviceSpeechSettings, {
+        settings: { asrEngine: 'tinyasr', asrQuality: 'best', managedKeys: [] },
+        patch: () => undefined,
+        bridge,
+        bundled: true
+      })
+    )
+    expect(html.match(/<option\b[^>]*value="tinyasr"[^>]*>[^<]*<\/option>/)?.[0]).toContain('TinyASR · ')
+  })
+})

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { COHERE_DEVICE_TIERS, type CohereDeviceTierId } from '@shared/cohere-device-tier'
 import type { SpeechModelCard } from '@shared/speech-model-cards'
 import { SPEECH_MODELS, type SpeechModelId } from '@shared/speech-model-table'
+import { tinyAsrFilesFor } from '@shared/tinyasr-packs'
 import { WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { AUDIO_ENGINE_KEYWORDS } from './audio-tab-keywords'
 import { buildSpeechHardwareDefaults, SpeechModelCatalog } from './SpeechModelCatalog'
@@ -45,7 +46,7 @@ describe('SpeechModelCatalog', () => {
     const line = (ramGB: number, cpuCores: number): string =>
       buildSpeechHardwareDefaults({ ramGB, cpuCores, locale: 'en-US', windows: true }).summaryLine
 
-    expect(line(4, 2)).toBe('Compact device (4 GB RAM · 2 cores) · Default: Whisper Base')
+    expect(line(4, 2)).toBe('Compact device (4 GB RAM · 2 cores) · Default: TinyASR')
     expect(line(8, 4)).toBe('Compact device (8 GB RAM · 4 cores) · Default: Cohere Transcribe 2 Nano')
     expect(line(32, 12)).toBe('High-spec device (32 GB RAM · 12 cores) · Default: Parakeet v3')
   })
@@ -83,7 +84,7 @@ describe('SpeechModelCatalog', () => {
     const cards = [
       ...render('parakeet', windows).matchAll(/<button[^>]*data-speech-engine-option="([^"]+)".*?<\/button>/g)
     ]
-    expect(cards.map((card) => card[1])).toEqual(['parakeet', 'whisper', 'cohere', 'apple'])
+    expect(cards.map((card) => card[1])).toEqual(['parakeet', 'whisper', 'cohere', 'tinyasr', 'apple'])
     for (const [markup, engine] of cards) {
       if (engine === 'apple') {
         // Part of macOS. A Windows computer cannot pick it.
@@ -99,6 +100,8 @@ describe('SpeechModelCatalog', () => {
           expect(WHISPER_DEVICE_TIERS[row.id as WhisperDeviceTierId].files.length).toBeGreaterThan(0)
         } else if (row.engine === 'cohere') {
           expect(COHERE_DEVICE_TIERS[row.id as CohereDeviceTierId].files.length).toBeGreaterThan(0)
+        } else if (row.engine === 'tinyasr') {
+          expect(tinyAsrFilesFor('auto', 'en-US').length).toBeGreaterThan(0)
         }
       }
     }
@@ -192,5 +195,43 @@ describe('a pinned language Parakeet lacks', () => {
     expect(cardOf(html, 'parakeet')).toContain('>Selected<')
     expect(cardOf(html, 'parakeet')).not.toContain('>In use<')
     expect(cardOf(html, 'whisper')).toContain('>In use<')
+  })
+})
+
+describe('the TinyASR card', () => {
+  const tiny = (asrLanguage: string, over: Partial<SpeechModelCard> = {}): string => {
+    const models = answer('tinyasr-v1').map((card) => (card.id === 'tinyasr-v1' ? { ...card, ...over } : card))
+    const html = renderToStaticMarkup(
+      createElement(SpeechModelCatalog, {
+        settings: { asrEngine: 'tinyasr', asrLanguage, asrQuality: 'best', managedKeys: [] },
+        patch: () => undefined,
+        platformWindows: true,
+        models
+      })
+    )
+    return cardOf(html, 'tinyasr')
+  }
+
+  it('says who makes it, the licence, the size for the language and how to get it', () => {
+    const card = tiny('auto')
+    expect(card).toContain('Telegram')
+    expect(card).toContain('73 languages · 70 MB · Apache-2.0')
+    expect(card).toContain('Download it under Speech on this computer')
+    expect(card).toContain('>Selected<')
+    expect(card).toContain('Device default')
+  })
+
+  it('shows the download, then is in use once the model is here', () => {
+    expect(tiny('auto', { state: 'downloading', progress: 0.4 })).toContain('Downloading for your device (40%)')
+    const ready = tiny('French', { state: 'in-use' })
+    expect(ready).toContain('Installed offline')
+    expect(ready).toContain('>In use<')
+  })
+
+  it('names no size for a language it does not know, and says Whisper takes those meetings', () => {
+    const card = tiny('Welsh', { state: 'ready' })
+    expect(card).toContain('73 languages · Apache-2.0')
+    expect(card).toContain('Whisper does those meetings')
+    expect(card).not.toContain('>In use<')
   })
 })

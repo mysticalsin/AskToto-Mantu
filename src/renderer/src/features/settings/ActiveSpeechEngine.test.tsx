@@ -14,6 +14,11 @@ describe('Speech tab names the active engine', () => {
     expect(activeSpeechEngineName('whisper')).toBe('Whisper')
     expect(activeSpeechEngineName('apple')).toBe('Apple Speech')
   })
+  it('names TinyASR, and Whisper for a language it does not know', async () => {
+    expect(activeSpeechEngineName('tinyasr')).toBe('TinyASR')
+    expect(await runningSpeechEngine({ asrEngine: 'tinyasr', asrLanguage: 'French' })).toBe('tinyasr')
+    expect(await runningSpeechEngine({ asrEngine: 'tinyasr', asrLanguage: 'Welsh' })).toBe('whisper')
+  })
   it('names what a meeting would run, not only what is selected', async () => {
     const cloud = { transport: 'broker-v1', engine: 'deepgram-nova3' } as const
     expect(await runningSpeechEngine({ asrEngine: 'parakeet', brokerSpeech: cloud })).toBe('cloud')
