@@ -6359,9 +6359,8 @@ function registerIpc(): void {
       ssoHandoff.restoreOverlay()
     }
     if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
-    // The session is already saved. Account-switch cleanup still runs before enrolment, but a
-    // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
-    // up after Microsoft has finished.
+    // The session is already saved. Account-switch cleanup still runs before enrolment, but a clearer that never
+    // settles must not keep the sign-in reply: that is the spinner that stays up after Microsoft has finished.
     if (status.ok && status.configured) {
       await handoffAfterSignIn(() => credentialLifecycle.onSignedIn(enrollmentOnSignedIn))
     }
@@ -8299,6 +8298,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         qaIdentity: QA_IDENTITY_BUILD,
         getSettings,
         requireAuth,
+        currentContext: currentInputSessionContext,
         authority: inputSessionAuthority,
         activation: commandMicActivationAuthority,
         mainFrame: currentMainActivationFrame,

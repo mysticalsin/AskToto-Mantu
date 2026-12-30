@@ -130,6 +130,7 @@ function setup(
     qaIdentity: overrides.qaIdentity ?? true,
     getSettings: () => ({ voiceActions: state.stored }),
     requireAuth: () => state.auth,
+    currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
     authority: authority as never,
     activation,
     mainFrame: () => state.frame,

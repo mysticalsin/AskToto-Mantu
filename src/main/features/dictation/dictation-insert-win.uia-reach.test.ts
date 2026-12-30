@@ -189,6 +189,7 @@ describe('Windows paste permission reaches the helper (OWN-VOX-03)', () => {
         }
       }),
       requireAuth: () => true,
+      currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
       authority: { activeLease: null, hasMeetingReservation: false, hardStop: () => undefined },
       activation: { mint: () => true, revoke: () => undefined },
       window: () => null,
@@ -280,24 +281,24 @@ describe('Windows insertion outcomes stay inside the security invariants', () =>
     expect(audits[0]).toMatchObject({ outcome: 'inserted_verified', method: 'ax', clipboard: 'not_used' })
   })
 
-  it.each(['restored', 'kept_newer'] as const)(
-    'Word, Outlook, Teams, and Chromium paste (%s) settles once and is never verified',
-    async (clipboard) => {
-      expect.soft(code).toContain(`'${clipboard}'`)
-      const { client } = fakeClient({
-        insert: inserted({ outcome: 'unverified', method: 'paste', clipboard, textHash: sha(TEXT) })
-      })
-      const audits: WinInsertAudit[] = []
-      const result = await ports(client, { audit: (detail) => audits.push(detail) }).insertion.insert(
-        requestFor('win:WINWORD')
-      )
-      expect(result).toEqual({ outcome: 'uncertain', evidenceId: 'ax:unverified:paste' })
-      expect(client.insert).toHaveBeenCalledTimes(1)
-      expect(audits[0]).toMatchObject({ outcome: 'inserted_unverified', method: 'paste', clipboard })
-      const lying = trustWindowsAnswer(inserted({ outcome: 'verified', method: 'paste', clipboard }))
-      expect(lying?.outcome).toBe('unverified')
-    }
-  )
+  it.each([
+    'restored',
+    'kept_newer'
+  ] as const)('Word, Outlook, Teams, and Chromium paste (%s) settles once and is never verified', async (clipboard) => {
+    expect.soft(code).toContain(`'${clipboard}'`)
+    const { client } = fakeClient({
+      insert: inserted({ outcome: 'unverified', method: 'paste', clipboard, textHash: sha(TEXT) })
+    })
+    const audits: WinInsertAudit[] = []
+    const result = await ports(client, { audit: (detail) => audits.push(detail) }).insertion.insert(
+      requestFor('win:WINWORD')
+    )
+    expect(result).toEqual({ outcome: 'uncertain', evidenceId: 'ax:unverified:paste' })
+    expect(client.insert).toHaveBeenCalledTimes(1)
+    expect(audits[0]).toMatchObject({ outcome: 'inserted_unverified', method: 'paste', clipboard })
+    const lying = trustWindowsAnswer(inserted({ outcome: 'verified', method: 'paste', clipboard }))
+    expect(lying?.outcome).toBe('unverified')
+  })
 
   it('a password field is refused before any clipboard use', async () => {
     expect.soft(code).toContain('function Invoke-GuardedPaste')
@@ -437,7 +438,7 @@ describe('metis-win-ax.ps1 guarded paste contract', () => {
     expect.soft(code).toContain('IsValuePatternAvailableProperty')
     expect.soft(code).toContain('IsTextEditPatternAvailableProperty')
     expect.soft(code).toContain('AriaRoleProperty')
-    expect.soft(code).toContain("-is [bool]")
+    expect.soft(code).toContain('-is [bool]')
     expect.soft(code.indexOf('if ($s.secure)')).toBeLessThan(code.indexOf('Read-Field $element'))
     expect.soft(code).toContain('262144')
     expect.soft(code).not.toMatch(/Invoke-Expression|\biex\b|\[scriptblock\]::Create/)

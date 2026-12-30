@@ -83,6 +83,7 @@ export interface DictationRuntimeDeps {
   qaIdentity: boolean
   getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
+  currentContext(): { authSessionGeneration: number; contextRevision: number }
   authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'> &
     Partial<Pick<InputSessionAuthority, 'preemptAmbientProbe' | 'start' | 'stop'>>
   activation: { mint(): boolean; revoke(): void }
@@ -257,11 +258,11 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     })
   let micSlot: StandaloneMicSlot | null = null
   let slotOp = false
-  const holdMicSlot = (previous: StandaloneMicSlot | null = null): void => {
+  const holdMicSlot = (): void => {
     if (!capture || slotOp) return
     slotOp = true
     try {
-      const next = holdStandaloneMicSlot(deps.authority, previous)
+      const next = holdStandaloneMicSlot(deps.authority, deps.currentContext())
       if (next) micSlot = next
     } finally {
       slotOp = false
@@ -277,9 +278,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
   const restoreMicSlot = (): void => {
     if (!micSlot || slotOp) return
     if (deps.authority.activeLease?.sessionId === micSlot.sessionId) return
-    const previous = micSlot
     micSlot = null
-    holdMicSlot(previous)
+    holdMicSlot()
   }
   const memory = deps.memory ?? currentDictationMemory
   const assistBundle = deps.assist ?? currentDictationAssist

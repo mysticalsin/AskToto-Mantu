@@ -137,6 +137,7 @@ function setup(over: Partial<DictationRuntimeDeps> & { stored?: Partial<typeof D
     qaIdentity: true,
     getSettings: () => ({ voiceActions: { ...DEFAULT_VOICE_ACTIONS_SETTINGS, ...over.stored } }),
     requireAuth: () => true,
+    currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
     authority: authority as never,
     activation,
     window: () => ({

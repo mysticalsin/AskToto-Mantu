@@ -388,6 +388,7 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
         }
       }),
       requireAuth: () => true,
+      currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
       authority: {
         activeLease: null,
         hasMeetingReservation: false,
@@ -476,6 +477,7 @@ describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () 
         }
       }),
       requireAuth: () => true,
+      currentContext: () => ({ authSessionGeneration: 1, contextRevision: 1 }),
       authority: { activeLease: null, hasMeetingReservation: false, hardStop: () => undefined },
       activation: { mint: () => true, revoke: () => undefined },
       window: () => null,

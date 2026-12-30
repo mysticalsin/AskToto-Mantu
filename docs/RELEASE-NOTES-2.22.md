@@ -111,6 +111,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When no source could be asked about a company, Prep a meeting and "Show the brief" say so.
 - When news sources cannot be reached, Prep a meeting and "Show the brief" name them instead of reporting that nothing
   was found.
+- Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
+  signed out, and both shortcuts stay on.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
