@@ -152,6 +152,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   was found.
 - Métis keeps no recording of a finished dictation. The words stay only if "Remember what I dictate" is on. The switch
   "Recover interrupted clips" is gone.
+- The text under "Use Speak to Text (Dictation)" says that the switch governs the shortcut, and that the Mic button in
+  the bar records when you press it.
 - Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
   signed out, and both shortcuts stay on.
 - Quick voice memos, also the ones from your phone, are saved encrypted. Earlier ones are encrypted after the next start.

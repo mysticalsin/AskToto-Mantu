@@ -21,6 +21,13 @@ describe('dictation Settings copy', () => {
     for (const text of all) expect(text).not.toMatch(/[\u2013\u2014]/)
   })
 
+  it('the switch says it governs the shortcut, and that the Mic button records with it on or off', () => {
+    expect(DICTATION_COPY.toggleDesc).toMatch(/^Turns the dictation shortcut on or off\./)
+    expect(DICTATION_COPY.toggleDesc).toContain(
+      'The Mic button in the Métis bar records when you press it, with this switch on or off.'
+    )
+  })
+
   it('a dead shortcut always says why in one sentence, and a working one says nothing', () => {
     for (const shortcut of ['paused', 'unavailable', 'stopped'] as const) {
       const notice = dictationShortcutNotice(shortcut)
@@ -68,7 +75,10 @@ describe('dictation Accessibility card', () => {
 
   it('asks for it, with the button, when it is off or not known yet', () => {
     for (const status of ['denied', 'unknown', undefined] as const) {
-      expect(accessibilityCardView(status), String(status)).toEqual({ allowed: false, text: DICTATION_COPY.accessibilityWhy })
+      expect(accessibilityCardView(status), String(status)).toEqual({
+        allowed: false,
+        text: DICTATION_COPY.accessibilityWhy
+      })
     }
   })
 
