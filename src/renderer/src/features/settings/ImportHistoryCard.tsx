@@ -57,7 +57,7 @@ export function formatImportSummary(result: ExternalImportOutcome): string {
     untranscribed
       ? `${untranscribed} ${untranscribed === 1 ? 'recording had no transcript and was' : 'recordings had no transcript and were'} not imported. To turn ${untranscribed === 1 ? 'its' : 'their'} audio into text, use Import meetings in History.`
       : '',
-    empty ? `${empty} ${empty === 1 ? 'file was' : 'files were'} empty.` : '',
+    empty ? `${empty} ${empty === 1 ? 'item was' : 'items were'} empty.` : '',
     errors.length ? `${errors.length} ${errors.length === 1 ? 'item' : 'items'} could not be read.` : '',
     failed ? `${failed} ${failed === 1 ? 'item' : 'items'} could not be saved.` : '',
     expired

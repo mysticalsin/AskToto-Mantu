@@ -56,7 +56,7 @@ export interface ImportedDictationEntry {
 export interface ImportBatchResult<T> {
   items: T[]
   skipped: number
-  /** Files with no words in them: neither imported nor already imported. */
+  /** Files or archive rows with no words in them: neither imported nor already imported. */
   empty?: number
   /** Recordings with audio and no transcript or chat: not imported, and tried again next time. */
   untranscribed?: number
@@ -376,11 +376,12 @@ export function parseDictationSqliteArchive(
   const items: ImportedDictationEntry[] = []
   const seen = new Set<string>(options.existingHashes ?? [])
   let skipped = 0
+  let empty = 0
 
   for (const row of rows) {
     const text = pickString(row, DICTATION_FIELDS.text)
     if (!text) {
-      skipped += 1
+      empty += 1
       continue
     }
     const rawText = pickString(row, DICTATION_FIELDS.rawText)
@@ -407,7 +408,7 @@ export function parseDictationSqliteArchive(
       source: 'external-dictation-archive'
     })
   }
-  return { items, skipped, scanned: rows.length, errors: [] }
+  return { items, skipped, empty, scanned: rows.length, errors: [] }
 }
 
 function parseCsvRows(raw: string): Record<string, unknown>[] {

@@ -158,6 +158,19 @@ describe('registerExternalImportIpc', () => {
     await expect(run()).resolves.toMatchObject({ ok: true, imported: 1, skipped: 0 })
   })
 
+  it('counts a row without text as empty, not as already imported', async () => {
+    const archive = join(await makeTempDir(), 'rows.csv')
+    await writeFile(archive, 'timestamp,text\n2026-03-05T09:00:00Z,Words.\n2026-03-05T09:01:00Z,\n')
+    const { handlers } = setupIpc({ pickArchiveFile: async () => archive })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 1,
+      skipped: 0,
+      empty: 1
+    })
+  })
+
   it('rejects arbitrary renderer-supplied filesystem paths across all import handlers', async () => {
     const root = await makeTempDir()
     const zoomRoot = join(root, 'Zoom')

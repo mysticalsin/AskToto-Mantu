@@ -181,7 +181,7 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     expect(first.errors).toEqual([])
     expect(first.scanned).toBe(3)
     expect(first.items).toHaveLength(1)
-    expect(first.skipped).toBe(2)
+    expect(first).toMatchObject({ skipped: 1, empty: 1 })
     expect(first.items[0]).toMatchObject({
       text: 'Send the Q4 forecast before 5 PM.',
       rawText: 'send the q four forecast before five pm',
@@ -194,7 +194,7 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     const existingHashes = new Set(first.items.map((item) => item.contentHash))
     const directRepeat = parseDictationSqliteArchive(rows, { existingHashes })
     expect(directRepeat.items).toEqual([])
-    expect(directRepeat.skipped).toBe(3)
+    expect(directRepeat).toMatchObject({ skipped: 2, empty: 1 })
   })
 
   it('imports JSON and CSV external dictation archives cleanly', async () => {

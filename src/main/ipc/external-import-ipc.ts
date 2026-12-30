@@ -291,6 +291,7 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
       imported: res.items.length,
       skipped: res.skipped,
       scanned: res.scanned,
+      ...(res.empty ? { empty: res.empty } : {}),
       ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
     }
   })

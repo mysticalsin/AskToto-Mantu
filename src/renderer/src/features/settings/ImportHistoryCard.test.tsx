@@ -77,12 +77,12 @@ describe('formatImportSummary', () => {
     )
   })
 
-  it('says in plain words how many files were empty and how many items were not saved', () => {
+  it('says in plain words how many items were empty and how many items were not saved', () => {
     expect(formatImportSummary({ ok: true, imported: 0, skipped: 0, scanned: 1, empty: 1 })).toBe(
-      'Imported 0 new items, skipped 0 already imported. 1 file was empty.'
+      'Imported 0 new items, skipped 0 already imported. 1 item was empty.'
     )
     expect(formatImportSummary({ ok: true, imported: 1, skipped: 0, scanned: 5, empty: 2, failed: 2 })).toBe(
-      'Imported 1 new item, skipped 0 already imported. 2 files were empty. 2 items could not be saved.'
+      'Imported 1 new item, skipped 0 already imported. 2 items were empty. 2 items could not be saved.'
     )
   })
 
