@@ -129,6 +129,21 @@ describe('runErasure (G82)', () => {
     expect(await codes(unknown, unknown)).toEqual(both)
   })
 
+  it('still names the organisation records when the erasure itself removes the enrolment', async () => {
+    let enrolment: 'enrolled' | 'unenrolled' = 'enrolled'
+    const erasers = allErasers()
+    erasers.credentials = {
+      erase: async () => {
+        enrolment = 'unenrolled'
+        return { outcome: 'erased' }
+      }
+    }
+    const organisation = (): boolean => reportsToOrganisation({ operatorEnrollState: enrolment }, {})
+    const result = await runErasure(deps({ erasers, outside: { memoryServer: () => false, organisation } }))
+    expect(enrolment).toBe('unenrolled')
+    expect(result.exceptions.map((e) => e.code)).toContain('operator-endpoint-missing')
+  })
+
   it('knows a computer that reports to an organisation', () => {
     expect(reportsToOrganisation({}, {})).toBe(false)
     expect(reportsToOrganisation({ operatorEnrollState: 'unenrolled' }, {})).toBe(false)

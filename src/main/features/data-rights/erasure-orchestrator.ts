@@ -52,14 +52,18 @@ export function reportsToOrganisation(
 }
 
 /** Only a clear no leaves a line out: when the app cannot tell, the receipt keeps it. */
-function neverHeld(outside: OutsideDevice | undefined, store: DataStoreId): boolean {
-  try {
-    if (store === 'memory-server') return outside?.memoryServer() === false
-    if (store === 'operator-records') return outside?.organisation() === false
-    return false
-  } catch {
-    return false
+function neverHeld(outside: OutsideDevice | undefined): ReadonlySet<DataStoreId> {
+  const none = new Set<DataStoreId>()
+  const clearNo = (ask: () => boolean | undefined): boolean => {
+    try {
+      return ask() === false
+    } catch {
+      return false
+    }
   }
+  if (clearNo(() => outside?.memoryServer())) none.add('memory-server')
+  if (clearNo(() => outside?.organisation())) none.add('operator-records')
+  return none
 }
 
 export interface ErasureDeps {
@@ -124,6 +128,9 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
     exceptions.push({ store, code: 'owner-changed' })
   }
 
+  // Asked before anything is erased: the erasure removes the credentials and the enrolment these answers come from.
+  const absent = neverHeld(deps.outside)
+
   let fenced = false
   try {
     fenced = await deps.writeFence(receiptId, startedAt)
@@ -187,7 +194,7 @@ export async function runErasure(deps: ErasureDeps): Promise<ErasureReceipt> {
   }
 
   for (const entry of DATA_STORES) {
-    if (entry.erase === 'delete' || neverHeld(deps.outside, entry.id)) continue
+    if (entry.erase === 'delete' || absent.has(entry.id)) continue
     stores.push({ store: entry.id, outcome: entry.erase === 'retain' ? 'retained' : 'external-pending' })
     exceptions.push({ store: entry.id, code: entry.reason ?? 'retained' })
   }

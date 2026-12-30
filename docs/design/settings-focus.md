@@ -109,8 +109,9 @@ A refusal is about the keys just pressed: the next key clears it, also a key tha
 ### Erase receipt
 
 Memory outside this device is named only when there can be some: memory server residue only with a memory server
-configured, records an organisation keeps only on a computer that is or was enrolled with one. When the app cannot tell,
-the line stays.
+configured, records an organisation keeps only on a computer that is enrolled with one, was removed by one, or holds a
+credential to report. The app asks before it erases anything, because the erasure removes that enrolment. When it cannot
+tell, the line stays.
 
 The line for what is kept names settings, the profile and CV and the context documents, and the pages (Account, Live
 assistance) where the profile, CV and documents are removed, unless the company manages them.
