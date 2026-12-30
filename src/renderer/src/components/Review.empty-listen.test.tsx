@@ -925,6 +925,27 @@ describe('Review Generate and Save when the listen has speech', () => {
     expect(outlookCreateDraft).toHaveBeenCalledWith({ subject: 'Next steps', body: 'Hello team,' })
   })
 
+  it('Copy on the AI follow-up leaves the subject line out', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      const host = await mount(
+        review({
+          lines: [SPEECH],
+          recap: answer('Ship it.'),
+          onGenerateFollowup: () => undefined,
+          followupDraft: answer('Subject: Next steps\n\nHello team,')
+        })
+      )
+      await act(async () => {
+        enabledNamed(host, 'Copy')?.click()
+      })
+      expect(writeText).toHaveBeenCalledWith('Hello team,')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('disables Save with a reason while the summary is still streaming', async () => {
     const host = await mount(review({ lines: [SPEECH], onSave: () => undefined, recap: answer('', true) }))
     const save = named(host, 'Save')
