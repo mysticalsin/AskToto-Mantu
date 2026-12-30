@@ -6,6 +6,8 @@ import { NavigationGuardService } from '../../lib/navigation-guard'
 import { ONBOARDING_RESUME_SETUP_KEY } from '../../components/OnboardingScreenSetup'
 import { Settings } from './SettingsRoot'
 
+type Stored = ReturnType<typeof provisionalOnboardingSettings>
+
 class MiniEvent {
   type: string
   target: MiniNode
@@ -349,7 +351,8 @@ describe('Replay onboarding clears the setup resume marker first', () => {
     vi.unstubAllGlobals()
   })
 
-  it('saves past the page, so the page does not redraw, and clears the resume marker before onboardingEnter', async () => {
+  /** Settings on its About page, with the Replay button. `answer` holds back the save when a case needs that. */
+  async function mountReplay(answer?: (settings: Stored) => Promise<Stored>) {
     const doc = installRendererDom()
     const storage = window.localStorage
     storage.setItem(ONBOARDING_RESUME_SETUP_KEY, '1')
@@ -361,7 +364,7 @@ describe('Replay onboarding clears the setup resume marker first', () => {
       if (pending) guard.choose('save', pending.id)
     })
     const patch = vi.fn(async () => ({ ...settings, onboardingDone: false }))
-    const setSettings = vi.fn(async () => ({ ...settings, onboardingDone: false }))
+    const setSettings = vi.fn(() => answer?.(settings) ?? Promise.resolve({ ...settings, onboardingDone: false }))
     const toto: Record<string, unknown> = {
       setSettings,
       onboardingEnter: () => {
@@ -400,6 +403,11 @@ describe('Replay onboarding clears the setup resume marker first', () => {
     })
     const replay = host.querySelectorAll('button').find((node) => node.textContent.includes('Replay onboarding'))
     expect(replay).toBeTruthy()
+    return { replay, markerAtEnter, patch, setSettings }
+  }
+
+  it('saves past the page, so the page does not redraw, and clears the resume marker before onboardingEnter', async () => {
+    const { replay, markerAtEnter, patch, setSettings } = await mountReplay()
     await act(async () => {
       replay?.click()
       await Promise.resolve()
@@ -408,5 +416,27 @@ describe('Replay onboarding clears the setup resume marker first', () => {
     // `patch` applies the value to this page, whose redraw calls main after main has handed over to a new window.
     expect(patch).not.toHaveBeenCalled()
     expect(setSettings).toHaveBeenCalledWith({ onboardingDone: false })
+  })
+
+  it('starts set-up although Settings was closed while the save was on its way', async () => {
+    let saved = (): void => undefined
+    const { replay, markerAtEnter, setSettings } = await mountReplay(
+      (settings) =>
+        new Promise((resolve) => {
+          saved = () => resolve({ ...settings, onboardingDone: false })
+        })
+    )
+    await act(async () => {
+      replay?.click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(setSettings).toHaveBeenCalled())
+    act(() => root?.unmount())
+    root = null
+    await act(async () => {
+      saved()
+      await Promise.resolve()
+    })
+    expect(markerAtEnter).toEqual([null])
   })
 })

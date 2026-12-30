@@ -217,8 +217,8 @@ export function Settings({
     if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
+      // No mounted check after the save: it is stored, so set-up starts even if Settings was closed meanwhile.
       const saved = await window.toto.setSettings({ onboardingDone: false })
-      if (!mountedRef.current) return
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
       unlockOnboardingAudio()
