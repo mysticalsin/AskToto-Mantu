@@ -64,6 +64,16 @@ describe('shortcutRefusal: what the recorder does not take', () => {
     expect(shortcutRefusal('CommandOrControl+Space', 'win32')).toBeNull()
   })
 
+  it('never sends a Mac user from Command with Q to the log-out combination', () => {
+    for (const accel of ['CommandOrControl+Q', 'CommandOrControl+Shift+Q', 'Command+Alt+Shift+Q']) {
+      const said = shortcutRefusal(accel, 'darwin')
+      expect(said, accel).toContain('log out')
+      expect(said, accel).not.toContain('Shift')
+    }
+    expect(shortcutRefusal('CommandOrControl+Alt+Q', 'darwin')).toBeNull()
+    expect(shortcutRefusal('CommandOrControl+Shift+Q', 'win32')).toBeNull()
+  })
+
   it('takes two modifiers, other single ones and every shipped default', () => {
     for (const accel of ['CommandOrControl+Shift+C', 'CommandOrControl+\\', 'Alt+K', 'CommandOrControl+F5', '']) {
       expect(shortcutRefusal(accel, 'darwin'), accel).toBeNull()

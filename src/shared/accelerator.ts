@@ -62,6 +62,9 @@ export function shortcutRefusal(accel: string, platform: NodeJS.Platform): strin
   if (!parsed) return null
   const key = parsed.main.toLowerCase()
   const mods = parsed.rawMods.map((m) => canonicalModifierKey(m, platform === 'darwin'))
+  // Command with Q quits, and with Shift logs out: naming a modifier to add would lead from one to the other.
+  if (platform === 'darwin' && key === 'q' && mods.includes('cmd') && (mods.length === 1 || mods.includes('shift')))
+    return 'macOS uses Command with Q to quit and log out. Choose another key.'
   if (mods.length !== 1) return null
   const [mod] = mods
   if (mod === 'shift') {

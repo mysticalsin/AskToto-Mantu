@@ -72,8 +72,8 @@ cloud speech needs them where the engine is chosen; that section is already unde
 ### Shortcut recorder
 
 A combination that would take something away from other programs is not saved: Shift with a key that types, one
-modifier with a usual editing or window key, Alt+F4, Cmd+Space. The recorder stays open and says what to add, in the
-same line that names a collision.
+modifier with a usual editing or window key, Alt+F4, Cmd+Space, and on macOS Command with Q, alone or with Shift.
+The recorder stays open and says what to add, or to choose another key, in the same line that names a collision.
 
 ### Microphone list
 
