@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -222,5 +223,27 @@ describe('parseDictationSqliteArchive & importDictationArchive', () => {
     expect(csvRes.items).toHaveLength(1)
     expect(csvRes.items[0].text).toBe('Reviewed budget, approved phase 2.')
     expect(csvRes.items[0].appName).toBe('Notes')
+  })
+})
+
+describe('the time of a dictation row', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const read = (timestamp: unknown) => parseDictationSqliteArchive([{ text: 'Words.', timestamp }]).items[0]!
+
+  it.each(['0', 0, '20261105'])('takes %j for no time, and still knows the row as it was hashed before', (value) => {
+    const entry = read(value)
+    expect(entry.createdAt).toBeUndefined()
+    const seconds = new Date(Number(value) * 1000).toISOString()
+    expect(entry.contentHash).toBe(
+      createHash('sha256').update(`external-dictation-archive\0${seconds}\0Words.\0`).digest('hex')
+    )
+  })
+
+  it('keeps a date without a time of day on that day, west of Greenwich too', () => {
+    vi.stubEnv('TZ', 'America/Toronto')
+    expect(read('2026-11-05').createdAt).toBe('2026-11-05T05:00:00.000Z')
   })
 })

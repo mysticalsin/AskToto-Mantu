@@ -347,7 +347,7 @@ function parseTimestampIso(value: unknown): string | undefined {
       : typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value.trim())
         ? Number(value.trim())
         : Number.NaN
-  if (num > 0) {
+  if (Number.isFinite(num)) {
     const d = new Date(num > 1e12 ? num : num * 1000)
     if (!Number.isNaN(d.getTime())) return d.toISOString()
   }
@@ -356,6 +356,16 @@ function parseTimestampIso(value: unknown): string | undefined {
     if (!Number.isNaN(parsed)) return new Date(parsed).toISOString()
   }
   return undefined
+}
+
+// No dictation program is older than this: a smaller number (0 for "no time", 20261105 read as seconds) is no time.
+const EARLIEST_DICTATION_MS = Date.UTC(2000, 0, 1)
+
+/** The time to show for a row. A date with no time of day is that day where the person is, not midnight in UTC. */
+function dictatedAt(value: unknown, iso: string | undefined): string | undefined {
+  if (!iso || Date.parse(iso) < EARLIEST_DICTATION_MS) return undefined
+  const day = typeof value === 'string' ? value.trim() : ''
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00`).toISOString() : iso
 }
 
 const firstValue = (row: Record<string, unknown>, keys: readonly string[]): unknown =>
@@ -385,12 +395,14 @@ export function parseDictationSqliteArchive(
       continue
     }
     const rawText = pickString(row, DICTATION_FIELDS.rawText)
-    const createdAt = parseTimestampIso(firstValue(row, DICTATION_FIELDS.createdAt))
+    const time = firstValue(row, DICTATION_FIELDS.createdAt)
+    const readIso = parseTimestampIso(time)
+    const createdAt = dictatedAt(time, readIso)
     const appName = pickString(row, DICTATION_FIELDS.appName)
     const language = pickString(row, DICTATION_FIELDS.language)
     const durationMs = parseDurationMs(row)
-    // A row without a time counts as the epoch here, as it did before, so it is still known on the next import.
-    const contentHash = sha256(['external-dictation-archive', createdAt ?? new Date(0).toISOString(), text])
+    // Hashed on the time as it was always read, the epoch for none, so a row imported before is still known.
+    const contentHash = sha256(['external-dictation-archive', readIso ?? new Date(0).toISOString(), text])
     if (seen.has(contentHash)) {
       skipped += 1
       continue
