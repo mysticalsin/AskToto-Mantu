@@ -148,3 +148,21 @@ export function splitRecapSections(markdown: string): SplitRecapSection[] {
   }
   return out
 }
+
+/** A summary's title line without the quotes, emphasis and end punctuation models copy from the prompt. */
+export function cleanRecapTitle(line: string): string {
+  return line
+    .trim()
+    .replace(/^["'“”*_\s]+|["'“”*_\s]+$/g, '')
+    .replace(/[.!?,;:]+$/, '')
+    .trim()
+    .slice(0, 60)
+}
+
+/** The title a summary gives itself under "## Title"; '' when it gives none worth showing. */
+export function recapOwnTitle(markdown: string): string {
+  const section = splitRecapSections(markdown).find((s) => /^title\b/i.test(s.heading))
+  if (!section) return ''
+  const title = cleanRecapTitle(section.heading.replace(/^title\s*:?/i, '').trim() || section.body.split('\n')[0])
+  return (title.match(/\p{L}/gu)?.length ?? 0) >= 3 ? title : ''
+}

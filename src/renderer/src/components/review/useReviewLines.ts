@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
 import { withOwnSections } from '@shared/own-sections'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
+import { recapOwnTitle } from '@shared/mode-recap'
 import { useCarefulPass } from './useCarefulPass'
 import { recapOwed, recapWritten, takeLandedRecap } from '../../lib/recap-write-coordinator'
 
@@ -37,7 +38,31 @@ export function namedLines(shown: TranscriptLine[], saved: TranscriptLine[] | un
 /** While the person edits, the file is read this often, so owners it gains are on screen when they save. */
 const EDITING_READ_MS = 3_000
 
-type SavedRead = { file: string; changed: number; summary?: string; recap?: string; lines?: TranscriptLine[] }
+/** The title and start of the meeting as its file has them. */
+type SavedName = { title?: string; startedAt?: number }
+
+type SavedRead = SavedName & {
+  file: string
+  changed: number
+  summary?: string
+  recap?: string
+  lines?: TranscriptLine[]
+}
+
+/**
+ * What the page calls its meeting when it sends or exports it: a meeting opened from History by its own name,
+ * a saved one by its file's, and before that by the summary's title.
+ */
+export function meetingName(
+  opened: { title: string; date: string } | undefined,
+  saved: SavedName | undefined,
+  summary: string,
+  startedAt?: number
+): { title?: string; date: string } {
+  const date = new Date(saved?.startedAt || (startedAt ?? Date.now())).toLocaleString()
+  if (opened) return { title: opened.title, date: opened.date || date }
+  return { title: saved?.title || recapOwnTitle(summary) || undefined, date }
+}
 
 /**
  * The summary as the file held it, only while nothing has happened since: a read from before a save, a new summary
@@ -92,7 +117,13 @@ export function useReviewLines(
   liveLines: TranscriptLine[],
   editing?: boolean,
   recap?: { streaming?: boolean; text?: string } | null
-): { note: string | null; lines: TranscriptLine[]; better: TranscriptLine[] | undefined; savedRecap?: string } {
+): {
+  note: string | null
+  lines: TranscriptLine[]
+  better: TranscriptLine[] | undefined
+  savedRecap?: string
+  savedName?: SavedName
+} {
   const careful = useCarefulPass(savedPath, liveLines)
   const summary = recap?.streaming ? undefined : recap?.text
   const changed = useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
@@ -103,16 +134,17 @@ export function useReviewLines(
     if (!file) return
     try {
       const saved = await window.toto?.recallRead(file)
-      if (saved?.ok && saved.lines) setRead({ file, changed, summary, recap: saved.recap, lines: saved.lines })
+      if (!saved?.ok || !saved.lines) return
+      const { title, startedAt, recap: held, lines } = saved
+      setRead({ file, changed, summary, title, startedAt, recap: held, lines })
     } catch {
       /* quiet: the lines on screen stay */
     }
   }, [file, changed, summary])
 
   useEffect(() => {
-    // A rename is already in the file; otherwise wait, then look a few times and stop.
-    const delays = changed ? [0, ...NAME_READ_DELAYS_MS] : NAME_READ_DELAYS_MS
-    const timers = delays.map((delay) => setTimeout(() => void readSaved(), delay))
+    // At once for the meeting's title (or a rename), then a few more looks for names and stop.
+    const timers = [0, ...NAME_READ_DELAYS_MS].map((delay) => setTimeout(() => void readSaved(), delay))
     return () => {
       for (const timer of timers) clearTimeout(timer)
     }
@@ -128,5 +160,6 @@ export function useReviewLines(
   const current = read && read.file === file ? read : undefined
   const lines = namedLines(careful.lines, current?.lines)
   const better = lines === careful.lines ? careful.better : lines
-  return { note: careful.note, lines, better, savedRecap: freshSavedRecap(read, file, changed, summary) }
+  const savedRecap = freshSavedRecap(read, file, changed, summary)
+  return { note: careful.note, lines, better, savedRecap, savedName: current }
 }

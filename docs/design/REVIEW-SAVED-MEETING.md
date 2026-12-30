@@ -48,3 +48,12 @@ when the mark is taken off and the meeting has been read again.
 
 Scratchpad notes and marked moments are the person's own. A summary Métis writes (again, another mode, late) replaces
 the summary only and leaves them. They go only when the person removes them while editing the notes.
+
+## What is sent or exported
+
+The CRM record, a task, the mail subject, the PDF name and the follow-up footer carry the title and date of the saved
+meeting, also right after a call. Before the meeting is saved they use the summary's own title, and "Untitled meeting"
+only when it has none. The page itself stays the page of the meeting just ended (Resume, Save and Discard).
+
+A push is remembered by the meeting's start and the text sent, so it still shows as pushed after a restart or a rename.
+An edited summary can be pushed again.

@@ -327,7 +327,7 @@ function installDocument(): MiniDoc {
       timeSavedRecord: () => Promise.resolve(undefined),
       recallSetConfidential: () => Promise.resolve({ ok: true, flagSaved: true }),
       meetingAudio: { status: () => Promise.resolve({ state: 'none' }) },
-      recallRead: () => Promise.resolve({ ok: true, lines: [] }),
+      recallRead: () => Promise.resolve(savedMeeting),
       brainStatus: () => Promise.resolve(null),
       brainMeetingExtraction: () => Promise.resolve(null),
       brainRead: () => Promise.resolve(null),
@@ -399,7 +399,11 @@ const openMailDraft =
     (email: { subject: string; body: string }) => Promise<{ via: 'outlook' | 'mail'; opened: boolean; copied: boolean }>
   >()
 
+/** What `recallRead` answers: the saved meeting's file. */
+let savedMeeting: { ok: boolean; lines: TranscriptLine[]; title?: string; startedAt?: number }
+
 beforeEach(() => {
+  savedMeeting = { ok: true, lines: [] }
   openMailDraft.mockReset()
   openMailDraft.mockResolvedValue({ via: 'mail', opened: true, copied: false })
 })
@@ -715,7 +719,7 @@ describe('Review CRM copy uses the connector label', () => {
     expect(odooConnected.textContent).toContain('Odoo tool')
     expect(odooConnected.textContent).toContain('odoo_log_meeting_note')
 
-    markCrmPushed({ title: meta.title, date: meta.date, summary })
+    markCrmPushed({ summary })
     const pushed = await mount(
       review({
         lines: [SPEECH],
@@ -754,5 +758,60 @@ describe('Review CRM copy uses the connector label', () => {
     })
     expect(picking.textContent).toContain('Harbor Desk tool')
     expect(picking.textContent).not.toContain('Polo Pre-Sales')
+  })
+})
+
+describe('Review names the meeting it sends', () => {
+  const startedAt = SPEECH.t
+  const crm: McpConnection = { ...HARBOR, tools: ['log_meeting'] }
+  const page = (props: Partial<Parameters<typeof Review>[0]>): ReactElement => (
+    <Review
+      recap={answer('Ship the pilot on Friday.\n')}
+      lines={[SPEECH]}
+      startedAt={startedAt}
+      savedPath="pilot.md"
+      saveError={null}
+      mcpConnections={[crm]}
+      onOpenFolder={() => undefined}
+      navigationGuard={new NavigationGuardService()}
+      {...props}
+    />
+  )
+
+  it('sends the saved title and date right after a call, and History knows that push', async () => {
+    savedMeeting = { ok: true, lines: [SPEECH], title: 'Pilot plan', startedAt }
+    const mcpPush = vi.fn(async (_push: { args: Record<string, unknown> }) => ({ ok: true }))
+    const recallSetCrmPushed = vi.fn(async (_file: string, _key: string) => ({ ok: true }))
+    const live = await mount(page({}))
+    Object.assign(window.toto, { mcpPush, recallSetCrmPushed })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    await act(async () => {
+      enabledNamed(live, 'Push to CRM')?.click()
+    })
+    await act(async () => {
+      enabledNamed(live, 'Confirm push')?.click()
+    })
+    const date = new Date(startedAt).toLocaleString()
+    expect(mcpPush.mock.calls[0]?.[0].args).toMatchObject({ title: 'Pilot plan', date })
+    act(() => root?.unmount())
+    const past = await mount(
+      page({
+        isPastMeeting: true,
+        recap: answer('Ship the pilot on Friday.'),
+        meetingMeta: { title: 'Renamed plan', date },
+        crmPushedKey: recallSetCrmPushed.mock.calls[0]?.[1]
+      })
+    )
+    expect(past.textContent).not.toContain('Push to CRM')
+  })
+
+  it('uses the title of the summary while the meeting is not saved yet', async () => {
+    const host = await mount(page({ savedPath: null, recap: answer('## Title\nPilot plan\n\n## Overview\nShip.') }))
+    await act(async () => {
+      enabledNamed(host, 'Push to CRM')?.click()
+    })
+    expect(host.textContent).toContain('Title: Pilot plan')
   })
 })
