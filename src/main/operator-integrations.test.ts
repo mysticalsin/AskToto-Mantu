@@ -372,6 +372,22 @@ describe('MQA-295 fetchOperatorIntegrations credential isolation', () => {
     expect(operatorMcpServer('int-custom')?.baseUrl).toBe(customMcp.baseUrl)
   })
 
+  it('never sends an Operator key over plain http to another computer, and says why', async () => {
+    const remote = { ...customMcp, baseUrl: 'http://192.0.2.10/mcp' }
+    const local = { ...hubspot, baseUrl: 'http://127.0.0.1:4001/mcp' }
+    setOperatorIntegrationsFetchForTests((async () =>
+      jsonResponse({ ok: true, version: 1, integrations: [remote, local] })) as typeof fetch)
+    await fetchOperatorIntegrations(SETTINGS)
+    expect(connectMcpMock.mock.calls.map((call) => call[0])).toEqual([local.baseUrl])
+    expect(await callOperatorMcpTool(remote.id, 'search', {})).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Ask your administrator')
+    })
+    expect(registeredOperatorMcpServers().find((m) => m.id === remote.id)?.refused).toContain('https')
+    expect(registeredOperatorMcpServers().find((m) => m.id === local.id)?.refused).toBeUndefined()
+    expect(pushToMcpMock).not.toHaveBeenCalled()
+  })
+
   it('replaces the registry on a version-bumped fetch with a rotated credential', async () => {
     setOperatorIntegrationsFetchForTests((async () =>
       jsonResponse({ ok: true, version: 1, integrations: [customMcp] })) as typeof fetch)

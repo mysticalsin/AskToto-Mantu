@@ -48,6 +48,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from
   0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
 
+## Connections
+- A connection key is sent only to an https address, or over http to a server on this computer. A saved Polo Pre-Sales
+  connection with another http address stays, and sends nothing until it is saved again with https.
+
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
   others stay available in Settings, AI Models.
