@@ -453,6 +453,8 @@ async function readMeetingUncached(
     }
     const fm = frontmatter(text)
     if (!isMeetingDocumentType(fm.type)) return null
+    // A copy without a turn, made by an earlier version, is not listed or searched. The file stays.
+    if (fm.type === 'ask' && parseAskDocument(text)?.turns.length === 0) return null
     const topics =
       fm.type === 'ask'
         ? attachmentTopics(text)
