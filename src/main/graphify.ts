@@ -1016,13 +1016,13 @@ export async function materializeNativeGraphFromBrain(s: Settings = getSettings(
     purgeGraphArtifacts()
     return false
   }
+  lastError = null // the graph on disk is new: an earlier failed rebuild no longer says it is the older one
   return true
 }
 
 /**
- * Keep `userData/graph/graph.json` + `graph.html` synchronized with `.brain/graph.json` after
- * every meeting ingest or edit. Preserves a richer external `graphify` build if one already
- * includes all current meetings; otherwise writes the native brain graph immediately.
+ * Keep `userData/graph/graph.json` + `graph.html` synchronized with `.brain/graph.json` after every meeting ingest or
+ * edit. A richer external `graphify` build that already includes all current meetings is preserved.
  */
 export async function syncGraphFromBrain(s: Settings = getSettings()): Promise<boolean> {
   if (graphifyRefusalReason(s)) return false

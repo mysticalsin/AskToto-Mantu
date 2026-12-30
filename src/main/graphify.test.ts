@@ -48,8 +48,11 @@ import {
   renderNativeGraphHtml,
   buildGraph,
   graphifyStatus,
-  scheduleRebuild
+  scheduleRebuild,
+  syncGraphFromBrain
 } from './graphify'
+import { writeGraph } from './brain/store'
+import { BrainGraphSchema } from '@shared/brain'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 
 // Graph shaped like real graphify output: each concept node is owned by ONE note (its source_file),
@@ -359,6 +362,21 @@ describe('a graph build that outlives a purge (T34)', () => {
     expect(status.hasGraph).toBe(true)
     expect(status.error).toBeNull()
     expect((await graphifyStatus()).hasGraph).toBe(true)
+  })
+
+  it('a graph written from the meetings after a failed rebuild is not called the older one', async () => {
+    h.execFileImpl.mockImplementation(async (_file: string, args?: string[]) => ({
+      stdout: String(args?.[0]).endsWith('graphify_runner.py') ? '{"ok":false,"error":"made-up failure"}\n' : '',
+      stderr: ''
+    }))
+    expect((await buildGraph(false)).error).toBe('made-up failure')
+
+    await writeGraph(
+      store.settings,
+      BrainGraphSchema.parse({ nodes: [{ id: 'meeting:a', type: 'meeting', label: 'A' }] })
+    )
+    expect(await syncGraphFromBrain(store.settings)).toBe(true)
+    expect((await graphifyStatus()).error).toBeNull()
   })
 
   it('the first build is discarded too when the purge found nothing to remove', async () => {
