@@ -47,6 +47,10 @@ window.__summaryOnly = {
     heldJobIds = ['held-job', 'closed-job']
     for (const listener of settingsListeners) listener()
   },
+  blockAgain() {
+    policyBlocked = true
+    for (const listener of settingsListeners) listener()
+  },
   unmount() { root.unmount() }
 }
 `
@@ -125,5 +129,14 @@ describe('summary-only import UI follows trusted settings changes', () => {
     expect(await rows('Choose Resume to continue.')).toBe(1)
     expect(await page.getByText('Saved imports are paused after the app restarted').count()).toBe(1)
     expect(await page.getByText('Saved imports paused while your organization’s').count()).toBe(1)
+  })
+
+  it('does not ask for Resume while the policy holds every import', async () => {
+    await page.evaluate(() =>
+      (window as unknown as { __summaryOnly: { blockAgain(): void } }).__summaryOnly.blockAgain()
+    )
+    const rows = (text: string): Promise<number> => page.getByText(text, { exact: true }).count()
+    await expect.poll(() => rows('Import paused by policy')).toBe(2)
+    expect(await rows('Choose Resume to continue.')).toBe(0)
   })
 })

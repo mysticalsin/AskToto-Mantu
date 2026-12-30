@@ -107,4 +107,5 @@ Recall, not overlay chrome. One accent, small type, glass cards.
 
 Each row says its own reason. An import your organization's policy holds reads "Import paused by policy". One that
 waits because Métis closed reads "Paused after the app restarted" and "Choose Resume to continue.", like the line above
-the list. When both kinds are there, both lines show.
+the list. When both kinds are there, both lines show. While the policy is active, every waiting row reads
+"Import paused by policy".
