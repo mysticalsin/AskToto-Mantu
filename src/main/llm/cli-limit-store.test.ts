@@ -111,4 +111,16 @@ describe('the window learns of a limit at once', () => {
     const kept = JSON.parse(readFileSync(file, 'utf8')) as Array<{ provider: string }>
     expect(kept.map((row) => row.provider).sort()).toEqual(['claude-cli', 'codex-cli'])
   })
+
+  it('keeps the saved reset when the check at the start finds the same login capped', async () => {
+    const saved = { provider: 'claude-cli', until: now + 120 * HOUR, error: 'saved' }
+    writeFileSync(file, JSON.stringify([saved]))
+    const restore = watchCliLimits(file)
+    parkCliLimit('claude-cli', 'weekly-limit', 'weekly usage limit reached', now) // no stated reset: an estimate
+
+    await restore(now)
+    await cliLimitsSettled()
+    expect(unhealthyProviders(now).find((u) => u.provider === 'claude-cli')?.until).toBe(saved.until)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([saved])
+  })
 })

@@ -82,10 +82,9 @@ export function watchCliLimits(file: string, onChange?: () => void): (now?: numb
   })
   return async (now = Date.now()) => {
     const saved = await readCliLimits(file, now)
-    // A verdict given since the start is newer than the saved one.
-    const early = new Set(unhealthyProviders(now).map((u) => u.provider))
+    // The saved limit wins over a verdict given since the start: it holds the reset a failed ask stated, while the
+    // start's session check can only estimate one.
     for (const row of saved) {
-      if (early.has(row.provider)) continue
       recordExhausted(
         row.provider,
         'usage-cap',
@@ -94,7 +93,8 @@ export function watchCliLimits(file: string, onChange?: () => void): (now?: numb
       )
     }
     restored = true
-    if (early.size > 0) writeCliLimits(file, currentCliLimits(now))
+    // What was heard while the file was not written yet.
+    if (unhealthyProviders(now).length > 0) writeCliLimits(file, currentCliLimits(now))
   }
 }
 
