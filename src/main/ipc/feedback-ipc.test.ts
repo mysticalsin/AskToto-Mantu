@@ -207,8 +207,10 @@ describe('feedback IPC', () => {
     const bad = await h.call(FEEDBACK_IPC.preview, { ...draft, draftId: began.draftId, path: '/tmp/secret' })
     expect(bad.ok).toBe(false)
 
-    const revoked = await harness({ enroll: 'revoked' })
+    const revoked = await harness({ enroll: 'revoked', localTicketDispatch: vi.fn() })
     const beganRevoked = await revoked.call(FEEDBACK_IPC.begin)
+    // The form offers no Send that send() would then refuse.
+    expect(beganRevoked).toMatchObject({ availability: { transport: 'none' } })
     const result = await revoked.call(FEEDBACK_IPC.send, { ...draft, draftId: beganRevoked.draftId })
     expect(result).toMatchObject({ ok: false, status: 'cancelled' })
     expect(revoked.fetchImpl).not.toHaveBeenCalled()

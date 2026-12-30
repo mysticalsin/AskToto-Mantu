@@ -114,6 +114,8 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
   const newId = (): string => deps.newId?.() ?? randomUUID()
 
   function availability(): FeedbackAvailability {
+    // A revoked computer is refused by send(), so only saving is offered.
+    if (deps.enrollState() === 'revoked') return { transport: 'none' }
     const ready = deps.enrollState() === 'enrolled' && deps.transport() !== null && deps.deviceId() !== null
     if (ready) return { transport: 'operator' }
     if (deps.localTicketDispatch) return { transport: 'email' }

@@ -320,6 +320,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Signed out, "Erase my Métis data" names an organisation's records only on a computer that reports to one.
 
 - The problem report form says what its button does on this computer, and names no person.
+- On a computer whose Operator enrolment was revoked, the report form offers to save the report instead of a Send
+  button that did nothing.
 
 - Searching Settings for "screen reading" finds the pages that switch it.
 

@@ -36,7 +36,8 @@ The form stays blank until the draft id returns. Empty, whitespace-only, and tex
 leave Send disabled. Include logs starts ON (`true`) by default across Problem, Crash, Idea, and Feedback, and stays on when switching segments unless the user toggles it off.
 Include a screenshot starts off.
 
-Send is the label when a transport exists (`operator` or `email`). Save report… is the label when transport is `none`.
+Send is the label when a transport exists (`operator` or `email`). Save report… is the label when transport is `none`,
+which is also what a revoked computer gets.
 The result line is Sent, Queued; it will send when Métis is online., Saved, or The report could not be sent.
 "Sent" is only for a report Métis delivered itself. When it only opened or prepared a mail draft, the line says the report
 is ready as a mail and is sent only when the person presses Send there, and the ticket card says "Not sent yet".
