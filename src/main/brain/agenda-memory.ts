@@ -19,7 +19,6 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
@@ -254,19 +253,29 @@ function parseStore(raw: unknown): AgendaMemoryStore | null {
   }
 }
 
-type RawStoreReadResult = { ok: true; store: AgendaMemoryStore } | { ok: false }
+/** `damaged`: the file was read and holds something else. Without it the disk or the key gave no answer just now. */
+type RawStoreReadResult = { ok: true; store: AgendaMemoryStore } | { ok: false; damaged: boolean }
+
+const emptyStore = (): AgendaMemoryStore => ({
+  schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
+  updated_at: 0,
+  records: []
+})
 
 function readRawStoreStrict(s: Settings): RawStoreReadResult {
   const path = agendaFilePath(s)
-  if (!existsSync(path)) {
-    return { ok: true, store: { schema_version: AGENDA_MEMORY_SCHEMA_VERSION, updated_at: 0, records: [] } }
+  if (!existsSync(path)) return { ok: true, store: emptyStore() }
+  let text: string
+  try {
+    text = readSavedFile(path)
+  } catch {
+    return { ok: false, damaged: false }
   }
   try {
-    const parsed = parseStore(JSON.parse(readSavedFile(path)))
-    if (!parsed) return { ok: false }
-    return { ok: true, store: parsed }
+    const store = parseStore(JSON.parse(text))
+    return store ? { ok: true, store } : { ok: false, damaged: true }
   } catch {
-    return { ok: false }
+    return { ok: false, damaged: true }
   }
 }
 
@@ -946,14 +955,15 @@ export async function forgetPersonFromAgendaMemory(
 
 /**
  * After the wipe of a rebuild, which leaves this file. Every meeting is read again and brings its words back. The events,
- * the marks of their recordings and who was forgotten come from no meeting, so they stay. A file that cannot be read goes.
+ * the marks of their recordings and who was forgotten come from no meeting, so they stay. A damaged file starts empty;
+ * one that cannot be read just now is left as it is.
  */
 export async function keepOnlyTheCalendar(s: Settings): Promise<void> {
   return withAgendaWriteLock(async () => {
-    if (!existsSync(agendaFilePath(s))) return
     const read = readRawStoreStrict(s)
-    if (read.ok) await writeRawStore(s, { ...read.store, records: read.store.records.map(onlyEvent) })
-    else await rm(agendaFilePath(s), { force: true })
+    if (read.ok ? read.store.records.length === 0 : !read.damaged) return
+    const store = read.ok ? read.store : emptyStore()
+    await writeRawStore(s, { ...store, records: store.records.map(onlyEvent) })
   })
 }
 

@@ -457,9 +457,9 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     // A damaged file is started again. "Delete all" leaves none.
     writeFileSync(path, '{ damaged')
     resetAgendaMemoryCacheForTests()
+    expect(await recordAgendaEvents(settings, events, { nowMs })).toEqual({ saved: 0, total: 0 })
     await keepOnlyTheCalendar(settings)
-    expect(existsSync(path)).toBe(false)
-    await recordAgendaEvents(settings, events, { nowMs })
+    expect((await recordAgendaEvents(settings, events, { nowMs })).total).toBe(2)
     expect(purgeBrain(settings, { mode: 'erase' }).ok).toBe(true)
     expect(existsSync(path)).toBe(false)
   })
