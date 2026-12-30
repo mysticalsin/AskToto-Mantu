@@ -804,7 +804,7 @@ const api = {
     licenseLast4: string
     licenseExpiresAt: number | null
     integrations: Array<{ id: string; kind: string; label: string; hasCredential: boolean; last4: string }>
-    mcpServers: Array<{ id: string; kind: string; label: string; tools: string[] }>
+    mcpServers: Array<{ id: string; kind: string; label: string; tools: string[]; refused?: string }>
   }> => ipcRenderer.invoke(IPC.operatorStatus),
   operatorReportingStatus: (): Promise<{
     status: 'off-by-policy' | 'pending' | 'enrolled' | 'revoked'

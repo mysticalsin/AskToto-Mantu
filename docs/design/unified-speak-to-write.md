@@ -13,6 +13,7 @@ Unify speech-to-text and dictation into a single user-facing feature ("Speak to 
    - Removed the separate `VoiceActionsSection` card from `AudioTab.tsx` (while keeping `VoiceActionsSection.tsx` intact on disk for standalone contract tests).
    - Updated the unified **Speak to write (Dictation)** card directly below **Speech engine** so the copy explains both entry points: clicking the Mic button in the Métis bar or holding the global shortcut anywhere.
    - Gated the shortcut-clash warning in `DictationSection.tsx` on `voiceActions.enabled === true` so users do not see false conflicts against a disabled voice-actions chord.
+   - A smart link (`SmartDictationPanel.tsx`) is saved only with a web or mail address; anything else gets a sentence under the fields and nothing is saved.
 
 2. **Settings > Keyboard shortcuts (`Shortcuts.tsx`)**
    - Always displays the unified **Speak to write (Dictation)** hold shortcut row (`data-dictation-shortcut-row`), pointing to `Settings › Speech`.
@@ -24,6 +25,9 @@ Unify speech-to-text and dictation into a single user-facing feature ("Speak to 
    - Clicking again (or reaching 30 seconds) immediately stops all `MediaStreamTrack`s and closes `AudioContext` so the OS microphone indicator never stays on, downsamples to 16 kHz mono, transcribes via `window.toto.parakeetFeed` (or `window.toto.appleSpeechFeed` when `asrEngine` is `apple`), appends the text via `appendSpokenText`, and focuses the input.
    - Added an optional `onReportIssue` toolbar control (`data-bar-report-issue`, `aria-label="Report issue"`) wired in `BarContainer.tsx` to `requestReporter('bug')` and opening `Settings > About`.
    - Centered the `ModePicker` popover horizontally under the Métis bar (`left: 50%`, `left-1/2 -translate-x-1/2`, `max-w-[calc(100%-16px)]`) instead of anchoring to the left Mode icon so every mode option remains centered and unclipped.
+
+4. **Quick voice memo (History, `ConnectedQuickVoiceMemo.tsx`, `QuickVoiceMemoButton.tsx`)**
+   - After Stop the button says "Transcribing…" with a spinner until the memo is saved, then "Voice memo saved".
 
 ## Design tokens and invariants
 

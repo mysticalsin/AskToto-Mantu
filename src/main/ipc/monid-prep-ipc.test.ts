@@ -88,6 +88,7 @@ describe('registerMonidPrepIpc', () => {
       error?: string
     }
     expect(rejected.configured).toBe(false)
+    expect(rejected).toHaveProperty('notSaved', true)
     expect(rejected.error).toContain('rejected')
     expect(bad.getStoredKey()).toBe('')
   })

@@ -102,8 +102,16 @@ describe('rollingAverage', () => {
 })
 
 describe('accountCadence', () => {
+  it('makes no monthly rate before 30 days of history', () => {
+    const three = ['2026-03-01', '2026-03-02', '2026-03-03'].map((date) => ({ account: 'Acme', date }))
+    expect(accountCadence(three, Date.UTC(2026, 2, 3, 12))[0]).toMatchObject({ count: 3, meetingsPerMonth: null })
+    // The 30th day after the first meeting is the first that has a month behind it.
+    expect(accountCadence(three, Date.UTC(2026, 2, 30, 12))[0].meetingsPerMonth).toBeNull()
+    expect(accountCadence(three, Date.UTC(2026, 2, 31, 12))[0].meetingsPerMonth).toBeCloseTo(3, 10)
+  })
+
   // now = Sun 2026-03-01 (2026 is not a leap year: Jan has 31 days, Feb has 28).
-  const now = Date.UTC(2026, 2, 1, 0, 0, 0)
+  const now = Date.UTC(2026, 2, 1, 12, 0, 0)
 
   it('computes count, lastDate, daysSinceLast and a full-tenure meetingsPerMonth, sorted stalest-first', () => {
     const meetings: MeetingLike[] = [
@@ -128,7 +136,8 @@ describe('accountCadence', () => {
     expect(globex.count).toBe(1)
     expect(globex.lastDate).toBe('2026-02-15')
     expect(globex.daysSinceLast).toBe(14)
-    expect(globex.meetingsPerMonth).toBeCloseTo((1 / 14) * 30, 10)
+    // 14 days is less than the month a monthly rate needs.
+    expect(globex.meetingsPerMonth).toBeNull()
   })
 
   it('excludes meetings missing an account or a valid date entirely', () => {

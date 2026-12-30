@@ -23,6 +23,8 @@ Pressing every button in the running app showed results that did not last:
   could not be read or saved, and items older than the auto-delete limit, which are left out because the next sweep
   would delete them. One import runs at a time. A file called only by its date is titled "Imported Transcript" and that
   date. Files imported by an earlier version can be imported once more.
+- A line of an imported VTT or SRT file keeps its time: the file's date plus the time of its cue. Cue names, notes and
+  style blocks are not spoken lines. Meetings imported before keep the times they have.
 - A deleted or expired meeting is taken out exactly. The full refresh runs only when that could not finish.
 - A meeting file changed outside the app is read again alone. Only a missing file still starts the full refresh.
 - "Accept" and "Dismiss" stay off after a decision was taken, until the dashboard shows it.

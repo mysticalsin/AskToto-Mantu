@@ -19,6 +19,9 @@ import {
   replayCorrections,
   updateEntityField
 } from './corrections'
+import { startReorganize } from './foundation/maintain'
+import { writeMeeting } from './foundation/writer'
+import { resumeRemovals } from './published-removal'
 import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
@@ -947,5 +950,158 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1) // the boot path (resumeBackfillIfPending)
     expect(pendingRetractions(s)).toEqual([])
     expect(filesContaining(MARK).filter((f) => !f.endsWith('retract-pending.json'))).toEqual([])
+  })
+})
+
+describe('readable pages follow their record', () => {
+  const page = (rel: string): string => join(brainDir(s), rel)
+  const read = (rel: string): string => readFileSync(page(rel), 'utf8')
+  const OLD_BACKUP = '20260101T000000Z'
+
+  async function reorganized(): Promise<void> {
+    expect((await startReorganize(s)).ok).toBe(true)
+    // With encryption on a readable page holds no more than a name.
+    expect(read('people/alice.md')).toContain(s.encryptTranscripts ? '# alice' : MARK)
+    // An account page a person wrote into is theirs from then on.
+    writeFileSync(page('organizations/acme.md'), `${read('organizations/acme.md')}\nMy own note.\n`)
+    // What an earlier Reorganize copied before it moved anything.
+    mkdirSync(`${brainDir(s)}.backup-${OLD_BACKUP}/people`, { recursive: true })
+    writeFileSync(`${brainDir(s)}.backup-${OLD_BACKUP}/people/alice.md`, `${MARK} old copy\n`)
+  }
+
+  function expectFollowed(): void {
+    // The index keeps lint notes until the next reading; its caller drops them.
+    expect(filesContaining(MARK).filter((path) => !path.endsWith('index.json'))).toEqual([])
+    expect(existsSync(page('people/zed.md'))).toBe(false)
+    expect(read('people/bob.md')).toContain('BRAVO schedule the review')
+    expect(read('people/alice.md')).toContain('# Alice')
+    expect(read('organizations/acme.md')).toContain('My own note.')
+    expect(existsSync(`${brainDir(s)}.backup-${OLD_BACKUP}`)).toBe(false)
+  }
+
+  it('after a meeting is deleted', async () => {
+    await reorganized()
+    rmSync(join(folder, A))
+    await exciseDeletedMeeting(s, A)
+    expectFollowed()
+  })
+
+  it('after a meeting is marked confidential', async () => {
+    await reorganized()
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+    await retractMeeting(s, A, { reason: 'confidential' })
+    expectFollowed()
+  })
+
+  it('at the next start for pages an earlier version left behind', async () => {
+    expect((await startReorganize(s)).ok).toBe(true)
+    rmSync(page('entities/person/zed.json'))
+    const title = 'TITLEMARK said "first"'
+    const wrote = await writeMeeting(brainDir(s), {
+      title,
+      date: '2026-06-03',
+      summary: title,
+      people: [{ name: 'You' }],
+      now: '2026-06-03T10:00:00.000Z'
+    })
+    expect(wrote.ok).toBe(true)
+    writeFileSync(
+      page('meetings/2026-06-04-own.md'),
+      '---\ntype: meeting\ntitle: Own\n---\n\n# Own\n\nTyped by hand.\n'
+    )
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    expect(filesContaining('TITLEMARK')).toEqual([])
+    expect(filesContaining('titlemark')).toEqual([])
+    expect(read('meetings/2026-06-04-own.md')).toContain('Typed by hand.')
+    expect(existsSync(page('people/zed.md'))).toBe(false)
+    expect(existsSync(page('people/bob.md'))).toBe(true)
+    expect(JSON.parse(read('.metis/migration-map.json')).follows).toBe(1)
+  })
+
+  it('removes an old title page that two meetings of one day shared', async () => {
+    for (const title of ['TITLEMARK sync', 'TITLEMARK: sync.'])
+      await writeMeeting(brainDir(s), { title, date: '2026-06-03', summary: title, people: [{ name: 'You' }] })
+    expect(filesContaining('TITLEMARK: sync.')).not.toEqual([])
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    expect(filesContaining('TITLEMARK')).toEqual([])
+    expect(filesContaining('titlemark')).toEqual([])
+  })
+
+  it('finishes the lines of title pages at the next start when removing one of them fails', async () => {
+    for (const title of ['TITLEMARK one', 'TITLEMARK two'])
+      await writeMeeting(brainDir(s), {
+        title,
+        date: '2026-06-03',
+        summary: title,
+        people: [{ name: 'You' }],
+        now: '2026-06-03T10:00:00.000Z'
+      })
+    const contain = await import('./foundation/contain')
+    const real = contain.removeBounded
+    let calls = 0
+    const spy = vi.spyOn(contain, 'removeBounded').mockImplementation(async (path) => {
+      calls += 1
+      if (calls === 2) throw Object.assign(new Error('held'), { code: 'EPERM' })
+      return real(path)
+    })
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    spy.mockRestore()
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    expect(filesContaining('TITLEMARK')).toEqual([])
+    expect(filesContaining('titlemark')).toEqual([])
+  })
+
+  const C = '2026-06-05_100000-bravo-again.md'
+  const datedCopy = (): string => `${brainDir(s)}.backup-${OLD_BACKUP}`
+
+  /** A second meeting that says what B says: without it every record still has a meeting behind it. */
+  async function twiceStated(): Promise<void> {
+    writeFileSync(join(folder, C), meetingMd('BRAVO again', '2026-06-05'))
+    await mergeExtraction(s, extractionB(), ref(C, '2026-06-05'))
+    await writeMeetingExtraction(s, slugify(C), extractionB())
+  }
+
+  it.each([
+    ['delete', false],
+    ['delete', true],
+    ['confidential', false],
+    ['confidential', true]
+  ] as const)('takes the dated copy when every record lives on (%s, encrypted %s)', async (reason, encrypted) => {
+    s.encryptTranscripts = encrypted
+    await twiceStated()
+    await reorganized()
+    if (reason === 'delete') rmSync(join(folder, C))
+    else writeFileSync(join(folder, C), meetingMd('BRAVO again', '2026-06-05', true))
+    const receipt = await retractMeeting(s, C, { reason })
+    expect(receipt).toMatchObject({ complete: true, counts: { entities_deleted: 0 } })
+    expect(existsSync(datedCopy())).toBe(false)
+  })
+
+  it('keeps the dated copy when a meeting is only read again', async () => {
+    await twiceStated()
+    await reorganized()
+    await retractMeeting(s, C, { reason: 'reclassify' })
+    expect(existsSync(datedCopy())).toBe(true)
+  })
+
+  it('is not complete while an unfinished Reorganize still needs its copy, and finishes afterwards', async () => {
+    await reorganized()
+    const map = JSON.parse(read('.metis/migration-map.json'))
+    const unfinished = { ...map, completed: false, backup: basename(datedCopy()) }
+    writeFileSync(page('.metis/migration-map.json'), JSON.stringify(unfinished))
+    rmSync(join(folder, A))
+    expect((await retractMeeting(s, A)).complete).toBe(false)
+    expect(existsSync(datedCopy())).toBe(true)
+    expect(pendingRetractions(s).map((p) => p.file)).toEqual([A])
+    writeFileSync(page('.metis/migration-map.json'), JSON.stringify({ ...unfinished, completed: true }))
+    expect((await retractMeeting(s, A)).complete).toBe(true)
+    expect(existsSync(datedCopy())).toBe(false)
+  })
+
+  it('are not written by Reorganize while publishing is off', async () => {
+    s.publishBrainPages = false
+    expect((await startReorganize(s)).ok).toBe(true)
+    expect(existsSync(page('people/alice.md'))).toBe(false)
+    expect(existsSync(page('projects/acme-core.md'))).toBe(false)
   })
 })

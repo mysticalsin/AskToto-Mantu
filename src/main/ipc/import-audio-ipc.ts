@@ -47,7 +47,7 @@ export function registerImportAudioIpc(deps: ImportAudioIpcDependencies): void {
     if (!requireAuth()) throw new Error('Not signed in.')
     const parsed = ImportAudioStartSchema.parse(raw)
     const jobs = getImportJobs()
-    return importJobView(await jobs.start(consumePickedAudio(parsed.token)))
+    return importJobView(await jobs.start(await consumePickedAudio(parsed.token)))
   })
   ipcMain.handle(IPC.importAudioStartBatch, async (e, raw) => {
     assertMainWindow(e)
@@ -58,7 +58,7 @@ export function registerImportAudioIpc(deps: ImportAudioIpcDependencies): void {
     const errors: string[] = []
     for (const token of parsed.tokens) {
       try {
-        sources.push(consumePickedAudio(token))
+        sources.push(await consumePickedAudio(token))
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err))
       }
