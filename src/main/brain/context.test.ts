@@ -852,6 +852,12 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
         expect((await ask(prompt)).hit.block).toBe('')
     })
 
+    it('keeps the last meeting when the day may be what was talked about', async () => {
+      await weekly('Weekly pipeline')
+      const { sent } = await ask('In our last meeting, what did we plan for July 1?')
+      expect(sent).toEqual(['2026-07-14', '2026-07-01', '2026-07-08'])
+    })
+
     it('not by a title made of general words alone', async () => {
       await weekly('Weekly sync')
       expect((await ask('What did we say about the weekly sync?')).sent).toEqual([])

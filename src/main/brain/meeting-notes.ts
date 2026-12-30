@@ -155,6 +155,13 @@ export async function newestForQuestion(
   const namesSomeone = lookup.names(asked.routeOn || asked.prompt)
   const byDay = Boolean(days) && !namesSomeone && looksBack(words) && new RegExp(String.raw`\b${MEETING}\b`).test(words)
   const named = await namedMeetings(s, receipts, words, days, byDay, lookup)
+  // "In our last meeting, what did we plan for Monday?": the day may be the subject, so the last meeting stays first.
+  if (recent && !namesSomeone && !named.titled && named.notes.length) {
+    const newest = await newestMeetingNotes(s, receipts, await lookup.confidential())
+    const both = [...newest.slice(0, 1), ...named.notes, ...newest.slice(1)]
+    const notes = [...new Map(both.map((note) => [note.ref.file, note])).values()].slice(0, MAX_NOTE_MEETINGS)
+    return { ...none, notes }
+  }
   if (named.notes.length || (named.asked && !recent))
     return { notes: named.notes, named: true, caveat: ASKED_MAY_BE_MISSING }
   if (!recent || namesSomeone) return none
@@ -189,7 +196,7 @@ async function namedMeetings(
   days: AskedDays | null,
   byDay: boolean,
   lookup: { confidential(): Promise<ReadonlySet<string>> }
-): Promise<{ asked: boolean; notes: MeetingsForQuestion['notes'] }> {
+): Promise<{ asked: boolean; titled: boolean; notes: MeetingsForQuestion['notes'] }> {
   const inDays = ownMeetings(receipts).filter((ref) => {
     const day = stampedDay(ref.file)
     return !days || (day >= days.from && day <= days.to)
@@ -206,14 +213,15 @@ async function namedMeetings(
   )
   const chosen = titled.length ? titled : byDay ? looked : []
   const asked = titled.length > 0 || byDay
-  if (!chosen.length) return { asked, notes: [] }
+  const found = { asked, titled: titled.length > 0 }
+  if (!chosen.length) return { ...found, notes: [] }
   const confidential = await lookup.confidential()
   const allowed = chosen
     // An interview stays in a context of its own, also when it is named.
     .filter(({ ref, stored }) => !confidential.has(ref.file) && stored && isSalesReadable(stored))
     .slice(0, MAX_NOTE_MEETINGS)
     .map(({ ref }) => ref)
-  return { asked, notes: await notesFor(s, allowed, receipts) }
+  return { ...found, notes: await notesFor(s, allowed, receipts) }
 }
 
 /** The title in an own meeting's file. It only finds the meeting: its notes still need the bytes ingestion saw. */
