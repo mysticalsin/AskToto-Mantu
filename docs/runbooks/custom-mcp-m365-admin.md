@@ -71,7 +71,7 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 | --- | --- |
 | `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
 | `label` | Optional per entry: the name people see, 1 to 60 characters. Without it a server is shown by its host, and a local program as "This device". |
-| `catalog` | Optional per entry, for two built-in uses: `spotlight-ref` (sales references for the coach) and `company-brain` (company pages for Ask and History). Leave it out for any other server. |
+| `catalog` | Optional per entry, for two built-in uses: `spotlight-ref` (sales references for the coach) and `company-brain` (the company's knowledge for Ask: while it is on, it gets each question typed in Ask, without a tick). Leave it out for any other server. |
 | `tools` | Only these tool names. For an https server it is optional, and absent means every tool the server lists. **For a local program it is needed**: absent means none, and **Review and turn on** answers `customMcp.toolNotListed`. |
 | `scopes` | Optional per entry: the delegated scopes the server may be given an Entra bearer for. Absent means none. Only `openid`, `profile`, `offline_access`, `User.Read`, `Mail.Read`, `Calendars.Read`, `Files.Read`, or a single-resource scope (`api://<guid>/<name>`, `https://<host>/<name>`) are accepted. |
 | `m365.enabled` | Parsed and ignored by the interface (default `false`). It does not open a connect card. A `sharePoint` key is invalid. |
@@ -130,15 +130,17 @@ or turn off Use for Ask for a tool.
 
 ## 4. What users and admins should know
 
-- Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three in
-  parallel), only for a plain typed Ask. Meeting content is never sent: asks built from the live transcript or from a
+- Ask sends the question the owner **typed** (secrets removed) to each tool turned on with Use for Ask (at most three
+  over all servers; a further tick is refused) and to the company's knowledge server while it is on, only for a plain
+  typed Ask. Meeting content is never sent: asks built from the live transcript or from a
   coach card, and a typed question asked during a live meeting, do not use research tools. What is on the screen is never
   sent. While Métis takes the screen along, a typed question that points at it with a word like "this" or "here" ("What
   does this slide say?") is not sent either. Results reach the model under their own "connected research tools" header,
   cited by source, not as past meetings. Microsoft Graph is not called for an Ask. The model never chooses or triggers
   tool calls.
 - A change of the `customMcp` block, except of a `label` or `catalog`, asks people to press **Review and turn on** again
-  for the servers that are on, and to tick Use for Ask again. A server the new rules do not admit (another address, path,
+  for the servers that are on, and to tick Use for Ask again. One that reads Degraded, because its last check failed,
+  needs **Refresh tools** first. A server the new rules do not admit (another address, path,
   argument or scope, a host that is no longer allowed, more tools than `maxTools`, or tool servers switched off) is
   blocked instead. Once you allow it again, they press **Connect** again.
 - Métis asks the rules when Connections opens and before every call. A switch that was set and lifted while it was closed

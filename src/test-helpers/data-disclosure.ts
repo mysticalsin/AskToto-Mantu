@@ -371,12 +371,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Custom MCP servers',
     reads:
-      'Servers you register and their checked tools; keys kept apart. Your typed Ask question (secrets removed) goes to Use for Ask tools, never meeting content.',
+      'Servers you register and their checked tools; keys kept apart. Your typed Ask question (secrets removed) goes to Use for Ask tools and the company knowledge server, never meeting content.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'Métis contacts a server when you add, refresh or use it; a typed Ask outside a live meeting sends your question (secrets removed) to tools you turned on with Use for Ask, never meeting content. Changes wait for your confirmation. A stdio server is a local process the network guard does not see.',
+      'Métis contacts a server when you add, refresh or use it; a typed Ask outside a live meeting sends your question (secrets removed) to tools you turned on with Use for Ask and to the company knowledge server while it is on, never meeting content. Changes wait for your confirmation. A stdio server is a local process the network guard does not see.',
     retention: 'Kept until you remove the server or erase your data; sign out turns it off.',
     howToDelete: 'Remove the server, or Erase in Settings › Meetings › Your data, which deletes the saved server list.',
     userDataEntries: ['custom-mcp'],

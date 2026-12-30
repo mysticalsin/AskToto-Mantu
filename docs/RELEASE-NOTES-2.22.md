@@ -76,7 +76,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   tool servers, it also counts for the ones people added themselves. Those can now be removed from the list.
 - A tool switched on with Use for Ask is now also asked when a typed question is about your own work, such as "Which
   reference do we have in the energy sector?". Before, only general questions reached it. The question behind a coach
-  card no longer goes there, because its words come from the meeting.
+  card no longer goes there, because its words come from the meeting. At most three tools are asked; the page says so when
+  a fourth is switched on.
+- The company's knowledge server says, before it is turned on and afterwards, that it gets each question typed in Ask. A
+  search in History stays on this computer.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

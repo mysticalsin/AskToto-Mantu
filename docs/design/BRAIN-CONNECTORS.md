@@ -38,7 +38,8 @@ brain pages already saved from a retired connector stay on disk.
 ## When the company decides (2026-12-29)
 
 - Without a `customMcp` block in a managed file, all of the above holds: adding a server is the person's choice.
-- With one, or when the company's file cannot be used, only the servers on the company's list run. Under Add custom MCP
+- With one, or when the company's file cannot be used, only the tool servers on the company's list run. Polo, Odoo,
+  HubSpot, Spotlight Ref and Pipedream are named connections of their own and not part of this rule. Under Add custom MCP
   one sentence takes the place of the form and names the rule. A row saved earlier says "Blocked by your organisation"
   and has only Disconnect, or Remove once it is off.
 - Main decides. It refuses Connect, also for a saved row and when the rule arrives while it connects, and leaves these
@@ -46,14 +47,20 @@ brain pages already saved from a retired connector stay on disk.
   its sources: nothing asks for the rule in between.
 - The approved servers stand below that sentence, one tile each: the name, where it runs, a token field only when the
   company left the sign-in open, and **Connect**. After Connect the tile is gone, and the server waits in the list for
-  **Review and turn on**. The page sends only the key of the tile. Main takes the address or the command from the policy.
+  **Review and turn on**. The page sends only the key of the tile, and the token if one was typed. Main takes the address
+  or the command from the policy.
 - Main asks the rule when this page opens and before every call. A server that no longer matches the list (another
   address, command or scope), or meets tool servers switched off, is blocked then. Its row offers Remove only, also when
   the company allows the server again: the tile is back, and **Connect** makes a new row.
-- A server that is turned off stays off. The rule is asked when the person turns it on, and only then is it blocked too.
+- A server that is turned off stays off. The rule is asked when the person turns it on or presses **Refresh tools**, and
+  only then is it blocked too.
 - **Review and turn on** needs one press. When nothing is there to review, because the server was turned off, the rules
   changed or the last check was too long ago, the page checks the server again first. The confirm window then shows
   what will be turned on.
+- **Use for Ask** takes at most three tools over all servers that are on. A further tick is refused with a sentence.
+- The company's knowledge server (`catalog: "company-brain"`) needs no such tick: while it is on, it gets each question
+  typed in Ask, under the same limits as a ticked tool. The confirm window and its row say so. A History search stays on
+  this computer.
 
 ## Retired
 
