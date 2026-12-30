@@ -324,6 +324,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - A program under Local AI Tools that cannot be set up is told with its file and the reason.
 
+- A locked model, provider, endpoint address, second brain folder or time-saved number says "Managed by your
+  organization".
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

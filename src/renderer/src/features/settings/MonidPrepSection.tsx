@@ -5,6 +5,7 @@ import type { MonidMeetingPrepResult, MonidSecondBrainSyncResult, MonidStatus } 
 import { safeHref } from '@shared/safe-url'
 import { unreportedPatch } from '../../lib/report-settings-patch'
 import { ipcErrorMessage } from '../../lib/save-failure'
+import { ManagedNote } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
@@ -245,6 +246,7 @@ export function MonidPrepSection({
           <label htmlFor="monid-vault-folder" className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
             Obsidian Second Brain vault folder (optional)
           </label>
+          <ManagedNote locked={settings.managedKeys.includes('monidVaultSyncFolder')} />
           <div className="flex gap-2">
             <input
               id="monid-vault-folder"

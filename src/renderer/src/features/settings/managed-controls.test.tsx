@@ -5,7 +5,11 @@ import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@sh
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { StealthThemePicker } from '../../components/StealthThemePicker'
+import { ApiKeyOne } from './ApiKeyOne'
 import { AudioTab } from './AudioTab'
+import { CustomEndpointField } from './CustomEndpointField'
+import { MonidPrepSection } from './MonidPrepSection'
+import { TimeSavedSettings } from './TimeSavedSettings'
 import { CustomInstructionsSection } from './CustomInstructionsSection'
 import { OperatorUrlField } from './OperatorUrlField'
 import { ProfileEditor } from './ProfileEditor'
@@ -74,6 +78,65 @@ describe('a control locked by the company says so', () => {
         refreshSettings: async () => undefined
       })
     expect(said(tab([key])) - said(tab([]))).toBe(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('address of an own endpoint', () => {
+    const field = (locked: boolean) => (
+      <CustomEndpointField value="" required={false} disabled={locked} patch={nothing} />
+    )
+    expect(said(field(true))).toBe(1)
+    expect(said(field(false))).toBe(0)
+  })
+
+  it('folder of the second brain', () => {
+    vi.stubGlobal('window', { toto: {} })
+    const section = (managedKeys: string[]) => <MonidPrepSection settings={settings(managedKeys)} patch={nothing} />
+    expect(said(section(['monidVaultSyncFolder'])) - said(section([]))).toBe(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('numbers of the time-saved counter', () => {
+    const counter = (managedKeys: string[]) => (
+      <TimeSavedSettings
+        settings={{
+          ...settings(managedKeys),
+          usageStats: { meetingsSummarized: 2, conversationMinutes: 60, firstMeetingAt: 1 }
+        }}
+        patch={nothing}
+      />
+    )
+    expect(said(counter(['timeSaved']))).toBe(1)
+    expect(renderToStaticMarkup(counter(['timeSaved']))).not.toContain('estimate, not a measured figure. Managed')
+    expect(said(counter([]))).toBe(0)
+  })
+
+  // The own endpoint opens the advanced model fields; a saved OpenAI key shows the model menu of its row.
+  it.each([
+    ['provider', 'custom'],
+    ['providerModelsThinking', 'custom'],
+    ['providerModels', 'openai']
+  ] as const)('choice of provider and model ids: %s', (key, provider) => {
+    vi.stubGlobal('window', { toto: {} })
+    const keys = (managedKeys: string[]) => (
+      <ApiKeyOne
+        settings={{
+          ...settings(managedKeys),
+          provider,
+          hasKeys: { [provider]: true },
+          customBaseUrl: 'https://llm.example/v1'
+        }}
+        saveKey={async () => undefined}
+        clearKey={async () => undefined}
+        testKey={async () => ({ ok: true })}
+        patch={nothing}
+        recoverEncryptedProfile={async () => ({ ok: true }) as never}
+        confirmRemove={null}
+        onArmRemove={nothing}
+        onCancelRemove={nothing}
+      />
+    )
+    expect(said(keys([key]))).toBeGreaterThan(said(keys([])))
     vi.unstubAllGlobals()
   })
 
