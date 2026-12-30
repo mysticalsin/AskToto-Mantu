@@ -39,6 +39,16 @@ describe('a recording stopped by an objection', () => {
     expect(h.discardedRef.current).toBe('100')
   })
 
+  it('is deleted at the press, not when the transcription has caught up', () => {
+    state.held = 0
+    const h = host(false)
+    const stopListening = vi.fn() // the drain has not ended yet
+    useConsentObjection({ ...h.deps, stopListening }).stopForObjection()
+    expect(h.discardDraftTranscript).toHaveBeenCalledExactlyOnceWith(100)
+    expect(h.discardedRef.current).toBe('100')
+    expect(stopListening).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'discard')
+  })
+
   it('is never saved again after Delete recording', () => {
     state.held = 100
     const h = host(true)

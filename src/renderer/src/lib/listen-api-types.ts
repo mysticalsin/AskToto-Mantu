@@ -3,7 +3,7 @@ import type { MeetingPhase } from '@shared/meeting-phase'
 import type { Capture } from '@shared/contracts/speech'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
-import type { StopDrainCallback } from './listen-stop-drain'
+import type { StopDrainCallback, StopEnd } from './listen-stop-drain'
 import type { RecognizerStatus } from './listen-recognizer-status'
 
 export type AudioSource = 'mic' | 'system' | 'both'
@@ -56,7 +56,7 @@ export interface ListenApi {
   /** Stop observer receives `drained` after ordinary completion, `aborted` after a decoder crash, or
    *  `revoked` when main forcibly ends the owning capture. `text()` is current at callback time but not
    *  guaranteed complete. Skipped if a fresh start() supersedes Stop. */
-  stop: (onDrained?: StopDrainCallback) => void
+  stop: (onDrained?: StopDrainCallback, end?: StopEnd | false) => void
   /** A start is still on its way: asked for, and neither running nor refused yet. */
   starting: () => boolean
   /** Stop is waiting for a speech model; `endStopWait` gives that wait up so a new meeting can start. */

@@ -1541,11 +1541,12 @@ export function App(): JSX.Element {
     if (!unsavedOutsideReview && !wasListening) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
     const resetOwner = meetingStartRef.current
     if (wasListening) {
+      const drop = discardedMeetingRef.current === ownerKey && 'discard' // thrown away: nobody waits for its words
       listen.stop(() => {
         if (persistsOnExit) void persistLiveMeetingOnExitRef.current?.(recapSnapshot, undefined, retiring)
         // Clear only the transcript this reset retired, never a meeting that began while it drained.
         if (meetingStartRef.current === resetOwner) listen.clear()
-      })
+      }, drop)
     }
     retireSpeculativeMeeting()
     meetingPauseRef.current = wasListening
@@ -1599,9 +1600,8 @@ export function App(): JSX.Element {
     const setDiscardError = (message: string | null): void => {
       if (String(meetingStartRef.current) === ownerId) setSaveError(message)
     }
-    // An autosave triggered by the recap settling (the effect above) can still be in flight here — there's
-    // no "saving" indicator on screen, so a click landing in that window used to read savedPath as still
-    // null, skip the delete branch entirely, and let the save land moments later anyway. Await it so the
+    // An autosave triggered by the recap settling (the effect above) can still be in flight here, with nothing on
+    // screen to say so: reading savedPath now would skip the delete and let that save land anyway. Await it, so the
     // decision below always reads the FINAL outcome instead of a stale null.
     try {
       const inFlightPath = savingPromiseRef.current ? await savingPromiseRef.current : null

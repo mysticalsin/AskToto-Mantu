@@ -10,7 +10,8 @@ import {
   stopDrainNoProgressMs,
   type StopDrainCallback,
   type StopDrainOperation,
-  type StopDrainOutcome
+  type StopDrainOutcome,
+  type StopEnd
 } from './listen-stop-drain'
 import {
   releaseBrokerRetainedCapture,
@@ -322,7 +323,14 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     if (captureHealthRef.current?.trackState === 'connected') armNoSpeechWarning(sessionEpochRef.current)
   }
 
-  const stop = (onDrained?: StopDrainCallback): void => {
+  /** A Disregard or an objection that arrives while a Stop is already draining. */
+  const endAs = (operation: StopDrainOperation, end: StopEnd): void => {
+    operation.end = end
+    operation.giveUp = true
+    setState((s) => (s.error === FINISHING_MSG ? { ...s, error: null } : s))
+  }
+
+  const stop = (onDrained?: StopDrainCallback, end?: StopEnd | false): void => {
     // A worker crash already tore capture down. stop() must not wipe that error or redo the teardown.
     if (crashedNow()) {
       onDrained?.('aborted')
@@ -336,6 +344,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     }
     if (phase === 'stopping') {
       const brokerLive = activeBrokerSpeechRef.current?.transport === 'broker-v1'
+      if (end && stopDrainRef.current) endAs(stopDrainRef.current, end)
       if (onDrained && stopDrainRef.current) stopDrainRef.current.callbacks.push(onDrained)
       else if (onDrained && (brokerStopCallbacksRef.current.length > 0 || brokerLive))
         brokerStopCallbacksRef.current.push(onDrained)
@@ -446,7 +455,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       // 'loading' while the model Stop asked for is on its way; then whether it arrived.
       let model: 'none' | 'loading' | 'ready' | 'failed' = 'none'
       const load =
-        !readyNow() && leastOutstanding > 0 && !loadFailedRef.current
+        !operation.end && !readyNow() && leastOutstanding > 0 && !loadFailedRef.current
           ? loadModelForStop(engineRef.current, {
               language: getHost().asrLanguageRef?.current ?? 'auto',
               isOpen: () => sessionEpochRef.current === myEpoch && stopDrainRef.current === operation,
@@ -461,14 +470,16 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           () => void (model = 'failed')
         )
       }
-      if (load || missingSpeechSamples(queue, queue.current, busy.current) > 30 * 16_000) {
+      if (!operation.end && (load || missingSpeechSamples(queue, queue.current, busy.current) > 30 * 16_000)) {
         setState((s) => ({ ...s, error: s.error == null || s.error === BEHIND_MSG ? FINISHING_MSG : s.error }))
       }
       const finishTeardown = (): void => {
         // A new start() ran while we were draining — it already owns the session; do not clobber it.
         if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation || operation.phase !== 'draining')
           return
-        operation.missingSamples = missingSpeechSamples(queue, queue.current, busy.current)
+        // Words that are thrown away are not missing from anything.
+        operation.missingSamples =
+          operation.end === 'discard' ? 0 : missingSpeechSamples(queue, queue.current, busy.current)
         busy.current = false
         activeMicTrackRef.current = null
         captureHealthRef.current = null
@@ -598,6 +609,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       ackTimer: null,
       flushIncomplete: false,
       drainIncomplete: false,
+      end: end || undefined,
+      giveUp: !!end,
       beginDrain
     }
     stopDrainRef.current = operation

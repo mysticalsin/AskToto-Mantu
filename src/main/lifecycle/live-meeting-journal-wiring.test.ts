@@ -215,6 +215,36 @@ describe('bootstrapLiveMeetingJournal', () => {
     for (const fn of Object.values(w.keys)) expect(fn).not.toHaveBeenCalled()
   })
 
+  it.each([
+    'discarded',
+    'finalized'
+  ] as const)('never journals a meeting again once it was %s, while the transcription still delivers lines', async (state) => {
+    const w = wiring({ withStore: false })
+    w.registryBindings.set(STARTED_AT, { frameOwner: '7:3', ownerKey: OWNER })
+    const late = (index: number) => ({
+      startedAt: STARTED_AT,
+      frameOwner: '7:3',
+      utteranceId: `local:${STARTED_AT + index}`,
+      line: { speaker: 'them' as const, text: `heard sentence ${index}`, t: STARTED_AT + index }
+    })
+    await w.journal.appendLocal(late(1))
+    const lifecycle = currentLiveJournalLifecycle()!
+    await lifecycle.end(STARTED_AT, state)
+    await lifecycle.purge(STARTED_AT)
+
+    await expect(w.journal.appendLocal(late(2))).resolves.toEqual({ status: 'refused', reason: 'STALE_OWNER' })
+    expect(existsSync(liveMeetingJournalDirectory(userData, liveMeetingJournalId(STARTED_AT, OWNER)))).toBe(false)
+  })
+
+  it('keeps journaling a meeting whose draft was only kept (its session closes, the journal is not ended)', async () => {
+    const w = wiring()
+    await w.invoke({ startedAt: STARTED_AT, line: line(1) })
+    w.endMeeting()
+    await vi.waitFor(() => expect(w.journal.activeMeetings()).toEqual([]))
+    await w.invoke({ startedAt: STARTED_AT, line: line(2) })
+    expect(w.journal.activeMeetings()).toEqual([STARTED_AT])
+  })
+
   describe('on-device lines (CAP-06)', () => {
     const local = (index: number) => ({
       startedAt: STARTED_AT,

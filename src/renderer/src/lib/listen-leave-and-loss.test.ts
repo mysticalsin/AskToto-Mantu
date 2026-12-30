@@ -124,6 +124,25 @@ describe('a second Start during a model-load wait', () => {
   })
 })
 
+describe('a meeting thrown away while Stop waits for the model', () => {
+  it.each([
+    'during the drain',
+    'with the Stop itself'
+  ])('ends at once and reports nothing missing (%s)', async (when) => {
+    const s = session(() => new Promise(() => {}))
+    const controller = s.controller as unknown as { stop: (done?: () => void, end?: 'discard') => void }
+    const stopped = new Promise<void>((resolve) => {
+      if (when === 'with the Stop itself') return controller.stop(() => resolve(), 'discard')
+      controller.stop(() => resolve())
+      setTimeout(() => controller.stop(undefined, 'discard'), 100)
+    })
+    await Promise.race([stopped, new Promise((_, no) => setTimeout(() => no(new Error('still waiting')), 2_000))])
+    expect(s.phase.current.error).toBeNull()
+    expect(s.marked).toEqual([])
+    expect(drain.takeCarriedNotice()).toBeNull()
+  })
+})
+
 describe('the 30 minute bound', () => {
   it('says new speech is no longer kept, also while the model is loading', () => {
     const queue = { current: [] as Window[] }

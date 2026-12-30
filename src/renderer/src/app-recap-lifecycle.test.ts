@@ -2175,6 +2175,13 @@ describe('meeting exit while the stop drain is in flight', () => {
     expect(h.context.meetingStartRef.current).toBe(100)
   })
 
+  it('Disregard during the drain ends it: nothing waits for words that are thrown away', () => {
+    const { h, listen, reset } = drainHost()
+    h.context.discardedMeetingRef.current = '100'
+    reset()
+    expect(listen.stop).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'discard')
+  })
+
   it('reset during the drain never wipes a meeting that started before the drain finished', async () => {
     const { h, listen, stops, reset } = drainHost({ live: true })
     reset()
