@@ -753,6 +753,18 @@ describe('corrections engine', () => {
     ])
   })
 
+  it('refuses to rename to a name another record of the same kind already has, and points to Merge', async () => {
+    await ingestThreeMeetings(s)
+    for (const newName of ['M Silva', 'm SILVA']) {
+      const refused = await renameEntity(s, { kind: 'person', id: MARIA_SLUG, newName })
+      expect(refused).toEqual({ ok: false, error: expect.stringContaining('Merge into another person') })
+    }
+    expect(readPerson(s, MARIA_SLUG)!.name).toBe('Maria Silva')
+    expect(readPerson(s, M_SILVA_SLUG)!.name).toBe('M Silva')
+    expect(readCorrectionsJournal(s)).toEqual([])
+    expect((await renameEntity(s, { kind: 'person', id: MARIA_SLUG, newName: 'MARIA SILVA' })).ok).toBe(true)
+  })
+
   it('refuses to unmerge a targetSeq that is not a merge entry, or one with no snapshot', async () => {
     await ingestThreeMeetings(s)
     const renamed = await renameEntity(s, { kind: 'account', id: ACCOUNT_SLUG, newName: 'Acme' })

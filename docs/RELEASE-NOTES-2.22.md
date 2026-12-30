@@ -43,6 +43,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A meeting marked confidential leaves an open dashboard by itself, with its people, accounts and deals. The number of
   indexed meetings stays.
 - After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
+- Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.

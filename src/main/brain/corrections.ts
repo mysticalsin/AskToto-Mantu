@@ -877,6 +877,15 @@ async function applyRename(
   return { ok: true, snapshot: { oldName } }
 }
 
+/** Whether another record of this kind goes by the name, under the app's own identity rule (case and accents fold). */
+function nameTaken(s: Settings, kind: EntityKind, id: string, name: string): boolean {
+  const wanted = slugify(name)
+  return listEntities(s, kind).some((other) => {
+    const record = other === id ? null : readTypedEntity(s, kind, other)
+    return !!record && [record.name, ...record.aliases].some((known) => slugify(known) === wanted)
+  })
+}
+
 /** Rename an entity's display name, pushing the old name into `aliases[]` (deduped, case-preserving).
  *  `id` (the slug) never changes.
  *
@@ -902,6 +911,12 @@ export async function renameEntity(
     // Fix H: a rename to the entity's own current name is a no-op — must not append (an unbounded
     // renderer-driven loop of same-name renames would otherwise grow the journal forever).
     if (payload.newName === entity.name) return { ok: true }
+    // Two records of one name cannot be told apart. Merge is the way to say they are one.
+    if (nameTaken(s, payload.kind, id, payload.newName))
+      return {
+        ok: false,
+        error: `Another ${payload.kind} already has that name. Use "Merge into another ${payload.kind}" to join them.`
+      }
     const oldName = entity.name
     const sanitized = { kind: payload.kind, id, newName: payload.newName }
     await appendCorrectionEntry(

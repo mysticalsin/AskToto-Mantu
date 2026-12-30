@@ -24,6 +24,10 @@ Newest meeting first, up to three at once (one with a local model), paused while
 
 The same letters, digits and `& + #` in any script, plus the same legal form in any spelling, is one record. A different or missing legal form is only suggested, in Accounts: "Same company? Acme / Acme Inc." with Merge and Keep apart. Merge is the journaled merge, with Undo while the app stays open (afterwards from the record page in Métis). Undo puts both records back, and the company name on every deal and person the merge renamed. It is refused when the merged record changed since: an edit, a mark or a newly read meeting.
 
+The promises of a merged or renamed person carry the kept name, and Undo puts the earlier one back. A rename to a name another
+person, account or deal already has is refused on the record page: "Another person already has that name. Use "Merge into
+another person" to join them."
+
 ## Facts
 
 | What | How it looks |
