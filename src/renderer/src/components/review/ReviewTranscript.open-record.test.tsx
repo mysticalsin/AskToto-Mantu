@@ -4,6 +4,7 @@ import { mountComponent, provideContext, resetContexts, type El } from '../../te
 import { SpeakerNameChoices } from '../SpeakerNameChoices'
 import { ConfirmContext } from '../../ui/confirm-context'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { ReviewMarks } from './ReviewMarks'
 import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { SpeakerLabel } from './SpeakerLabel'
@@ -190,5 +191,28 @@ describe("the person's own notes on the page after a call", () => {
     expect(buttons).toHaveLength(1)
     ;(buttons[0] as El).props.onClick()
     expect(onJump).toHaveBeenCalledWith(at + 30_000)
+  })
+
+  // What the file of a meeting with a summary gives back: its marks sit inside the summary there.
+  it.each([
+    '',
+    '## Scratchpad notes\n\n- Ask for terms'
+  ])('keep the marked moments after the save when the file sections do not hold them (%j)', async (ownNotes) => {
+    vi.stubGlobal('window', { toto: { recallRead: async () => ({ ok: true, ownNotes }) } })
+    const page = mountComponent(ReviewTranscript, {
+      savedFile: null,
+      notesFile: '2026-10-26-sync.md',
+      startedAt: at,
+      speechLines,
+      open: false,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    const screen = mountComponent(SavedOwnNotes, page.byType(SavedOwnNotes)[0].props as never)
+    await screen.settle()
+
+    expect(screen.byType(ReviewMarks)).toHaveLength(1)
   })
 })

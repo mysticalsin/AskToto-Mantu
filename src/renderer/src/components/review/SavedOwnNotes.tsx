@@ -30,7 +30,8 @@ export function SavedOwnNotes({
   speechLines?: readonly TranscriptLine[]
   /** A click on a marked moment opens the transcript there. */
   onJump?: (lineT: number) => void
-  /** Shown until the file has been read. */
+  /** The marked moments as this window holds them: shown until the file is read, and while the file's own sections
+   *  lack them. A meeting with a summary keeps its marks in the summary, which the page after a call draws without. */
   before?: ReactNode
 }): JSX.Element | null {
   const [read, setRead] = useState<{ file: string; text: string } | null>(null)
@@ -48,9 +49,10 @@ export function SavedOwnNotes({
     }
   }, [file, changed])
   if (read?.file !== file) return <>{before}</>
-  if (!read.text) return null
+  const liveMarks = read.text.split('\n').some((row) => row.trim() === MARKS_HEADING) ? null : before
+  if (!read.text) return <>{liveMarks}</>
   let marks = false
-  return (
+  const own = (
     <section aria-label="Your notes" data-review-own-notes className="flex flex-col gap-0.5">
       {read.text.split('\n').map((row, i) => {
         if (row.startsWith('## ')) {
@@ -83,5 +85,11 @@ export function SavedOwnNotes({
         )
       })}
     </section>
+  )
+  return (
+    <>
+      {own}
+      {liveMarks}
+    </>
   )
 }
