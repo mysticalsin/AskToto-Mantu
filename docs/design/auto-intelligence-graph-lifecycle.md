@@ -6,9 +6,12 @@ Status: Implemented
 
 Mantu Intelligence (`.brain/`) and the Knowledge Graph (`userData/graph/graph.json` and `userData/graph/graph.html`) must build automatically and improve after every saved, imported, or edited meeting, and deleting any meeting must remove it immediately and completely from every graph and derived intelligence store.
 
-## The Settings card after a failed build
+## The Settings card when no graph can be built
 
-When a build fails and an older graph is there, the card keeps its counts and says under the buttons that the last rebuild failed, that the graph shown is the older one, and why. With no older graph the status line says why.
+- While the settings allow no graph (encryption on, publishing off), the card says so at once, with the way out, and "Rebuild now" is off. The sentence follows the settings: it goes the moment publishing is turned on. A company lock is named instead of an order nobody can follow. Rule and sentence: `src/shared/graph-refusal.ts`.
+- When a build fails and an older graph is there, the card keeps its counts and says under the buttons that the last rebuild failed, that the graph shown is the older one, and why. With no older graph the status line says why.
+- The reason is a plain sentence (`src/main/graph-outcome.ts`). The runner writes what went wrong on its last line and exits with 1; the card never shows the command, a folder or the tool's own output, and the log gets only the kind of failure.
+- A failure counts for the folder that build read. Publishing builds from another folder, so switching it asks again.
 
 ## Key Design Changes
 

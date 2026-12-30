@@ -11,10 +11,12 @@ import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
 import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
+import { graphFailure, runnerLine } from './graph-outcome'
 import { graphDirName, graphMarkArgs, graphifySourceDir, noGraphReason } from './graph-scope'
 import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
+import { graphifyRefusalReason, refusalFor } from '@shared/graph-refusal'
 import { PROVIDERS } from '@shared/providers'
 
 const exec = promisify(execFile)
@@ -231,6 +233,8 @@ let buildFenceCount = 0
 let buildFenceWait: Promise<void> | null = null
 let releaseBuildFenceWait: (() => void) | null = null
 let lastError: string | null = null
+/** The folder the last build was for. Publishing builds from another one, about which its failure says nothing. */
+let lastSource = ''
 // Bumped by every purge, read by the build in flight so it can discard what it wrote.
 let graphPurgeGeneration = 0
 
@@ -261,24 +265,18 @@ export async function graphifyStatus(): Promise<GraphStatus> {
     lastBuiltAt,
     nodes,
     edges,
-    error: lastError
+    error: standsInTheWay(s)
   }
 }
 
-/**
- * Task MI-5 — whether graphify must refuse outright: transcripts are encrypted and there is no readable
- * plaintext substitute to point it at. When `publishBrainPages` is on, `graphifySourceDir` below routes
- * the build at the plaintext `wiki/` mirror instead (canonical, CRM-corrected names) and the build
- * proceeds normally. Pure, so the routing is unit-testable without a child process.
- */
-export function graphifyRefusalReason(s: Settings): string | null {
-  if (s.encryptTranscripts && !s.publishBrainPages) {
-    return 'Knowledge graph is unavailable while at-rest encryption is on (your notes are encrypted on disk). Turn on "Publish meeting intelligence" in Settings to build it from the plaintext wiki mirror instead.'
-  }
-  return null
+/** A refusal of the settings as they are now, or the failure of the last build of what they build from. */
+function standsInTheWay(s: Settings): string | null {
+  const refusal = graphifyRefusalReason(s)
+  if (refusal) return refusalFor(refusal, getLockedKeys())
+  return lastError && lastSource === graphifySourceDir(s) ? lastError : null
 }
 
-export { graphifySourceDir }
+export { graphifySourceDir, graphifyRefusalReason }
 
 /** Non-pure companion to graphifyRefusalReason (it does file I/O): the published wiki/ mirror excludes
  *  confidential meetings, the raw meetings folder does not. So with publishing OFF and any meeting flagged
@@ -338,11 +336,8 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   if (building) return graphifyStatus()
   // Encrypted notes with no plaintext substitute would give a garbage graph. scheduleRebuild() already skips for
   // this reason; guard the shared entrypoint too so the Rebuild button can't bypass it.
-  const refusal = graphifyRefusalReason(getSettings())
-  if (refusal) {
-    lastError = refusal
-    return graphifyStatus()
-  }
+  const s = getSettings()
+  if (graphifyRefusalReason(s)) return graphifyStatus()
   // Set the lock SYNCHRONOUSLY before any await: a second caller (rebuild double-click + the debounced timer)
   // could otherwise pass the `if (building)` check and spawn a concurrent build into the same outDir.
   // This must precede the asynchronous confidentiality check too: a transcript discard joins a build
@@ -350,11 +345,12 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
   building = true
   const generationAtStart = graphPurgeGeneration
   lastError = null
+  lastSource = graphifySourceDir(s)
   try {
     // Confidentiality fail-closed: never feed a confidential meeting into the graph (QA #10).
-    const confidentialRefusal = await confidentialGraphRefusal(getSettings())
+    const confidentialRefusal = await confidentialGraphRefusal(s)
     if (confidentialRefusal) {
-      lastError = confidentialRefusal
+      lastError = refusalFor(confidentialRefusal, getLockedKeys())
     } else {
       const python = await detectPython()
       const picked = python ? await pickBackend() : null
@@ -371,7 +367,6 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
           lastError = 'No extraction backend. Install Claude Code, or add a Claude/OpenAI key in Settings → AI.'
         }
       } else {
-        const notes = graphifySourceDir(getSettings())
         // Graph extraction runs one step up (Sonnet), not on Opus: a background job does not need the most
         // expensive model.
         // 'openai' gets no override: whatever graphifyy's own default is.
@@ -380,7 +375,7 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
         const args = [
           'build',
           '--input',
-          notes,
+          lastSource,
           '--out',
           outDir(),
           '--backend',
@@ -388,28 +383,29 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
           ...(modelArg ? ['--model', modelArg] : [])
         ]
         if (incremental) args.push('--incremental')
-        args.push(...(await graphMarkArgs(getSettings())))
-        const { stdout } = await exec(
-          python,
-          [runnerPath(), ...args],
-          execOpts(
-            { timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 },
-            picked.apiKey ? { GRAPHIFY_API_KEY: picked.apiKey } : {}
+        args.push(...(await graphMarkArgs(s)))
+        const line = await runnerLine(
+          exec(
+            python,
+            [runnerPath(), ...args],
+            execOpts(
+              { timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 },
+              picked.apiKey ? { GRAPHIFY_API_KEY: picked.apiKey } : {}
+            )
           )
         )
-        const line = stdout.trim().split('\n').filter(Boolean).pop() || '{}'
         const res = JSON.parse(line) as { ok: boolean; error?: string }
         if (!res.ok) {
           if (incremental && (await materializeNativeGraphFromBrain(getSettings()))) {
             lastError = null
           } else {
-            lastError = res.error || 'Graph build failed.'
+            lastError = graphFailure(res.error)
           }
         }
       }
     }
   } catch (e) {
-    lastError = e instanceof Error ? e.message : String(e)
+    lastError = graphFailure(e)
   } finally {
     forgetKnownFiles(outDir()) // the runner writes here itself
     // A purge that landed while the runner worked (a meeting delete, the retention sweep, Delete everything

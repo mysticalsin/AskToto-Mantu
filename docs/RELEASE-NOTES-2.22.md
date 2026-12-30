@@ -242,7 +242,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
   reads "Install again".
 
-- A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown.
+- A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown, and it says why in a
+  plain sentence instead of the command line. While your settings allow no graph, the card says what to turn on.
 
 - The time-saved log no longer holds the names of meetings and notes. Older entries are converted after a start.
 

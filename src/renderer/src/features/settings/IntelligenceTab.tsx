@@ -11,6 +11,7 @@ import {
   Network,
   RefreshCw
 } from 'lucide-react'
+import { graphifyRefusalReason, refusalFor } from '@shared/graph-refusal'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
 import { HISTORY_LABEL } from '@shared/meeting-labels'
 import type { BrainStructureView } from '@shared/brain-structure'
@@ -539,6 +540,8 @@ export function GraphSection({
   const [busy, setBusy] = useState(false)
   const [rebuildErr, setRebuildErr] = useState<string | null>(null)
   const [statusErr, setStatusErr] = useState(false)
+  // Asked of the settings as they are, so it goes the moment they allow a graph.
+  const refusal = graphifyRefusalReason(settings)
   // Only the newest read may paint. A slower rejection must not replace a status that already arrived.
   const refreshGen = useRef(0)
   const refresh = (): void => {
@@ -560,7 +563,8 @@ export function GraphSection({
     return () => {
       refreshGen.current += 1
     }
-  }, [settings.graphifyEnabled])
+    // Publishing builds from another folder, and turning it off removes the graph.
+  }, [settings.graphifyEnabled, settings.publishBrainPages])
   useEffect(() => {
     if (!status?.building) return
     let cancelled = false
@@ -657,6 +661,10 @@ export function GraphSection({
               <span className="text-[color:var(--cl-muted-foreground)]">
                 Connect Claude Code, or add a Claude or OpenAI key in Settings, AI tab, to build the graph.
               </span>
+            ) : refusal ? (
+              <span className="text-[color:var(--cl-muted-foreground)]">
+                {refusalFor(refusal, settings.managedKeys)}
+              </span>
             ) : status.error && !status.hasGraph ? (
               <span className="text-[color:var(--color-danger)]">{status.error}</span>
             ) : status.building || busy ? (
@@ -709,12 +717,12 @@ export function GraphSection({
             <button
               type="button"
               onClick={rebuild}
-              disabled={busy || status?.building || !status?.installed || !status?.backend}
+              disabled={busy || status?.building || !status?.installed || !status?.backend || !!refusal}
               className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] bg-[var(--cl-primary)] px-3 py-2 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
             >
               {busy || status?.building ? <InlineOrb kind="loading" /> : <RefreshCw size={13} />} Rebuild now
             </button>
-            {status?.hasGraph && (
+            {status?.hasGraph && !refusal && (
               <button
                 type="button"
                 onClick={openGraph}
@@ -730,7 +738,7 @@ export function GraphSection({
             </div>
           )}
           {/* With no older graph, the status line above already says why. */}
-          {status?.error && status.hasGraph && !status.building && !busy && (
+          {status?.error && status.hasGraph && !refusal && !status.building && !busy && (
             <div role="alert" className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
               <AlertCircle size={12} className="shrink-0" /> The last rebuild failed, so the graph shown is the older
               one. {status.error}
