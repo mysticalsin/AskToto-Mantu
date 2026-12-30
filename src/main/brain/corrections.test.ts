@@ -1105,7 +1105,10 @@ describe('corrections engine', () => {
 
       const merged = await mergeEntities(s, { kind: 'person', fromId: M_SILVA_SLUG, intoId: MARIA_SLUG })
       expect(merged.ok).toBe(false)
-      expect(merged.error).toMatch(/corrupt/i)
+      // A plain sentence that leads to the button, with no path and no file name.
+      expect(merged.error).toBe(
+        'Corrections are paused because the file that holds them is damaged. To resume, open the Intelligence overview and choose "Reset corrections lock".'
+      )
 
       // The original corrupt bytes are preserved verbatim under a corrections.corrupt-*.json sibling —
       // NEVER silently overwritten with a fresh single-entry journal.

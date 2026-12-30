@@ -12,6 +12,9 @@ export const NOTHING_TO_SAVE = 'Nothing to save: no speech was heard.'
 /** Shown when a listen has no speech, so Generate and Save are not silent no-ops. */
 export const NOTHING_TO_SAVE_OR_GENERATE = 'Nothing was transcribed, so there is nothing to generate or save.'
 
+/** A meeting with no line is saved only for what the person wrote in it. */
+export const NOTHING_TRANSCRIBED_SAVED = 'Nothing was transcribed. Your own notes are saved.'
+
 /** The reason while Stop is still decoding: nothing can be said yet about what was captured. */
 export const STILL_FINISHING = 'The transcript is still being finished.'
 
@@ -19,10 +22,10 @@ export const STILL_FINISHING = 'The transcript is still being finished.'
  * Why this Review has no lines. "Nothing was transcribed" is only for a model that worked and heard nothing: while
  * Stop decodes, or after a failure, the true reason is shown. A reopened past meeting has no live Listen.
  */
-export function useEmptyReason(finishing?: boolean, isPastMeeting?: boolean): string {
+export function useEmptyReason(finishing?: boolean, isPastMeeting?: boolean, saved?: boolean): string {
   const problem = useSyncExternalStore(subscribeSpeechProblem, readSpeechProblem, readSpeechProblem)
   if (isPastMeeting) return NOTHING_TO_SAVE_OR_GENERATE
-  return finishing ? STILL_FINISHING : (problem ?? NOTHING_TO_SAVE_OR_GENERATE)
+  return finishing ? STILL_FINISHING : (problem ?? (saved ? NOTHING_TRANSCRIBED_SAVED : NOTHING_TO_SAVE_OR_GENERATE))
 }
 
 /** The reason on the review page, with the way to fix it where the app has one. */

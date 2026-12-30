@@ -226,7 +226,8 @@ export function RecordingConsentReminder({
     if (action === 'decline') onDecline()
     else onCancel()
   }
-  if (objectionStopped && !activelyRecording) {
+  // Not held back by a capture that is still closing down: the next Start clears the flag.
+  if (objectionStopped) {
     return (
       <div
         role="alert"

@@ -4,7 +4,9 @@ import { mountComponent, provideContext, resetContexts, type El } from '../../te
 import { SpeakerNameChoices } from '../SpeakerNameChoices'
 import { ConfirmContext } from '../../ui/confirm-context'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
-import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
+import { ReviewMarks } from './ReviewMarks'
+import { ReviewTranscript, reviewFiles, TranscriptDisclosure } from './ReviewTranscript'
+import { SavedOwnNotes } from './SavedOwnNotes'
 import { SpeakerLabel } from './SpeakerLabel'
 import { RecapWriteCoordinator } from '../../lib/recap-write-coordinator'
 
@@ -151,5 +153,80 @@ describe('the record of a meeting whose summary is made while it is open', () =>
     screen.update({})
     await screen.settle()
     expect(get).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("the person's own notes on the page after a call", () => {
+  const at = new Date(2026, 9, 26, 10, 0, 5).getTime()
+  const speechLines = [
+    { speaker: 'them' as const, text: 'Hello.', t: at },
+    { speaker: 'you' as const, text: 'Terms next.', t: at + 30_000 }
+  ]
+
+  it('come from the saved file as soon as the meeting is saved, as on the page from History', () => {
+    const screen = mountComponent(ReviewTranscript, {
+      savedFile: null,
+      notesFile: '2026-10-26-sync.md',
+      speechLines,
+      open: false,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    expect(screen.byType(SavedOwnNotes).map((el) => el.props.file)).toEqual(['2026-10-26-sync.md'])
+    // A name button writes to the saved file too: the names on screen may exist only there.
+    const transcript = screen.byType(TranscriptDisclosure)[0].props
+    expect([transcript.file, transcript.renameFile]).toEqual([null, '2026-10-26-sync.md'])
+  })
+
+  it('rename the voice on screen where only the summary is kept: the file has no line to rename', () => {
+    const screen = mountComponent(ReviewTranscript, {
+      ...reviewFiles('/meetings/2026-10-26-sync.md', false, true),
+      speechLines,
+      open: false,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    expect(screen.byType(SavedOwnNotes).map((el) => el.props.file)).toEqual(['2026-10-26-sync.md'])
+    expect(screen.byType(TranscriptDisclosure)[0].props.renameFile).toBeNull()
+  })
+
+  it('show the scratchpad and the marked moments, and a marked moment opens its line', async () => {
+    const ownNotes = '## Scratchpad notes\n\n- Ask for terms\n\n## Marked moments\n\n- 10:00:20: price'
+    vi.stubGlobal('window', { toto: { recallRead: async () => ({ ok: true, ownNotes }) } })
+    const onJump = vi.fn()
+    const screen = mountComponent(SavedOwnNotes, { file: '2026-10-26-sync.md', speechLines, onJump })
+    await screen.settle()
+
+    const buttons = screen.all().filter((el) => el.type === 'button')
+    expect(buttons).toHaveLength(1)
+    ;(buttons[0] as El).props.onClick()
+    expect(onJump).toHaveBeenCalledWith(at + 30_000)
+  })
+
+  // What the file of a meeting with a summary gives back: its marks sit inside the summary there.
+  it.each([
+    '',
+    '## Scratchpad notes\n\n- Ask for terms'
+  ])('keep the marked moments after the save when the file sections do not hold them (%j)', async (ownNotes) => {
+    vi.stubGlobal('window', { toto: { recallRead: async () => ({ ok: true, ownNotes }) } })
+    const page = mountComponent(ReviewTranscript, {
+      savedFile: null,
+      notesFile: '2026-10-26-sync.md',
+      startedAt: at,
+      speechLines,
+      open: false,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    const screen = mountComponent(SavedOwnNotes, page.byType(SavedOwnNotes)[0].props as never)
+    await screen.settle()
+
+    expect(screen.byType(ReviewMarks)).toHaveLength(1)
   })
 })

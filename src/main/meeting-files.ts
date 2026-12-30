@@ -8,13 +8,16 @@
 import { unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { purgeDecryptedTemps } from './decrypted-temps'
+import { removeAskOriginal } from './features/history-merge/ask-original'
 import { forgetCachedMeeting } from './history-cache'
 import { inIndexTurn } from './infra/storage/meetings-folder'
 import { storageAt } from './infra/storage/meetings-storage'
 import { isOpenAccountName } from './memory-partition/item-owner'
 
-/** Removes one file from the meetings folder and any cleartext temp opened from it. */
+/** Removes one file from the meetings folder and any cleartext temp opened from it. A saved chat's sealed original
+ *  goes first; when that fails the file stays and this rejects. */
 export async function removeMeetingFile(folder: string, name: string): Promise<void> {
+  if (!(await removeAskOriginal(name))) throw new Error('The saved chat could not be removed.')
   const path = join(folder, name)
   await unlink(path)
   forgetCachedMeeting(path)

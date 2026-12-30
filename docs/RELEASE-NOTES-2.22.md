@@ -5,6 +5,25 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The page right after a call shows your scratchpad notes, as the page from History does.
+- "Prep a meeting" shows past conversations as meetings, with their title, date and notes, also when meetings are saved
+  encrypted. It uses the meetings the Second Brain has read into its memory, never a recruiting call.
+- A name button on the live transcript shows only where pressing it names a voice, never on your own lines.
+- The eye on the bar says whether Métis is hidden or visible in a screen share, also when your organization manages the
+  setting.
+- Words typed on a marked moment are kept like scratchpad notes, also when nothing was transcribed. The page after Stop
+  then says that your notes are saved.
+- "Keep, it was not about the recording" saves the meeting and writes its summary, as Stop does.
+- After an objection, Métis says at once that recording stopped, and no longer says that the meeting will be saved while
+  it finishes.
+- A recording thrown away by an objection (button or meeting chat), or by Disregard while the transcript was still
+  finishing, no longer comes back after a restart, and the rest of its audio is not transcribed.
+- "Draft with AI": the subject line the AI writes is now the subject of the Outlook draft and of the mail Métis opens, and
+  it is no longer repeated in the body or in what Copy puts on the clipboard.
+- "Record" on the "Record this call?" card, "Start Listen" on the pre-meeting card and "Start listening" under Settings,
+  Commands now start listening. Before, they asked you to click Start.
+- The card "Record this call?" no longer shows the title of a private or confidential event, and neither does the line
+  that offers to post the recording notice in a Teams chat.
 - The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
   transcript. What is said during a pause is not.
@@ -58,6 +77,12 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - History opened right after a restart now lists the saved imports as soon as they are found.
 
 ## Answers
+- A question can name a saved meeting by its title, its week or its date ("last week's", "on December 16"), and its
+  notes go with the question.
+- A passing remark such as "I'm working on it" is no longer remembered as your project. A name is, as in "I'm working on
+  Project Atlas".
+- The "most recent" meeting of a person, company or deal is the one with the latest date, also when an older recording was
+  read after it. The same holds for the date on a deal in Intelligence.
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
   by your company always wins.
 - The answer to a general question is kept on this computer, encrypted, for seven days. An answer built on your meetings is
@@ -77,6 +102,12 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
+- Deleting a saved chat in History also erases this computer's stored original: the chat does not come back after a
+  restart, and nothing of it goes with your next question. If another computer shares the meetings folder and holds its
+  own original, it can copy the chat back.
+- A saved chat has no "Resume session" button, which started a recording.
+- History no longer lists empty entries called "Ask".
+- A saved chat opens as questions and formatted answers, without the parts of a meeting page.
 - With saved chats on, the first follow-up after a restart knows the chat on screen, within the 10 idle minutes. Older
   turns of that chat are no longer sent with the second question either.
 - A remark such as "my project is late" is no longer remembered as the name of a project. A name is still remembered
@@ -170,6 +201,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
 
 ## Connections
+- The confirm card names the account once.
+- The card you confirm before a calendar event is created says its day, start time and length.
 - A connection key is sent only to an https address, or over http to a server on this computer. A saved Polo Pre-Sales
   connection with another http address stays, and sends nothing until it is saved again with https.
 
@@ -194,6 +227,14 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
+  not sent until you press Send there.
+- Report issue shows whether the logs and the screenshot are switched on.
+- The Report issue window is no longer see-through.
+- A recap template that cannot be saved stays in the form and says why. Two templates cannot have the same name.
+- Settings search finds a section, row or switch by the name on the screen, and words like "dark" or "audit log".
+- The shortcut recorder no longer keeps an old refusal after another key is pressed.
+- The receipt after an erase names a memory server or an organisation's records only when there can be some.
 - A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
 - The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.
 - Meeting Prep 360 says a Monid key is saved, not connected, until a check succeeds, and says when Monid rejects one. A rejected new key is not saved and stays in the field.
@@ -243,6 +284,22 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   importing existing history or finding the job description and CV fields.
 - The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
   where to remove them.
+
+- Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
+  reads "Install again".
+
+- A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown, and it says why in a
+  plain sentence instead of the command line. While your settings allow no graph, the card says what to turn on.
+
+- The time-saved log no longer holds the names of meetings and notes. Older entries are converted after a start.
+
+- A damaged corrections file is said in a plain sentence that leads to "Reset corrections lock".
+
+- In Relationships, groups shown together have different colours, as long as there are at most ten.
+
+- "Backups & limits" also lists a limit hit in the first seconds after a start.
+
+- The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

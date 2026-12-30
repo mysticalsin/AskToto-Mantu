@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -6,6 +6,7 @@ import {
   detectMcpClients,
   installMcpClient,
   MCP_CLIENT_DESCRIPTORS,
+  refreshMcpClients,
   uninstallMcpClient,
   type InstallerEnv
 } from './mcp-client-installer'
@@ -123,5 +124,38 @@ describe('mcp-client-installer', () => {
     const geminiRes = await installMcpClient('gemini-cli', spec, env)
     const geminiJson = JSON.parse(await readFile(geminiRes.configPath, 'utf8'))
     expect(geminiJson.mcpServers.metis.url).toBe(spec.url)
+  })
+
+  it('writes the new key into its own entries only, keeps the rest byte for byte and makes no backup', async () => {
+    const old = { url: 'http://127.0.0.1:19224/mcp', bearerToken: 'old-key' }
+    const next = { url: 'http://127.0.0.1:19224/mcp', bearerToken: 'new-key' }
+    const claude = await installMcpClient('claude-code', old, env)
+    const codexPath = join(homeDir, '.codex', 'config.toml')
+    await mkdir(join(homeDir, '.codex'), { recursive: true })
+    await writeFile(codexPath, 'model = "x"\r\n\r\n[mcp_servers.other]\r\nurl = "http://127.0.0.1:1/x"\r\n')
+    await installMcpClient('codex', old, env)
+    await mkdir(join(homeDir, '.cursor'), { recursive: true })
+    await writeFile(join(homeDir, '.cursor', 'mcp.json'), '{ this is not json')
+    const byHand =
+      '{"mcpServers":{"metis":{"url":"https://elsewhere.example/mcp","headers":{"Authorization":"Bearer mine"}}}}'
+    await mkdir(join(homeDir, '.gemini'), { recursive: true })
+    await writeFile(join(homeDir, '.gemini', 'settings.json'), byHand)
+    const claudeBefore = await readFile(claude.configPath, 'utf8')
+    const codexBefore = await readFile(codexPath, 'utf8')
+    const filesBefore = (await readdir(homeDir, { recursive: true })).sort()
+    const stale = await detectMcpClients(env, next)
+    expect(stale.find((c) => c.id === 'claude-code')).toMatchObject({ installed: true, outdated: true })
+
+    await refreshMcpClients(next, env)
+
+    expect(await readFile(claude.configPath, 'utf8')).toBe(claudeBefore.replace('old-key', 'new-key'))
+    expect(await readFile(codexPath, 'utf8')).toBe(codexBefore.replace('old-key', 'new-key'))
+    expect(await readFile(join(homeDir, '.cursor', 'mcp.json'), 'utf8')).toBe('{ this is not json')
+    expect(await readFile(join(homeDir, '.gemini', 'settings.json'), 'utf8')).toBe(byHand)
+    expect((await readdir(homeDir, { recursive: true })).sort()).toEqual(filesBefore)
+    const current = await detectMcpClients(env, next)
+    for (const id of ['claude-code', 'codex']) {
+      expect(current.find((c) => c.id === id)?.outdated).toBeUndefined()
+    }
   })
 })

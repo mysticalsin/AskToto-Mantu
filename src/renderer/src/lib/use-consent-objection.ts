@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react'
 import { detectSpokenConsentObjection } from '@shared/recording-consent-notice'
+import type { StopEnd } from './listen-stop-drain'
 
 /** What the person may do with a recording that a spoken objection stopped. */
 export interface ObjectionChoice {
@@ -10,7 +11,7 @@ export interface ObjectionChoice {
 interface ConsentObjectionDeps {
   listening: boolean
   lines: readonly { text: string }[]
-  stopListening: (done: () => void) => void
+  stopListening: (done: () => void, end?: StopEnd | false) => void
   meetingStartRef: MutableRefObject<number>
   /** A meeting named here is never saved again, by any later save path. */
   discardedRef: MutableRefObject<string | null>
@@ -48,14 +49,21 @@ export function useConsentObjection(deps: ConsentObjectionDeps): {
       firedRef.current = true
       setHeld(0)
       onStopping()
-      stopListening(() => {
-        onStopped()
-        const startedAt = meetingStartRef.current
-        if (heard) setHeld(startedAt)
-        else if (startedAt > 0) discard(startedAt)
-        setStopped(true)
-        void window.toto.notifyConsentRecordingStopped?.()
-      })
+      const startedAt = meetingStartRef.current
+      // Thrown away at the press, not after the drain: a Quit in between must find nothing to keep.
+      if (!heard && startedAt > 0) discard(startedAt)
+      // Said at once too: capture has stopped, whatever is still being transcribed.
+      setStopped(true)
+      void window.toto.notifyConsentRecordingStopped?.()
+      stopListening(
+        () => {
+          onStopped()
+          if (!heard) return
+          setHeld(startedAt)
+          setStopped(true) // the two choices wait for the whole transcript, also when the notice was closed
+        },
+        heard ? 'objected' : 'discard'
+      )
     },
     [listening, stopListening, onStopping, onStopped, meetingStartRef, discardedRef, firedRef, setStopped]
   )

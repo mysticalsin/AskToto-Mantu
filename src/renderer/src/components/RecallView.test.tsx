@@ -13,6 +13,7 @@ import {
 } from './history/list-status'
 import type { RowHydration } from './history/hydration'
 import type { RecallHit } from '@shared/ipc'
+import { readModuleSource } from '../../../test-helpers/module-source'
 
 const noop = (): void => {}
 
@@ -23,7 +24,15 @@ function row(
 ): string {
   return renderToStaticMarkup(
     <MeetingRow
-      meeting={{ file: 'cloud.md', title: 'Cloud sync', date: '', mode: 'general', durationMin: 0, participants: [], ...meeting }}
+      meeting={{
+        file: 'cloud.md',
+        title: 'Cloud sync',
+        date: '',
+        mode: 'general',
+        durationMin: 0,
+        participants: [],
+        ...meeting
+      }}
       isSelected={false}
       isActive={false}
       isDeleting={false}
@@ -175,7 +184,11 @@ describe('History list request (list-status)', () => {
   })
 
   it('writes every banner without an em dash (user-facing copy rule)', () => {
-    for (const banner of [degradedBanner('slow', []), degradedBanner('failed', []), degradedBanner('ready', [{ unavailable: true }])]) {
+    for (const banner of [
+      degradedBanner('slow', []),
+      degradedBanner('failed', []),
+      degradedBanner('ready', [{ unavailable: true }])
+    ]) {
       expect(banner?.message).not.toContain('—')
     }
   })
@@ -333,5 +346,11 @@ describe('History clipped titles keep the full string (UX-12)', () => {
     expect(attr(meetingTitleSpan(html).attrs, 'title')).toBe('Northwind plan')
     expect(html).toContain('title="Recovered after interruption"')
     expect(html).toContain('title="Confidential: excluded from published intelligence"')
+  })
+})
+
+describe('a saved chat deleted in History (onTrash)', () => {
+  it('leaves the follow-up memory unless the person cancelled, also when the delete failed half way', () => {
+    expect(readModuleSource(__dirname, './RecallView').text).toContain("if (r.error !== 'cancelled') chatDeleted(file)")
   })
 })

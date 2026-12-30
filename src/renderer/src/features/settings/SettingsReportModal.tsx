@@ -45,7 +45,7 @@ export function SettingsReportModal({ kind, onClose }: { kind: ReporterOpenKind;
       data-settings-report-modal="open"
       className="no-drag absolute inset-0 z-20 flex items-start justify-center overflow-y-auto bg-[var(--cl-background)]/80 p-5 backdrop-blur-sm"
     >
-      <div className="w-full max-w-[560px] rounded-[14px] border border-[var(--cl-border)] bg-[var(--cl-popover)] p-5 shadow-lg">
+      <div className="w-full max-w-[560px] rounded-[14px] border border-[var(--cl-border)] bg-[var(--cl-background)] p-5 shadow-lg">
         <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bug size={15} className="shrink-0 text-[color:var(--color-accent-text)]" />

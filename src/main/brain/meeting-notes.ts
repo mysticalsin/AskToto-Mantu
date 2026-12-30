@@ -6,6 +6,7 @@ import { readMeetingFields } from '../features/meetings/meeting-document'
 import { resolveMeetingsFolder } from '../transcripts'
 import { parseRecapMarkdown } from '../transcripts-recap'
 import { extractRecapBody } from './deterministic-extraction'
+import { askedDays, asksWhatHappened, looksBack, titleInQuestion, type AskedDays } from './asked-meeting'
 import { APP_NOTE_FILE, extractionSlug, readSourceText } from './inputs'
 import { loadMeetingExtraction } from './store'
 
@@ -31,6 +32,23 @@ export function citeTitle(ref: MeetingRef): string {
   return title.replace(/\s+/g, ' ').trim().slice(0, 100).trim() || ref.file
 }
 
+/** What a saved meeting's notes hold in their known sections, as sentences; '' when they hold none. */
+export function noteSentences(text: string, type: string | undefined): string {
+  const recap = parseRecapMarkdown(extractRecapBody(text, type))
+  const actions = recap.actionItems.map((item) => {
+    const who = [item.owner, item.dueDateText && `due ${item.dueDateText}`].filter(Boolean).join(', ')
+    return who ? `${bare(item.text)} (${who})` : item.text
+  })
+  return [
+    recap.decisions.length ? sentence('Decisions', recap.decisions) : '',
+    actions.length ? sentence('Action items', actions) : '',
+    recap.openQuestions.length ? sentence('Open questions', recap.openQuestions) : '',
+    recap.overview ? `Overview: ${recap.overview}` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
 /**
  * One cited line per recent meeting with what its saved summary holds: overview, decisions, action items
  * and open questions.
@@ -53,23 +71,13 @@ export async function meetingNotesLines(
       const read = await readSourceText(join(root, team ? team[2]! : ref.file))
       if (read.status !== 'ok' || read.observation.sourceDigest !== receipts[ref.file]?.sourceDigest) return ''
       const fields = readMeetingFields(read.text)
-      const recap = parseRecapMarkdown(extractRecapBody(read.text, fields.type))
       // A reference built from the ingest log has no title, and its date is only what the file name or disk says.
       const held = ref.title ? ref : { ...ref, title: fields.title ?? '', date: fields.date?.slice(0, 40) || ref.date }
-      const actions = recap.actionItems.map((item) => {
-        const who = [item.owner, item.dueDateText && `due ${item.dueDateText}`].filter(Boolean).join(', ')
-        return who ? `${bare(item.text)} (${who})` : item.text
-      })
-      const parts = [
-        recap.decisions.length ? sentence('Decisions', recap.decisions) : '',
-        actions.length ? sentence('Action items', actions) : '',
-        recap.openQuestions.length ? sentence('Open questions', recap.openQuestions) : '',
-        recap.overview ? `Overview: ${recap.overview}` : ''
-      ].filter(Boolean)
-      if (parts.length === 0) return ''
+      const said = noteSentences(read.text, fields.type)
+      if (!said) return ''
       const title = citeTitle(held)
       const cite = held.date ? `"${title}" (${held.date})` : `"${title}"`
-      return `- Notes of ${cite}: ${parts.join(' ').replace(/\s+/g, ' ').slice(0, MAX_NOTE_CHARS)}`
+      return `- Notes of ${cite}: ${said.replace(/\s+/g, ' ').slice(0, MAX_NOTE_CHARS)}`
     })
   )
   return lines.filter(Boolean)
@@ -96,15 +104,19 @@ const RECENT_MEETING = [
   String.raw`\b${MEETING}\b[^.?!]{0,40}\b(?:yesterday|hier)\b`
 ].map((source) => new RegExp(source))
 
+/** The typed words, lower case and without accents. */
+const folded = (asked: AskedWords): string =>
+  (asked.routeOn || asked.prompt).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('’', "'")
+
+const namesLastMeeting = (words: string): boolean => RECENT_MEETING.some((pattern) => pattern.test(words))
+
 export function asksAboutRecentMeeting(asked: AskedWords): boolean {
-  if (asked.inputOrigin !== 'user-typed') return false
-  const words = (asked.routeOn || asked.prompt)
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
-    .replaceAll('’', "'")
-  return RECENT_MEETING.some((pattern) => pattern.test(words))
+  return asked.inputOrigin === 'user-typed' && namesLastMeeting(folded(asked))
 }
+
+/** "Last week's" or "last Tuesday's" meeting says when it was; it does not ask for the last one. */
+const LAST_DAY =
+  /\blast\s+(?:week|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:'s)?|\b(?:semaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+(?:dernier|derniere|passee?)\b/g
 
 /** The time Métis puts in the name of a meeting it saves. */
 const STAMPED = /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})-/
@@ -124,45 +136,159 @@ const rank = (ref: { file: string; date: string }): string => `${Number(STAMPED.
 export const NEWEST_MAY_BE_MISSING =
   'Recent meetings whose notes could be read. The latest meeting may be missing from them: give the date of each one you use.'
 
+/** The question named a meeting: one not read yet or confidential may not pass for one that never was. */
+export const ASKED_MAY_BE_MISSING =
+  'Meetings asked about by name or date. Some may be missing here: never say that there was no such meeting, and give the date of each one you use.'
+
+export interface MeetingsForQuestion {
+  notes: Array<{ ref: MeetingRef; line: string }>
+  /** The question named a meeting by its title or its day, so the caveat goes out even without notes. */
+  named: boolean
+  caveat: string
+}
+
 /**
- * "What was decided in my last meeting?" names nobody: the newest meetings answer it. Judged on the typed words
- * alone, because during a call the lookup text also holds every name said in it.
+ * The notes a typed question asks for by naming a meeting (title, week, date) or "my last meeting". Judged on the typed
+ * words alone, because during a call the lookup text also holds every name said in it.
  */
 export async function newestForQuestion(
   s: Settings,
   receipts: BrainIndex['ingested'],
   asked: AskedWords | undefined,
-  lookup: { names(words: string): boolean; confidential(): Promise<ReadonlySet<string>> }
-): Promise<Array<{ ref: MeetingRef; line: string }>> {
-  if (!asked || !asksAboutRecentMeeting(asked) || lookup.names(asked.routeOn || asked.prompt)) return []
-  return newestMeetingNotes(s, receipts, await lookup.confidential())
+  lookup: {
+    names(words: string): boolean
+    /** The meeting files of the people, companies and deals the question named. */
+    theirs: ReadonlySet<string>
+    confidential(): Promise<ReadonlySet<string>>
+  }
+): Promise<MeetingsForQuestion> {
+  const none = { notes: [], named: false, caveat: NEWEST_MAY_BE_MISSING }
+  if (asked?.inputOrigin !== 'user-typed') return none
+  const words = folded(asked)
+  const days = askedDays(words, new Date())
+  const recent = asksAboutRecentMeeting(asked)
+  if (!days && !recent && !asksWhatHappened(words)) return none
+  const namesSomeone = lookup.names(asked.routeOn || asked.prompt)
+  // A named person, company or deal picks among its own meetings; a day alone has to say it is about a meeting.
+  const byDay =
+    Boolean(days) && looksBack(words) && (namesSomeone || new RegExp(String.raw`\b${MEETING}\b`).test(words))
+  const only = namesSomeone ? lookup.theirs : null
+  const named = await namedMeetings(s, receipts, words, days, byDay, only, lookup)
+  // "In our last meeting, what did we plan for Monday?": the day may be the subject, so the last meeting stays first.
+  if (namesLastMeeting(words.replace(LAST_DAY, ' ')) && !namesSomeone && !named.titled && named.notes.length) {
+    const newest = await newestMeetingNotes(s, receipts, await lookup.confidential())
+    const both = [...newest.slice(0, 1), ...named.notes, ...newest.slice(1)]
+    const notes = [...new Map(both.map((note) => [note.ref.file, note])).values()].slice(0, MAX_NOTE_MEETINGS)
+    return { ...none, notes }
+  }
+  if (named.notes.length || (named.asked && !recent))
+    return { notes: named.notes, named: true, caveat: ASKED_MAY_BE_MISSING }
+  if (!recent || namesSomeone) return none
+  return { ...none, notes: await newestMeetingNotes(s, receipts, await lookup.confidential()) }
+}
+
+/** The meetings "my last meeting" or a named one may be among, newest first. */
+function ownMeetings(receipts: BrainIndex['ingested']) {
+  return (
+    Object.entries(receipts)
+      .filter(([, r]) => r.ok && !r.skipped && r.sourceDigest && r.sourceRootId)
+      // A team folder holds colleagues' meetings: none of them is ever one of these.
+      .filter(([file]) => !file.startsWith('team/') && !APP_NOTE_FILE.test(basename(file)))
+      .map(([file, r]) => ({ file, date: heldAt(file, r.sourceVersion), title: '', sourceRootId: r.sourceRootId }))
+      .sort((a, b) => rank(b).localeCompare(rank(a)))
+  )
+}
+
+/** The local day in a meeting's name. A note without that stamp has no known day. */
+const stampedDay = (file: string): string => basename(file).match(STAMPED)?.[1] ?? ''
+
+/**
+ * Meetings whose title stands in the question, narrowed by its days; with a day and no title, the meetings of those days.
+ * `asked` says a meeting was named, whether or not its notes may be sent. A meeting has two names: the one in its file,
+ * which History shows (invitation or the person's own), and the one its stored extraction gave it, which answers cite.
+ * Both are compared for at most MAX_LOOKED_AT meetings.
+ */
+async function namedMeetings(
+  s: Settings,
+  receipts: BrainIndex['ingested'],
+  words: string,
+  days: AskedDays | null,
+  byDay: boolean,
+  only: ReadonlySet<string> | null,
+  lookup: { confidential(): Promise<ReadonlySet<string>> }
+): Promise<{ asked: boolean; titled: boolean; notes: MeetingsForQuestion['notes'] }> {
+  const inDays = ownMeetings(receipts).filter((ref) => {
+    const day = stampedDay(ref.file)
+    return !days || (day >= days.from && day <= days.to)
+  })
+  const looked = await Promise.all(
+    inDays.slice(0, MAX_LOOKED_AT).map(async (ref) => ({
+      ref,
+      stored: await loadMeetingExtraction(s, extractionSlug(ref.file)),
+      title: await fileTitle(s, ref.file)
+    }))
+  )
+  const titled = looked.filter(
+    ({ stored, title }) => titleInQuestion(title, words) || (stored && titleInQuestion(stored.title24, words))
+  )
+  const ofTheDay = only ? looked.filter(({ ref }) => only.has(ref.file)) : looked
+  const chosen = titled.length ? titled : byDay ? ofTheDay : []
+  const asked = titled.length > 0 || byDay
+  const found = { asked, titled: titled.length > 0 }
+  if (!chosen.length) return { ...found, notes: [] }
+  const confidential = await lookup.confidential()
+  const allowed = chosen
+    // An interview stays in a context of its own, also when it is named.
+    .filter(({ ref, stored }) => !confidential.has(ref.file) && stored && isSalesReadable(stored))
+    .slice(0, MAX_NOTE_MEETINGS)
+    .map(({ ref }) => ref)
+  return { ...found, notes: await notesFor(s, allowed, receipts) }
+}
+
+/** The title in an own meeting's file. It only finds the meeting: its notes still need the bytes ingestion saw. */
+async function fileTitle(s: Settings, file: string): Promise<string> {
+  const read = await readSourceText(join(resolveMeetingsFolder(s), file))
+  return read.status === 'ok' ? (readMeetingFields(read.text).title ?? '') : ''
+}
+
+/** Each meeting's notes with the reference that proves them at send time. */
+async function notesFor(
+  s: Settings,
+  refs: readonly MeetingRef[],
+  receipts: BrainIndex['ingested']
+): Promise<MeetingsForQuestion['notes']> {
+  const notes = await Promise.all(
+    refs.map(async (ref) => ({ ref, line: (await meetingNotesLines(s, [ref], receipts))[0] ?? '' }))
+  )
+  return notes.filter((note) => note.line)
 }
 
 /**
- * The notes of the newest meetings that are neither confidential nor an interview, each with the reference that proves it
- * at send time. Only meetings the ingest log has a receipt for, so nothing is sent that cannot be proved.
+ * True when the memory stored this meeting and a sales or briefing reader may use it. The ingest log does not say what
+ * kind of call a stored one was. An interview stays in a context of its own, and so does a meeting the memory has not
+ * stored: not read yet, left out by policy, or saved while the memory was paused.
+ */
+export async function isStoredForSales(s: Settings, file: string): Promise<boolean> {
+  const stored = await loadMeetingExtraction(s, extractionSlug(file))
+  return stored !== null && isSalesReadable(stored)
+}
+
+/**
+ * The notes of the newest meetings that are neither confidential nor an interview. Only meetings the ingest log has a
+ * receipt for, so nothing is sent that cannot be proved.
  */
 async function newestMeetingNotes(
   s: Settings,
   receipts: BrainIndex['ingested'],
   confidential: ReadonlySet<string>
-): Promise<Array<{ ref: MeetingRef; line: string }>> {
-  const candidates = Object.entries(receipts)
-    .filter(([, r]) => r.ok && !r.skipped && r.sourceDigest && r.sourceRootId)
-    // A team folder holds colleagues' meetings: "my last meeting" is never one of them.
-    .filter(([file]) => !file.startsWith('team/') && !confidential.has(file) && !APP_NOTE_FILE.test(basename(file)))
-    .map(([file, r]) => ({ file, date: heldAt(file, r.sourceVersion), title: '', sourceRootId: r.sourceRootId }))
-    .sort((a, b) => rank(b).localeCompare(rank(a)))
+): Promise<MeetingsForQuestion['notes']> {
+  const candidates = ownMeetings(receipts)
+    .filter((ref) => !confidential.has(ref.file))
     .slice(0, MAX_LOOKED_AT)
   const newest: typeof candidates = []
   for (const ref of candidates) {
-    // The ingest log does not say what kind of call a stored one was. An interview stays in a context of its own.
-    const stored = await loadMeetingExtraction(s, extractionSlug(ref.file))
-    if (stored && isSalesReadable(stored)) newest.push(ref)
+    if (await isStoredForSales(s, ref.file)) newest.push(ref)
     if (newest.length === MAX_NOTE_MEETINGS) break
   }
-  const notes = await Promise.all(
-    newest.map(async (ref) => ({ ref, line: (await meetingNotesLines(s, [ref], receipts))[0] ?? '' }))
-  )
-  return notes.filter((note) => note.line)
+  return notesFor(s, newest, receipts)
 }

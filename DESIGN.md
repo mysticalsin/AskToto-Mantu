@@ -378,7 +378,7 @@ Copy, English. Card text during a call also exists in French (`copy.fr.ts`) and 
 | Organisation off | Your organisation has turned coaching off. |
 | Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
 | Settings title | Live coach |
-| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call while Hide from screen capture is on. |
+| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call while Métis is hidden from screen share. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
 | Gentle | Gentle: only answers, objections and recaps |
