@@ -4,6 +4,7 @@
  * not connected or no prior MantuCompass conversation exists for the company, returns null silently.
  */
 import type { PrepMemoryItem } from '@shared/live-coach/company-intel'
+import { localDay } from '@shared/brain-decision-labels'
 
 export interface MantuCompassLookupDeps {
   workspaceId: string
@@ -84,7 +85,7 @@ interface DustMessage {
 function formatDate(ts?: number): string | undefined {
   if (typeof ts !== 'number' || !Number.isFinite(ts) || ts <= 0) return undefined
   const ms = ts > 1e12 ? ts : ts * 1000
-  return new Date(ms).toISOString().slice(0, 10)
+  return localDay(new Date(ms))
 }
 
 async function fetchJson(

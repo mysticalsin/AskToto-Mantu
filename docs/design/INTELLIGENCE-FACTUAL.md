@@ -59,6 +59,10 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   began during that event.
 - When two recordings were booked as one event, the words of neither are shown with it, because a short call just before a
   meeting, or during one that did not take place, is booked as that meeting too. A recording that is not stored counts.
+- The calendar memory follows the calendar. A look at it (every half hour at most) covers 90 days back and one day ahead,
+  or as far back as the newest 150 events go. An event that is missing there now was called off, moved or renamed and
+  leaves the memory, unless it was recorded: then it took place. One that is private or declined now leaves in any case.
+  A look without an answer, or with an empty one, changes nothing.
 - The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
   the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there until the
   next rebuild, because by that name an earlier version on another computer hides the event.

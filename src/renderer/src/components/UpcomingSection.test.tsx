@@ -19,21 +19,24 @@ const event = (subject: string, start: string, end: string, allDay = false): Cal
   attendees: 0
 })
 
-/** What the list shows, one entry per row. */
-async function rows(events: CalendarEvent[]): Promise<string[]> {
+/** The open list. It answers with what it shows, one entry per row. */
+async function open(events: CalendarEvent[]): Promise<() => Promise<string[]>> {
   const result: CalendarTodayResult = { ok: true, events }
   vi.stubGlobal('window', { toto: { getSettings: async () => ({}), calendarToday: async () => result } })
   const m = mountComponent(UpcomingSection, {})
   await m.settle()
-  await m.settle()
-  const shown = m.all().flatMap((el) => (el.props.ev ? [(el.props.ev as CalendarEvent).subject] : []))
-  if (!shown.length) expect(m.text()).toContain('No upcoming events today.')
-  return shown
+  return async () => {
+    await m.settle()
+    const shown = m.all().flatMap((el) => (el.props.ev ? [(el.props.ev as CalendarEvent).subject] : []))
+    if (!shown.length) expect(m.text()).toContain('No upcoming events today.')
+    return shown
+  }
 }
+const rows = async (events: CalendarEvent[]): Promise<string[]> => (await open(events))()
 
 describe('Upcoming in History', () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ['Date'], now: NOW })
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: NOW })
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -56,6 +59,13 @@ describe('Upcoming in History', () => {
     const meetings = [event('One', '15:30', '16:00'), event('Two', '16:00', '16:30'), event('Three', '17:00', '17:30')]
     expect(await rows([wholeDay, ...meetings])).toEqual(['One', 'Two', 'Three'])
     expect(await rows([wholeDay, meetings[0]])).toEqual(['One', 'Company day'])
+  })
+
+  it('lets a meeting go when it ends while History stays open', async () => {
+    const shown = await open([event('Running now', '14:30', '15:30'), event('Fabrikam check in', '16:00', '16:30')])
+    expect(await shown()).toEqual(['Running now', 'Fabrikam check in'])
+    vi.advanceTimersByTime(31 * 60_000)
+    expect(await shown()).toEqual(['Fabrikam check in'])
   })
 
   it('says so when the day is over', async () => {

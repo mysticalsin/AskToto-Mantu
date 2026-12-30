@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
-import type { CalendarEventWithAttendees } from '../calendar'
+import type { CalendarEventWithAttendees, CalendarHistory } from '../calendar'
 import { orgOfAddress } from '../calendar'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
@@ -55,7 +55,7 @@ import {
   type Withdrawal
 } from './agenda-covered'
 import { forgottenPeople, hashSuppressedToken, UNNAMED_EVENT } from './agenda-forgotten'
-import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, shownEvent, withRecording } from './agenda-match'
+import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, shownEvent, stillInCalendar, withRecording } from './agenda-match'
 import { normNameKey, tokenize } from './agenda-text'
 import { AGENDA_MEMORY_FILE, brainDir, brainRelDir } from './brain-root'
 
@@ -485,13 +485,13 @@ function mergeRecord(existing: AgendaMemoryRecord, incoming: AgendaMemoryRecord)
 }
 
 /**
- * Merges calendar events into encrypted `.brain/agenda-memory.json`.
+ * Merges calendar events into encrypted `.brain/agenda-memory.json`. `whole` is the time for which they are all there is.
  * Skips private/confidential/cancelled/declined events and enforces the 500-record / 180-day cap.
  */
 export async function recordAgendaEvents(
   s: Settings,
   events: readonly CalendarEventWithAttendees[],
-  opts?: { nowMs?: number }
+  opts?: { nowMs?: number; whole?: { since: number; until: number } }
 ): Promise<{ saved: number; total: number }> {
   const nowMs = opts?.nowMs ?? Date.now()
   const incoming: AgendaMemoryRecord[] = []
@@ -520,10 +520,8 @@ export async function recordAgendaEvents(
     }
     const store = read.store
     const forgotten = forgottenPeople(store)
-    const byId = new Map<string, AgendaMemoryRecord>()
-    for (const r of store.records) {
-      if (!retractedIds.has(r.id)) byId.set(r.id, r)
-    }
+    const look = { held: new Set(incoming.map((rec) => rec.id)), off: retractedIds, whole: opts?.whole }
+    const byId = new Map(stillInCalendar(store.records, look).map((rec) => [rec.id, rec]))
     for (const rawRec of incoming) {
       // Honor persisted GDPR suppression hashes so re-syncing never resurrects a forgotten person.
       const filteredAttendees = rawRec.attendees.filter((a) => !forgotten?.attendee(a))
@@ -992,7 +990,7 @@ export async function noteFromFiles(s: Settings, files: readonly string[], when?
  */
 export function syncAgendaMemoryIfDue(
   s: Settings,
-  fetchHistory: () => Promise<CalendarEventWithAttendees[] | null>,
+  fetchHistory: () => Promise<CalendarHistory | null>,
   opts?: { force?: boolean; nowMs?: number }
 ): Promise<number> {
   const nowMs = opts?.nowMs ?? Date.now()
@@ -1009,10 +1007,10 @@ export function syncAgendaMemoryIfDue(
 
   const run = (async () => {
     try {
-      const events = await fetchHistory()
-      const res = events?.length ? await recordAgendaEvents(s, events, { nowMs }) : undefined
+      const whole = await fetchHistory()
+      const res = whole?.events.length ? await recordAgendaEvents(s, whole.events, { nowMs, whole }) : undefined
       lastSyncByDir.set(dir, nowMs)
-      if (events) lastAnswerByDir.set(dir, nowMs)
+      if (whole) lastAnswerByDir.set(dir, nowMs)
       if (res) mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
       await seeAgendaMemory(s)
       const held = loadIndexSync(s)

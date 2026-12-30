@@ -308,44 +308,50 @@ function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
   }
 }
 
-const isPrivateOrConfidential = (ev: unknown): boolean => {
-  const sens = (ev as { sensitivity?: unknown } | null)?.sensitivity
-  const lower = typeof sens === 'string' ? sens.toLowerCase() : ''
-  return lower === 'private' || lower === 'confidential'
-}
-
 const HISTORY_LOOKBACK_DAYS_DEFAULT = 90
 const HISTORY_LOOKBACK_DAYS_MAX = 180
+const HISTORY_EVENTS_MAX = 150
+
+/** The events of the calendar, and the time for which they are all it holds: from `since` until `until`. */
+export interface CalendarHistory {
+  events: CalendarEventWithAttendees[]
+  since: number
+  until: number
+}
 
 /**
- * Main-only read of past + today's non-private Outlook / M365 calendar events (attendee names,
- * emails, start/end timestamps) to populate Mantu Intelligence's encrypted past agenda memory.
- * Skips cancelled, declined, private, and confidential events; never logs event bodies or PII.
+ * Main-only read of past + today's Outlook / M365 calendar events (attendee names, emails, start/end timestamps) to
+ * populate Mantu Intelligence's encrypted past agenda memory. A cancelled, declined, private or confidential event comes
+ * along with its flag, because the memory has to drop it if it knows it. Never logs event bodies or PII.
  */
 export async function calendarPastHistoryForBrain(
   nowMs: number,
   lookbackDays = HISTORY_LOOKBACK_DAYS_DEFAULT
-): Promise<CalendarEventWithAttendees[] | null> {
+): Promise<CalendarHistory | null> {
   const token = await getGraphToken(['Calendars.Read'])
   if (!token) return null
   try {
     const days = Math.max(1, Math.min(HISTORY_LOOKBACK_DAYS_MAX, Math.floor(lookbackDays)))
-    const start = new Date(nowMs - days * 24 * 60 * 60_000).toISOString()
-    const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
+    const from = nowMs - days * 24 * 60 * 60_000
+    const until = nowMs + COACH_HORIZON_MS
+    const [start, end] = [from, until].map((ms) => encodeURIComponent(new Date(ms).toISOString()))
     const url =
-      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime%20desc&$top=150`
+      `${GRAPH}/me/calendarView?startDateTime=${start}&endDateTime=${end}` +
+      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime%20desc&$top=${HISTORY_EVENTS_MAX}`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { value?: unknown[] }
-    const events = Array.isArray(data.value)
-      ? data.value.filter((ev) => !isOffCalendar(ev) && !isPrivateOrConfidential(ev)).map(toEventWithAttendees)
-      : []
+    const data = (await res.json()) as { value?: unknown[]; '@odata.nextLink'?: unknown }
+    if (!Array.isArray(data.value)) return null
+    const events = data.value
+      .map(toEventWithAttendees)
+      .filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
     auditLog('calendar.read', { count: events.length, scope: 'history' })
-    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+    // The newest come first. When there are more than one answer takes, it is complete only after its oldest one.
+    const cut = data.value.length >= HISTORY_EVENTS_MAX || !!data['@odata.nextLink']
+    return { events, since: cut ? Math.min(...events.map((e) => e.startMs)) + 1 : from, until }
   } catch {
     return null
   }

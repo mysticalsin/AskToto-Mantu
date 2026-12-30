@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
-import type { CalendarEventWithAttendees } from '../calendar'
+import type { CalendarEventWithAttendees, CalendarHistory } from '../calendar'
 import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
 import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
 import { clearRecordingInvites, pinRecordingInvite } from '../recording-invite'
@@ -53,6 +53,9 @@ vi.mock('../memory-partition/memory-access', async (importOriginal) => {
 vi.mock('./recall-status', () => ({
   brainRecallStatus: async () => 'ok' as const
 }))
+
+/** A look at the calendar that found these events and nothing else. */
+const only = (events: CalendarEventWithAttendees[]): CalendarHistory => ({ events, since: 0, until: Infinity })
 
 function makeSettings(dir: string): Settings {
   return {
@@ -363,7 +366,8 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     expect(readAgendaMemory(settings).length).toBe(1)
     expect(readFileSync(join(brainDir(settings), AGENDA_MEMORY_FILE), 'utf8')).not.toContain('Layoffs')
     // The calendar was read after the recording began, and the event is private now: it does not come back.
-    await syncAgendaMemoryIfDue(settings, async () => [{ ...event, sensitivity: 'private' }], { force: true, nowMs })
+    const madePrivate = only([{ ...event, sensitivity: 'private' }])
+    await syncAgendaMemoryIfDue(settings, async () => madePrivate, { force: true, nowMs })
     expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'a.md'), { event: first })).toEqual({
       linked: false
     })
@@ -378,7 +382,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     const [event] = weekly('2026-11-18T15:00:00Z')
     const id = agendaEventId(event)
     pinRecordingInvite(1, { operatorName: null, attendees: [], subject: event.subject, event: { id, data: event } })
-    await syncAgendaMemoryIfDue(settings, async () => answer, { force: true, nowMs })
+    await syncAgendaMemoryIfDue(settings, async () => answer && only(answer), { force: true, nowMs })
     expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'a.md'), { event: id })).toEqual({
       linked
     })
@@ -794,7 +798,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     const fetcher = async () => {
       calls += 1
       await new Promise((r) => setTimeout(r, 15))
-      return [
+      return only([
         {
           subject: 'Weekly Sync',
           startMs: nowMs - 3_600_000,
@@ -802,7 +806,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
           allDay: false,
           attendees: [{ name: 'Jane Doe', email: 'jane@acme.com' }]
         }
-      ]
+      ])
     }
     const [a, b] = await Promise.all([
       syncAgendaMemoryIfDue(settings, fetcher, { nowMs }),

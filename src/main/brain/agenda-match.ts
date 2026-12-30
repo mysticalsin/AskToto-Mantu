@@ -31,6 +31,27 @@ export function shownEvent(rec: AgendaMemoryRecord): AgendaMemoryRecord {
   return { ...onlyEvent(rec), recordings: [...recordings, recordingMark(file)] }
 }
 
+/** What a look at the calendar found: the events it holds, those that are private, cancelled or declined, and the time for
+ *  which that is everything. */
+export interface CalendarLook {
+  held: ReadonlySet<string>
+  off: ReadonlySet<string>
+  whole?: { since: number; until: number }
+}
+
+/** The stored events that are still in the calendar. One that is missing from the time that was looked at whole was called
+ *  off, moved or renamed. If it was recorded it stays, because then it took place. */
+export function stillInCalendar(
+  records: readonly AgendaMemoryRecord[],
+  { held, off, whole }: CalendarLook
+): AgendaMemoryRecord[] {
+  return records.filter((rec) => {
+    if (held.has(rec.id) || off.has(rec.id)) return held.has(rec.id)
+    const lookedAt = !!whole && rec.startMs >= whole.since && rec.startMs < whole.until
+    return !lookedAt || recordingsOf(rec).length > 0
+  })
+}
+
 /** An event with one more recording. It shows the words of a recording only while that is its only one: a call just before
  *  a meeting, or during one that did not take place, is booked as that meeting too, and nobody can tell which it was. */
 export function withRecording(

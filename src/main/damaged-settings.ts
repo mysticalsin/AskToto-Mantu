@@ -152,9 +152,10 @@ export function retireRecoveredCopy(path: string): void {
 }
 
 function describeAge(savedAt: number): string {
-  const days = Math.max(0, Math.floor((Date.now() - savedAt) / 86_400_000))
+  const day = localDay(new Date(savedAt))
+  const days = Math.max(0, (Date.parse(localDay()) - Date.parse(day)) / 86_400_000)
   const age = days === 0 ? 'today' : days === 1 ? '1 day ago' : `${days} days ago`
-  return `${age} (${localDay(new Date(savedAt))})`
+  return `${age} (${day})`
 }
 
 function checkList(backup: Backup | null): string {

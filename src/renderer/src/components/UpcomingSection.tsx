@@ -16,6 +16,9 @@ function fmtTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
+/** How often the list looks at the clock, so that a meeting that ends while History stays open leaves it. */
+const LOOK_AT_CLOCK_MS = 30_000
+
 /** The next three events of today: what is over is left out, and a whole-day event never takes the place of a meeting. */
 export function stillToCome(events: CalendarEvent[], now: number): CalendarEvent[] {
   const timed = events.filter((ev) => !ev.allDay && !(new Date(ev.end).getTime() <= now))
@@ -61,6 +64,12 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
   useEffect(() => {
     void load()
   }, [load])
+
+  const [, lookAtClock] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => lookAtClock((n) => n + 1), LOOK_AT_CLOCK_MS)
+    return () => clearInterval(timer)
+  }, [])
 
   const showConnect = !loading && (!res?.ok || res?.needsConsent)
   const events = res?.ok && res.events ? stillToCome(res.events, Date.now()) : []

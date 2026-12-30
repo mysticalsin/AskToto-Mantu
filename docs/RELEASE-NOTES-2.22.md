@@ -128,6 +128,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   for company research, meeting prep notes and the date of a settings backup.
 - "Upcoming" in History shows the next meetings of the day, not its first three. A cancelled or declined event is shown
   nowhere any more, and the circle does not count down to it.
+- What Ask and the coach know of your calendar follows the calendar. An event that was called off, moved or made private
+  after Métis had read it stayed there as if it had taken place. It now leaves at the next look, at most half an hour
+  later. A meeting you recorded stays, unless its event is private now.
 - What was covered in a meeting is shown with the calendar event it was recorded as, and with no other. Before, it could
   end up with the event of another week, or an unplanned call could take the place of the planned meeting.
 - After a meeting is deleted, its name also leaves the memory of past calendar events. The event of a confidential meeting

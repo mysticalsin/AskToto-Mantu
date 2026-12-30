@@ -216,6 +216,25 @@ it('names the day of the backup as it was for the person', async () => {
   }
 }, 10_000)
 
+it('counts the days since the backup as the calendar does', async () => {
+  const zone = process.env.TZ
+  process.env.TZ = 'America/Toronto'
+  // Eight in the morning; the backup is of eleven in the evening before.
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-30T13:00:00Z') })
+  try {
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+    const evening = new Date('2026-12-30T04:00:00Z')
+    utimesSync(file('settings.json.recovered'), evening, evening)
+    writeFileSync(file(), '')
+    getSettings()
+
+    expect(await noticeWith('(2026-12-29)')).toContain('1 day ago (2026-12-29)')
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
+}, 10_000)
+
 describe('there is never a moment without a settings file', () => {
   it('keeps the damaged file in place when the replacement cannot be written, and claims nothing', async () => {
     writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))

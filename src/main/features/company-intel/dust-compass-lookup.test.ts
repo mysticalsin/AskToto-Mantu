@@ -69,6 +69,34 @@ describe('findExistingMantuCompassResearch (zero-token Dust reuse)', () => {
     expect(fetchFn.mock.calls.every(([, init]) => (init as RequestInit)?.method === 'GET')).toBe(true)
   })
 
+  it('names the day of the research as it was for the person', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      // Nine in the evening of 5 December in Toronto.
+      const thread = {
+        sId: 'c_1',
+        title: 'MantuCompass - Airbus brief',
+        created: Date.parse('2024-12-06T02:00:00Z') / 1000
+      }
+      const reply = {
+        type: 'agent_message',
+        configuration: { name: 'MantuCompass', sId: 'mantu-compass' },
+        content: '- Airbus is ramping A320neo monthly output toward 75 aircraft with strong hiring in Toulouse.'
+      }
+      const fetchFn = vi.fn(async (url: string) => ({
+        ok: true,
+        json: async () =>
+          url.endsWith('/c_1') ? { conversation: { ...thread, content: [[reply]] } } : { conversations: [thread] }
+      }))
+      const deps = { workspaceId: 'ws_mantu', apiKey: 'sk_dust_test', fetchFn: fetchFn as unknown as typeof fetch }
+      expect((await findExistingMantuCompassResearch('Airbus', deps))?.memory.date).toBe('2024-12-05')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   it('returns null gracefully when no MantuCompass thread exists for the company', async () => {
     const fetchFn = vi.fn(async () => ({
       ok: true,
