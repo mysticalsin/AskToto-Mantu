@@ -234,7 +234,8 @@ describe('optional component failures and removal (G87)', () => {
     for (const row of [byId(lean(), ['whisper']).whisper, byId(verifiedFull(), ['whisper']).whisper]) {
       expect(row.installedBytes).toBe(descriptorFor('whisper').installedBytes)
     }
-    expect(byId(lean()).whisper.downloadBytes).toBe(descriptorFor('whisper').downloadBytes)
+    // A lean package with no Whisper yet offers only the model card's download, so the card names that size.
+    expect(byId(lean()).whisper).toMatchObject({ downloadBytes: cards, installedBytes: cards })
   })
 
   it('model-only speech is removable', () => {

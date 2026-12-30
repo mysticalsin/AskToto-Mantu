@@ -137,11 +137,10 @@ function statusFor(descriptor: OptionalComponentDescriptor, facts: OptionalCompo
     ownedHere &&
     (localModel === undefined || localModel.source === 'download')
   // Whisper Base exists as two sets of files: the pack's own, carried by a full app or freed by Remove here, and the
-  // one the model cards download. Outside the pack, the card names the size the model cards name. A lean package
-  // without any of them installs the pack's own.
-  const leanDownload = facts.contract.status === 'verified' && facts.contract.profile === 'lean' && !weightsInstalled
+  // one the model cards download. Outside the pack, the card names the size the model cards name, in a lean package
+  // too: it offers no pack download, so the model card's files are the ones a person can fetch.
   const cardsBytes =
-    descriptor.id === 'whisper' && presence !== 'bundled' && !ownedHere && !leanDownload
+    descriptor.id === 'whisper' && presence !== 'bundled' && !ownedHere
       ? WHISPER_DEVICE_TIERS['whisper-base'].totalBytes
       : null
   return {
