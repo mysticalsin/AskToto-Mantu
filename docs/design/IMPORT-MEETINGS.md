@@ -102,3 +102,9 @@ Recall, not overlay chrome. One accent, small type, glass cards.
 - Overlay 58 Hide / Island geometry. Bar orb. Brain 69 leftovers.
 - Packing 1.8.2. Fetching the optional WebGPU large-v3-turbo tier (still Settings / MQA-247).
 - Giving the renderer a general `readPath` API.
+
+## Saved imports that wait
+
+Each row says its own reason. An import your organization's policy holds reads "Import paused by policy". One that
+waits because Métis closed reads "Paused after the app restarted" and "Choose Resume to continue.", like the line above
+the list. When both kinds are there, both lines show.

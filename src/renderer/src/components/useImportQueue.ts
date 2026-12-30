@@ -47,6 +47,7 @@ export function useImportQueue(refreshList: () => void) {
             jobId,
             title: 'Saved import',
             state: 'policy-held',
+            restartHeld: !snapshot.policyHeldJobIds.includes(jobId),
             cursor: 0,
             totalChunks: 0,
             pct: null,

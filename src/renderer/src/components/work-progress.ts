@@ -26,7 +26,10 @@ type MeetingIndexSnapshot = {
   running: boolean
 }
 
-type ImportProgressSnapshot = Pick<ImportJobView, 'state' | 'cursor' | 'totalChunks' | 'pct' | 'recapError'>
+type ImportProgressSnapshot = Pick<
+  ImportJobView,
+  'state' | 'cursor' | 'totalChunks' | 'pct' | 'recapError' | 'restartHeld'
+>
 
 function wholeNumber(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
@@ -218,6 +221,16 @@ export function describeImportProgress(job: ImportProgressSnapshot): ImportProgr
         pulseAtFull: false
       }
     case 'policy-held':
+      if (job.restartHeld) {
+        return {
+          active: false,
+          detail: 'Choose Resume to continue.',
+          label: 'Paused after the app restarted',
+          percent,
+          valueText: 'Paused after the app restarted',
+          pulseAtFull: false
+        }
+      }
       return {
         active: false,
         detail: 'Your organization’s policy prevents this import from continuing.',
