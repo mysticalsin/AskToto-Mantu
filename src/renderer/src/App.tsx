@@ -373,7 +373,7 @@ export function App(): JSX.Element {
   const persistLiveMeetingOnExitRef = useRef<
     ((snapshot: AnswerState | null, maxAttempts?: number, retiring?: RetiringMeeting) => Promise<void>) | null
   >(null)
-  const newMeetingWaitRef = useRef(false)
+  const newMeetingWaitRef = useRef<boolean | (() => void)>(false)
   const savedRef = useRef('')
   // Explicit Disregard owns this meeting until reset completes; exit effects must not recreate its save.
   const discardedMeetingRef = useRef<string | null>(null)
@@ -983,22 +983,23 @@ export function App(): JSX.Element {
       const meeting = rightsStart.forMeeting(settings)
       if (!cloudConsentFlow.authorizeSettingsStart(meeting, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-        // Never abort the drain. One rule for every caller: join it, save the meeting being left, start once.
+        // Never abort the drain. One rule for every caller: wait for it, then start once.
         const again = (): void => startListenRef.current(true, acceptedCloudConsent, afterStart)
         if (newMeetingWaitRef.current) return
         if (askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), meetingStartRef, again)) return
-        newMeetingWaitRef.current = true
-        const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
-        advanceMeetingSession(meetingSessionRef, 'hand-off')
         const owner = meetingStartRef.current
-        const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
-        const snapshot = cancelForExit()
-        listen.stop(() => {
+        const next = (start: () => void) => (): void => {
           newMeetingWaitRef.current = false
           advanceMeetingSession(meetingSessionRef, 'drained') // settled: the start below must not wait again
-          if (saves) void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
-          if (owner === meetingStartRef.current) startListen(false, acceptedCloudConsent, afterStart)
-        })
+          if (owner === meetingStartRef.current) start()
+        }
+        // While the page owns the drain, maybeFireRecap saves that meeting and asks for its summary, then runs this.
+        if (drainAction(meetingSessionRef.current) !== 'none') newMeetingWaitRef.current = next(again)
+        else {
+          newMeetingWaitRef.current = true
+          cancelForExit()
+          listen.stop(next(() => startListen(false, acceptedCloudConsent, afterStart)))
+        }
         listen.endStopWait() // a model that has not loaded is not waited for once a new meeting is asked for
         return
       }
@@ -1115,14 +1116,15 @@ export function App(): JSX.Element {
     }
     const action = drainAction(meetingSessionRef.current) // Review left mid-drain still gets its summary
     advanceMeetingSession(meetingSessionRef, 'drained')
+    // A New meeting or Resume that waited for this drain starts after what follows.
+    if (typeof newMeetingWaitRef.current === 'function') void Promise.resolve().then(newMeetingWaitRef.current)
     if (action === 'none') return
     const tx = listen.text()
     if (!tx.trim()) {
       setRecapSkipped(false)
       return
     }
-    // Transcription needs no AI provider but the recap does: with none, skip it and let Review show a neutral
-    // "connect a provider" affordance (recapUnavailable). Local-summary readiness and the safety net count too.
+    // With no AI provider (on-device summary and safety net count) Review says to connect one (recapUnavailable).
     const canSummarize = !!settings?.providerReady || !!settings?.localSummaryReady || !!settings?.localFallbackReady
     const spans = writeupSpansRef.current
     const markSaved = (path: string | null): void => {
@@ -1140,12 +1142,10 @@ export function App(): JSX.Element {
     // The same live saver pins savedPath; the later recap write updates that file.
     void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')?.then(markSaved)
     setRecapSkipped(false)
-    // Prefer mode:'summary' (base tier, local-eligible) when Métis Local should win; 'recap' is think tier, out of
-    // local scope. Import already picks summary when local.
+    // Prefer mode:'summary' (local-eligible) when Métis Local should win; 'recap' is think tier. Import does the same.
     const preferLocalSummary =
       !!settings?.localSummaryReady || (!settings?.providerReady && !!settings?.localFallbackReady)
-    // Cascade into Dust whenever it's configured — UNLESS local summary is the intended path
-    // (mirrors Summarize quick action). Dust override used to silently beat Local on every stop.
+    // Cascade into Dust whenever it's configured, unless local summary is the intended path (as Summarize does).
     const dustReady = isDustReady(
       settings?.hasKeys ?? {},
       settings?.dustWorkspaceId ?? '',

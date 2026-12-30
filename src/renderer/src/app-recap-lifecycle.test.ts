@@ -2734,25 +2734,21 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
     s.resumePastMeeting()
     expect(s.listen.start).not.toHaveBeenCalled()
-    expect(s.listen.stop).toHaveBeenCalledTimes(2) // the Stop, then the join of its drain
+    expect(s.listen.stop).toHaveBeenCalledTimes(1) // the Stop only: the page still owns the drain
     expect(s.ctx.setPastMeeting).not.toHaveBeenCalled() // the Review stays until a meeting really starts
     expect(s.listen.clear).not.toHaveBeenCalled()
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
-    expect(s.ctx.meetingSessionRef.current).toMatchObject({ phase: 'stopping', recap: 'handed-off' })
-    // The drain settles while listening is still true, as completeStop does before React re-renders.
-    s.live.push(drainTail)
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.ctx.meetingSessionRef.current).toMatchObject({ phase: 'stopping', recap: 'armed' })
+    s.finishDrain(drainTail)
+    await settle()
     expect(s.listen.start).toHaveBeenCalledTimes(1)
     expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
-    expect(s.listen.stop).toHaveBeenCalledTimes(2) // the deferred start did not wait again
+    expect(s.listen.stop).toHaveBeenCalledTimes(1) // the deferred start did not wait again
     expect(s.ctx.meetingSessionRef.current.phase).toBe('live')
     expect(s.ctx.copilotHistoryRef.current[0].content).toContain('Earlier synthetic recap.')
-    s.listen.listening = false
-    s.ctx.maybeFireRecap()
-    await settle()
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.recapRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
     expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
@@ -2784,24 +2780,25 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     const consent = { engine: 'nova', requestedTracks: ['microphone'], disclosureVersion: 1 }
     ;(s.ctx.startListen as (rescue: boolean, consent: unknown) => void)(false, consent)
     expect(s.listen.start).not.toHaveBeenCalled()
-    expect(s.listen.stop).toHaveBeenCalledTimes(2)
-    s.live.push(drainTail)
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.stop).toHaveBeenCalledTimes(1)
+    s.finishDrain(drainTail)
+    await settle()
     expect(s.listen.start).toHaveBeenCalledTimes(1)
     expect(s.listen.start.mock.calls[0]![5]).toBe(consent)
-    expect(s.listen.stop).toHaveBeenCalledTimes(2)
-    s.listen.listening = false
-    s.ctx.maybeFireRecap()
-    await settle()
+    expect(s.listen.stop).toHaveBeenCalledTimes(1)
     await Promise.all(s.h.exitPromises)
     await settle()
-    expect(recapRuns(s.recapRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
 
-  it('New meeting during the stop drain saves the drained tail first, then starts the new meeting', async () => {
+  it('New meeting during the stop drain saves the drained tail, asks for its summary, then starts the new meeting', async () => {
     const s = stopHost()
+    s.recapRun.mockImplementation(() => {
+      s.h.events.push('recap.run')
+      return 'run-recap'
+    })
     s.listen.start.mockImplementation(async () => {
       s.h.events.push('listen.start')
     })
@@ -2811,9 +2808,12 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
     expect(s.h.ui.setNewMeetingToast).not.toHaveBeenCalled() // nothing is recording yet
     const tail: TranscriptLine = { speaker: 'you', text: 'Synthetic late tail from the drain.', t: 9 }
-    s.live.push(tail)
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    s.finishDrain(tail)
+    await settle()
     await Promise.all(s.h.exitPromises)
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
+    expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('recap.run'))
+    expect(s.ctx.recap.cancel).toHaveBeenCalledWith('keep') // the summary runs on into the file of its meeting
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, tail])
     expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
@@ -2852,13 +2852,14 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     s.endReview()
     s.newMeeting()
     s.newMeeting()
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    s.finishDrain()
+    await settle()
     await Promise.all(s.h.exitPromises)
     expect(s.listen.start).toHaveBeenCalledTimes(1)
-    expect(s.listen.stop).toHaveBeenCalledTimes(2)
+    expect(s.listen.stop).toHaveBeenCalledTimes(1)
   })
 
-  it('New meeting after a reset in the same drain joins it, saves the reset meeting once and starts once', async () => {
+  it('New meeting after a reset in the same drain: the meeting is saved once with its summary, one start', async () => {
     const s = stopHost()
     s.endReview()
     s.reset()
@@ -2866,44 +2867,41 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
     s.newMeeting()
     expect(s.listen.start).not.toHaveBeenCalled()
-    expect(s.listen.stop).toHaveBeenCalledTimes(2)
-    s.live.push(drainTail)
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
-    expect(s.listen.start).toHaveBeenCalledTimes(1)
-    s.listen.listening = false
-    s.ctx.maybeFireRecap()
+    expect(s.listen.stop).toHaveBeenCalledTimes(1)
+    s.finishDrain(drainTail)
     await settle()
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
     await Promise.all(s.h.exitPromises)
     await settle()
     expect(s.h.saveTranscript).toHaveBeenCalledTimes(1) // the reset meeting, never again under the next owner
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).startedAt).toBe(100)
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
-    expect(recapRuns(s.recapRun)).toEqual([])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
   })
 
-  it('Resume while a start already waits for the drain keeps the past meeting open and starts nothing of its own', () => {
+  it('Resume while a start already waits for the drain keeps the past meeting open and starts nothing of its own', async () => {
     const s = stopHost()
     s.endReview()
     s.newMeeting() // the first start of this drain is queued on it
     s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
     s.resumePastMeeting()
     expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
-    expect(s.listen.stop).toHaveBeenCalledTimes(2)
-    s.live.push(drainTail)
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    expect(s.listen.stop).toHaveBeenCalledTimes(1)
+    s.finishDrain(drainTail)
+    await settle()
     expect(s.listen.start).toHaveBeenCalledTimes(1)
     expect(s.ctx.copilotHistoryRef.current).toEqual([]) // the queued New meeting start carries no seed
   })
 
-  it('the queued start that lands after a dropped Resume clears the past meeting it left behind', () => {
+  it('the queued start that lands after a dropped Resume clears the past meeting it left behind', async () => {
     const s = stopHost()
     s.endReview()
     s.newMeeting() // the first start of this drain is queued on it
     s.ctx.pastMeeting = { recap: 'Earlier synthetic recap.' }
     s.resumePastMeeting() // dropped: the queued start wins and the Review stays for now
     expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
-    s.live.push(drainTail)
-    for (const onDrained of s.stops.splice(0)) onDrained('drained')
+    s.finishDrain(drainTail)
+    await settle()
     expect(s.listen.start).toHaveBeenCalledTimes(1)
     expect(s.ctx.setPastMeeting).toHaveBeenCalledExactlyOnceWith(null) // the landed start owns the view, so the old Review too
   })

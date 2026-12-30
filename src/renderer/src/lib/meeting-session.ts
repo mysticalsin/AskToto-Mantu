@@ -6,7 +6,8 @@
  * must happen when the drain ends depends on which of those happened, so it is one explicit state here instead of
  * several refs in the component.
  *
- * The summary belongs to the meeting, not to the screen: leaving Review during the drain does not cancel it.
+ * The summary belongs to the meeting, not to the screen: leaving Review during the drain does not cancel it, and a
+ * New meeting asked then waits for the drain instead of taking it over.
  *
  * `recap` says who owns the drain's end:
  * - `armed`: the user is still in Review. Save the transcript, then request the recap.

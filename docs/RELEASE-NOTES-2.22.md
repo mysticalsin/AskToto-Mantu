@@ -13,8 +13,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When somebody objects to being recorded, recording stops at once. After an objection that was spoken, Métis asks whether
   to delete or keep the recording. After one in the meeting chat, or with the button, the draft is deleted.
 - A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
-- Closing the summary while the transcript is still finishing keeps the meeting whole: one entry in History, with its
-  real length and its summary.
+- Closing the summary, or starting a new meeting, while the transcript is still finishing keeps the meeting whole: one
+  entry in History, with its real length and its summary.
 - Review shows "Saved" once a meeting is saved, not a grey Save button. Save is there only until then, as a retry.
 - If the window dies, the meeting is in History at once with what was said, without a restart.
 - A summary is written into the file of its meeting even if you leave the page or start the next meeting. If you stop it
