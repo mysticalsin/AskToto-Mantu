@@ -1544,12 +1544,13 @@ describe('the first question after a restart and the saved chat', () => {
       currentBrainContextOwner: vi.fn(),
       streams: new Map(),
       privateViewOn: () => false,
-      getSettings: () => ({ askFollowUpMemory: true }),
+      getSettings: () => ({ askFollowUpMemory: true, mode: 'general' }),
       applyCaveman: (prompt: string) => ({ changed: false, visiblePrompt: prompt }),
       isMeetingListening: () => false,
       followUpMemoryContinues: () => true,
       lastPlainAskAt: null,
-      lastSavedAskAt: async () => Date.now() - savedMsAgo,
+      // Only the current mode's chat is old or new: another mode's is always fresh.
+      lastSavedAskAt: (mode: string) => Date.now() - (mode === 'general' ? savedMsAgo : 0),
       ASK_MEMORY_IDLE_MS,
       resetDustConversation: vi.fn(),
       createManifestCollector: () => ({}),
@@ -1562,8 +1563,11 @@ describe('the first question after a restart and the saved chat', () => {
       win: { webContents: { send: vi.fn() } },
       IPC: { streamError: 'stream:error' }
     })
-    await handler({}, { id: 'ask-1', mode: 'answer', prompt: 'Synthetic follow-up', history: earlier })
-    return sent
+    const running = handler({}, { id: 'ask-1', mode: 'answer', prompt: 'Synthetic follow-up', history: earlier })
+    // Settled before the handler first yields: a Stop or New chat cannot arrive in between.
+    const settled = sent
+    await running
+    return settled
   }
 
   it('keeps the earlier turns when the saved chat is inside the idle window', async () => {

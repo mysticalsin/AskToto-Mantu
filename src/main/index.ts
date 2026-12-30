@@ -6866,7 +6866,7 @@ function registerIpc(): void {
         !req.providerOverride &&
         !listeningActive
       ) {
-        lastPlainAskAt ??= await lastSavedAskAt()
+        lastPlainAskAt ??= lastSavedAskAt(s.mode)
         if (!followUpMemoryContinues() || !s.askFollowUpMemory || Date.now() - lastPlainAskAt > ASK_MEMORY_IDLE_MS) {
           req.history = []
           resetDustConversation()

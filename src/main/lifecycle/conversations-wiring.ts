@@ -9,6 +9,7 @@ import {
   type ConversationAuditPhase,
   type WorkspaceAuditPhase
 } from '../features/conversations'
+import { foldedModeId } from '@shared/meeting-mode'
 import type { AssistantService } from '../features/assistants'
 import { atomicSavedWrite } from '../infra/storage/atomic-saved-write'
 import type { SealedScopedIo } from '../infra/storage/sealed-scoped-store'
@@ -55,9 +56,11 @@ function savedChatsEnabled(): boolean {
 const PARTITION = /^(?:legacy|[0-9a-f]{24})$/
 const CONVERSATION = /^c_[0-9a-f]{32}$/
 
-let savedAskAt: () => Promise<number> = async () => 0
-/** When a saved chat last got a turn, for the follow-up clock after a restart or a page crash. 0 = none. */
-export const lastSavedAskAt = (): Promise<number> => savedAskAt()
+/** By assistant: the last turn of the chat the window opened, so of the turns it may send again. */
+const openedAskAt = new Map<string, number>()
+/** The follow-up clock after a restart or a page crash, per conversation mode. Read without a wait, so a Stop or
+ *  New chat cannot slip in before the question is registered. 0 = none. */
+export const lastSavedAskAt = (mode: string): number => openedAskAt.get(`sys-${foldedModeId(mode)}`) ?? 0
 
 /**
  * Builds the conversation store and service (G49) under `<userData>/conversations/<partition>.bin` (the index: records
@@ -159,16 +162,21 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     audit: (phase, detail) => deps.audit({ phase, ...detail })
   })
   installAskHistorySource(asksFromConversationService(service))
-  savedAskAt = async () => {
-    const listed = await service.list().catch(() => null)
-    if (!listed?.ok) return 0
-    return Math.max(0, ...listed.conversations.filter((c) => c.turnCount > 0).map((c) => c.updatedAt))
+  openedAskAt.clear()
+  const open: typeof service.open = async (input) => {
+    const opened = await service.open(input)
+    // A meeting's own thread is not the chat on screen.
+    if (opened.ok && !(input as { meetingFile?: string }).meetingFile) {
+      const { assistantId, turnCount, updatedAt } = opened.conversation
+      openedAskAt.set(assistantId, turnCount > 0 ? updatedAt : 0)
+    }
+    return opened
   }
   registerConversationsIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,
-    service
+    service: { ...service, open }
   })
   return { service, workspace }
 }
