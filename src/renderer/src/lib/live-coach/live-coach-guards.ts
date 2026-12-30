@@ -30,6 +30,8 @@ export function shown(s: CoachState): string {
     f.timedOut,
     s.modelAvailable,
     s.modelAttempted,
+    s.scripted,
+    s.lang,
     s.brief ? `${s.brief.meetingKey}@${s.brief.refreshedAtMs}` : ''
   ].join('|')
 }

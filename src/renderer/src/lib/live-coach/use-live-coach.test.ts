@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { nextQuestion } from '@shared/live-coach/next-question'
 import { BEHIND_MSG } from '../listen-admitted-queue'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import {
@@ -262,6 +263,34 @@ describe('useLiveCoach', () => {
     await run(2 * SECOND)
     expect(latest.state.status).toBe('on')
     expect(latest.state.arbiter.visible).not.toBeNull()
+  })
+
+  it('offers a ready-made question in a sales meeting and none in any other', async () => {
+    // With an AI ready nothing else changes on screen at the first tick.
+    modelReady.mockResolvedValue(true)
+    const asked = async (mode: 'general' | 'sales'): Promise<string | null> => {
+      consentGet.mockResolvedValue('unset')
+      const m = await start({ settings: { ...SETTINGS, mode } })
+      latest.answerConsent(true)
+      await m.settle()
+      await run(3 * SECOND)
+      expect(latest.state.status).toBe('on')
+      const question = nextQuestion(latest.state)
+      m.unmount()
+      return question
+    }
+    expect(await asked('general')).toBeNull()
+    expect(await asked('sales')).not.toBeNull()
+  })
+
+  it('follows the language spoken once it changes', async () => {
+    const m = await start()
+    await run(2 * SECOND)
+    m.update({
+      lines: [you('nous avons besoin de cela pour notre équipe et nous voulons le faire avec vous', 2 * SECOND)]
+    })
+    await run(2 * SECOND)
+    expect(latest.state.lang).toBe('fr')
   })
 
   it('reports a paused transcript when capture never starts', async () => {
