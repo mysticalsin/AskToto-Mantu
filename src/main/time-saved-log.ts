@@ -4,12 +4,12 @@
  * File: <userData>/time-saved.jsonl
  * One JSON object per line, appended. It keeps no name or path of a meeting or note: `ids` holds a short hash of the
  * file name, which is only an identity. The one rewrite converts lines of earlier versions (hashLoggedNames). A read
- * that hits a corrupt line skips that line rather than inventing totals. Fail closed on write: the caller gets { ok: false }, the UI
- * does not mint a fake minute to stay pretty.
+ * that hits a corrupt line skips that line rather than inventing totals. Fail closed on write: the caller gets
+ * { ok: false }, the UI does not mint a fake minute to stay pretty.
  */
 
 import { createHash } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { app } from 'electron'
@@ -106,13 +106,14 @@ export function parseTimeSavedLine(line: string): TimeSavedEvent | null {
   }
 }
 
-export function readTimeSavedEvents(filePath = timeSavedLogPath()): TimeSavedEvent[] {
-  if (!existsSync(filePath)) return []
+export async function readTimeSavedEvents(filePath = timeSavedLogPath()): Promise<TimeSavedEvent[]> {
   let raw = ''
   try {
-    raw = readFileSync(filePath, 'utf8')
+    raw = await readFile(filePath, 'utf8')
   } catch (e) {
-    mainLog.warn('[time-saved] could not read event log', e instanceof Error ? e.message : String(e))
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
+      mainLog.warn('[time-saved] could not read event log', e instanceof Error ? e.message : String(e))
+    }
     return []
   }
   const out: TimeSavedEvent[] = []
@@ -123,8 +124,10 @@ export function readTimeSavedEvents(filePath = timeSavedLogPath()): TimeSavedEve
   return out
 }
 
-export function summarizeTimeSaved(filePath = timeSavedLogPath()): TimeSavedEventTotals & { recent: TimeSavedEvent[] } {
-  const events = readTimeSavedEvents(filePath)
+export async function summarizeTimeSaved(
+  filePath = timeSavedLogPath()
+): Promise<TimeSavedEventTotals & { recent: TimeSavedEvent[] }> {
+  const events = await readTimeSavedEvents(filePath)
   return { ...totalsFromEvents(events), recent: events.slice(-8).reverse() }
 }
 
