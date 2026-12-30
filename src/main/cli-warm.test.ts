@@ -314,8 +314,7 @@ describe('warm claude-cli session', () => {
 
   it('warms the base model when no model is named', async () => {
     const r = rig()
-    r.cli.prewarm('')
-    await until(() => r.cli.hasSession())
+    await warmed(r, '')
     expect(r.launches).toEqual(['haiku'])
     const { out } = ask(r.cli, 'x', '')
     await until(() => out.done)
