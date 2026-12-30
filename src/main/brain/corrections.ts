@@ -86,7 +86,7 @@ const CORRECTIONS_REL = 'corrections.json'
 const CORRUPTION_LOCK_REL = 'corrections.corruption.lock'
 
 const BLOCKED_JOURNAL_ERROR =
-  'The correction journal is corrupt and corrections are paused. The prior journal was preserved as a corrections.corrupt-*.json copy; resolve the block (see corrections.corruption.lock) before making further corrections.'
+  'Corrections are paused because the file that holds them is damaged. To resume, open the Intelligence overview and choose "Reset corrections lock".'
 
 // MI-2.5 review round 3: a TRANSIENT refusal (never a durable lock) for a journal that is present but
 // not readable on this device yet — encrypted under another device's keychain, or a OneDrive dataless
@@ -396,12 +396,9 @@ export async function readCorrectionsJournalSafe(
     try {
       renameSync(path, quarantinedTo)
     } catch (e) {
-      return {
-        ok: false,
-        entries: [],
-        unrecognized: [],
-        error: `Correction journal is corrupt and could not be preserved (${e instanceof Error ? e.message : String(e)}). Corrections are paused until this is resolved.`
-      }
+      mainLog.warn('[brain] could not set aside the damaged corrections journal:', e)
+      const error = 'Corrections are paused because the file that holds them is damaged and could not be set aside.'
+      return { ok: false, entries: [], unrecognized: [], error }
     }
     // Fix 1: drop the durable sentinel so EVERY subsequent call (this session or after a restart) stays
     // blocked until a human resolves it — not just the one call that happened to catch the corruption.
@@ -413,12 +410,7 @@ export async function readCorrectionsJournalSafe(
     mainLog.warn(
       `[brain] corrections journal was corrupt — preserved to ${quarantinedTo}, corrections BLOCKED until resolved`
     )
-    return {
-      ok: false,
-      entries: [],
-      unrecognized: [],
-      error: `The correction journal was corrupt and has been preserved at ${quarantinedTo} for inspection. ${BLOCKED_JOURNAL_ERROR}`
-    }
+    return { ok: false, entries: [], unrecognized: [], error: BLOCKED_JOURNAL_ERROR }
   }
 
   const conflictNames = listConflictCopyNames(s)

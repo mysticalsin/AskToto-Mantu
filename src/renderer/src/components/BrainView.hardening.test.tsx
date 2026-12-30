@@ -208,4 +208,13 @@ describe('BrainView hardening (NaN commitment age, hidden-tab poll pause, signed
     expect(textOf(view.tree())).toContain('Sign in with your Mantu account first.')
     expect(textOf(view.tree())).not.toContain('Error invoking remote method')
   })
+
+  it('says on the overview that what the damaged corrections file holds is not applied again', async () => {
+    const { view, brainStatus } = mountBrainView(false)
+    brainStatus.mockResolvedValue({ ...sampleBrainStatus(), corruptionBlocked: true })
+    await view.settle()
+
+    expect(textOf(view.tree())).toContain('A copy of it is kept, and what it holds is not applied again.')
+    expect(textOf(view.tree())).toContain('Reset corrections lock')
+  })
 })

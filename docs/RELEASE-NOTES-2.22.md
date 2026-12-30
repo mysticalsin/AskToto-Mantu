@@ -246,6 +246,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - The time-saved log no longer holds the names of meetings and notes. Older entries are converted after a start.
 
+- A damaged corrections file is said in a plain sentence that leads to "Reset corrections lock".
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).
