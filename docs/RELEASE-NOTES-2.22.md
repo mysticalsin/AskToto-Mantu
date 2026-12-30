@@ -72,6 +72,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
+- Deleting a saved chat in History erases it for good: it does not come back after a restart, and nothing of it goes with
+  your next question.
 - With saved chats on, the first follow-up after a restart knows the chat on screen, within the 10 idle minutes. Older
   turns of that chat are no longer sent with the second question either.
 - A remark such as "my project is late" is no longer remembered as the name of a project. A name is still remembered

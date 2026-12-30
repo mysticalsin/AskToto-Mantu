@@ -47,7 +47,24 @@ export interface ConversationPersistence {
   record(assistantId: string, runId: string, question: string, answer: string): Promise<void>
   /** "New chat": a fresh empty thread (the old one stays readable in main). */
   newThread(assistantId: string): Promise<void>
+  /** A chat was deleted: nothing of it is sent again, and the next question starts a new thread. */
+  forget(conversationId: string): Promise<void>
   dispose(): void
+}
+
+const chatDeletions = new Set<(conversationId: string) => void>()
+const SAVED_CHAT_FILE = /^ask-(c_[0-9a-f]{32})(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
+
+/** History deleted `file`. A meeting's file is no chat and changes nothing here. */
+export function chatDeleted(file: string): void {
+  const id = SAVED_CHAT_FILE.exec(file)?.[1]
+  if (id) for (const forget of chatDeletions) forget(id)
+}
+
+/** Returns the unsubscribe. */
+export function onChatDeleted(listener: (conversationId: string) => void): () => void {
+  chatDeletions.add(listener)
+  return () => void chatDeletions.delete(listener)
 }
 
 /** The persisted-thread assistant for a conversation mode: one thread per mode. */
@@ -60,7 +77,10 @@ export const CHAT_LOAD_TIMEOUT_MS = 4_000
 const UNAVAILABLE = { ok: false as const, reason: 'unavailable' as const }
 
 /** Bound one bridge call. A hang becomes a typed refusal so start() always settles. */
-function withChatLoadTimeout<T extends { ok: boolean }>(promise: Promise<T>, ms: number): Promise<T | typeof UNAVAILABLE> {
+function withChatLoadTimeout<T extends { ok: boolean }>(
+  promise: Promise<T>,
+  ms: number
+): Promise<T | typeof UNAVAILABLE> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(UNAVAILABLE), ms)
     promise.then(
@@ -86,6 +106,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   let activeAssistant: string | null = null
   /** Each assistant's own thread, so a request that completes after a mode switch is filed where it started. */
   const threads = new Map<string, string>()
+  /** The threads whose turns the follow-up memory may hold: the open one, and those it continued from. */
+  const inMemory = new Set<string>()
   let epoch = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The draft text main holds (restored or saved): what is cleared from the screen if the person is signed out. */
@@ -95,6 +117,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
 
   const setActive = (id: string | null): void => {
     activeId = id
+    if (id !== null) inMemory.add(id)
     if (id !== null && activeAssistant !== null) threads.set(activeAssistant, id)
     deps.onActiveId(id)
   }
@@ -107,6 +130,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     cancelSave()
     epoch += 1
     threads.clear()
+    inMemory.clear()
     setActive(null)
     deps.history.current = []
     deps.lastTurnAt.current = 0
@@ -146,7 +170,27 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     }
   }
 
+  const newThread = async (assistantId: string): Promise<void> => {
+    cancelSave()
+    epoch += 1
+    remembered = ''
+    deps.history.current = []
+    inMemory.clear()
+    activeAssistant = assistantId
+    setActive(null)
+    await load(assistantId, true, epoch)
+  }
+
   return {
+    newThread,
+
+    async forget(conversationId) {
+      for (const [assistant, id] of threads) if (id === conversationId) threads.delete(assistant)
+      if (!inMemory.has(conversationId) || activeAssistant === null) return
+      deps.lastTurnAt.current = 0
+      await newThread(activeAssistant)
+    },
+
     async start(assistantId, owner) {
       if (owner === null) return
       if (typeof owner === 'string' && boundOwner !== undefined && boundOwner !== owner) {
@@ -163,6 +207,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       if (activeAssistant !== null && activeAssistant !== assistantId) {
         deps.history.current = []
         deps.lastTurnAt.current = 0
+        inMemory.clear()
         setActive(null)
       }
       activeAssistant = assistantId
@@ -210,16 +255,6 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
       } else if (threads.get(assistantId) === id && result.conversationId !== id) {
         threads.set(assistantId, result.conversationId)
       }
-    },
-
-    async newThread(assistantId) {
-      cancelSave()
-      epoch += 1
-      remembered = ''
-      deps.history.current = []
-      activeAssistant = assistantId
-      setActive(null)
-      await load(assistantId, true, epoch)
     },
 
     dispose() {
@@ -294,6 +329,7 @@ export function useConversationPersistence(options: {
     return () => persistence.dispose()
   }, [assistantId, memoryEnabled, persistEnabled, persistence, owner])
   useEffect(() => persistence.inputChanged(input), [input, persistence])
+  useEffect(() => onChatDeleted((id) => void persistence.forget(id)), [persistence])
 
   return {
     activeConversationId,
