@@ -137,9 +137,7 @@ describe('MQA-192 — wiring', () => {
   })
 
   it('a new meeting clears the give-up along with the rest of the save state', () => {
-    const body = code(
-      blockBetween(appSource, "savingPromiseRef.current = null // this meeting hasn't autosaved yet", 'listen.clear()')
-    )
+    const body = code(blockBetween(appSource, 'savingPromiseRef.current = null', 'listen.clear()'))
     expect(body).toMatch(/setSaveAttempts\(0\)/)
     expect(body).toMatch(/setSaveGaveUp\(false\)/)
   })
