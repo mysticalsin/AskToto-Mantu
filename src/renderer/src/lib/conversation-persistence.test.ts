@@ -380,6 +380,12 @@ describe('a saved chat deleted in History', () => {
     expect(r.forgetContext).not.toHaveBeenCalled()
   })
 
+  it('reaches the Ask surface: the hook listens for it', () => {
+    expect(readModuleSource(__dirname, './conversation-persistence').text).toContain(
+      'useEffect(() => onChatDeleted((id) => void persistence.forget(id)), [persistence])'
+    )
+  })
+
   it('is named by its file, under any account mark, and a meeting file is not one', () => {
     const forgotten: string[] = []
     const stop = onChatDeleted((id) => forgotten.push(id))
