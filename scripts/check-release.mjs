@@ -58,7 +58,9 @@ function checkInstallScripts(dir, entries) {
   let ok = true
   for (const name of entries) {
     if (INSTALL_SCRIPT_PATTERN.test(name)) {
-      console.error(`[check:release] FAIL — ${name} is an install script; release assets must not include .command or .sh files.`)
+      console.error(
+        `[check:release] FAIL — ${name} is an install script; release assets must not include .command or .sh files.`
+      )
       ok = false
       continue
     }
@@ -66,7 +68,9 @@ function checkInstallScripts(dir, entries) {
     const path = join(dir, name)
     if (!statSync(path).isFile()) continue
     if (QUARANTINE_CLEARING_PATTERN.test(readPrefix(path))) {
-      console.error(`[check:release] FAIL — ${name} runs xattr against com.apple.quarantine; release assets must not clear macOS quarantine.`)
+      console.error(
+        `[check:release] FAIL — ${name} runs xattr against com.apple.quarantine; release assets must not clear macOS quarantine.`
+      )
       ok = false
     }
   }
@@ -94,7 +98,9 @@ function checkArtifactSizes() {
     const size = statSync(join(dir, name)).size
     const gib = (size / GIB).toFixed(2)
     if (size >= ARTIFACT_FAIL_BYTES) {
-      console.error(`[check:release] FAIL — ${name} is ${gib} GiB, at/over the ${(ARTIFACT_FAIL_BYTES / GIB).toFixed(1)} GiB gate (GitHub's hard per-asset limit is 2 GiB).`)
+      console.error(
+        `[check:release] FAIL — ${name} is ${gib} GiB, at/over the ${(ARTIFACT_FAIL_BYTES / GIB).toFixed(1)} GiB gate (GitHub's hard per-asset limit is 2 GiB).`
+      )
       ok = false
     } else if (size >= ARTIFACT_WARN_BYTES) {
       console.warn(`[check:release] WARN — ${name} is ${gib} GiB, approaching GitHub's 2 GiB per-asset limit.`)
@@ -145,7 +151,9 @@ if (isGithub) {
 }
 
 if (!urlMatch) {
-  console.error('[check:release] FAIL — no update channel. Set `provider: github` (owner+repo) OR `provider: generic` + https `url:`.')
+  console.error(
+    '[check:release] FAIL — no update channel. Set `provider: github` (owner+repo) OR `provider: generic` + https `url:`.'
+  )
   process.exit(1)
 }
 
