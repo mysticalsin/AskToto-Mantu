@@ -81,21 +81,33 @@ async function removeOurs(
   return true
 }
 
-/** A finished Reorganize's copy holds the whole brain from before the removal. Returns how many stayed. */
-async function removeBackups(root: string): Promise<number> {
-  const prefix = `${basename(root)}.backup-`
-  let left = 0
-  for (const name of await readdir(dirname(root))) {
-    // Only the copies this layout step made (dated); the store keeps its own under other names.
-    if (!name.startsWith(prefix) || !/^\d{8}T\d{6}Z$/.test(name.slice(prefix.length))) continue
-    const dir = join(dirname(root), name)
-    try {
-      if ((await pathKind(dir)) === 'dir') await rm(dir, { recursive: true, force: true })
-    } catch {
-      left += 1
+/**
+ * Takes away the dated copies Reorganize made: each holds the whole brain as it was before a removal. While a
+ * Reorganize is unfinished it still needs its copy: that one stays and counts as held, so the removal is retried.
+ */
+export async function removeDatedCopies(root: string): Promise<{ removed: number; held: number }> {
+  return withRootLock(root, async () => {
+    const map = await readMap(root)
+    const needed = map && !map.completed ? map.backup : ''
+    const prefix = `${basename(root)}.backup-`
+    const out = { removed: 0, held: 0 }
+    for (const name of await readdir(dirname(root))) {
+      // Only the copies this layout step made (dated); the store keeps its own under other names.
+      if (!name.startsWith(prefix) || !/^\d{8}T\d{6}Z$/.test(name.slice(prefix.length))) continue
+      const dir = join(dirname(root), name)
+      try {
+        if ((await pathKind(dir)) !== 'dir') continue
+        if (name === needed) out.held += 1
+        else {
+          await rm(dir, { recursive: true, force: true })
+          out.removed += 1
+        }
+      } catch {
+        out.held += 1
+      }
     }
-  }
-  return left
+    return out
+  })
 }
 
 async function follow(root: string, opts: FollowOptions): Promise<number> {
@@ -106,14 +118,12 @@ async function follow(root: string, opts: FollowOptions): Promise<number> {
   const all = !opts.changed && !opts.gone
   const wanted = map.projections.filter((p) => all || gone.has(p.from) || changed.has(p.from))
   let failed = 0
-  let erased = gone.size > 0
   const dropped = new Set<string>()
   const removed: typeof wanted = []
   const decisions = new Set<string>()
   for (const item of wanted) {
     const state = gone.has(item.from) ? 'gone' : await recordState(root, item.from)
     if (state !== 'live') dropped.add(item.from)
-    if (state === 'gone') erased = true
     try {
       const links = await decisionLinks(root, item.to)
       const ok = await removeOurs(root, item.to, RECORD_TYPES, RECORD_LINE, () => {
@@ -142,7 +152,6 @@ async function follow(root: string, opts: FollowOptions): Promise<number> {
       if (!(await applyProjection(root, item).catch(() => false))) failed += 1
     }
   }
-  if (erased && map.completed) failed += await removeBackups(root)
   if (dropped.size || (failed && map.follows)) {
     map.projections = map.projections.filter((p) => !dropped.has(p.from))
     // A page left behind is tried again by the pass at the next start.
@@ -153,7 +162,7 @@ async function follow(root: string, opts: FollowOptions): Promise<number> {
   return failed
 }
 
-/** Returns how many pages or copies could not be handled (lock, link, disk). Costs nothing before a Reorganize. */
+/** Returns how many pages could not be handled (lock, link, disk). Costs nothing before a Reorganize. */
 export async function followRecords(root: string, opts: FollowOptions): Promise<number> {
   try {
     if (!(await exists(join(root, MAP_REL)))) return 0

@@ -960,7 +960,8 @@ describe('readable pages follow their record', () => {
 
   async function reorganized(): Promise<void> {
     expect((await startReorganize(s)).ok).toBe(true)
-    expect(read('people/alice.md')).toContain(MARK)
+    // With encryption on a readable page holds no more than a name.
+    expect(read('people/alice.md')).toContain(s.encryptTranscripts ? '# alice' : MARK)
     // An account page a person wrote into is theirs from then on.
     writeFileSync(page('organizations/acme.md'), `${read('organizations/acme.md')}\nMy own note.\n`)
     // What an earlier Reorganize copied before it moved anything.
@@ -1015,6 +1016,53 @@ describe('readable pages follow their record', () => {
     expect(existsSync(page('people/zed.md'))).toBe(false)
     expect(existsSync(page('people/bob.md'))).toBe(true)
     expect(JSON.parse(read('.metis/migration-map.json')).follows).toBe(1)
+  })
+
+  const C = '2026-06-05_100000-bravo-again.md'
+  const datedCopy = (): string => `${brainDir(s)}.backup-${OLD_BACKUP}`
+
+  /** A second meeting that says what B says: without it every record still has a meeting behind it. */
+  async function twiceStated(): Promise<void> {
+    writeFileSync(join(folder, C), meetingMd('BRAVO again', '2026-06-05'))
+    await mergeExtraction(s, extractionB(), ref(C, '2026-06-05'))
+    await writeMeetingExtraction(s, slugify(C), extractionB())
+  }
+
+  it.each([
+    ['delete', false],
+    ['delete', true],
+    ['confidential', false],
+    ['confidential', true]
+  ] as const)('takes the dated copy when every record lives on (%s, encrypted %s)', async (reason, encrypted) => {
+    s.encryptTranscripts = encrypted
+    await twiceStated()
+    await reorganized()
+    if (reason === 'delete') rmSync(join(folder, C))
+    else writeFileSync(join(folder, C), meetingMd('BRAVO again', '2026-06-05', true))
+    const receipt = await retractMeeting(s, C, { reason })
+    expect(receipt).toMatchObject({ complete: true, counts: { entities_deleted: 0 } })
+    expect(existsSync(datedCopy())).toBe(false)
+  })
+
+  it('keeps the dated copy when a meeting is only read again', async () => {
+    await twiceStated()
+    await reorganized()
+    await retractMeeting(s, C, { reason: 'reclassify' })
+    expect(existsSync(datedCopy())).toBe(true)
+  })
+
+  it('is not complete while an unfinished Reorganize still needs its copy, and finishes afterwards', async () => {
+    await reorganized()
+    const map = JSON.parse(read('.metis/migration-map.json'))
+    const unfinished = { ...map, completed: false, backup: basename(datedCopy()) }
+    writeFileSync(page('.metis/migration-map.json'), JSON.stringify(unfinished))
+    rmSync(join(folder, A))
+    expect((await retractMeeting(s, A)).complete).toBe(false)
+    expect(existsSync(datedCopy())).toBe(true)
+    expect(pendingRetractions(s).map((p) => p.file)).toEqual([A])
+    writeFileSync(page('.metis/migration-map.json'), JSON.stringify({ ...unfinished, completed: true }))
+    expect((await retractMeeting(s, A)).complete).toBe(true)
+    expect(existsSync(datedCopy())).toBe(false)
   })
 
   it('are not written by Reorganize while publishing is off', async () => {

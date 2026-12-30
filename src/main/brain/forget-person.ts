@@ -292,6 +292,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)
   const copies = await scrubCopies(s, scope, needles, '__no-extraction__.json')
   counts.copies = copies.scrubbed + copies.deleted
+  if (copies.copyHeld) complete = false
   // Not a failure: a permanently unreadable copy would block the erasure for ever. It is reported instead.
   if (copies.unverifiable > 0) counts.unverifiable = copies.unverifiable
 
