@@ -105,7 +105,9 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const world of worlds) await world.shutdown().catch(() => undefined)
   await server.close()
-  await rm(dir, { recursive: true, force: true })
+  // Dropping a partial writes the state once more when it ends, which can be after stop(): Windows then finds the folder
+  // not empty.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
 })
 
 const packsRoot = (): string => join(dir, 'speech-packs')
