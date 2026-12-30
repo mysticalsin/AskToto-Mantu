@@ -3,14 +3,17 @@ import { IPC, type MeetingActiveAttendeesResult } from '../shared/ipc'
 import { RENAME_SPEAKER_IPC } from '../shared/speaker-rename'
 
 export function createMeetingAttendeesPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
-  meetingActiveAttendees(): Promise<MeetingActiveAttendeesResult>
+  meetingActiveAttendees(startedAt?: number): Promise<MeetingActiveAttendeesResult>
   correctSpeakerName(cluster: string, name: string): Promise<boolean>
   renameSavedSpeaker(file: string, from: string, to: string): Promise<{ ok: boolean; error?: string }>
 } {
   return {
-    async meetingActiveAttendees(): Promise<MeetingActiveAttendeesResult> {
+    async meetingActiveAttendees(startedAt?: number): Promise<MeetingActiveAttendeesResult> {
       try {
-        const res = (await ipc.invoke(IPC.meetingActiveAttendees)) as Partial<MeetingActiveAttendeesResult> | null
+        const res = (await ipc.invoke(
+          IPC.meetingActiveAttendees,
+          startedAt
+        )) as Partial<MeetingActiveAttendeesResult> | null
         const operatorName = typeof res?.operatorName === 'string' ? res.operatorName : null
         const attendees = Array.isArray(res?.attendees)
           ? res.attendees.filter((item): item is string => typeof item === 'string')

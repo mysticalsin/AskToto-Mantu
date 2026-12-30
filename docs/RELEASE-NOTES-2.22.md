@@ -5,6 +5,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The page right after a call names only the people invited to the meeting you recorded, or nobody, never those of the
+  next meeting in your calendar.
 - The page right after a call shows your scratchpad notes, as the page from History does.
 - "Back" from a meeting opened in History brings back the searched text and the "Needs a call type" filter.
 - After a numbered speaker such as "Speaker 2" is renamed on the page of a saved meeting, the summary on that page, also

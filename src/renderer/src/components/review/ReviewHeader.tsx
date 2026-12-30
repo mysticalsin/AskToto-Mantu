@@ -11,6 +11,7 @@ export interface ReviewHeaderProps {
   speechLines: readonly TranscriptLine[]
   talkLines: readonly TranscriptLine[]
   isPastMeeting: boolean
+  startedAt?: number
   carefulNote?: string | null
   onClose?: () => void
 }
@@ -27,6 +28,7 @@ export function ReviewHeader({
   speechLines,
   talkLines,
   isPastMeeting,
+  startedAt,
   carefulNote,
   onClose
 }: ReviewHeaderProps): JSX.Element {
@@ -64,7 +66,7 @@ export function ReviewHeader({
           <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
         )}
         <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
-        <ReviewParticipantsChip lines={speechLines} isPastMeeting={isPastMeeting} />
+        <ReviewParticipantsChip lines={speechLines} isPastMeeting={isPastMeeting} startedAt={startedAt} />
         <TalkShareChip lines={talkLines} />
         {carefulNote && <span className="text-[color:var(--color-ink-3)]">{carefulNote}</span>}
         {!meetingMeta && closeButton}

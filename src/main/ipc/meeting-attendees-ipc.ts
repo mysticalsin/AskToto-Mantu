@@ -3,7 +3,9 @@ import { IPC, type MeetingActiveAttendeesResult } from '@shared/ipc'
 import { acceptSpeakerCorrection } from '@shared/speaker-screen-names'
 import { correctScreenSpeaker } from '../features/speaker-from-screen'
 import { noteLiveRosterCorrectionForAll } from '../features/speaker-attribution/roster-bindings'
+import { recordingContext } from '../features/speaker-attribution/active-meeting-state'
 import { refreshActiveMeetingAttendees } from '../features/speaker-attribution/meeting-attendees-context'
+import { recordingMeetingStart } from '../recording-invite'
 
 export interface MeetingAttendeesIpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -16,15 +18,23 @@ export function registerMeetingAttendeesIpc(deps: MeetingAttendeesIpcDeps): void
   const { ipcMain, assertMainWindow, requireAuth } = deps
   const refresh = deps.refreshAttendees ?? (() => refreshActiveMeetingAttendees())
 
-  ipcMain.handle(IPC.meetingActiveAttendees, async (event): Promise<MeetingActiveAttendeesResult> => {
-    assertMainWindow(event)
-    if (!requireAuth()) return { operatorName: null, attendees: [] }
-    try {
-      return await refresh()
-    } catch {
-      return { operatorName: null, attendees: [] }
+  ipcMain.handle(
+    IPC.meetingActiveAttendees,
+    async (event, startedAt?: unknown): Promise<MeetingActiveAttendeesResult> => {
+      assertMainWindow(event)
+      if (!requireAuth()) return { operatorName: null, attendees: [] }
+      // A recording that has ended is answered from what it was booked as, never from the calendar as of now.
+      if (typeof startedAt === 'number' && startedAt !== recordingMeetingStart()) {
+        const { operatorName, attendees } = recordingContext(startedAt)
+        return { operatorName, attendees }
+      }
+      try {
+        return await refresh()
+      } catch {
+        return { operatorName: null, attendees: [] }
+      }
     }
-  })
+  )
 
   ipcMain.handle(IPC.speakerCorrect, (event, raw: unknown): boolean => {
     assertMainWindow(event)

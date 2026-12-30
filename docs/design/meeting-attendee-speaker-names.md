@@ -37,6 +37,10 @@ Live meetings failed to resolve remote speakers to the names of the people on th
 - `src/main/speaker-model-ensure.ts` pins the CAM++ ONNX model (`29,596,979` bytes, SHA-256 `98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5`), resolves bundled `resources/models/speaker/embedding.onnx` first and `<userData>/models/speaker/embedding.onnx` second, checks `29.6 MB + 128 MB` disk headroom, downloads via `Electron net.fetch` to `.partial`, verifies byte length + SHA-256, and renames atomically.
 - `src/main/speaker-embed-sherpa.ts` exports `computeSherpaEmbeddingInProcess` (using `enableExternalBuffer = false` per MQA-237) and `src/main/speaker-embedding-client.ts` exposes `setLeanSpeakerEmbeddingDelegate` for lean packages with a verified `runtime.asr-sherpa-onnx` inventory.
 
+### 5. After the call
+
+The page right after a call and the name buttons of its transcript offer the invitees of the invite that recording is booked on, asked for by its start time, never of a meeting that runs or starts now. A recording without an invite offers nobody. A meeting opened from History asks for none.
+
 ## Privacy & Security Invariants
 
 - Voiceprints remain operator-only; other attendees are never enrolled to disk.
