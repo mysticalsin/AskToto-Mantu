@@ -1037,7 +1037,7 @@ import { isReadOnlyMcpKind, redactConnectorToken } from '@shared/brain-connector
 import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
 import { registerPipedreamConnectIpc } from './ipc/pipedream-connect-ipc'
 import { cancelActivePipedreamOAuth } from './mcp/pipedream-oauth'
-import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
+import { appendTimeSavedEvent, hashLoggedNames, summarizeTimeSaved } from './time-saved-log'
 import { estimateEmailSummaryMinutes, estimateNoteTakingMinutes, wordsFromTexts } from '@shared/time-saved-events'
 import { outlookWriteStatus, runConnectorWrite } from './features/connectors/connector-runtime'
 import {
@@ -8424,12 +8424,12 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       bootWork.run('retireCloudflareAiKey', () => void retireCloudflareAiKey().then(notifySettingsChanged))
+      bootWork.run('hashLoggedNames', () => void hashLoggedNames())
       applyBootOperatorEnvOverrides(app.getPath('userData'), getSettings, setSettings)
       // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
       // memory checks, but startup never provisions a model on the user's behalf.
       {
-        // Warm only an eligible, downloaded model. Re-read opt-in and policy because either can change
-        // while provisioning is in flight. Startup never waits for this optional work.
+        // Only a downloaded model; opt-in and policy are read again, both can change. Startup never waits.
         const warmLocalIfReady = (): void => {
           try {
             const cur = getSettings()

@@ -11,7 +11,13 @@ vi.mock('./logger', () => ({
   mainLog: { warn: vi.fn(), error: vi.fn() }
 }))
 
-import { appendTimeSavedEvent, parseTimeSavedLine, readTimeSavedEvents, summarizeTimeSaved } from './time-saved-log'
+import {
+  appendTimeSavedEvent,
+  hashLoggedNames,
+  parseTimeSavedLine,
+  readTimeSavedEvents,
+  summarizeTimeSaved
+} from './time-saved-log'
 
 function tmpLog(): string {
   return join(mkdtempSync(join(tmpdir(), 'ts-log-')), 'time-saved.jsonl')
@@ -49,6 +55,34 @@ describe('append-only event log', () => {
     expect(s.savedMinutes).toBe(7)
     expect(s.events).toBe(2)
     expect(s.recent[0].kind).toBe('mcp-push')
+  })
+})
+
+describe('no meeting name in the log', () => {
+  const path = '/meetings/2026-01-02_weekly-planning.md'
+
+  it('keeps a short hash of the file name, not the name or the path', () => {
+    const file = tmpLog()
+    appendTimeSavedEvent({ kind: 'note-taking', estimatedMinutes: 3, ids: { meeting: path } }, file)
+    expect(readFileSync(file, 'utf8')).not.toContain('weekly-planning')
+    expect(readTimeSavedEvents(file)[0]!.ids?.meeting).toMatch(/^[0-9a-f]{16}$/)
+  })
+
+  it('converts the lines of earlier versions once and keeps the totals', async () => {
+    const file = tmpLog()
+    const old = { kind: 'note-taking', timestamp: 1, estimatedMinutes: 3, ids: { meeting: path } }
+    writeFileSync(file, `${JSON.stringify(old)}\n`, 'utf8')
+    appendTimeSavedEvent({ kind: 'second-brain', estimatedMinutes: 2, ids: { meeting: path } }, file)
+
+    await hashLoggedNames(file)
+
+    const converted = readFileSync(file, 'utf8')
+    expect(converted).not.toContain('weekly-planning')
+    const [first, second] = readTimeSavedEvents(file)
+    expect(first!.ids?.meeting).toBe(second!.ids?.meeting)
+    expect(summarizeTimeSaved(file).savedMinutes).toBe(5)
+    await hashLoggedNames(file)
+    expect(readFileSync(file, 'utf8')).toBe(converted)
   })
 })
 

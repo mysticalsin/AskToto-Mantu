@@ -244,6 +244,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown.
 
+- The time-saved log no longer holds the names of meetings and notes. Older entries are converted after a start.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).
