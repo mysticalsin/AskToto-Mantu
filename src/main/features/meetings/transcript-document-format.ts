@@ -2,14 +2,19 @@ import { randomBytes } from 'node:crypto'
 import { cutText } from './transcript-format'
 
 export const pad = (n: number): string => String(n).padStart(2, '0')
+/** The title part of a meeting's file name: Latin letters without their accents, other scripts as written. */
 export function slug(s: string): string {
-  return (
-    (s || 'meeting')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 60) || 'meeting'
-  )
+  const folded = s
+    .normalize('NFD')
+    .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
+    .replace(/^-+/, '')
+  // A file name holds 255 bytes, and the date and the endings need their share.
+  let name = cutText(folded, 60)
+  while (Buffer.byteLength(name) > 120) name = cutText(name, name.length - 1)
+  return name.replace(/-+$/, '') || 'meeting'
 }
 export function stamp(ms: number): string {
   const d = new Date(ms)
