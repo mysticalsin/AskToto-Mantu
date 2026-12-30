@@ -1,5 +1,4 @@
 import { access, mkdir, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type {
@@ -11,6 +10,7 @@ import type {
 import { isSuppressed } from '../../brain/forget-suppress'
 import { slugifyConcept } from '../../brain/foundation/slug'
 import { ensureDataSource, writePerson } from '../../brain/foundation/writer'
+import { expandHome } from '../../settings/settings-set-guards'
 import { getSettings } from '../../store'
 
 export interface SecondBrainSyncOptions {
@@ -212,8 +212,7 @@ export async function syncPrepToSecondBrain(
 
   let vaultNotePath: string | null = null
   const rawVault = options.vaultRoot?.trim() ?? ''
-  const trimmedVault =
-    rawVault.startsWith('~/') || rawVault.startsWith('~\\') ? join(homedir(), rawVault.slice(2)) : rawVault
+  const trimmedVault = expandHome(rawVault)
   if (trimmedVault) {
     if (!isAbsolute(trimmedVault)) {
       return {

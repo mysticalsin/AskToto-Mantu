@@ -69,6 +69,33 @@ describe('applySettingsSetGuards', () => {
     }
   })
 
+  it('keeps a folder written from the home folder, which the sync also reads that way', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join, basename } = await import('node:path')
+    const disconnect = vi.fn(async () => ({ dustRefreshRemoved: true }))
+    const home = mkdtempSync(join(tmpdir(), 'metis-home-'))
+    const dir = mkdtempSync(join(home, 'vault-'))
+    // What homedir() reads: HOME on macOS and Linux, USERPROFILE on Windows.
+    const before = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+    Object.assign(process.env, { HOME: home, USERPROFILE: home })
+    try {
+      const typed = `~/${basename(dir)}`
+      const p: Record<string, unknown> = { monidVaultSyncFolder: typed }
+      await applySettingsSetGuards(p, cur, disconnect)
+      expect(p.monidVaultSyncFolder).toBe(typed)
+      await expect(
+        applySettingsSetGuards({ monidVaultSyncFolder: `${typed}/missing` }, cur, disconnect)
+      ).rejects.toThrow('find that folder')
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('leaves the picker flow (main-side setSettings) untouched', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../ipc/workspace-ipc.ts', import.meta.url), 'utf8')

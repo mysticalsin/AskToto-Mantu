@@ -11,7 +11,8 @@
  * - `monidVaultSyncFolder` is saved only when it names a folder that is there: the field says "saved" on success.
  */
 import { stat } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import type { ProviderId } from '@shared/providers'
 
 const URL_KEY_PROVIDER = {
@@ -21,7 +22,13 @@ const URL_KEY_PROVIDER = {
 
 const MISSING_FOLDER = "Métis can't find that folder. Enter the full path of a folder that exists."
 
-async function isFolder(path: string): Promise<boolean> {
+/** A folder written from the home folder ("~/..."), as the field accepts it and the sync writes to it. */
+export function expandHome(path: string): string {
+  return path.startsWith('~/') || path.startsWith('~\\') ? join(homedir(), path.slice(2)) : path
+}
+
+async function isFolder(typed: string): Promise<boolean> {
+  const path = expandHome(typed)
   return (
     isAbsolute(path) &&
     stat(path).then(
