@@ -173,6 +173,21 @@ jobs:
         displayName: On-device OCR addons (arm64 and x64)
         condition: and(succeeded(), ne(variables.OCR_CORE_CACHED, 'true'))
 
+      - task: Cache@2
+        displayName: Cache the TinyASR speech addons
+        inputs:
+          key: 'tinyasr-core | darwin-universal | resources/metis/native/tinyasr-core/Cargo.toml | resources/metis/native/tinyasr-core/Cargo.lock | resources/metis/native/tinyasr-core/.cargo/config.toml | resources/metis/native/tinyasr-core/build.rs | resources/metis/native/tinyasr-core/src/** | resources/metis/native/tinyasr-core/SHA256SUMS | resources/metis/native/tinyasr-core/vendor/** | resources/metis/native/ocr-core/align-macho.py | resources/metis/scripts/build-tinyasr-core.mjs'
+          path: $(APP)/native/tinyasr-core/prebuilt
+          cacheHitVar: TINYASR_CORE_CACHED
+
+      - bash: |
+          set -euo pipefail
+          bash scripts/ci/build-tinyasr-core-target.sh darwin-arm64
+          bash scripts/ci/build-tinyasr-core-target.sh darwin-x64
+        workingDirectory: $(APP)
+        displayName: TinyASR speech addons (arm64 and x64)
+        condition: and(succeeded(), ne(variables.TINYASR_CORE_CACHED, 'true'))
+
       - bash: df -h "$(Build.SourcesDirectory)"
         displayName: Free disk space
 

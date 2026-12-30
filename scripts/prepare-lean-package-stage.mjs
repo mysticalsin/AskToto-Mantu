@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, sep } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   inventoryCoreFiles,
@@ -10,6 +10,7 @@ import {
   validatePackageInventory
 } from './lib/package-inventory.mjs'
 import { prebuiltRelative, stageOcrAddon } from './lib/ocr-core-targets.mjs'
+import { stageTinyAsrAddon, tinyAsrPrebuiltRelative } from './lib/tinyasr-core-targets.mjs'
 import { copyContainedTree } from './lib/contained-tree-copy.mjs'
 import { removeKnownLeanPackagePlaceholders } from './lib/lean-package-stage.mjs'
 
@@ -38,7 +39,15 @@ const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, enc
 if (!/^[a-f0-9]{40}$/.test(sourceCommit)) fail('git did not return a full source commit')
 const sourceChanges = execFileSync(
   'git',
-  ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude)native/ocr-core/prebuilt'],
+  [
+    'status',
+    '--porcelain',
+    '--untracked-files=normal',
+    '--',
+    '.',
+    ':(exclude)native/ocr-core/prebuilt',
+    ':(exclude)native/tinyasr-core/prebuilt'
+  ],
   {
     cwd: ROOT,
     encoding: 'utf8'
@@ -92,25 +101,27 @@ await copyTree('resources/graphify_runner.py', 'graphify_runner.py')
 await copyTree('resources/win-ax', 'win-ax')
 // The Windows screen OCR helper (the OCR engine built into Windows; no model), launched by powershell.exe -File.
 await copyTree('resources/win-ocr', 'win-ocr')
-// The on-device OCR addon for this OS and arch. It lives beside the crate (native/ocr-core/prebuilt)
-// so the factory diff keeps the binary. A missing, empty, or wrong-arch file fails the stage.
-const ocrTarget = `${platform}-${arch}`
-const ocrName = `ocr-core.${ocrTarget}.node`
-const ocrRelative = prebuiltRelative(ocrTarget)
-const ocrSource = join(ROOT, ocrRelative)
-const ocrProbe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
-try {
-  const ocrStat = await lstat(ocrSource)
-  ocrProbe.isFile = ocrStat.isFile()
-  ocrProbe.isSymbolicLink = ocrStat.isSymbolicLink()
-  ocrProbe.size = ocrStat.size
-  if (ocrProbe.isFile && !ocrProbe.isSymbolicLink && ocrProbe.size > 0) ocrProbe.bytes = await readFile(ocrSource)
-} catch {
-  // Missing is a failed stage for every Rust target. The decision names the build command.
+// The native addons for this OS and arch: on-device OCR and TinyASR speech. Each lives beside its crate
+// (native/*/prebuilt). A missing, empty, or wrong-arch file fails the stage.
+const addonTarget = `${platform}-${arch}`
+async function stageAddon(folder, relativeSource, stage) {
+  const source = join(ROOT, relativeSource)
+  const probe = { isFile: false, isSymbolicLink: false, size: 0, bytes: null }
+  try {
+    const stat = await lstat(source)
+    probe.isFile = stat.isFile()
+    probe.isSymbolicLink = stat.isSymbolicLink()
+    probe.size = stat.size
+    if (probe.isFile && !probe.isSymbolicLink && probe.size > 0) probe.bytes = await readFile(source)
+  } catch {
+    // Missing is a failed stage for every Rust target. The decision names the build command.
+  }
+  const decision = stage(addonTarget, probe)
+  if (decision.action === 'fail') fail(decision.message)
+  await copyTree(relativeSource, join(folder, basename(relativeSource)))
 }
-const ocrDecision = stageOcrAddon(ocrTarget, ocrProbe)
-if (ocrDecision.action === 'fail') fail(ocrDecision.message)
-await copyTree(ocrRelative, join('ocr-core', ocrName))
+await stageAddon('ocr-core', prebuiltRelative(addonTarget), stageOcrAddon)
+await stageAddon('tinyasr-core', tinyAsrPrebuiltRelative(addonTarget), stageTinyAsrAddon)
 await copyTree('resources/speech-pack-fixtures/en.wav', 'speech-pack-fixtures/en.wav')
 await copyTree('resources/runtime-catalog.json', 'runtime-catalog.json')
 await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-trust/sigstore-trusted-root.json')
