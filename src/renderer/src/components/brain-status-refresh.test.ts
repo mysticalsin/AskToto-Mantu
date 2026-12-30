@@ -13,6 +13,7 @@ import {
   createStatusSequencer,
   failStatusRead,
   READ_AGAIN_AFTER_FAILURE_MS,
+  sharedFailure,
   shouldRefreshAfterBrainStatus,
   shouldRefreshAfterBrainStatusTransition
 } from './brain-status-refresh'
@@ -28,6 +29,16 @@ describe('in-app Intelligence status refresh', () => {
   it('keeps a compact idle poll alive so a later automatic ingest is noticed', () => {
     expect(brainStatusPollInterval(false)).toBe(2_000)
     expect(brainStatusPollInterval(true)).toBe(1_000)
+  })
+
+  it('blames the AI provider only for what the AI refused', () => {
+    expect(sharedFailure({ topError: '404 page not found' })).toBe(
+      'Your AI provider is failing: 404 page not found. Check Settings → AI'
+    )
+    expect(sharedFailure({ topError: 'Meeting file could not be decrypted.', topErrorUnread: true })).toBe(
+      'Some saved meetings cannot be read on this computer: Meeting file could not be decrypted.'
+    )
+    expect(sharedFailure(null)).toBeNull()
   })
 
   it('shows terminal indexing errors without carrying a previous failure into a running retry', () => {

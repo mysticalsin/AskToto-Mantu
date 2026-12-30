@@ -15,7 +15,7 @@ import { runWaitingRecords } from '../../infra/storage/disk-answers'
 import { forgetHeldWrite } from '../../infra/storage/held-writes'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
+import { DAMAGED_SETTINGS_PREFIX, RECOVERY_FOLDER_PREFIX } from '@shared/data-store-settings-rows'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
@@ -196,10 +196,16 @@ async function crashLogs(host: ErasureHost): Promise<string[]> {
   }
 }
 
-async function damagedSettings(host: ErasureHost): Promise<string[]> {
+/** Copies in the data folder that carry a time or a random end in their name. */
+async function startingWith(prefix: string, host: ErasureHost): Promise<string[]> {
   const names = await readdir(host.userData()).catch((): string[] => [])
-  return names.filter((n) => n.startsWith(DAMAGED_SETTINGS_PREFIX)).map((n) => join(host.userData(), n))
+  return names.filter((n) => n.startsWith(prefix)).map((n) => join(host.userData(), n))
 }
+
+const prefixEraser = (prefix: string, host: ErasureHost): StoreEraser => ({
+  erase: async () => outcomeOf(await removeAll(await startingWith(prefix, host))),
+  present: async () => (await startingWith(prefix, host)).length > 0
+})
 
 /** Folders inside Crashpad that hold the minidumps (macOS/Linux and Windows layouts); its settings and metadata files are not dumps. */
 const CRASHPAD_DUMP_FOLDERS = ['completed', 'pending', 'new', 'attachments', 'reports'] as const
@@ -393,10 +399,8 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'feedback-tickets': pathEraser(entry('feedback-tickets'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
-    'settings-damaged': {
-      erase: async () => outcomeOf(await removeAll(await damagedSettings(host))),
-      present: async () => (await damagedSettings(host)).length > 0
-    },
+    'settings-damaged': prefixEraser(DAMAGED_SETTINGS_PREFIX, host),
+    'locked-profiles': prefixEraser(RECOVERY_FOLDER_PREFIX, host),
     'crash-logs': {
       async erase() {
         return outcomeOf(await removeAll(await crashLogs(host)))

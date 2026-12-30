@@ -95,7 +95,7 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | Id | Given | When | Then | Checked by |
 |---|---|---|---|---|
 | OVERLAY-AC-1 | A fresh profile | Overlay settings are read | Layout is Hide | test `resources/metis/src/shared/overlay-chrome.test.ts` |
-| OVERLAY-AC-2 | Layout Hide or Island | The bar renders | No "Minimize to the orb" control; Bar shows it | test `resources/metis/src/renderer/src/components/Bar.test.tsx` |
+| OVERLAY-AC-2 | Layout Hide or Island | The bar renders | No "Shrink Métis to a small globe" control; Bar shows it | test `resources/metis/src/renderer/src/components/Bar.test.tsx` |
 | OVERLAY-AC-3 | Layout Hide or Island | Settings closes (surface becomes idle) | The overlay force-parks; Bar does not | test `resources/metis/src/shared/overlay-chrome.test.ts` |
 | OVERLAY-AC-4 | Hide parked on a notched Mac | Pointer rests at the top center (camera / notch zone) | The Ask bar reveals | test `resources/metis/src/main/island/hover-hit-band.test.ts` |
 | OVERLAY-AC-5 | Hide parked | Pointer at a left or right menu-bar item | Nothing reveals | test `resources/metis/src/main/island/hover-hit-band.test.ts` |

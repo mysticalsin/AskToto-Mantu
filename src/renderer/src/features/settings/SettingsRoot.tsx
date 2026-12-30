@@ -217,8 +217,8 @@ export function Settings({
     if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
-      const saved = await patch({ onboardingDone: false })
-      if (!mountedRef.current) return
+      // No mounted check after the save: it is stored, so set-up starts even if Settings was closed meanwhile.
+      const saved = await window.toto.setSettings({ onboardingDone: false })
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
       unlockOnboardingAudio()
@@ -382,7 +382,7 @@ export function Settings({
                       <Section title="Appearance" icon={Sparkles}>
                         <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                           <span className="flex items-center gap-2">
-                            {opacityStatus}
+                            Background: {opacityStatus}
                             <ManagedChip keys={settings.managedKeys} k="overlayOpacity" />
                           </span>
                           <input
@@ -404,8 +404,8 @@ export function Settings({
                         <div className="glass mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                           <MetisMark size={16} />
                           <span className="text-[12px] text-[color:var(--color-ink)]">
-                            Live bar backdrop preview. Reading panels (History, Summary, Commitments) keep a
-                            high-contrast backing.
+                            The slider changes how see-through the background is, not the text. History, Summary and
+                            Commitments stay dark so you can read them.
                           </span>
                         </div>
                         <div className="settings-appearance-body mt-3 px-1">
@@ -806,11 +806,11 @@ export function Settings({
         ) : null}
         <button
           type="button"
-          // Act 6 (Ready, MQA-283): "Replay onboarding" — re-arms the SAME gate App.tsx checks
-          // (`!settings.onboardingDone`), so the very next render remounts the six-act experience fresh
-          // from hero, exactly like a first run. Nothing else is touched: no other setting is cleared.
-          // The invoke must settle before main replaces this transparent BrowserWindow with the opaque
-          // onboarding stage. `onboardingEnter` is deliberately a one-way IPC after that durable write.
+          // Act 6 (Ready, MQA-283): "Replay onboarding" re-arms the SAME gate App.tsx checks
+          // (`!settings.onboardingDone`), like a first run. No other setting is cleared. The write must
+          // settle first. This page does not apply it: main replaces this window with the opaque stage, and
+          // a page on its way out that redrew set-up would call channels only the main window may use.
+          // Where main keeps the window, it tells the page to read its settings again.
           onClick={() => void replayOnboarding()}
           disabled={replayState.busy || listening}
           aria-describedby={listening ? replayHintId : undefined}

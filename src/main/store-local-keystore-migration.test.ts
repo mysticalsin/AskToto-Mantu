@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCipheriv, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { app as ElectronApp, safeStorage as ElectronSafeStorage } from 'electron'
@@ -125,5 +126,82 @@ describe('store local-keystore migration', () => {
     expect(fresh.recordingConsent).toBe(true)
     expect(readFileSync(join(userData, 'secret-key.bin'))).toHaveLength(32)
     expect(readdirSync(userData).some((name) => name.startsWith('.metis-recovery-'))).toBe(true)
+  })
+
+  describe('with chats, memory and an identity key under the old key', () => {
+    const sealed = [
+      join('conversations', 'legacy.bin'),
+      join('user-memory', 'legacy.um1'),
+      join('identity', 'owner-key-salt.v1'),
+      join('identity', 'memory-partitions.v1.json')
+    ]
+    const stays = join('identity', 'erasures.v1.json')
+    const recoveryFolders = (): string[] => readdirSync(userData).filter((name) => name.startsWith('.metis-recovery-'))
+
+    beforeEach(() => {
+      writeFileSync(join(userData, 'secret-key.bin'), 'wrapped:gone', { mode: 0o600 })
+      for (const name of ['conversations', 'user-memory', 'identity']) mkdirSync(join(userData, name))
+      for (const name of [...sealed, stays]) writeFileSync(join(userData, name), `old ${name}`)
+    })
+
+    it('sets them aside with the profile, each under the path it had', async () => {
+      const { archiveEncryptedProfile } = await import('./store')
+      const { backupDir } = archiveEncryptedProfile()
+      for (const name of sealed) {
+        expect(existsSync(join(userData, name)), name).toBe(false)
+        expect(readFileSync(join(backupDir, name), 'utf8'), name).toBe(`old ${name}`)
+      }
+      expect(readFileSync(join(userData, stays), 'utf8')).toBe(`old ${stays}`)
+    })
+
+    it('moves nothing when one part cannot be moved', async () => {
+      const moveFile = fs.renameSync
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (String(to).includes('.metis-recovery-') && String(from).endsWith('owner-key-salt.v1'))
+          throw new Error('held')
+        moveFile(from, to)
+      })
+      syncBuiltinESMExports()
+      try {
+        const { archiveEncryptedProfile } = await import('./store')
+        expect(() => archiveEncryptedProfile()).toThrow()
+      } finally {
+        vi.restoreAllMocks()
+        syncBuiltinESMExports()
+      }
+      for (const name of [...sealed, stays]) expect(readFileSync(join(userData, name), 'utf8')).toBe(`old ${name}`)
+      expect(readFileSync(join(userData, 'secret-key.bin'), 'utf8')).toBe('wrapped:gone')
+      expect(recoveryFolders()).toEqual([])
+    })
+
+    it.each([
+      'conversations',
+      'owner-key-salt.v1',
+      'secret-key.bin'
+    ])('can be finished when it stopped at %s and nothing could be put back', async (held) => {
+      const moveFile = fs.renameSync
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (String(from).includes('.metis-recovery-') || String(from).endsWith(held)) throw new Error('held')
+        moveFile(from, to)
+      })
+      syncBuiltinESMExports()
+      const { archiveEncryptedProfile } = await import('./store')
+      try {
+        expect(() => archiveEncryptedProfile()).toThrow(/^held$|no files were deleted/)
+      } finally {
+        vi.restoreAllMocks()
+        syncBuiltinESMExports()
+      }
+
+      archiveEncryptedProfile()
+
+      for (const name of [...sealed, 'secret-key.bin']) {
+        expect(existsSync(join(userData, name)), name).toBe(false)
+        expect(
+          recoveryFolders().filter((folder) => existsSync(join(userData, folder, name))),
+          name
+        ).toHaveLength(1)
+      }
+    })
   })
 })

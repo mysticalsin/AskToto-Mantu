@@ -462,6 +462,28 @@ describe('TranscriptSaveReceiptStore', () => {
     expect(work).not.toHaveBeenCalled()
   })
 
+  // Disregard removes the file at once: the join must not wait for a graph build that only reads it.
+  it('joins a discard without waiting for work that only reads the file, and hands that work back', async () => {
+    const store = new TranscriptSaveReceiptStore()
+    let endReading!: () => void
+    await store.run(key(1), owner(5), async (receipt: any) => {
+      receipt.derivedReading = new Promise<void>((resolve) => {
+        endReading = resolve
+      })
+      return durable(5)(receipt)
+    })
+    const sealed = await store.sealMeetingAndJoin(5, 7)
+    let read = false
+    const reading = sealed.reading.then(() => {
+      read = true
+    })
+    await Promise.resolve()
+    expect(read).toBe(false)
+    endReading()
+    await reading
+    expect(read).toBe(true)
+  })
+
   it('journals the durable write and every stage, then removes the record once complete', async () => {
     const { store, journal } = journaled()
     let resume!: () => void

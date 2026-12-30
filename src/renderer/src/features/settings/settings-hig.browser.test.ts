@@ -540,6 +540,8 @@ describe('Settings HIG behaviour (C25)', () => {
     const slider = page.getByRole('slider', { name: 'Overlay transparency' })
     expect(await slider.count()).toBe(1)
     expect(await slider.getAttribute('aria-valuetext')).toBe('Default')
+    expect(await page.getByText('Background: Default').count()).toBe(1)
+    expect(await page.getByText('how see-through the background is, not the text').count()).toBe(1)
     await slider.fill('0.5')
     await expect.poll(async () => await slider.getAttribute('aria-valuetext')).toBe('More transparent')
   })
