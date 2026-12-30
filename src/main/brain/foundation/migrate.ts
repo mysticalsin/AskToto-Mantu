@@ -55,9 +55,13 @@ interface MapFile {
   backupBytes: number
   moves: StoredMove[]
   projections: StoredMove[]
+  /** Set once every readable page has followed its record (follow.ts). */
+  follows?: number
 }
 
 export interface MigrateOptions {
+  /** False while publishing is off: no readable record page is written. */
+  pages?: boolean
   now?: () => Date
   batchSize?: number
   synced?: boolean
@@ -74,11 +78,14 @@ interface FactLine {
   who: string
 }
 
-const MAP_REL = '.metis/migration-map.json'
+export const MAP_REL = '.metis/migration-map.json'
 const PROJECTION_BYTES = 65536
 
 function stampOf(date: Date): string {
-  return date.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  return date
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}/, '')
 }
 
 function backupDir(root: string, name: string): string {
@@ -128,11 +135,20 @@ function projectionDest(rel: string, used: Set<string>, onDisk: Set<string>): st
   return dest
 }
 
-export async function planMigration(root: string): Promise<MigrationPlan> {
-  return allowRoots([root], () => planMigrationInside(root))
+export async function planMigration(root: string, opts: { pages?: boolean } = {}): Promise<MigrationPlan> {
+  return allowRoots([root], () => planMigrationInside(root, opts.pages !== false))
 }
 
-async function planMigrationInside(root: string): Promise<MigrationPlan> {
+/** The small file a merge leaves under the old id. It is not a record, so it gets no page. */
+export function mergedAway(raw: string): boolean {
+  try {
+    return !!(JSON.parse(raw) as { merged_into?: unknown }).merged_into
+  } catch {
+    return false
+  }
+}
+
+async function planMigrationInside(root: string, pages: boolean): Promise<MigrationPlan> {
   const moves: PlannedMove[] = []
   const projections: PlannedMove[] = []
   const kept: { path: string; reason: string }[] = []
@@ -145,7 +161,8 @@ async function planMigrationInside(root: string): Promise<MigrationPlan> {
       const kind = legacyConceptKind(file.rel)
       kept.push({ path: file.rel, reason: kind.type === 'engine' ? 'engine' : 'live-store' })
       const dest = kind.type === 'engine' || kind.type === 'meeting' ? null : projectionDest(file.rel, used, onDisk)
-      if (dest) projections.push({ from: file.rel, to: dest })
+      if (dest && pages && !mergedAway((await readText(join(root, file.rel))) ?? ''))
+        projections.push({ from: file.rel, to: dest })
       used.add(file.rel)
       continue
     }
@@ -199,7 +216,7 @@ function uniqueDest(folder: string, name: string, used: Set<string>): string {
   return dest
 }
 
-async function readMap(root: string): Promise<MapFile | null> {
+export async function readMap(root: string): Promise<MapFile | null> {
   const raw = await readText(join(root, MAP_REL))
   if (!raw) return null
   try {
@@ -212,7 +229,7 @@ async function readMap(root: string): Promise<MapFile | null> {
   }
 }
 
-async function saveMap(root: string, map: MapFile): Promise<void> {
+export async function saveMap(root: string, map: MapFile): Promise<void> {
   await replaceText(join(root, MAP_REL), `${JSON.stringify(map)}\n`)
 }
 
@@ -256,10 +273,15 @@ function projectFacts(raw: string, fallback: string): { title: string; date: str
     for (const item of items.slice(0, 8)) {
       if (!item || typeof item !== 'object' || confidential) continue
       const rec = item as Record<string, unknown>
-      const text = String(rec.text || '').trim().replace(/\s+/g, ' ').slice(0, 160)
+      const text = String(rec.text || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 160)
       if (!text || refusalError(text) || looksConfidential(text)) continue
       const when = String(rec.date || date || '').trim()
-      const who = String(rec.by || '').trim().slice(0, 80)
+      const who = String(rec.by || '')
+        .trim()
+        .slice(0, 80)
       const safeWho = who && !who.includes('@') && !refusalError(who) && !looksConfidential(who) ? who : ''
       lines.push({ text, date: /^\d{4}-\d{2}-\d{2}$/.test(when) ? when : '', who: safeWho })
     }
@@ -269,7 +291,7 @@ function projectFacts(raw: string, fallback: string): { title: string; date: str
   return { title, date, lines: confidential ? [] : lines }
 }
 
-async function applyProjection(root: string, move: PlannedMove): Promise<boolean> {
+export async function applyProjection(root: string, move: PlannedMove): Promise<boolean> {
   if (await exists(join(root, move.to))) return false
   const raw = await readText(join(root, move.from))
   if (raw == null) return false
@@ -349,7 +371,8 @@ async function projectionsPending(root: string, plan: MigrationPlan): Promise<bo
 async function beginMap(
   root: string,
   plan: MigrationPlan,
-  opts: MigrateOptions
+  opts: MigrateOptions,
+  earlier: StoredMove[]
 ): Promise<{ ok: true; map: MapFile } | { ok: false; error: string }> {
   if (await vaultHasLink(root)) return { ok: false, error: 'link' }
   const source = await measure(root)
@@ -375,7 +398,11 @@ async function beginMap(
     backupFiles,
     backupBytes,
     moves: plan.moves.map((move) => ({ ...move, convert: false, done: false })),
-    projections: plan.projections.map((move) => ({ ...move, convert: false, done: false }))
+    projections: [
+      ...plan.projections.map((move) => ({ ...move, convert: false, done: false })),
+      // A page written before stays on the list, so it can still follow its record.
+      ...earlier.filter((old) => !plan.projections.some((move) => move.from === old.from))
+    ]
   }
   await saveMap(root, map)
   return { ok: true, map }
@@ -450,7 +477,7 @@ async function applyMap(
     opts.onProgress?.(`Moved ${changed} files.`)
   }
   let projected = 0
-  for (const item of map.projections) {
+  for (const item of opts.pages === false ? [] : map.projections) {
     if (item.done && (await exists(join(root, item.to)))) continue
     if (await applyProjection(root, item)) {
       projected += 1
@@ -514,13 +541,13 @@ async function migrateUnlocked(
   opts: MigrateOptions
 ): Promise<{ ok: boolean; error?: string; backup?: string; changed?: number }> {
   const existing = await readMap(root)
-  const plan = await planMigration(root)
+  const plan = await planMigration(root, opts)
   if (existing?.completed && plan.moves.length === 0 && !(await projectionsPending(root, plan))) {
     return { ok: true, changed: 0 }
   }
   if (existing && !existing.completed) return runMap(root, existing, opts)
   if (plan.moves.length === 0 && !(await projectionsPending(root, plan))) return { ok: true, changed: 0 }
-  const begun = await beginMap(root, plan, opts)
+  const begun = await beginMap(root, plan, opts, existing?.projections ?? [])
   if (!begun.ok) return begun
   return runMap(root, begun.map, opts)
 }

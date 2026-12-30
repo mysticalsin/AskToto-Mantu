@@ -19,6 +19,9 @@ import {
   replayCorrections,
   updateEntityField
 } from './corrections'
+import { startReorganize } from './foundation/maintain'
+import { writeMeeting } from './foundation/writer'
+import { resumeRemovals } from './published-removal'
 import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
@@ -947,5 +950,77 @@ describe('confidential flag (plan D3) and crash safety', () => {
     expect(await resumePendingRetractions(s, exciseDeletedMeeting, updateIndex)).toBe(1) // the boot path (resumeBackfillIfPending)
     expect(pendingRetractions(s)).toEqual([])
     expect(filesContaining(MARK).filter((f) => !f.endsWith('retract-pending.json'))).toEqual([])
+  })
+})
+
+describe('readable pages follow their record', () => {
+  const page = (rel: string): string => join(brainDir(s), rel)
+  const read = (rel: string): string => readFileSync(page(rel), 'utf8')
+  const OLD_BACKUP = '20260101T000000Z'
+
+  async function reorganized(): Promise<void> {
+    expect((await startReorganize(s)).ok).toBe(true)
+    expect(read('people/alice.md')).toContain(MARK)
+    // An account page a person wrote into is theirs from then on.
+    writeFileSync(page('organizations/acme.md'), `${read('organizations/acme.md')}\nMy own note.\n`)
+    // What an earlier Reorganize copied before it moved anything.
+    mkdirSync(`${brainDir(s)}.backup-${OLD_BACKUP}/people`, { recursive: true })
+    writeFileSync(`${brainDir(s)}.backup-${OLD_BACKUP}/people/alice.md`, `${MARK} old copy\n`)
+  }
+
+  function expectFollowed(): void {
+    // The index keeps lint notes until the next reading; its caller drops them.
+    expect(filesContaining(MARK).filter((path) => !path.endsWith('index.json'))).toEqual([])
+    expect(existsSync(page('people/zed.md'))).toBe(false)
+    expect(read('people/bob.md')).toContain('BRAVO schedule the review')
+    expect(read('people/alice.md')).toContain('# Alice')
+    expect(read('organizations/acme.md')).toContain('My own note.')
+    expect(existsSync(`${brainDir(s)}.backup-${OLD_BACKUP}`)).toBe(false)
+  }
+
+  it('after a meeting is deleted', async () => {
+    await reorganized()
+    rmSync(join(folder, A))
+    await exciseDeletedMeeting(s, A)
+    expectFollowed()
+  })
+
+  it('after a meeting is marked confidential', async () => {
+    await reorganized()
+    writeFileSync(join(folder, A), meetingMd(`${MARK} call`, '2026-06-01', true))
+    await retractMeeting(s, A, { reason: 'confidential' })
+    expectFollowed()
+  })
+
+  it('at the next start for pages an earlier version left behind', async () => {
+    expect((await startReorganize(s)).ok).toBe(true)
+    rmSync(page('entities/person/zed.json'))
+    const title = 'TITLEMARK said "first"'
+    const wrote = await writeMeeting(brainDir(s), {
+      title,
+      date: '2026-06-03',
+      summary: title,
+      people: [{ name: 'You' }],
+      now: '2026-06-03T10:00:00.000Z'
+    })
+    expect(wrote.ok).toBe(true)
+    writeFileSync(
+      page('meetings/2026-06-04-own.md'),
+      '---\ntype: meeting\ntitle: Own\n---\n\n# Own\n\nTyped by hand.\n'
+    )
+    await resumeRemovals(s, exciseDeletedMeeting, updateIndex)
+    expect(filesContaining('TITLEMARK')).toEqual([])
+    expect(filesContaining('titlemark')).toEqual([])
+    expect(read('meetings/2026-06-04-own.md')).toContain('Typed by hand.')
+    expect(existsSync(page('people/zed.md'))).toBe(false)
+    expect(existsSync(page('people/bob.md'))).toBe(true)
+    expect(JSON.parse(read('.metis/migration-map.json')).follows).toBe(1)
+  })
+
+  it('are not written by Reorganize while publishing is off', async () => {
+    s.publishBrainPages = false
+    expect((await startReorganize(s)).ok).toBe(true)
+    expect(existsSync(page('people/alice.md'))).toBe(false)
+    expect(existsSync(page('projects/acme-core.md'))).toBe(false)
   })
 })

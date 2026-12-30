@@ -101,6 +101,7 @@ import {
   SIGN_IN_INDEX_COPY
 } from '../brain/intelligence-index'
 import { brainDir as resolveBrainDir } from '../brain/brain-root'
+import { followRecords } from '../brain/foundation/follow'
 import { readOkfState } from '../brain/okf-daily-organizer'
 import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
 import { recordingStartedAt } from '../features/live-coach/recording-session'
@@ -139,14 +140,24 @@ async function republish(kind: EntityKind, id: string): Promise<void> {
   await publishEntity(getSettings(), kind, id).catch(pageNotWritten)
 }
 
+/** The readable pages Reorganize wrote follow the same change. With no records named, every one does. */
+async function followPages(records?: Array<[EntityKind, string]>): Promise<void> {
+  const s = getSettings()
+  const changed = records?.map(([kind, id]) => `${kind}:${id}`)
+  await followRecords(resolveBrainDir(s), { write: !!s.publishBrainPages, changed })
+}
+
 // Not awaited: a record can have hundreds of meetings.
 function republishAround(kind: EntityKind, ids: string[]): void {
   void publishRenamed(getSettings(), kind, ids).catch(pageNotWritten)
+  // A name also stands on other records' pages and their decisions, so all of them are written again.
+  void followPages().catch(pageNotWritten)
 }
 
 // Not awaited either: the click is answered at once.
 function republishRecords(...records: Array<[EntityKind, string]>): void {
   void publishRecords(getSettings(), records).catch(pageNotWritten)
+  void followPages(records).catch(pageNotWritten)
 }
 
 export function registerBrainIpc(deps: BrainIpcDependencies): void {

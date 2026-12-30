@@ -30,6 +30,7 @@ import { anyUnseen, isRecord, type StoredFile } from './unseen-files'
 import { readMeetingFlag } from './confidential-flags'
 import { meetingKeyOf } from './confidential-sources'
 import { resolveEntitySlug } from './corrections'
+import { followRecords } from './foundation/follow'
 import {
   newTally,
   reduceAccountToHuman,
@@ -636,6 +637,8 @@ async function refreshWiki(
   const note = (ok: boolean): void => {
     if (!ok) failed += 1
   }
+  const gone = run.deleted.map(([kind, id]) => `${kind}:${id}`)
+  failed += await followRecords(brainDir(s), { write: !!s.publishBrainPages, changed: run.changed, gone })
   for (const [kind, id] of run.deleted) note(await removeFromWiki(s, kind, id))
   for (const [kind, id] of await sweepOrphanWikiPages(s, run.store)) {
     const removed = await removeFromWiki(s, kind, id, id) // a copy of a page is not an orphan

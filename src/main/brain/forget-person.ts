@@ -13,6 +13,7 @@ import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
 import { resolveEntitySlug } from './corrections'
+import { followRecords } from './foundation/follow'
 import { slugify } from './entity-values'
 import { addSuppressedForms, erasureFinished, SuppressionListUnreadableError } from './forget-suppress'
 import { makeMatcher, scrubEntity, scrubExtractionOf } from './forget-scrub'
@@ -327,6 +328,9 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   const confidential = s.publishBrainPages ? await readConfidentialMeetings(s).catch(() => null) : null
   if (s.publishBrainPages && !confidential) complete = false
   try {
+    const gone = [...new Set([slug, id, ...tombIds])].map((v) => `person:${v}`)
+    const write = !!s.publishBrainPages
+    complete = (await followRecords(brainDir(s), { write, changed: [...changed, ...unread], gone })) === 0 && complete
     for (const v of new Set([slug, id, ...tombIds])) {
       const done = await removeFromWiki(s, 'person', v)
       if (done) counts.wiki_pages += 1

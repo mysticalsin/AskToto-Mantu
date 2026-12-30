@@ -41,6 +41,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
+  rename or a merge they say only what is kept. They exist only while publishing is on, and a saved meeting no longer
+  writes a page with its title.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from
