@@ -630,7 +630,7 @@ export const Review = memo(function Review({
     }
   }, [crmTools, pushTool])
 
-  const crmPayload: CrmPayload = { title: named.title || 'Untitled meeting', date: named.date, summary: recapText }
+  const crmPayload: CrmPayload = { title: named.title || 'Untitled meeting', date: named.stamp, summary: recapText }
   // MQA-092: fold this meeting's DURABLE marker into the session memory the moment it is known. The Set
   // alone only survives until the app quits, and the push panel has no other recollection — reopen the
   // meeting tomorrow and the chip is armed again over a record the CRM already holds.
@@ -772,7 +772,7 @@ export const Review = memo(function Review({
   }, [recapText, nextStepsOpen, nextStepsLoading, nextStepsSource, recap?.streaming])
 
   const nextStepDescription = (item: RecapExport['actionItems'][number]): string => {
-    const lines = [item.text, '', `From meeting: ${named.title || 'Untitled meeting'} (${named.date})`]
+    const lines = [item.text, '', `From meeting: ${named.title || 'Untitled meeting'} (${named.stamp})`]
     if (item.owner) lines.push(`Owner: ${item.owner}`)
     if (item.dueDateText) lines.push(`Mentioned due: ${item.dueDateText}`)
     return lines.join('\n')

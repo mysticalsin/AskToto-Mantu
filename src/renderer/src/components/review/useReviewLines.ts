@@ -51,17 +51,18 @@ type SavedRead = SavedName & {
 
 /**
  * What the page calls its meeting when it sends or exports it: a meeting opened from History by its own name,
- * a saved one by its file's, and before that by the summary's title.
+ * a saved one by its file's, and before that by the summary's title. `date` is empty until the meeting has one,
+ * so mail keeps its short date by the start; `stamp` is what a record or a task carries and is never empty.
  */
 export function meetingName(
   opened: { title: string; date: string } | undefined,
   saved: SavedName | undefined,
   summary: string,
   startedAt?: number
-): { title?: string; date: string } {
-  const date = new Date(saved?.startedAt || (startedAt ?? Date.now())).toLocaleString()
-  if (opened) return { title: opened.title, date: opened.date || date }
-  return { title: saved?.title || recapOwnTitle(summary) || undefined, date }
+): { title?: string; date: string; stamp: string } {
+  const date = opened?.date || (saved?.startedAt ? new Date(saved.startedAt).toLocaleString() : '')
+  const title = opened ? opened.title : saved?.title || recapOwnTitle(summary) || undefined
+  return { title, date, stamp: date || new Date(startedAt ?? Date.now()).toISOString() }
 }
 
 /**
