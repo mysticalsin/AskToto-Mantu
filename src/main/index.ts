@@ -5626,7 +5626,7 @@ function registerIpc(): void {
     }
     if (!onboardingExclusiveLive() || recordingPowerSaveBlockerId !== null) return
     // The persisted setting already says onboarding is live; overlayWindowTransparent identifies a replay.
-    if (!win || win.isDestroyed() || !overlayWindowTransparent) return
+    if (!win || win.isDestroyed() || !overlayWindowTransparent) return notifySettingsChanged()
     replaceTransparentOverlayWithExclusiveOnboarding()
   })
 

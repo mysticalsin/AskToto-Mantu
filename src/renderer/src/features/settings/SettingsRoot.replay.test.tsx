@@ -42,8 +42,10 @@ class MiniNode {
   parentNode: MiniNode | null = null
   ownerDocument: MiniDoc
   namespaceURI: string | null
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
+  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } & Record<
+    string,
+    string
+  >
   attributes = new Map<string, string>()
   className = ''
   classList: {
@@ -78,7 +80,10 @@ class MiniNode {
       },
       remove: (...tokens: string[]) => {
         const drop = new Set(tokens)
-        this.className = this.className.split(/\s+/).filter((token) => token && !drop.has(token)).join(' ')
+        this.className = this.className
+          .split(/\s+/)
+          .filter((token) => token && !drop.has(token))
+          .join(' ')
       },
       contains: (token: string) => this.className.split(/\s+/).includes(token)
     }
@@ -165,7 +170,10 @@ class MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -248,7 +256,10 @@ class MiniDoc extends MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -338,7 +349,7 @@ describe('Replay onboarding clears the setup resume marker first', () => {
     vi.unstubAllGlobals()
   })
 
-  it('clears metis.onboarding.resumeSetup before onboardingEnter', async () => {
+  it('saves past the page, so the page does not redraw, and clears the resume marker before onboardingEnter', async () => {
     const doc = installRendererDom()
     const storage = window.localStorage
     storage.setItem(ONBOARDING_RESUME_SETUP_KEY, '1')
@@ -349,7 +360,10 @@ describe('Replay onboarding clears the setup resume marker first', () => {
       const pending = guard.current()
       if (pending) guard.choose('save', pending.id)
     })
+    const patch = vi.fn(async () => ({ ...settings, onboardingDone: false }))
+    const setSettings = vi.fn(async () => ({ ...settings, onboardingDone: false }))
     const toto: Record<string, unknown> = {
+      setSettings,
       onboardingEnter: () => {
         markerAtEnter.push(storage.getItem(ONBOARDING_RESUME_SETUP_KEY))
       },
@@ -373,7 +387,7 @@ describe('Replay onboarding clears the setup resume marker first', () => {
         createElement(Settings, {
           settings,
           refreshSettings: async () => undefined,
-          patch: async () => ({ ...settings, onboardingDone: false }),
+          patch,
           saveKey: async () => undefined,
           recoverEncryptedProfile: async () => ({ ok: true }) as never,
           clearKey: async () => undefined,
@@ -391,5 +405,8 @@ describe('Replay onboarding clears the setup resume marker first', () => {
       await Promise.resolve()
     })
     expect(markerAtEnter).toEqual([null])
+    // `patch` applies the value to this page, whose redraw calls main after main has handed over to a new window.
+    expect(patch).not.toHaveBeenCalled()
+    expect(setSettings).toHaveBeenCalledWith({ onboardingDone: false })
   })
 })

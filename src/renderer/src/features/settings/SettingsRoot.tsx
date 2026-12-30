@@ -217,7 +217,7 @@ export function Settings({
     if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
-      const saved = await patch({ onboardingDone: false })
+      const saved = await window.toto.setSettings({ onboardingDone: false })
       if (!mountedRef.current) return
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
@@ -806,11 +806,11 @@ export function Settings({
         ) : null}
         <button
           type="button"
-          // Act 6 (Ready, MQA-283): "Replay onboarding" — re-arms the SAME gate App.tsx checks
-          // (`!settings.onboardingDone`), so the very next render remounts the six-act experience fresh
-          // from hero, exactly like a first run. Nothing else is touched: no other setting is cleared.
-          // The invoke must settle before main replaces this transparent BrowserWindow with the opaque
-          // onboarding stage. `onboardingEnter` is deliberately a one-way IPC after that durable write.
+          // Act 6 (Ready, MQA-283): "Replay onboarding" re-arms the SAME gate App.tsx checks
+          // (`!settings.onboardingDone`), like a first run. No other setting is cleared. The write must
+          // settle first. This page does not apply it: main replaces this window with the opaque stage, and
+          // a page on its way out that redrew set-up would call channels only the main window may use.
+          // Where main keeps the window, it tells the page to read its settings again.
           onClick={() => void replayOnboarding()}
           disabled={replayState.busy || listening}
           aria-describedby={listening ? replayHintId : undefined}

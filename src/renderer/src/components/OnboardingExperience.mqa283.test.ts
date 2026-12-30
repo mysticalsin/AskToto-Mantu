@@ -168,7 +168,7 @@ describe('MQA-283 — adding a personal AI provider from Ready is optional, neve
 describe('MQA-283 — Replay onboarding in Settings re-arms the same gate a first run uses', () => {
   it('the button patches onboardingDone back to false — no separate replay state to keep in sync', () => {
     expect(settingsSrc).toMatch(/Replay onboarding/)
-    expect(settingsSrc).toMatch(/patch\(\{ onboardingDone: false \}\)/)
+    expect(settingsSrc).toMatch(/setSettings\(\{ onboardingDone: false \}\)/)
   })
 
   it('only enters onboarding after a confirmed save, and keeps a replay failure actionable', () => {
@@ -177,9 +177,9 @@ describe('MQA-283 — Replay onboarding in Settings re-arms the same gate a firs
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const block = settingsSrc.slice(start, end)
-    expect(block).toMatch(/const saved = await patch\(\{ onboardingDone: false \}\)/)
+    expect(block).toMatch(/const saved = await window\.toto\.setSettings\(\{ onboardingDone: false \}\)/)
     expect(block).toMatch(/saved\.onboardingDone !== false/)
-    expect(block.indexOf('const saved = await patch({ onboardingDone: false })')).toBeLessThan(
+    expect(block.indexOf('const saved = await window.toto.setSettings({ onboardingDone: false })')).toBeLessThan(
       block.indexOf('haltAllOnboardingAudio()')
     )
     expect(block.indexOf('haltAllOnboardingAudio()')).toBeLessThan(block.indexOf('window.toto.onboardingEnter()'))

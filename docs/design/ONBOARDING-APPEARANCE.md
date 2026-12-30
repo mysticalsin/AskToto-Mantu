@@ -76,7 +76,7 @@ appearanceSettingsPatch(layout) === { overlayLayout: layout, autoHideOverlay: au
 - Replay / existing profile: keep the saved layout as the selected card.
 - Click patches immediately via the existing `patch` IPC. No reinstall.
 - `OnboardingV2` `onDone` still writes `mode`, `recordingConsent`, `onboardingDone`, `onboardingDoneAt` only. Never `overlayLayout`.
-- Settings Replay onboarding still patches only `onboardingDone: false`.
+- Settings Replay onboarding still saves only `onboardingDone: false`.
 - Managed `overlayLayout`: cards disabled, preview still shows the locked value.
 
 ## Do not touch
