@@ -33,7 +33,7 @@ describe('askForEarlierOwnerKey', () => {
     expect(question.buttons).toEqual(['Continue', 'Later'])
     expect(question.buttons[question.cancelId]).toBe('Later')
     expect(question.message).toBe('Your saved chats, memory and personal settings are still locked')
-    expect(question.detail).toContain('macOS asks for the password you log in to this Mac with')
+    expect(question.detail).toContain('macOS asks for the password you log in to this Mac with, twice in a row')
     expect(question.detail).toContain('changes to your personal settings are not saved')
     expect(mocks.info).toHaveBeenLastCalledWith('[owner-key] key of an earlier version: opened')
     mocks.shown.mockResolvedValue({ response: 1 })

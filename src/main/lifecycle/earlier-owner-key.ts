@@ -11,7 +11,7 @@ async function ask(): Promise<EarlierOwnerKey> {
       type: 'info',
       message: 'Your saved chats, memory and personal settings are still locked',
       detail: [
-        "An earlier version of Métis locked them with your Mac's keychain. If you continue, macOS asks for the password you log in to this Mac with. Métis never sees that password, and this happens only once.",
+        "An earlier version of Métis locked them with your Mac's keychain. If you continue, macOS asks for the password you log in to this Mac with, twice in a row: the second time does not mean it was wrong. Métis never sees that password, and the next starts do not ask for it.",
         'If you choose Later, they stay locked, changes to your personal settings are not saved, and Métis asks again the next time it starts.'
       ].join('\n\n'),
       buttons: ['Continue', 'Later'],

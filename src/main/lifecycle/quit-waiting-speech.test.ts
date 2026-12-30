@@ -5,12 +5,11 @@ import { installAppQuitLifecycle } from './app-quit-lifecycle'
 import { createQuitTrace } from './quit-trace'
 
 const box = vi.hoisted(() => ({ choice: 0, asked: [] as string[] }))
-vi.mock('electron', () => ({
-  dialog: {
-    showMessageBox: async (...args: unknown[]) => {
-      box.asked.push((args.at(-1) as { message: string }).message)
-      return { response: box.choice }
-    }
+// The question that lets the app go on: speech is still transcribed while it is open, on a Mac too.
+vi.mock('./overlay-native-dialog', () => ({
+  showOverlayMessageBox: async (options: { message: string }) => {
+    box.asked.push(options.message)
+    return { response: box.choice }
   }
 }))
 
