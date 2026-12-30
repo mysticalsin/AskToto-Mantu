@@ -72,8 +72,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
-- Deleting a saved chat in History erases it for good: it does not come back after a restart, and nothing of it goes with
-  your next question.
+- Deleting a saved chat in History also erases this computer's stored original: the chat does not come back after a
+  restart, and nothing of it goes with your next question. If another computer shares the meetings folder and holds its
+  own original, it can copy the chat back.
 - A saved chat has no "Resume session" button, which started a recording.
 - History no longer lists empty entries called "Ask".
 - A saved chat opens as questions and formatted answers, without the parts of a meeting page.
