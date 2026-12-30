@@ -109,6 +109,50 @@ describe('a recording both sides hear', () => {
     expect(decodeMetric([], 10)).toEqual({ notMeasured: 'no speech window reached a speech helper' })
   })
 
+  it('names the engines that decoded in the meeting, and the second listen after it apart', async () => {
+    const { decodesOfMeeting, decodeSummary } = await load('measure-weak-pc.mjs')
+    const row = (engine: string, endedAt: number) => ({ kind: 'decode', engine, busyMs: 1500, endedAt })
+    const rows = [
+      { kind: 'hardware' },
+      row('cohere', 90),
+      row('whisper', 150),
+      row('whisper', 200),
+      row('parakeet', 260)
+    ]
+    const { live, later } = decodesOfMeeting(rows, 100, 200)
+    expect(decodeSummary(live)).toEqual({ engine: 'whisper', windows: 2, busySeconds: 3 })
+    expect(decodeSummary(later)).toEqual({ engine: 'parakeet', windows: 1, busySeconds: 1.5 })
+    const neverSaved = decodesOfMeeting(rows, 100)
+    expect(decodeSummary(neverSaved.live).engine).toBe('whisper and parakeet')
+    expect(decodeSummary(neverSaved.later)).toEqual({ engine: 'none', windows: 0, busySeconds: 0 })
+  })
+
+  it('waits for the speech model of the PC before Start, and says so when it does not come', async () => {
+    const { waitForOwnModel } = await load('measure-weak-pc.mjs')
+    const page = (...states: unknown[]) => ({
+      evaluate: async (expression: string) => {
+        expect(expression).toBe('window.toto.whisperTierState()')
+        const next = states.length > 1 ? states.shift() : states[0]
+        if (next instanceof Error) throw next
+        return next
+      }
+    })
+    const app = (exited = false) => ({ exited: () => exited })
+    const loading = { ready: false, status: 'downloading' }
+    expect(await waitForOwnModel(page(new Error('no answer yet'), loading, { ready: true }), app())).toMatchObject({
+      ready: true
+    })
+    const failed = { ready: false, status: 'error', error: 'the disk is full' }
+    expect(await waitForOwnModel(page(failed), app(), 5)).toMatchObject({ ready: false, error: 'the disk is full' })
+    const gone = await waitForOwnModel(page(loading), app(true))
+    expect(gone.ready).toBe(false)
+    expect(gone.seconds).toBeLessThan(5)
+    const source = readFileSync(join(ROOT, 'scripts/qa/measure-weak-pc.mjs'), 'utf8')
+    const waits = source.indexOf('await waitForOwnModel(page, app)')
+    expect(waits).toBeGreaterThan(0)
+    expect(waits).toBeLessThan(source.indexOf('await click(page, BAR)'))
+  })
+
   it('sums the memory of each kind of process', async () => {
     const { memoryByKind } = await load('measure-weak-pc.mjs')
     const row = (kind: string, mb: number) => ({ kind, rssBytes: mb * 1024 ** 2 })
@@ -152,17 +196,21 @@ const port = new EventEmitter(); port.postMessage = () => {}; process.parentPort
 require(${JSON.stringify(SHIM)})
 port.on('message', (e) => setTimeout(() => port.postMessage({ type: 'result', id: e.data.id, text: 'x' }), 30))
 port.emit('message', { data: { type: 'warmup', id: 1 } })
-port.emit('message', { data: { type: 'transcribe', id: 2, pcm: new ArrayBuffer(16000 * 4 * 2) } })
-setTimeout(() => process.stdout.write('1'), 100)`
+port.emit('message', { data: { type: 'transcribe', id: 2, files: { kind: 'whisper' }, pcm: new ArrayBuffer(16000 * 4 * 2) } })
+port.emit('message', { data: { type: 'transcribe', id: 3, files: {}, pcm: new ArrayBuffer(16000 * 4) } })
+port.emit('message', { data: { type: 'transcribe', id: 4, pcm: new ArrayBuffer(16000 * 4) } })
+setTimeout(() => process.stdout.write('1'), 200)`
     run(code, { METIS_QA_WEAK_PC: '2,4,1.5', METIS_QA_WEAK_PC_LOG: log })
     const rows = readFileSync(log, 'utf8')
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
     const windows = rows.filter((row) => row.kind === 'decode')
-    expect(windows).toHaveLength(1)
+    expect(windows).toHaveLength(3)
     expect(windows[0].audioMs).toBe(2000)
     expect(windows[0].busyMs).toBeGreaterThanOrEqual(20)
+    expect(windows.map((row) => row.engine)).toEqual(['whisper', 'parakeet', 'whisper'])
+    for (const row of windows) expect(Math.abs(Date.now() - row.endedAt)).toBeLessThan(60_000)
   })
 
   it('goes into the built entries once, on a hosted runner only', async () => {

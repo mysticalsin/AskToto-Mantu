@@ -50,8 +50,13 @@ if (spec) {
           : (event) => {
               const data = event?.data ?? event
               if (data?.type === 'transcribe' && data.pcm) {
-                // 16 kHz Float32 mono.
-                waiting.set(data.id, { at: performance.now(), audioMs: data.pcm.byteLength / 4 / 16 })
+                // 16 kHz Float32 mono. The model files of Whisper and Cohere carry their kind, those of Parakeet none.
+                // The helper for imports is sent no files: it only runs Whisper.
+                waiting.set(data.id, {
+                  at: performance.now(),
+                  audioMs: data.pcm.byteLength / 4 / 16,
+                  engine: data.files ? (data.files.kind ?? 'parakeet') : 'whisper'
+                })
               }
               return listener(event)
             }
@@ -62,7 +67,13 @@ if (spec) {
         waiting.delete(message.id)
         const now = performance.now()
         // A window that queued behind another one is charged from when the helper became free.
-        log({ kind: 'decode', audioMs: request.audioMs, busyMs: now - Math.max(request.at, lastReply) })
+        log({
+          kind: 'decode',
+          engine: request.engine,
+          audioMs: request.audioMs,
+          busyMs: now - Math.max(request.at, lastReply),
+          endedAt: Date.now()
+        })
         lastReply = now
       }
       return post(message, ...rest)
