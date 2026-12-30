@@ -13,6 +13,7 @@ import {
   type CommandPaletteState
 } from '../../lib/command-palette'
 import { isMac, isWindows } from '../../lib/keys'
+import { meetingNotes } from '../../lib/meeting-notes-live'
 import { ipcErrorMessage } from '../../lib/save-failure'
 import type { RecentMeetingRef } from '../../components/CompanyPrepPanel'
 import type { QuickKind } from '../../components/QuickActions'
@@ -72,23 +73,6 @@ export interface QuickCommandsBuilderInput {
   onEnterCoachDemoFallback?: () => void
   onReset?: () => void
   includeOpenSettings?: boolean
-}
-
-const SCRATCHPAD_KEY = 'metis.coach.scratchpad'
-
-function appendLocalScratchpad(text: string): void {
-  const clean = text.trim()
-  if (!clean) return
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(SCRATCHPAD_KEY)
-      const prev: unknown = raw ? JSON.parse(raw) : []
-      const list = Array.isArray(prev) ? prev.filter((item): item is string => typeof item === 'string') : []
-      window.localStorage.setItem(SCRATCHPAD_KEY, JSON.stringify([...list, clean]))
-    }
-  } catch {
-    // Best-effort local storage persistence
-  }
 }
 
 export function buildCueDeeperPrompt(cue: CoachCue): string {
@@ -523,9 +507,7 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     )
   }, [])
 
-  const pinToScratchpad = useCallback((text: string): void => {
-    appendLocalScratchpad(text)
-  }, [])
+  const pinToScratchpad = useCallback((text: string): void => meetingNotes.add(text), [])
 
   const askDeeperFromCue = useCallback((cue: CoachCue): void => {
     const cbs = callbacksRef.current

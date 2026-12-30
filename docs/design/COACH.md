@@ -81,8 +81,9 @@ A note belongs to the meeting in which it is written. It goes into that meeting'
 kept when only the summary is: the draft then holds the notes and marked moments and no transcript. A meeting with notes and no transcript line is saved at Stop for its notes. A saved meeting opened from History shows
 them under "Scratchpad notes" beside the transcript. A note written between meetings waits in the pad for the next one; after a meeting the pad is empty.
 Marked moments go into the draft the same way, at once, so a meeting recovered after a crash shows both.
-"Saved" shows once the app holds the note for the running meeting. Notes left by earlier versions, which belonged
-to no meeting, are removed.
+"Saved" shows once the app holds the note for the running meeting. Notes that earlier versions kept without a meeting
+stay in the pad under "From before notes were saved with their meeting", each with its own Remove button; they are
+added to no meeting.
 
 ## Keyboard and screen reader
 

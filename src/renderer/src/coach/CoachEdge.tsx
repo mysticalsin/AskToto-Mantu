@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
 import { Building2, Eye, EyeOff, Lock, PanelRightClose, Unlock } from 'lucide-react'
-import { focusFirstControl, isCoachTab, dropOldScratchpadNotes, toolSwitchClass } from './coach-edge-helpers'
+import { focusFirstControl, isCoachTab, toolSwitchClass } from './coach-edge-helpers'
+import { useEarlierNotes } from './earlier-notes'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -70,7 +71,7 @@ export function CoachEdge(): JSX.Element | null {
   const coachEdgeRef = useRef<{ park: () => void }>({ park: () => undefined })
   const [scratchOpen, setScratchOpen] = useState(false)
   const [scratchDraft, setScratchDraft] = useState('')
-  useEffect(dropOldScratchpadNotes, [])
+  const earlierNotes = useEarlierNotes()
   const [activeTool, setActiveTool] = useState<'prep' | null>(null)
   const [externallyRequestedCompany, setExternallyRequestedCompany] = useState('')
   const [prepEpoch, setPrepEpoch] = useState(0)
@@ -413,7 +414,8 @@ export function CoachEdge(): JSX.Element | null {
       addNote(scratchDraft)
       setScratchDraft('')
     },
-    onRemoveBullet: (index: number) => act({ type: 'note-remove', index })
+    onRemoveBullet: (index: number) => act({ type: 'note-remove', index }),
+    ...earlierNotes
   }
   const coach = useMemo<LiveCoachApi | null>(
     () =>

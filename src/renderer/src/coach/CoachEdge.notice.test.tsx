@@ -6,7 +6,7 @@ import { initialCoachState } from '@shared/live-coach/engine'
 import { coachEdgeView } from '../lib/live-coach/coach-edge-bridge'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
-import type { FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
+import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import { elementsOf, mountComponent } from '../test-helpers/hook-runtime'
 import { CoachEdge, CoachEdgeSurface } from './CoachEdge'
@@ -174,14 +174,14 @@ describe('the scratchpad in the edge window', () => {
   it('shows the notes of the running meeting and sends what is typed to the overlay', async () => {
     let onView: (payload: unknown) => void = () => undefined
     const acted: unknown[] = []
-    const removed: string[] = []
+    const stored = new Map([['metis.coach.scratchpad', JSON.stringify(['a note of 2.21', '  ', 'another one'])]])
     vi.stubGlobal('window', {
       setTimeout: () => 0,
       clearTimeout: () => undefined,
       localStorage: {
-        getItem: () => JSON.stringify(['a note of an earlier meeting']),
-        setItem: () => undefined,
-        removeItem: (key: string) => void removed.push(key)
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+        removeItem: (key: string) => void stored.delete(key)
       },
       toto: {
         coachEdge: {
@@ -213,7 +213,6 @@ describe('the scratchpad in the edge window', () => {
     }
     onView(view)
     expect((await pad()).notes).toEqual([])
-    expect(removed).toEqual(['metis.coach.scratchpad'])
     ;(await pad()).onDraftChange('  ask about\tthe renewal ')
     await (await pad()).onAddBullet()
     expect(acted).toContainEqual({ type: 'note-add', text: 'ask about the renewal' })
@@ -223,6 +222,17 @@ describe('the scratchpad in the edge window', () => {
     expect(shown.savedFlag).toBe(true)
     await shown.onRemoveBullet(0)
     expect(acted).toContainEqual({ type: 'note-remove', index: 0 })
+    // The notes of a version that kept them for no meeting in particular stay readable until the person removes them.
+    expect(shown.earlier).toEqual(['a note of 2.21', 'another one'])
+    const html = renderToStaticMarkup(createElement(FloatingScratchpadView, { ...shown, open: true, hidden: true }))
+    expect(html).toContain('From before notes were saved with their meeting')
+    expect(html).toContain('aria-label="Remove earlier note 2"')
+    shown.onRemoveEarlier(0)
+    expect((await pad()).earlier).toEqual(['another one'])
+    expect([...stored.values()]).toEqual([JSON.stringify(['another one'])])
+    ;(await pad()).onRemoveEarlier(0)
+    expect((await pad()).earlier).toEqual([])
+    expect(stored.size).toBe(0)
     mounted.unmount()
   })
 })

@@ -18,15 +18,6 @@ export function isCoachTab(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.getAttribute('data-coach-affordance') === 'right'
 }
 
-/** Notes of builds before they belonged to a meeting: whose they were is unknown, so they are removed. */
-export function dropOldScratchpadNotes(): void {
-  try {
-    window.localStorage?.removeItem('metis.coach.scratchpad')
-  } catch {
-    // Storage that cannot be reached holds nothing anyone reads.
-  }
-}
-
 export const toolSwitchClass = (active: boolean): string =>
   `no-drag cl-focus inline-flex w-full items-center justify-center gap-1.5 rounded-[10px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
     active
