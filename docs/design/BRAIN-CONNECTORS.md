@@ -1,13 +1,13 @@
 # Brain connectors
 
 Date: 2026-11-29
-Owner: the owner · Settings → Brain
+Owner: the owner · Settings → Connections
 Status: **active contract** — implement only what this file states.
 
 ## Outcome
 
-Connections live only in Settings → Brain. Settings → AI keeps models: an API key, CLI connect,
-SSO and Dust sign-in. Brain does not repeat those.
+Connections live only in Settings → Connections. Settings → AI keeps models: an API key, CLI connect,
+SSO and Dust sign-in. Connections does not repeat those.
 
 The Connections section has five data rows:
 
