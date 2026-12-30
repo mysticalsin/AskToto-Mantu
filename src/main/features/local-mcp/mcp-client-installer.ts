@@ -271,7 +271,8 @@ export async function refreshMcpClients(spec: InstallMcpServerSpec, partialEnv?:
   }
 }
 
-/** `current` is the running server's address and key: an entry holding others no longer works. */
+/** `current` is the running server's address and key. An entry holding others, or any entry while no server runs
+ *  (the next one has a new key), cannot connect. */
 export async function detectMcpClients(
   partialEnv?: Partial<InstallerEnv>,
   current?: InstallMcpServerSpec
@@ -290,7 +291,7 @@ export async function detectMcpClients(
         const entry = readMetisEntry(desc, await readFile(configPath, 'utf8'))
         installed = entry !== null
         outdated = Boolean(
-          entry && current && (entry.url !== current.url || entry.authorization !== `Bearer ${current.bearerToken}`)
+          entry && (!current || entry.url !== current.url || entry.authorization !== `Bearer ${current.bearerToken}`)
         )
       } catch {
         detail = 'Config file could not be parsed'

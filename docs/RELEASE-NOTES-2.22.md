@@ -296,8 +296,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
   where to remove them.
 
-- Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
-  reads "Install again".
+- Programs set up under Local AI Tools get the new key when the server is turned on. While the server is off, or when
+  one could not be updated, a program reads "Install again" instead of "Installed".
 
 - A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown, and it says why in a
   plain sentence instead of the command line. While your settings allow no graph, the card says what to turn on.
