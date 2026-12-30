@@ -712,6 +712,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   const accountsOut: Account[] = rawAccounts.map((a) => ({
     slug: a.id || slug(a.name),
     name: a.name,
+    aliases: a.aliases ?? [],
     sector: safeSector(a.sector),
     strategic: a.strategic,
     win_reasons: a.win_reasons ?? [],
