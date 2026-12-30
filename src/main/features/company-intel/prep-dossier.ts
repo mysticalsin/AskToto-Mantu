@@ -13,6 +13,7 @@ import {
   type PrepDossier,
   type PrepMemoryItem
 } from '@shared/live-coach/company-intel'
+import { coachDay } from '@shared/live-coach/coach-day'
 import { injectionLike } from '@shared/live-coach/sources'
 import type { MantuCompassHit } from './dust-compass-lookup'
 import { isOpenAccountName } from '../../memory-partition/item-owner'
@@ -51,7 +52,8 @@ const MAX_SUMMARY_CHARS = 260
 const MAX_LINE_CHARS = 240
 const MAX_TITLE_CHARS = 140
 
-const IGNORED_MD = new Set(['readme.md', 'index.md'])
+// log.md is the Second Brain's own activity log, not a conversation with anyone.
+const IGNORED_MD = new Set(['readme.md', 'index.md', 'log.md'])
 const DRAFT_PREFIX = '.autosave-draft-'
 const ENCRYPTED_PREFIX = 'ATKENC'
 const FILENAME_DATE_RE = /^(\d{4}-\d{2}-\d{2})(?:[_-]\d{6})?[-_ ]*/
@@ -74,8 +76,12 @@ const SUMMARY_HEADING_RE =
   /^#{1,4}\s*(?:overview|summary|notes\s*&\s*follow[- ]?ups|key takeaways?|decisions?|context|highlights?)\b/i
 const TRANSCRIPT_HEADING_RE = /^#{1,3}\s*(?:full transcript|retention|raw transcript)\b/i
 
+/** A full timestamp inside a note's text: read by a person as its day. */
+const TIMESTAMP_RE = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g
+
 const cleanText = (raw: string): string =>
   raw
+    .replace(TIMESTAMP_RE, coachDay)
     .replace(/\u2014/g, ', ')
     .replace(/\*\*|__|`/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -106,7 +112,8 @@ function companyPattern(company: string): RegExp {
 
 function normalizeDate(raw: string | undefined | null): string | undefined {
   if (!raw) return undefined
-  const s = raw.trim().replace(/^["']|["']$/g, '')
+  // A full timestamp is an instant: its day is this computer's own.
+  const s = coachDay(raw.trim().replace(/^["']|["']$/g, ''))
   const iso = /\b(\d{4}-\d{2}-\d{2})\b/.exec(s)
   return iso ? iso[1] : s.length > 0 && s.length <= 32 ? s : undefined
 }
@@ -342,7 +349,7 @@ async function readCandidateMemory(file: CandidateFile, pattern: RegExp): Promis
     if (!pattern.test(parsed.title) && !pattern.test(file.name) && !pattern.test(parsed.body)) return null
     return {
       title: parsed.title,
-      date: parsed.date ?? new Date(info.mtimeMs).toISOString().slice(0, 10),
+      date: parsed.date ?? coachDay(info.mtime.toISOString()),
       summary: extractSummaryFromMarkdown(parsed.body, pattern),
       source: file.source
     }
@@ -594,7 +601,7 @@ const DOSSIER_SYSTEM_PROMPT =
 
 function buildLlmUserPrompt(company: string, newsRecap: readonly string[], memory: readonly PrepMemoryItem[]): string {
   const parts: string[] = [`Company: ${company}`]
-  parts.push(newsRecap.length > 0 ? 'Verified news:' : 'Verified news: none found.')
+  parts.push(newsRecap.length > 0 ? 'Verified news:' : 'Verified news: none.')
   newsRecap.forEach((line, i) => parts.push(`[N${i + 1}] > ${line}`))
   const line = (item: PrepMemoryItem, tag: string): string =>
     `[${tag}] > [${item.source}] ${item.title}${item.date ? ` (${item.date})` : ''}: ${item.summary}`

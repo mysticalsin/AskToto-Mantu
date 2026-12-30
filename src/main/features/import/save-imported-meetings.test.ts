@@ -1,10 +1,11 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SaveMeeting, Settings } from '@shared/ipc'
+import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { SUMMARY_ONLY_IMPORT_REFUSAL } from '../../import-retention-policy'
-import { importTranscriptFolder, type ImportedZoomMeeting } from './external-history-importer'
+import { importTranscriptFolder, scanZoomRecordings, type ImportedZoomMeeting } from './external-history-importer'
 import { saveImportedTranscripts, saveImportedZoomMeetings, type ImportedMeetingDeps } from './save-imported-meetings'
 
 const tempDirs: string[] = []
@@ -168,6 +169,72 @@ describe('saveImportedTranscripts', () => {
     })
     expect([...signedOut.saved, ...summaryOnly.saved]).toEqual([])
     expect(signedOut.hashes.size + summaryOnly.hashes.size).toBe(0)
+  })
+})
+
+describe('the times of an imported subtitle file', () => {
+  const offsets = (meeting: SaveMeeting): number[] => meeting.lines.map((line) => line.t - meeting.startedAt)
+
+  it('keeps each cue time after the file date, so the duration follows the cues', async () => {
+    const dir = await makeFolder({
+      'a.vtt': 'WEBVTT\n\n00:00:01.000 --> 00:00:04.000\nOpening.\n\n00:12:05.000 --> 00:12:09.000\nClosing.\n',
+      'b.srt': '1\n00:00:01,000 --> 00:00:04,000\nHello.\n\n2\n00:45:10,000 --> 00:45:12,000\nGoodbye.\n'
+    })
+    const { items } = await importTranscriptFolder(dir)
+    const { deps, saved } = setup()
+
+    await saveImportedTranscripts(deps, items)
+
+    expect(saved.map(offsets)).toEqual([
+      [1_000, 725_000],
+      [1_000, 2_710_000]
+    ])
+    expect(saved.map(meetingDurationMinutes)).toEqual([12, 45])
+  })
+
+  it('reads one-digit hours, and takes no cue name, note or style block for speech', async () => {
+    const dir = await makeFolder({
+      'a.vtt': [
+        'WEBVTT',
+        '',
+        'STYLE',
+        '::cue {',
+        '  color: yellow;',
+        '}',
+        '',
+        'NOTE',
+        'Written by the recorder.',
+        '',
+        'intro',
+        '0:00:02.000 --> 0:00:04.000',
+        'Opening.',
+        '',
+        '7f3a/2-0',
+        '1:02:03.500 --> 1:02:05.000',
+        'Closing.',
+        ''
+      ].join('\n')
+    })
+    const { items } = await importTranscriptFolder(dir)
+    const { deps, saved } = setup()
+
+    await saveImportedTranscripts(deps, items)
+
+    expect(saved[0]!.lines.map((line) => line.text)).toEqual(['Opening.', 'Closing.'])
+    expect(offsets(saved[0]!)).toEqual([2_000, 3_723_500])
+  })
+
+  it('keeps the cue times of a Zoom transcript', async () => {
+    const root = await makeFolder({})
+    const folder = join(root, '2026-04-12 14.30.00 Weekly Review')
+    await mkdir(folder)
+    await writeFile(join(folder, 'audio_transcript.vtt'), 'WEBVTT\n\n00:03:00.000 --> 00:03:04.000\nHello team.\n')
+    const { items } = await scanZoomRecordings(root)
+    const { deps, saved } = setup()
+
+    await saveImportedZoomMeetings(deps, items)
+
+    expect(offsets(saved[0]!)).toEqual([180_000])
   })
 })
 

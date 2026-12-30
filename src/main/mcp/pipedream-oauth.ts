@@ -12,6 +12,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { app, net } from 'electron'
 import { mcpEndpointError, redactConnectorToken } from '@shared/brain-connectors'
 import {
@@ -579,6 +580,8 @@ export async function runPipedreamOAuthPkce(options: {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
+    if (isNetworkFailure(msg))
+      return { ok: false, error: 'Could not reach Pipedream. Check your connection and try again.' }
     return { ok: false, error: redactConnectorToken(`Pipedream sign-in failed (${msg}).`, codeVerifier) }
   } finally {
     loopback.close()

@@ -20,7 +20,9 @@ vi.mock('../../lib/keys', async (importOriginal) => ({
 import { ApiKeyOne } from './ApiKeyOne'
 
 const FALLBACK = 'If it reaches its usage limit, Métis switches to your other login, then to company AI.'
-const SHORT = 'Stored encrypted on this device and sent only to that provider.'
+const SHORT =
+  'Stored encrypted on this device and sent only to its provider. ' +
+  'If a key does not show whose it is, Métis tries it with OpenAI, DeepSeek and Mistral.'
 
 const aiSource = readModuleSource(__dirname, './AiSection').text
 const dustSource = readModuleSource(__dirname, '../dust-signin/DustSignInCard').text

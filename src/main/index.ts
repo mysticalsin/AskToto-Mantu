@@ -712,7 +712,7 @@ import { postTeamsRecordingStoppedNotice, tellTeamsMeetingChat } from './teams-m
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
 import { captureReasonForPhase, createScreenObservation } from './features/screen-observation/screen-observation'
-import { ScreenScopeSchema, type ScreenRegion, type ScreenScope } from '@shared/screen-observation'
+import { ScreenScopeSchema, screenOffNotice, type ScreenRegion, type ScreenScope } from '@shared/screen-observation'
 import {
   enqueueIngest,
   exciseDeletedMeeting,
@@ -4578,8 +4578,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
 const PRIVATE_VIEW_BLOCKED_MESSAGE =
   'Private View is on — screen capture is blocked. Turn it off to let Métis see your screen.'
 
-/** Thrown by getScreenshot() when Private View is on — lets callers show a specific message instead of a
- *  generic capture failure. */
+/** Thrown by getScreenshot() when Private View is on, so callers can say so. */
 class PrivateViewBlockedError extends Error {
   constructor() {
     super(PRIVATE_VIEW_BLOCKED_MESSAGE)
@@ -4597,6 +4596,7 @@ const screenObservation = createScreenObservation({
   privateViewBlockedError: () => new PrivateViewBlockedError(),
   screenAccess: () =>
     process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
+  screenOff: () => (getSettings().screenAsk !== false ? null : screenOffNotice(getLockedKeys())),
   backgroundAllowed: () => getSettings().backgroundScreenContext === true,
   prewarmAllowed: () => getSettings().screenHoverPrewarm === true,
   onSourceChange: (sourceId, at, revoked) => {
@@ -6979,11 +6979,11 @@ function registerIpc(): void {
       // Screen fast-path (M13, MQA-009, MQA-180): main's own cached description; the manifest names it ambient.
       let screenGrounded = applyAmbientScreenContext(req, {
         fresh: () => (preScreenExclusion.excluded ? null : screenPreprocess.currentFreshContext()),
-        redact: s.redactSensitive,
+        settings: s,
         log: (message) => mainLog.warn(message)
       })
       if (!screenGrounded && !preScreenExclusion.excluded) {
-        screenGrounded = await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() })
+        screenGrounded = await ocrCapture.followUp(req, { settings: s, blocked: privateViewOn() })
       }
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null
@@ -8415,11 +8415,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('warmCliSessions', async () => {
         void prewarmBrainMatchKeys(getSettings())
         if (await autoSelectCliSessions()) notifySettingsChanged()
+        await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'), Date.now(), notifySettingsChanged)
         const s0 = getSettings()
         if (s0.cliConnected['claude-cli'] || s0.cliConnected['codex-cli']) {
           prewarmCli()
           // MQA-062: check the session those flags claim, once per launch (a `claude logout` between runs).
-          await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'))
           void verifyCliSessions()
         }
       })

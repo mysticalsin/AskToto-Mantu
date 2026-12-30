@@ -468,7 +468,7 @@ describe('MQA-035: Private View immediately blocks cached screen context from cr
             }
             const grounded = applyAmbientScreenContext(req, {
               fresh: () => sp.currentFreshContext(),
-              redact,
+              settings: { redactSensitive: redact, screenAsk: true },
               log: () => {}
             })
             expect(grounded).toBe(false)

@@ -191,6 +191,14 @@ describe('BarContainer', () => {
     expect(markup).toContain('data-marker="voice-actions"')
   })
 
+  it('makes room for a question, so the window that hugs a short bar does not cut it', () => {
+    expect(html()).not.toContain('min-h-52')
+    const request = { id: 1, kind: 'confirm', saveLabel: 'Accept', cancelLabel: 'Cancel' } as const
+    expect(html({ navigationGuardRequest: request as BarContainerProps['navigationGuardRequest'] })).toContain(
+      'min-h-52'
+    )
+  })
+
   it('offers Stop for a summary on the page that shows it, and only thinks while one runs on elsewhere', () => {
     const dock = { rightEdgeDockVisible: true, rightEdgePresentation: true }
     const circle = { showBarOrb: true, minimized: true, controlPill: undefined }

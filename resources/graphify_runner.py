@@ -61,6 +61,9 @@ def main() -> int:
     sub.add_parser("check", help="report graphify availability + version")
 
     args = ap.parse_args()
+    if args.cmd == "build":
+        # graphify keeps its cache in the folder it reads unless this names another. It is read once, at import.
+        os.environ["GRAPHIFY_OUT"] = str(Path(args.out).resolve() / "graphify-out")
 
     try:
         import graphify  # noqa: F401
@@ -87,8 +90,8 @@ def main() -> int:
         emit({"ok": False, "error": f"notes folder not found: {inp}"})
         return 1
 
-    # graphify keeps its manifest + cache under the cwd's graphify-out/. Run from the output dir so
-    # those artifacts stay in AskToto's app data, never in the user's (OneDrive-synced) notes folder.
+    # The manifest and the cache name every note, so they stay in AskToto's app data, never in the user's
+    # (OneDrive-synced) notes folder. A graphify that does not know GRAPHIFY_OUT writes them under the cwd.
     os.chdir(outdir)
 
     incremental = args.incremental and graph_path.exists()

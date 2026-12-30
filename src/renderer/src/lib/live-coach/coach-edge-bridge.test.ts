@@ -53,6 +53,8 @@ describe('the overlay side of the edge coach', () => {
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'asking' } }).actionNotice).toBe('asking')
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: null } }).actionNotice).toBeNull()
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'nope' as 'failed' } }).actionNotice).toBeNull()
+    expect(v).not.toHaveProperty('shareLocked')
+    expect(coachEdgeView({ ...again, shareLocked: true }).shareLocked).toBe(true)
     expect(coachEdgeOff()).toBe(COACH_EDGE_OFF)
     expect(isCoachEdgeLive(coachEdgeOff())).toBe(false)
   })
@@ -112,5 +114,15 @@ describe('the overlay side of the edge coach', () => {
     for (const bad of ['consent', 'accept', '', null, 5, { type: 'consent-accept' }]) applyCoachEdgeAction(bad, h)
     expect(h.coach.answerConsent).not.toHaveBeenCalled()
     expect(h.coach.done).not.toHaveBeenCalled()
+  })
+
+  it('publishes the scratchpad and hands its taps to the overlay', () => {
+    const h = { ...handlers(), noteAdd: vi.fn(), noteRemove: vi.fn() }
+    applyCoachEdgeAction({ type: 'note-add', text: 'one' }, h)
+    applyCoachEdgeAction({ type: 'note-remove', index: 2 }, h)
+    applyCoachEdgeAction({ type: 'note-add', text: 'two\nlines' }, h)
+    applyCoachEdgeAction({ type: 'note-remove', index: -1 }, h)
+    expect(h.noteAdd.mock.calls).toEqual([['one']])
+    expect(h.noteRemove.mock.calls).toEqual([[2]])
   })
 })

@@ -373,3 +373,23 @@ describe('a screen whose picture was not sent', () => {
     expect(req.screenContext).toBe(screenContext)
   })
 })
+
+describe('a follow-up while screen access is off', () => {
+  it('gets no text from an earlier capture, and does not get it back later', async () => {
+    mocks.readText.mockReset().mockResolvedValue('Budget 2027 draft')
+    const capture = { mode: 'vision', prompt: 'help me', image: 'QUJD' }
+    await ocrCapture.textOnlyAsk(capture, false)
+    const followUp = async (screenAsk: boolean): Promise<string | undefined> => {
+      const req: { mode: string; prompt: string; history: unknown[]; screenContext?: string } = {
+        mode: 'answer',
+        prompt: 'and the total?',
+        history: [{}]
+      }
+      await ocrCapture.followUp(req, { settings: { redactSensitive: false, screenAsk }, blocked: false })
+      return req.screenContext
+    }
+    expect(await followUp(true)).toContain('Budget 2027 draft')
+    expect(await followUp(false)).toBeUndefined()
+    expect(await followUp(true)).toBeUndefined()
+  })
+})

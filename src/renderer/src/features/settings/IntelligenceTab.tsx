@@ -468,7 +468,9 @@ export function IntelligenceTab({
  * informational only: there is nothing to configure here, Operator owns the credential and endpoint.
  */
 export function OperatorMcpServersSection(): JSX.Element | null {
-  const [servers, setServers] = useState<Array<{ id: string; kind: string; label: string; tools: string[] }>>([])
+  const [servers, setServers] = useState<
+    Array<{ id: string; kind: string; label: string; tools: string[]; refused?: string }>
+  >([])
   useEffect(() => {
     let cancelled = false
     const refresh = (): void => {
@@ -517,7 +519,7 @@ export function OperatorMcpServersSection(): JSX.Element | null {
               </span>
             </div>
             <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {s.tools.length > 0 ? `Tools: ${s.tools.join(', ')}` : 'Tools not listed yet.'}
+              {s.refused ?? (s.tools.length > 0 ? `Tools: ${s.tools.join(', ')}` : 'Tools not listed yet.')}
             </span>
           </div>
         ))}

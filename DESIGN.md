@@ -328,6 +328,7 @@ Short private cues while the user records a call. The engine is pure and reads t
 - **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
 - **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
 - **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
+- **Scratchpad.** A note belongs to the meeting it was written in: it goes into that meeting's draft and saved file, under Scratchpad notes and outside the summary. A note written or pinned while no meeting runs waits for the next one. After a meeting the pad is empty. Saved means the app holds the note for the running meeting.
 - **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
 - **Sources the coach can show.** Earlier meetings, the company name, and people come from the owner's notes.
   The notes brief leaves news and CRM empty. Company headlines appear only after company-intel sources are switched on.
@@ -377,7 +378,7 @@ Copy, English. Card text during a call also exists in French (`copy.fr.ts`) and 
 | Organisation off | Your organisation has turned coaching off. |
 | Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
 | Settings title | Live coach |
-| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
+| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call while Hide from screen capture is on. |
 | Settings toggle | Live coach |
 | Settings intensity label | How often |
 | Gentle | Gentle: only answers, objections and recaps |

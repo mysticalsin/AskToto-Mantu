@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
 import { Building2, Eye, EyeOff, Lock, PanelRightClose, Unlock } from 'lucide-react'
-import {
-  focusFirstControl,
-  isCoachTab,
-  loadCoachScratchpadNotes,
-  persistCoachScratchpadNotes,
-  toolSwitchClass
-} from './coach-edge-helpers'
+import { focusFirstControl, isCoachTab, toolSwitchClass } from './coach-edge-helpers'
+import { useEarlierNotes } from './earlier-notes'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -29,6 +24,7 @@ import {
   type CoachEdgePhase
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { cleanScratchNote } from '@shared/meeting-marks'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { CoachCue } from '@shared/live-coach/types'
 import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
@@ -42,11 +38,9 @@ import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
 
 const ignoreRejection = (p: Promise<unknown> | undefined): void => void Promise.resolve(p).catch(() => {})
 const act = (action: CoachEdgeAction): void => ignoreRejection(window.toto.coachEdge.act(action))
-
 const PREP_LOOKUP_TIMEOUT_MS = 20_000
 const MEDIA_ENABLE_WAIT_MS = 250
 const MEDIA_ENABLE_RETRY_WAIT_MS = 350
-
 type TimerKey = 'grace' | 'first' | 'enter' | 'close'
 
 const prefersReduced = (): boolean =>
@@ -76,13 +70,8 @@ export function CoachEdge(): JSX.Element | null {
   const frame = useRef(0)
   const coachEdgeRef = useRef<{ park: () => void }>({ park: () => undefined })
   const [scratchOpen, setScratchOpen] = useState(false)
-  const [scratchNotes, setScratchNotes] = useState<string[]>(() => loadCoachScratchpadNotes())
-  const scratchNotesRef = useRef<string[]>(scratchNotes)
-  const scratchSaveSeqRef = useRef(0)
-  const scratchSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const [scratchDraft, setScratchDraft] = useState('')
-  const [scratchSaving, setScratchSaving] = useState(false)
-  const [scratchSaved, setScratchSaved] = useState(false)
+  const earlierNotes = useEarlierNotes()
   const [activeTool, setActiveTool] = useState<'prep' | null>(null)
   const [externallyRequestedCompany, setExternallyRequestedCompany] = useState('')
   const [prepEpoch, setPrepEpoch] = useState(0)
@@ -376,7 +365,7 @@ export function CoachEdge(): JSX.Element | null {
         ? { kind: 'ready', brief: p.brief }
         : p.phase === 'off'
           ? { kind: 'off', brief: null }
-          : { kind: 'empty', brief: null }
+          : { kind: 'empty', brief: null, failed: p.failed, unasked: p.unasked }
     for (const w of matched) w.resolve(reply)
   }, [view?.prep])
 
@@ -408,48 +397,25 @@ export function CoachEdge(): JSX.Element | null {
     }
     return first
   }
-  const scratchpadPath = (view as (CoachEdgeView & { meetingFilePath?: string | null }) | null)?.meetingFilePath ?? null
-  const commitScratchNotes = (updater: (prev: string[]) => string[]): Promise<void> => {
-    const next = updater(scratchNotesRef.current)
-    scratchNotesRef.current = next
-    setScratchNotes(next)
-    const saveSeq = ++scratchSaveSeqRef.current
-    setScratchSaved(false)
-    setScratchSaving(true)
-    const path = scratchpadPath
-    const run = scratchSaveQueueRef.current
-      .catch(() => undefined)
-      .then(() => persistCoachScratchpadNotes(next, path))
-      .then(() => {
-        if (!mountedRef.current || scratchSaveSeqRef.current !== saveSeq) return
-        if (next.length > 0) setScratchSaved(true)
-        setScratchSaving(false)
-      })
-      .catch(() => {
-        if (!mountedRef.current || scratchSaveSeqRef.current !== saveSeq) return
-        setScratchSaving(false)
-      })
-    scratchSaveQueueRef.current = run
-    return run
+  const addNote = (text: string): void => {
+    const note = cleanScratchNote(text)
+    if (note) act({ type: 'note-add', text: note })
   }
-  const scratchpadProps: FloatingScratchpadViewProps = {
+  const scratchpadProps: Omit<FloatingScratchpadViewProps, 'hidden'> = {
     open: scratchOpen,
-    notes: scratchNotes,
+    notes: [...(view?.scratchpad?.notes ?? [])],
     draft: scratchDraft,
-    saving: scratchSaving,
-    savedFlag: scratchSaved,
+    saving: false,
+    savedFlag: view?.scratchpad?.saved === true,
     onToggleOpen: () => setScratchOpen((v) => !v),
     onClose: () => setScratchOpen(false),
     onDraftChange: setScratchDraft,
-    onAddBullet: async () => {
-      const clean = scratchDraft.trim()
-      if (!clean) return
+    onAddBullet: () => {
+      addNote(scratchDraft)
       setScratchDraft('')
-      await commitScratchNotes((prev) => [...prev, clean])
     },
-    onRemoveBullet: async (index: number) => {
-      await commitScratchNotes((prev) => prev.filter((_, i) => i !== index))
-    }
+    onRemoveBullet: (index: number) => act({ type: 'note-remove', index }),
+    ...earlierNotes
   }
   const coach = useMemo<LiveCoachApi | null>(
     () =>
@@ -514,13 +480,13 @@ export function CoachEdge(): JSX.Element | null {
       }}
       onPinText={(text) => {
         setScratchOpen(true)
-        void commitScratchNotes((prev) => [...prev, text])
+        addNote(text)
       }}
       onPinCue={(cue) => {
         const cite = cue.citation ? ` (${cue.citation})` : ''
         const line = `[${cue.chip}] "${cue.say}"${cite}`
         setScratchOpen(true)
-        void commitScratchNotes((prev) => [...prev, line])
+        addNote(line)
       }}
       onAskDeeperCue={(cue) =>
         act({
@@ -612,7 +578,7 @@ export function CoachEdgeSurface({
   hasUnreadCue?: boolean
   locked?: boolean
   onToggleLock?: () => void
-  scratchpad?: FloatingScratchpadViewProps
+  scratchpad?: Omit<FloatingScratchpadViewProps, 'hidden'>
   activeTool?: 'prep' | null
   prepInitialCompany?: string
   onToggleTool?: (tool: 'prep') => void
@@ -802,6 +768,8 @@ export function CoachEdgeSurface({
                 listening={view.listening}
                 stopping={view.stopping}
                 minimized={false}
+                hidden={view.contentProtection}
+                {...(view.shareLocked ? {} : { onHideIt: () => act('hide-it') })}
                 context={context}
                 {...(onPinCue ? { onPin: onPinCue } : {})}
                 {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
@@ -809,7 +777,7 @@ export function CoachEdgeSurface({
             )}
             {showScratchpad && scratchpad && (
               <div>
-                <FloatingScratchpadView {...scratchpad} />
+                <FloatingScratchpadView {...scratchpad} hidden={view.contentProtection} />
               </div>
             )}
           </div>

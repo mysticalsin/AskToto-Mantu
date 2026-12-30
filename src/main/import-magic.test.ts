@@ -74,11 +74,11 @@ describe('sniffMediaFile', () => {
       riff.write('RIFF', 0)
       riff.write('WAVE', 8)
       await writeFile(wav, riff)
-      expect(sniffMediaFile(wav)).toBe(true)
+      expect(await sniffMediaFile(wav)).toBe(true)
 
       const html = join(dir, 'interview.mp3')
       await writeFile(html, '<!DOCTYPE html><script>alert(1)</script>')
-      expect(sniffMediaFile(html)).toBe(false)
+      expect(await sniffMediaFile(html)).toBe(false)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -97,7 +97,7 @@ export const LIVE_COACH_COPY = {
     notConnected: 'Not connected yet',
     noReadTool: 'Connected, but it has no read-only search the coach can use',
     actionOnly: 'The coach may suggest adding a task here. You confirm each one.',
-    none: 'No other connections yet. Connect one in Settings, under Brain, then switch it on here.',
+    none: 'No other connections yet. Connect one in Settings, under Connections, then switch it on here.',
     loading: 'Loading connections.'
   },
   intel: {
@@ -116,6 +116,7 @@ export const LIVE_COACH_COPY = {
     testUnclear: 'That does not look like a company name.',
     testEmpty: 'Nothing from your sources in the last 90 days.',
     testFailed: 'Could not reach: {sources}.',
+    testUnasked: 'No source could be asked about this company.',
     testNeedsContact: 'SEC filings need a contact address from your company. Ask your IT admin to set it.',
     tiers: { A: 'Official', B: 'Reputable news', C: 'Reference' }
   },
@@ -176,7 +177,7 @@ export const LIVE_COACH_COPY = {
       'Off until you turn it on, and every call still asks first. ' +
       'Short private cues while you record a call, one at a time. ' +
       'Short parts of the transcript go to your company AI to check things off. ' +
-      'Nothing is shown to other people on the call.',
+      'Nothing is shown to other people on the call while Hide from screen capture is on.',
     /** Status word for the title chip when the switch is on. Not a second description. */
     descriptionOn: 'On',
     toggle: 'Live coach',

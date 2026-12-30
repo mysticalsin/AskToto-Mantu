@@ -124,7 +124,7 @@ function foldCalendarTitle(value: string): string {
 /** Meeting-product titles that still had a brain category on the base classifier. */
 const DELIVERY_TITLE = /\b(?:kick-?off|steering|copil|comite de pilotage|retro(?:spective)?|retrospectiva)\b/
 const INTERNAL_TITLE = new RegExp(
-  '\\b(?:1[:/ -]?1|one[- ]on[- ]one|team sync|stand-?up|weekly sync|' +
+  '\\b(?:1(?:[:/-]|[- ]?on[- ]?)1|one[- ]on[- ]one|team sync|stand-?up|weekly sync|' +
     'sprint planning|all[- ]hands|training|formation|treinamento)\\b'
 )
 

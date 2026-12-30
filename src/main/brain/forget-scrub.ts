@@ -10,6 +10,11 @@
  * callers re-validate the result with the real schema and fall back to a smaller value if it no longer parses.
  * `scrubExtractionOf` is the one rule for a stored meeting extraction, shared by Forget person, ingest and the second
  * pass.
+ *
+ * The first name used alone counts only where it can mean nobody else (`clearFirstNames`): in a meeting the person took
+ * part in, when it is no part of the name of anyone else there, the user included, and only written as a name, with a
+ * capital. A first name that is also an ordinary word counts only inside a sentence with no capital word beside it.
+ * Elsewhere it stays, because a removal cannot be undone.
  */
 import { hash } from 'node:crypto'
 import {
@@ -116,6 +121,106 @@ export function makeHashMatcher(salt: string, hashes: ReadonlySet<string>): Matc
   return (text) => mentioned(spaced(text), MAX_WORDS, (form) => hashes.has(hashOf(salt, form)))
 }
 
+/** A word written as a name. */
+const CAPITAL_WORD = /\p{Lu}[\p{L}\p{M}]*(?:-[\p{L}\p{M}]+)*/gu
+/** Capitalised words side by side: a full name, when one of them is a first name. */
+const CAPITAL_RUN = /\p{Lu}[\p{L}\p{M}'\u2019-]*(?:[ \t]+\p{Lu}[\p{L}\p{M}'\u2019-]+){0,4}/gu
+const TITLES = new Set(['dr', 'mr', 'mrs', 'ms', 'mme', 'mlle', 'm', 'prof', 'sir'])
+
+/** First names that are ordinary English or French words or places too: a capital alone does not make them a name. */
+const ORDINARY_WORDS = new Set(
+  (
+    'aimee amber angel april art august autumn bill blanche case chase claire colin crystal dawn dean drew earl faith ' +
+    'france frank gene grace grant guy hope iris jack joy june king major mark max may miles olive pat pearl penny ' +
+    'pierre ray rich rob rose ruby rue sky skip sue summer victor victoria violet wade will'
+  ).split(' ')
+)
+/** What a text, a line or a sentence begins after. */
+const SENTENCE_START = /(?:^|[.!?:;\n\u2026])[\s"'\u2018\u201c\u00ab([\]*_#>\u2022\u00b7\u2013\u2014-]*$/
+
+/** The capitalised words of a text that stand together, each with whether it opens a sentence. */
+const capitalRuns = (text: string): Array<{ words: string[]; opens: boolean }> =>
+  [...text.normalize('NFC').matchAll(CAPITAL_RUN)].map((run) => ({
+    words: run[0].split(/[ \t]+/),
+    opens: SENTENCE_START.test(run.input.slice(Math.max(0, run.index - 12), run.index))
+  }))
+
+export const nameWords = (name: string): string[] =>
+  (name.normalize('NFC').match(/[\p{L}\p{M}]+(?:-[\p{L}\p{M}]+)*/gu) ?? []).filter((w) => !TITLES.has(fold(w)))
+
+/** The first name a full name can be called by; null for a single word, a short one, or "Surname, First". */
+export function firstNameOf(name: string): string | null {
+  const [first, second] = nameWords(name)
+  return second && !name.includes(',') && first.length >= 3 && /^\p{Lu}/u.test(first) ? fold(first) : null
+}
+
+const stringsOf = (value: unknown): string[] => {
+  if (typeof value === 'string') return [value]
+  if (!value || typeof value !== 'object') return []
+  return Object.values(value).flatMap(stringsOf)
+}
+
+/** A text that writes one of the first names. `has` is asked with the folded word. */
+export const namesAlone =
+  (has: (folded: string) => boolean): Matcher =>
+  (text) =>
+    capitalRuns(text).some(({ words, opens }) =>
+      words.some((word, i) =>
+        (word.match(CAPITAL_WORD) ?? []).some((part) => {
+          const folded = fold(part)
+          return has(folded) && !(ORDINARY_WORDS.has(folded) && (words.length > 1 || (opens && i === 0)))
+        })
+      )
+    )
+
+export interface MeetingNames {
+  x: MeetingExtraction
+  transcript?: string
+  /** Other people known to be in it, or named in full in what was said. */
+  others?: readonly string[]
+  /** Mentions the person by one of their full forms. */
+  isHers: Matcher
+  userName: string
+}
+
+/** Of these first names, the ones that can only mean the person in this meeting: nobody else there goes by them. */
+export function clearFirstNames(has: (folded: string) => boolean, meeting: MeetingNames): (folded: string) => boolean {
+  const { x, transcript, others = [], isHers, userName } = meeting
+  const taken = new Set<string>()
+  // Any word of another name: a first name here is somebody's surname there.
+  const take = (name: string): void => {
+    for (const word of nameWords(name)) taken.add(fold(word))
+  }
+  take(userName)
+  const listed = [
+    ...others,
+    ...x.people.map((p) => p.name),
+    ...(transcript === undefined ? [] : counterpartNames(transcript)),
+    x.recruiting?.candidate ?? ''
+  ]
+  // A company or an opportunity called by the word counts like a person.
+  for (const name of [...listed, x.account?.name ?? '', x.deal?.name ?? '']) {
+    if (!isHers(name)) take(name)
+  }
+  // Somebody else's full name written in what was said or read from it.
+  for (const text of [...stringsOf(x), transcript ?? '']) {
+    for (const { words, opens } of capitalRuns(text)) {
+      const hers = (from: number, to: number): boolean => isHers(words.slice(from, to).join(' '))
+      words.forEach((word, i) => {
+        const name = fold(word.replace(/['\u2019]s?$/, ''))
+        if (!has(name)) return
+        // A surname: it follows a capital word that does not merely open the sentence ("Ask Nadia").
+        const surname = i > 0 && !(i === 1 && opens) && !words.slice(0, i).some((_, from) => hers(from, i + 1))
+        // A first name: somebody else's surname follows it.
+        const first =
+          i < words.length - 1 && !/['\u2019]/.test(word) && !words.slice(i + 1).some((_, n) => hers(i, i + n + 2))
+        if (surname || first) taken.add(name)
+      })
+    }
+  }
+  return (folded) => has(folded) && !taken.has(folded)
+}
+
 export interface ScrubTally {
   /** Array elements removed. */
   removed: number
@@ -181,14 +286,50 @@ export function scrubDeep<T>(value: T, m: Matcher, tally: ScrubTally, protectTop
 
 export const tallyTotal = (t: ScrubTally): number => t.removed + t.blanked
 
+/**
+ * The first-name rule on a record that gathers many meetings: only what came from the meetings in `clear` is looked at.
+ */
+export function scrubAlone<T>(value: T, clear: ReadonlyMap<string, { alone: Matcher }>, tally: ScrubTally): T {
+  const aloneFor = (v: unknown): Matcher | undefined => {
+    if (!v || typeof v !== 'object') return undefined
+    const of = v as Record<string, string>
+    return (clear.get(of.meeting) ?? clear.get(of.source_file) ?? clear.get(of.file))?.alone
+  }
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) {
+      return v.flatMap((el) => {
+        const alone = aloneFor(el)
+        if (!alone) return [walk(el)]
+        if (isMeetingRef(el)) return scrubDeep([el], alone, tally)
+        if (!leafMentions(el, alone)) return [el]
+        tally.removed += 1
+        return []
+      })
+    }
+    if (!v || typeof v !== 'object') return v
+    const alone = aloneFor(v)
+    if (alone) return scrubDeep(v, alone, tally)
+    return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, walk(val)]))
+  }
+  return walk(value) as T
+}
+
 export type AnyEntity = PersonEntity | AccountEntity | DealEntity
 
 const IDENTITY_KEYS = new Set(['id', 'name', 'account', 'schema_version'])
 
-/** A record without what it says of the person. `kept`: it would no longer be one, so it is as it was. */
-export function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number; kept?: true } {
+/**
+ * A record without what it says of the person. `kept`: it would no longer be one, so it is as it was. `first` takes
+ * something out before the full forms are looked for, under the same check of what is left.
+ */
+export function scrubEntity(
+  kind: EntityKind,
+  e: AnyEntity,
+  m: Matcher,
+  first: (record: AnyEntity, tally: ScrubTally) => AnyEntity = (record) => record
+): { e: AnyEntity; items: number; kept?: true } {
   const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
+  const scrubbed = scrubDeep(first(e, tally), m, tally, IDENTITY_KEYS)
   if (tallyTotal(tally) === 0) return { e, items: 0 }
   const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
   const parsed = schema.safeParse(scrubbed)

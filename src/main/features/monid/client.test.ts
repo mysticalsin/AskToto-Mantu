@@ -74,6 +74,14 @@ describe('createMonidClient', () => {
     expect(polls).toBe(2)
   })
 
+  it('says in plain words that Monid could not be reached', async () => {
+    const fetchFn = vi.fn(async (): Promise<Response> => Promise.reject(new TypeError('fetch failed')))
+    const client = createMonidClient({ apiKey: () => 'placeholder-not-a-real-key', fetchFn })
+    const wallet = await client.checkWallet()
+    expect(wallet.ok).toBe(false)
+    expect(wallet.error).toBe('Could not reach Monid.')
+  })
+
   it('surfaces 402 payment errors clearly', async () => {
     const fetchFn = vi.fn(async () => jsonResponse({ message: 'insufficient funds' }, 402))
     const client = createMonidClient({ apiKey: () => 'placeholder-not-a-real-key', fetchFn })

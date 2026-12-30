@@ -89,18 +89,21 @@ export function TimeSavedSettings({
                 step={1}
                 suffix=" min"
                 disabled={locked}
-                onChange={(v) => setAssumption({ floorMin: v })}
+                onChange={(v) => setAssumption({ floorMin: v, capMin: Math.max(v, a.capMin) })}
               />
               <TimeSavedNumberRow
                 label="Maximum credited per meeting"
-                value={a.capMin}
+                value={Math.max(a.floorMin, a.capMin)}
                 min={5}
                 max={90}
                 step={5}
                 suffix=" min"
                 disabled={locked}
-                onChange={(v) => setAssumption({ capMin: v })}
+                onChange={(v) => setAssumption({ capMin: v, floorMin: Math.min(v, a.floorMin) })}
               />
+            </div>
+            <div className="mt-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
+              The minimum stays at or below the maximum.
             </div>
             <div className="mt-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
               Currently crediting ~{saved.perMeetingAvgMin} min of write-up avoided per meeting. This is an estimate,
