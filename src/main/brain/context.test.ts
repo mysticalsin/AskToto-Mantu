@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
-import { PersonEntitySchema, AccountEntitySchema, DealEntitySchema } from '@shared/brain'
+import { PersonEntitySchema, AccountEntitySchema, DealEntitySchema, MeetingExtractionSchema } from '@shared/brain'
 
 vi.mock('electron')
 
@@ -43,9 +43,17 @@ vi.mock('./store', async (importOriginal) => {
 })
 
 import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatchKeyCacheForTests } from './context'
-import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
+import {
+  writePerson,
+  writeAccount,
+  writeDeal,
+  readIndex,
+  writeIndex,
+  writeMeetingExtraction,
+  removeMeetingExtraction
+} from './store'
 import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
-import { canonicalSourceRootId } from './inputs'
+import { canonicalSourceRootId, extractionSlug } from './inputs'
 import { brainContextFilesCurrent } from './context-dispatch'
 import { createBrainContextEnvelope } from './context-envelope'
 import { asksAboutRecentMeeting } from './meeting-notes'
@@ -572,6 +580,22 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     ''
   ].join('\n')
 
+  /** Meetings that were read and stored: their files, what was read in them and their rows in the ingest log. */
+  async function ingest(texts: Record<string, string>, root = folder, category = 'sales'): Promise<void> {
+    const sourceRootId = (await canonicalSourceRootId(root))!
+    const index = readIndex(s)
+    const ingested = { ...index.ingested }
+    for (const [file, text] of Object.entries(texts)) {
+      writeFileSync(join(root, file), text)
+      const key = root === folder ? file : `team/${basename(root)}/${file}`
+      const stored = MeetingExtractionSchema.parse({ title24: 'Synthetic', call_type: { category } })
+      await writeMeetingExtraction(s, extractionSlug(key), { ...stored, source_file: key })
+      const sourceDigest = createHash('sha256').update(text).digest('hex')
+      ingested[key] = { at: 1, ok: true, sourceRootId, sourceDigest, sourceVersion: `${Date.now()}:1` }
+    }
+    await writeIndex(s, { ...index, ingested })
+  }
+
   beforeEach(async () => {
     resetMatchKeyCacheForTests()
     folder = mkdtempSync(join(tmpdir(), 'asktoto-brain-notes-'))
@@ -580,7 +604,6 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     useStorageForTests()
     configureMeetingSpeechReadLimitBytes(1024 * 1024)
     s = settingsFor(folder)
-    writeFileSync(join(folder, FILE), SAVED)
     const rootId = (await canonicalSourceRootId(folder))!
     const meeting = { file: FILE, date: '2026-06-01', title: 'Northwind pilot', sourceRootId: rootId }
     await writeAccount(
@@ -589,12 +612,7 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
       AccountEntitySchema.parse({ id: 'northwind', name: 'Northwind', meetings: [meeting] })
     )
     await settleBrainWritesForTests()
-    const index = readIndex(s)
-    const sourceDigest = createHash('sha256').update(SAVED).digest('hex')
-    await writeIndex(s, {
-      ...index,
-      ingested: { [FILE]: { at: 1, ok: true, sourceRootId: rootId, sourceDigest } }
-    })
+    await ingest({ [FILE]: SAVED })
   })
   afterEach(async () => {
     await settleBrainWritesForTests()
@@ -633,25 +651,12 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
   })
 
   it('reads at most the three newest meetings and never a confidential one', async () => {
-    const rootId = (await canonicalSourceRootId(folder))!
-    const ingested: Record<string, unknown> = {}
-    for (const day of [1, 2, 3, 4, 5]) {
-      const file = `2026-07-0${day}_100000-sync.md`
-      const text = [
-        '---',
-        `title: Sync ${day}`,
-        `date: 2026-07-0${day}`,
-        ...(day === 5 ? ['confidential: true'] : []),
-        '---',
-        '## Decisions',
-        `- Decision number ${day}`,
-        ''
-      ].join('\n')
-      writeFileSync(join(folder, file), text)
-      const sourceDigest = createHash('sha256').update(text).digest('hex')
-      ingested[file] = { at: day, ok: true, sourceRootId: rootId, sourceDigest }
-    }
-    await writeIndex(s, { ...readIndex(s), ingested: ingested as ReturnType<typeof readIndex>['ingested'] })
+    const days = [1, 2, 3, 4, 5].map((day) => {
+      const flag = day === 5 ? 'confidential: true\n' : ''
+      const head = `---\ntitle: Sync ${day}\ndate: 2026-07-0${day}\n${flag}---\n`
+      return [`2026-07-0${day}_100000-sync.md`, `${head}## Decisions\n- Decision number ${day}\n`]
+    })
+    await ingest(Object.fromEntries(days))
     const asked = typed('Sum up my recent calls')
     const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
     expect(block.match(/Decision number \d/g)).toEqual(['Decision number 4', 'Decision number 3', 'Decision number 2'])
@@ -659,17 +664,8 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
 
   it('never takes a team folder meeting for the last meeting', async () => {
     const team = mkdtempSync(join(tmpdir(), 'asktoto-team-notes-'))
-    const file = '2026-07-09_100000-colleague.md'
     const text = '---\ntitle: Colleague sync\n---\n## Decisions\n- Colleague decision\n'
-    writeFileSync(join(team, file), text)
-    const sourceRootId = (await canonicalSourceRootId(team))!
-    const sourceDigest = createHash('sha256').update(text).digest('hex')
-    const index = readIndex(s)
-    const key = `team/${basename(team)}/${file}`
-    await writeIndex(s, {
-      ...index,
-      ingested: { ...index.ingested, [key]: { at: 2, ok: true, sourceRootId, sourceDigest } }
-    })
+    await ingest({ '2026-07-09_100000-colleague.md': text }, team)
     const asked = typed('What was decided in my last meeting?')
     const shared = { ...s, teamTranscriptFolders: [team] }
     const { block } = await buildBrainContextWithSources(shared, asked.prompt, 8000, asked)
@@ -679,16 +675,8 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
   })
 
   it('does not take a note without a time stamp, rewritten today, for one of the last meetings', async () => {
-    const sourceRootId = (await canonicalSourceRootId(folder))!
-    const ingested: Record<string, unknown> = {}
     const names = ['old-note.md', ...[1, 2, 3].map((day) => `2026-07-0${day}_100000-sync.md`)]
-    for (const [at, file] of names.entries()) {
-      const text = `## Decisions\n- Decision in ${file}\n`
-      writeFileSync(join(folder, file), text)
-      const sourceDigest = createHash('sha256').update(text).digest('hex')
-      ingested[file] = { at, ok: true, sourceRootId, sourceDigest, sourceVersion: `${Date.now()}:1` }
-    }
-    await writeIndex(s, { ...readIndex(s), ingested: ingested as ReturnType<typeof readIndex>['ingested'] })
+    await ingest(Object.fromEntries(names.map((file) => [file, `## Decisions\n- Decision in ${file}\n`])))
     const asked = typed('Sum up my recent calls')
     const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
     expect(block).toContain('Decision in 2026-07-01_100000-sync.md')
@@ -696,22 +684,25 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
   })
 
   it('during a call, a name said aloud does not stand in for one the question names', async () => {
-    const file = '2026-07-02_100000-internal.md'
     const text = '---\ntitle: Internal sync\n---\n## Decisions\n- Freeze the scope\n'
-    writeFileSync(join(folder, file), text)
-    const sourceRootId = (await canonicalSourceRootId(folder))!
-    const sourceDigest = createHash('sha256').update(text).digest('hex')
-    const index = readIndex(s)
-    await writeIndex(s, {
-      ...index,
-      ingested: { ...index.ingested, [file]: { at: 2, ok: true, sourceRootId, sourceDigest } }
-    })
+    await ingest({ '2026-07-02_100000-internal.md': text })
     const lookup = 'What was decided in my last meeting?\nThem: Northwind wants a date.'
     const asked = { ...typed(lookup), routeOn: 'What was decided in my last meeting?' }
     const hit = await buildBrainContextWithSources(s, lookup, 8000, asked)
     expect(hit.block).toContain('Freeze the scope')
     expect(hit.block.match(/Budget of 120,000 euros/g)).toHaveLength(1)
     expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+  })
+
+  it('never takes an interview for the last meeting, nor one of which nobody can say what it was', async () => {
+    const text = '---\ntitle: First talk\n---\n## Decisions\n- Invite to a second round\n'
+    await ingest({ '2026-07-09_100000-first-talk.md': text }, folder, 'recruiting')
+    const asked = typed('What was decided in my last meeting?')
+    const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(block).toContain('Budget of 120,000 euros')
+    expect(block).not.toContain('second round')
+    removeMeetingExtraction(s, extractionSlug(FILE))
+    expect((await buildBrainContextWithSources(s, asked.prompt, 8000, asked)).block).toBe('')
   })
 
   it('reads no meeting for words the owner did not type', async () => {

@@ -1,15 +1,19 @@
 import { basename, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { BrainIndex, MeetingRef } from '@shared/brain'
+import { isSalesReadable } from '@shared/call-type-visibility'
 import { readMeetingFields } from '../features/meetings/meeting-document'
 import { resolveMeetingsFolder } from '../transcripts'
 import { parseRecapMarkdown } from '../transcripts-recap'
 import { extractRecapBody } from './deterministic-extraction'
-import { APP_NOTE_FILE, readSourceText } from './inputs'
+import { APP_NOTE_FILE, extractionSlug, readSourceText } from './inputs'
+import { loadMeetingExtraction } from './store'
 
 /** The most recent meetings of the named people and companies that are read, and what one may add. */
 const MAX_NOTE_MEETINGS = 3
 const MAX_NOTE_CHARS = 1200
+/** How many of the newest meetings are looked at to find those three. */
+const MAX_LOOKED_AT = 12
 
 /** A saved line usually brings its own full stop: without this the joined note reads "signed.. Next". */
 const bare = (text: string): string => text.replace(/[\s.;]+$/, '')
@@ -116,7 +120,7 @@ function heldAt(key: string, sourceVersion: string | undefined): string {
 /** Stamped meetings first: rewriting an older note without a stamp must not make it the last meeting. */
 const rank = (ref: { file: string; date: string }): string => `${Number(STAMPED.test(basename(ref.file)))}${ref.date}`
 
-/** One not read yet, changed since or confidential is not among them: none may pass for the last one unsaid. */
+/** One not read yet, changed since, confidential or an interview is not among them: none may pass for the last one unsaid. */
 export const NEWEST_MAY_BE_MISSING =
   'Recent meetings whose notes could be read. The latest meeting may be missing from them: give the date of each one you use.'
 
@@ -135,21 +139,28 @@ export async function newestForQuestion(
 }
 
 /**
- * The notes of the newest meetings that are not confidential, each with the reference that proves it at send time.
- * Only meetings the ingest log has a receipt for, so nothing is sent that cannot be proved.
+ * The notes of the newest meetings that are neither confidential nor an interview, each with the reference that proves it
+ * at send time. Only meetings the ingest log has a receipt for, so nothing is sent that cannot be proved.
  */
 async function newestMeetingNotes(
   s: Settings,
   receipts: BrainIndex['ingested'],
   confidential: ReadonlySet<string>
 ): Promise<Array<{ ref: MeetingRef; line: string }>> {
-  const newest = Object.entries(receipts)
+  const candidates = Object.entries(receipts)
     .filter(([, r]) => r.ok && !r.skipped && r.sourceDigest && r.sourceRootId)
     // A team folder holds colleagues' meetings: "my last meeting" is never one of them.
     .filter(([file]) => !file.startsWith('team/') && !confidential.has(file) && !APP_NOTE_FILE.test(basename(file)))
     .map(([file, r]) => ({ file, date: heldAt(file, r.sourceVersion), title: '', sourceRootId: r.sourceRootId }))
     .sort((a, b) => rank(b).localeCompare(rank(a)))
-    .slice(0, MAX_NOTE_MEETINGS)
+    .slice(0, MAX_LOOKED_AT)
+  const newest: typeof candidates = []
+  for (const ref of candidates) {
+    // The ingest log does not say what kind of call a stored one was. An interview stays in a context of its own.
+    const stored = await loadMeetingExtraction(s, extractionSlug(ref.file))
+    if (stored && isSalesReadable(stored)) newest.push(ref)
+    if (newest.length === MAX_NOTE_MEETINGS) break
+  }
   const notes = await Promise.all(
     newest.map(async (ref) => ({ ref, line: (await meetingNotesLines(s, [ref], receipts))[0] ?? '' }))
   )
