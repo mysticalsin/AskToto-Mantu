@@ -75,6 +75,15 @@ describe('DataRightsSection export while signed out', () => {
   })
 })
 
+describe('DataRightsSection export with something left out', () => {
+  it('does not claim that what was left out is only not downloaded', async () => {
+    toto.dataRights.exportData.mockResolvedValue({ ok: true, records: 2, skipped: 1 } as never)
+    const mounted = pressExport()
+    await mounted.settle()
+    expect(mounted.text()).toContain('Exported 2 items. 1 could not be included. manifest.json in the export says why.')
+  })
+})
+
 describe('DataRightsSection export when the dialog chain fails', () => {
   it('shows a clear error and leaves Export, never an endless Exporting label', async () => {
     toto.dataRights.exportData.mockRejectedValue(new Error('save dialog did not open'))

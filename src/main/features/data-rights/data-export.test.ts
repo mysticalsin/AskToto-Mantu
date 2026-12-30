@@ -116,3 +116,38 @@ describe('data export (G82)', () => {
     expect(await createDataExport(failed.deps)()).toEqual({ ok: false, reason: 'unavailable' })
   })
 })
+
+describe('voice memos in the export', () => {
+  it('writes them with the other records', async () => {
+    const { deps, requests } = build({
+      voiceMemos: async () => [
+        {
+          store: 'metis-workflows',
+          name: 'memo-1',
+          sourceId: 'src3',
+          origin: 'user-typed',
+          modifiedAt: 9,
+          text: '{"transcript":"synthetic memo"}'
+        }
+      ]
+    })
+    await createDataExport(deps)()
+    const memo = requests[0]!.entries.find((e) => e.name === 'metis-workflows-0001.json')
+    expect(memo?.bytes.toString('utf8')).toBe('{"transcript":"synthetic memo"}')
+  })
+
+  it('names a memo file that cannot be opened and still writes the rest', async () => {
+    const { deps, requests } = build({
+      voiceMemos: async () => {
+        throw new Error('cannot open')
+      }
+    })
+    expect(await createDataExport(deps)()).toEqual({ ok: true, records: 3, skipped: 2 })
+    const manifest = JSON.parse(requests[0]!.entries.find((e) => e.name === 'manifest.json')!.bytes.toString('utf8'))
+    expect(manifest.skipped).toContainEqual({
+      store: 'metis-workflows',
+      name: 'voice-memos.json',
+      reason: 'unreadable'
+    })
+  })
+})

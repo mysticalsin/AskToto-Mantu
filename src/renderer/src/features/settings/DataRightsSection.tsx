@@ -80,7 +80,7 @@ export function DataRightsSection(): JSX.Element {
       if (result.cancelled) return setMessage('Cancelled. Nothing was exported.')
       setMessage(
         `Exported ${result.records} item${result.records === 1 ? '' : 's'}.` +
-          (result.skipped > 0 ? ` ${result.skipped} not downloaded to this device were skipped.` : '')
+          (result.skipped > 0 ? ` ${result.skipped} could not be included. manifest.json in the export says why.` : '')
       )
     } catch {
       setMessage(refusalText('unavailable'))

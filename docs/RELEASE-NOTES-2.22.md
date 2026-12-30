@@ -314,6 +314,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - On a computer enrolled with the Operator service, a report that was sent or queued no longer also opens a mail draft.
 
+- "Export my data" includes the voice memos, and names their file when it cannot be opened.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).
