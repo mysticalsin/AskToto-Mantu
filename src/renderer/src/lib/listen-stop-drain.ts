@@ -1,6 +1,17 @@
 import type { ListenAudioChannel } from './listen-audio-channels'
 import { BEHIND_MSG, FULL_MSG, MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
-import { CLOUD_LANGUAGE_NEXT_START_MSG, ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
+import { isWindows } from './keys'
+import {
+  CLOUD_LANGUAGE_NEXT_START_MSG,
+  MEETING_AUDIO_OFF_NOTE,
+  MIC_LOST_MSG,
+  MIC_RECOVERY_FAILED_MSG,
+  MIC_UNAVAILABLE_NOTE,
+  ON_DEVICE_FALLBACK_NOTE,
+  RUNTIME_FALLBACK_NOTE,
+  THEM_LOST_MSG,
+  THEM_SILENT_MSG
+} from './listen-notes'
 
 export type StopDrainOutcome = 'drained' | 'aborted' | 'revoked'
 export type StopDrainCallback = (outcome: StopDrainOutcome) => void
@@ -96,13 +107,34 @@ const NOT_A_PROBLEM = new Set([
   CLOUD_LANGUAGE_NEXT_START_MSG
 ])
 
+export const MIC_WAS_UNAVAILABLE =
+  'Nothing was transcribed because the microphone could not be opened. Allow microphone access for Métis, then start Listen again.'
+const MIC_WAS_LOST =
+  'Nothing was transcribed because microphone input stopped. Check your microphone, then start Listen again.'
+const NOT_HEARD = `Nothing was heard. Check the call volume and that ${
+  isWindows ? 'the meeting plays through your default output device' : 'Screen Recording is on'
+}, then start Listen again.`
+
+// A note about a capture that is running is written for that moment. After Stop it is said as what happened.
+const AFTER_STOP = new Map([
+  [THEM_SILENT_MSG, NOT_HEARD],
+  [THEM_LOST_MSG, NOT_HEARD],
+  [MEETING_AUDIO_OFF_NOTE, 'Nothing was heard. Meeting audio was off, so only your microphone was used.'],
+  [MIC_UNAVAILABLE_NOTE, MIC_WAS_UNAVAILABLE],
+  [MIC_LOST_MSG, MIC_WAS_LOST],
+  [MIC_RECOVERY_FAILED_MSG, MIC_WAS_LOST]
+])
+
 // Listen's own reason, mirrored for Review, which is not handed Listen's state.
 let speechProblem: string | null = null
 const speechProblemListeners = new Set<() => void>()
 
 export function publishSpeechProblem(error: string | null, modelFailed: boolean): void {
-  const shown = error && !NOT_A_PROBLEM.has(error) ? error : null
-  const next = shown ?? (modelFailed ? MODEL_FAILED_STOP_MSG : null)
+  // A stop warning can follow the live note in the same text: the warning is then the reason.
+  const [live, past] = [...AFTER_STOP].find(([note]) => error?.startsWith(note)) ?? ['', null]
+  const rest = error?.slice(live.length).trim()
+  const shown = rest && !NOT_A_PROBLEM.has(rest) ? rest : null
+  const next = shown ?? (modelFailed ? MODEL_FAILED_STOP_MSG : past)
   if (next === speechProblem) return
   speechProblem = next
   for (const listener of speechProblemListeners) listener()

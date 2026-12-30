@@ -3,6 +3,8 @@
 ## What the person sees
 
 - Stop opens the review page. The summary is written there.
+- When nothing was transcribed, the summary says why in the past tense and what to do next, never with a notice meant
+  for a running meeting. When the microphone could not be opened it offers "Open Microphone settings".
 - Typing a question, pressing Escape or opening History, Settings, Intelligence or Agenda does not cut the
   summary. It is written into its meeting's file when it ends.
 - Closing the summary, or the shortcut for a new chat, while the transcript is still finishing only leaves the page, as

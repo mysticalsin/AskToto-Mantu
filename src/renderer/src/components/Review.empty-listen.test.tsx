@@ -10,6 +10,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { AnswerState } from '../lib/ask-types'
+import {
+  MEETING_AUDIO_OFF_NOTE,
+  MIC_LOST_MSG,
+  MIC_UNAVAILABLE_NOTE,
+  THEM_LOST_MSG,
+  THEM_SILENT_MSG
+} from '../lib/listen-notes'
+import { publishSpeechProblem, readSpeechProblem } from '../lib/listen-stop-drain'
 import { NavigationGuardService } from '../lib/navigation-guard'
 import { Review } from './Review'
 
@@ -970,5 +978,42 @@ describe('Review Generate and Save when the listen has speech', () => {
     expect(shown(enabledNamed(host, 'Retry'))).toBe(false)
     expect(host.textContent).toContain('Coaching stopped.')
     expect(onRetry).not.toHaveBeenCalled()
+  })
+})
+
+// What Listen said while it ran is not why the finished meeting is empty: after Stop it is said in the past tense.
+describe('Review after Stop, when a live note was the last thing Listen said', () => {
+  afterEach(() => publishSpeechProblem(null, false))
+
+  it.each([
+    [THEM_SILENT_MSG, /^Nothing was heard\. Check the call volume/],
+    [MEETING_AUDIO_OFF_NOTE, /^Nothing was heard\. Meeting audio was off/],
+    [THEM_LOST_MSG, /^Nothing was heard\. Check the call volume/],
+    [MIC_LOST_MSG, /^Nothing was transcribed because microphone input stopped/]
+  ])('%s is not shown as the reason', async (note, past) => {
+    publishSpeechProblem(note, false)
+    const host = await mount(review({ lines: [], onSave: () => undefined, onDiscard: () => undefined }))
+    expect(host.textContent).not.toContain(note)
+    expect(readSpeechProblem()).toMatch(past)
+    expect(host.textContent).toContain(readSpeechProblem()!)
+    expect(named(host, 'Save')?.getAttribute('title')).toBe(readSpeechProblem())
+  })
+
+  it('says the microphone could not be opened and offers its settings', async () => {
+    publishSpeechProblem(MIC_UNAVAILABLE_NOTE, false)
+    const host = await mount(review({ lines: [] }))
+    const open = vi.fn(async () => undefined)
+    Object.assign((globalThis as unknown as { window: { toto: object } }).window.toto, { openPermissionSettings: open })
+    expect(host.textContent).toContain('Nothing was transcribed because the microphone could not be opened.')
+    expect(host.textContent).not.toContain('Listening to system audio only')
+    await act(async () => {
+      named(host, 'Open Microphone settings')?.click()
+    })
+    expect(open).toHaveBeenCalledWith('microphone')
+  })
+
+  it('keeps a real failure that was added to a live note', async () => {
+    publishSpeechProblem(`${THEM_SILENT_MSG} About 3 seconds of speech could not be transcribed.`, false)
+    expect(readSpeechProblem()).toBe('About 3 seconds of speech could not be transcribed.')
   })
 })
