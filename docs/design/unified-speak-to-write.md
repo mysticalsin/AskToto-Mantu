@@ -26,6 +26,9 @@ Unify speech-to-text and dictation into a single user-facing feature ("Speak to 
    - Added an optional `onReportIssue` toolbar control (`data-bar-report-issue`, `aria-label="Report issue"`) wired in `BarContainer.tsx` to `requestReporter('bug')` and opening `Settings > About`.
    - Centered the `ModePicker` popover horizontally under the Métis bar (`left: 50%`, `left-1/2 -translate-x-1/2`, `max-w-[calc(100%-16px)]`) instead of anchoring to the left Mode icon so every mode option remains centered and unclipped.
 
+4. **Quick voice memo (History, `ConnectedQuickVoiceMemo.tsx`, `QuickVoiceMemoButton.tsx`)**
+   - After Stop the button says "Transcribing…" with a spinner until the memo is saved, then "Voice memo saved".
+
 ## Design tokens and invariants
 
 - Zero raw hex or RGB literals in TSX/CSS; all styles use existing semantic tokens from `tokens.css` and `ask-widget.css`.

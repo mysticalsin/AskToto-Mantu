@@ -18,6 +18,7 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
   const [status, setStatus] = useState<BarSpeakToWriteState>('idle')
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const incompleteRef = useRef(false)
   const durationRef = useRef(0)
   const startedAtRef = useRef<number | null>(null)
@@ -40,6 +41,8 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
         .split(/[.!?\n]/)[0]
         ?.trim()
         .slice(0, 60) || 'Voice memo'
+    // The recorder is idle by now, so the write needs its own flag for the button to stay busy.
+    setSaving(true)
     try {
       const created = await createMemo({
         title,
@@ -62,6 +65,8 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
       setNotice(null)
       setErrorMessage('Could not save voice memo.')
       return false
+    } finally {
+      setSaving(false)
     }
   }, [])
 
@@ -148,10 +153,12 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
     }
   }, [persistTranscript])
 
+  const busy = status === 'transcribing' || saving
   return (
     <QuickVoiceMemoButton
       recording={status === 'listening'}
-      disabled={disabled || status === 'transcribing'}
+      disabled={disabled || busy}
+      transcribing={busy}
       errorMessage={errorMessage}
       notice={notice}
       onStartRecording={async () => {
