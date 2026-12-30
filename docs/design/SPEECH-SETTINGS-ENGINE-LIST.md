@@ -28,6 +28,7 @@ use can carry it.
 | Cohere | cannot run here | switched off, with the reason |
 | Cohere | downloading / installed / not installed | Downloading (%) / Installed offline / Downloads when you choose it |
 | Apple Speech | Windows | switched off, Only on a Mac |
+| "Transcription engine" list | Cohere cannot run here | the Cohere entry is switched off, "not available on this computer" |
 | "Speech on this computer" | the model a meeting would run | In use |
 | "Speech on this computer" | the chosen model, on this computer, but not run now (cloud speech or pinned language) | Selected |
 

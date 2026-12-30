@@ -88,6 +88,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   address. A short key is taken too.
 - Changing the address of your own endpoint asks before the saved key is removed, and the address field stays.
 - "Backups & limits" lists a provider's limit as soon as it is hit.
+- The speech engine list no longer offers Cohere Transcribe on a computer that cannot run it.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 
