@@ -11,6 +11,7 @@ import { CustomEndpointField } from './CustomEndpointField'
 import { MonidPrepSection } from './MonidPrepSection'
 import { TimeSavedSettings } from './TimeSavedSettings'
 import { CustomInstructionsSection } from './CustomInstructionsSection'
+import { DustSetup } from './DustSetup'
 import { OperatorUrlField } from './OperatorUrlField'
 import { ProfileEditor } from './ProfileEditor'
 import { ShowOnDisplay } from './ShowOnDisplay'
@@ -137,6 +138,22 @@ describe('a control locked by the company says so', () => {
       />
     )
     expect(said(keys([key]))).toBeGreaterThan(said(keys([])))
+    vi.unstubAllGlobals()
+  })
+
+  it('Dust thinking agent', () => {
+    vi.stubGlobal('window', { toto: {} })
+    const setup = (managedKeys: string[]) => (
+      <DustSetup
+        settings={settings(managedKeys)}
+        patch={nothing}
+        saveKey={async () => undefined}
+        recoverEncryptedProfile={async () => ({ ok: true }) as never}
+        clearKey={async () => undefined}
+        active
+      />
+    )
+    expect(said(setup(['providerModelsThinking'])) - said(setup([]))).toBe(1)
     vi.unstubAllGlobals()
   })
 
