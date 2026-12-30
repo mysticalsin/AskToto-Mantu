@@ -40,15 +40,12 @@ describe('gap 7: Import meetings always ends in a visible state', () => {
     expect(fn.indexOf('setNotice(PICKER_OPEN_NOTICE)')).toBeGreaterThan(-1)
     expect(fn.indexOf('setNotice(PICKER_OPEN_NOTICE)')).toBeLessThan(fn.indexOf('importAudioPick()'))
     expect(fn).toMatch(/if \(picked\.cancelled\) \{\s*setNotice\(PICKER_CANCELLED_NOTICE\)/)
-    expect(read('RecallView.tsx')).toMatch(/notice=\{importNotice\}/)
-  })
-
-  it('keeps the button busy until the picked files are looked at, and says that they are', () => {
-    // A cloud file is downloaded while it is looked at, after the file window has closed.
+    const view = read('RecallView.tsx')
+    expect(view).toMatch(/notice=\{importNotice\}/)
+    // A cloud file is downloaded while it is looked at: the notice stays true then, and a second press does nothing.
     expect(PICKER_OPEN_NOTICE).toContain('checks each one')
-    const fn = read('useImportQueue.ts').slice(read('useImportQueue.ts').indexOf('const importAudio = useCallback'))
     expect(fn).toMatch(/if \(picking\.current\) return/)
-    expect(read('RecallView.tsx')).toMatch(/disabled=\{importPolicyBlocked \|\| importBusy\}/)
+    expect(view).toMatch(/disabled=\{importPolicyBlocked \|\| importBusy\}/)
   })
 })
 
