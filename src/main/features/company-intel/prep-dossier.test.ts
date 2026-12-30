@@ -1,6 +1,6 @@
 import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IntelBriefSchema, type IntelBrief } from '@shared/live-coach/company-intel'
 import { useStorageForTests } from '../../infra/storage/meetings-storage'
@@ -455,5 +455,23 @@ describe('research is not history', () => {
     vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000))
 
     expect(await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })).toBeNull()
+  })
+
+  it('takes a meeting from a team folder too, and asks for it under the key the memory holds', async () => {
+    const own = await makeTempMeetingsDir()
+    const team = await makeTempMeetingsDir()
+    await writeFile(join(team, '2026-12-01_100000-a.md'), '# Team review\nContoso came up.', 'utf8')
+    const mayRead = vi.fn(async () => true)
+
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Contoso',
+      brief: null,
+      meetingsRoot: own,
+      teamRoots: [team],
+      mayRead
+    })
+
+    expect(enriched?.dossier?.memoryContext.map((m) => m.title)).toEqual(['Team review'])
+    expect(mayRead).toHaveBeenCalledWith(`team/${basename(team)}/2026-12-01_100000-a.md`)
   })
 })

@@ -430,6 +430,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
       // Saved meetings are read here for a briefing: only what the memory stored for sales use, redacted.
       const meetingRead = {
         meetingsRoot,
+        teamRoots: settings?.teamTranscriptFolders,
         ...(settings ? { mayRead: (file: string) => isStoredForSales(settings, file) } : {}),
         ...(settings?.redactSensitive && callDeps?.redactSecrets
           ? { redact: (text: string) => callDeps.redactSecrets(text) }

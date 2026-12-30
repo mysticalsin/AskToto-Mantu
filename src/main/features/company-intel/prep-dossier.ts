@@ -5,7 +5,7 @@
  * grounding checks and zero-throw fallback.
  */
 import { readdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   shortDate,
   type IntelBrief,
@@ -26,6 +26,8 @@ import { readMeetingFields } from '../meetings/meeting-document'
 /** How the saved meetings are read for one lookup. */
 export interface PrepMeetingRead {
   meetingsRoot?: string | null
+  /** The team transcript folders the person reads. */
+  teamRoots?: readonly string[]
   /** False for a meeting that this reader may not use (a recruiting call, or one the memory did not store). */
   mayRead?: (file: string) => Promise<boolean>
   /** The company's redaction, when it is on. */
@@ -180,29 +182,50 @@ function notesSummary(raw: string): string {
   return plain.join(' ') || NO_NOTES
 }
 
-/** The saved meetings of the open account, newest first. Nothing else is a past conversation. */
-async function listMeetingFiles(dir: string): Promise<string[]> {
+/** A saved meeting and the key the memory holds it under. */
+interface MeetingFile {
+  root: string
+  name: string
+  key: string
+}
+
+async function meetingNames(dir: string, own: boolean): Promise<string[]> {
   try {
     const entries = await readdir(dir, { withFileTypes: true })
-    const dated = (name: string): string => FILENAME_DATE_RE.exec(name)?.[1] ?? ''
     return entries
       .filter((entry) => {
         const lower = entry.name.toLowerCase()
         if (!entry.isFile() || !lower.endsWith('.md')) return false
-        return !lower.startsWith(DRAFT_PREFIX) && !IGNORED_MD.has(lower) && isOpenAccountName(entry.name)
+        // The account mark is the person's own folder's: a colleague's file names are not theirs.
+        return !lower.startsWith(DRAFT_PREFIX) && !IGNORED_MD.has(lower) && (!own || isOpenAccountName(entry.name))
       })
       .map((entry) => entry.name)
-      .sort((a, b) => dated(b).localeCompare(dated(a)) || b.localeCompare(a))
-      .slice(0, MAX_MEETING_SCAN_FILES)
   } catch {
     return []
   }
 }
 
+/** The saved meetings of the open account and of its team folders, newest first. Nothing else is a past conversation. */
+async function listMeetingFiles(root: string, teamRoots: readonly string[]): Promise<MeetingFile[]> {
+  const lists = await Promise.all(
+    [root, ...teamRoots.filter(Boolean)].map(async (dir, i) =>
+      (await meetingNames(dir, i === 0)).map((name) => ({
+        root: dir,
+        name,
+        key: i === 0 ? name : `team/${basename(dir) || 'team'}/${name}`
+      }))
+    )
+  )
+  const dated = (file: MeetingFile): string => FILENAME_DATE_RE.exec(file.name)?.[1] ?? ''
+  return lists
+    .flat()
+    .sort((a, b) => dated(b).localeCompare(dated(a)) || b.name.localeCompare(a.name))
+    .slice(0, MAX_MEETING_SCAN_FILES)
+}
+
 /** One meeting about the company, read the same way whether it is saved encrypted or not. */
 async function readMeetingMemory(
-  root: string,
-  name: string,
+  { root, name, key }: MeetingFile,
   pattern: RegExp,
   read: PrepMeetingRead
 ): Promise<PrepMemoryItem | null> {
@@ -215,7 +238,7 @@ async function readMeetingMemory(
     const parsed = parseMarkdownDocument(decoded.text, name)
     if (parsed.confidential) return null
     if (!pattern.test(parsed.title) && !pattern.test(name) && !pattern.test(parsed.body)) return null
-    if (read.mayRead && !(await read.mayRead(name))) return null
+    if (read.mayRead && !(await read.mayRead(key))) return null
     const redact = read.redact ?? ((text: string) => text)
     return {
       title: redact(parsed.title),
@@ -248,13 +271,13 @@ export async function findLocalMemoryContext(input: PrepMeetingRead & { company:
   const root = input.meetingsRoot?.trim()
   if (cleanCompany.length < 2 || !root) return []
   const pattern = companyPattern(cleanCompany)
-  const files = await listMeetingFiles(root)
+  const files = await listMeetingFiles(root, input.teamRoots ?? [])
   const deadline = Date.now() + MAX_SCAN_MS
 
   const found: PrepMemoryItem[] = []
   for (let i = 0; i < files.length && found.length < MAX_MEMORY_ITEMS; i += READ_CONCURRENCY) {
     const batch = files.slice(i, i + READ_CONCURRENCY)
-    const read = await mapLimited(batch, READ_CONCURRENCY, (name) => readMeetingMemory(root, name, pattern, input))
+    const read = await mapLimited(batch, READ_CONCURRENCY, (file) => readMeetingMemory(file, pattern, input))
     found.push(...read.filter((item): item is PrepMemoryItem => item !== null))
     if (Date.now() > deadline) break
   }
