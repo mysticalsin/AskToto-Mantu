@@ -264,7 +264,7 @@ export async function recallRead(
   // for a transcript or Retention for a managed summary-only meeting). A transcript recap may legitimately
   // contain a user-authored “## Retention” subsection, so that heading is never a generic boundary. The
   // recap markdown itself starts with its own "## Overview:" heading (RECAP_PROMPT's format), so stopping at
-  // any "## " would capture nothing — the end must target the real sibling section specifically. Done as a plain
+  // any "## " would capture nothing: the end must target the real sibling section specifically. Done as a plain
   // slice + a second, END-only regex rather than one combined lookahead: with the /m flag (needed for the "^"
   // start anchors), "$" matches before ANY newline, so a "\s*$" fallback there stops at the first line.
   let recapText = text
