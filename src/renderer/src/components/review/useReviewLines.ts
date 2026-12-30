@@ -5,8 +5,13 @@ import { certainOwners } from '@shared/recap-certain-owners'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { recapOwnTitle } from '@shared/mode-recap'
 import { useCarefulPass } from './useCarefulPass'
-import type { EditedRecap } from './review-recap'
 import { recapOwed, recapWritten, takeLandedRecap } from '../../lib/recap-write-coordinator'
+
+/**
+ * An in-place recap edit that was saved, paired with the recap text it replaced. `renamed`: only a speaker rename made
+ * this copy, so it holds no edit of the person's.
+ */
+export type EditedRecap = { base: string; text: string; renamed?: boolean }
 
 /** Names reach a saved meeting after Stop (voices are told apart then, sometimes minutes later). */
 export const NAME_READ_DELAYS_MS = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000, 900_000, 1_800_000]

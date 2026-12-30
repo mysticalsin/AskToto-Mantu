@@ -3,14 +3,12 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import { Markdown } from '../Markdown'
 import { ModeRecapView, modeRecapSections } from '../ModeRecap'
 import { setRecapActionDone, stripHiddenRecapSections, updateRecapTagsInMarkdown } from '../recap-section-parser'
-import { draftWithFileOwners } from './useReviewLines'
+import { draftWithFileOwners, type EditedRecap } from './useReviewLines'
 export { updateRecapTagsInMarkdown }
 
 export const INCOMPLETE_RECAP_COPY = 'This summary may be incomplete. Review it before using it, or retry.'
 
-/** An in-place recap edit that was saved, paired with the recap text it replaced. */
-/** `renamed`: only a speaker rename made this copy, so it holds no edit of the person's. */
-export type EditedRecap = { base: string; text: string; renamed?: boolean }
+export type { EditedRecap }
 
 /** The recap markdown every consumer reads (Markdown render, Copy Summary, Export JSON/PDF, CRM payload),
  *  so an edit reflects everywhere at once. The in-place copy of a saved edit stands only while App is
