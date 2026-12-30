@@ -329,4 +329,20 @@ describe('connectPipedreamAppPlugAndPlay', () => {
     expect(res.ok).toBe(false)
     expect(openExternal).not.toHaveBeenCalled()
   })
+
+  it('says Pipedream cannot be reached, without the network error code', async () => {
+    for (const code of ['net::ERR_NAME_NOT_RESOLVED', 'fetch failed']) {
+      const res = await connectPipedreamAppPlugAndPlay({
+        appSlug: 'notion',
+        openExternal: vi.fn(),
+        fetchImpl: vi.fn(async () => {
+          throw new TypeError(code)
+        }) as unknown as typeof fetch,
+        readSecret: () => '',
+        writeSecret: vi.fn(),
+        probeMcp: vi.fn()
+      })
+      expect(res).toMatchObject({ ok: false, error: 'Could not reach Pipedream. Check your connection and try again.' })
+    }
+  })
 })

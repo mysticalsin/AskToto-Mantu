@@ -17,6 +17,7 @@ import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
 import { SpeechModelCards } from './SpeechModelCards'
 import { SpeechModelCatalog } from './SpeechModelCatalog'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
+import { useSpeechTierState } from './speech-tier-store'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
   Partial<Pick<PublicSettings, 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
@@ -34,6 +35,8 @@ export function OnDeviceSpeechSettings({
   bundled: boolean
 }): JSX.Element {
   const speech = useSpeechBackup(bridge)
+  // The same verdict as the Cohere card above: a model that cannot run here cannot be chosen in the list either.
+  const cohereCannotRun = useSpeechTierState()?.cohere?.available === false
   const [models, setModels] = useState<readonly SpeechModelCard[]>([])
   // Main's answer: a package of any kind can be without Parakeet.
   const parakeetReady = models.some(
@@ -94,7 +97,9 @@ export function OnDeviceSpeechSettings({
         >
           <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
-          <option value="cohere">Cohere Transcribe 2 · 14 languages</option>
+          <option value="cohere" disabled={cohereCannotRun}>
+            Cohere Transcribe 2 · {cohereCannotRun ? 'not available on this computer' : '14 languages'}
+          </option>
           <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
             {appleSpeechOption(isWindows).label}
           </option>

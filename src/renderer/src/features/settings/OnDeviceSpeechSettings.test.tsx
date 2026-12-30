@@ -79,3 +79,26 @@ describe('the Parakeet card in a full package before main has answered', () => {
     expect(card).not.toContain('>In use<')
   })
 })
+
+describe('Cohere in the engine list', () => {
+  it('cannot be chosen on a computer that cannot run it, and says so', async () => {
+    vi.resetModules()
+    vi.doMock('./speech-tier-store', async () => ({
+      ...(await vi.importActual<typeof import('./speech-tier-store')>('./speech-tier-store')),
+      useSpeechTierState: () => ({ status: 'ready', progress: 1, cohere: { available: false, status: 'idle' } })
+    }))
+    const { OnDeviceSpeechSettings } = await import('./OnDeviceSpeechSettings')
+    const html = renderToStaticMarkup(
+      createElement(OnDeviceSpeechSettings, {
+        settings: { asrEngine: 'parakeet', asrQuality: 'best', managedKeys: [] },
+        patch: () => undefined,
+        bridge,
+        bundled: true
+      })
+    )
+    vi.doUnmock('./speech-tier-store')
+    const option = html.match(/<option\b[^>]*value="cohere"[^>]*>[^<]*<\/option>/)?.[0] ?? ''
+    expect(option).toContain('not available on this computer')
+    expect(option).toMatch(/\sdisabled(?:=|>|\s)/)
+  })
+})

@@ -29,6 +29,7 @@ import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync 
 import { pipeline } from 'node:stream/promises'
 import { dirname, join } from 'node:path'
 import { app, net } from 'electron'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { mainLog } from './logger'
 import {
   HIGH_TIER_ASR_MODEL,
@@ -76,7 +77,7 @@ export function asrModelUserError(error: unknown): string {
   if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
   const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
   if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
-  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+  if (isNetworkFailure(text) || /network|offline/i.test(text)) {
     return CONNECTION_ERROR
   }
   if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR

@@ -168,6 +168,17 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   a fourth is switched on. When one of them is slow, the answer goes out with what the others found.
 - The company's knowledge server says, before it is turned on and afterwards, that it gets each question typed in Ask. A
   search in History stays on this computer.
+- Your own OpenAI-compatible endpoint can be set up in Settings, AI Models: paste the key, choose Custom, enter the
+  address. A short key is taken too.
+- Changing the address of your own endpoint asks before the saved key is removed, and the address field stays.
+- A key pasted for your own endpoint is not tried against any provider: the card asks you to choose first.
+- "Backups & limits" lists a provider's limit as soon as it is hit.
+- The speech engine list no longer offers Cohere Transcribe on a computer that cannot run it.
+- A speech model download that finds no network says to check the connection, not a network error code.
+- With no network, connecting an app through Pipedream or setting up Dust says to check the connection, without
+  error codes.
+- The setup forms for HubSpot and Spotlight Ref no longer show the Polo note about a write scope.
+- The Phone Companion card counts a phone as soon as it pairs, while the page is open.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 
