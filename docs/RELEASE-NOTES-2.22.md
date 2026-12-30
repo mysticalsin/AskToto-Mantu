@@ -239,6 +239,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
   where to remove them.
 
+- Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
+  reads "Install again".
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).
