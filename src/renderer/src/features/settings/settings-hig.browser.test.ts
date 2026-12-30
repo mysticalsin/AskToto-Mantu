@@ -63,6 +63,9 @@ window.toto = new Proxy({
     return target[key]
   }
 })
+if (config.monid) {
+  window.toto.liveCoach = { monidPrep: { status: () => Promise.resolve(config.monid.status), saveKey: () => Promise.resolve(config.monid.saved) } }
+}
 
 const guard = new NavigationGuardService()
 let settings = config.section === 'root'
@@ -669,5 +672,15 @@ describe('Settings HIG behaviour (C25)', () => {
     expect(await page.getByRole('button', { name: 'Path saved' }).count()).toBe(0)
     await field.fill('/nonexistent/other')
     expect(await page.getByRole('alert').count()).toBe(0)
+  })
+
+  it('a Monid key that could not be checked is not called connected', async () => {
+    const none = { configured: false, enabled: false, workspaceName: null, balanceUsd: null }
+    const saved = { ...none, configured: true, error: 'Could not reach Monid.' }
+    await mount({ section: 'monid', settings: SETTINGS, monid: { status: none, saved } })
+    await page.getByLabel('Monid API key').fill('placeholder-not-a-real-key')
+    await page.getByRole('button', { name: 'Save key' }).click()
+    await page.getByText('Monid key saved, not checked').waitFor()
+    expect(await page.getByText('Monid connected').count()).toBe(0)
   })
 })

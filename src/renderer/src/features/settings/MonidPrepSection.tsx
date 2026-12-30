@@ -165,7 +165,11 @@ export function MonidPrepSection({
           <div className="flex flex-wrap items-center gap-2">
             <KeyRound size={13} className="text-[color:var(--cl-muted-foreground)]" aria-hidden="true" />
             <span className="font-medium text-[color:var(--cl-foreground)]">
-              {configured ? 'Monid connected' : 'Monid API key not set'}
+              {!configured
+                ? 'Monid API key not set'
+                : status?.error
+                  ? 'Monid key saved, not checked'
+                  : 'Monid connected'}
             </span>
             {status?.workspaceName && (
               <span className="text-[color:var(--cl-muted-foreground)]">({status.workspaceName})</span>
