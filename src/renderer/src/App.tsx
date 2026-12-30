@@ -1281,7 +1281,8 @@ export function App(): JSX.Element {
       started: number,
       recapText: string,
       maxAttempts = MAX_SAVE_RETRIES,
-      recapStatus?: RecapStatus
+      recapStatus?: RecapStatus,
+      clock = meetingStartRef.current === started ? meetingPauseRef.current : null
     ): Promise<string | null> => {
       const id = String(started)
       if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return null
@@ -1293,12 +1294,7 @@ export function App(): JSX.Element {
         mode: meetingRunMode(),
         modesUsed: modesUsedFor(started),
         startedAt: started,
-        durationMs: savedLengthMs(
-          meetingStartRef.current === started ? meetingPauseRef.current : null,
-          started,
-          lines,
-          Date.now()
-        ),
+        durationMs: savedLengthMs(clock, started, lines, Date.now()),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -1367,6 +1363,8 @@ export function App(): JSX.Element {
       const started = retiring?.started ?? meetingStartRef.current
       const ownerId = String(started)
       if (discardPendingOwnerRef.current === ownerId) return
+      // Read now: a start queued behind the same drain replaces the clock before the save is built.
+      const clock = meetingStartRef.current === started ? meetingPauseRef.current : null
       const preserveDraft = async (): Promise<void> => {
         if (started > 0) await window.toto.preserveDraftTranscript(started).catch(() => ({ ok: false }))
       }
@@ -1391,7 +1389,7 @@ export function App(): JSX.Element {
           markPersisted: () => {
             if (actionKey) liveRecapWritesRef.current.add(actionKey)
           },
-          create: (text, recapStatus) => saveMeetingNow(lines, started, text, maxAttempts, recapStatus),
+          create: (text, recapStatus) => saveMeetingNow(lines, started, text, maxAttempts, recapStatus, clock),
           update: (path, text, recapStatus) => window.toto.recallUpdateRecap(path, text, recapStatus),
           coordinator: recapWriteCoordinatorRef.current
         })
@@ -1539,9 +1537,9 @@ export function App(): JSX.Element {
     const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
     if (persistsOnExit && !wasListening) void persistAndRetireLiveMeeting(recapSnapshot)
     liveRecapTargetRef.current = null
-    // Held unsaved lines keep this id so quit and the next Listen claim one save. Every other
-    // reset invalidates the meeting so a late save cannot publish onto the next lock.
-    if (!unsavedOutsideReview) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
+    // Held unsaved lines keep this id so quit and the next Listen claim one save, and a running meeting keeps it so
+    // its drafts and its save stay its own. Every other reset invalidates the meeting against late saves.
+    if (!unsavedOutsideReview && !wasListening) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
     const resetOwner = meetingStartRef.current
     if (wasListening) {
       listen.stop(() => {
@@ -1551,7 +1549,9 @@ export function App(): JSX.Element {
       })
     }
     retireSpeculativeMeeting()
-    meetingPauseRef.current = freshMeetingPauseClock()
+    meetingPauseRef.current = wasListening
+      ? { ...meetingPauseRef.current, endedAt: Date.now() }
+      : freshMeetingPauseClock()
     advanceMeetingSession(meetingSessionRef, 'hand-off') // abandons a recap armed on the drain, masks the drain
     setRecapSkipped(false)
     recap.clear()

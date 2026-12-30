@@ -2151,9 +2151,9 @@ describe('meeting exit while the stop drain is in flight', () => {
     const payload = h.saveTranscript.mock.calls[0]![0] as SaveMeeting
     expect(payload.startedAt).toBe(100)
     expect(payload.lines).toEqual([...lines, tail])
-    // Cleared only after the save started, and the owner moved on.
-    expect(h.events.indexOf('clear')).toBeGreaterThan(h.events.indexOf('persist:101'))
-    expect(h.context.meetingStartRef.current).toBe(101)
+    // Cleared only after the save started. The meeting keeps its id: nothing is drafted under another one.
+    expect(h.events.indexOf('clear')).toBeGreaterThan(h.events.indexOf('persist:100'))
+    expect(h.context.meetingStartRef.current).toBe(100)
   })
 
   it('reset during the drain never wipes a meeting that started before the drain finished', async () => {
@@ -2580,6 +2580,33 @@ describe('leaving Review while Stop drains', () => {
     expect(payload.durationMs).toBe(9_900)
     expect(payload.lines).toEqual([...lines, drainTail])
     expect(recapRuns(s.recapRun)).toEqual(['recap'])
+  })
+
+  // The shortcut for a new chat on a running meeting, then New meeting before its drain is over.
+  it('reset of a running meeting: one save under its own id, its length ends at the reset, one new start', async () => {
+    const s = stopHost()
+    const at = (now: number) =>
+      (s.ctx.Date = class extends Date {
+        static now = (): number => now
+      })
+    s.ctx.freshMeetingPauseClock = freshMeetingPauseClock
+    s.ctx.meetingPauseRef = ref(freshMeetingPauseClock())
+    s.ctx.meetingSessionRef.current = meetingSessionNext(IDLE_SESSION, 'start')
+    at(10_000)
+    s.reset()
+    expect(s.ctx.meetingStartRef.current).toBe(100) // what the draft autosave writes under while the drain runs
+    at(40_000)
+    s.newMeeting()
+    s.finishDrain(drainTail)
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    const payload = s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting
+    expect(payload.startedAt).toBe(100)
+    expect(payload.durationMs).toBe(9_900)
+    expect(payload.lines).toEqual([...lines, drainTail])
   })
 
   it('a screen ask from the draining Review does not replace the summary of that meeting', async () => {

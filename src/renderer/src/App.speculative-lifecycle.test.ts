@@ -530,7 +530,7 @@ describe('actual App speculative meeting lifecycle', () => {
         projectedId: projected?.id ?? null
       }).toEqual({
         pendingBeforeReset: true,
-        ownerAdvanced: true,
+        ownerAdvanced: false, // a running meeting keeps its id until its drain has saved it
         staleAnswerStillAvailable: true,
         adopted: false,
         projectedId: null
