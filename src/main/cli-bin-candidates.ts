@@ -62,7 +62,7 @@ async function readNpmrcPrefix(
 
 /**
  * Extra POSIX global-bin paths for CLIs installed via `npm install -g` (e.g. `@dust-tt/dust-cli`)
- * under nvm, fnm, volta, asdf, mise, pnpm, bun, yarn, or a custom `~/.npmrc` prefix.
+ * under nvm, fnm, volta, asdf, mise, nodenv, n, pnpm, bun, yarn, or a custom `~/.npmrc` prefix.
  */
 export async function extraPosixNodeBinCandidates(
   bin: string,
@@ -81,6 +81,9 @@ export async function extraPosixNodeBinCandidates(
     // Direct shims and standard user-global bin folders
     add(posix.join(home, '.volta', 'bin', bin))
     add(posix.join(home, '.asdf', 'shims', bin))
+    // nodenv and n put their folder on the path in the terminal's own start file, which the login shell does not read.
+    add(posix.join(home, '.nodenv', 'shims', bin))
+    add(posix.join(home, 'n', 'bin', bin))
     add(posix.join(home, '.local', 'share', 'mise', 'shims', bin))
     add(posix.join(home, '.npm-global', 'bin', bin))
     add(posix.join(home, '.npm', 'bin', bin))

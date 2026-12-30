@@ -47,6 +47,12 @@ export function settingsForAccount(stored: Raw, scope: string | null): Raw {
   return scope === null ? shared : { ...shared, ...profilesOf(stored)[scope] }
 }
 
+/** The one lock a person can open: see askForEarlierOwnerKey. */
+const STILL_LOCKED =
+  process.platform === 'darwin'
+    ? ' If Métis said when it started that your personal settings are still locked, start it again and choose Continue.'
+    : ''
+
 /** Counted by the app as it runs, not typed by anyone: dropped without a word while no account is open. */
 const COUNTERS: readonly string[] = ['usageStats', 'timeSaved']
 
@@ -61,7 +67,7 @@ export function writeForAccount(stored: Raw, patch: Raw, scope: string | null): 
   if (scope === null) {
     if (Object.keys(own).every((key) => COUNTERS.includes(key))) return shared
     throw new Error(
-      'Your account could not be confirmed yet, so this was not saved. Check the connection and try again.'
+      `Your account could not be confirmed yet, so this was not saved. Check the connection and try again.${STILL_LOCKED}`
     )
   }
   if (Object.keys(own).length === 0) return shared

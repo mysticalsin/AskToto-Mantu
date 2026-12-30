@@ -134,8 +134,9 @@ export async function startInJob(exe, { profile, args = [], env = {}, limits, ti
     pid,
     exited,
     seen: () => parseLauncher(output),
+    /** @returns {Promise<'closed' | 'killed'>} */
     async stop() {
-      await quitApp({
+      const how = await quitApp({
         pid,
         exited,
         remaining,
@@ -150,6 +151,7 @@ export async function startInJob(exe, { profile, args = [], env = {}, limits, ti
       launcher.kill()
       launcher.stdout.destroy()
       launcher.stderr.destroy()
+      return how
     }
   }
 }

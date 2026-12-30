@@ -813,24 +813,24 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <GlassOrb
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
+                title="Shrink Métis to a small globe. Click the globe to open it again."
+                ariaLabel="Shrink Métis to a small globe. Click the globe to open it again."
                 onActivate={closeModeThen(props.onMinimize)}
               />
             ) : overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
+                title="Shrink Métis to a small globe. Click the globe to open it again."
+                ariaLabel="Shrink Métis to a small globe. Click the globe to open it again."
                 onActivate={closeModeThen(props.onMinimize)}
               />
             ) : (
               <JarvisOrbButton
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
+                title="Shrink Métis to a small globe. Click the globe to open it again."
+                ariaLabel="Shrink Métis to a small globe. Click the globe to open it again."
                 onActivate={closeModeThen(props.onMinimize)}
               />
             )

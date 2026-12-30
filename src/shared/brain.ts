@@ -763,10 +763,10 @@ export interface BrainStatus {
   /** Count of sources that hit MAX_INGEST_ATTEMPTS and stopped being retried automatically — a manual
    *  retry (Retry index) is required to clear it. Disjoint from `failed` above. */
   exhausted?: number
-  /** The most common error string among current failures, only when at least 3 failing sources share it
-   *  — lets the dashboard name the actual blocker ("Your AI provider is failing: <topError>") instead of
-   *  a generic "some meetings failed" once a pattern (not a one-off) is evident. */
+  /** The most common error among current failures, once at least 3 share it: the page names it instead of a generic
+   *  "some meetings failed". `topErrorUnread`: those files cannot be read here, so it was not the AI that failed. */
   topError?: string
+  topErrorUnread?: boolean
   /** Failing (ok:false) source filenames — the failed-side counterpart to `ingestedFiles`, so a per-
    *  meeting indicator (indexed/pending/failed) can be derived without a second, heavier IPC round trip. */
   failedFiles?: string[]
