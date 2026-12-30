@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { brainDir, readIndex, slugify } from './brain/store'
 import { saveMeeting } from './transcripts'
 import { sweepExpiredMeetings } from './recall'
+import { sweepPastRetention } from './meeting-retention-run'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 
@@ -103,3 +104,15 @@ describe('retention sweep only purges files Métis provably wrote (SEC-T M6)', (
 function writeTarget(_real: string): string {
   return '---\ntype: meeting-transcript\ntitle: "Linked"\ndate: 2020-03-03T09:00:00.000Z\n---\n\nbody\n'
 }
+
+describe('a confirmed shorter window deletes at once', () => {
+  it('sweeps with the window as it stands, one run after the other', async () => {
+    const calls: number[] = []
+    const sweep = async (days: number) => {
+      calls.push(days)
+      return { deleted: 0 }
+    }
+    await Promise.all([sweepPastRetention(() => 90, sweep), sweepPastRetention(() => 30, sweep)])
+    expect(calls).toEqual([90, 30])
+  })
+})

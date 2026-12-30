@@ -130,8 +130,10 @@ describe('InputSessionAuthority', () => {
     expect(sessions.confirmCapture(otherOwner, started.lease.sessionId)).toBe(false)
     expect(sessions.confirmCapture(owner, 'f'.repeat(48))).toBe(false)
     expect(sessions.confirmCapture(owner, started.lease.sessionId)).toBe(true)
-    expect(sessions.hasPermissionCheckOwner(owner)).toBe(false)
+    expect(sessions.hasPermissionCheckOwner(owner)).toBe(true)
     expect(sessions.claimPermissionRequest(owner)).toBe(false)
+    expect(sessions.stop(owner, { sessionId: started.lease.sessionId })).toEqual({ ok: true })
+    expect(sessions.hasPermissionCheckOwner(owner)).toBe(false)
   })
 
   it('invalidates interactive authority on a hard stop and rejects starts after shutdown', () => {

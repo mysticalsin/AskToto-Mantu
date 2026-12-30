@@ -142,9 +142,9 @@ describe('interpretVisionReply — fail loud if the model cannot see the shot', 
 })
 
 describe('format messages name the backend on success and stay loud on fail', () => {
-  it('probe success tells the user to check again with a model', () => {
+  it('probe success tells the user to check again on this device', () => {
     expect(formatProbeMessage(true)).toMatch(/OS probe/i)
-    expect(formatProbeMessage(true)).toMatch(/Check again/i)
+    expect(formatProbeMessage(true)).toMatch(/Check again to read a real shot on this device/)
     expect(formatProbeMessage(false)).toMatch(/failed/i)
   })
 
@@ -159,6 +159,8 @@ describe('format messages name the backend on success and stay loud on fail', ()
 
   it('vision failure is loud and names the gap', () => {
     expect(formatVisionMessage({ ok: false, noBackend: true })).toMatch(/No vision-capable/)
-    expect(formatVisionMessage({ ok: false, backendLabel: 'Dust', reason: 'VISION_FAIL' })).toMatch(/could not see/)
+    expect(formatVisionMessage({ ok: false, backendLabel: 'Dust', reason: 'VISION_FAIL' })).toMatch(
+      /could not be read on this device/
+    )
   })
 })
