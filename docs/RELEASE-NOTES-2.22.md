@@ -49,6 +49,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A name corrected under "In this meeting" is still the corrected one when the meeting is opened again.
 - Decisions, open questions and actions fill in as soon as the summary is made, and show an action the coach saved.
 - Editing a decision, a question, an action or the meeting notes starts with the caret after the text.
+- Back from a meeting returns to the same place in History, with "Show all" as it was.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
