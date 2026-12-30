@@ -695,6 +695,25 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     expect(block).not.toContain('Decision in old-note.md')
   })
 
+  it('during a call, a name said aloud does not stand in for one the question names', async () => {
+    const file = '2026-07-02_100000-internal.md'
+    const text = '---\ntitle: Internal sync\n---\n## Decisions\n- Freeze the scope\n'
+    writeFileSync(join(folder, file), text)
+    const sourceRootId = (await canonicalSourceRootId(folder))!
+    const sourceDigest = createHash('sha256').update(text).digest('hex')
+    const index = readIndex(s)
+    await writeIndex(s, {
+      ...index,
+      ingested: { ...index.ingested, [file]: { at: 2, ok: true, sourceRootId, sourceDigest } }
+    })
+    const lookup = 'What was decided in my last meeting?\nThem: Northwind wants a date.'
+    const asked = { ...typed(lookup), routeOn: 'What was decided in my last meeting?' }
+    const hit = await buildBrainContextWithSources(s, lookup, 8000, asked)
+    expect(hit.block).toContain('Freeze the scope')
+    expect(hit.block.match(/Budget of 120,000 euros/g)).toHaveLength(1)
+    expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+  })
+
   it('reads no meeting for words the owner did not type', async () => {
     const prompt = 'What was decided in my last meeting?'
     expect((await buildBrainContextWithSources(s, prompt, 8000, { prompt })).block).toBe('')

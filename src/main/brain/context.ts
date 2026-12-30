@@ -590,21 +590,26 @@ export async function buildBrainContextWithSources(
 
   // What was agreed lives in the saved summaries. Only a typed or screen ask reads them (the coach has its own lines).
   if (maxChars !== undefined && maxChars > SUGGEST_BRAIN_BUDGET_CHARS) {
-    const proven = new Set(sourceReferences.map((ref) => ref.source))
-    const refs = [...sourceOwners.values()].flat().filter((ref) => proven.has(ref.file))
-    lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)))
     // "What was decided in my last meeting?" names nobody: the newest meetings answer it, each with its own proof.
-    if (!recordFingerprints.length && asked && asksAboutRecentMeeting(asked)) {
-      confidentialSet ??= await readConfidentialMeetingsMemo(s)
-      const newest = await newestMeetingNotes(s, ingestionReceipts, confidentialSet)
-      // One not read yet, changed since or confidential is not here: none of these may pass for the last one unsaid.
-      if (newest.length) lines.push(NEWEST_MAY_BE_MISSING)
-      for (const { ref, line } of newest) {
-        sourceOwners.set(ref.file, [ref])
-        addSource('meeting', ref.file, ref.date)
-        lines.push(line)
-      }
+    // Judged on the typed words alone: during a call the lookup text also holds every name said in it.
+    const words = asked && asksAboutRecentMeeting(asked) ? tokenString(asked.routeOn || asked.prompt) : ''
+    const newest =
+      words && ![personKeys, accountKeys, dealKeys].some((keys) => matchedSlugs(keys, words).length)
+        ? await newestMeetingNotes(s, ingestionReceipts, (confidentialSet ??= await readConfidentialMeetingsMemo(s)))
+        : []
+    const proven = new Set(sourceReferences.map((ref) => ref.source))
+    const refs = [...sourceOwners.values()]
+      .flat()
+      .filter((ref) => proven.has(ref.file) && !newest.some((note) => note.ref.file === ref.file))
+    lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)))
+    for (const { ref } of newest) {
+      if (!sourceOwners.has(ref.file)) sourceOwners.set(ref.file, [ref])
+      addSource('meeting', ref.file, ref.date)
     }
+    // One past the source cap has no proof and stays out. First in the block, so the size cap cuts them last.
+    const shown = newest.filter(({ ref }) => sourceReferences.some((source) => source.source === ref.file))
+    // One not read yet, changed since or confidential is not here: none of these may pass for the last one unsaid.
+    if (shown.length) lines.unshift(NEWEST_MAY_BE_MISSING, ...shown.map((note) => note.line))
   }
 
   // Encrypted past agenda memory (attendees, emails, dates, covered topics), for Ask/Receipt Mode and Live Coach.
