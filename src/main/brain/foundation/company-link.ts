@@ -5,6 +5,7 @@ import type { CustomMcpService } from '../../features/custom-mcp/custom-mcp-serv
 import { customToolEffectClass, researchQueryArg } from '../../features/custom-mcp/effect-class'
 import type { Registration } from '../../features/custom-mcp/registry'
 import { cutAtCodePoint } from '../../features/custom-mcp/research-gate'
+import { RESEARCH_TIMEOUT_MS } from '../../features/custom-mcp/research-source'
 import { renderToolOutput, sanitizeToolOutput } from '../../features/custom-mcp/untrusted-output'
 import {
   installCompanyBrain,
@@ -14,7 +15,6 @@ import {
   type CompanyHit
 } from './company'
 
-export const COMPANY_ASK_WAIT_MS = 800
 export const COMPANY_DOWN_MS = 30_000
 export const COMPANY_QUERY_MAX = 1000
 export const COMPANY_TEXT_MAX = 1200
@@ -134,7 +134,8 @@ export function installedCompanyBrainLink(): CompanyBrainLink | null {
 
 export function createCompanyBrainLink(deps: CompanyBrainLinkDeps): CompanyBrainLink {
   const now = deps.now ?? Date.now
-  const askWaitMs = deps.askWaitMs ?? COMPANY_ASK_WAIT_MS
+  // As long as a ticked tool: a local program starts anew for each question, which takes a second on Windows.
+  const askWaitMs = deps.askWaitMs ?? RESEARCH_TIMEOUT_MS
   const downMs = deps.downMs ?? COMPANY_DOWN_MS
 
   let boundServerId: string | null = null

@@ -79,6 +79,21 @@ describe('company-brain-mcp link', () => {
     expect(ask?.source.sourceId).toBe('company-brain')
   })
 
+  it('waits for a server that needs a second, such as a local program that starts for each question', async () => {
+    const link = createCompanyBrainLink({
+      enabled: () => true,
+      registry: { list: async () => [makeReg()] },
+      service: {
+        callTool: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1_200))
+          const output = { content: [{ type: 'text', text: 'North Pier: signed the Q4 renewal' }] }
+          return { ok: true as const, effect: 'read' as const, output }
+        }
+      }
+    })
+    expect((await link.askBlock('north pier'))?.block).toContain('North Pier')
+  })
+
   it('enforces bounded Ask timeout, enters cooldown, and does not let an aborted Ask start one', async () => {
     let clock = 10_000
     const aborted: string[] = []
