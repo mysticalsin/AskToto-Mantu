@@ -14,6 +14,7 @@ import {
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { accelLabel, isMac, isWindows } from '../lib/keys'
+import { chatDeleted } from '../lib/conversation-persistence'
 import { useListPlace } from '../lib/list-place'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
@@ -526,9 +527,7 @@ export function RecallView({
     (notDownloaded ? downloadMeeting : openMeeting)(file)
   )
 
-  // Meetings are always saved; deletion is the user's to undo that. The main process pops a native,
-  // unmissable confirm dialog before actually deleting (single click here is unambiguous — no "did that
-  // register?" two-click pattern), then removes the .md + its index row.
+  // The main process asks in a native window before it deletes, so one click here is unambiguous.
   const onTrash = useCallback(
     async (file: string, title: string): Promise<void> => {
       setDeletingFiles((s) => (s.has(file) ? s : new Set(s).add(file)))
@@ -542,6 +541,7 @@ export function RecallView({
         next.delete(file)
         return next
       })
+      if (r.error !== 'cancelled') chatDeleted(file) // also after a half-done delete: the original may be gone
       if (r.ok) {
         focusAfterRemoval(file) // before the row unmounts, so focus never falls through to <body>
         edit(file, null)

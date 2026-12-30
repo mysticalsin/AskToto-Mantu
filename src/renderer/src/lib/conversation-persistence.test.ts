@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatTurn } from '@shared/ipc'
+import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   CHAT_LOAD_TIMEOUT_MS,
+  chatDeleted,
   createConversationPersistence,
+  onChatDeleted,
   type ConversationBridge
 } from './conversation-persistence'
 
@@ -55,6 +58,7 @@ function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist
     lastTurnAt: { current: 0 },
     ids: [] as Array<string | null>
   }
+  const forgetContext = vi.fn()
   const controller = createConversationPersistence({
     bridge,
     getInput: () => state.input,
@@ -63,9 +67,10 @@ function rig(overrides: Partial<ConversationBridge> = {}, memory = true, persist
     lastTurnAt: state.lastTurnAt,
     memoryEnabled: () => memory,
     persistEnabled: () => persist,
-    onActiveId: (id) => state.ids.push(id)
+    onActiveId: (id) => state.ids.push(id),
+    forgetContext
   })
-  return { bridge, state, controller }
+  return { bridge, state, controller, forgetContext }
 }
 
 beforeEach(() => vi.useFakeTimers())
@@ -329,5 +334,66 @@ describe('saving conversations to disk is its own switch (privacy default)', () 
     expect(a.bridge.append).toHaveBeenLastCalledWith(
       expect.objectContaining({ conversationId: fresh, assistantId: 'sys-general' })
     )
+  })
+})
+
+describe('a saved chat deleted in History', () => {
+  it('leaves the follow-up memory, and the next question goes to a new thread', async () => {
+    const open = vi.fn(async (_assistant: string, _meeting?: string, fresh?: boolean) => ({
+      ok: true as const,
+      conversation: view(fresh ? CID2 : CID),
+      created: !!fresh
+    }))
+    const r = rig({ open })
+    await r.controller.start('sys-general')
+    expect(r.state.history.current).toHaveLength(2)
+    await r.controller.forget(CID)
+    expect(r.state.history.current).toEqual([])
+    await r.controller.record('sys-general', 'run-2', 'question', 'answer')
+    expect(r.bridge.append).toHaveBeenCalledWith(expect.objectContaining({ conversationId: CID2 }))
+  })
+
+  it('has main drop what it holds for follow-ups, also after a mode switch', async () => {
+    const open = vi.fn(async (assistant: string) => ({
+      ok: true as const,
+      conversation: view(assistant === 'sys-general' ? CID : CID2),
+      created: false
+    }))
+    const r = rig({ open })
+    await r.controller.start('sys-general')
+    await r.controller.start('sys-interview')
+    await r.controller.forget(CID)
+    expect(r.forgetContext).toHaveBeenCalledTimes(1)
+    await r.controller.forget(CID2)
+    expect(r.forgetContext).toHaveBeenCalledTimes(2)
+    expect(readModuleSource(__dirname, './conversation-persistence').text).toContain(
+      'forgetContext: () => void window.toto.resetAskContext()'
+    )
+  })
+
+  it('changes nothing when another chat was deleted', async () => {
+    const r = rig()
+    await r.controller.start('sys-general')
+    await r.controller.forget(CID2)
+    expect(r.state.history.current).toHaveLength(2)
+    expect(r.bridge.open).toHaveBeenCalledTimes(1)
+    expect(r.forgetContext).not.toHaveBeenCalled()
+  })
+
+  it('reaches the Ask surface: the hook listens for it', () => {
+    expect(readModuleSource(__dirname, './conversation-persistence').text).toContain(
+      'useEffect(() => onChatDeleted((id) => void persistence.forget(id)), [persistence])'
+    )
+  })
+
+  it('is named by its file, under any account mark, and a meeting file is not one', () => {
+    const forgotten: string[] = []
+    const stop = onChatDeleted((id) => forgotten.push(id))
+    chatDeleted(`ask-${CID}.md`)
+    chatDeleted(`ask-${CID2}~u-none.md`)
+    chatDeleted('2026-01-01-planning.md')
+    stop()
+    chatDeleted(`ask-${CID}.md`)
+    expect(forgotten).toEqual([CID, CID2])
   })
 })
