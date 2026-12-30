@@ -1,7 +1,9 @@
 import fc from 'fast-check'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { marksSection } from './meeting-save-document'
-import { meetingMarksFor, resetMeetingMarks, setMeetingMark } from './meeting-marks-store'
+import { buildDraftTranscriptDocument } from './draft-transcript-document'
+import { buildMeetingSaveDocument, marksSection } from './meeting-save-document'
+import { ownSections } from './own-sections'
+import { meetingMarksFor, resetMeetingMarks, setMeetingMark, setMeetingNotes } from './meeting-marks-store'
 
 beforeEach(resetMeetingMarks)
 
@@ -70,5 +72,48 @@ describe('marked moments section of the saved meeting', () => {
       ),
       { seed: 20261208, numRuns: 150 }
     )
+  })
+})
+
+describe('scratchpad notes of a meeting', () => {
+  const draft = (startedAt: number) =>
+    buildDraftTranscriptDocument(
+      { title: 'Sync', mode: 'meeting', startedAt, lines: [], recap: '' },
+      startedAt,
+      'Sync',
+      ''
+    )
+  const saved = (notes: readonly string[], summaryOnly: boolean, recap = '') =>
+    buildMeetingSaveDocument({
+      meeting: { title: 'Sync', mode: 'meeting', startedAt: 100, lines: [], recap },
+      title: 'Sync',
+      mode: 'meeting',
+      started: 100,
+      durationMin: 1,
+      participants: [],
+      tags: [],
+      summaryOnly,
+      transcript: '',
+      notes
+    })
+
+  it('are written into the draft of that meeting and no other', () => {
+    setMeetingNotes(100, ['ask about the renewal'])
+    expect(draft(100)).toContain('## Scratchpad notes\n\n- ask about the renewal\n')
+    expect(draft(100).indexOf('## Scratchpad notes')).toBeLessThan(draft(100).indexOf('## Transcript so far'))
+    expect(draft(200)).not.toContain('Scratchpad')
+  })
+
+  it('stay outside the summary section, and are kept when only the summary is', () => {
+    const doc = saved(['a floor price'], false, 'The summary.')
+    expect(doc.indexOf('## Scratchpad notes')).toBeLessThan(doc.indexOf('## Notes & follow-ups'))
+    expect(saved(['a floor price'], true)).toContain('- a floor price')
+    expect(saved([], false)).not.toContain('Scratchpad')
+  })
+
+  it('are read back beside the summary, never inside it', () => {
+    const doc = saved(['a floor price', '## Full transcript'], false)
+    expect(ownSections(doc, '')).toBe('## Scratchpad notes\n\n- a floor price\n- ## Full transcript')
+    expect(ownSections(saved([], false), '')).toBe('')
   })
 })

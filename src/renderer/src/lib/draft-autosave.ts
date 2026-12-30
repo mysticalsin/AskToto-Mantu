@@ -1,4 +1,5 @@
 import type { ConversationMode, SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
+import { meetingNotes } from './meeting-notes-live'
 
 interface DraftAutosaveOptions {
   mode: ConversationMode
@@ -36,12 +37,20 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
     if (options.failures.current >= 2) options.warn(true)
   }
   let earlyLineCount = 0
-  const tick = (early: boolean): void => {
+  /** The person wrote something while a snapshot was with main: one more follows it. */
+  let again = false
+  const tick = (early: boolean, written = false): void => {
     if (!active) return
+    const startedAt = options.getStartedAt()
+    meetingNotes.attach(startedAt)
     const lines = options.getLines()
     if (!lines.length) return
-    const startedAt = options.getStartedAt()
-    if (early) {
+    if (written) {
+      if (inFlightStartedAt === startedAt) {
+        again = true
+        return
+      }
+    } else if (early) {
       // Only a young meeting with something new, and never a failure count: the 60 s tick owns the warning.
       if (Date.now() - startedAt >= 60_000 || lines.length === earlyLineCount || inFlightStartedAt === startedAt) return
       earlyLineCount = lines.length
@@ -80,12 +89,25 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
       .finally(() => {
         clearTimeout(deadline)
         if (inFlightStartedAt === startedAt) inFlightStartedAt = null
+        if (again) {
+          again = false
+          tick(true, true)
+        }
       })
   }
+  // What the person writes goes into the draft at once: a crash must not take it.
+  let notes = meetingNotes.get().notes
+  const unsubscribe = meetingNotes.subscribe(() => {
+    if (meetingNotes.get().notes === notes) return
+    notes = meetingNotes.get().notes
+    tick(true, true)
+  })
+  meetingNotes.attach(options.getStartedAt())
   const iv = setInterval(() => tick(false), 60_000)
   const early = EARLY_SNAPSHOT_MS.map((after) => setTimeout(() => tick(true), after))
   return () => {
     active = false
+    unsubscribe()
     clearInterval(iv)
     for (const timer of early) clearTimeout(timer)
   }

@@ -6,6 +6,7 @@ import { initialCoachState } from '@shared/live-coach/engine'
 import { coachEdgeView } from '../lib/live-coach/coach-edge-bridge'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
+import type { FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import { elementsOf, mountComponent } from '../test-helpers/hook-runtime'
 import { CoachEdge, CoachEdgeSurface } from './CoachEdge'
@@ -161,6 +162,67 @@ describe('a published action notice in the edge window', () => {
     expect(acted).toContain('hide-it')
     const locked = await mountProps({ ...view, shareLocked: true })
     expect(locked.onHideIt).toBeUndefined()
+    mounted.unmount()
+  })
+})
+
+describe('the scratchpad in the edge window', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the notes of the running meeting and sends what is typed to the overlay', async () => {
+    let onView: (payload: unknown) => void = () => undefined
+    const acted: unknown[] = []
+    const removed: string[] = []
+    vi.stubGlobal('window', {
+      setTimeout: () => 0,
+      clearTimeout: () => undefined,
+      localStorage: {
+        getItem: () => JSON.stringify(['a note of an earlier meeting']),
+        setItem: () => undefined,
+        removeItem: (key: string) => void removed.push(key)
+      },
+      toto: {
+        coachEdge: {
+          onView: (cb: (payload: unknown) => void) => {
+            onView = cb
+            return () => undefined
+          },
+          open: () => undefined,
+          shut: () => undefined,
+          act: (action: unknown) => void acted.push(action)
+        }
+      }
+    })
+    const mounted = mountComponent(() => CoachEdge(), {})
+    const coach = {
+      state: initialCoachState(),
+      userPaused: false,
+      consentNeeded: false,
+      done() {},
+      notUseful() {},
+      togglePause() {},
+      answerConsent() {}
+    } as LiveCoachApi
+    const brief = { shown: false, loading: false, result: null, open() {}, close() {}, refresh() {} } as CoachBriefApi
+    const view = coachEdgeView({ coach, brief, listening: true, stopping: false, contentProtection: true })
+    const pad = async (): Promise<FloatingScratchpadViewProps> => {
+      await mounted.settle()
+      return mounted.byType(CoachEdgeSurface)[0]!.props.scratchpad as FloatingScratchpadViewProps
+    }
+    onView(view)
+    expect((await pad()).notes).toEqual([])
+    expect(removed).toEqual(['metis.coach.scratchpad'])
+    ;(await pad()).onDraftChange('  ask about\tthe renewal ')
+    await (await pad()).onAddBullet()
+    expect(acted).toContainEqual({ type: 'note-add', text: 'ask about the renewal' })
+    onView({ ...view, scratchpad: { notes: ['ask about the renewal'], saved: true } })
+    const shown = await pad()
+    expect(shown.notes).toEqual(['ask about the renewal'])
+    expect(shown.savedFlag).toBe(true)
+    await shown.onRemoveBullet(0)
+    expect(acted).toContainEqual({ type: 'note-remove', index: 0 })
     mounted.unmount()
   })
 })

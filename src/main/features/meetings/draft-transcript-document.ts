@@ -4,6 +4,8 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { parse, readMeetingFields, serialize, setMeetingField } from './meeting-document'
 import { titleTakenFromSpeech } from './recap-title'
+import { meetingNotesFor } from './meeting-marks-store'
+import { notesSection } from './meeting-save-document'
 import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
@@ -53,6 +55,7 @@ export function buildDraftTranscriptDocument(
     'This is an automatic snapshot of a meeting still in progress, or one that ended without a normal ' +
     'save (crash / force quit). If Métis is still running this meeting, ignore this file — the real ' +
     'save replaces it when the meeting ends.\n\n' +
+    notesSection(meetingNotesFor(started)) +
     `## Transcript so far\n\n${transcript || '_No speech captured yet._'}\n`
   return frontmatter + body
 }

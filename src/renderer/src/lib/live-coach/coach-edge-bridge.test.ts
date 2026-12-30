@@ -115,4 +115,14 @@ describe('the overlay side of the edge coach', () => {
     expect(h.coach.answerConsent).not.toHaveBeenCalled()
     expect(h.coach.done).not.toHaveBeenCalled()
   })
+
+  it('publishes the scratchpad and hands its taps to the overlay', () => {
+    const h = { ...handlers(), noteAdd: vi.fn(), noteRemove: vi.fn() }
+    applyCoachEdgeAction({ type: 'note-add', text: 'one' }, h)
+    applyCoachEdgeAction({ type: 'note-remove', index: 2 }, h)
+    applyCoachEdgeAction({ type: 'note-add', text: 'two\nlines' }, h)
+    applyCoachEdgeAction({ type: 'note-remove', index: -1 }, h)
+    expect(h.noteAdd.mock.calls).toEqual([['one']])
+    expect(h.noteRemove.mock.calls).toEqual([[2]])
+  })
 })

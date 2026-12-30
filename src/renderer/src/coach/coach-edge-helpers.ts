@@ -1,5 +1,4 @@
 const PANEL_FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-const COACH_SCRATCHPAD_STORAGE_KEY = 'metis.coach.scratchpad'
 
 export function focusFirstControl(root: HTMLElement | null): void {
   if (!root) return
@@ -19,35 +18,12 @@ export function isCoachTab(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.getAttribute('data-coach-affordance') === 'right'
 }
 
-export function loadCoachScratchpadNotes(): string[] {
+/** Notes of builds before they belonged to a meeting: whose they were is unknown, so they are removed. */
+export function dropOldScratchpadNotes(): void {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return []
-    const raw = window.localStorage.getItem(COACH_SCRATCHPAD_STORAGE_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+    window.localStorage?.removeItem('metis.coach.scratchpad')
   } catch {
-    return []
-  }
-}
-
-export async function persistCoachScratchpadNotes(notes: string[], meetingFilePath?: string | null): Promise<void> {
-  try {
-    if (typeof window !== 'undefined') {
-      window.localStorage?.setItem(COACH_SCRATCHPAD_STORAGE_KEY, JSON.stringify(notes))
-    }
-  } catch {
-    // Best-effort local persistence when storage is unavailable
-  }
-  if (notes.length === 0 || !meetingFilePath) return
-  try {
-    await window.toto?.meetingWorkflows?.saveScratchpadNotes({
-      filePath: meetingFilePath,
-      notes,
-      timestamp: new Date().toISOString()
-    })
-  } catch {
-    // Never crash the overlay if IPC is unavailable or the meeting file is not yet saved
+    // Storage that cannot be reached holds nothing anyone reads.
   }
 }
 

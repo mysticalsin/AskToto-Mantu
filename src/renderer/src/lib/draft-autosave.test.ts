@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
 import { startDraftAutosave } from './draft-autosave'
+import { meetingNotes } from './meeting-notes-live'
 
 const line = { t: 1, speaker: 'them', text: 'hello' } as TranscriptLine
 
@@ -161,5 +162,39 @@ describe('startDraftAutosave in the first minute of a meeting', () => {
     await vi.advanceTimersByTimeAsync(45_000)
     expect(save).toHaveBeenCalledTimes(1)
     stop()
+  })
+})
+
+describe('startDraftAutosave and what the person writes during the meeting', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const start = () => {
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true, meetingMarkSet: async () => true } })
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const startedAt = Date.now()
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [line],
+      getStartedAt: () => startedAt,
+      title: () => 'Standup',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    return { save, stop, startedAt }
+  }
+
+  it('writes the draft as soon as a scratchpad note changes, and not after the meeting', async () => {
+    const { save, stop } = start()
+    await vi.advanceTimersByTimeAsync(70_000)
+    const before = save.mock.calls.length
+    meetingNotes.add('ask about the renewal')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 1)
+    stop()
+    meetingNotes.add('after')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).toHaveBeenCalledTimes(before + 1)
+    meetingNotes.leave()
   })
 })

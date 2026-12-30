@@ -1,12 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
 import { Building2, Eye, EyeOff, Lock, PanelRightClose, Unlock } from 'lucide-react'
-import {
-  focusFirstControl,
-  isCoachTab,
-  loadCoachScratchpadNotes,
-  persistCoachScratchpadNotes,
-  toolSwitchClass
-} from './coach-edge-helpers'
+import { focusFirstControl, isCoachTab, dropOldScratchpadNotes, toolSwitchClass } from './coach-edge-helpers'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -29,6 +23,7 @@ import {
   type CoachEdgePhase
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { cleanScratchNote } from '@shared/meeting-marks'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { CoachCue } from '@shared/live-coach/types'
 import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
@@ -74,13 +69,8 @@ export function CoachEdge(): JSX.Element | null {
   const frame = useRef(0)
   const coachEdgeRef = useRef<{ park: () => void }>({ park: () => undefined })
   const [scratchOpen, setScratchOpen] = useState(false)
-  const [scratchNotes, setScratchNotes] = useState<string[]>(() => loadCoachScratchpadNotes())
-  const scratchNotesRef = useRef<string[]>(scratchNotes)
-  const scratchSaveSeqRef = useRef(0)
-  const scratchSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
   const [scratchDraft, setScratchDraft] = useState('')
-  const [scratchSaving, setScratchSaving] = useState(false)
-  const [scratchSaved, setScratchSaved] = useState(false)
+  useEffect(dropOldScratchpadNotes, [])
   const [activeTool, setActiveTool] = useState<'prep' | null>(null)
   const [externallyRequestedCompany, setExternallyRequestedCompany] = useState('')
   const [prepEpoch, setPrepEpoch] = useState(0)
@@ -406,48 +396,24 @@ export function CoachEdge(): JSX.Element | null {
     }
     return first
   }
-  const scratchpadPath = (view as (CoachEdgeView & { meetingFilePath?: string | null }) | null)?.meetingFilePath ?? null
-  const commitScratchNotes = (updater: (prev: string[]) => string[]): Promise<void> => {
-    const next = updater(scratchNotesRef.current)
-    scratchNotesRef.current = next
-    setScratchNotes(next)
-    const saveSeq = ++scratchSaveSeqRef.current
-    setScratchSaved(false)
-    setScratchSaving(true)
-    const path = scratchpadPath
-    const run = scratchSaveQueueRef.current
-      .catch(() => undefined)
-      .then(() => persistCoachScratchpadNotes(next, path))
-      .then(() => {
-        if (!mountedRef.current || scratchSaveSeqRef.current !== saveSeq) return
-        if (next.length > 0) setScratchSaved(true)
-        setScratchSaving(false)
-      })
-      .catch(() => {
-        if (!mountedRef.current || scratchSaveSeqRef.current !== saveSeq) return
-        setScratchSaving(false)
-      })
-    scratchSaveQueueRef.current = run
-    return run
+  const addNote = (text: string): void => {
+    const note = cleanScratchNote(text)
+    if (note) act({ type: 'note-add', text: note })
   }
   const scratchpadProps: Omit<FloatingScratchpadViewProps, 'hidden'> = {
     open: scratchOpen,
-    notes: scratchNotes,
+    notes: [...(view?.scratchpad?.notes ?? [])],
     draft: scratchDraft,
-    saving: scratchSaving,
-    savedFlag: scratchSaved,
+    saving: false,
+    savedFlag: view?.scratchpad?.saved === true,
     onToggleOpen: () => setScratchOpen((v) => !v),
     onClose: () => setScratchOpen(false),
     onDraftChange: setScratchDraft,
-    onAddBullet: async () => {
-      const clean = scratchDraft.trim()
-      if (!clean) return
+    onAddBullet: () => {
+      addNote(scratchDraft)
       setScratchDraft('')
-      await commitScratchNotes((prev) => [...prev, clean])
     },
-    onRemoveBullet: async (index: number) => {
-      await commitScratchNotes((prev) => prev.filter((_, i) => i !== index))
-    }
+    onRemoveBullet: (index: number) => act({ type: 'note-remove', index })
   }
   const coach = useMemo<LiveCoachApi | null>(
     () =>
@@ -512,13 +478,13 @@ export function CoachEdge(): JSX.Element | null {
       }}
       onPinText={(text) => {
         setScratchOpen(true)
-        void commitScratchNotes((prev) => [...prev, text])
+        addNote(text)
       }}
       onPinCue={(cue) => {
         const cite = cue.citation ? ` (${cue.citation})` : ''
         const line = `[${cue.chip}] "${cue.say}"${cite}`
         setScratchOpen(true)
-        void commitScratchNotes((prev) => [...prev, line])
+        addNote(line)
       }}
       onAskDeeperCue={(cue) =>
         act({

@@ -11,6 +11,7 @@ import {
   serialize,
   setMeetingField
 } from './features/meetings/meeting-document'
+import { ownSections } from './features/meetings/own-sections'
 import {
   resolveMeetingsFolder,
   decodeSavedMeetingAsync,
@@ -262,12 +263,10 @@ export async function recallRead(
   // Extract the recap section (## Notes & follow-ups … up to its document type's sibling, Full transcript
   // for a transcript or Retention for a managed summary-only meeting). A transcript recap may legitimately
   // contain a user-authored “## Retention” subsection, so that heading is never a generic boundary. The
-  // recap markdown itself starts with its own "## Overview:" heading
-  // (RECAP_PROMPT's format), so stopping at any "## " would match that nested heading immediately and
-  // capture nothing — the end must target the real sibling section specifically. Done as a plain slice +
-  // a second, END-only regex rather than one combined lookahead: with the /m flag (needed for the "^"
-  // start anchors), "$" matches before ANY newline, not just end-of-string, so a "\s*$" fallback inside
-  // the same lookahead stops at the end of the first line too — the exact bug this replaces.
+  // recap markdown itself starts with its own "## Overview:" heading (RECAP_PROMPT's format), so stopping at
+  // any "## " would capture nothing — the end must target the real sibling section specifically. Done as a plain
+  // slice + a second, END-only regex rather than one combined lookahead: with the /m flag (needed for the "^"
+  // start anchors), "$" matches before ANY newline, so a "\s*$" fallback there stops at the first line.
   let recapText = text
   try {
     if (speech.status === 'valid') recapText = meetingSpeechPrefix(completeText) ?? text
@@ -291,6 +290,7 @@ export async function recallRead(
     startedAt,
     durationMs: fm.duration_ms ? measuredDurationMs(Number(fm.duration_ms)) : undefined,
     recap,
+    ownNotes: ownSections(recapText, recap) || undefined,
     recapStatus: readRecapStatus(fm.recap_status),
     lines: fm.type === 'meeting-summary' ? [] : lines,
     speechProvenance: speech.status,
