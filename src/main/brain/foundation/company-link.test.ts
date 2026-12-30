@@ -145,6 +145,45 @@ describe('company-brain-mcp link', () => {
     expect((await link.askBlock('acme'))?.block).toContain('Acme')
   })
 
+  it('gives up when the answer waits no longer, and then leaves the server alone like after any other failure', async () => {
+    let clock = 10_000
+    let hangs = true
+    const output = { content: [{ type: 'text', text: 'North Pier: signed the Q4 renewal' }] }
+    const callTool = vi.fn(async () =>
+      hangs ? new Promise<never>(() => {}) : { ok: true as const, effect: 'read' as const, output }
+    )
+    const link = createCompanyBrainLink({
+      enabled: () => true,
+      registry: { list: async () => [makeReg()] },
+      service: { callTool: callTool as never },
+      now: () => clock
+    })
+    // No time left: not asked, and no reason to leave the server alone.
+    expect(await link.askBlock('north pier', { waitMs: 0 })).toBeNull()
+    expect(callTool).not.toHaveBeenCalled()
+
+    const late = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 3_000))
+    expect(await Promise.race([link.askBlock('north pier', { waitMs: 40 }), late])).toBeNull()
+    expect(callTool).toHaveBeenCalledTimes(1)
+    hangs = false
+    clock += 29_000
+    expect(await link.askBlock('north pier', { waitMs: 40 })).toBeNull()
+    expect(callTool).toHaveBeenCalledTimes(1)
+    clock += 2_000
+    expect((await link.askBlock('north pier', { waitMs: 3_000 }))?.block).toContain('North Pier')
+  })
+
+  it('gives the server no more than its own time limit when the answer waits longer', async () => {
+    const link = createCompanyBrainLink({
+      enabled: () => true,
+      registry: { list: async () => [makeReg()] },
+      service: { callTool: (() => new Promise<never>(() => {})) as never },
+      askWaitMs: 40
+    })
+    const late = new Promise<'late'>((resolve) => setTimeout(() => resolve('late'), 3_000))
+    expect(await Promise.race([link.askBlock('north pier', { waitMs: 10_000 }), late])).toBeNull()
+  })
+
   it('refuses transcripts and confidential pages on preview & share, and only binds servers with a read query tool', async () => {
     const callTool = vi.fn(async () => ({ ok: true as const, effect: 'write' as const, output: {} }))
     const shareOnlyCustom = makeReg({

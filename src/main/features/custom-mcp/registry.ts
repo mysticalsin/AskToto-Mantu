@@ -187,7 +187,7 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         if (index < 0) return null
         const next: Registration = { ...mutate(all[index]), id, updatedAt: now() }
         // A server that is on again keeps the ticks that still fit. Ask would leave a further one out without a word.
-        if (next.state === 'enabled' && next.researchTools) {
+        if (next.state === 'enabled' && all[index].state !== 'enabled' && next.researchTools) {
           const free = Math.max(0, CUSTOM_MCP_MAX_ASK_TOOLS - tickedElsewhere(all, id).length)
           next.researchTools = next.researchTools.slice(0, free)
         }

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { bootstrapCustomMcp, m365PolicyAllows } from './custom-mcp-bootstrap'
-import { createMemoryCustomMcpStore } from './registry'
-import { readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
+import { createCustomMcpRegistry, createMemoryCustomMcpStore } from './registry'
+import { policyDigest, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 
 vi.mock('electron')
 
@@ -56,6 +56,75 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
     const wired = boot(() => readCustomMcpPolicy(null, null))
     expect(typeof wired.research.gather).toBe('function')
     expect(await wired.research.gather('a typed question')).toEqual({ blocks: [], sources: [] })
+  })
+
+  it('leaves out only the servers that are too slow for this answer, and the knowledge server then rests', async () => {
+    const quick = 'https://docs.example/mcp'
+    const slow = 'https://wiki.example/mcp'
+    const knowledge = 'https://knowledge.example/mcp'
+    const policy = readCustomMcpPolicy(
+      admin({ servers: [{ url: quick }, { url: slow }, { url: knowledge, catalog: 'company-brain' }] }),
+      null
+    )
+    const store = createMemoryCustomMcpStore()
+    const scope = { ownerKey: 'a'.repeat(64), tenantKey: 'b'.repeat(64) }
+    const rows = createCustomMcpRegistry({ currentScope: () => scope, store, clearSecret: vi.fn() })
+    const on = (url: string, more: object) =>
+      rows.create({
+        label: 'Docs',
+        transport: { kind: 'https', url },
+        auth: { type: 'none' },
+        state: 'enabled',
+        health: 'healthy',
+        tools: [
+          {
+            name: 'search_docs',
+            description: 'Looks something up',
+            effect: 'read',
+            inputDigest: 'd',
+            required: ['query'],
+            properties: ['query'],
+            closed: true
+          }
+        ],
+        allowedTools: ['search_docs'],
+        catalogRevision: 1,
+        toolsFingerprint: 'f',
+        policyDigest: policyDigest(policy),
+        ...more
+      } as never)
+    for (const url of [quick, slow]) await on(url, { researchTools: ['search_docs'] })
+    await on(knowledge, { catalogId: 'company-brain' })
+    const callTool = vi.fn(async (target: { url?: string }) =>
+      target.url === quick ? { content: [{ type: 'text', text: 'quick find' }] } : new Promise<never>(() => {})
+    )
+    const { research } = bootstrapCustomMcp({
+      ipcMain: { handle: vi.fn() },
+      assertMainWindow: vi.fn(),
+      requireAuth: () => true,
+      ownerSession: {
+        currentOwnerKey: () => scope.ownerKey,
+        currentTenantKey: () => scope.tenantKey,
+        onRevoked: vi.fn()
+      } as never,
+      userDataPath: () => '/nonexistent-test-dir',
+      stopOwnServers,
+      policy: () => policy,
+      wire: { listTools: vi.fn(), callTool: callTool as never },
+      store,
+      secrets: { has: () => false, get: () => null, set: vi.fn(), clear: vi.fn() } as never,
+      confirm: { issue: vi.fn() } as never,
+      catalogRevision: () => 1
+    })
+    const ask = (question: string) =>
+      Promise.race([
+        research.gather(question, undefined, 400),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4_000))
+      ])
+    expect((await ask('a typed question'))?.blocks.join()).toContain('quick find')
+    expect(callTool).toHaveBeenCalledTimes(3)
+    expect((await ask('another question'))?.blocks.join()).toContain('quick find')
+    expect(callTool).toHaveBeenCalledTimes(5)
   })
 
   it('registers catalog list and draft-from-catalog on the same policy', async () => {

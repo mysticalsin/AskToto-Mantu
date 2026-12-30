@@ -66,11 +66,14 @@ export function holdForCancel(
 
 /** A CLI answer starts within about a second or it feels broken, and the CLI itself is the slow part, so a typed
  *  or bar answer routed to one waits at most this long for the brain proofs, memory recall and research before it
- *  goes out without them. */
+ *  goes out with what is there by then. */
 const CLI_CONTEXT_WAIT_MS = 1_500
 /** Every other provider kind waits longer: the first read after a launch or a changed meeting opens every saved
  *  meeting (2 s for 2000 on a fast Mac, far more on a slow PC), and an answer without the notes is a worse one. */
 const ANSWER_CONTEXT_WAIT_MS = 10_000
+/** A remote lookup ends this long before the wait does. So a slow one is left out alone, and what the others found is
+ *  attached in time. */
+const ATTACH_MS = 50
 
 /** How long a dispatch may wait on the context lookups: undefined means no cap. A read that loses the race keeps
  *  running in the background (its late result is dropped). */
@@ -138,9 +141,11 @@ export interface BrainContextDispatchDeps {
      * `ownerTypedResearchQuery`); undefined means this turn is not researched. Research never reads `req.prompt`.
      */
     question(): string | undefined
+    /** `waitMs`: how long this answer still waits for the tools. Undefined: only their own time limit counts. */
     gather(
       prompt: string,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      waitMs?: number
     ): Promise<{ blocks: readonly string[]; sources: readonly ContextManifestEntry[] }>
     skip?(): boolean
   }
@@ -319,8 +324,9 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   /**
    * One dispatch's lookups. `abandoned` flips when its wait cap passes and the dispatch went out without them.
    * `filesCurrent` is set once the local file proof settled, so an abandon can still keep the local context.
+   * `until` is when the cap passes; without a cap it is missing.
    */
-  type Lookup = { abandoned: boolean; filesCurrent?: boolean }
+  type Lookup = { abandoned: boolean; filesCurrent?: boolean; until?: number }
 
   const apply = (filesCurrent: boolean, lookup?: Lookup): void | Promise<void> => {
     if (lookup?.abandoned) return
@@ -350,11 +356,14 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       return localOnly(filesCurrent)
     }
     const recall = deps.memoryServer?.recall ?? recallMemoryForCurrentOwner
+    const waitMs = lookup?.until === undefined ? undefined : Math.max(0, lookup.until - Date.now() - ATTACH_MS)
     const recalled: Promise<MemoryServerResult<MemoryServerRecord[]>> = recallOn
-      ? recall(query).catch((err): MemoryServerResult<MemoryServerRecord[]> => {
-          if (!lookup?.abandoned) deps.onError(err) // after the cap the ask already went out: nothing to report
-          return { status: 'unavailable' }
-        })
+      ? raceContextWait(recall(query), waitMs)
+          .then((found): MemoryServerResult<MemoryServerRecord[]> => found ?? { status: 'unavailable' })
+          .catch((err): MemoryServerResult<MemoryServerRecord[]> => {
+            if (!lookup?.abandoned) deps.onError(err) // after the cap the ask already went out: nothing to report
+            return { status: 'unavailable' }
+          })
       : Promise.resolve({ status: 'unavailable' })
     // Research runs beside the recall, inside the ask's cancel hold (dispatch() aborts this signal with the hold). A
     // failure never reaches the prompt or onError: it only means there is no research this turn.
@@ -364,13 +373,16 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       researchRun = {
         owner: ownerBefore,
         promise: Promise.resolve()
-          .then(() => deps.research!.gather(question!, ac.signal))
+          .then(() => deps.research!.gather(question!, ac.signal, waitMs))
           .catch((): Gathered => ({ blocks: [], sources: [] }))
       }
     }
     const run = researchOn ? researchRun : undefined
     return Promise.all([recalled, run?.promise ?? Promise.resolve<Gathered>({ blocks: [], sources: [] })]).then(
       ([result, gathered]) => {
+        // Cut short by this attempt's wait: a later one that may wait longer asks again.
+        const cut = lookup?.until !== undefined && Date.now() >= lookup.until - ATTACH_MS
+        if (cut && researchRun === run) researchRun = undefined
         if (lookup?.abandoned) return // the dispatch already went out without this result
         const local = applyLocal(filesCurrent)
         const aborted = researchAbort?.signal.aborted ?? false
@@ -485,7 +497,11 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       maxWaitMs?: number
     ): void => {
       if (refusedByGate()) return
-      const lookup: Lookup = { abandoned: false }
+      const waitMs =
+        maxWaitMs === undefined
+          ? undefined
+          : dispatchWaitMs(deps.req.mode, maxWaitMs, readStartedAt === undefined ? 0 : Date.now() - readStartedAt)
+      const lookup: Lookup = { abandoned: false, ...(waitMs === undefined ? {} : { until: Date.now() + waitMs }) }
       const refreshing = refresh(lookup)
       if (!refreshing) return dispatch()
       const hold = holdForCancel(deps.streams, deps.req.id, race, abortResearch)
@@ -494,19 +510,16 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
         if (!hold.release() && !refusedByGate()) dispatch()
       }
       const stopWaiting =
-        maxWaitMs === undefined
+        waitMs === undefined
           ? (): void => {}
-          : scheduleTimeout(
-              () => {
-                abandon(lookup)
-                try {
-                  go()
-                } catch (err) {
-                  deps.onError(err)
-                }
-              },
-              dispatchWaitMs(deps.req.mode, maxWaitMs, readStartedAt === undefined ? 0 : Date.now() - readStartedAt)
-            )
+          : scheduleTimeout(() => {
+              abandon(lookup)
+              try {
+                go()
+              } catch (err) {
+                deps.onError(err)
+              }
+            }, waitMs)
       void refreshing
         .then(() => {
           stopWaiting()

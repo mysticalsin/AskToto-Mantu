@@ -40,7 +40,7 @@ const readyEnvelope = () =>
   })
 
 function setup(
-  gather: (prompt: string, signal?: AbortSignal) => Promise<Gathered>,
+  gather: (prompt: string, signal?: AbortSignal, waitMs?: number) => Promise<Gathered>,
   extra: { ready?: boolean; recall?: () => Promise<never>; mode?: string } = {}
 ) {
   const req: {
@@ -268,6 +268,79 @@ describe('brain context dispatch with a wait cap', () => {
     expect(t.req.brainContext).toBe('Maria promised pricing.')
     expect(t.req.researchContext).toBeUndefined()
     expect(t.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['memory-document'])
+  })
+
+  it('leaves only the slow lookup out: a recall that hangs does not take what the tools found with it', async () => {
+    const t = setup(async () => gathered, { ready: true, recall: () => new Promise<never>(() => {}) })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.brainContext).toBe('Maria promised pricing.')
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+    expect(t.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['memory-document', 'mcp-fake-search'])
+  })
+
+  it('tells the tools how long the answer still waits, so what they found by then goes along', async () => {
+    const waits: Array<number | undefined> = []
+    const t = setup((_prompt, _signal, waitMs) => {
+      waits.push(waitMs)
+      return new Promise<Gathered>((resolve) => setTimeout(() => resolve(gathered), waitMs))
+    })
+    const hold = t.brain.hold() // the read of the notes comes first and counts
+    await vi.advanceTimersByTimeAsync(300)
+    hold.release()
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP - 300)
+
+    expect(waits).toEqual([CAP - 300 - 50])
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+  })
+
+  it('asks the tools again for a later attempt that may wait longer, when the first one was cut short', async () => {
+    const gather = vi.fn(
+      (_prompt: string, _signal?: AbortSignal, waitMs = 0) =>
+        new Promise<Gathered>((resolve) => {
+          setTimeout(() => resolve(waitMs > 2_000 ? gathered : { blocks: [], sources: [] }), Math.min(waitMs, 2_000))
+        })
+    )
+    const t = setup(gather)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.researchContext).toBeUndefined()
+
+    t.brain.dispatch(undefined, t.dispatch, 10_000) // the command-line AI failed, another AI takes over
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+    expect(gather).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the question of the second attempt when the first one ends late', async () => {
+    const ends = [CAP + 500, 5_000]
+    const gather = vi.fn(
+      () => new Promise<Gathered>((resolve) => setTimeout(() => resolve(gathered), ends[gather.mock.calls.length - 1]))
+    )
+    const t = setup(gather)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    t.brain.dispatch(undefined, t.dispatch, 10_000)
+    await vi.advanceTimersByTimeAsync(1_000) // the first question has ended by now, the second one has not
+    t.brain.dispatch(undefined, t.dispatch, 10_000)
+    await vi.advanceTimersByTimeAsync(4_000)
+    expect(t.dispatch).toHaveBeenCalledTimes(3)
+    expect(gather).toHaveBeenCalledTimes(2)
+  })
+
+  it('sets the tools no limit when the answer waits without one', async () => {
+    const gather = vi.fn(async (_prompt: string, _signal?: AbortSignal, _waitMs?: number) => gathered)
+    const t = setup(gather)
+    t.brain.dispatch(undefined, t.dispatch)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(gather.mock.calls[0]?.[2]).toBeUndefined()
   })
 
   it('still sends no context when the file proof has not settled by the cap', async () => {

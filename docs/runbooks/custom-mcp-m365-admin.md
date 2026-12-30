@@ -69,7 +69,7 @@ restrict. A malformed block denies everything (`customMcp.invalid`).
 
 | Key | Meaning |
 | --- | --- |
-| `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. |
+| `servers` | The allowlist. **Absent or null: no server is admitted** (`customMcp.notConfigured`). Each entry is an `https` `url` (no query or fragment) or a `command` object (`path`, 64-hex `sha256`, optional exact `args` and `envKeys`); exactly one of the two. List each address, and each program with its arguments, once: of two such entries the first counts. |
 | `label` | Optional per entry: the name people see, 1 to 60 characters. Without it a server is shown by its host, and a local program as "This device". |
 | `catalog` | Optional per entry, for two built-in uses: `spotlight-ref` (sales references for the coach) and `company-brain` (the company's knowledge for Ask: while it is on, it gets each question typed in Ask, without a tick). Leave it out for any other server. When you add, change or remove it, people review again before the new use starts, and the old use stops within seconds. |
 | `tools` | Only these tool names. For an https server it is optional, and absent means every tool the server lists. **For a local program it is needed**: absent means none, and **Review and turn on** answers `customMcp.toolNotListed`. |
@@ -142,8 +142,9 @@ or turn off Use for Ask for a tool.
   does this slide say?") is not sent either. Results reach the model under their own "connected research tools" header,
   cited by source, not as past meetings. Microsoft Graph is not called for an Ask. The model never chooses or triggers
   tool calls.
-- An answer waits up to eight seconds for these servers, 1.5 seconds when the AI is a command-line tool, and then goes
-  out without them. A knowledge server that failed or was too slow is asked again after 30 seconds.
+- An answer waits up to eight seconds for these servers. When the AI is a command-line tool, it waits 1.5 seconds,
+  counted from the look into the person's own notes. Then it goes out with what has arrived; only the slow server is
+  left out. A knowledge server that failed or was too slow is asked again after 30 seconds.
 - A change of the `customMcp` block, except of a `label`, asks people to press **Review and turn on** again for the
   servers that are on, and to tick Use for Ask again. One that reads Degraded, because its last check failed,
   needs **Refresh tools** first. A server the new rules do not admit (another address, path,

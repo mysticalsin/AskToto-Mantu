@@ -199,6 +199,22 @@ describe('custom MCP registry', () => {
       expect(await ticks(second)).toEqual(['search_c', 'search_d'])
     })
 
+    it('ticks saved before the limit stay as they are while their server stays on', async () => {
+      const { registry, store } = setup()
+      const first = await on(registry, ['search_a', 'search_b'])
+      const second = await on(registry, ['search_c', 'search_d'])
+      const key = registry.scopeKey()!
+      const saved = (await store.load(key)) as { registrations: Array<{ tools: Array<{ name: string }> }> }
+      const registrations = saved.registrations.map((r) => ({ ...r, researchTools: r.tools.map((t) => t.name) }))
+      await store.save(key, { registrations })
+      const ticks = async (id: string) => (await registry.get(id))?.researchTools
+      for (const id of [first, second]) await registry.update(id, (row) => ({ ...row, health: 'healthy' }))
+      expect([await ticks(first), await ticks(second)]).toEqual([
+        ['search_a', 'search_b'],
+        ['search_c', 'search_d']
+      ])
+    })
+
     it('unknown id and another scope are not found', async () => {
       const { registry, id, setScope } = await withTools()
       expect(await registry.setResearchTools('cmcp-' + 'f'.repeat(24), [])).toEqual({ ok: false, error: 'not_found' })

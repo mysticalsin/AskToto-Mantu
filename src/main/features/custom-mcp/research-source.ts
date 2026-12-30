@@ -18,9 +18,9 @@ export interface ResearchGraphRead {
 /**
  * The Ask research fan-out (CAP-30). Main, never the model, picks the tools: only tools the owner opted in to
  * ("Use for Ask"), enabled, allowed, read-class and single-query. At most 3 run in parallel with the redacted question,
- * 8 s each, 4000 characters in total. Tool output is quoted data; it has no path to start another call because this
- * module issues a fixed list of calls once and never parses output for instructions. Failures are dropped silently:
- * no error text from a server reaches the prompt.
+ * 8 s each or as long as the answer still waits, 4000 characters in total. Tool output is quoted data; it has no path to
+ * start another call because this module issues a fixed list of calls once and never parses output for instructions.
+ * Failures are dropped silently: no error text from a server reaches the prompt.
  */
 export const RESEARCH_TIMEOUT_MS = 8000
 export const RESEARCH_TOTAL_CHARS = 4000
@@ -82,11 +82,11 @@ export function createResearchSource(deps: ResearchSourceDeps) {
     return out.slice(0, CUSTOM_MCP_MAX_ASK_TOOLS)
   }
 
-  async function runOne(c: Candidate, query: string, outer: AbortSignal | undefined, textMax: number) {
+  async function runOne(c: Candidate, query: string, outer: AbortSignal | undefined, textMax: number, limitMs: number) {
     const ac = new AbortController()
     const abort = (): void => ac.abort()
     outer?.addEventListener('abort', abort, { once: true })
-    const timer = setTimeout(abort, timeoutMs)
+    const timer = setTimeout(abort, limitMs)
     const stopped = new Promise<null>((resolve) =>
       ac.signal.addEventListener('abort', () => resolve(null), { once: true })
     )
@@ -119,16 +119,18 @@ export function createResearchSource(deps: ResearchSourceDeps) {
     }
   }
 
-  async function gather(prompt: string, signal?: AbortSignal): Promise<ResearchGathered> {
+  /** `waitMs`: how long the answer still waits. A tool that is slower is left out alone. */
+  async function gather(prompt: string, signal?: AbortSignal, waitMs = timeoutMs): Promise<ResearchGathered> {
     try {
-      if (!deps.enabled() || signal?.aborted) return EMPTY()
+      const limitMs = Math.min(timeoutMs, waitMs)
+      if (!deps.enabled() || signal?.aborted || limitMs <= 0) return EMPTY()
       const trimmed = redactSecrets(typeof prompt === 'string' ? prompt : '').trim()
       const query = cutAtCodePoint(trimmed, RESEARCH_QUERY_CHARS).trim()
       if (!query) return EMPTY()
       const picked = await candidates()
       if (!picked.length || signal?.aborted || !deps.enabled()) return EMPTY()
       const textMax = Math.max(200, Math.floor(RESEARCH_TOTAL_CHARS / picked.length) - WRAPPER_CHARS)
-      const results = await Promise.all(picked.map((c) => runOne(c, query, signal, textMax)))
+      const results = await Promise.all(picked.map((c) => runOne(c, query, signal, textMax, limitMs)))
       if (signal?.aborted) return EMPTY()
       const out = EMPTY()
       let used = 0

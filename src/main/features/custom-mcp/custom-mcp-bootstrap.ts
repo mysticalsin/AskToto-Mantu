@@ -174,10 +174,10 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     service
   })
   const research = {
-    gather: async (prompt: string, signal?: AbortSignal) => {
+    gather: async (prompt: string, signal?: AbortSignal, waitMs?: number) => {
       const [base, company] = await Promise.all([
-        baseResearch.gather(prompt, signal),
-        companyBrain.askBlock(prompt, { signal }).catch(() => null)
+        baseResearch.gather(prompt, signal, waitMs),
+        companyBrain.askBlock(prompt, { signal, waitMs }).catch(() => null)
       ])
       if (!company || signal?.aborted) return base
       return {
