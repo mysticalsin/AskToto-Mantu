@@ -47,6 +47,19 @@ describe('MET-005: shouldParkHideLayoutOnBlur', () => {
     ).toBe(true)
   })
 
+  it('parks a revealed Pill on outside click too: the set-up promises a small pill, not a bar that stays', () => {
+    expect(
+      shouldParkHideLayoutOnBlur({
+        layout: 'island',
+        islandResting: false,
+        settingsOpen: false,
+        exclusiveStage: false,
+        listening: false,
+        minimized: false
+      })
+    ).toBe(true)
+  })
+
   it('does not park while listening, in bar layout, or in settings', () => {
     expect(
       shouldParkHideLayoutOnBlur({

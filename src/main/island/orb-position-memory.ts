@@ -80,7 +80,7 @@ export function createOrbPositionMemory(): OrbPositionMemory {
 
 /**
  * Pure predicate for whether losing window focus should auto-park a revealed
- * top-center `'hide'` ("Menu bar" / auto-hide) overlay (MET-005).
+ * top-center `'hide'` ("Menu bar" / auto-hide) or `'island'` (Pill) overlay (MET-005). Only Bar stays on screen.
  */
 export function shouldParkHideLayoutOnBlur(state: {
   layout: string
@@ -91,7 +91,7 @@ export function shouldParkHideLayoutOnBlur(state: {
   minimized: boolean
 }): boolean {
   return (
-    state.layout === 'hide' &&
+    (state.layout === 'hide' || state.layout === 'island') &&
     !state.islandResting &&
     !state.settingsOpen &&
     !state.exclusiveStage &&

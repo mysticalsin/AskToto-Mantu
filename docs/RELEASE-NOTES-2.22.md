@@ -315,6 +315,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Set-up and the bar
 - In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
   Settings can be reached.
+- With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
