@@ -32,7 +32,7 @@ Resource room and automated calendar addresses (such as `*.resource.calendar.goo
 | Stage | Window (`msUntil = startMs - now`) | Applies to | Surface |
 |---|---|---|---|
 | **10-Min External Pre-Brief** | `60_000 < msUntil <= 600_000` (`T - 10 min` down to `T - 1 min`) | External, non-private meetings only | Floating glassmorphic popup (`ExternalPreBriefPopup`) in the overlay + concise OS notification fallback when overlay is hidden |
-| **Meeting Start Alert** | `-30_000 <= msUntil <= 10_000` (`T = 0`, plus existing 60 s in-flight late-join grace) | All meetings (internal and external) | OS notification via `showQuietNotification`: title `"Meeting starting now"`, body `"<subject> is starting now"`, or `"<subject> starts in less than a minute"` when more than 10 s are left |
+| **Meeting Start Alert** | `-30_000 <= msUntil <= 10_000` (`T = 0`, plus existing 60 s in-flight late-join grace) | All meetings (internal and external) | OS notification via `showQuietNotification`: title `"Meeting starting now"`. With Auto record off: body `"<subject>. Start recording?"` with **Record** and **Not now**, in place of the plain alert. Otherwise: body `"<subject> is starting now"`, or `"<subject> starts in less than a minute"` when more than 10 s are left |
 
 - Deduplication sets (`preBriefKeys` and `notifiedKeys`) are bounded (`1_000` entries) and cleared on every auth generation change (`bindOwner(gen)`).
 - The card "Record this call?" in the app and its notification name the meeting by the same rule: a private or confidential event reads "A private meeting", never its title.
