@@ -2,6 +2,12 @@ import type { ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { AgentStatus } from './AgentStatus'
 
+// A module function, so React calls it once, when the box appears: a later click places the caret where it lands.
+const caretToEnd = (box: HTMLTextAreaElement | null): void => box?.setSelectionRange(box.value.length, box.value.length)
+
+/** For a text box that opens with text in it: it has the focus, and typing goes on after the last word. */
+export const FOCUS_AT_END = { autoFocus: true, ref: caretToEnd }
+
 /** Rounded-full action pill — the single source-of-truth for chip geometry across the app.
  *  variant 'neutral': semi-transparent surface, ink-2 label, brightens on hover.
  *  variant 'accent':  solid accent fill, white label, brightens on hover.

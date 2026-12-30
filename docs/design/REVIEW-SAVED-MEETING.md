@@ -18,6 +18,8 @@ moves both blocks, so the record is not read a second time and an edit in progre
 The record is read again when the file gains something it is built from: a summary, a renamed speaker, an action saved
 by the coach. An edit in progress stays.
 
+A box that opens with text in it (the meeting notes, a record item) has the caret after the last word.
+
 ## A summary that is still being written
 
 A person can leave a meeting while its summary is being written and come back to it. Until the summary is on disk:

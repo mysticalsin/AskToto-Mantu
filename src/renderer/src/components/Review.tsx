@@ -27,7 +27,7 @@ import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { Markdown } from './Markdown'
-import { Chip, TextButton } from './ui'
+import { Chip, FOCUS_AT_END, TextButton } from './ui'
 import { FollowupFooter } from './FollowupFooter'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { ReviewEntityStrip } from './ReviewEntityStrip'
@@ -1047,7 +1047,7 @@ export const Review = memo(function Review({
           <div className="flex flex-col gap-2">
             <textarea
               value={recapDraft}
-              autoFocus
+              {...FOCUS_AT_END}
               onChange={(e) => handleRecapDraftChange(e.target.value)}
               onKeyDown={(e) => {
                 // Escape cancels; stopPropagation keeps it from bubbling to App's global Escape handler
