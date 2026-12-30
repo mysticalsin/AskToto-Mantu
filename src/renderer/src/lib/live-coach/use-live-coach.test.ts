@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { BEHIND_MSG } from '../listen-admitted-queue'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import {
   URGENT_GAP_FLOOR_MS,
@@ -253,6 +254,14 @@ describe('useLiveCoach', () => {
     await m.settle()
     expect(latest.userPaused).toBe(false)
     expect(latest.state.status).toBe('on')
+  })
+
+  it('stays on, with its cue, while Listen only says it is running behind', async () => {
+    const m = await start({ error: BEHIND_MSG })
+    m.update({ lines: monologue() })
+    await run(2 * SECOND)
+    expect(latest.state.status).toBe('on')
+    expect(latest.state.arbiter.visible).not.toBeNull()
   })
 
   it('reports a paused transcript when capture never starts', async () => {

@@ -43,6 +43,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A card that claims something about a person nobody named is not shown, also when the name opens the sentence.
 - Scratchpad notes belong to the meeting they were written in: they are saved with it and survive a crash, and the pad
   is empty for the next one. Notes left in the pad by earlier versions are removed.
+- The coach keeps working while the transcript is only running behind or uses a fallback speech model.
 - Marked moments are no longer lost when the app stops in the middle of a meeting.
 
 ## Mantu Intelligence

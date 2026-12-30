@@ -1,4 +1,6 @@
 import type { TranscriptHealth } from '@shared/live-coach/types'
+import { FULL_MSG } from '../listen-admitted-queue'
+import { NOT_A_PROBLEM } from '../listen-stop-drain'
 
 /** Listening with no audio channel open for this long means the transcript is not coming. */
 const NO_CAPTURE_MS = 10_000
@@ -16,7 +18,9 @@ export interface TranscriptHealthInput {
 
 /** Whether the transcript can be trusted right now. Silence alone is fine: only a broken listener is not. */
 export function transcriptHealth(i: TranscriptHealthInput): TranscriptHealth {
-  if (i.error !== null || i.recognizerFailed) return 'unavailable'
+  // A note about how Listen is running still brings words; with a full queue new speech is lost.
+  const broken = i.error !== null && (i.error === FULL_MSG || !NOT_A_PROBLEM.has(i.error))
+  if (broken || i.recognizerFailed) return 'unavailable'
   return i.listening && !i.capturing && !i.paused && i.listeningForMs > NO_CAPTURE_MS ? 'unavailable' : 'ok'
 }
 
