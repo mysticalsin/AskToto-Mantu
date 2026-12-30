@@ -6,6 +6,11 @@
  * `.js` / `.onnx` / archive write is how login dies silent. Fail loud. Never adopt HTML.
  */
 
+/** The connection failed before any answer. Node and Chromium (`net.fetch`) word it differently. */
+export function isNetworkFailure(text: string): boolean {
+  return /net::ERR_|\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENETUNREACH)\b|fetch failed/i.test(text)
+}
+
 export const BUNDLE_NETWORK = 'Could not get the files. Check your connection and try again.'
 
 export const BUNDLE_GOT_LOGIN_HTML =
@@ -183,7 +188,7 @@ export function bundleFailureUserMessage(err: unknown): string {
   if (/ENOSPC|no space|disk space|EACCES|EPERM|EROFS/i.test(trimmed)) return BUNDLE_DISK
   if (/incomplete download|got \d+ of \d+ bytes/i.test(trimmed)) return BUNDLE_NETWORK
   if (/^transfer failed$/i.test(trimmed)) return BUNDLE_SPEECH_STOPPED
-  if (/HTTP \d+|network|fetch|ENOTFOUND|ECONN|ETIMEDOUT|timeout|abort|offline|socket|dns/i.test(trimmed)) {
+  if (isNetworkFailure(trimmed) || /HTTP \d+|network|fetch|ECONN|timeout|abort|offline|socket|dns/i.test(trimmed)) {
     return BUNDLE_NETWORK
   }
   return trimmed
