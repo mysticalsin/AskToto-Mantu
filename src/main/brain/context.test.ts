@@ -678,6 +678,23 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     rmSync(team, { recursive: true, force: true })
   })
 
+  it('does not take a note without a time stamp, rewritten today, for one of the last meetings', async () => {
+    const sourceRootId = (await canonicalSourceRootId(folder))!
+    const ingested: Record<string, unknown> = {}
+    const names = ['old-note.md', ...[1, 2, 3].map((day) => `2026-07-0${day}_100000-sync.md`)]
+    for (const [at, file] of names.entries()) {
+      const text = `## Decisions\n- Decision in ${file}\n`
+      writeFileSync(join(folder, file), text)
+      const sourceDigest = createHash('sha256').update(text).digest('hex')
+      ingested[file] = { at, ok: true, sourceRootId, sourceDigest, sourceVersion: `${Date.now()}:1` }
+    }
+    await writeIndex(s, { ...readIndex(s), ingested: ingested as ReturnType<typeof readIndex>['ingested'] })
+    const asked = typed('Sum up my recent calls')
+    const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(block).toContain('Decision in 2026-07-01_100000-sync.md')
+    expect(block).not.toContain('Decision in old-note.md')
+  })
+
   it('reads no meeting for words the owner did not type', async () => {
     const prompt = 'What was decided in my last meeting?'
     expect((await buildBrainContextWithSources(s, prompt, 8000, { prompt })).block).toBe('')

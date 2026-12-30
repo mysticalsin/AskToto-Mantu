@@ -98,13 +98,19 @@ export function asksAboutRecentMeeting(asked: AskedWords): boolean {
   return RECENT_MEETING.some((pattern) => pattern.test(words))
 }
 
-/** When a meeting was held, for ordering: the stamp Métis puts in the file name, else when the file last changed. */
+/** The time Métis puts in the name of a meeting it saves. */
+const STAMPED = /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})-/
+
+/** When a meeting was held: the stamp in its name, else when the file last changed. */
 function heldAt(key: string, sourceVersion: string | undefined): string {
-  const named = basename(key).match(/^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})-/)
+  const named = basename(key).match(STAMPED)
   if (named) return `${named[1]}T${named[2]}:${named[3]}:${named[4]}`
   const changed = new Date(Number(sourceVersion?.split(':')[0]))
   return Number.isNaN(changed.getTime()) ? '' : changed.toISOString()
 }
+
+/** Stamped meetings first: rewriting an older note without a stamp must not make it the last meeting. */
+const rank = (ref: { file: string; date: string }): string => `${Number(STAMPED.test(basename(ref.file)))}${ref.date}`
 
 /**
  * The notes of the newest meetings that are not confidential, each with the reference that proves it at send time.
@@ -120,7 +126,7 @@ export async function newestMeetingNotes(
     // A team folder holds colleagues' meetings: "my last meeting" is never one of them.
     .filter(([file]) => !file.startsWith('team/') && !confidential.has(file) && !APP_NOTE_FILE.test(basename(file)))
     .map(([file, r]) => ({ file, date: heldAt(file, r.sourceVersion), title: '', sourceRootId: r.sourceRootId }))
-    .sort((a, b) => b.date.localeCompare(a.date))
+    .sort((a, b) => rank(b).localeCompare(rank(a)))
     .slice(0, MAX_NOTE_MEETINGS)
   const notes = await Promise.all(
     newest.map(async (ref) => ({ ref, line: (await meetingNotesLines(s, [ref], receipts))[0] ?? '' }))
