@@ -52,6 +52,8 @@ function change(notes: readonly string[]): void {
 
 export const meetingNotes = {
   get: (): MeetingNotes => pad,
+  /** The notes written in a meeting, also after the pad is emptied. */
+  of: (startedAt: number): readonly string[] => kept.get(startedAt) ?? [],
   subscribe(listener: () => void): () => void {
     listeners.add(listener)
     return () => {

@@ -213,3 +213,31 @@ describe('startDraftAutosave and what the person writes during the meeting', () 
     meetingNotes.leave()
   })
 })
+
+describe('startDraftAutosave for a meeting without a transcript line', () => {
+  it('writes the draft as soon as a note is written, and at the next tick', async () => {
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true } })
+    const save = vi
+      .fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>()
+      .mockImplementation(async () => ({ status: 'saved' }))
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [],
+      getStartedAt: () => 7000,
+      title: () => 'meeting meeting',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(save).not.toHaveBeenCalled() // nothing said and nothing written: no file
+    meetingNotes.add('call them back')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save.mock.calls.map(([m]) => [m.startedAt, m.lines])).toEqual([[7000, []]])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(save).toHaveBeenCalledTimes(2)
+    stop()
+    meetingNotes.leave()
+    vi.unstubAllGlobals()
+  })
+})

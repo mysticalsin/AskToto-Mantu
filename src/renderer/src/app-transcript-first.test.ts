@@ -9,6 +9,7 @@ import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
 import { UNKNOWN_COMPANY } from '@shared/external-prebrief'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
+import { meetingNotes } from './lib/meeting-notes-live'
 import { coldCallSummarySelected, reviewModeFor } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 import { ModeRecapView, type ModeRecapSectionView } from './components/ModeRecap'
@@ -117,6 +118,7 @@ function host(
     Promise,
     String,
     TITLE_BUDGET: 50,
+    meetingNotes,
     ...meetingSession,
     meetingSessionRef: ref(meetingSession.meetingSessionNext(meetingSession.IDLE_SESSION, 'stop')), // Stop armed the recap
     listen: {
@@ -175,6 +177,27 @@ function host(
 }
 
 describe('M2-0430: the transcript is saved when the drain completes, never gated on the recap', () => {
+  it('saves a meeting that has notes but no transcript line, and asks for no summary', () => {
+    const h = host({ localSummaryReady: true }, [])
+    ;(h.context.listen as { text: () => string }).text = () => ''
+    h.context.meetingStartRef = ref(8100)
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true } })
+    meetingNotes.attach(8100)
+    meetingNotes.add('call them back')
+    meetingNotes.leave() // the pad is emptied at Stop, before the save is asked for
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:8100:0:""'])
+    vi.unstubAllGlobals()
+  })
+
+  it('saves nothing for a meeting with neither a line nor a note', () => {
+    const h = host({ localSummaryReady: true }, [])
+    ;(h.context.listen as { text: () => string }).text = () => ''
+    h.context.meetingStartRef = ref(8200)
+    h.maybeFireRecap()
+    expect(h.events).toEqual([])
+  })
+
   it('saves the transcript (empty recap) BEFORE requesting the recap, and does not wait for that save', async () => {
     const h = host({ localSummaryReady: true, providerReady: false })
     h.maybeFireRecap()

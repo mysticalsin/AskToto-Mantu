@@ -14,6 +14,7 @@ import {
   rightEdgeReaderTone
 } from './components/right-edge/RightEdgeReader'
 import { startDraftAutosave } from './lib/draft-autosave'
+import { meetingNotes } from './lib/meeting-notes-live'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -128,18 +129,15 @@ const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): s
   return `${cut.slice(0, lastSpace).trimEnd()}…`
 }
 
-// Would this saveMeetingNow call re-write a meeting some other save already owns? `savedId` is the live
-// session's pinned meeting (savedRef, written only AFTER a save's IPC round trip resolves), `claimed` the
-// ids a save has already taken synchronously. Without the second check the rescue paths — leaving Review
-// with Escape, then starting the next session — all read savedRef as still-empty inside that window and
-// each persist the same transcript again: duplicate .md, duplicate index row, duplicate brain ingest.
+// Would saveMeetingNow write an empty meeting (no line, no note) or one another save owns? `savedId` is set only after a
+// save's IPC resolves; `claimed` is taken synchronously, so a rescue path cannot persist the same transcript twice.
 export function meetingSaveIsRedundant(
   lineCount: number,
   id: string,
   savedId: string,
   claimed: ReadonlySet<string>
 ): boolean {
-  return lineCount === 0 || savedId === id || claimed.has(id)
+  return (!lineCount && !meetingNotes.of(Number(id)).length) || savedId === id || claimed.has(id)
 }
 
 export { saveFailureReason }
@@ -1117,6 +1115,8 @@ export function App(): JSX.Element {
     const tx = listen.text()
     if (!tx.trim()) {
       setRecapSkipped(false)
+      if (meetingNotes.of(meetingStartRef.current).length)
+        void saveLiveMeetingNowRef.current?.([], meetingStartRef.current, '')
       return
     }
     // Transcription needs no AI provider but the recap does: with none, skip it and let Review show a neutral
@@ -1376,7 +1376,7 @@ export function App(): JSX.Element {
       }
       if (discardedMeetingRef.current === ownerId) return
       const lines = retiring ? retiring.readLines() : [...listen.getLines()]
-      if (!lines.length) {
+      if (!lines.length && !meetingNotes.of(started).length) {
         const pendingPath = savingPromiseRef.current ? await savingPromiseRef.current : null
         if (!pendingPath) await preserveDraft()
         return

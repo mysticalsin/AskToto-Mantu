@@ -38,6 +38,8 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
     if (options.failures.current >= 2) options.warn(true)
   }
   let earlyLineCount = 0
+  /** A meeting with a draft for its notes alone: it is kept up to date when the last one is removed too. */
+  let notedOnly: number | null = null
   /** The person wrote something while a snapshot was with main: one more follows it. */
   let again = false
   const tick = (early: boolean, written = false): void => {
@@ -45,7 +47,9 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
     const startedAt = options.getStartedAt()
     if (!written) meetingNotes.attach(startedAt)
     const lines = options.getLines()
-    if (!lines.length) return
+    // Notes with no transcript line are written too: they are the person's own words.
+    if (!lines.length && !meetingNotes.get().notes.length && notedOnly !== startedAt) return
+    if (!lines.length) notedOnly = startedAt
     if (written) {
       if (inFlightStartedAt === startedAt) {
         again = true
