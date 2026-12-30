@@ -364,6 +364,8 @@ function meetingHost(options: {
     retireSpeculativeMeeting: vi.fn(),
     freshMeetingPauseClock: () => ({}),
     meetingPauseRef: { current: {} },
+    newMeetingWaitRef: { current: false },
+    startWatchdog: { disarm: vi.fn() },
     suggest: { cancel: vi.fn(), clear: vi.fn() },
     followup: { clear: vi.fn() },
     memory: { newThread: vi.fn() },
