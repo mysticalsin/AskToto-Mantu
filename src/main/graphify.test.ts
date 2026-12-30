@@ -24,13 +24,15 @@ vi.mock('node:child_process', async () => {
 const store = vi.hoisted(() => ({
   settings: {} as Settings,
   keys: {} as Record<string, string>,
-  allowed: null as string[] | null
+  allowed: null as string[] | null,
+  locked: [] as string[]
 }))
 vi.mock('./store', () => ({
   getSettings: () => store.settings,
   getApiKey: (p: string) => store.keys[p] || '',
   hasApiKey: (p: string) => (store.keys[p] || '').length > 0,
-  getAllowedProviders: () => store.allowed
+  getAllowedProviders: () => store.allowed,
+  getLockedKeys: () => store.locked
 }))
 
 import {
@@ -167,6 +169,9 @@ describe('graphifyRefusalReason / graphifySourceDir (Task MI-5 — graphify inhe
     vi.mocked(app.getPath).mockReturnValue(userData)
     store.settings = s({ encryptTranscripts: true })
     expect(relatedNotes('a.md').error).toMatch(/encryption.*Publish meeting intelligence/)
+    store.locked = ['publishBrainPages']
+    expect(relatedNotes('a.md').error).toMatch(/Your organization turned "Publish meeting intelligence" off\.$/)
+    store.locked = []
     store.settings = s({ encryptTranscripts: false })
     expect(relatedNotes('a.md').error).toBe('No graph yet — build it first.')
     rmSync(userData, { recursive: true, force: true })

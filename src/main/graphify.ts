@@ -5,13 +5,13 @@ import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, wri
 import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { system32Path } from './windows-system-root'
-import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
+import { getSettings, getApiKey, hasApiKey, getAllowedProviders, getLockedKeys } from './store'
 import { cappedNotice } from './llm/capped-notice'
 import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
 import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
-import { graphDirName, graphMarkArgs, graphifySourceDir } from './graph-scope'
+import { graphDirName, graphMarkArgs, graphifySourceDir, noGraphReason } from './graph-scope'
 import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
@@ -1155,8 +1155,8 @@ export function computeRelated(g: { nodes: GNode[]; links: GLink[] }, noteFile: 
 export function relatedNotes(noteFile: string): GraphRelated {
   const gp = graphJsonPath()
   // Where these settings refuse every build, "build it first" can never be done: give the refusal and its way out.
-  const why = graphifyRefusalReason(getSettings()) ?? 'No graph yet — build it first.'
-  if (!existsSync(gp)) return { ok: false, error: why, topics: [], notes: [] }
+  const why = (): string => noGraphReason(graphifyRefusalReason(getSettings()), getLockedKeys)
+  if (!existsSync(gp)) return { ok: false, error: why(), topics: [], notes: [] }
   try {
     return computeRelated(JSON.parse(readFileSync(gp, 'utf8')), noteFile)
   } catch {
