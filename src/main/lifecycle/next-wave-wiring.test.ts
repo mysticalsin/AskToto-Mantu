@@ -712,7 +712,7 @@ describe('importing a long dictation history', () => {
 
     await expect(run()).resolves.toMatchObject({ ok: true, imported: 2, failed: 1 })
     expect(memoWrites).toBe(1)
-    await expect(run()).resolves.toMatchObject({ imported: 0, skipped: 2, failed: 1 })
+    await expect(run()).resolves.toMatchObject({ ok: true, imported: 0, skipped: 2, failed: 1 })
     expect(await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})).toHaveLength(2)
     vi.mocked(presentOpenDialogOverOverlay).mockResolvedValue({ canceled: true, filePaths: [] })
   })
