@@ -134,8 +134,8 @@ describe('live capture worklet automatic gain', () => {
     expect(total).toBeLessThan(11 * SR) // the 6 s pause is not carried into windows (14 s in, 8 s of speech)
   })
 
-  it('gives a window to a quiet voice that answers a loud one', () => {
-    const proc = instantiate()
+  it('gives a window to a quiet voice that answers a loud one on the call audio', () => {
+    const proc = instantiate({ followQuieter: true })
     const pcm = new Float32Array(10 * SR)
     pcm.set(speechAt(4, 0.1), 0)
     pcm.set(speechAt(4, 0.004), 5 * SR) // -48 dBFS
@@ -144,6 +144,16 @@ describe('live capture worklet automatic gain', () => {
     const chunks = emitted(proc)
     expect(chunks.length).toBe(2)
     expect(rms(chunks[1])).toBeGreaterThan(0.03)
+  })
+
+  it('gives no window to the far end left in the microphone after the user spoke', () => {
+    const proc = instantiate()
+    const pcm = new Float32Array(10 * SR)
+    pcm.set(speechAt(4, 0.1), 0)
+    pcm.set(speechAt(3, 0.0032), 5 * SR) // -50 dBFS of residual echo
+    feed(proc, pcm)
+    proc.port.onmessage?.({ data: 'pause' })
+    expect(emitted(proc).length).toBe(1)
   })
 
   it('leaves speech that is already at a normal level untouched', () => {

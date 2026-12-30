@@ -28,8 +28,8 @@ function noise(seconds: number, rms: number, seed = 1): Float32Array {
   return out
 }
 
-function run(pcm: Float32Array): { out: Float32Array; agc: ReturnType<typeof makeAgc> } {
-  const agc = makeAgc()
+function run(pcm: Float32Array, followQuieter = false): { out: Float32Array; agc: ReturnType<typeof makeAgc> } {
+  const agc = makeAgc(followQuieter)
   const out = new Float32Array(pcm)
   for (let i = 0; i < out.length; i += Q)
     agc.process(out.subarray(i, Math.min(out.length, i + Q)), Math.min(Q, out.length - i))
@@ -131,7 +131,7 @@ describe('automatic gain for the live worklet', () => {
     const pcm = new Float32Array(9 * SR)
     pcm.set(speech(4, 0.1), 0)
     pcm.set(speech(4, 0.004), 5 * SR) // -48 dBFS, one second after the loud voice
-    const { out } = run(pcm)
+    const { out } = run(pcm, true)
     expect(rmsOf(out, 6 * SR, 9 * SR)).toBeGreaterThan(0.06)
   })
 
@@ -139,10 +139,18 @@ describe('automatic gain for the live worklet', () => {
     const pcm = new Float32Array(9 * SR)
     pcm.set(speech(4, 0.2), 0)
     pcm.set(speech(4, 0.13), 5 * SR)
-    const { out } = run(pcm)
+    const { out } = run(pcm, true)
     let worst = 0
     for (let i = 0; i < pcm.length; i++) worst = Math.max(worst, Math.abs(out[i] - pcm[i]))
     expect(worst).toBeLessThan(1e-6)
+  })
+
+  it('keeps the far end left in the microphone low after the user spoke', () => {
+    const pcm = new Float32Array(9 * SR)
+    pcm.set(speech(4, 0.1), 0)
+    pcm.set(speech(4, 0.0032), 5 * SR) // -50 dBFS of residual echo
+    const { out } = run(pcm)
+    expect(rmsOf(out, 6 * SR, 9 * SR)).toBeLessThan(0.005) // the worklet's emit gate
   })
 
   it('is deterministic and handles an empty block', () => {

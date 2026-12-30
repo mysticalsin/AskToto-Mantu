@@ -13,8 +13,10 @@
  *  - the gain follows the level of ACTIVE frames only (a frame counts as speech when it is clearly above a tracked
  *    noise floor and above an absolute floor), with a fast attack and slow release, so pauses and silence do not
  *    drag the gain around;
- *  - a voice far quieter than the last one, heard after a pause, is followed at once: the slow release alone leaves a
- *    second person on the same channel under the worklet's floors for the whole of their turn;
+ *  - with `followQuieter`, a voice far quieter than the last one, heard after a pause, is followed at once: the slow
+ *    release alone leaves a second person under the worklet's floors for the whole of their turn. Call audio only:
+ *    on the microphone the far quieter thing after the user's own voice is often the far end's echo, which must stay
+ *    under those floors;
  *  - noise-floor aware: outside speech the gain is capped so the amplified noise floor never exceeds NOISE_CAP,
  *    which is below the worklet's emit gate, so a quiet room or a fan is not lifted into a window;
  *  - a soft peak limiter keeps loud transients (a cough, a door) from clipping after the lift.
@@ -22,7 +24,11 @@
  * Same transplant contract as makeVad: pure, self-contained (Math + literals only), embedded into the AudioWorklet
  * source string via `.toString()` and unit-tested here as ONE definition.
  */
-export function makeAgc(): { process(buf: Float32Array, n: number): void; gain(): number; floor(): number } {
+export function makeAgc(followQuieter = false): {
+  process(buf: Float32Array, n: number): void
+  gain(): number
+  floor(): number
+} {
   const TARGET_RMS = 0.12 // speech is lifted to this RMS (about -18 dBFS); measured best on real speech (docs/asr/QUALITY.md)
   const MAX_GAIN = 80 // +38 dB: enough for -60 dBFS speech
   const ACTIVE_FLOOR = 0.0002 // frames below this (-74 dBFS) are never speech
@@ -92,7 +98,7 @@ export function makeAgc(): { process(buf: Float32Array, n: number): void; gain()
         }
         pause = 0
         turnTop = Math.max(turnTop, sq)
-        const quieter = ++turnFrames === WARM_FRAMES && turnTop * QUIETER < power
+        const quieter = followQuieter && ++turnFrames === WARM_FRAMES && turnTop * QUIETER < power
         if (quieter) power = turnTop
         target = Math.min(MAX_GAIN, Math.max(1, TARGET_RMS / Math.sqrt(power)))
         if (activeFrames <= WARM_FRAMES || quieter) gain = target
