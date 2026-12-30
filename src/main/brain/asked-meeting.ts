@@ -80,6 +80,15 @@ const ABOUT_A_MEETING =
 
 export const asksWhatHappened = (words: string): boolean => ABOUT_A_MEETING.test(words)
 
+/**
+ * A day alone names a meeting only when the words look back: "propose a call on Tuesday" is one still to come, and no
+ * stored notes belong in it.
+ */
+const LOOKS_BACK =
+  /\b(?:did|was|were|had|decided|decisions?|agreed|said|discussed|talked|happened|came (?:up|out)|went|promised|recap\w*|summar\w*|sum up|notes?|minutes|outcomes?|action items?|next steps?|open questions?|decidee?s?|convenu\w*|dit|discutee?s?|parle|resume\w*|compte rendu|retenu\w*|s'est|a-t-on|avons[- ]nous|ont[- ]ils)\b/
+
+export const looksBack = (words: string): boolean => LOOKS_BACK.test(words)
+
 /** A title made only of these names no meeting by itself. */
 const GENERIC = new Set(
   (

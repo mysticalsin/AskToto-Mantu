@@ -6,7 +6,7 @@ import { readMeetingFields } from '../features/meetings/meeting-document'
 import { resolveMeetingsFolder } from '../transcripts'
 import { parseRecapMarkdown } from '../transcripts-recap'
 import { extractRecapBody } from './deterministic-extraction'
-import { askedDays, asksWhatHappened, titleInQuestion, type AskedDays } from './asked-meeting'
+import { askedDays, asksWhatHappened, looksBack, titleInQuestion, type AskedDays } from './asked-meeting'
 import { APP_NOTE_FILE, extractionSlug, readSourceText } from './inputs'
 import { loadMeetingExtraction } from './store'
 
@@ -153,7 +153,7 @@ export async function newestForQuestion(
   const recent = asksAboutRecentMeeting(asked)
   if (!days && !recent && !asksWhatHappened(words)) return none
   const namesSomeone = lookup.names(asked.routeOn || asked.prompt)
-  const byDay = Boolean(days) && !namesSomeone && new RegExp(String.raw`\b${MEETING}\b`).test(words)
+  const byDay = Boolean(days) && !namesSomeone && looksBack(words) && new RegExp(String.raw`\b${MEETING}\b`).test(words)
   const named = await namedMeetings(s, receipts, words, days, byDay, lookup)
   if (named.notes.length || (named.asked && !recent))
     return { notes: named.notes, named: true, caveat: ASKED_MAY_BE_MISSING }

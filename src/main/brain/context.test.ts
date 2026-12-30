@@ -841,6 +841,17 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
       expect((await ask('What was decided about the forecast of the pipeline?')).sent).toEqual(['2026-07-08'])
     })
 
+    it('not by a day alone when the words ask for something still to come', async () => {
+      await weekly('Weekly pipeline')
+      for (const prompt of [
+        'Draft an email to propose a call on Tuesday',
+        'Remind me to call the dentist on Tuesday',
+        'Write an invite for a meeting on Tuesday',
+        'Can we move the meeting to July 8?'
+      ])
+        expect((await ask(prompt)).hit.block).toBe('')
+    })
+
     it('not by a title made of general words alone', async () => {
       await weekly('Weekly sync')
       expect((await ask('What did we say about the weekly sync?')).sent).toEqual([])
