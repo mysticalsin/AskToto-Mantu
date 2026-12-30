@@ -61,6 +61,11 @@ last lines of the meeting: French or English. Mixed speech takes the language wi
 question and goal label follow the system language, because nothing has been said yet. Settings, pre-call
 brief, scorecard and status lines stay English in this release.
 
+## Turning it on
+
+The Settings switch and every command that needs the coach (Turn on Live Coach, the company prep tool, the demo) ask
+first with the same words. After No the coach stays off and the command does nothing.
+
 ## Who can see it
 
 The coach window follows Hide from screen capture. While it is on, the line under the card says "Only you can see

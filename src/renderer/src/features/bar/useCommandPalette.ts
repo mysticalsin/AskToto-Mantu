@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { askToTurnCoachOn } from '../../lib/live-coach/turn-coach-on'
 import { reportImportCommandError } from '../../components/import-command-error'
 import { pickedFiles, skippedImportMessage, unstartedImportMessage } from '../../components/import-queue'
 import { adaptAcceleratorForPlatform } from '@shared/accelerator'
@@ -278,7 +279,8 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
           return
         }
         afterRun?.()
-        void patch?.({ liveCoach: !(settings?.liveCoach ?? false) })
+        if (settings?.liveCoach) void patch?.({ liveCoach: false })
+        else void askToTurnCoachOn(patch)
       }
     },
     {

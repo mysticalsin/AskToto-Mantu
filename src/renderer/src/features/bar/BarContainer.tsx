@@ -28,6 +28,7 @@ import { ModelDownloadStatus } from './ModelDownloadStatus'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
+import { withCoachOn } from '../../lib/live-coach/turn-coach-on'
 import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib/listen-start-window'
 import { consentReminderSettings, dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
@@ -229,14 +230,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         externalOpenCoachEdgeTool(tool, company)
         return
       }
-      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
-        openSettings?.('modes', 'Live Coach is managed off by your organization.')
-        return
-      }
-      if (!settings?.liveCoach) void patch?.({ liveCoach: true })
-      setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+      withCoachOn(settings, patch, openSettings, () =>
+        setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+      )
     },
-    [externalOpenCoachEdgeTool, openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+    [externalOpenCoachEdgeTool, openSettings, patch, settings]
   )
   const runDeeperAsk = useCallback(
     (prompt: string) => {

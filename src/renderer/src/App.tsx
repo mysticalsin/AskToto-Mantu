@@ -100,6 +100,7 @@ import { useOverlayChrome } from './features/bar/useOverlayChrome'
 import { useGlobalHotkeys } from './features/bar/useGlobalHotkeys'
 import { renderAppGate, useAppBootGates } from './features/bar/AppGates'
 import { BarContainer } from './features/bar/BarContainer'
+import { withCoachOn } from './lib/live-coach/turn-coach-on'
 
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
@@ -862,14 +863,11 @@ export function App(): JSX.Element {
   const lastQuestion = useLastQuestion(ask.answer, suggest, typedSuggestion, view === 'review' && !pastMeeting)
   const openCoachEdgeTool = useCallback(
     (tool: 'prep' | 'demo', company?: string): void => {
-      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
-        openSettings('modes', 'Live Coach is managed off by your organization.')
-        return
-      }
-      if (!settings?.liveCoach) void patch({ liveCoach: true })
-      setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+      withCoachOn(settings, patch, openSettings, () =>
+        setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+      )
     },
-    [openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+    [openSettings, patch, settings]
   )
   const submitAskPrompt = useCallback(
     (prompt: string): void => {
