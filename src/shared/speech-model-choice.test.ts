@@ -24,8 +24,8 @@ describe('speech model table', () => {
 })
 
 describe('chooseSpeechModel', () => {
-  it('follows the ladder: Whisper Base, then Cohere, then Parakeet', () => {
-    expect(pick(pc(4, 2))).toBe('whisper-base')
+  it('follows the ladder: TinyASR, then Cohere, then Parakeet', () => {
+    expect(pick(pc(4, 2))).toBe('tinyasr-v1')
     expect(pick(pc(8, 4))).toBe('cohere-transcribe-2-nano')
     expect(pick(pc(12, 8))).toBe('cohere-transcribe-2-nano')
     expect(pick(pc(16, 4))).toBe('cohere-transcribe-2-nano')
@@ -49,12 +49,12 @@ describe('chooseSpeechModel', () => {
 
   it('does not choose a model the disk or the free memory cannot take', () => {
     expect(speechModelProblems(row('parakeet-v3'), { pc: pc(16, 8, 8, 0.5), language: 'auto' })).toContain('disk')
-    expect(pick(pc(16, 8, 8, 0.5))).toBe('whisper-base')
+    expect(pick(pc(16, 8, 8, 0.5))).toBe('tinyasr-v1')
     expect(speechModelProblems(row('whisper-turbo'), { pc: pc(16, 8, 1), language: 'auto' })).toContain('free-memory')
   })
 
   it('still answers with the smallest model when nothing fits', () => {
-    expect(pick(pc(4, 2, 0.2, 0.01))).toBe('whisper-base')
+    expect(pick(pc(4, 2, 0.2, 0.01))).toBe('tinyasr-v1')
   })
 
   it('steps down when the measured speed says the model falls behind', () => {

@@ -76,7 +76,9 @@ export function buildSpeechHardwareDefaults(input: {
   const recommendedEngine = picked?.engine ?? preferredFreshAsrEngine(safeRam * GIB, safeCores, input.locale)
   const engineLabel =
     picked?.label ??
-    { parakeet: 'Parakeet v3', cohere: COHERE_NANO_SPEC.label, whisper: whisperSpec.label }[recommendedEngine]
+    { parakeet: 'Parakeet v3', cohere: COHERE_NANO_SPEC.label, whisper: whisperSpec.label, tinyasr: 'TinyASR' }[
+      recommendedEngine
+    ]
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
     profile.hardwareClass === 'high-end' ? 'High-spec' : profile.hardwareClass === 'balanced' ? 'Balanced' : 'Compact'

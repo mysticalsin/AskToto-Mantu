@@ -232,7 +232,8 @@ export function startSpeechPackDesktopFromMain(options: {
       return {
         allows,
         identity: `${getSpeechPackPolicyIdentity()}:${getSpeechPolicyAuthorityStatus(settings).identity}`,
-        selectedEngine: settings.asrEngine === 'cohere' ? 'parakeet' : settings.asrEngine,
+        selectedEngine:
+          settings.asrEngine === 'cohere' || settings.asrEngine === 'tinyasr' ? 'parakeet' : settings.asrEngine,
         selectionIdentity: getSpeechPackSelectionIdentity(),
         cloudOnlyParakeetBlocked: !assertCloudOnlyAllowsEngine(
           resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {}),

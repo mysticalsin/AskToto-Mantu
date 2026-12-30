@@ -32,10 +32,12 @@ export function resolveListenEngine(
     brokerSpeech?: { transport?: string }
     enterpriseLive?: Parameters<typeof resolveEnterpriseLiveProfile>[0]
     cloudSttProvider?: Parameters<typeof shouldUseCloudSttEngine>[1]
-    asrEngine?: ListenEngine
+    asrEngine?: ListenEngine | 'tinyasr'
   } | null
 ): ListenEngine {
   if (settings?.brokerSpeech?.transport === 'broker-v1') return 'cloud'
   const profile = resolveEnterpriseLiveProfile(settings?.enterpriseLive)
-  return shouldUseCloudSttEngine(profile, settings?.cloudSttProvider) ? 'cloud' : (settings?.asrEngine ?? 'parakeet')
+  if (shouldUseCloudSttEngine(profile, settings?.cloudSttProvider)) return 'cloud'
+  // The page has no TinyASR path yet: such a meeting runs on Whisper.
+  return settings?.asrEngine === 'tinyasr' ? 'whisper' : (settings?.asrEngine ?? 'parakeet')
 }

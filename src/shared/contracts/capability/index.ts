@@ -13,7 +13,14 @@ import { STT_CLOUD_PROVIDER_IDS } from '../stt-provider'
  */
 
 /** Route A is Deepgram Nova-3; Route B is Cloudflare Workers AI Nova-3. Their engine ids stay distinct. */
-export const SpeechEngineIdSchema = z.enum([...STT_CLOUD_PROVIDER_IDS, 'parakeet', 'whisper', 'apple', 'cohere'])
+export const SpeechEngineIdSchema = z.enum([
+  ...STT_CLOUD_PROVIDER_IDS,
+  'parakeet',
+  'whisper',
+  'apple',
+  'cohere',
+  'tinyasr'
+])
 export type SpeechEngineId = z.infer<typeof SpeechEngineIdSchema>
 
 /**

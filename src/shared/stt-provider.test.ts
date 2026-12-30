@@ -36,7 +36,8 @@ describe('one STT provider enum', () => {
       'parakeet',
       'whisper',
       'apple',
-      'cohere'
+      'cohere',
+      'tinyasr'
     ])
   })
 

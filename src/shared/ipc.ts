@@ -167,13 +167,13 @@ export const IPC = {
   parakeetEnsure: 'parakeet:ensure',
   parakeetFeed: 'parakeet:feed',
   parakeetProgress: 'parakeet:progress',
-  // Apple Speech (SFSpeechRecognizer, on-device via mac-helper): opt-in third ASR engine, no download progress.
-  appleSpeechFeed: 'apple-speech:feed',
+  appleSpeechFeed: 'apple-speech:feed', // SFSpeechRecognizer on device (mac-helper), opt-in, no download progress.
   whisperTierState: 'whisper-tier:state',
   whisperTierInstall: 'whisper-tier:install',
   whisperTierRemove: 'whisper-tier:remove',
   whisperSherpaFeed: 'whisper-sherpa:feed',
   cohereSherpaFeed: 'cohere-sherpa:feed',
+  tinyAsrFeed: 'tinyasr:feed',
   // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',
@@ -1127,7 +1127,7 @@ export const BaseSettingsSchema = z.object({
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
-  asrEngine: z.enum(['whisper', 'parakeet', 'apple', 'cohere']).default('parakeet'),
+  asrEngine: z.enum(['whisper', 'parakeet', 'apple', 'cohere', 'tinyasr']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */

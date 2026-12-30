@@ -19,11 +19,14 @@ export const activeSpeechEngineName = (engine: ListenStartEngine | undefined): s
 type RunningSpeechSettings = Pick<PublicSettings, 'asrEngine'> &
   Partial<Pick<PublicSettings, 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
 
+/** The page has no TinyASR path yet: such a meeting runs on Whisper. */
+const pageEngine = (engine: PublicSettings['asrEngine']) => (engine === 'tinyasr' ? 'whisper' : engine)
+
 /** What a meeting started now would run: the same decisions the start of Listen takes. */
 export async function runningSpeechEngine(settings: RunningSpeechSettings): Promise<ListenStartEngine> {
   if (resolveSpeechSlot(settings) === 'cloud') return 'cloud'
   const language = settings.asrLanguage ?? 'auto'
-  const requested = liveEngineForLanguage(settings.asrEngine, language)
+  const requested = liveEngineForLanguage(pageEngine(settings.asrEngine), language)
   const gate = await gateStartEngine(requested, settings.enterpriseLive, settings.cloudSttProvider, undefined, language)
   return gate.engine
 }
@@ -40,7 +43,7 @@ export function ActiveSpeechEngine({ settings }: { settings: RunningSpeechSettin
       open = false
     }
   }, [asrEngine, asrLanguage, brokerSpeech, enterpriseLive, cloudSttProvider])
-  const selected = resolveSpeechSlot(settings) === 'cloud' ? 'cloud' : asrEngine
+  const selected = resolveSpeechSlot(settings) === 'cloud' ? 'cloud' : pageEngine(asrEngine)
   return (
     <p data-active-speech-engine className="m-0 px-1 text-[13px] text-[color:var(--cl-foreground)]">
       Speech engine: {activeSpeechEngineName(running ?? selected)}

@@ -25,7 +25,7 @@ import {
   type WhisperDeviceTierRecommendation
 } from './whisper-device-tier'
 
-export type SpeechEngineOption = 'parakeet' | 'whisper' | 'apple' | 'cohere'
+export type SpeechEngineOption = 'parakeet' | 'whisper' | 'apple' | 'cohere' | 'tinyasr'
 export type SpeechHardwareClass = 'very-low-end' | 'balanced' | 'high-end'
 export type SpeechCleanupModelId = 'superwhisper/s1-mini' | 'mistralai/voxtral-mini-4b-realtime-2602' | 'api'
 

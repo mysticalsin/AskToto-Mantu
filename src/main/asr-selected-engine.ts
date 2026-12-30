@@ -12,5 +12,5 @@ export function setSelectedAsrEngineOverride(next: (() => AsrEngine) | null): vo
 export function selectedAsrEngine(): AsrEngine {
   if (override) return override()
   const raw = getSettings().asrEngine
-  return raw === 'cohere' ? 'parakeet' : raw
+  return raw === 'cohere' || raw === 'tinyasr' ? 'parakeet' : raw
 }
