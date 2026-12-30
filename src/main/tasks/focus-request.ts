@@ -35,7 +35,7 @@ export interface FocusRequestDeps {
   capturePrevious(): void
   /** Bring that app back. Bounded by the Escape release deadline. */
   restoreFocus(): Promise<void>
-  /** The same after a refusal, unless the person has gone on to another app meanwhile. */
+  /** The same after a refusal, unless the person is busy elsewhere by then. */
   handBack(): Promise<void>
   /** The permission and target preflight for this request (V04). */
   preflight(request: DesktopActionRequest): Promise<FocusPreflightResult>
@@ -83,10 +83,11 @@ export function createFocusRequestStep(deps: FocusRequestDeps): FocusRequestStep
         record(decision)
         return { ok: false, reason, copy: FOCUS_REFUSAL_COPY[reason] }
       }
-      // The question took the keyboard from the app in front.
-      const refuseAfterQuestion: typeof refuse = (reason, decision) => {
-        void deps.handBack().catch(() => undefined)
-        return refuse(reason, decision)
+      // The question took the keyboard from the app in front. Waited for, so that a next request finds that app there.
+      const refuseAfterQuestion = async (...why: Parameters<typeof refuse>): Promise<FocusStepResult> => {
+        const refusal = refuse(...why)
+        await deps.handBack().catch(() => undefined)
+        return refusal
       }
 
       try {

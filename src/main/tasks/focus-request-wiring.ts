@@ -8,7 +8,7 @@
  *  - The distinct decision is a native message box with its own copy; Stop or the time limit counts as declined.
  *  - Focus goes back through the V04 confirm-focus controller (`capture` then `release`).
  */
-import { globalShortcut } from 'electron'
+import { BrowserWindow, globalShortcut } from 'electron'
 import type { DesktopActionRequest } from '@shared/desktop-actions'
 import { showOverlayMessageBox } from '../lifecycle/overlay-native-dialog'
 import { auditLog } from '../logger'
@@ -163,15 +163,24 @@ export function createDesktopActionFocusStep(host: DesktopActionFocusHost): Focu
     activatePid: host.activatePid,
     blurWindow: host.blurWindow
   })
+  let answered = false
   return createFocusRequestStep({
     capturePrevious: () => focus.capture(),
     restoreFocus: () => focus.release('cancelled'),
-    handBack: () => {
+    handBack: async () => {
       const front = host.frontmost()
-      return focus.release(front && front.pid !== host.ownPid ? 'moved_on' : 'cancelled')
+      // A question that closed by itself may find the person in another app, or typing in Métis.
+      const busy = (front && front.pid !== host.ownPid) || (!answered && BrowserWindow.getFocusedWindow())
+      await focus.release(busy ? 'moved_on' : 'cancelled')
     },
     preflight: host.preflight,
-    decide: createFocusDecisionDialog({ showMessageBox: (options) => showOverlayMessageBox(options) }),
+    decide: createFocusDecisionDialog({
+      showMessageBox: async (options) => {
+        const answer = await showOverlayMessageBox(options)
+        answered = true
+        return answer
+      }
+    }),
     grantMaySkip: () => false,
     escape: escapeRelease(),
     audit: (event, metadata) => auditLog(event, metadata)

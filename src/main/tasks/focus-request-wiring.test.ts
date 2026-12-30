@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ globalShortcut: {} }))
+/** The window of Métis that has the keyboard, as Electron reports it. */
+const metis = vi.hoisted(() => ({ typingIn: null as object | null }))
+vi.mock('electron', () => ({ globalShortcut: {}, BrowserWindow: { getFocusedWindow: () => metis.typingIn } }))
 vi.mock('../lifecycle/overlay-native-dialog', () => ({ showOverlayMessageBox: vi.fn() }))
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
 
@@ -134,20 +136,23 @@ describe('focus decision dialog (G40)', () => {
   })
 })
 
-describe('the keyboard after "Not now"', () => {
+describe('the keyboard after a refused question', () => {
   const METIS = { pid: 1, windowId: 'com.mantu.asktoto' }
   const EDITOR = { pid: 42, windowId: 'com.example.editor' }
   const MAIL = { pid: 77, windowId: 'com.example.mail' }
+  type App = typeof METIS | null
 
-  it.each([
-    ['goes back to the app the person was in', METIS, [[42]]],
-    ['stays where the person went meanwhile', MAIL, []]
-  ])('%s', async (_name, atTheEnd, activated) => {
-    let front = EDITOR
-    const activatePid = vi.fn(async () => true)
+  /** The person is in `before`. The question opens, `meanwhile` happens, and it ends by a press or by Stop. */
+  async function refused(before: App, meanwhile: { front: App; typing: boolean }, end: 'Not now' | 'Stop') {
+    let front = before
+    const stop = new AbortController()
+    const activatePid = vi.fn(async (_pid: number) => true)
     vi.mocked(showOverlayMessageBox).mockImplementation(async () => {
-      front = atTheEnd
-      return { response: 0, checkboxChecked: false }
+      front = meanwhile.front
+      metis.typingIn = meanwhile.typing ? {} : null
+      if (end === 'Not now') return { response: 0, checkboxChecked: false }
+      stop.abort()
+      return new Promise(() => undefined)
     })
     const step = createDesktopActionFocusStep({
       platform: 'darwin',
@@ -157,11 +162,26 @@ describe('the keyboard after "Not now"', () => {
       blurWindow: vi.fn(),
       preflight: async () => ({ ok: true })
     })
-    const result = await step.run(
-      { id: 'desktop.photo_booth_capture', args: {} },
-      { viaGrant: false, signal: new AbortController().signal, stop: vi.fn() }
-    )
-    expect(result).toMatchObject({ ok: false, reason: 'focus_declined' })
-    expect(activatePid.mock.calls).toEqual(activated)
+    const request = { id: 'desktop.photo_booth_capture', args: {} } as const
+    const result = await step.run(request, { viaGrant: false, signal: stop.signal, stop: vi.fn() })
+    expect(result).toMatchObject({ ok: false, reason: end === 'Stop' ? 'focus_stopped' : 'focus_declined' })
+    return activatePid.mock.calls.flat()
+  }
+
+  it('goes back to the app the person was in', async () => {
+    expect(await refused(EDITOR, { front: METIS, typing: false }, 'Not now')).toEqual([EDITOR.pid])
+    // With the question gone, the system may already have given the keyboard to a window of Métis.
+    expect(await refused(EDITOR, { front: METIS, typing: true }, 'Not now')).toEqual([EDITOR.pid])
+    expect(await refused(EDITOR, { front: METIS, typing: false }, 'Stop')).toEqual([EDITOR.pid])
+  })
+
+  it('stays with a person who is busy in another app or in Métis when the question closes by itself', async () => {
+    expect(await refused(EDITOR, { front: MAIL, typing: false }, 'Stop')).toEqual([])
+    expect(await refused(EDITOR, { front: METIS, typing: true }, 'Stop')).toEqual([])
+  })
+
+  it('stays in Métis when no other app was in front, or none is known', async () => {
+    expect(await refused(METIS, { front: METIS, typing: false }, 'Not now')).toEqual([])
+    expect(await refused(null, { front: METIS, typing: false }, 'Not now')).toEqual([])
   })
 })
