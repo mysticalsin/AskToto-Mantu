@@ -3,7 +3,7 @@
 import { UNCONFIRMED } from '../../../src/shared/unconfirmed'
 import type { Commitment, DashboardData, Deal } from '../types/data'
 import { dueDate } from './spokenDue.ts'
-import { daysSince } from './dates.ts'
+import { dayOf, daysSince } from './dates.ts'
 import { chronological, isAnalysed } from './opportunity/types.ts'
 import { slug } from './slug.ts'
 
@@ -176,7 +176,7 @@ export function todoRows(data: DashboardData, today: string): { first: TodoRow[]
   const lately = addDays(today, -RECENT_DAYS)
   const metLately = new Set<string>()
   const met = (name: string, day: string): void => {
-    if (day.slice(0, 10) >= lately) metLately.add(slug(name))
+    if (dayOf(day) >= lately) metLately.add(slug(name))
   }
   for (const a of data.accounts) for (const m of a.meetings ?? []) met(a.name, m.date)
   for (const d of data.deals) met(d.account || d.display_name, lastMet(d))

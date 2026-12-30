@@ -504,6 +504,12 @@ describe('Bar speak-to-write mic button, report issue button, and centered ModeP
     expect(barSrc).toContain("style={{ left: '50%' }}")
   })
 
+  // It opens over the quick-action chips, and the listening glass is see-through: the menu has its own solid ground.
+  it('draws the ModePicker popover on a solid background, also while listening', () => {
+    const popover = barSrc.split('data-bar-mode-popover')[1]!.split('style=')[0]!
+    expect(popover).toContain('bg-[rgb(from_var(--aw-glass-bot)_r_g_b_/_1)]!')
+  })
+
   it('wraps bar content in .aw-widget__content inside .aw-widget for clean orb morph choreography', () => {
     const rendered = renderToStaticMarkup(<Bar {...props()} />)
     expect(rendered).toContain('class="aw-widget__content"')

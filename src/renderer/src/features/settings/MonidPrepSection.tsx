@@ -3,22 +3,34 @@ import { Building2, ExternalLink, KeyRound, RefreshCw, Save, Sparkles, Trash2, U
 import type { PublicSettings } from '@shared/ipc'
 import type { MonidMeetingPrepResult, MonidSecondBrainSyncResult, MonidStatus } from '@shared/monid-prep'
 import { safeHref } from '@shared/safe-url'
+import { unreportedPatch } from '../../lib/report-settings-patch'
+import { ipcErrorMessage } from '../../lib/save-failure'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+
+/** What is known of the stored key. */
+export function monidKeyLine(status: Pick<MonidStatus, 'configured' | 'error'> | null): string {
+  if (status?.configured !== true) return 'Monid API key not set'
+  if (!status.error) return 'Monid connected'
+  return status.error.includes('rejected') ? 'Monid key rejected' : 'Monid key saved, not checked'
+}
 
 export function MonidPrepSection({
   settings,
   patch
 }: {
   settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void | Promise<unknown>
+  patch: (p: Partial<PublicSettings>) => void | Promise<PublicSettings>
 }): JSX.Element {
   const api = typeof window !== 'undefined' ? window.toto?.liveCoach?.monidPrep : undefined
   const [status, setStatus] = useState<MonidStatus | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingKey, setSavingKey] = useState(false)
+  // Why the last save or removal did not happen. Kept apart from the status, which is about the stored key.
+  const [keyError, setKeyError] = useState<string | null>(null)
   const [vaultFolder, setVaultFolder] = useState(settings.monidVaultSyncFolder ?? '')
   const [pathSaved, setPathSaved] = useState(false)
+  const [pathError, setPathError] = useState<string | null>(null)
 
   const [testName, setTestName] = useState('')
   const [testCompany, setTestCompany] = useState('')
@@ -36,7 +48,9 @@ export function MonidPrepSection({
   const loadStatus = useCallback(async (): Promise<void> => {
     if (!api) return
     const next = await api.status().catch(() => null)
-    if (next) setStatus(next)
+    if (!next) return
+    setStatus(next)
+    setKeyError(null)
   }, [api])
 
   useEffect(() => {
@@ -47,26 +61,19 @@ export function MonidPrepSection({
     const trimmed = apiKeyInput.trim()
     if (!api || trimmed.length < 8 || savingKey) return
     setSavingKey(true)
+    setKeyError(null)
     try {
       const next = await api.saveKey(trimmed)
+      if (next.notSaved) {
+        // The typed key stays in the field, and the line above keeps speaking of the stored one.
+        setKeyError(`${next.error} The new key was not saved.`)
+        setStatus((prev) => prev ?? { ...next, error: undefined })
+        return
+      }
       setStatus(next)
       if (next.configured) setApiKeyInput('')
     } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : 'Could not save Monid API key.'
-      setStatus((prev) =>
-        prev
-          ? { ...prev, error: msg }
-          : {
-              configured: false,
-              enabled: settings.monidPrepEnabled === true,
-              autoSecondBrain: settings.monidAutoSecondBrain === true,
-              vaultSyncFolder: settings.monidVaultSyncFolder ?? '',
-              workspaceName: null,
-              balanceUsd: null,
-              heldUsd: null,
-              error: msg
-            }
-      )
+      setKeyError(err instanceof Error && err.message ? err.message : 'Could not save Monid API key.')
     } finally {
       setSavingKey(false)
     }
@@ -75,25 +82,12 @@ export function MonidPrepSection({
   const onClearKey = async (): Promise<void> => {
     if (!api || savingKey) return
     setSavingKey(true)
+    setKeyError(null)
     try {
       await api.clearKey()
       await loadStatus()
     } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : 'Could not remove Monid API key.'
-      setStatus((prev) =>
-        prev
-          ? { ...prev, error: msg }
-          : {
-              configured: false,
-              enabled: settings.monidPrepEnabled === true,
-              autoSecondBrain: settings.monidAutoSecondBrain === true,
-              vaultSyncFolder: settings.monidVaultSyncFolder ?? '',
-              workspaceName: null,
-              balanceUsd: null,
-              heldUsd: null,
-              error: msg
-            }
-      )
+      setKeyError(err instanceof Error && err.message ? err.message : 'Could not remove Monid API key.')
     } finally {
       setSavingKey(false)
     }
@@ -161,9 +155,7 @@ export function MonidPrepSection({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[color:var(--cl-border)] px-3 py-2 text-[12px]">
           <div className="flex flex-wrap items-center gap-2">
             <KeyRound size={13} className="text-[color:var(--cl-muted-foreground)]" aria-hidden="true" />
-            <span className="font-medium text-[color:var(--cl-foreground)]">
-              {configured ? 'Monid connected' : 'Monid API key not set'}
-            </span>
+            <span className="font-medium text-[color:var(--cl-foreground)]">{monidKeyLine(status)}</span>
             {status?.workspaceName && (
               <span className="text-[color:var(--cl-muted-foreground)]">({status.workspaceName})</span>
             )}
@@ -202,7 +194,10 @@ export function MonidPrepSection({
           <input
             type="password"
             value={apiKeyInput}
-            onChange={(e) => setApiKeyInput(e.target.value)}
+            onChange={(e) => {
+              setApiKeyInput(e.target.value)
+              setKeyError(null)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !savingKey && apiKeyInput.trim().length >= 8) {
                 e.preventDefault()
@@ -223,7 +218,9 @@ export function MonidPrepSection({
           </button>
         </div>
 
-        {status?.error && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{status.error}</p>}
+        {(keyError ?? status?.error) && (
+          <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{keyError ?? status?.error}</p>
+        )}
 
         {/* Toggles */}
         <ToggleRow
@@ -252,7 +249,10 @@ export function MonidPrepSection({
             <input
               id="monid-vault-folder"
               value={vaultFolder}
-              onChange={(e) => setVaultFolder(e.target.value)}
+              onChange={(e) => {
+                setVaultFolder(e.target.value)
+                setPathError(null)
+              }}
               disabled={settings.managedKeys.includes('monidVaultSyncFolder')}
               placeholder="/path/to/AI Second Brain"
               className="no-drag cl-focus min-w-0 flex-1 rounded-md border border-[color:var(--cl-border)] bg-transparent px-2.5 py-1 text-[12px] text-[color:var(--cl-foreground)] disabled:opacity-50"
@@ -261,12 +261,15 @@ export function MonidPrepSection({
               type="button"
               disabled={settings.managedKeys.includes('monidVaultSyncFolder')}
               onClick={async () => {
+                setPathError(null)
                 try {
-                  await patch({ monidVaultSyncFolder: vaultFolder.trim() })
+                  // Main refuses a folder that is not there. The reason belongs beside this field.
+                  await unreportedPatch(patch)({ monidVaultSyncFolder: vaultFolder.trim() })
                   setPathSaved(true)
                   window.setTimeout(() => setPathSaved(false), 2500)
-                } catch {
+                } catch (err) {
                   setPathSaved(false)
+                  setPathError(ipcErrorMessage(err, 'Métis could not save that path.'))
                 }
               }}
               className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)] disabled:opacity-50"
@@ -274,6 +277,11 @@ export function MonidPrepSection({
               {pathSaved ? 'Path saved' : 'Save path'}
             </button>
           </div>
+          {pathError && (
+            <p role="alert" className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+              {pathError}
+            </p>
+          )}
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
             Writes dated work-context snapshots to 00_Inbox/from-metis/meeting-prep/ without overwriting existing notes.
           </p>

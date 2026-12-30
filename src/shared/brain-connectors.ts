@@ -16,16 +16,26 @@ export type ReadOnlyMcpKind = (typeof READ_ONLY_MCP_KINDS)[number]
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'])
 
-/** BidStack may stay on a local http endpoint. Every other connection is https with no password in the URL. */
+/** A server on this computer, the one place a key may go over plain http. */
+const THIS_COMPUTER = /^(localhost|\[::1\]|127(\.\d+){3})$/
+
+/**
+ * A key never leaves this computer unencrypted: https, with no password in the URL. BidStack (and an address the
+ * Operator delivers, which is held to the same rule) may stay on an http endpoint of this computer.
+ */
 export function mcpEndpointError(kind: string, raw: string): string | null {
-  if (kind === 'bidstack') return null
   let url: URL
   try {
     url = new URL(raw.trim())
   } catch {
     return 'Enter an https server URL.'
   }
-  if (url.protocol !== 'https:') return 'Only an https server URL can be used.'
+  if (url.protocol !== 'https:') {
+    if (kind !== 'bidstack') return 'Only an https server URL can be used.'
+    if (url.protocol !== 'http:' || !THIS_COMPUTER.test(url.hostname)) {
+      return 'Use an https server address. Plain http works only for a server on this computer.'
+    }
+  }
   if (url.username || url.password) return 'The server URL cannot contain a password.'
   if (!url.hostname) return 'Enter an https server URL.'
   return null

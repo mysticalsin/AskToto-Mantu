@@ -1,17 +1,19 @@
 # Brain connectors
 
 Date: 2026-11-29
-Owner: the owner · Settings → Brain
+Owner: the owner · Settings → Connections
 Status: **active contract** — implement only what this file states.
 
 ## Outcome
 
-Connections live only in Settings → Brain. Settings → AI keeps models: an API key, CLI connect,
-SSO and Dust sign-in. Brain does not repeat those.
+Connections live only in Settings → Connections. Settings → AI keeps models: an API key, CLI connect,
+SSO and Dust sign-in. Connections does not repeat those.
 
 The Connections section has five data rows:
 
-- **Polo Pre-Sales** (`bidstack`): MCP URL and API key. Local http is allowed. Test, then Save.
+- **Polo Pre-Sales** (`bidstack`): MCP URL and API key. The URL is https; plain http only for a server on
+  this computer (`localhost`, `127.x.x.x`, `[::1]`). Test, then Save. A saved row with another http URL stays, but nothing
+  is sent until it is saved again with https. An Operator-delivered connection follows the same rule and says so on its row.
 - **Odoo**: site URL, database, login and API key. The key stays in the local keystore. Read-only.
 - **HubSpot**: private app token. Main pins `https://mcp.hubspot.com/mcp`. Read-only CRM.
 - **Spotlight Ref**: the owner types the endpoint. The card says "Needs endpoint" until then.

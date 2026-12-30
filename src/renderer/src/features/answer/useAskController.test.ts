@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { transcriptStateKey } from '@shared/hash'
+import { LAST_THEM_SLOT } from '@shared/session-context-request'
 import { CAPTURE_DISPLAY_MISMATCH_NOTICE, SCREEN_CONTEXT_LOST_NOTICE } from '../../lib/ask-context'
 import type { useAskController as UseAskController } from './useAskController'
 
@@ -279,6 +280,31 @@ describe('askScreen', () => {
     expect(window.toto.capture).not.toHaveBeenCalled()
   })
 
+  it('takes no screen while screen access is off, and says so on the answer page, with a ready provider too', async () => {
+    const off = render({
+      settings: { providerReady: true, visionAvailable: true, screenAsk: false, backgroundScreenContext: true }
+    })
+    window.toto.screenContext = vi.fn(async () => ({ capturedAt: 4 }))
+    await off.api.capture()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(window.toto.screenContext).not.toHaveBeenCalled()
+    expect(off.ask.run).not.toHaveBeenCalled()
+    expect(off.setView).toHaveBeenCalledWith('answer')
+    expect(off.setCollapsed).toHaveBeenCalledWith(false)
+    expect(off.setCaptureError).toHaveBeenLastCalledWith(
+      'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+    )
+    const byOrg = render({ settings: { providerReady: true, screenAsk: false, managedKeys: ['screenAsk'] } })
+    await byOrg.api.capture()
+    byOrg.api.submit() // Enter on the empty box
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(byOrg.ask.run).not.toHaveBeenCalled()
+    expect(byOrg.setCaptureError.mock.calls.map((call) => call[0]).filter(Boolean)).toEqual([
+      'Your organization turned screen access off, so Métis did not look at your screen.',
+      'Your organization turned screen access off, so Métis did not look at your screen.'
+    ])
+  })
+
   it('captures for on-device OCR when screenAsk is enabled even with no configured LLM provider', async () => {
     const ocrOnly = render({ settings: {} })
     await expect(ocrOnly.api.askScreen('Help me with what is on my screen.')).resolves.toBe('run-1')
@@ -344,7 +370,7 @@ describe('askScreen', () => {
     liveSettings = { screenAsk: false, providerReady: true }
     const third = mount()
     await third.capture()
-    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(window.toto.capture).not.toHaveBeenCalled()
     expect(openSettings).not.toHaveBeenCalledWith('privacy', expect.anything())
   })
 
@@ -556,6 +582,32 @@ describe('submit, speculative adopt, and answer controls', () => {
     expect(window.toto.setOverlayPinned).toHaveBeenCalledWith(false)
   })
 
+  it('lets a second Enter on the empty box leave the running question alone', () => {
+    const running = { streaming: true }
+    const general = render({ input: '', ask: askHandle({ answer: answer(running) }) })
+    general.api.submit()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(general.ask.run).not.toHaveBeenCalled()
+    const listen = { lines: [], text: () => 'them', listening: true, paused: false }
+    const typed = render({ input: '', listen, suggest: askHandle({ answer: answer(running) }) })
+    typed.api.submit()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(typed.suggest.run).not.toHaveBeenCalled()
+    // A card Métis started by itself is not a question anyone is waiting on.
+    const card = answer({ streaming: true, outputIntent: 'ambient' })
+    render({ input: '', listen, suggest: askHandle({ answer: card }) }).api.submit()
+    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the words of the other side out of follow-up memory on Retry and Go deeper of a fact-check', () => {
+    const quoted = answer({ label: 'Fact-check: "we need 22 shares"', prompt: `Claim: "${LAST_THEM_SLOT}"` })
+    const { api } = render({ ask: askHandle({ answer: quoted }) })
+    api.retryAnswer()
+    expect(api.pendingUserRef.current).toBeNull()
+    api.goDeeper()
+    expect(api.pendingUserRef.current).toBeNull()
+  })
+
   it('adopts a fresh speculative card and rejects a stale or gated one', () => {
     const key = transcriptStateKey('')
     const snapshot = { generation: 1 }
@@ -686,6 +738,18 @@ describe('screenMissed notice', () => {
     expect(updater(SCREEN_CONTEXT_LOST_NOTICE)).toBeNull()
     expect(updater('Couldn’t capture your screen. Answering from context only.')).toBe(
       'Couldn’t capture your screen. Answering from context only.'
+    )
+  })
+})
+
+describe('screenMissed notice while screen access is off', () => {
+  it('says screen access is off, and does not point to Capture screen', () => {
+    const off = render({
+      ask: askHandle({ answer: answer({ screenMissed: true }) }),
+      settings: { providerReady: true, screenAsk: false }
+    })
+    expect(off.setCaptureError).toHaveBeenLastCalledWith(
+      'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
     )
   })
 })

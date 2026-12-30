@@ -30,6 +30,7 @@ import { anyUnseen, isRecord, type StoredFile } from './unseen-files'
 import { readMeetingFlag } from './confidential-flags'
 import { meetingKeyOf } from './confidential-sources'
 import { resolveEntitySlug } from './corrections'
+import { followRecords } from './foundation/follow'
 import {
   newTally,
   reduceAccountToHuman,
@@ -600,8 +601,9 @@ async function retractLocked(
   if (pruned.removedNodes + pruned.removedEdges + deleted.length > 0) await writeGraph(s, pruned.graph)
 
   const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
-  const copies = await scrubCopies(s, scope, damaged, `${extractionSlug(file)}.json`)
-  if (copies.agendaFailed) complete = false
+  const removal = item.reason !== 'reclassify'
+  const copies = await scrubCopies(s, scope, damaged, `${extractionSlug(file)}.json`, removal)
+  if (copies.agendaFailed || copies.copyHeld) complete = false
   // A confidential meeting keeps its transcript and nothing derived from it, the stored extraction included.
   if (reason === 'confidential' && !removeMeetingExtraction(s, extractionSlug(file)).gone) complete = false
   // One of our second-brain pages that could not be removed still holds the meeting: keep the record, so it is retried.
@@ -636,6 +638,8 @@ async function refreshWiki(
   const note = (ok: boolean): void => {
     if (!ok) failed += 1
   }
+  const gone = run.deleted.map(([kind, id]) => `${kind}:${id}`)
+  failed += await followRecords(brainDir(s), { write: !!s.publishBrainPages, changed: run.changed, gone })
   for (const [kind, id] of run.deleted) note(await removeFromWiki(s, kind, id))
   for (const [kind, id] of await sweepOrphanWikiPages(s, run.store)) {
     const removed = await removeFromWiki(s, kind, id, id) // a copy of a page is not an orphan

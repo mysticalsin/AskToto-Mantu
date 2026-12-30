@@ -6,6 +6,7 @@ import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { LAST_THEM_SLOT } from '@shared/session-context-request'
 import { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
@@ -29,6 +30,7 @@ import {
   screenRunContext,
   typedCallAsk
 } from '../../lib/ask-context'
+import { isScreenOffNotice, screenOffNotice } from '@shared/screen-observation'
 
 const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 
@@ -147,7 +149,10 @@ export function useAskController(deps: AskControllerDeps) {
     })
   })
   useEffect(() => {
-    if (ask.answer?.screenMissed) {
+    // With screen access off, Capture screen cannot include it either.
+    if (ask.answer?.screenMissed && settings?.screenAsk === false) {
+      setCaptureError(screenOffNotice(settings.managedKeys))
+    } else if (ask.answer?.screenMissed) {
       setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
       void window.toto
         ?.getPermissions?.()
@@ -159,7 +164,9 @@ export function useAskController(deps: AskControllerDeps) {
         .catch(() => undefined)
     } else {
       setCaptureError((prev) =>
-        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') ? null : prev
+        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') || isScreenOffNotice(prev)
+          ? null
+          : prev
       )
     }
   }, [ask.answer?.screenMissed, ask.answer?.id])
@@ -253,8 +260,8 @@ export function useAskController(deps: AskControllerDeps) {
       openSettings
     ]
   )
-  const screenAskRef = useRef(settings?.screenAsk ?? true)
-  screenAskRef.current = settings?.screenAsk ?? true
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
   const askScreen = useCallback(
     async (
       prompt: string,
@@ -268,7 +275,13 @@ export function useAskController(deps: AskControllerDeps) {
         routeOn?: string
       }
     ): Promise<string | null> => {
-      if (!screenAskRef.current && !requireProvider('vision')) return null
+      // Off means off on every way here: no frame and no cached screen text, whichever AI is ready.
+      if (settingsRef.current?.screenAsk === false) {
+        setView('answer')
+        setCollapsed(false)
+        setCaptureError(screenOffNotice(settingsRef.current.managedKeys))
+        return null
+      }
       if (capturingRef.current) return null
       const epoch = meetingSessionRef.current.epoch // before setView: a boundary during the capture drops it
       const stale = (): boolean => meetingSessionRef.current.epoch !== epoch
@@ -352,7 +365,7 @@ export function useAskController(deps: AskControllerDeps) {
         setCapturing(false)
       }
     },
-    [ask.run, requireProvider, settings?.backgroundScreenContext, listen]
+    [ask.run, settings?.backgroundScreenContext, listen]
   )
 
   const assist = useCallback(async (): Promise<void> => {
@@ -430,6 +443,10 @@ export function useAskController(deps: AskControllerDeps) {
       setInput('')
       return
     }
+    // A second Enter on the box it just emptied must not replace the answer still on its way. A card Métis
+    // started by itself is no such answer.
+    if (!q && (ask.answer?.streaming || (suggest.answer?.streaming && suggest.answer.outputIntent !== 'ambient')))
+      return
     setCaptureError(null)
     const canUseScreen = Boolean((settings?.screenAsk ?? true) && settings?.visionAvailable)
     if (listen.listening) {
@@ -468,7 +485,10 @@ export function useAskController(deps: AskControllerDeps) {
       })
       pendingUserRef.current = { id, q }
     } else {
-      if (!q) return
+      if (!q) {
+        if (settings?.screenAsk === false) void askScreen('') // says why the screen was not looked at
+        return
+      }
       setView('answer')
       setCollapsed(false)
       const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
@@ -479,6 +499,7 @@ export function useAskController(deps: AskControllerDeps) {
     input,
     ask.answer,
     ask.run,
+    suggest.answer,
     suggest.run,
     listen.listening,
     settings?.screenAsk,
@@ -609,17 +630,22 @@ export function useAskController(deps: AskControllerDeps) {
     running?.cancel('user')
   }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel, recap.answer, recap.cancel])
 
+  // A replay is remembered as its first press was. A fact-check that names the other side's line was not: its label
+  // quotes that line, and follow-up memory goes out with later questions.
+  const rememberReplay = (id: string, prompt: string): void => {
+    if (id && !prompt.includes(LAST_THEM_SLOT)) pendingUserRef.current = { id, q: ask.answer?.label ?? prompt }
+  }
   const retryAnswer = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
     const id = ask.retry() // replays the original request verbatim (keeps the screenshot for vision retries)
-    if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
+    rememberReplay(id, p)
   }, [ask.answer, ask.retry])
   const goDeeper = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
     const id = ask.deeper() // replays the request with depth:'deeper' → a fuller answer
-    if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
+    rememberReplay(id, p)
   }, [ask.answer, ask.deeper])
   const clearAnswer = useCallback(() => {
     manualSuggestIdRef.current = null

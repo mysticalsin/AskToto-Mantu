@@ -5,6 +5,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
   transcript. What is said during a pause is not.
 - Names come from what is said and shown. A calendar invitation is only a hint, and a meeting without one works the same.
@@ -13,6 +14,16 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When somebody objects to being recorded, recording stops at once. After an objection that was spoken, Métis asks whether
   to delete or keep the recording. After one in the meeting chat, or with the button, the draft is deleted.
 - A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
+- Closing the summary, or starting a new meeting, while the transcript is still finishing keeps the meeting whole: one
+  entry in History, with its real length and its summary.
+- The shortcut for a new chat during a meeting saves it once, with its real length, and no second "Recovered meeting"
+  appears after a restart.
+- A meeting with nothing to transcribe says afterwards why, and what to do. With no microphone it has a button for the
+  microphone settings.
+- Stopping right after Start no longer also says that Métis could not start listening.
+- With Métis minimized, a notice or a question from Métis stands above the small circle instead of covering it, so the
+  circle can always be opened.
+- The mode menu under the bar has a solid background: the action chips behind it no longer show through.
 - Review shows "Saved" once a meeting is saved, not a grey Save button. Save is there only until then, as a retry.
 - If the window dies, the meeting is in History at once with what was said, without a restart.
 - A summary is written into the file of its meeting even if you leave the page or start the next meeting. If you stop it
@@ -25,6 +36,13 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
+- Today's Digest counts the words said in each meeting. It showed 0 for every meeting. It opens only the meetings of
+  the day asked for, so an older day shows its meetings too, and a meeting that cannot be opened just now says "not
+  read".
+- An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
+- A file that is not a recording is named as that when you pick it, and the other files still import.
+- The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
+- Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
@@ -36,6 +54,32 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When an AI does not answer and another one takes over, your meeting notes get a wait of their own again. Before, they
   were left out when the first AI had taken longer than that wait, 10 seconds at most.
 - The live coach speaks only when what was said supports the hint.
+- With "Let Métis see your screen on request" off, by you or by your company, the Capture button and its shortcut, quick
+  actions, Enter on an empty box and Retry do not look at your screen, no screen text goes with your questions, and the
+  answer page says why. "Preload screen context (on-device)" is a separate switch and keeps reading on this computer.
+- Fact-check names the sentence it checks, and Retry checks that same sentence.
+- A second Enter on the empty box no longer replaces the question that is still being answered.
+- An answer from your meetings cites them by title and date, not by file name, where Métis knows the title. A title
+  with commas, brackets or dots also reaches the live coach whole.
+- When the AI is rate-limited, the message offers Retry.
+- When an answer went out without your screen, the note says to use Capture screen, not to ask again.
+- Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
+
+## Live coach
+- The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off
+  they warn that others can see them, with a Hide it button.
+- A card that claims something about a person nobody named is not shown, also when the name opens the sentence.
+- Scratchpad notes belong to the meeting they were written in: they are saved with it and survive a crash, and the pad
+  is empty for the next one. Notes that earlier versions left in the pad stay there, under a heading of their own, until
+  you remove them.
+- A meeting in which you wrote notes is saved even when no speech was transcribed.
+- The coach no longer stays paused for the rest of a meeting after some audio was skipped.
+- The coach keeps working while the transcript is only running behind or uses a fallback speech model.
+- A meeting that is not a sales or cold call no longer opens with a sales question.
+- A command that needs the Live Coach asks before it turns the coach on, the demo too.
+- A paused coach no longer says twice that there is nothing to add.
+- Live assistance now names the right Settings tab for adding a connection.
+- Marked moments are no longer lost when the app stops in the middle of a meeting.
 
 ## Company prep and voice notes
 - Prep a meeting lists only real conversations, each dated by the day on this computer. The app's own log is not one of them.
@@ -48,11 +92,40 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
+- A meeting marked confidential leaves an open dashboard by itself, with its people, accounts and deals. The number of
+  indexed meetings stays.
+- Forget this person also removes what names them by first name alone, in meetings they took part in where nobody else has
+  that word in their name. A promise that does is removed whole. A first name that is also an ordinary word, such as Will
+  or Mark, is left where it opens a sentence.
+- After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
+- Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
+  rename or a merge they say only what is kept. They exist only while publishing is on, and a saved meeting no longer
+  writes a page with its title.
+- A delete, a confidential mark or a forgotten person also removes the copy Reorganize made of the brain. Restore
+  previous layout then moves the files back without it.
+- The optional graphify map keeps its cache, which names every note, in Métis's own folder. What an earlier version
+  left in the meetings folder is removed at the next start.
+- Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
+  page yet.
+- The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
+- A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
+  read that way stays Internal until you change its call type in History, which reads it again.
+- The full dashboard shows each date as your own calendar day, also for an evening meeting.
+- An account page no longer lists somebody who has since moved to another company.
+- An account without decisions names the real place where one is recorded.
+- Numbers shows a monthly meeting rate for an account only after 30 days of history, and the count before that.
+- Relationships names each group by its most connected account, so groups can be told apart.
+- Time saved: the smallest and the largest time per meeting can no longer contradict each other.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from
   0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
+
+## Connections
+- A connection key is sent only to an https address, or over http to a server on this computer. A saved Polo Pre-Sales
+  connection with another http address stays, and sends nothing until it is saved again with https.
 
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
@@ -75,6 +148,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
+- The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.
+- Meeting Prep 360 says a Monid key is saved, not connected, until a check succeeds, and says when Monid rejects one. A rejected new key is not saved and stays in the field.
 - Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
   Settings, About.
 - Each account on a computer keeps its own meetings and personal settings. When another person signs in, the AI keys of the
