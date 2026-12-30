@@ -37,7 +37,7 @@
     "src/main/brain/store.ts": 1221,
     "src/main/cli.ts": 1648,
     "src/main/features/dictation/dictation-session.ts": 825,
-    "src/main/graphify.ts": 1198,
+    "src/main/graphify.ts": 1199,
     "src/main/import-jobs.ts": 938,
     "src/main/index.ts": 8852,
     "src/main/recall.ts": 869,
@@ -87,7 +87,7 @@
     "src/main/damaged-settings.ts": 14,
     "src/main/features/export/export-destination.ts": 3,
     "src/main/features/meetings/meeting-audio-quit.ts": 1,
-    "src/main/graphify.ts": 27,
+    "src/main/graphify.ts": 26,
     "src/main/import-audio.ts": 2,
     "src/main/import-job-store.ts": 1,
     "src/main/index.ts": 7,
@@ -141,7 +141,7 @@
   "FF-05b": {
     "src/main/brain/publish.ts": 3,
     "src/main/brain/store.ts": 50,
-    "src/main/graphify.ts": 27,
+    "src/main/graphify.ts": 26,
     "src/main/recall.ts": 1,
     "src/main/transcripts.ts": 14
   },

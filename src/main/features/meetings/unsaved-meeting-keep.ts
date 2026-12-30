@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { copyFile, mkdir, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SaveMeeting, Settings } from '@shared/ipc'
@@ -31,22 +32,26 @@ export async function keepUnsavedMeeting(settings: Settings, m: SaveMeeting): Pr
   }
 }
 
-/** The kept copies of the open account. Another account's copy waits for that account. */
+/** Every copy kept on this computer, whoever recorded it and whoever is signed in now. */
 export async function keptDraftNames(): Promise<string[]> {
-  await settledMark()
-  return (await readdir(keptMeetingsDir()).catch((): string[] => [])).filter(isOpenAccountName)
+  return readdir(keptMeetingsDir()).catch((): string[] => [])
 }
 
-/** Moves kept meetings into the meetings folder, byte for byte. A copy the folder still refuses stays. */
+/**
+ * Moves the open account's kept meetings into the meetings folder, byte for byte. A copy the folder still refuses
+ * stays, and another account's copy waits for that account.
+ */
 export async function restoreKeptMeetings(settings: Settings): Promise<void> {
   const dir = keptMeetingsDir()
-  const names = await keptDraftNames()
+  await settledMark()
+  const names = (await keptDraftNames()).filter(isOpenAccountName)
   if (!names.length) return
   const folder = await ensureMeetingsFolder(settings)
   for (const name of names) {
     if (!name.startsWith('.autosave-draft-') || !name.endsWith('.md')) continue
     const target = join(folder, name)
-    const partial = `${target}.part`
+    // Named like every half-written save, so the next start and "Delete all my data" find one that was left.
+    const partial = `${target}.${randomBytes(6).toString('hex')}.tmp`
     try {
       await copyFile(join(dir, name), partial)
       await renameWhenFree(partial, target, () => {

@@ -1,4 +1,4 @@
-import { afterAll, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,21 +25,43 @@ vi.mock('./store', () => ({
   getAllowedProviders: () => null
 }))
 
-import { materializeNativeGraphFromBrain } from './graphify'
+import { materializeNativeGraphFromBrain, pruneDeletedMeetingFromGraph, purgeGraphArtifacts } from './graphify'
 import { writeGraph } from './brain/store'
 
-const userData = mkdtempSync(join(tmpdir(), 'asktoto-graph-leftover-'))
-afterAll(() => rmSync(userData, { recursive: true, force: true }))
+// The map is written beside its place first. That copy names every meeting in clear text, so it must not outlive it.
+describe('a map that was left half-written', () => {
+  let userData: string
+  let s: Settings
+  const files = (): string[] => readdirSync(join(userData, 'graph')).sort()
 
-it('leaves no readable copy of the graph behind when the file cannot be put in place', async () => {
-  vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? userData : join(userData, name)))
-  const s = {
-    graphifyEnabled: true,
-    publishBrainPages: true,
-    meetingsFolder: join(userData, 'meetings')
-  } as Settings
-  await writeGraph(s, BrainGraphSchema.parse({ nodes: [{ id: 'meeting:a', type: 'meeting', label: 'A' }] }))
-  held.now = true
-  await expect(materializeNativeGraphFromBrain(s)).rejects.toThrow('held by a virus scanner')
-  expect(readdirSync(join(userData, 'graph'))).toEqual([])
+  beforeEach(async () => {
+    userData = mkdtempSync(join(tmpdir(), 'asktoto-graph-leftover-'))
+    vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? userData : join(userData, name)))
+    s = {
+      graphifyEnabled: true,
+      publishBrainPages: true,
+      meetingsFolder: join(userData, 'meetings')
+    } as Settings
+    await writeGraph(s, BrainGraphSchema.parse({ nodes: [{ id: 'meeting:a', type: 'meeting', label: 'A' }] }))
+    held.now = true
+    await expect(materializeNativeGraphFromBrain(s)).rejects.toThrow('held by a virus scanner')
+    held.now = false
+    expect(files()).toHaveLength(1)
+  })
+  afterEach(() => rmSync(userData, { recursive: true, force: true }))
+
+  it('is replaced by the next one', async () => {
+    expect(await materializeNativeGraphFromBrain(s)).toBe(true)
+    expect(files()).toEqual(['graph.html', 'graph.json'])
+  })
+
+  it('goes when the map has to go', () => {
+    expect(purgeGraphArtifacts()).toBe(true)
+    expect(files()).toEqual([])
+  })
+
+  it('goes when a meeting is deleted before any map was finished', async () => {
+    await pruneDeletedMeetingFromGraph('a.md', s)
+    expect(files()).toEqual([])
+  })
 })

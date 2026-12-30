@@ -261,7 +261,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   unreachable, never shown as empty.
 - Changing a setting and ending a meeting no longer make the app wait for the disk. A changed setting counts at once.
 - History, search and Mantu Intelligence answer completely with thousands of meetings.
-- When a virus scanner holds a file for a moment, Métis tries again wherever giving up at once cost something:
+- When a virus scanner holds a file for a moment, Métis tries again in these places, where giving up at once cost
+  something:
   - the second brain's own files;
   - the key of your profile at the first start. Chats, assistants and Mantu Intelligence stayed unavailable until the
     next start;
@@ -271,8 +272,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   - the old voice memos after "Create new local profile". No new memo could be saved;
   - the first step of "Delete all my data". Nothing was deleted, yet older meetings were left out until the next start.
 - A meeting that waits on this computer because its folder refused it comes back with its newest words, also when the
-  folder refuses it once more at the next start. Before, an older version could take its place.
-- When the readable map of your meetings cannot be put in place, no half of it stays behind on the disk.
+  folder refuses it once more at the next start or nobody is signed in then. Before, an older version could take its
+  place.
+- A half-written copy of the readable map of your meetings no longer stays on the disk for good. The next map replaces
+  it, and it is removed together with the map.
 - The check of the app's own files no longer takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration

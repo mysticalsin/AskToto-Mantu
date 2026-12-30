@@ -532,17 +532,17 @@ interface NativeGraphPayload {
   [key: string]: unknown
 }
 
+/** One name, so that a copy left half-way is replaced by the next write and known to every purge. */
+const halfWritten = (path: string): string => `${path}.tmp`
+
 function writeAtomicUtf8(targetPath: string, content: string): void {
   mkdirSync(outDir(), { recursive: true })
-  const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`
   try {
-    writeFileSync(tmp, content, 'utf8')
-    renameWhenFreeSync(tmp, targetPath)
-  } catch (error) {
-    rmSync(tmp, { force: true }) // it names every meeting in clear text, and no purge knows this name
-    throw error
+    writeFileSync(halfWritten(targetPath), content, 'utf8')
+    renameWhenFreeSync(halfWritten(targetPath), targetPath)
+  } finally {
+    forgetKnownFiles(outDir())
   }
-  forgetKnownFiles(targetPath)
 }
 
 function linkEndpointId(endpoint: unknown): string {
@@ -1069,7 +1069,7 @@ export async function pruneDeletedMeetingFromGraph(safeName: string, s: Settings
     console.warn('[graphify] pruneDeletedMeetingFromGraph: could not remove runner dir', e)
   }
   const gp = graphJsonPath()
-  if (!existsSync(gp)) return
+  if (!existsSync(gp)) return void purgeGraphArtifacts() // a half-written one would still name the meeting
   try {
     const parsed = JSON.parse(readFileSync(gp, 'utf8')) as NativeGraphPayload
     const sourceGraph =
@@ -1171,9 +1171,9 @@ export function graphHtml(): string | null {
 }
 
 /**
- * Delete every plaintext graph artifact Metis owns under userData/graph: graph.json, graph.html, and the
- * runner's own `graphify-out/` (resources/graphify_runner.py chdirs into this directory precisely so
- * graphify's manifest lands here, and that manifest keys every scanned note by its plaintext
+ * Delete every plaintext graph artifact Metis owns under userData/graph: graph.json, graph.html, a half-written
+ * copy of either, and the runner's own `graphify-out/` (resources/graphify_runner.py chdirs into this directory
+ * precisely so graphify's manifest lands here, and that manifest keys every scanned note by its plaintext
  * `slug(title)` filename plus mtime + MD5 — the meeting titles opaqueNamePart exists to hide).
  *
  * Called when at-rest encryption is toggled ON, and from "Delete all Metis data": the CLEARTEXT artifacts
@@ -1183,7 +1183,8 @@ export function graphHtml(): string | null {
 export function purgeGraphArtifacts(): boolean {
   graphPurgeGeneration += 1
   let removed = false
-  for (const p of [graphJsonPath(), graphHtmlPath(), runnerOutDir()]) {
+  const written = [graphJsonPath(), graphHtmlPath()]
+  for (const p of [...written, ...written.map(halfWritten), runnerOutDir()]) {
     try {
       // Asked at every settings question, so memory answers first; a running build writes these files behind its back.
       if (!(building || knownToExist(p)) || !existsSync(p)) continue

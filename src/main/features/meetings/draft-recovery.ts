@@ -270,7 +270,8 @@ export async function recoverOrphanDrafts(settings: Settings): Promise<{ recover
   await crashedMeetingAudioRecovery()
   await erasureFenceReady() // G82: the fence file is read before any recovery asks it a question
   await restoreKeptMeetings(settings).catch(() => undefined) // meetings the folder refused last session
-  // One it refuses again waits as a whole: recovered from its older draft, the newer copy would never be shown.
+  // One that did not go back, refused again or of an account that is not open, waits as a whole: recovered from its
+  // older draft, the newer copy would never be shown.
   const waiting = await keptDraftNames()
   // A save killed between its temp write and its rename leaves `<meeting>.md.<hex>.tmp`; recovery rebuilds the
   // meeting from the draft or journal, so the stale temp is dead weight (and a stray copy of the transcript).
