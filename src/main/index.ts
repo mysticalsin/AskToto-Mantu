@@ -7810,14 +7810,14 @@ function registerIpc(): void {
         }
         if (!completed.has('rebuild')) {
           assertSaveAdmission()
-          // Join the full graph build to this receipt. Disregard closes admission and waits this promise
-          // before deleting the source transcript, including when the debounce timer already fired.
+          // Join the full graph build to this receipt. Disregard closes admission, removes the source transcript
+          // and waits this promise before removing what was made from it, also when the debounce timer already fired.
           let settleRebuild!: () => void
           const rebuildSettled = new Promise<void>((resolve) => {
             settleRebuild = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, rebuildSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, rebuildSettled]).then(() => undefined)
             : rebuildSettled
           try {
             await scheduleRebuild(assertSaveAdmission, settleRebuild)
@@ -7837,8 +7837,8 @@ function registerIpc(): void {
           const ingestSettled = new Promise<void>((resolve) => {
             settleIngest = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
             await enqueueIngest(
