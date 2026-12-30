@@ -45,11 +45,22 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
+- A meeting marked confidential leaves an open dashboard by itself, with its people, accounts and deals. The number of
+  indexed meetings stays.
+- Forget this person also removes what names them by first name alone, in meetings they took part in where nobody else has
+  that word in their name. A promise that does is removed whole. A first name that is also an ordinary word, such as Will
+  or Mark, is left where it opens a sentence.
+- After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
+- Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from
   0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
+
+## Connections
+- A connection key is sent only to an https address, or over http to a server on this computer. A saved Polo Pre-Sales
+  connection with another http address stays, and sends nothing until it is saved again with https.
 
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
