@@ -66,6 +66,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
 - With saved chats on, the first follow-up after a restart knows the chat on screen. Turns older than the 10 idle
   minutes are no longer sent with the second one.
+- A remark such as "my project is late" is no longer remembered as the name of a project. A name is still remembered.
 
 ## Live coach
 - The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off
