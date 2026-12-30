@@ -147,6 +147,58 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     expect(opened).toEqual(['person/maria-silva'])
   })
 
+  it('names the latest meeting, reason and remarks by date, whatever order the meetings were read in', async () => {
+    const meeting = (file: string, date: string, title: string) => ({ file, date, title, sourceRootId: ROOT })
+    // Read order: the newer meeting first, then an old recording imported later.
+    const meetings = [
+      meeting('2026-07-20_090000-new.md', '2026-07-20', 'Fresh call'),
+      meeting('2026-06-10_090000-old.md', '2026-06-10', 'Old call')
+    ]
+    const [fresh, old] = [meetings[0].file, meetings[1].file]
+    await writePerson(s, 'dana-ortiz', PersonEntitySchema.parse({ id: 'dana-ortiz', name: 'Dana Ortiz', meetings }))
+    await writeAccount(
+      s,
+      'fabrikam',
+      AccountEntitySchema.parse({
+        id: 'fabrikam',
+        name: 'Fabrikam',
+        meetings,
+        loss_reasons: [
+          { statement: 'fresh risk', meeting: fresh },
+          { statement: 'old risk', meeting: old }
+        ],
+        win_reasons: [
+          { statement: 'fresh strength', meeting: fresh },
+          { statement: 'old strength', meeting: old }
+        ]
+      })
+    )
+    const said = (statement: string, file: string) => ({ kind: 'neutral' as const, statement, meeting: file })
+    await writeDeal(
+      s,
+      'harbor-upgrade',
+      DealEntitySchema.parse({
+        id: 'harbor-upgrade',
+        name: 'Harbor Upgrade',
+        meetings,
+        signals: [
+          said('fresh one', fresh),
+          said('fresh two', fresh),
+          said('fresh three', fresh),
+          said('old remark', old)
+        ]
+      })
+    )
+    await seedReceipts([fresh, old])
+
+    const { block } = await buildBrainContext(s, 'When did we last meet Dana Ortiz about Fabrikam Harbor Upgrade?')
+    expect(block.match(/most recent "[^"]+"/g)).toEqual(Array(3).fill('most recent "Fresh call"'))
+    expect(block).toContain('Risk: fresh risk')
+    expect(block).toContain('Strength: fresh strength')
+    expect(block).toContain('Said: fresh three')
+    expect(block).not.toContain('old remark')
+  })
+
   it('returns bounded local source references alongside the existing cited context', async () => {
     await buildBrainContext(s, 'what is the weather in Paris today')
     const result = await buildBrainContextWithSources(s, 'what did Maria Silva promise?')

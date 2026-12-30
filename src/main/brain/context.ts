@@ -13,6 +13,7 @@ import type {
   ProvenantField
 } from '@shared/brain'
 import { RENDERABLE_PROVENANCE_STATES } from '@shared/brain'
+import { byMeetingDate, latestMeeting } from '@shared/latest'
 import {
   readBrainEntitySnapshot,
   readBrainEntityFingerprint,
@@ -106,12 +107,6 @@ function cite(ref: MeetingRef | undefined): string {
   return ref.date ? `"${title}" (${ref.date})` : `"${title}"`
 }
 
-function latestMeeting(meetings: MeetingRef[]): MeetingRef | undefined {
-  if (meetings.length === 0) return undefined
-  // Refs are appended in ingest order; the last with a date is the most recent seen. Fall back to last.
-  return [...meetings].reverse().find((m) => m.date) ?? meetings[meetings.length - 1]
-}
-
 function formatPerson(p: PersonEntity): string {
   const role = renderableField(p.role_provenance)
   const account = renderableField(p.org_provenance)
@@ -139,8 +134,8 @@ function formatAccount(a: AccountEntity): string {
   const recent = latestMeeting(a.meetings)
   const head = `- ${a.name}${tags ? ` (${tags})` : ''}: ${a.meetings.length} meeting${a.meetings.length === 1 ? '' : 's'}`
   const parts = [recent ? `${head}, most recent ${cite(recent)}.` : `${head}.`]
-  const loss = a.loss_reasons[a.loss_reasons.length - 1]
-  const win = a.win_reasons[a.win_reasons.length - 1]
+  const loss = byMeetingDate(a.loss_reasons, a.meetings).at(-1)
+  const win = byMeetingDate(a.win_reasons, a.meetings).at(-1)
   if (loss) parts.push(`Risk: ${loss.statement} [${loss.meeting}].`)
   if (win) parts.push(`Strength: ${win.statement} [${win.meeting}].`)
   return parts.join(' ')
@@ -168,7 +163,11 @@ function renderableField<T>(field: ProvenantField<T> | undefined): ProvenantFiel
 }
 
 /** The latest remarks that are neither praise nor objection: what was asked for lives only here. */
-const remarks = (d: DealEntity): DealEntity['signals'] => d.signals.filter((x) => x.kind === 'neutral').slice(-3)
+const remarks = (d: DealEntity): DealEntity['signals'] =>
+  byMeetingDate(
+    d.signals.filter((x) => x.kind === 'neutral'),
+    d.meetings
+  ).slice(-3)
 
 /** Task MI-4 render gate: an amount/close_date is emitted ONLY once a human has verified/pinned/edited
  *  it — the same invariant BrainRecordPage's moneyFieldMode enforces. An
@@ -533,8 +532,8 @@ export async function buildBrainContextWithSources(
       addRenderedFieldSource(a.sector_provenance)
       const recent = latestMeeting(a.meetings)
       if (recent) addSource('meeting', recent.file || recent.title, recent.date)
-      const loss = a.loss_reasons[a.loss_reasons.length - 1]
-      const win = a.win_reasons[a.win_reasons.length - 1]
+      const loss = byMeetingDate(a.loss_reasons, a.meetings).at(-1)
+      const win = byMeetingDate(a.win_reasons, a.meetings).at(-1)
       if (loss) addSource('meeting', loss.meeting)
       if (win) addSource('meeting', win.meeting)
     }

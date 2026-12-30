@@ -53,6 +53,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - On a Mac, the line about voice names says "this Mac".
 
 ## Answers
+- The "most recent" meeting of a person, company or deal is the one with the latest date, also when an older recording was
+  read after it. The same holds for the date on a deal in Intelligence.
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
   by your company always wins.
 - The answer to a general question is kept on this computer, encrypted, for seven days. An answer built on your meetings is
