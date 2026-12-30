@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 import { asrThreadsForCpu } from '../shared/device-budget'
-import type { TinyAsrModelFiles } from '../shared/tinyasr-packs'
+import { TINYASR_COMPONENT_FAILURE, TINYASR_FILE_FAILURE, type TinyAsrModelFiles } from '../shared/tinyasr-packs'
 
 const SAMPLE_RATE = 16_000
 
@@ -95,7 +95,7 @@ function loadTinyAsrNative(): TinyAsrNative {
       // Try the next place. The path is not logged.
     }
   }
-  throw new Error('The TinyASR component could not be loaded.')
+  throw new Error(TINYASR_COMPONENT_FAILURE)
 }
 
 const unzip = promisify(gunzip)
@@ -112,7 +112,7 @@ async function unpack(path: string): Promise<Uint8Array> {
     return await unzip(await readFile(path))
   } catch {
     // The path stays out of the message.
-    throw new Error('A TinyASR model file is missing or damaged.')
+    throw new Error(TINYASR_FILE_FAILURE)
   }
 }
 

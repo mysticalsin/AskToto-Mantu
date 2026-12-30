@@ -22,6 +22,10 @@ export interface TinyAsrModelFiles {
   voiceDetector: string
 }
 
+/** The two failures of the speech process that no later window can get past. */
+export const TINYASR_COMPONENT_FAILURE = 'The TinyASR component could not be loaded.'
+export const TINYASR_FILE_FAILURE = 'A TinyASR model file is missing or damaged.'
+
 export const TINYASR_REVISION = '0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239'
 export const TINYASR_BASE_URL = `https://huggingface.co/TelegramMessenger/TinyASR/resolve/${TINYASR_REVISION}/models`
 

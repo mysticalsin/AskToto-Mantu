@@ -99,7 +99,7 @@ Limits of these figures:
 | What happens | What the person gets |
 |---|---|
 | The addon is missing | The cards say that it cannot run; the meeting runs on Whisper |
-| The addon is blocked from loading, or a file is damaged | The meeting runs on Whisper, by the path that exists for Cohere, without a message during the meeting. The cards look only for the files, so they keep saying "In use" |
+| The addon is blocked from loading, or a file is damaged | Métis loads the files once after start and after a download. When that fails, TinyASR counts as unable to run until the app ends or the model is removed: the cards say so, Whisper Base is fetched, and meetings and dictation run on it |
 | The meeting language is one TinyASR does not know | Whisper |
 | Not all files are here when a meeting starts | It runs on the lighter model already here, says that the chosen one was not ready, and the download starts |
 | A download fails or a checksum is wrong | The file is not used; the card says that the download failed |

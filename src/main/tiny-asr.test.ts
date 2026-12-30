@@ -34,7 +34,14 @@ vi.mock('./end-helper', () => ({
 }))
 
 import { killParakeetHostForQuit, parakeetRelease } from './parakeet'
-import { installedTinyAsr, removeTinyAsrModels, tinyAsrModelTier, tinyAsrTranscribe } from './tiny-asr'
+import {
+  installedTinyAsr,
+  onTinyAsrLoadFailure,
+  removeTinyAsrModels,
+  tinyAsrCanRun,
+  tinyAsrModelTier,
+  tinyAsrTranscribe
+} from './tiny-asr'
 
 class Child extends EventEmitter {
   readonly sent: Array<Record<string, any>> = []
@@ -149,5 +156,34 @@ describe('a TinyASR request to the speech process', () => {
     killParakeetHostForQuit()
     await failed
     expect(child.kill).toHaveBeenCalled()
+  })
+})
+
+describe('a TinyASR component or file that does not load', () => {
+  it.each([
+    'The TinyASR component could not be loaded.',
+    'A TinyASR model file is missing or damaged.'
+  ])('counts as unable to run until the model is removed: %s', async (message) => {
+    download('auto')
+    const told = vi.fn()
+    onTinyAsrLoadFailure(told)
+    const failed = expect(tinyAsrTranscribe(speech())).rejects.toThrow(message)
+    await vi.waitFor(() => expect(child.sent).toHaveLength(1))
+    child.emit('message', { type: 'error', id: child.sent[0].id, message })
+    await failed
+    expect(await tinyAsrCanRun('auto')).toBe(false)
+    expect(await installedTinyAsr('auto')).toBeNull()
+    expect(told).toHaveBeenCalledTimes(1)
+    await removeTinyAsrModels()
+    expect(await tinyAsrCanRun('auto')).toBe(true)
+  })
+
+  it('stays usable after any other failure', async () => {
+    download('auto')
+    const failed = expect(tinyAsrTranscribe(speech())).rejects.toThrow('busy')
+    await vi.waitFor(() => expect(child.sent).toHaveLength(1))
+    child.emit('message', { type: 'error', id: child.sent[0].id, message: 'busy' })
+    await failed
+    expect(await tinyAsrCanRun('auto')).toBe(true)
   })
 })

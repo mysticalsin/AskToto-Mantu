@@ -46,11 +46,13 @@ import {
 } from '../whisper-device-provisioner'
 import { writeChosenTier } from '../speech-chosen-tier'
 import {
+  checkTinyAsrLoads,
+  onTinyAsrLoadFailure,
   removeTinyAsrModels,
   TINYASR_MODEL_ID,
-  tinyAsrAddonPresent,
   tinyAsrCanRun,
   tinyAsrModelTier,
+  tinyAsrUsable,
   tinyAsrUserRemoved
 } from '../tiny-asr'
 
@@ -173,7 +175,7 @@ function speechModels(): SpeechModelLibrary {
     osLocale: () => app.getLocale?.() ?? null,
     speed: readSpeechSpeed,
     tier: tierOf,
-    runnable: async (row) => row.engine !== 'tinyasr' || tinyAsrAddonPresent(),
+    runnable: async (row) => row.engine !== 'tinyasr' || tinyAsrUsable(),
     automatic: automaticDownload,
     own: ownInstaller,
     // Not net.fetch: it throws on the redirect with which the model host answers every file.
@@ -213,6 +215,11 @@ export function registerSpeechModels(deps: {
   backup: AutoBackup | null
 }): void {
   backup = deps.backup
+  // TinyASR did not load: the cards say so, and Whisper Base is fetched where it is the chosen engine.
+  onTinyAsrLoadFailure(() => {
+    speechModelsChanged()
+    void autoInstallTinyAsr()
+  })
   void exists(PARAKEET_WANTED).then((found) => (wanted ||= found))
   registerSpeechModelsIpc({
     ...deps,
@@ -263,9 +270,11 @@ export async function autoInstallTinyAsr(options: { resetUserRemoved?: boolean }
   await speechDownloadsBlockedNow()
   if (!(await tinyAsrCanRun(settings.asrLanguage || 'auto'))) return installWhisperBase()
   if (!options.resetUserRemoved && (await tinyAsrUserRemoved())) return
-  if (await speechModels().present(TINYASR_MODEL_ID)) return
-  await speechModels().act('download', TINYASR_MODEL_ID)
-  await speechModels().finished(TINYASR_MODEL_ID)
+  if (!(await speechModels().present(TINYASR_MODEL_ID))) {
+    await speechModels().act('download', TINYASR_MODEL_ID)
+    await speechModels().finished(TINYASR_MODEL_ID)
+  }
+  if (await speechModels().present(TINYASR_MODEL_ID)) await checkTinyAsrLoads(settings.asrLanguage || 'auto')
 }
 
 /** Settings changed the engine: fetch its model. TinyASR's files also follow the meeting language. */
@@ -298,7 +307,7 @@ export async function stepDownIfSlow(speed: SpeechSpeed, captureActive: () => bo
   })
   if (!down || blockedReason()) return
   // Without its component TinyASR would be no step down at all.
-  const to = down === 'tinyasr' && !(await tinyAsrAddonPresent()) ? 'whisper' : down
+  const to = down === 'tinyasr' && !(await tinyAsrUsable()) ? 'whisper' : down
   const id = to === 'cohere' ? 'cohere-transcribe-2-nano' : to === 'tinyasr' ? TINYASR_MODEL_ID : 'whisper-base'
   await speechModels().act('download', id)
   await speechModels().finished(id)

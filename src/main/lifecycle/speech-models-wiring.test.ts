@@ -26,7 +26,9 @@ const electron = vi.hoisted(() => ({
   run: null as null | ((request: { action?: string; id?: string }) => Promise<unknown>),
   settings: {} as { asrEngine?: string; asrLanguage?: string },
   acted: [] as string[],
-  tinyAsr: { canRun: true, removed: false }
+  tinyAsr: { canRun: true, removed: false },
+  present: false,
+  loadChecks: [] as string[]
 }))
 
 vi.mock('electron', () => ({
@@ -39,7 +41,7 @@ vi.mock('../speech-model-library', () => ({
     return {
       list: async () => [],
       act: async (action: string, id: string) => void electron.acted.push(`${action} ${id}`),
-      present: async () => false,
+      present: async () => electron.present,
       finished: async () => undefined,
       busy: () => false
     }
@@ -56,7 +58,9 @@ vi.mock('../tiny-asr', () => ({
   tinyAsrCanRun: async () => electron.tinyAsr.canRun,
   tinyAsrUserRemoved: async () => electron.tinyAsr.removed,
   tinyAsrModelTier: (language: string) => ({ root: '/models/tinyasr', baseUrl: language, files: [] }),
-  removeTinyAsrModels: async () => undefined
+  removeTinyAsrModels: async () => undefined,
+  onTinyAsrLoadFailure: () => undefined,
+  checkTinyAsrLoads: async (language: string) => void electron.loadChecks.push(language)
 }))
 vi.mock('../speech-downloads-blocked', () => ({
   speechDownloadsBlocked: () => false,
@@ -149,6 +153,14 @@ describe('TinyASR fetched by itself', () => {
     fetchChosenSpeechModel(french, french)
     fetchChosenSpeechModel({ asrEngine: 'tinyasr', asrLanguage: 'auto' }, french)
     await vi.waitFor(() => expect(electron.acted).toEqual(['download tinyasr-v1']))
+  })
+
+  it('loads its files once they are here, so that a blocked component is known before anyone speaks', async () => {
+    electron.present = true
+    electron.loadChecks = []
+    expect(await run()).toEqual([])
+    expect(electron.loadChecks).toEqual(['auto'])
+    electron.present = false
   })
 
   it('downloads Whisper Base instead where TinyASR cannot run', async () => {

@@ -7,14 +7,16 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import {
   TINYASR_BASE_URL,
+  TINYASR_COMPONENT_FAILURE,
   TINYASR_DETECTOR,
+  TINYASR_FILE_FAILURE,
   TINYASR_PACKS,
   TINYASR_VOICE_DETECTOR,
   tinyAsrCandidates,
   tinyAsrFilesFor,
   type TinyAsrModelFiles
 } from '../shared/tinyasr-packs'
-import { parakeetRelease, tinyAsrHostTranscribe } from './parakeet'
+import { parakeetRelease, parakeetReleaseIfIdle, tinyAsrHostTranscribe } from './parakeet'
 import { tinyAsrAddonPaths, type TinyAsrSpeech } from './tiny-asr-host-engine'
 
 export const TINYASR_MODEL_ID = 'tinyasr-v1'
@@ -49,21 +51,36 @@ const exists = (path: string): Promise<boolean> =>
     () => false
   )
 
-/** False where this build or this computer has no TinyASR component: meetings then run on Whisper. */
-export async function tinyAsrAddonPresent(): Promise<boolean> {
+// A component or file that did not load stays so until the app ends or the model is removed.
+let loadFailed = false
+let loadFailureListener: () => void = () => {}
+
+/** Called once when the speech process could not load TinyASR. */
+export function onTinyAsrLoadFailure(listener: () => void): void {
+  loadFailureListener = listener
+}
+
+/**
+ * False where this build or this computer has no TinyASR component, or it did not load: meetings then run on
+ * Whisper.
+ */
+export async function tinyAsrUsable(): Promise<boolean> {
+  if (loadFailed) return false
   for (const path of tinyAsrAddonPaths()) if (await exists(path)) return true
   return false
 }
 
-/** The component is here and TinyASR knows the language. */
+/** The component is usable and TinyASR knows the language. */
 export async function tinyAsrCanRun(language: string): Promise<boolean> {
-  return tinyAsrCandidates(language, systemLanguage()).length > 0 && (await tinyAsrAddonPresent())
+  return tinyAsrCandidates(language, systemLanguage()).length > 0 && (await tinyAsrUsable())
 }
 
 export const tinyAsrUserRemoved = (): Promise<boolean> => exists(userRemovedMarker())
 
 export async function removeTinyAsrModels(): Promise<void> {
   await parakeetRelease().catch(() => undefined)
+  // A fresh download may well load.
+  loadFailed = false
   await rm(join(tinyAsrRoot(), TINYASR_MODEL_ID), { recursive: true, force: true })
   await mkdir(tinyAsrRoot(), { recursive: true })
   await writeFile(userRemovedMarker(), '1\n', 'utf8')
@@ -120,5 +137,18 @@ export async function tinyAsrTranscribe(samples: Float32Array, options: TinyAsrO
     installed.files,
     { ...installed.speech, side: options.side ?? 'you', partial: options.partial === true },
     { vocabulary: options.vocabulary, priority: options.priority }
-  )
+  ).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : ''
+    if (!loadFailed && (message === TINYASR_COMPONENT_FAILURE || message === TINYASR_FILE_FAILURE)) {
+      loadFailed = true
+      loadFailureListener()
+    }
+    throw error
+  })
+}
+
+/** Loads the files once, so that a component or file that cannot be loaded is known before anyone speaks. */
+export async function checkTinyAsrLoads(language: string): Promise<void> {
+  await tinyAsrTranscribe(new Float32Array(0), { language }).catch(() => undefined)
+  await parakeetReleaseIfIdle().catch(() => undefined)
 }
