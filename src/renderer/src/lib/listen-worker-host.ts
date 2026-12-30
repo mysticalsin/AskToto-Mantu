@@ -28,7 +28,7 @@ import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 import { bootCohereSherpaSession, hasCohereSherpaBoot } from './listen-cohere-sherpa'
-import { bootTinyAsrSession, hasTinyAsrBoot } from './listen-tinyasr'
+import { bootTinyAsrSession, hasTinyAsrBoot, tinyAsrCovers } from './listen-tinyasr'
 import { bootWhisperSherpaSession, claimBundledWhisper, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 type Speaker = 'them' | 'you'
 export function createListenWorkerHost(getHost: () => Record<string, any>) {
@@ -676,6 +676,31 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
     }
   }
 
+  // TinyASR's files follow the language: windows wait while the new ones are fetched and loaded. A language it does
+  // not know has none, and the pump takes such a meeting to Whisper.
+  const reloadTinyAsr = async (language: string): Promise<void> => {
+    const epoch = sessionEpochRef.current
+    if (!tinyAsrCovers(language)) {
+      setReadyNow(true)
+      pump()
+      return
+    }
+    await bootTinyAsrSession({
+      language,
+      isOpen: () =>
+        captureAdmissionIsOpen(epoch) && engineRef.current === 'tinyasr' && asrLanguageRef.current === language,
+      setReadyNow,
+      onLoading: (pct) => setState((s) => ({ ...s, loading: true, loadingPct: pct })),
+      onReady: (status) =>
+        setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null, recognizerStatus: status })),
+      onFail: (message) => {
+        console.warn('[listen] tinyasr unavailable, using whisper:', message)
+        getHost().fallBackToWhisper()
+      },
+      pump
+    })
+  }
+
   // Mid-session spoken-language change (Settings → Audio while listening). The ref update covers every
   // engine's future reads; only a live Whisper worker needs an explicit nudge — a warm re-init whose
   // language lands before the worker's already-loaded early return (see whisper.worker.ts).
@@ -702,6 +727,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       error: cloudLive ? (state.error ?? CLOUD_LANGUAGE_NEXT_START_MSG) : state.error,
       recognizerStatus: statusAfterLanguageChange(state.recognizerStatus, engineRef.current, language, cloudLive)
     }))
+    if (engineRef.current === 'tinyasr' && liveNow()) return reloadTinyAsr(language)
     if (engineRef.current !== 'whisper' || !workerRef.current || !liveNow()) return
     try {
       const bundled = await getAsrBundled()

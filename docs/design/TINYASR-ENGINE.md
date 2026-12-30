@@ -102,6 +102,7 @@ Limits of these figures:
 | The addon is missing | The cards say that it cannot run; the meeting runs on Whisper |
 | The addon is blocked from loading, or a file is damaged | Métis loads the files once after start and after a download. When that fails, TinyASR counts as unable to run until the app ends or the model is removed: the cards say so, Whisper Base is fetched, and meetings and dictation run on it |
 | The meeting language is one TinyASR does not know | Whisper |
+| The meeting language is changed during a meeting | The speech waits while the files of the new language are downloaded and loaded. When they cannot be had, the meeting goes on with Whisper |
 | Not all files are here when a meeting starts | It runs on the lighter model already here, says that the chosen one was not ready, and the download starts |
 | A download fails or a checksum is wrong | The file is not used; the card says that the download failed |
 | The company blocks speech downloads or `huggingface.co` | Nothing is downloaded |

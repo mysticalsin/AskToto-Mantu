@@ -7,6 +7,8 @@ import { recognizerStatusFor, statusAfterLanguageChange } from './listen-recogni
 import { resolveListenEngine } from './listen-startup-policy'
 import { stopDrainNoProgressMs } from './listen-stop-drain'
 import { bootTinyAsrSession, fallbackReason } from './listen-tinyasr'
+import { loadModelForStop } from './listen-stop-model-load'
+import { createListenWorkerHost } from './listen-worker-host'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -161,5 +163,68 @@ describe('a live window for TinyASR', () => {
     expect(host.updateCaptureEngine).toHaveBeenCalledWith(1, 'whisper')
     expect(tinyAsrFeed).not.toHaveBeenCalled()
     expect(host.queue.current).toHaveLength(1)
+  })
+})
+
+/** The meeting's worker host, with a capture that is open. */
+function workerHost(cards: SpeechModelCard[], feed: () => Promise<string> = async () => '') {
+  const speechModels = vi.fn(async () => ({ cards: [cards[0]!], pace: { meeting: 0, behind: false } }))
+  const tinyAsrFeed = vi.fn((..._args: unknown[]) => feed())
+  vi.stubGlobal('window', { toto: { speechModels, tinyAsrFeed } })
+  const host = pumpHost('French')
+  Object.assign(host, {
+    workerRef: { current: null },
+    liveNow: () => true,
+    captureSessionIsOpen: () => true,
+    captureAdmissionIsOpen: () => true,
+    updateCaptureEngine: vi.fn(() => true),
+    setReadyNow: vi.fn(),
+    setState: vi.fn(),
+    pump: vi.fn(),
+    fallBackToWhisper: vi.fn()
+  })
+  return { host, tinyAsrFeed, worker: createListenWorkerHost(() => host) }
+}
+
+describe('a TinyASR meeting on the path the app takes', () => {
+  it('loads TinyASR when the meeting starts', async () => {
+    const s = workerHost([card('ready')])
+    await s.worker.bootSessionEngines('best', 'tinyasr', 'French', undefined, null, 1, '')
+    expect(s.tinyAsrFeed).toHaveBeenCalledTimes(1)
+    expect(s.host.setReadyNow).toHaveBeenLastCalledWith(true)
+  })
+
+  it('goes on to Whisper when it cannot be loaded', async () => {
+    const s = workerHost([card('ready')], async () => {
+      throw new Error('blocked')
+    })
+    await s.worker.bootSessionEngines('best', 'tinyasr', 'French', undefined, null, 1, '')
+    expect(s.host.updateCaptureEngine).toHaveBeenCalledWith(1, 'whisper')
+  })
+
+  it('holds the windows and loads the files of a language chosen during the meeting', async () => {
+    const s = workerHost([card('ready')])
+    await s.worker.setLanguage('auto')
+    expect(s.host.setReadyNow.mock.calls).toEqual([[false], [true]])
+    expect(s.tinyAsrFeed.mock.calls[0]?.[4]).toBe('auto')
+    expect(s.host.fallBackToWhisper).not.toHaveBeenCalled()
+  })
+
+  it('takes Whisper when the files of the new language cannot be had', async () => {
+    const s = workerHost([card('failed', { error: 'HTTP 404' })])
+    await s.worker.setLanguage('Japanese')
+    expect(s.host.fallBackToWhisper).toHaveBeenCalledTimes(1)
+  })
+
+  it('loads TinyASR again for a Stop that ended the first load', async () => {
+    const s = workerHost([card('ready')])
+    const loaded = await loadModelForStop('tinyasr', {
+      language: 'French',
+      isOpen: () => true,
+      setReadyNow: s.host.setReadyNow,
+      pump: s.host.pump
+    })
+    expect(loaded).toBe(true)
+    expect(s.tinyAsrFeed).toHaveBeenCalledTimes(1)
   })
 })
