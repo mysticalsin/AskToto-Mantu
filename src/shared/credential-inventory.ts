@@ -367,7 +367,7 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     cleanup: { signOut: KEEP, accountSwitch: KEEP, reset: KEEP },
     secretSettingsKeys: [],
     companionSettingsKeys: [],
-    note: "Kept: the owner key stamped on the user's own journals is derived from it, so dropping it would orphan them."
+    note: "Kept: the owner key stamped on the user's own journals is derived from it, so dropping it would orphan them. Sealed on disk: with the file key on a Mac, with the system's key store on Windows."
   },
   {
     id: 'cli-provider-session',
