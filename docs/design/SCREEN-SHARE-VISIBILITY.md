@@ -20,4 +20,4 @@ to the deep-thinking rainbow.
 - Default: `contentProtection` is off. The eye is not pressed. There is no hide rainbow. Onboarding and the bar are in the share.
 - Eye pressed on: `contentProtection` is on. The overlay, including onboarding, is excluded from capture, and the hide rainbow shows.
 - A saved `contentProtection: true` stays hidden. An org-locked key stays locked. Onboarding does not override a hide the user already chose.
-- Every place that says who can see Métis (the eye on the bar, the coach badge, the scratchpad, the pre-call popup, Settings) states what is in force, hidden or visible, and adds "managed by your organization" when the setting is locked. On a system that cannot hide a window it says visible, and offers no hide control.
+- Every place that says who can see Métis (the eye on the bar, the coach badge, the scratchpad, the pre-call popup, Settings) states what is in force, hidden or visible. The eye on the bar, the coach badge and Settings also say that the organization manages a locked setting; the scratchpad and the pre-call popup say the state only. On a system that cannot hide a window it says visible, and offers no hide control.
