@@ -77,15 +77,20 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
     void load()
   }, [load])
 
-  // Back online, or looked at again: a calendar that did not answer is asked once more.
+  // Back online, or come back to: a calendar that did not answer is asked once more. The overlay never reports
+  // itself hidden while it is shown, so coming back to it is a focus event.
   useEffect(() => {
     const lookAgain = (): void => {
-      if (unanswered.current && document.visibilityState !== 'hidden') void load()
+      if (!unanswered.current || document.visibilityState === 'hidden') return
+      unanswered.current = false // focus and visibility arrive together: one question is enough
+      void load()
     }
     window.addEventListener('online', lookAgain)
+    window.addEventListener('focus', lookAgain)
     document.addEventListener('visibilitychange', lookAgain)
     return () => {
       window.removeEventListener('online', lookAgain)
+      window.removeEventListener('focus', lookAgain)
       document.removeEventListener('visibilitychange', lookAgain)
     }
   }, [load])

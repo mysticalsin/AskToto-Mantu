@@ -37,6 +37,7 @@ async function open(...answers: CalendarTodayResult[]) {
   return {
     asked: () => asked,
     backOnline: () => shell.dispatchEvent(new Event('online')),
+    toFront: () => shell.dispatchEvent(new Event('focus')),
     look: (visibilityState: 'visible' | 'hidden') => {
       page.visibilityState = visibilityState
       page.dispatchEvent(new Event('visibilitychange'))
@@ -145,6 +146,16 @@ describe('Upcoming in History', () => {
     expect(seen.asked()).toBe(1)
     seen.look('visible')
     expect(await seen.rows()).toEqual(['Fabrikam check in'])
+  })
+
+  // The overlay stays "visible" behind another app, so no visibility change arrives when the person comes back.
+  it('looks again when its window comes back to the front, once', async () => {
+    const list = await open(UNREACHABLE, holds(event('Fabrikam check in', '16:00', '16:30')))
+    list.toFront()
+    list.look('visible')
+    expect(await list.rows()).toEqual(['Fabrikam check in'])
+    list.toFront()
+    expect(list.asked()).toBe(2)
   })
 
   it('says so when the day is over', async () => {
