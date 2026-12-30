@@ -139,10 +139,13 @@ export class InputSessionAuthority {
     return !!current && current.captureState === 'pending' && this.#owns(current.owner, owner)
   }
 
-  /** Permission checks are read-only and accept only a request already claimed by main. */
+  /**
+   * Permission checks are read-only and accept only a request already claimed by main, for as long as that
+   * capture is live: Chromium asks them for the device names too.
+   */
   hasPermissionCheckOwner(owner: TrustedInputOwner): boolean {
     const current = this.#active
-    return !!current && current.captureState === 'permission-authorized' && this.#owns(current.owner, owner)
+    return !!current && current.captureState !== 'pending' && this.#owns(current.owner, owner)
   }
 
   /** Confirm the exact permission-authorized lease after renderer getUserMedia resolves. */

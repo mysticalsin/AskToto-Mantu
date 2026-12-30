@@ -188,6 +188,22 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The Phone Companion card counts a phone as soon as it pairs, while the page is open.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
+- Settings, Shortcuts no longer records a combination that typing or other programs need, such as Shift with a letter or
+  Cmd or Ctrl with C, and says what to add. Shortcuts already set keep working.
+- The microphone list in Settings shows the device names while the level meter runs or after "Show device names", so a
+  microphone can be chosen.
+- A replayed set-up shows the Coach as on when it is on, and "Turn on later" switches it off. A Coach the company
+  locked cannot be changed there, and the step says so.
+- A replayed set-up can be left with "Back to Métis", also after a restart, once any required sign-in is done.
+- At the end of set-up, a stopped speech download is no longer headed "Finishing your setup…".
+- The screen capture check says what it does: it reads one frame on this device and asks no AI.
+- A shorter auto-delete window deletes the old meetings as soon as it is confirmed.
+- A setting the company locked says "Managed by your organization" also on the profile, custom instructions, microphone,
+  appearance, vocabulary, Cloudflare id and Operator address controls.
+- Settings search finds every section title and the usual actions, such as deleting everything, exporting your data,
+  importing existing history or finding the job description and CV fields.
+- The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
+  where to remove them.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

@@ -2,6 +2,7 @@ import { useId } from 'react'
 import type { Profile } from '@shared/ipc'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
+import { ManagedNote } from '../../ui/ManagedChip'
 
 const LABEL = 'text-[11px] font-medium text-[color:var(--cl-muted-foreground)]'
 const HELP = 'm-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
@@ -34,6 +35,7 @@ export function ProfileEditor({
   const notesId = useId()
   return (
     <div className={['flex flex-col gap-3', disabled ? 'opacity-80' : ''].join(' ')}>
+      <ManagedNote locked={disabled} />
       <div className="flex flex-col gap-1">
         <label htmlFor={nameId} className={LABEL}>
           Your name

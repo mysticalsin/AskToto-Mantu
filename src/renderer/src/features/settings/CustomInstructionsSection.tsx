@@ -3,6 +3,7 @@ import type { PublicSettings } from '@shared/ipc'
 import { Section } from '../../ui/Section'
 import { LazyTextarea } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
+import { ManagedChip } from '../../ui/ManagedChip'
 import { hasCustomInstructions, useAdminSettings } from './settings-visibility'
 
 /**
@@ -20,6 +21,7 @@ export function CustomInstructionsSection({
   if (!admin && !hasCustomInstructions(settings.systemPrompt)) return null
   return (
     <Section title="Custom instructions" icon={AlignLeft}>
+      <ManagedChip keys={settings.managedKeys} k="systemPrompt" />
       <LazyTextarea
         value={settings.systemPrompt}
         onCommit={(v) => patch({ systemPrompt: v })}

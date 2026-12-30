@@ -18,7 +18,7 @@ import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
-import { ManagedChip } from '../../ui/ManagedChip'
+import { ManagedChip, ManagedNote } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { AsrModelRow } from './WhisperQualityRow'
@@ -197,8 +197,8 @@ function MicPicker({
         controller.signal
       )
       s.getTracks().forEach((t) => t.stop()) // just needed the grant so labels populate
+      const unlabeled = await refresh() // read while the lease lives: only then does the list carry names
       await admission.release()
-      const unlabeled = await refresh()
       if (unlabeled) finish('denied')
       else {
         finish('idle')
@@ -243,6 +243,7 @@ function MicPicker({
           onPermissionGranted={() => void refresh()}
         />
       </div>
+      <ManagedNote locked={locked} />
       {needsPerm ? (
         <>
           <button
@@ -413,6 +414,7 @@ export function AudioTab({
                           aria-label="Cloudflare account id for Nova"
                           className={'w-full ' + ctl}
                         />
+                        <ManagedChip keys={settings.managedKeys} k="cloudflareAccountId" />
                       </label>
                       <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                         CF AI Gateway id
@@ -424,6 +426,7 @@ export function AudioTab({
                           aria-label="CF AI Gateway id for Nova"
                           className={'w-full ' + ctl}
                         />
+                        <ManagedChip keys={settings.managedKeys} k="cfAiGatewayId" />
                       </label>
                     </div>
                   )}
@@ -659,6 +662,7 @@ export function AudioTab({
             onChange={(v) => patch({ asrEntityBias: v })}
             disabled={settings.managedKeys.includes('asrEntityBias')}
           />
+          <ManagedNote locked={settings.managedKeys.includes('asrCorrections')} />
           <VocabCorrectionsTextarea
             corrections={settings.asrCorrections}
             onCommit={(next) => patch({ asrCorrections: next })}

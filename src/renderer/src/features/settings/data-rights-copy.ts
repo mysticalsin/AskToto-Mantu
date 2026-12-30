@@ -66,7 +66,8 @@ const EXCEPTION_COPY: Readonly<Record<string, string>> = {
   'audit-chain-integrity': 'The security log is kept. It records that something happened, never what it contained.',
   'proof-of-erasure': 'This receipt is kept as proof of what was erased.',
   'recognise-owner-and-keep-fence': 'A small record that this account was erased is kept so nothing comes back.',
-  'reset-is-profile-recovery': 'Settings are kept. Use Reset to archive them.',
+  'reset-is-profile-recovery':
+    'Settings, your profile and CV, and your context documents stay on this device. You can remove the profile, CV and documents in Settings under Account and Live assistance, unless your organization manages them.',
   'no-eraser': 'Métis could not erase this part.',
   'erase-failed': 'Métis could not erase this part.',
   'still-present': 'Some of this was still there after erasing.',

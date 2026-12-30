@@ -50,6 +50,32 @@ export function isSafeAccelerator(accel: string): boolean {
   return parsed.rawMods.every((p) => MODIFIERS.has(p.toLowerCase()))
 }
 
+/** With one modifier, these are the usual editing and window commands of other programs. */
+const COMMON_KEYS = new Set([...'acvxzysqwnopftrhm', ','])
+
+/**
+ * Why the Settings recorder does not take `accel`, or null when it does. A global binding takes the keys away
+ * from every program while Métis runs. Only new recordings are checked: a stored binding keeps working.
+ */
+export function shortcutRefusal(accel: string, platform: NodeJS.Platform): string | null {
+  const parsed = splitAccelerator(accel)
+  if (!parsed) return null
+  const key = parsed.main.toLowerCase()
+  const mods = parsed.rawMods.map((m) => canonicalModifierKey(m, platform === 'darwin'))
+  // Command with Q quits, and with Shift logs out: naming a modifier to add would lead from one to the other.
+  if (platform === 'darwin' && key === 'q' && mods.includes('cmd') && (mods.length === 1 || mods.includes('shift')))
+    return 'macOS uses Command with Q to quit and log out. Choose another key.'
+  if (mods.length !== 1) return null
+  const [mod] = mods
+  if (mod === 'shift') {
+    if (key.length !== 1 && key !== 'space') return null
+    const add = platform === 'darwin' ? 'Command, Control or Option' : 'Ctrl or Alt'
+    return `Shift with this key is ordinary typing. Add ${add}.`
+  }
+  const taken = COMMON_KEYS.has(key) || (mod === 'alt' && key === 'f4') || (mod === 'cmd' && key === 'space')
+  return taken ? 'Other programs use this combination. Add a second modifier key, such as Shift.' : null
+}
+
 function canonicalModifierKey(tok: string, isMac: boolean): string {
   const lower = tok.toLowerCase()
   if (isMac) {

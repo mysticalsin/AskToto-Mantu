@@ -998,9 +998,9 @@ import {
   deleteMeetingAtPath,
   updateMeetingRecap,
   updateMeetingTranscript,
-  isMeetingConfidentialOnDisk,
-  sweepExpiredMeetings
+  isMeetingConfidentialOnDisk
 } from './recall'
+import { sweepPastRetention } from './meeting-retention-run'
 import * as updater from './updater'
 import { registerUpdateIpc } from './ipc/update-ipc'
 import { brandedAppName } from '@shared/brand-name'
@@ -5766,6 +5766,9 @@ function registerIpc(): void {
       void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
     }
     auditLog('settings.changed', { keys: Object.keys(p) })
+    // A confirmed window deletes the meetings the dialog counted now, not at the next launch or interval.
+    if (next.transcriptRetentionDays !== cur.transcriptRetentionDays)
+      void sweepPastRetention(() => getSettings().transcriptRetentionDays)
     if (next.onboardingDone && win && !win.isDestroyed() && !onboardingExclusiveLive()) {
       const layout = resolveOverlayPresentation({
         placement: parseOverlayPlacement(next.overlayPlacement),
@@ -8527,17 +8530,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       })
       // Auto-delete meetings past transcriptRetentionDays (off by default), at launch AND every 6 hours: the app
       // stays up for weeks, so a launch-only sweep stopped enforcing retention the day after boot.
+      const storedRetentionDays = (): number => getSettings().transcriptRetentionDays
       const runRetentionSweep = (): Promise<void> =>
-        whenUnattendedMayRun('retention')
-          .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
-          .then((r) => {
-            // Each delete took its meeting out of the brain, so nothing is read again. The sweep itself asks for
-            // the full read when a removal could not finish.
-            if (r.deleted > 0) auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
-          })
-          .catch(() => {
-            /* best-effort — never block startup or the interval */
-          })
+        whenUnattendedMayRun('retention').then(() => sweepPastRetention(storedRetentionDays))
       bootWork.run('runRetentionSweep', runRetentionSweep)
       trackTimer(setInterval(() => void runRetentionSweep(), 6 * 60 * 60 * 1000))
       // Re-assert accessory policy / hidden Dock before creating tray and windows on macOS.
