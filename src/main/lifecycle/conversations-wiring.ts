@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
 import {
@@ -6,6 +6,7 @@ import {
   createConversationStore,
   createWorkspaceService,
   createWorkspaceStore,
+  withoutConversation,
   type ConversationAuditPhase,
   type WorkspaceAuditPhase
 } from '../features/conversations'
@@ -127,17 +128,22 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     if (!listed.ok) throw new Error('assistants unavailable')
     return listed.assistants.map((a) => ({ id: a.assistantId, archived: a.archived, name: a.name }))
   }
+  const turnIo = {
+    ...io,
+    remove: (partitionId: string, name: string) => rm(fileOf(partitionId, name).target, { force: true })
+  }
   const conversationStore = createConversationStore({
     indexIo: io,
-    turnIo: io,
+    turnIo,
     seal: deps.seal,
     open: deps.open,
     scope
   })
   const meetingFiles = async (): Promise<string[] | null> => (await deps.meetings())?.map((row) => row.file) ?? null
+  const workspaceStore = createWorkspaceStore({ io: workspaceIo, seal: deps.seal, open: deps.open, scope })
   const workspace = createWorkspaceService({
     conversations: conversationStore,
-    workspace: createWorkspaceStore({ io: workspaceIo, seal: deps.seal, open: deps.open, scope }),
+    workspace: workspaceStore,
     scope,
     now: deps.now ?? Date.now,
     assistants: assistantRows,
@@ -159,9 +165,11 @@ export function bootstrapConversations(deps: ConversationsWiringDeps) {
     assistants: assistantRows,
     meetings: meetingFiles,
     remote: deps.remote,
+    forgetRows: (at, id) =>
+      workspaceStore.transact((doc) => ({ commit: true, doc: withoutConversation(doc, at, id), value: null }), at),
     audit: (phase, detail) => deps.audit({ phase, ...detail })
   })
-  installAskHistorySource(asksFromConversationService(service))
+  installAskHistorySource(asksFromConversationService(service), async (id) => (await service.remove(id)).ok)
   openedAskAt.clear()
   const open: typeof service.open = async (input) => {
     const opened = await service.open(input)
