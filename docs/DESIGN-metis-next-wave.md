@@ -42,7 +42,7 @@
    - `src/main/features/local-mcp/mcp-server.ts` + `mcp-client-installer.ts` + `src/main/ipc/local-mcp-ipc.ts`:
      - Auth-scoped, loopback-only (`127.0.0.1`) JSON-RPC MCP + REST endpoint with rotating bearer token exposing read-only Metis context (`search_meetings`, `get_meeting`, `list_dictations`, `list_memos`, `get_daily_digest`, `search_brain`, `get_person_brief`, `list_commitments`).
      - 1-click config writers (non-destructive merge, backup first) for Claude Code, Codex, Cursor, VS Code, Windsurf, Antigravity, Claude Desktop, and Gemini CLI.
-     - The key is new at every start. Turning the server on writes it, and the address, into the entries Métis installed (no backup, nothing else changed). A program reads "Installed" only while the server runs and its entry holds that address and key; otherwise it reads "Install again".
+     - The key is new at every start. Turning the server on writes it, and the address, into the entries Métis installed (no backup, nothing else changed). A program reads "Installed" only while the server runs and its entry holds that address and key; otherwise it reads "Install again". A press that fails names the file and the reason.
 2. **HMAC-Signed Meeting Lifecycle Webhooks (Persistent Retry Outbox) & Voice Command Routing:**
    - `src/main/features/webhooks/meeting-webhooks.ts` + `voice-command-router.ts` + `src/main/ipc/webhooks-ipc.ts`:
      - Disk-backed retry outbox (`meeting.started`, `meeting.completed`, `meeting.recap_ready`) with HMAC-SHA256 `X-Metis-Signature`, exponential backoff (up to 6 retries), and a live "Test webhook" button.

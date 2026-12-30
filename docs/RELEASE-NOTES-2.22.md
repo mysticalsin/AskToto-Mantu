@@ -322,6 +322,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - Searching Settings for "screen reading" finds the pages that switch it.
 
+- A program under Local AI Tools that cannot be set up is told with its file and the reason.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

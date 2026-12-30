@@ -220,7 +220,7 @@ function mapTomlMetis(raw: string, visit: (field: 'url' | 'Authorization', value
     .join('\n')
 }
 
-/** The Métis entry of one program's file, or null when it has none. Throws on JSON that cannot be parsed. */
+/** The Métis entry of one program's file, or null when it has none. Throws on a file that is not a JSON object. */
 function readMetisEntry(desc: ClientDescriptor, raw: string): { url?: unknown; authorization?: unknown } | null {
   if (desc.format === 'toml') {
     if (!hasTomlMetisSection(raw)) return null
@@ -232,7 +232,9 @@ function readMetisEntry(desc: ClientDescriptor, raw: string): { url?: unknown; a
     return found
   }
   if (!raw.trim()) return null
-  const map = (JSON.parse(raw) as Record<string, unknown>)[desc.rootKey]
+  const root: unknown = JSON.parse(raw)
+  if (!root || typeof root !== 'object' || Array.isArray(root)) throw new SyntaxError('Not a JSON object')
+  const map = (root as Record<string, unknown>)[desc.rootKey]
   if (!map || typeof map !== 'object' || Array.isArray(map) || !(METIS_SERVER_KEY in map)) return null
   const entry = (map as Record<string, { url?: unknown; headers?: { Authorization?: unknown } } | null>)[
     METIS_SERVER_KEY
@@ -293,8 +295,11 @@ export async function detectMcpClients(
         outdated = Boolean(
           entry && (!current || entry.url !== current.url || entry.authorization !== `Bearer ${current.bearerToken}`)
         )
-      } catch {
-        detail = 'Config file could not be parsed'
+      } catch (error) {
+        detail =
+          error instanceof SyntaxError
+            ? 'Métis cannot read it as JSON, so it was left as it is.'
+            : 'Métis cannot open this file.'
       }
     }
     results.push({
