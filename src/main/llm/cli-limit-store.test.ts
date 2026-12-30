@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { cliLimitsSettled, restoreCliLimits } from './cli-limit-store'
+import { cliLimitsSettled, restoreCliLimits, watchCliLimits } from './cli-limit-store'
 import { parkCliLimit } from './cli-limit-park'
 import {
   isCoolingDown,
@@ -93,5 +93,22 @@ describe('the window learns of a limit at once', () => {
     recordAuthFailure('openai', '401', now)
     expect(told).toBe(2)
     await cliLimitsSettled()
+  })
+
+  it('tells of a limit hit before the saved ones are read, and keeps both', async () => {
+    writeFileSync(file, JSON.stringify([{ provider: 'codex-cli', until: now + HOUR, error: 'saved' }]))
+    let told = 0
+    const restore = watchCliLimits(file, () => {
+      told += 1
+    })
+    recordExhausted('claude-cli', 'usage-cap', { resetAt: now + 2 * HOUR }, now)
+    expect(told).toBe(1)
+    await cliLimitsSettled()
+    expect(readFileSync(file, 'utf8')).toContain('codex-cli') // not written over before it was read
+
+    await restore(now)
+    await cliLimitsSettled()
+    const kept = JSON.parse(readFileSync(file, 'utf8')) as Array<{ provider: string }>
+    expect(kept.map((row) => row.provider).sort()).toEqual(['claude-cli', 'codex-cli'])
   })
 })
