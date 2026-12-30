@@ -328,6 +328,33 @@ describe('verifyInsight: a line rests on what was said', () => {
     expect(move(say, FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
   })
 
+  it.each([
+    'Camille ne veut pas de ce budget.',
+    'Camille l’a validé.',
+    "Camille m'a demandé un pilote.",
+    'Camille y travaille déjà.',
+    'Camille nous confirme la date.',
+    'Camille officiellement valide le budget.',
+    'Dana personally approved the budget.'
+  ])('rejects such a claim behind a negation, a pronoun or an adverb: %s', (say) => {
+    const lang = say.startsWith('Dana') ? EN : FR
+    const quote = lang === FR ? 'ils veulent une réponse avant vendredi' : 'well over what we set aside'
+    expect(move(say, lang, quote)).toBeNull()
+  })
+
+  it.each([
+    'Personne n’a confirmé la date ?',
+    'Rien n’est décidé ?',
+    'Tout est prêt pour vous ?',
+    'Chacun a son rôle ?',
+    'Aucun n’est prévu ?',
+    'Clarifiez l’échéance avec eux.',
+    "Vérifiez s'ils ont un budget.",
+    'Précisez leur rôle.'
+  ])('keeps a French sentence that names nobody: %s', (say) => {
+    expect(move(say, FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
+  })
+
   it('keeps a claim about a person who was named', () => {
     expect(move('Dana wants a pilot first.', `Dana said ${EN}`, 'well over what we set aside')).not.toBeNull()
   })
