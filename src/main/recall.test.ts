@@ -158,11 +158,13 @@ describe('recall — language tags round-trip through save → recallRead', () =
         lines: [{ t: startedAt, speaker: 'unknown', text: 'Synthetic speech.' }]
       })
     )
+    resetMeetingMarks()
     expect((await setMeetingCrmPushed(testSettings, file, '1abc9z')).ok).toBe(true)
     const read = await recallRead(file)
     expect(read).toMatchObject({ startedAt, crmPushedKey: '1abc9z' })
-    expect(read.recap).toMatch(/^## Overview\nPrice the pilot\.\n+## Marked moments\n+- \d\d:\d\d:\d\d: budget\n*$/)
-    resetMeetingMarks()
+    expect(read.recap?.replaceAll('\r\n', '\n')).toMatch(
+      /^## Overview\nPrice the pilot\.\n+## Marked moments\n+- \d\d:\d\d:\d\d: budget$/
+    )
   })
 
   it('re-derives lang on reparse so formatTranscript re-emits the same switch markers', async () => {
