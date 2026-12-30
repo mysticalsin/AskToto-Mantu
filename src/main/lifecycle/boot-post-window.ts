@@ -16,6 +16,7 @@ import { probeScreenCapture } from '../platform-perms'
 import type { RecoveredDraftCount } from '../recovered-draft-count'
 import { sweepStaleTempFiles } from '../decrypted-temp-files'
 import type { BootWork } from './boot-work'
+import { askForEarlierOwnerKey } from './earlier-owner-key'
 
 export function scheduleBootTempSweepsAndDraftRecovery(deps: {
   bootWork: BootWork
@@ -103,5 +104,6 @@ export function startPostWindowBootServices(deps: {
   // What the first question would otherwise read from the disk while the person waits, and the app with them.
   bootWork.run('readSkillsAhead', readSkillsAhead)
   bootWork.run('checkPackageFiles', () => checkPackageFiles(whenMeetingOver))
+  bootWork.run('askForEarlierOwnerKey', askForEarlierOwnerKey)
   bootWork.run('loadProviderLibrary', () => loadProviderLibrary(PROVIDERS[getSettings().provider].kind))
 }

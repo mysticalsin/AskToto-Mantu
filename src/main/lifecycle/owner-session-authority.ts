@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { app, safeStorage, webContents } from 'electron'
 import { OwnerSessionRefSchema } from '@shared/contracts/owner-session'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import { authSessionGeneration, authStatus, authTenantId } from '../auth'
+import { decryptSecret, encryptSecret, isMacKeychainKeyMode } from '../secrets'
 
 /** Structural stand-in for Electron.WebFrameMain so tests can use plain objects. */
 export interface FrameLike {
@@ -241,6 +242,7 @@ export interface OwnerKeySaltIo {
   writeFile(p: string, data: Buffer, opts: { mode: number }): Promise<void>
   mkdir(p: string, opts: { recursive: true; mode: number }): Promise<unknown>
   rename(from: string, to: string): Promise<void>
+  rm(p: string): Promise<void>
 }
 
 export interface OwnerKeySaltCrypto {
@@ -249,8 +251,35 @@ export interface OwnerKeySaltCrypto {
   decrypt(buf: Buffer): string
 }
 
+const unwrapSalt = (stored: Buffer, crypto: OwnerKeySaltCrypto): Buffer =>
+  crypto.wrap && stored.length !== SALT_BYTES ? Buffer.from(crypto.decrypt(stored), 'base64') : Buffer.from(stored)
+
 /**
- * Loads (or creates) the per-install owner-key salt. An existing non-empty file that cannot be decoded
+ * Stores the salt, wrapped where this build wraps it. The new file is read back beside the old one and takes its place
+ * only when it gives the same salt: everything a person has here is stored under a key made from it.
+ */
+async function storeOwnerKeySalt(
+  path: string,
+  salt: Buffer,
+  payload: Buffer,
+  io: OwnerKeySaltIo,
+  crypto: OwnerKeySaltCrypto,
+  random: (n: number) => Buffer
+): Promise<void> {
+  const tmp = `${path}.tmp-${random(8).toString('hex')}`
+  try {
+    await io.writeFile(tmp, payload, { mode: 0o600 })
+    if (!unwrapSalt(await io.readFile(tmp), crypto).equals(salt)) throw new Error('owner-key salt: read back differs')
+    await io.rename(tmp, path)
+  } catch (error) {
+    await io.rm(tmp).catch(() => undefined)
+    throw error
+  }
+}
+
+/**
+ * Loads (or creates) the per-install owner-key salt. A salt stored as it is (by an older build, or while the key store
+ * gave no answer) is read in every build and wrapped from then on. An existing non-empty file that cannot be decoded
  * fails closed: null is returned and the file is never overwritten or deleted.
  */
 export async function loadOwnerKeySalt(
@@ -266,25 +295,82 @@ export async function loadOwnerKeySalt(
     if ((err as { code?: unknown } | null)?.code !== 'ENOENT') return null
   }
   if (existing && existing.length > 0) {
+    let salt: Buffer
     try {
-      const salt = crypto.wrap ? Buffer.from(crypto.decrypt(existing), 'base64') : existing
-      return salt.length === SALT_BYTES ? Buffer.from(salt) : null
+      salt = unwrapSalt(existing, crypto)
     } catch {
       return null
     }
+    if (salt.length !== SALT_BYTES) return null
+    if (crypto.wrap && existing.length === SALT_BYTES) {
+      try {
+        await storeOwnerKeySalt(path, salt, crypto.encrypt(salt.toString('base64')), io, crypto, random)
+      } catch {
+        // The stored salt is still in its place and in use; the next start tries again.
+      }
+    }
+    return salt
+  }
+  const salt = random(SALT_BYTES)
+  let payload = salt
+  if (crypto.wrap) {
+    try {
+      payload = crypto.encrypt(salt.toString('base64'))
+    } catch {
+      // Without an answer from the key store the salt is stored as it is, and wrapped at a later start.
+    }
   }
   try {
-    const salt = random(SALT_BYTES)
-    const payload = crypto.wrap ? crypto.encrypt(salt.toString('base64')) : salt
     await io.mkdir(dirname(path), { recursive: true, mode: 0o700 })
-    const tmp = `${path}.tmp-${random(8).toString('hex')}`
-    await io.writeFile(tmp, payload, { mode: 0o600 })
-    await io.rename(tmp, path)
+    await storeOwnerKeySalt(path, salt, payload, io, crypto, random)
     return salt
   } catch {
     return null
   }
 }
+
+/** Marks a salt under the app's master key, like the other files that key seals. */
+const MASTER_KEY_MARK = Buffer.from('ATKAES1\n')
+/** How safeStorage starts everything it seals on a Mac: the form Métis 2.21 left the salt in. */
+const SAFE_STORAGE_MARK = Buffer.from('v10')
+
+/**
+ * What seals the salt. On a Mac it is the app's master key, never safeStorage: to the login Keychain an update of a
+ * build without a Developer ID is another program, so safeStorage makes macOS ask for the login password at every
+ * update, and the app stands still until the person answers.
+ */
+function ownerKeySaltCrypto(): OwnerKeySaltCrypto {
+  if (isMacKeychainKeyMode()) {
+    return {
+      wrap: true,
+      encrypt: (plain) => Buffer.concat([MASTER_KEY_MARK, encryptSecret(plain)]),
+      decrypt: (buf) => {
+        if (!buf.subarray(0, MASTER_KEY_MARK.length).equals(MASTER_KEY_MARK))
+          throw new Error('owner-key salt: not ours')
+        return decryptSecret(buf.subarray(MASTER_KEY_MARK.length))
+      }
+    }
+  }
+  return {
+    wrap:
+      app.isPackaged &&
+      process.platform !== 'darwin' &&
+      process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' &&
+      safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain),
+    decrypt: (buf) => safeStorage.decryptString(buf)
+  }
+}
+
+let openEarlierSalt: ((confirm: () => Promise<boolean>) => Promise<EarlierOwnerKey>) | null = null
+export type EarlierOwnerKey = 'none' | 'later' | 'opened' | 'refused'
+
+/**
+ * Opens a salt that Métis 2.21 sealed with safeStorage on a Mac, with the person's yes, and seals it with the master
+ * key: macOS asks for the login password this once. Not part of the start, which must never wait for an answer.
+ */
+export const openEarlierOwnerKey = (confirm: () => Promise<boolean>): Promise<EarlierOwnerKey> =>
+  openEarlierSalt ? openEarlierSalt(confirm) : Promise.resolve('none')
 
 /**
  * The documented no-SSO pass-through (unpackaged dev, managed-config allowNoSso, ASKTOTO_ALLOW_NO_SSO=1 on a harness launch) has no
@@ -302,18 +388,30 @@ function passThroughActive(status: { signedIn: boolean; configured: boolean; enf
 export function createMainOwnerSessionAuthority(currentContextRevision: () => number): OwnerSessionAuthority {
   let salt: Buffer | null = null
   const path = join(app.getPath('userData'), 'identity', 'owner-key-salt.v1')
-  const crypto: OwnerKeySaltCrypto = {
-    wrap: app.isPackaged && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable(),
-    encrypt: (plain) => safeStorage.encryptString(plain),
-    decrypt: (buf) => safeStorage.decryptString(buf)
+  const crypto = ownerKeySaltCrypto()
+  const io: OwnerKeySaltIo = { readFile: (p) => readFile(p), writeFile, mkdir, rename, rm: (p) => rm(p) }
+  const loaded = loadOwnerKeySalt(path, io, crypto).then(
+    (found) => {
+      salt = found
+    },
+    () => undefined
+  )
+  openEarlierSalt = async (confirm) => {
+    await loaded
+    if (salt || !isMacKeychainKeyMode()) return 'none'
+    const sealed = await io.readFile(path).catch(() => null)
+    if (!sealed?.subarray(0, SAFE_STORAGE_MARK.length).equals(SAFE_STORAGE_MARK)) return 'none'
+    if (!(await confirm())) return 'later'
+    try {
+      const opened = Buffer.from((await safeStorage.decryptStringAsync(sealed)).result, 'base64')
+      if (opened.length !== SALT_BYTES) return 'refused'
+      salt = opened
+      await storeOwnerKeySalt(path, opened, crypto.encrypt(opened.toString('base64')), io, crypto, randomBytes)
+      return 'opened'
+    } catch {
+      return salt ? 'opened' : 'refused'
+    }
   }
-  loadOwnerKeySalt(path, { readFile: (p) => readFile(p), writeFile, mkdir, rename }, crypto)
-    .then((loaded) => {
-      salt = loaded
-    })
-    .catch(() => {
-      salt = null
-    })
   return createOwnerSessionAuthority({
     identityId: () => {
       const status = authStatus()

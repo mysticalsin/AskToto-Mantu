@@ -6,6 +6,7 @@ import { loadProviderLibrary } from '../llm'
 import { logInBackground } from '../logger'
 import { readSkillsAhead } from '../mode-skills'
 import { startPostWindowBootServices } from './boot-post-window'
+import { askForEarlierOwnerKey } from './earlier-owner-key'
 
 // Every job here is only queued, never run: the stand-ins keep the modules behind them out.
 vi.mock('../apple-speech', () => ({ sweepAppleSpeechTemp: vi.fn() }))
@@ -24,6 +25,7 @@ vi.mock('../operator-ingest', () => ({ startOperatorRuntime: vi.fn() }))
 vi.mock('../operator-overlay', () => ({ startOperatorOverlayPoll: vi.fn() }))
 vi.mock('../platform-perms', () => ({ probeScreenCapture: vi.fn() }))
 vi.mock('../decrypted-temp-files', () => ({ sweepStaleTempFiles: vi.fn() }))
+vi.mock('./earlier-owner-key', () => ({ askForEarlierOwnerKey: vi.fn() }))
 
 describe('startPostWindowBootServices', () => {
   it('queues logInBackground first, so the lines of the jobs after it never hold the main process', () => {
@@ -72,6 +74,8 @@ describe('startPostWindowBootServices', () => {
     await queued.get('loadProviderLibrary')?.()
     expect(readSkillsAhead).toHaveBeenCalledTimes(1)
     expect(loadProviderLibrary).toHaveBeenCalledWith(kind)
+    expect(queued.get('askForEarlierOwnerKey')).toBe(askForEarlierOwnerKey)
+    expect(askForEarlierOwnerKey).not.toHaveBeenCalled()
     await queued.get('checkPackageFiles')?.()
     expect(checkPackageFiles).toHaveBeenCalledWith(whenMeetingOver)
   })
