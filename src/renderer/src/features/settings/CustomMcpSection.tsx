@@ -31,6 +31,9 @@ const TONE: Record<ChipTone, string> = {
   neutral: 'bg-white/[0.06] text-[color:var(--cl-muted-foreground)]'
 }
 
+/** Connect takes the tile away and puts a row into the list, which can be out of sight. */
+const intoView = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'nearest' })
+
 /**
  * Custom MCP servers (CAP-30). Main owns every decision: policy, effect class and the enable confirm card.
  * This panel offers the servers the company approved, lists, adds (https only; stdio is policy-managed), refreshes,
@@ -43,6 +46,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
   const [tokens, setTokens] = useState<Record<string, string>>({})
   /** `at`: the server whose button was pressed. */
   const [message, setMessage] = useState<{ text: string; at?: string } | null>(null)
+  const [connected, setConnected] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [label, setLabel] = useState('')
   const [url, setUrl] = useState('')
@@ -86,7 +90,8 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
     try {
       const r = await op()
       if (!r || r.ok !== true) {
-        setMessage({ text: r && r.ok === false ? describeError(r) : 'Could not update custom servers. Try again.', at })
+        const text = r && r.ok === false ? describeError(r) : 'Could not update custom servers. Try again.'
+        setMessage({ text, at: (r && !r.ok && r.serverId) || at })
         await reload(true)
         return false
       }
@@ -122,7 +127,11 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
   const connectApproved = async (entry: CustomMcpCatalogEntry): Promise<void> => {
     const call = approvedDraft(entry, tokens[entry.key] ?? '')
     setTokens({}) // a typed token leaves the page with the call
-    await run(() => window.toto.customMcp.draftFromCatalog(call), entry.key)
+    await run(async () => {
+      const r = await window.toto.customMcp.draftFromCatalog(call)
+      setConnected((r?.ok ? r.server.id : r?.serverId) ?? null)
+      return r
+    }, entry.key)
   }
 
   // What went wrong stands at the pressed server: the end of the list can be out of sight.
@@ -180,6 +189,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
           return (
             <div
               key={row.id}
+              ref={row.id === connected ? intoView : undefined}
               data-tool-server={row.id}
               className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3"
             >

@@ -150,17 +150,18 @@ describe('custom MCP registry', () => {
       expect((await registry.get(id))?.researchTools ?? []).toEqual([])
     })
 
+    const on = async (registry: ReturnType<typeof setup>['registry'], names: string[]) => {
+      const made = await registry.create(
+        draft({ state: 'enabled', tools: names.map((name) => tool(name, 'read')), allowedTools: names })
+      )
+      if (!made.ok) throw new Error('create failed')
+      return made.registration.id
+    }
+
     it('takes three tools in all, over every server that is on, and always lets one go', async () => {
-      const { registry } = setup()
-      const add = async (names: string[]) => {
-        const made = await registry.create(
-          draft({ state: 'enabled', tools: names.map((name) => tool(name, 'read')), allowedTools: names })
-        )
-        if (!made.ok) throw new Error('create failed')
-        return made.registration.id
-      }
-      const first = await add(['search_a', 'search_b', 'search_e'])
-      const second = await add(['search_c', 'search_d'])
+      const { registry, store } = setup()
+      const first = await on(registry, ['search_a', 'search_b', 'search_e'])
+      const second = await on(registry, ['search_c', 'search_d'])
       expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
       expect(await registry.setResearchTools(second, ['search_c'])).toMatchObject({ ok: true })
       expect(await registry.setResearchTools(second, ['search_c', 'search_d'])).toEqual({
@@ -175,8 +176,27 @@ describe('custom MCP registry', () => {
       await registry.update(second, (row) => ({ ...row, state: 'disabled' }))
       expect(await registry.setResearchTools(first, ['search_a', 'search_b', 'search_e'])).toMatchObject({ ok: true })
       // Five can only come from a file of another version: one can be taken away, although four stay.
-      await registry.update(second, (row) => ({ ...row, state: 'enabled' }))
+      const registrations = (await registry.list()).map((row) => ({ ...row, state: 'enabled' }))
+      expect(registrations.flatMap((row) => row.researchTools ?? [])).toHaveLength(5)
+      await store.save(registry.scopeKey()!, { registrations })
       expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
+    })
+
+    it('a server that is on again after a failure keeps the ticks that still fit', async () => {
+      const { registry } = setup()
+      const first = await on(registry, ['search_a', 'search_b'])
+      const second = await on(registry, ['search_c', 'search_d'])
+      const ticks = async (id: string) => (await registry.get(id))?.researchTools
+      await registry.setResearchTools(first, ['search_a', 'search_b'])
+      await registry.update(first, (row) => ({ ...row, state: 'degraded' }))
+      expect(await ticks(first)).toEqual(['search_a', 'search_b'])
+      expect(await registry.setResearchTools(second, ['search_c', 'search_d'])).toMatchObject({ ok: true })
+      await registry.update(first, (row) => ({ ...row, health: 'failing' }))
+      expect(await ticks(first)).toEqual(['search_a', 'search_b'])
+      await registry.update(first, (row) => ({ ...row, state: 'enabled' }))
+      expect(await ticks(first)).toEqual(['search_a'])
+      await registry.update(second, (row) => ({ ...row, health: 'healthy' }))
+      expect(await ticks(second)).toEqual(['search_c', 'search_d'])
     })
 
     it('unknown id and another scope are not found', async () => {

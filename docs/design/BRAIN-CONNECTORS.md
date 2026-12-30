@@ -57,12 +57,15 @@ brain pages already saved from a retired connector stay on disk.
 - **Review and turn on** needs one press. When nothing is there to review, because the server was turned off, the rules
   changed or the last check was too long ago, the page checks the server again first. The confirm window then shows
   what will be turned on.
-- **Use for Ask** takes at most three tools over all servers that are on. A further tick is refused with a sentence.
+- **Use for Ask** takes at most three tools over all servers that are on. A further tick is refused with a sentence. A
+  server that failed and is on again keeps only the ticks that still fit.
 - What went wrong stands in the tile or the row whose button was pressed, because the end of the list can be out of
-  sight. It stands below the list when that server is gone or no server was pressed.
+  sight. **Connect** takes the tile away, so the page brings the new row into view, and what went wrong at its first check
+  stands there. It stands below the list when that server is gone or no server was pressed.
 - The company's knowledge server (`catalog: "company-brain"`) needs no such tick: while it is on, it gets each question
-  typed in Ask, under the same limits as a ticked tool. The confirm window and its row say so. A History search stays on
-  this computer.
+  typed in Ask, under the same limits as a ticked tool. The confirm window and its row say so, as long as the company
+  allows a tool there that takes a question. When the company gives a server this use or takes it away, the person
+  reviews it again. A History search stays on this computer.
 
 ## Retired
 

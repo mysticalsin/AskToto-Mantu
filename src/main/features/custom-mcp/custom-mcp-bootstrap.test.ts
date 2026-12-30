@@ -128,7 +128,7 @@ describe('bootstrapCustomMcp wiring (REVIEW-S1419-P3-1)', () => {
   it('keeps the catalog id through a failed first check, and offers the server again once the company moved it', async () => {
     let url = 'https://tiles.example/mcp'
     const { catalog, connect, list } = signedIn(() => ({ url }))
-    expect(await connect()).toEqual({ ok: false, error: 'probe_failed' })
+    expect(await connect()).toMatchObject({ ok: false, error: 'probe_failed' })
     expect(await list()).toMatchObject({ servers: [{ state: 'draft', catalogId: 'spotlight-ref' }] })
     expect(await catalog()).toMatchObject({
       entries: [{ added: true }],

@@ -252,5 +252,8 @@ export interface CustomMcpView {
 
 export type CustomMcpResponse<T extends object = object> =
   | ({ ok: true } & T)
-  /** `status: 'expired'` = the owner's Microsoft sign-in must be renewed (entra bearer); a closed word, never text. */
-  | { ok: false; error: CustomMcpRefusal; rule?: string; status?: 'expired' }
+  /**
+   * `status: 'expired'` = the owner's Microsoft sign-in must be renewed (entra bearer); a closed word, never text.
+   * `serverId` = the row that a failed first check left in the list.
+   */
+  | { ok: false; error: CustomMcpRefusal; rule?: string; status?: 'expired'; serverId?: string }

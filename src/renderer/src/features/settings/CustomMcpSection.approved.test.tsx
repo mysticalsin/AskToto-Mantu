@@ -36,6 +36,13 @@ const reviewed: CustomMcpView = {
 
 let entries: CustomMcpCatalogEntry[]
 let servers: CustomMcpView[]
+/** Does the page bring this row into view? */
+function broughtIntoView(row: El): boolean {
+  const { ref } = row as unknown as { ref: ((el: unknown) => void) | null }
+  const scrollIntoView = vi.fn()
+  ref?.({ scrollIntoView })
+  return scrollIntoView.mock.calls.length > 0
+}
 const draftFromCatalog = vi.fn()
 const requestEnable = vi.fn()
 const refresh = vi.fn()
@@ -46,9 +53,10 @@ async function section() {
   mounted.push(card)
   await card.settle()
   const tiles = (): El[] => card.all().filter((e) => e.props['data-approved-server'] !== undefined)
+  const rows = (): El[] => card.all().filter((e) => e.props['data-tool-server'] !== undefined)
   const connect = (label: string): El =>
     card.one((e) => e.type === 'button' && e.props['aria-label'] === `Connect ${label}`, `Connect ${label}`)
-  return { card, tiles, connect }
+  return { card, tiles, rows, connect }
 }
 
 beforeEach(() => {
@@ -98,14 +106,15 @@ describe('servers approved by the company', () => {
     expect(card.text()).toBe('')
   })
 
-  it('Connect asks for that server by its key; then it waits for review and its tile is gone', async () => {
-    const { card, tiles, connect } = await section()
+  it('Connect asks for that server by its key; then it waits for review in sight and its tile is gone', async () => {
+    const { card, tiles, rows, connect } = await section()
     connect(program.label).props.onClick()
     await card.settle()
     expect(draftFromCatalog.mock.calls).toEqual([[{ key: program.key }]])
     expect(tiles().map((tile) => tile.props['data-approved-server'])).toEqual([remote.key])
     expect(card.text()).toContain('Needs review')
     expect(card.text()).toContain('Review and turn on')
+    expect(rows().map(broughtIntoView)).toEqual([true])
   })
 
   it('a token goes along once, only where the company left the sign-in open, and leaves the page', async () => {
@@ -145,6 +154,23 @@ describe('servers approved by the company', () => {
     const alert = card.one((e) => e.props.role === 'alert', 'alert')
     expect(textOf(alert)).toBe('Blocked by your organisation. (rule: customMcp.stdioNotPinned)')
     expect(connect(program.label).props.disabled).toBe(false)
+  })
+
+  it('when the first check fails, Connect leads to the new row, and the reason stands there, once', async () => {
+    const says = 'Could not reach the server.'
+    const failed: CustomMcpView = { ...reviewed, state: 'draft', lastError: 'probe_failed' }
+    draftFromCatalog.mockImplementation(async () => {
+      entries = entries.filter((entry) => entry.key !== program.key)
+      servers = [{ ...reviewed, id: `cmcp-${'b'.repeat(24)}`, label: 'Other' }, failed]
+      return { ok: false, error: 'probe_failed', serverId: failed.id }
+    })
+    const { card, rows, connect } = await section()
+    expect(rows().map(broughtIntoView)).toEqual([])
+    connect(program.label).props.onClick()
+    await card.settle()
+    expect(rows().map((row) => textOf(row).includes(says))).toEqual([false, true])
+    expect(card.text().split(says)).toHaveLength(2)
+    expect(rows().map(broughtIntoView)).toEqual([false, true])
   })
 
   it('what went wrong stands at the server whose button was pressed, once', async () => {

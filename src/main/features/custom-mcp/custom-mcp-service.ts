@@ -23,8 +23,15 @@ import { fullArgs, previewArgs, safeBytes, type ArgPreview } from './arg-preview
 import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { entraScopeRule } from './entra-auth'
-import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
-import { knowledgeLine, REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
+import { listedHttpsServer, policyDigest, urlShapeRefusal, type CustomMcpPolicy, type PolicyServer } from './policy'
+import {
+  knowledgeLine,
+  REFUSAL_FOR,
+  toolAllowed,
+  toolLine,
+  type EntraFailure,
+  type FailResponse
+} from './service-helpers'
 import type { Registration } from './registry'
 import { toView as registrationView } from './view'
 import {
@@ -125,16 +132,17 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     return null
   }
 
-  /** Is this tool outside the organisation's tools list for the server? (Assumes `admits` already passed.) */
-  function toolRule(reg: Registration, policy: CustomMcpPolicy, tool: string): string | null {
-    if (reg.transport.kind === 'https') {
-      const listed = listedHttpsServer(policy, reg.transport.url)
-      return listed.listed && toolListed(listed.entry, tool) ? null : 'customMcp.toolNotListed'
-    }
-    // A local process runs only the tools the admin names: no tools list means no tool (default none).
-    const listed = deps.stdio?.listed(reg.transport, policy) ?? { listed: false as const }
-    return listed.listed && listed.entry?.tools?.includes(tool) ? null : 'customMcp.toolNotListed'
+  /** The organisation's entry for this server, or null. */
+  function entryOf(reg: Registration, policy: CustomMcpPolicy): PolicyServer | null {
+    const { transport } = reg
+    const found =
+      transport.kind === 'https' ? listedHttpsServer(policy, transport.url) : deps.stdio?.listed(transport, policy)
+    return found?.listed ? found.entry : null
   }
+
+  /** Is this tool outside the organisation's tools list for the server? (Assumes `admits` already passed.) */
+  const toolRule = (reg: Registration, policy: CustomMcpPolicy, tool: string): string | null =>
+    toolAllowed(reg, entryOf(reg, policy), tool) ? null : 'customMcp.toolNotListed'
 
   /** Headers for one wire call. An entra token is fetched here, per call, and goes nowhere but the request. */
   async function headersFor(reg: Registration, onFail?: EntraFailure): Promise<Record<string, string> | null> {
@@ -174,7 +182,12 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     })
 
   function toView(reg: Registration): CustomMcpView {
-    return registrationView(reg, (id) => deps.secrets.has(id))
+    const entry = entryOf(reg, deps.policy())
+    return registrationView(
+      reg,
+      (id) => deps.secrets.has(id),
+      (tool) => toolAllowed(reg, entry, tool)
+    )
   }
 
   /** Move registrations the current policy no longer admits to `policy_blocked`; stale grants need a re-review. */
@@ -280,6 +293,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       outcome = 'changed'
       const next: Registration = {
         ...r,
+        catalogId: entryOf(r, policy)?.catalog,
         tools: result.tools,
         toolsFingerprint: result.fingerprint,
         policyDigest: policyDigest(policy),
@@ -352,7 +366,9 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     })
     if (!created.ok) return fail(created.error)
     if (payload.auth.type !== 'none' && secret) deps.secrets.set(created.registration.id, secret)
-    return probeAndReview(created.registration.id)
+    const { id } = created.registration
+    const first = await probeAndReview(id)
+    return first.ok ? first : { ...first, serverId: id }
   }
 
   /** What an enable decision binds: the exact review (digest and fingerprint) and the exact tools being switched on. */

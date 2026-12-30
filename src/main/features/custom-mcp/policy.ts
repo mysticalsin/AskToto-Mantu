@@ -425,7 +425,7 @@ export function policyDigest(policy: CustomMcpPolicy): string {
     servers: policy.servers
       ? policy.servers
           .map((server) => {
-            const { label: _label, catalog: _catalog, ...rest } = server
+            const { label: _label, ...rest } = server // `catalog` counts: it decides what the server is sent
             return { ...rest, key: serverKey(server) }
           })
           .sort((a, b) => a.key.localeCompare(b.key))

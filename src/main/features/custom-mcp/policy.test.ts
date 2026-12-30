@@ -501,13 +501,15 @@ describe('admin catalog label and catalog id', () => {
     expect(p).toMatchObject({ allow: false, deniedRule: 'customMcp.invalid' })
   })
 
-  it('a label or catalog id does not change the policy digest', () => {
-    const plain = readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp' }] }), null)
-    const named = readCustomMcpPolicy(
-      admin({ servers: [{ url: 'https://a.example/mcp', label: 'Tile', catalog: 'spotlight-ref' }] }),
-      null
-    )
+  it('a label does not change the policy digest; the built-in use does, because it decides what a server is sent', () => {
+    const read = (more: object) =>
+      readCustomMcpPolicy(admin({ servers: [{ url: 'https://a.example/mcp', ...more }] }), null)
+    const plain = read({})
+    const named = read({ label: 'Tile' })
+    const used = read({ catalog: 'company-brain' })
     expect(policyDigest(named)).toBe(policyDigest(plain))
-    expect(serverKey(named.servers![0])).toBe(serverKey(plain.servers![0]))
+    expect(policyDigest(used)).not.toBe(policyDigest(plain))
+    expect(policyDigest(used)).not.toBe(policyDigest(read({ catalog: 'spotlight-ref' })))
+    for (const one of [named, used]) expect(serverKey(one.servers![0])).toBe(serverKey(plain.servers![0]))
   })
 })
