@@ -348,8 +348,16 @@ describe('what else the first account takes over', () => {
     expect(await recording.begin(STARTED)).toBe(true)
     expect(await recording.append(STARTED, 'you', STARTED, new Int16Array(1600))).toBe(true)
 
+    // The launch after the sign-in is set up: nobody is signed in yet, so the audio is nobody's to recover.
+    auth.status = { signedIn: false, configured: true, enforced: true }
+    auth.generation += 1
+    expect(await spoolOf(await start()).sweep({ previousProcess: true })).toBe(0)
+
     signedIn(FIRST)
-    expect(await spoolOf(await start()).abandoned([])).toEqual([{ startedAt: STARTED, state: 'recording' }])
+    const first = spoolOf(await start())
+    // The periodic clean-up of that run must not take for a leftover what no launch could recover for this account.
+    expect(await first.sweep()).toBe(0)
+    expect(await first.abandoned([])).toEqual([{ startedAt: STARTED, state: 'recording' }])
     signedIn(SECOND)
     expect(await spoolOf(await start()).abandoned([])).toEqual([])
   })

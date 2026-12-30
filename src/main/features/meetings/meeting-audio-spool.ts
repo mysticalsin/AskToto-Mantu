@@ -680,7 +680,8 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
         if (recoverable) continue
         // A spool still "recording" with no session belongs to a process that no longer exists (a crash or a quit).
         // Only its own owner can say it cannot be recovered: another owner's audio waits for them until it expires.
-        const own = !!manifest && mine.includes(manifest.owner)
+        // Audio recorded without a sign-in waits like another owner's: the launch before the sign-in could not recover it.
+        const own = !!manifest && manifest.owner === mine[0]
         const orphan = own && !live && (manifest?.state === 'recording' || options?.previousProcess === true)
         if (expired || orphan || idle) {
           await purge(startedAt, !manifest ? 'unreadable' : expired ? 'expired' : 'orphan')
