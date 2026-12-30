@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { transcriptStateKey } from '@shared/hash'
+import { LAST_THEM_SLOT } from '@shared/session-context-request'
 import { CAPTURE_DISPLAY_MISMATCH_NOTICE, SCREEN_CONTEXT_LOST_NOTICE } from '../../lib/ask-context'
 import type { useAskController as UseAskController } from './useAskController'
 
@@ -596,6 +597,15 @@ describe('submit, speculative adopt, and answer controls', () => {
     const card = answer({ streaming: true, outputIntent: 'ambient' })
     render({ input: '', listen, suggest: askHandle({ answer: card }) }).api.submit()
     expect(window.toto.capture).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the words of the other side out of follow-up memory on Retry and Go deeper of a fact-check', () => {
+    const quoted = answer({ label: 'Fact-check: "we need 22 shares"', prompt: `Claim: "${LAST_THEM_SLOT}"` })
+    const { api } = render({ ask: askHandle({ answer: quoted }) })
+    api.retryAnswer()
+    expect(api.pendingUserRef.current).toBeNull()
+    api.goDeeper()
+    expect(api.pendingUserRef.current).toBeNull()
   })
 
   it('adopts a fresh speculative card and rejects a stale or gated one', () => {

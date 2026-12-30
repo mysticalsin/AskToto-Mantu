@@ -6,6 +6,7 @@ import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { LAST_THEM_SLOT } from '@shared/session-context-request'
 import { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
@@ -624,17 +625,22 @@ export function useAskController(deps: AskControllerDeps) {
     running?.cancel('user')
   }, [view, ask.answer, ask.cancel, suggest.answer, suggest.cancel, recap.answer, recap.cancel])
 
+  // A replay is remembered as its first press was. A fact-check that names the other side's line was not: its label
+  // quotes that line, and follow-up memory goes out with later questions.
+  const rememberReplay = (id: string, prompt: string): void => {
+    if (id && !prompt.includes(LAST_THEM_SLOT)) pendingUserRef.current = { id, q: ask.answer?.label ?? prompt }
+  }
   const retryAnswer = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
     const id = ask.retry() // replays the original request verbatim (keeps the screenshot for vision retries)
-    if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
+    rememberReplay(id, p)
   }, [ask.answer, ask.retry])
   const goDeeper = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
     const id = ask.deeper() // replays the request with depth:'deeper' → a fuller answer
-    if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
+    rememberReplay(id, p)
   }, [ask.answer, ask.deeper])
   const clearAnswer = useCallback(() => {
     manualSuggestIdRef.current = null
