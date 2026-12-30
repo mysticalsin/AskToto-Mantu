@@ -131,18 +131,9 @@ export function greenCiProblems(runs) {
  * Hash every file provenance lists, refuse feed/auto-update junk, and require the notes that will
  * be published. Throws one Error listing every problem.
  */
-export async function verifyStagedUnsignedSet({
-  dir,
-  notes,
-  expectedCommit,
-  expectedRunId,
-  expectedVersion
-}) {
+export async function verifyStagedUnsignedSet({ dir, notes, expectedCommit, expectedRunId, expectedVersion }) {
   const names = readdirSync(dir)
-  const problems = [
-    ...forbiddenAssetProblems(names),
-    ...publishedNotesProblems(notes)
-  ]
+  const problems = [...forbiddenAssetProblems(names), ...publishedNotesProblems(notes)]
   let provenance
   try {
     provenance = JSON.parse(readFileSync(join(dir, 'provenance.json'), 'utf8'))
@@ -165,7 +156,12 @@ export async function verifyStagedUnsignedSet({
   }
   const assets = Array.isArray(provenance.assets) ? provenance.assets : []
   if (/^\d+\.\d+\.\d+$/.test(provenance.version ?? '')) {
-    problems.push(...unsignedSetProblems(assets.map((asset) => asset.name), provenance.version))
+    problems.push(
+      ...unsignedSetProblems(
+        assets.map((asset) => asset.name),
+        provenance.version
+      )
+    )
   }
   problems.push(...forbiddenAssetProblems(assets.map((asset) => asset.name)))
   const hashed = []
@@ -214,7 +210,9 @@ export function writePublishedNotes(path, { notes, assets, ...rest }) {
 }
 
 export function manifestSha256(assets) {
-  const canonical = JSON.stringify(assets.map((asset) => ({ name: asset.name, sha256: asset.sha256, size: asset.size })))
+  const canonical = JSON.stringify(
+    assets.map((asset) => ({ name: asset.name, sha256: asset.sha256, size: asset.size }))
+  )
   return createHash('sha256').update(canonical).digest('hex')
 }
 

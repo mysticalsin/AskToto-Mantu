@@ -32,7 +32,7 @@ export function readMsiUpgradeCode(msiPath, run = spawnSync) {
     `$msi = ${JSON.stringify(msiPath)}`,
     '$installer = New-Object -ComObject WindowsInstaller.Installer',
     '$db = $installer.OpenDatabase($msi, 0)',
-    "$view = $db.OpenView(\"SELECT Value FROM Property WHERE Property='UpgradeCode'\")",
+    '$view = $db.OpenView("SELECT Value FROM Property WHERE Property=\'UpgradeCode\'")',
     '$view.Execute()',
     '$rec = $view.Fetch()',
     'if (-not $rec) { throw "UpgradeCode property missing" }',
