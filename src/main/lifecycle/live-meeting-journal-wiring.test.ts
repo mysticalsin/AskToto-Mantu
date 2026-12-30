@@ -241,7 +241,8 @@ describe('bootstrapLiveMeetingJournal', () => {
     await w.invoke({ startedAt: STARTED_AT, line: line(1) })
     w.endMeeting()
     await vi.waitFor(() => expect(w.journal.activeMeetings()).toEqual([]))
-    await w.invoke({ startedAt: STARTED_AT, line: line(2) })
+    vi.mocked(w.keys.readFile).mockResolvedValue({ ok: true, wrapped: 'F:stored' }) // the key file of the first open
+    await expect(w.invoke({ startedAt: STARTED_AT, line: line(2) })).resolves.toEqual({ status: 'durable' })
     expect(w.journal.activeMeetings()).toEqual([STARTED_AT])
   })
 

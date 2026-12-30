@@ -17,6 +17,7 @@ describe('enterprise-live summary-only saveMeeting', () => {
   })
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
+    resetMeetingMarks() // every meeting here starts at the same time
   })
 
   const meeting = (): SaveMeeting => ({
@@ -68,7 +69,6 @@ describe('enterprise-live summary-only saveMeeting', () => {
   })
 
   it('keeps bare marked moments in the draft of a meeting in which speech was transcribed, and only then', async () => {
-    resetMeetingMarks()
     const settings = {
       meetingsFolder: dir,
       autoSaveTranscripts: true,
