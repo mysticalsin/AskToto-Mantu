@@ -779,3 +779,106 @@ describe("the user's own ledger", () => {
     expect(filesContaining('you').length).toBe(before)
   })
 })
+
+describe('forgetPerson and the first name used alone', () => {
+  const HER = 'Nadia Haddad'
+  const hers = '2026-06-04_090000-planning.md'
+  const namesake = '2026-06-05_090000-review.md'
+  const absent = '2026-06-06_090000-standup.md'
+  const both = '2026-06-07_090000-workshop.md'
+
+  async function meeting(file: string, day: string, people: string[], promises: string[]): Promise<MeetingExtraction> {
+    const md = meetingMd(file, `${day}T09:00:00`)
+    writeFileSync(join(folder, file), md)
+    const x = MeetingExtractionSchema.parse({
+      account: { name: 'Litware', sector: 'banking', confidence: 'EXTRACTED' },
+      people: people.map((name) => ({ name, role: null, org: 'Litware' })),
+      deal: { name: 'Litware Rollout', stage: 'proposal' },
+      signals: promises.map((text) => ({ kind: 'positive', statement: `Agreed: ${text}`, confidence: 'EXTRACTED' })),
+      commitments: promises.map((text) => ({ text, by: 'you', quote: '', confidence: 'EXTRACTED' }))
+    })
+    x.source_file = file
+    x.date = day
+    await mergeExtraction(s, x, ref(file, day))
+    await writeMeetingExtraction(s, slugify(file), x)
+    return x
+  }
+
+  const scene = async (): Promise<MeetingExtraction> => {
+    const first = await meeting(hers, '2026-06-04', [HER], ['send the recap to Nadia by Thursday', 'book a room'])
+    await meeting(namesake, '2026-06-05', ['Nadia Benali'], ['ask Nadia for the figures'])
+    await meeting(absent, '2026-06-06', ['Dana Roe'], ['thank Nadia for the slides'])
+    await meeting(both, '2026-06-07', [HER, 'Nadia Benali'], ['show Nadia the draft'])
+    await publishAll(s)
+    return first
+  }
+
+  const promised = (): string[] =>
+    [...readDeal(s, 'litware-rollout')!.commitments, ...(readPerson(s, 'you')?.commitments ?? [])].map((c) => c.text)
+  const stored = (file: string): string => JSON.stringify(readMeetingExtraction(s, slugify(file)))
+
+  it('removes a promise that names her by first name from the meetings where it can only mean her', async () => {
+    await scene()
+    expect(await forgetPerson(s, slugify(HER))).toMatchObject({ ok: true, found: true, complete: true })
+    expect(stored(hers)).not.toContain('Nadia')
+    expect(stored(hers)).toContain('book a room')
+    expect(promised()).not.toContain('send the recap to Nadia by Thursday')
+    const account = JSON.stringify(readAccount(s, 'litware'))
+    expect(account).not.toContain('recap to Nadia')
+    const pages = filesContaining('recap to Nadia')
+    expect(pages).toEqual([])
+  })
+
+  it('leaves the first name where another person has it, and where she took no part', async () => {
+    await scene()
+    await forgetPerson(s, slugify(HER))
+    expect(stored(namesake)).toContain('ask Nadia for the figures')
+    expect(stored(absent)).toContain('thank Nadia for the slides')
+    expect(stored(both)).toContain('show Nadia the draft')
+    for (const text of ['ask Nadia for the figures', 'thank Nadia for the slides', 'show Nadia the draft']) {
+      expect(promised(), text).toContain(text)
+    }
+    expect(readPerson(s, 'nadia-benali')!.name).toBe('Nadia Benali')
+  })
+
+  it('keeps the first name out when that meeting is read again, and nowhere else', async () => {
+    const first = await scene()
+    await forgetPerson(s, slugify(HER))
+    const again = suppressForgotten(s, first, readFileSync(join(folder, hers), 'utf8')).extraction
+    expect(again.commitments.map((c) => c.text)).toEqual(['book a room'])
+    const other = MeetingExtractionSchema.parse({
+      commitments: [{ text: 'thank Nadia for the slides', by: 'you', quote: '', confidence: 'EXTRACTED' }]
+    })
+    const md = readFileSync(join(folder, absent), 'utf8')
+    expect(suppressForgotten(s, other, md).changed).toBe(0)
+    // The same date with another person of that first name in it is left alone.
+    const shared = MeetingExtractionSchema.parse({
+      ...other,
+      people: [{ name: 'Nadia Benali', role: null, org: null }]
+    })
+    expect(suppressForgotten(s, shared, readFileSync(join(folder, hers), 'utf8')).extraction.commitments).toHaveLength(
+      1
+    )
+  })
+
+  it('leaves the first name where somebody else of that name is only mentioned, in full', async () => {
+    await meeting(hers, '2026-06-04', [HER], ['send the recap to Nadia by Thursday', 'copy Nadia Benali on it'])
+    await forgetPerson(s, slugify(HER))
+    expect(stored(hers)).toContain('send the recap to Nadia by Thursday')
+    expect(promised()).toContain('copy Nadia Benali on it')
+  })
+
+  it('leaves the first name alone when the user has it too', async () => {
+    await scene()
+    s = { ...s, profile: { name: 'Nadia Roe' } } as Settings
+    await forgetPerson(s, slugify(HER))
+    expect(stored(hers)).toContain('send the recap to Nadia by Thursday')
+  })
+
+  it('never takes a word written small for a first name', async () => {
+    await meeting(hers, '2026-06-04', ['Will Turner'], ['we will send the plan', 'thank Will for the plan'])
+    await forgetPerson(s, 'will-turner')
+    const texts = readMeetingExtraction(s, slugify(hers))!.commitments.map((c) => c.text)
+    expect(texts).toEqual(['we will send the plan'])
+  })
+})

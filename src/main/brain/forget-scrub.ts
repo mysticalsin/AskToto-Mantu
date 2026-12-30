@@ -10,6 +10,10 @@
  * callers re-validate the result with the real schema and fall back to a smaller value if it no longer parses.
  * `scrubExtractionOf` is the one rule for a stored meeting extraction, shared by Forget person, ingest and the second
  * pass.
+ *
+ * The first name used alone counts only where it can mean nobody else (`clearFirstNames`): in a meeting the person took
+ * part in, when no one else there, the user included, goes by it, and only written as a name, with a capital. Elsewhere
+ * it stays, because a removal cannot be undone.
  */
 import { hash } from 'node:crypto'
 import {
@@ -116,6 +120,78 @@ export function makeHashMatcher(salt: string, hashes: ReadonlySet<string>): Matc
   return (text) => mentioned(spaced(text), MAX_WORDS, (form) => hashes.has(hashOf(salt, form)))
 }
 
+/** A word written as a name. */
+const CAPITAL_WORD = /\p{Lu}[\p{L}\p{M}]*(?:-[\p{L}\p{M}]+)*/gu
+/** Such a word and the capitalised words right after it: a full name, when another one follows the first. */
+const CAPITAL_RUN = /\p{Lu}[\p{L}\p{M}'\u2019-]*(?:[ \t]+\p{Lu}[\p{L}\p{M}'\u2019-]+){0,4}/gu
+const TITLES = new Set(['dr', 'mr', 'mrs', 'ms', 'mme', 'mlle', 'm', 'prof', 'sir'])
+
+const nameWords = (name: string): string[] =>
+  (name.normalize('NFC').match(/[\p{L}\p{M}]+(?:-[\p{L}\p{M}]+)*/gu) ?? []).filter((w) => !TITLES.has(fold(w)))
+
+/** The first name a full name can be called by; null for a single word, a short one, or "Surname, First". */
+export function firstNameOf(name: string): string | null {
+  const [first, second] = nameWords(name)
+  return second && !name.includes(',') && first.length >= 3 && /^\p{Lu}/u.test(first) ? fold(first) : null
+}
+
+const stringsOf = (value: unknown): string[] => {
+  if (typeof value === 'string') return [value]
+  if (!value || typeof value !== 'object') return []
+  return Object.values(value).flatMap(stringsOf)
+}
+
+/** A text that writes one of the first names. `has` is asked with the folded word. */
+export const namesAlone =
+  (has: (folded: string) => boolean): Matcher =>
+  (text) =>
+    (text.normalize('NFC').match(CAPITAL_WORD) ?? []).some((word) => has(fold(word)))
+
+export interface MeetingNames {
+  x: MeetingExtraction
+  transcript?: string
+  /** Other people known to be in it, or named in full in what was said. */
+  others?: readonly string[]
+  /** Mentions the person by one of their full forms. */
+  isHers: Matcher
+  userName: string
+}
+
+/** Of these first names, the ones that can only mean the person in this meeting: nobody else there goes by them. */
+export function clearFirstNames(has: (folded: string) => boolean, meeting: MeetingNames): (folded: string) => boolean {
+  const { x, transcript, others = [], isHers, userName } = meeting
+  const taken = new Set<string>()
+  const user = nameWords(userName)[0]
+  if (user) taken.add(fold(user))
+  const listed = [
+    ...others,
+    ...x.people.map((p) => p.name),
+    ...(transcript === undefined ? [] : counterpartNames(transcript)),
+    x.recruiting?.candidate ?? ''
+  ]
+  for (const name of listed) {
+    const first = nameWords(name)[0]
+    if (first && !isHers(name)) taken.add(fold(first))
+  }
+  // A company or an opportunity called by the word.
+  for (const name of [x.account?.name ?? '', x.deal?.name ?? '']) {
+    if (!isHers(name)) for (const word of nameWords(name)) taken.add(fold(word))
+  }
+  // Somebody else's full name written in what was said or read from it.
+  for (const text of [...stringsOf(x), transcript ?? '']) {
+    for (const [run] of text.normalize('NFC').matchAll(CAPITAL_RUN)) {
+      const words = run.split(/[ \t]+/)
+      words.forEach((word, i) => {
+        const first = fold(word.replace(/['\u2019]s?$/, ''))
+        if (i === words.length - 1 || !has(first) || /['\u2019]/.test(word)) return
+        const hers = words.slice(i + 1).some((_, n) => isHers(words.slice(i, i + n + 2).join(' ')))
+        if (!hers) taken.add(first)
+      })
+    }
+  }
+  return (folded) => has(folded) && !taken.has(folded)
+}
+
 export interface ScrubTally {
   /** Array elements removed. */
   removed: number
@@ -181,14 +257,47 @@ export function scrubDeep<T>(value: T, m: Matcher, tally: ScrubTally, protectTop
 
 export const tallyTotal = (t: ScrubTally): number => t.removed + t.blanked
 
+/**
+ * The first-name rule on a record that gathers many meetings: only what came from the meetings in `clear` is looked at.
+ */
+export function scrubAlone<T>(value: T, alone: Matcher, clear: ReadonlySet<string>, tally: ScrubTally): T {
+  const fromClear = (v: unknown): boolean =>
+    !!v &&
+    typeof v === 'object' &&
+    ['meeting', 'source_file', 'file'].some((k) => clear.has((v as Record<string, string>)[k]))
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) {
+      return v.flatMap((el) => {
+        if (!fromClear(el)) return [walk(el)]
+        if (isMeetingRef(el)) return scrubDeep([el], alone, tally)
+        if (!leafMentions(el, alone)) return [el]
+        tally.removed += 1
+        return []
+      })
+    }
+    if (!v || typeof v !== 'object') return v
+    if (fromClear(v)) return scrubDeep(v, alone, tally)
+    return Object.fromEntries(Object.entries(v).map(([k, val]) => [k, walk(val)]))
+  }
+  return walk(value) as T
+}
+
 export type AnyEntity = PersonEntity | AccountEntity | DealEntity
 
 const IDENTITY_KEYS = new Set(['id', 'name', 'account', 'schema_version'])
 
-/** A record without what it says of the person. `kept`: it would no longer be one, so it is as it was. */
-export function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number; kept?: true } {
+/**
+ * A record without what it says of the person. `kept`: it would no longer be one, so it is as it was. `first` takes
+ * something out before the full forms are looked for, under the same check of what is left.
+ */
+export function scrubEntity(
+  kind: EntityKind,
+  e: AnyEntity,
+  m: Matcher,
+  first: (record: AnyEntity, tally: ScrubTally) => AnyEntity = (record) => record
+): { e: AnyEntity; items: number; kept?: true } {
   const tally: ScrubTally = { removed: 0, blanked: 0 }
-  const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
+  const scrubbed = scrubDeep(first(e, tally), m, tally, IDENTITY_KEYS)
   if (tallyTotal(tally) === 0) return { e, items: 0 }
   const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
   const parsed = schema.safeParse(scrubbed)
