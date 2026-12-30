@@ -480,6 +480,14 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         // Words that are thrown away are not missing from anything.
         operation.missingSamples =
           operation.end === 'discard' ? 0 : missingSpeechSamples(queue, queue.current, busy.current)
+        // A worker reply names no meeting, so a window of a thrown-away one still decoding ends with its worker.
+        const decoding = operation.end === 'discard' && busy.current && engineRef.current === 'whisper'
+        if (decoding && workerRef.current) {
+          const staleWorker = workerRef.current
+          workerRef.current = null
+          setReadyNow(false)
+          staleWorker.terminate()
+        }
         busy.current = false
         activeMicTrackRef.current = null
         captureHealthRef.current = null
