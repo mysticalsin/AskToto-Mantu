@@ -354,8 +354,9 @@ describe('boot wiring in index.ts (M2-0518)', () => {
   })
 
   it('sweeps at once when a settings change moves the retention window, not only at launch and on the interval', () => {
+    // The stored window, read when the sweep starts: a sweep that waits for another must not keep an old choice.
     expect(indexSource.text).toMatch(
-      /transcriptRetentionDays !== cur\.transcriptRetentionDays\)\s+void sweepPastRetention\(/
+      /transcriptRetentionDays !== cur\.transcriptRetentionDays\)\s+void sweepPastRetention\(\(\) => getSettings\(\)\.transcriptRetentionDays\)/
     )
   })
 })

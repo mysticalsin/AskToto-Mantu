@@ -5768,7 +5768,7 @@ function registerIpc(): void {
     auditLog('settings.changed', { keys: Object.keys(p) })
     // A confirmed window deletes the meetings the dialog counted now, not at the next launch or interval.
     if (next.transcriptRetentionDays !== cur.transcriptRetentionDays)
-      void sweepPastRetention(() => next.transcriptRetentionDays)
+      void sweepPastRetention(() => getSettings().transcriptRetentionDays)
     if (next.onboardingDone && win && !win.isDestroyed() && !onboardingExclusiveLive()) {
       const layout = resolveOverlayPresentation({
         placement: parseOverlayPlacement(next.overlayPlacement),
