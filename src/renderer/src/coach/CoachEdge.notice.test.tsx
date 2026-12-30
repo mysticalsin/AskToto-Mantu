@@ -236,3 +236,45 @@ describe('the scratchpad in the edge window', () => {
     mounted.unmount()
   })
 })
+
+describe('a company lookup answered through the edge window', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('passes on which sources could not be reached, and that none could be asked', async () => {
+    let onView: (payload: unknown) => void = () => undefined
+    const acts: Array<{ type: string; seq?: number }> = []
+    vi.stubGlobal('window', {
+      setTimeout: () => 0,
+      clearTimeout: () => undefined,
+      toto: {
+        coachEdge: {
+          onView: (cb: (payload: unknown) => void) => {
+            onView = cb
+            return () => undefined
+          },
+          open: () => undefined,
+          shut: () => undefined,
+          act: (action: { type: string; seq?: number }) => acts.push(action)
+        }
+      }
+    })
+    const mounted = mountComponent(() => CoachEdge(), {})
+    const coach = { state: initialCoachState(), enabled: true, aiReady: true } as LiveCoachApi
+    const brief = { shown: false, loading: false, result: null } as CoachBriefApi
+    const view = coachEdgeView({ coach, brief, listening: false, stopping: false, contentProtection: true })
+    onView(view)
+    await mounted.settle()
+    const lookup = mounted.byType(CoachEdgeSurface)[0]!.props.onLookupCompany as (c: string) => Promise<unknown>
+    const reply = lookup('Contoso')
+    const seq = acts.find((a) => a.type === 'prep-company')!.seq
+    onView({
+      ...view,
+      prep: { company: 'Contoso', phase: 'empty', brief: null, failed: ['Wikipedia'], unasked: true, seq }
+    })
+    await mounted.settle()
+    await expect(reply).resolves.toEqual({ kind: 'empty', brief: null, failed: ['Wikipedia'], unasked: true })
+    mounted.unmount()
+  })
+})

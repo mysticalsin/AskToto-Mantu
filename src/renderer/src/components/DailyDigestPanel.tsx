@@ -1,12 +1,23 @@
 import { useState } from 'react'
 import { CalendarDays, Check, Copy } from 'lucide-react'
-import { digestWordTotal, type DailyDigestEntryKind, type DailyDigestSummary } from '@shared/meeting-workflows'
+import {
+  digestWordTotal,
+  type DailyDigestEntryKind,
+  type DailyDigestSummary,
+  type VoiceMemoRecord
+} from '@shared/meeting-workflows'
+import { useConfirm } from '../ui/confirm-context'
 
 export interface DailyDigestPanelProps {
   digest: DailyDigestSummary
   onCopyDigest?: (markdown: string) => void | Promise<void>
   className?: string
+  /** A memo was deleted: the digest and its copy text are out of date. */
+  onChanged?: () => void
 }
+
+const SMALL_BUTTON =
+  'no-drag focus-ring rounded-[var(--radius-sm)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:border-[var(--color-hair-strong)] hover:text-[color:var(--color-ink)]'
 
 function kindMeta(kind: DailyDigestEntryKind): { label: string; badgeClass: string } {
   if (kind === 'meeting') {
@@ -32,8 +43,101 @@ function kindMeta(kind: DailyDigestEntryKind): { label: string; badgeClass: stri
  * voice memos, and dictations grouped into 15-minute timeline blocks with
  * 1-click Copy Digest.
  */
-export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: DailyDigestPanelProps): JSX.Element {
+export function DailyDigestPanel({
+  digest,
+  onCopyDigest,
+  className = '',
+  onChanged
+}: DailyDigestPanelProps): JSX.Element {
   const [copied, setCopied] = useState(false)
+  const ask = useConfirm()
+  /** The memos read in full, by id. */
+  const [opened, setOpened] = useState<Record<string, string>>({})
+  /** Null while the list of earlier memos is folded. */
+  const [earlier, setEarlier] = useState<VoiceMemoRecord[] | null>(null)
+  const [memoError, setMemoError] = useState('')
+
+  const listMemos = async (): Promise<VoiceMemoRecord[]> => {
+    const api = window.toto?.meetingWorkflows
+    if (!api) throw new Error('no memo store')
+    return api.listVoiceMemos()
+  }
+
+  const toggleFull = async (id: string): Promise<void> => {
+    setMemoError('')
+    if (opened[id] !== undefined) {
+      setOpened(({ [id]: _closed, ...rest }) => rest)
+      return
+    }
+    try {
+      const memo = (await listMemos()).find((m) => m.id === id)
+      if (!memo) {
+        setMemoError('This memo is no longer saved.')
+        onChanged?.()
+        return
+      }
+      setOpened((now) => ({ ...now, [id]: memo.transcript }))
+    } catch {
+      setMemoError('Could not read this memo.')
+    }
+  }
+
+  const toggleEarlier = async (): Promise<void> => {
+    setMemoError('')
+    if (earlier) {
+      setEarlier(null)
+      return
+    }
+    try {
+      const today = new Set(digest.blocks.flatMap((b) => b.entries.map((e) => e.id)))
+      setEarlier((await listMemos()).filter((m) => !today.has(m.id)))
+    } catch {
+      setMemoError('Could not read your memos.')
+    }
+  }
+
+  const deleteMemo = async (id: string, title: string): Promise<void> => {
+    setMemoError('')
+    const yes = await ask({
+      title: 'Delete this memo?',
+      message: `"${title}" is removed from this computer for good. This cannot be undone.`,
+      confirmLabel: 'Delete',
+      destructive: true
+    })
+    if (!yes) return
+    const deleted = await window.toto?.meetingWorkflows?.deleteVoiceMemo(id).catch(() => null)
+    if (!deleted?.ok) {
+      setMemoError('Could not delete this memo.')
+      return
+    }
+    setEarlier((now) => now && now.filter((m) => m.id !== id))
+    onChanged?.()
+  }
+
+  /** The words of one memo and what can be done with it. */
+  const memoBody = (id: string, title: string, preview: string | undefined, full: string | undefined): JSX.Element => (
+    <>
+      {(full ?? preview) && (
+        <p
+          dir="auto"
+          className={[
+            'pl-1 text-start text-[11px] leading-snug text-[color:var(--color-ink-3)]',
+            full === undefined ? 'line-clamp-2' : 'whitespace-pre-wrap break-words'
+          ].join(' ')}
+        >
+          {full ?? preview}
+        </p>
+      )}
+      <div className="flex gap-1.5 pl-1">
+        <button type="button" className={SMALL_BUTTON} onClick={() => void toggleFull(id)}>
+          {opened[id] === undefined ? 'Show all' : 'Show less'}
+        </button>
+        <button type="button" className={SMALL_BUTTON} onClick={() => void deleteMemo(id, title)}>
+          Delete
+        </button>
+      </div>
+    </>
+  )
   // A meeting that could not be read is not in the sum, so the sum does not claim to be all of it.
   const { partial } = digestWordTotal(digest.blocks.flatMap((block) => block.entries))
   const total = `${digest.totalWords} ${digest.totalWords === 1 ? 'word' : 'words'}`
@@ -136,11 +240,13 @@ export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: Daily
                           {entry.wordCount === undefined ? 'not read' : `${entry.wordCount}w`}
                         </span>
                       </div>
-                      {entry.preview && (
-                        <p className="line-clamp-2 pl-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                          {entry.preview}
-                        </p>
-                      )}
+                      {entry.kind === 'memo'
+                        ? memoBody(entry.id, entry.title, entry.preview, opened[entry.id])
+                        : entry.preview && (
+                            <p className="line-clamp-2 pl-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
+                              {entry.preview}
+                            </p>
+                          )}
                     </li>
                   )
                 })}
@@ -148,6 +254,40 @@ export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: Daily
             </div>
           ))}
         </div>
+      )}
+
+      <button
+        type="button"
+        aria-expanded={earlier !== null}
+        className={`${SMALL_BUTTON} self-start`}
+        onClick={() => void toggleEarlier()}
+      >
+        Earlier memos
+      </button>
+      {earlier &&
+        (earlier.length === 0 ? (
+          <p className="text-[11px] text-[color:var(--color-ink-3)]">No earlier memos.</p>
+        ) : (
+          <ul className="flex flex-col gap-1.5">
+            {earlier.map((memo) => (
+              <li key={memo.id} className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-1.5 text-[12px]">
+                  <span className="min-w-0 flex-1 truncate font-medium text-[color:var(--color-ink)]">
+                    {memo.title}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
+                    {new Date(memo.createdAt).toLocaleDateString()}
+                  </span>
+                </div>
+                {memoBody(memo.id, memo.title, memo.transcript, opened[memo.id])}
+              </li>
+            ))}
+          </ul>
+        ))}
+      {memoError && (
+        <p role="alert" className="text-[11px] text-[color:var(--color-ink-2)]">
+          {memoError}
+        </p>
       )}
     </section>
   )

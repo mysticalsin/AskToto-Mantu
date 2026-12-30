@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { INTEL_CACHE_MS, type CompanyRef, type IntelItem } from '@shared/live-coach/company-intel'
+import { INTEL_CACHE_MS, INTEL_SOURCES, type CompanyRef, type IntelItem } from '@shared/live-coach/company-intel'
 import { createIntelPipeline, headlineRelevance, rankAndDedupe, type IntelPipelineDeps } from './pipeline'
 
 const NOW = Date.parse('2026-11-25T12:00:00Z')
@@ -97,6 +97,64 @@ describe('disabled sources', () => {
     })
     await t.pipeline.lookup(ACME)
     expect(t.calls.map((c) => new URL(c.url).hostname)).toEqual(['en.wikipedia.org'])
+  })
+})
+
+describe('a source that could not be reached', () => {
+  const on = ['company-newsroom', 'job-boards', 'gdelt-news', 'publisher-feeds', 'wikipedia']
+
+  it('is named when everything it asked went unanswered, and is asked again by the next press', async () => {
+    let online = false
+    const fetchFn = vi.fn(async () => {
+      if (!online) throw new Error('no network')
+      return { status: 404, headers: { get: () => null }, text: async () => '' }
+    })
+    const pipeline = createIntelPipeline({
+      settings: () => ({
+        liveCoach: true,
+        companyIntelSources: Object.fromEntries(on.map((id) => [id, true])),
+        companyIntelFeeds: []
+      }),
+      fetchFn,
+      now: () => NOW
+    })
+    expect(await pipeline.lookup(ACME, { preview: true })).toBeNull()
+    expect(pipeline.failed(ACME)).toEqual(INTEL_SOURCES.filter((s) => on.includes(s.id)).map((s) => s.label))
+    online = true
+    expect(await pipeline.lookup(ACME, { preview: true })).toBeNull()
+    expect(pipeline.failed(ACME)).toEqual([])
+  })
+
+  it('is one that answered only that it is busy or broken', async () => {
+    const t = make({ on: ['wikipedia'], routes: [{ match: '', status: 503 }] })
+    await t.pipeline.lookup(ACME, { preview: true })
+    expect(t.pipeline.failed(ACME)).toEqual(['Wikipedia profile'])
+  })
+})
+
+describe('a lookup in which no source could be asked', () => {
+  it('says so: the SEC source without its contact address makes no request', async () => {
+    const t = make({ on: ['sec-edgar'] })
+    await t.pipeline.lookup(ACME, { preview: true })
+    expect(t.fn).not.toHaveBeenCalled()
+    expect(t.pipeline.unasked(ACME)).toBe(true)
+  })
+
+  it('is not said once a source was asked, nor when the SEC answers from the index it already holds', async () => {
+    const asked = make({ on: ['sec-edgar', 'wikipedia'] })
+    await asked.pipeline.lookup(ACME, { preview: true })
+    expect(asked.pipeline.unasked(ACME)).toBe(false)
+
+    const listed = make({
+      on: ['sec-edgar'],
+      contact: 'it@example.org',
+      routes: [{ match: 'company_tickers', body: '{"0":{"cik_str":1,"ticker":"ZZZ","title":"Other Inc"}}' }]
+    })
+    await listed.pipeline.lookup(ACME, { preview: true })
+    const other = { ...ACME, name: 'Zebulon', domain: null }
+    await listed.pipeline.lookup(other, { preview: true })
+    expect(listed.fn).toHaveBeenCalledTimes(1)
+    expect(listed.pipeline.unasked(other)).toBe(false)
   })
 })
 

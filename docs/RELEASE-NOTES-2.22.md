@@ -81,6 +81,14 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Live assistance now names the right Settings tab for adding a connection.
 - Marked moments are no longer lost when the app stops in the middle of a meeting.
 
+## Company prep and voice notes
+- Prep a meeting lists only real conversations, each dated by the day on this computer. The app's own log is not one of them.
+- A voice memo can be read in full and deleted in History, Today's Digest, also an earlier one under "Earlier memos".
+- With the news sources off, Prep a meeting says they are off. It no longer says that no headlines were found.
+- When no source could be asked about a company, Prep a meeting and "Show the brief" say so.
+- When news sources cannot be reached, Prep a meeting and "Show the brief" name them instead of reporting that nothing
+  was found.
+
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.

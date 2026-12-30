@@ -365,7 +365,7 @@ export function CoachEdge(): JSX.Element | null {
         ? { kind: 'ready', brief: p.brief }
         : p.phase === 'off'
           ? { kind: 'off', brief: null }
-          : { kind: 'empty', brief: null }
+          : { kind: 'empty', brief: null, failed: p.failed, unasked: p.unasked }
     for (const w of matched) w.resolve(reply)
   }, [view?.prep])
 
