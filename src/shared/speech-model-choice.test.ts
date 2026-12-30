@@ -43,6 +43,11 @@ describe('chooseSpeechModel', () => {
     expect(speechModelProblems(row('cohere-transcribe-2-nano'), { pc: pc(8, 4), language: 'Spanish' })).toEqual([])
   })
 
+  it('never picks TinyASR by itself for a computer language it was not measured on', () => {
+    expect(pick(pc(4, 2), 'auto', { osLocale: 'ja-JP' })).toBe('whisper-base')
+    expect(pick(pc(4, 2, 0.2, 0.01), 'auto', { osLocale: 'ja-JP' })).toBe('whisper-base')
+  })
+
   it('leaves Parakeet for a language it does not cover', () => {
     expect(pick(pc(16, 8), 'Japanese')).toBe('whisper-turbo')
   })
@@ -85,7 +90,9 @@ describe('chooseSpeechModel', () => {
       steppedDownEngine(engine, factor, { pc: facts, language })
     expect(down('parakeet', 0.9)).toBe('cohere')
     expect(down('parakeet', 0.9, pc(16, 8), 'Japanese')).toBe('whisper')
-    expect(down('cohere', 0.9)).toBe('whisper')
+    expect(down('cohere', 0.9)).toBe('tinyasr')
+    expect(down('cohere', 0.9, pc(8, 4), 'Spanish')).toBe('whisper')
+    expect(down('tinyasr', 0.9)).toBeNull()
     expect(down('whisper', 0.9)).toBeNull()
     expect(down('parakeet', 0.3)).toBeNull()
   })

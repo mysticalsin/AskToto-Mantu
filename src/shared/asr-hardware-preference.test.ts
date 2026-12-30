@@ -12,15 +12,15 @@ const GIB = 1024 ** 3
 
 describe('preferredFreshAsrEngine (LISTEN-FR-11, 004 FR-017)', () => {
   it.each([
-    ['2 cores with 16 GiB', 16 * GIB, 2, 'whisper'],
-    ['1 core with 16 GiB', 16 * GIB, 1, 'whisper'],
-    ['exactly 4 GiB with 4 cores', 4 * GIB, 4, 'whisper'],
-    ['3.8 GiB (a marketed 4 GB laptop) with 4 cores', 3.8 * GIB, 4, 'whisper'],
+    ['2 cores with 16 GiB', 16 * GIB, 2, 'tinyasr'],
+    ['1 core with 16 GiB', 16 * GIB, 1, 'tinyasr'],
+    ['exactly 4 GiB with 4 cores', 4 * GIB, 4, 'tinyasr'],
+    ['3.8 GiB (a marketed 4 GB laptop) with 4 cores', 3.8 * GIB, 4, 'tinyasr'],
     ['4 cores with 8 GiB', 8 * GIB, 4, 'cohere'],
     ['8 cores with 8 GiB', 8 * GIB, 8, 'cohere'],
     ['4 cores with 16 GiB', 16 * GIB, 4, 'cohere'],
-    ['6 GiB with 4 cores (below the Cohere RAM floor)', 6 * GIB, 4, 'whisper'],
-    ['3 cores with 16 GiB (below the Cohere core floor)', 16 * GIB, 3, 'whisper'],
+    ['6 GiB with 4 cores (below the Cohere RAM floor)', 6 * GIB, 4, 'tinyasr'],
+    ['3 cores with 16 GiB (below the Cohere core floor)', 16 * GIB, 3, 'tinyasr'],
     ['6 cores with 16 GiB', 16 * GIB, 6, 'parakeet'],
     ['12 cores with 32 GiB', 32 * GIB, 12, 'parakeet'],
     ['8 cores with 12 GiB (below the Parakeet floor)', 12 * GIB, 8, 'cohere'],
@@ -50,14 +50,21 @@ describe('preferredFreshAsrEngine (LISTEN-FR-11, 004 FR-017)', () => {
     expect(preferredFreshAsrEngine(totalMemoryBytes, undefined)).toBe('parakeet')
   })
 
-  it('lets a valid 2-core reading alone select Whisper when memory is invalid', () => {
-    expect(preferredFreshAsrEngine(undefined, 2)).toBe('whisper')
-    expect(preferredFreshAsrEngine(NaN, 2)).toBe('whisper')
+  it('gives TinyASR to the PCs that got Whisper Base, only for a measured or unknown computer language', () => {
+    expect(preferredFreshAsrEngine(4 * GIB, 2, 'fr-CA')).toBe('tinyasr')
+    expect(preferredFreshAsrEngine(4 * GIB, 2, 'en-US')).toBe('tinyasr')
+    expect(preferredFreshAsrEngine(4 * GIB, 2, 'de-DE')).toBe('whisper')
+    expect(preferredFreshAsrEngine(6 * GIB, 4, 'pt-BR')).toBe('whisper')
   })
 
-  it('lets a valid 4 GiB reading alone select Whisper when cores are unknown', () => {
-    expect(preferredFreshAsrEngine(4 * GIB)).toBe('whisper')
-    expect(preferredFreshAsrEngine(4 * GIB, NaN)).toBe('whisper')
+  it('lets a valid 2-core reading alone select the light model when memory is invalid', () => {
+    expect(preferredFreshAsrEngine(undefined, 2)).toBe('tinyasr')
+    expect(preferredFreshAsrEngine(NaN, 2)).toBe('tinyasr')
+  })
+
+  it('lets a valid 4 GiB reading alone select the light model when cores are unknown', () => {
+    expect(preferredFreshAsrEngine(4 * GIB)).toBe('tinyasr')
+    expect(preferredFreshAsrEngine(4 * GIB, NaN)).toBe('tinyasr')
   })
 
   it('never selects Cohere from a single reading, and keeps Parakeet above the ultra-low floor', () => {

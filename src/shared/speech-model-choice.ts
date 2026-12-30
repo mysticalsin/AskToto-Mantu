@@ -96,7 +96,8 @@ export function speechModelProblems(row: SpeechModelRow, input: SpeechChoiceInpu
 
 /** May Métis pick this model by itself for this language? A person may pick any. */
 function automaticFor(row: SpeechModelRow, input: SpeechChoiceInput): boolean {
-  const iso = whisperIsoLanguageCode(input.language)
+  // An automatic language starts from the computer's, so that one has to be measured too.
+  const iso = whisperIsoLanguageCode(input.language) || whisperIsoLanguageCode(input.osLocale)
   return row.automatic !== false && (!iso || !row.autoLanguages || row.autoLanguages.includes(iso))
 }
 
@@ -111,7 +112,8 @@ export function chooseSpeechModel(input: SpeechChoiceInput): SpeechModelChoice {
   if (fits.length > 0) return { model: fits.reduce((best, row) => (row.quality > best.quality ? row : best)), weak }
   // Nothing fits: the smallest model that can at least hear the language.
   const speaks = allowed.filter((row) => !languageProblem(row, input))
-  const pool = speaks.length > 0 ? speaks : allowed
+  const measured = speaks.filter((row) => automaticFor(row, input))
+  const pool = measured.length > 0 ? measured : speaks.length > 0 ? speaks : allowed
   const model = pool.reduce<SpeechModelRow | null>(
     (smallest, row) => (!smallest || row.downloadBytes < smallest.downloadBytes ? row : smallest),
     null
@@ -124,10 +126,13 @@ export function steppedDownEngine(
   engine: string,
   realTimeFactor: number,
   input: Pick<SpeechChoiceInput, 'pc' | 'language' | 'osLocale'>
-): 'cohere' | 'whisper' | null {
+): 'cohere' | 'tinyasr' | 'whisper' | null {
   if (!(realTimeFactor > LIVE_MAX_REAL_TIME_FACTOR)) return null
-  if (engine === 'cohere') return 'whisper'
-  if (engine !== 'parakeet') return null
-  const cohere = SPEECH_MODELS.find((row) => row.engine === 'cohere')!
-  return automaticFor(cohere, input) && speechModelProblems(cohere, input).length === 0 ? 'cohere' : 'whisper'
+  if (engine !== 'parakeet' && engine !== 'cohere') return null
+  const fits = (name: SpeechModelEngine): boolean => {
+    const row = SPEECH_MODELS.find((candidate) => candidate.engine === name)!
+    return automaticFor(row, input) && speechModelProblems(row, input).length === 0
+  }
+  if (engine === 'parakeet' && fits('cohere')) return 'cohere'
+  return fits('tinyasr') ? 'tinyasr' : 'whisper'
 }
