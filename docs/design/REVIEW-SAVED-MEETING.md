@@ -15,6 +15,9 @@ Opening the transcript puts the record above it, or it would end up under hundre
 scrolled back into view: the head of the transcript after "Show Transcript", the button after closing it again. React
 moves both blocks, so the record is not read a second time and an edit in progress stays.
 
+The record is read again when the file gains something it is built from: a summary, a renamed speaker, an action saved
+by the coach. An edit in progress stays.
+
 ## A summary that is still being written
 
 A person can leave a meeting while its summary is being written and come back to it. Until the summary is on disk:

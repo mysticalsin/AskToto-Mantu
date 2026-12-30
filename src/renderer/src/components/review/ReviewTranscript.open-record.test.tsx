@@ -6,6 +6,7 @@ import { ConfirmContext } from '../../ui/confirm-context'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
 import { SpeakerLabel } from './SpeakerLabel'
+import { RecapWriteCoordinator } from '../../lib/recap-write-coordinator'
 
 vi.mock('react', async (original) => {
   const { installHookRuntime } = await import('../../test-helpers/hook-runtime')
@@ -135,5 +136,20 @@ describe('a name that another voice of the saved meeting already has', () => {
     await click('Bo Reed', 'Cy Lane')
     expect(asked).toEqual([])
     expect(renameSavedSpeaker).toHaveBeenCalledWith('a.md', 'Bo Reed', 'Cy Lane')
+  })
+})
+
+describe('the record of a meeting whose summary is made while it is open', () => {
+  it('is read again when the summary lands in the file', async () => {
+    const get = vi.fn(async () => null)
+    vi.stubGlobal('window', { toto: { meetingRecord: { get } } })
+    const screen = mountComponent(MeetingRecordPanel, { file: 'a.md', onJump: () => {} })
+    await screen.settle()
+    expect(get).toHaveBeenCalledTimes(1)
+    // The write as App does it.
+    await new RecapWriteCoordinator().write('a.md', 'r1', async () => ({ ok: true }))
+    screen.update({})
+    await screen.settle()
+    expect(get).toHaveBeenCalledTimes(2)
   })
 })
