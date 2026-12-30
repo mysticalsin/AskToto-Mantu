@@ -69,8 +69,9 @@ function writeCliLimits(file: string, rows: StoredLimit[]): void {
 
 let attached: (() => void) | null = null
 
-/** Load the saved limits into the live record, then keep the file in step with it. Safe to call once at start. */
-export async function restoreCliLimits(file: string, now = Date.now()): Promise<void> {
+/** Load the saved limits into the live record, then keep the file in step with it. Safe to call once at start.
+ *  `onChange` is told of every later verdict, for any provider. */
+export async function restoreCliLimits(file: string, now = Date.now(), onChange?: () => void): Promise<void> {
   attached?.()
   attached = null
   for (const row of await readCliLimits(file, now)) {
@@ -81,5 +82,8 @@ export async function restoreCliLimits(file: string, now = Date.now()): Promise<
       now
     )
   }
-  attached = onProviderHealthChange(() => writeCliLimits(file, currentCliLimits()))
+  attached = onProviderHealthChange(() => {
+    writeCliLimits(file, currentCliLimits())
+    onChange?.()
+  })
 }

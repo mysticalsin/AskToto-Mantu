@@ -3,14 +3,22 @@ import { PROVIDERS, filterAllowedProviders, type ProviderId } from '@shared/prov
 /** Setup can finish for transcription alone; AI-dependent features must be described separately. */
 export function onboardingReadinessCopy(
   asrReady: boolean,
-  aiReady: boolean
+  aiReady: boolean,
+  // Transcription failed and nothing is in progress: the hint below the headline says why and what to do.
+  asrStopped = false
 ): {
   title: string
   aiHint: string
   aiAction: string
 } {
   return {
-    title: !asrReady ? 'Finishing your setup…' : aiReady ? 'You’re all set.' : 'Transcription is ready.',
+    title: !asrReady
+      ? asrStopped
+        ? 'Transcription is not ready yet.'
+        : 'Finishing your setup…'
+      : aiReady
+        ? 'You’re all set.'
+        : 'Transcription is ready.',
     aiHint: aiReady
       ? 'Your AI connection is configured. You can change it anytime in Settings.'
       : 'For automatic summaries and answers, connect AI in Settings. You can start with transcription only.',

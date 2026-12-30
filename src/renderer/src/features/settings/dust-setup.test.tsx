@@ -399,6 +399,17 @@ describe('DustSetup', () => {
     expect(card.view().text).toContain('ABCD-1234')
   })
 
+  it('says there is no connection in plain words when the sign-in cannot start', async () => {
+    for (const error of ['fetch failed', 'net::ERR_NAME_NOT_RESOLVED']) {
+      toto.dustLoginBegin.mockResolvedValueOnce({ ok: false, error })
+      const { card } = setup()
+      card.button(/Set up Dust automatically/).props.onClick()
+      await flush()
+      expect(card.view().text).toContain("Can't reach Dust right now. Check your connection and try again.")
+      expect(card.view().text).not.toContain(error)
+    }
+  })
+
   it('shows the device code while waiting and Cancel returns to the start', async () => {
     const { card } = setup()
     card.button(/Set up Dust automatically/).props.onClick()

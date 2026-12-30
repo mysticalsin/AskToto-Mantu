@@ -60,6 +60,7 @@ export const AUDIO_ENGINE_KEYWORDS: string[] = [
   'push to talk',
   'double press',
   'dictation',
+  'speak to text (dictation)',
   'dictate',
   'voice typing',
   'test dictation'

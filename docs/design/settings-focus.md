@@ -69,6 +69,43 @@ cloud speech needs them where the engine is chosen; that section is already unde
   meeting summaries never do (matches `profileTail` in `src/main/personas.ts`).
 - The shortcut failure toast now names "Shortcuts → Keyboard shortcuts", where its button already opens.
 
+### Shortcut recorder
+
+A combination that would take something away from other programs is not saved: Shift with a key that types, one
+modifier with a usual editing or window key, Alt+F4, Cmd+Space, and on macOS Command with Q, alone or with Shift.
+The recorder stays open and says what to add, or to choose another key, in the same line that names a collision.
+
+### Microphone list
+
+The app gets device names only while it holds a capture. The list is read again while the level meter holds the
+microphone, and before "Show device names" gives its capture back.
+
+### Screen capture check
+
+The second check is an on-device read. The card, the button ("Check again on this device") and the result say so,
+and the quoted words are the ones on the screen.
+
+### Auto-delete window
+
+"Delete Meetings" in the confirm starts the clean-up at once; the launch and six-hour sweeps stay.
+
+### Company locks
+
+A locked switch, picker or field carries the "Managed by your organization" chip at the control, not only the pill in
+the header. This covers the switches, the profile, custom instructions, the microphone, the appearance pickers,
+vocabulary corrections, the Cloudflare ids, the Operator address and the coach step of set-up. A picker that is dimmed
+because it is saving carries none. Model ids, the own endpoint address and the vault folder are not covered yet.
+
+### Search
+
+Every section title and usual action is a keyword of the page that shows it; `settings-tabs.test.ts` fails when a new
+`<Section title>` has none.
+
+### Erase receipt
+
+The line for what is kept names settings, the profile and CV and the context documents, and the pages (Account, Live
+assistance) where the profile, CV and documents are removed, unless the company manages them.
+
 ## Tokens and type
 
 Only existing tokens (`var(--cl-*)`, `var(--color-ink-3)`) and the MF-48 sizes (`11px`, `12px`, `13px`). No new

@@ -35,6 +35,7 @@ brain pages already saved from a retired connector stay on disk.
 - Custom and Spotlight endpoints are https, with no userinfo, and the connected host must match
   the host the owner typed.
 - Read-only connections (Odoo, HubSpot, Spotlight Ref, custom) are not Review push targets.
+- The setup form of each card speaks of its own product only: the "write scope, push-only" note is on the Polo card.
 - Polo remains the only connection the coach may propose an action for.
 
 ## When the company decides (2026-12-29)

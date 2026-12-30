@@ -126,6 +126,7 @@ function buttonByText(card: Mounted<{ api?: LocalToolsApi }>, label: string): El
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const item of mounted) item.unmount()
   mounted.length = 0
 })
@@ -179,5 +180,21 @@ describe('LocalToolsSection', () => {
     expect(() =>
       card.one((e) => typeof e.type === 'function' && e.type.name === 'LocalToolsWebhooksCard', 'webhooks card')
     ).toThrow()
+  })
+
+  it('counts a phone that pairs while the page is open', async () => {
+    vi.useFakeTimers()
+    const api = createApi()
+    let paired = 0
+    const on = (): PhoneCompanionStatus => ({ ...makePhoneStatus(true), connectedClients: paired })
+    api.phoneStatus = vi.fn(async () => ({ ok: true as const, status: on() }))
+    const card = track(mountComponent(LocalToolsSection, { api }))
+    const chip = () =>
+      card.one((e) => e.type === Section && e.props.title === 'Phone Companion (Wi-Fi QR)', 'phone').props.chip
+    await vi.advanceTimersByTimeAsync(0)
+    expect(chip()).toBe('0 paired')
+    paired = 1
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(chip()).toBe('1 paired')
   })
 })

@@ -6,6 +6,7 @@
  * sees the user code, the workspace list and results. Sign-in does not install a CLI. The workspace is chosen
  * automatically when the saved (or IT policy) workspace is in the list or there is only one (FR-005).
  */
+import { isNetworkFailure } from '@shared/bundle-response'
 
 export interface DustWorkspace {
   sId: string
@@ -23,7 +24,14 @@ export type DustSignInState =
   | { phase: 'error'; message: string }
 
 export interface DustSignInDeps {
-  begin(): Promise<{ ok: boolean; error?: string; userCode?: string; verificationUri?: string; expiresInSec?: number; intervalSec?: number }>
+  begin(): Promise<{
+    ok: boolean
+    error?: string
+    userCode?: string
+    verificationUri?: string
+    expiresInSec?: number
+    intervalSec?: number
+  }>
   poll(): Promise<{ status: string; error?: string; workspaces?: DustWorkspace[] }>
   pick(workspaceId: string): Promise<{ ok: boolean; error?: string }>
   /** Makes Dust the active provider unless IT locks the provider; re-reads settings either way. */
@@ -47,7 +55,8 @@ export function autoPickDustWorkspace(workspaces: readonly DustWorkspace[], pref
 /** Plain-words versions of main's sign-in errors (DESIGN.md: one sentence, no codes). */
 export function friendlyDustSignInError(raw: string | undefined): string {
   const text = (raw ?? '').trim()
-  if (/HTTP \d|fetch|network|ENOTFOUND|ECONN|reach/i.test(text)) return "Can't reach Dust right now. Check your connection and try again."
+  if (isNetworkFailure(text) || /HTTP \d|fetch|network|ECONN|reach/i.test(text))
+    return "Can't reach Dust right now. Check your connection and try again."
   if (/expired/i.test(text)) return 'The sign-in timed out. Try again.'
   if (/Mantu account/i.test(text)) return 'Sign in with your Mantu account first.'
   if (!text) return "Dust sign-in didn't finish. Try again."

@@ -279,6 +279,8 @@ describe('C26 — MicLevelMeter opens the microphone only at the moment of need'
     await page.getByRole('meter', { name: 'Microphone input level' }).waitFor({ state: 'attached' })
     await page.waitForFunction(() => window.__micState.opens.length === 1)
     expect((await state()).requests).toEqual([])
+    // The meter holds the microphone, so the picker is told to read the names again.
+    await page.waitForFunction(() => window.__micState.granted === 1)
     expect(await page.getByRole('button', { name: 'Test Microphone' }).count()).toBe(0)
   })
 

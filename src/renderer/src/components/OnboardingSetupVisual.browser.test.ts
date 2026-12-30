@@ -700,7 +700,7 @@ describe('personalize step is one plate in source', () => {
   })
 
   it('keeps sign-in chrome, the coach slide, and the speech-pack fail-open', () => {
-    const controls = experience.match(/<OnboardingWindowControls \/>/g) ?? []
+    const controls = experience.match(/<OnboardingWindowControls\b/g) ?? []
     expect(controls).toHaveLength(2)
     const coachAt = experience.indexOf("scene === 'coach'")
     const coach = experience.slice(coachAt)

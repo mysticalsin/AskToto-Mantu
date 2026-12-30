@@ -352,4 +352,11 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     expect(holds[0].arguments[0].getText(indexSource)).toBe('self')
     expect(holds[0].arguments[1].getText(indexSource)).toBe('powerSaveBlocker')
   })
+
+  it('sweeps at once when a settings change moves the retention window, not only at launch and on the interval', () => {
+    // The stored window, read when the sweep starts: a sweep that waits for another must not keep an old choice.
+    expect(indexSource.text).toMatch(
+      /transcriptRetentionDays !== cur\.transcriptRetentionDays\)\s+void sweepPastRetention\(\(\) => getSettings\(\)\.transcriptRetentionDays\)/
+    )
+  })
 })

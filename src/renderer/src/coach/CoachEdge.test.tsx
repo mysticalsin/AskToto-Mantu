@@ -131,6 +131,7 @@ describe('the right-edge coach window', () => {
     const pad = {
       open: true,
       notes: [],
+      earlier: [],
       draft: '',
       saving: false,
       savedFlag: false,
@@ -138,7 +139,8 @@ describe('the right-edge coach window', () => {
       onClose: vi.fn(),
       onDraftChange: vi.fn(),
       onAddBullet: vi.fn(),
-      onRemoveBullet: vi.fn()
+      onRemoveBullet: vi.fn(),
+      onRemoveEarlier: vi.fn()
     }
     const withPad = (v: CoachEdgeView): string =>
       renderToStaticMarkup(
@@ -252,6 +254,7 @@ describe('coach edge choreography', () => {
         scratchpad={{
           open: true,
           notes: ['Pinned Airbus brief'],
+          earlier: [],
           draft: '',
           saving: false,
           savedFlag: true,
@@ -259,7 +262,8 @@ describe('coach edge choreography', () => {
           onClose: vi.fn(),
           onDraftChange: vi.fn(),
           onAddBullet: vi.fn(),
-          onRemoveBullet: vi.fn()
+          onRemoveBullet: vi.fn(),
+          onRemoveEarlier: vi.fn()
         }}
         onEnter={vi.fn()}
         onLeave={vi.fn()}
