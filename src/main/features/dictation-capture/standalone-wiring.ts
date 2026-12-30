@@ -156,31 +156,37 @@ export async function transcribeStandaloneDictation(
   return deps.parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
 }
 
+/** What a turn of the standalone window is decoded with on this computer. */
+const standaloneSpeech = (): StandaloneDictationSpeechDeps => ({
+  getSettings,
+  getOsLocale: () => {
+    try {
+      return app.getLocale()
+    } catch {
+      return null
+    }
+  },
+  bestInstalledCohereTier,
+  bestInstalledWhisperTier,
+  parakeetModelReady,
+  cohereSherpaTranscribe,
+  whisperSherpaTranscribe,
+  parakeetTranscribe,
+  installedTinyAsr,
+  tinyAsrTranscribe,
+  appleSpeechAvailable,
+  appleSpeechTranscribe
+})
+
+/** Whether Parakeet does the turns of the standalone window, so that loading it ahead of one is of use. */
+export const standaloneTurnUsesParakeet = (): Promise<boolean> => shouldWarmParakeetForDictation(standaloneSpeech())
+
 export function createStandaloneDictationCapture(
   platform: NodeJS.Platform = process.platform
 ): DictationCaptureHost | null {
   if (platform !== 'darwin' && platform !== 'win32') return null
 
-  const speechDeps: StandaloneDictationSpeechDeps = {
-    getSettings,
-    getOsLocale: () => {
-      try {
-        return app.getLocale()
-      } catch {
-        return null
-      }
-    },
-    bestInstalledCohereTier,
-    bestInstalledWhisperTier,
-    parakeetModelReady,
-    cohereSherpaTranscribe,
-    whisperSherpaTranscribe,
-    parakeetTranscribe,
-    installedTinyAsr,
-    tinyAsrTranscribe,
-    appleSpeechAvailable,
-    appleSpeechTranscribe
-  }
+  const speechDeps = standaloneSpeech()
 
   const focusListeners = new Set<() => void>()
   let watcher: ForegroundWatcher | null = null

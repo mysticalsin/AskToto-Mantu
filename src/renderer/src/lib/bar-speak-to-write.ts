@@ -552,6 +552,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
 
     let text = ''
     let hadError = false
+    // Stop was pressed, or a live preview took too long. The engine did not fail, so no other one gets a turn: the
+    // speech process holds one model at a time and would load that one in place of the chosen one.
+    let givenUp = false
     const finalMs = deps.segmentMs ? PIECE_DECODE_TIMEOUT_MS : FINAL_DECODE_TIMEOUT_MS
     const timeoutMs = partial ? PARTIAL_DECODE_TIMEOUT_MS : finalMs
     const runBounded = (run: () => Promise<SpeakFeedReply>): Promise<SpeakFeedReply> =>
@@ -564,8 +567,15 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
           if (abortDecode === onAbort) abortDecode = null
           cb()
         }
-        const onAbort = (): void => finish(() => reject(new Error('Speech decode cancelled.')))
-        const timer = setTimer(() => finish(() => reject(new Error('Speech decode timed out.'))), timeoutMs)
+        const onAbort = (): void => {
+          givenUp = true
+          finish(() => reject(new Error('Speech decode cancelled.')))
+        }
+        const onTimeout = (): void => {
+          givenUp = partial
+          finish(() => reject(new Error('Speech decode timed out.')))
+        }
+        const timer = setTimer(onTimeout, timeoutMs)
         abortDecode = onAbort
         try {
           run().then(
@@ -587,7 +597,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
         if (reply !== null && typeof reply === 'object') break
       } catch {
-        if (isDisposed() || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
+        if (givenUp || isDisposed() || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
         hadError = true
       }
     }

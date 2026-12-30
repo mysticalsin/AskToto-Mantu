@@ -10,6 +10,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A new installation on a weak computer that works in English or French now gets TinyASR instead of Whisper Base.
   An existing installation keeps its engine, with one exception: when Métis chose Parakeet or Cohere itself and finds
   the computer too slow for it, it can now step down to TinyASR for English and French, where it stepped to Whisper.
+- Holding the key to dictate or to speak a command loads only the speech model you chose. Before, Parakeet was loaded at
+  every press where it was on the computer, and pushed the chosen one out of memory.
+- Stopping a dictation while Métis still works on the live text no longer hands that piece to the other speech models.
 
 ## Meetings
 - The page right after a call names only the people invited to the meeting you recorded, or nobody, never those of the

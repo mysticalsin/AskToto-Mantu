@@ -23,7 +23,7 @@ function getTinyAsrBridge(): TinyAsrTotoBridge | undefined {
   return (globalThis as unknown as { window?: { toto?: TinyAsrTotoBridge } }).window?.toto
 }
 
-const systemLanguage = (): string => (typeof navigator === 'undefined' ? '' : navigator.language)
+const systemLanguage = (): string => globalThis.navigator?.language ?? ''
 
 /** False for a chosen language TinyASR does not know: Whisper does those meetings. */
 export function tinyAsrCovers(language: string): boolean {

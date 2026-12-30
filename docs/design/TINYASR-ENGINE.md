@@ -1,7 +1,7 @@
 # TinyASR: a fifth on-device speech engine
 
-Status: built (2026-12-30). The figures under "Measured" were taken before it was built. It was then tried in the
-app on an Apple Silicon Mac set to report two processors and 4 GB; the Windows and packaged builds were not run.
+Status: built (2026-12-30) and tried in the app on an Apple Silicon Mac set to report two processors and 4 GB. The
+packaged Windows app is checked by the job "Windows weak-PC proof" of the build workflow.
 
 TinyASR is a speech model by Telegram, Apache License 2.0, models included. It does the same job as the other
 on-device engines: live meetings, dictation, voice commands, voice memos and imports. Its audio stays on the computer.
@@ -23,7 +23,7 @@ on-device engines: live meetings, dictation, voice commands, voice memos and imp
 
 A new installation on a computer that would get Whisper Base gets TinyASR instead, when the computer's language is
 English, French or unknown. These are the two languages that were measured. Every other computer and language keeps what
-it had before. Computers that can carry Cohere or Parakeet keep them: both make fewer errors (below). One exception, on
+it had before. Computers that can carry Cohere or Parakeet keep them: both make fewer errors in a real meeting (below). One exception, on
 new and existing installations: an engine Métis chose itself (Parakeet or Cohere) that is measured too slow can step
 down to TinyASR where it stepped down to Whisper Base before.
 
@@ -73,29 +73,38 @@ One fixed language needs its file and the speech finder. Another language file i
 
 ## Measured
 
-Measured on 2026-12-30 on three hosted Windows PCs, two processors, with the windows cut as the app cuts them (GitHub
-run 52760166767). The TinyASR figures come from a small program around the library, not from the app.
+Measured on 2026-12-30 on three hosted Windows PCs limited to two processors, in the speech process of the app. The
+windows were cut, and an empty one tried again, as the app does it (GitHub run 52808731052). Read speech is FLEURS, ten
+minutes per language and machine, other sentences on each. The meeting is ten minutes of a real English one (AMI
+ES2004a) with non-native and overlapping speech, the same on each machine. All figures are sums over the three.
 
-| | TinyASR, one window, beam 4 | Whisper Base |
-|---|---|---|
-| Wrong words, English / French | 12.8 / 10.4 % | 14.7 / 36.6 % |
-| Real 10-minute meeting, English | 33.8 % | 40.4 % |
-| Seconds of work for a second of speech, English / French | 0.034 / 0.041 | 0.15 / 0.18 |
-| Highest memory | 80 MB (two language files loaded: about 100 MB) | 549 MB |
-| Speech windows that came back empty, English / French | 23 of 202 / 4 of 167 | 0 |
+| | TinyASR | Whisper Base | Parakeet |
+|---|---|---|---|
+| Wrong words, read English / French | 13.6 / 12.7 % | 17.6 / 40.4 % | 13.1 / 11.4 % |
+| Wrong words, real English meeting | 33.4 % | 39.3 % | 22.1 % |
+| Words in lost passages (ten or more, mostly in a row): read English, read French, meeting | 12 of 3,763, 41 of 4,408, 462 of 3,576 | 0, 227, 382 | 83, 32, 132 |
+| Speech windows that came back empty: read English, read French, meeting | 34 of 391, 23 of 365, 72 of 357 | 0, 0, 0 | 32, 13, 7 |
+| Seconds of work for a second of speech, English / French, slowest machine | 0.05 / 0.06 | 0.18 / 0.23 | 0.21 / 0.16 |
+| Longest single window | 0.8 s | 1.9 s | 5.3 s |
+| Highest memory of the speech process | 301 MB | 548 MB | 950 MB |
 
-On the same test Parakeet had 10.6 / 8.5 % wrong words and Cohere 7.4 / 8.2 %; on the meeting 23.7 % and 25.9 %.
+- On "Automatic", with the detector choosing between English and French, TinyASR had 13.6 / 12.9 % wrong words, 33.5 % in
+  the meeting, and 337 MB. It took 3 of 391 English windows for French and 11 of 365 French ones for English.
+- Trying an empty window again brought text back for 29 of 158.
+- Silence, soft noise and a tone gave no text in any of 540 windows.
+- With AVX switched off TinyASR needed 0.20 / 0.27 s for a second of speech, at most 2.9 s for one window, with the same
+  accuracy.
 
 Limits of these figures:
 
 - The processors were server processors, faster than a weak laptop. Read the ratios, not the seconds.
-- The memory of Whisper Base includes the Node runtime of the app's speech process; the TinyASR figure does not.
-- The sample is small (about 5 minutes per language and machine), and on one machine Whisper Base was slightly better in
-  English (9.4 against 10.0 %).
-- TinyASR lost passages (27 words in English) where Whisper Base lost none.
-- A processor without AVX was only forced on newer hardware (0.19 / 0.25 s of work for a second of speech). A real old
-  processor, a real weak laptop, macOS, mixed languages in one sentence, a French meeting, vocabulary biasing and the
-  retries for an empty window were not measured there.
+- TinyASR still leaves a piece of speech without text now and then: about 9 % of the English windows and 6 % of the
+  French ones, nearly all shorter than 2.5 seconds, and 20 % in the meeting. In that meeting it lost more words in long
+  passages than Whisper Base, with fewer wrong words in all. On 37 seconds of clear English speech Whisper Base had 2 wrong words of 122 and TinyASR 3.
+- Cohere was not measured again. In an earlier, smaller run of the same kind (52760166767) it had 7.4 / 8.2 % wrong
+  words and 25.9 % in the meeting.
+- A real old processor, a real weak laptop, macOS, mixed languages in one sentence, a French meeting and vocabulary
+  biasing were not measured.
 
 ## When it cannot run
 
