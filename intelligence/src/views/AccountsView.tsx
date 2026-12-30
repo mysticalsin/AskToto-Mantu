@@ -91,18 +91,21 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
       const s = slug(raw)
       return s === account.slug || (nameSlug !== '' && s === nameSlug)
     }
+    // Somebody who now works at another account has left this one; a graph line from an earlier meeting stays.
+    const elsewhere = (raw: string | null | undefined): boolean =>
+      !!raw && data.accounts.some((a) => a.slug !== account.slug && (a.slug === slug(raw) || slug(a.name) === slug(raw)))
     const nextDeals = data.deals.filter(
       (d) => matchesName(d.account) || (linked !== undefined && linked.has(`deal:${d.bid_id}`)),
     )
     const nextPeople = data.people.filter(
-      (p) => matchesName(p.account) || (linked !== undefined && linked.has(`person:${p.slug}`)),
+      (p) => matchesName(p.account) || (linked?.has(`person:${p.slug}`) === true && !elsewhere(p.account)),
     )
     return {
       dealsHere: nextDeals,
       peopleHere: nextPeople,
       decisions: summarizeAccountDecisions(nextDeals),
     }
-  }, [account, data.deals, data.people, linkedEntityIdsByAccount])
+  }, [account, data.accounts, data.deals, data.people, linkedEntityIdsByAccount])
 
   function selectAccount(acctSlug: string) {
     setSelected(acctSlug)
