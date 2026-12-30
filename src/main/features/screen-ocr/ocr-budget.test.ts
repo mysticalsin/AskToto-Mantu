@@ -131,7 +131,7 @@ describe('OCR budget', () => {
         answered = true
         return text
       })
-    // No clock here: a read that blocked would never let these timers run, and the answer comes only after them.
+    // No clock: the reader answers only after these timers, so a read that waited for it on this thread would never end.
     for (let tick = 0; tick < 8; tick++) await new Promise((resolve) => setTimeout(resolve, 1))
     expect(reader.asked).toHaveLength(1)
     expect(answered).toBe(false)

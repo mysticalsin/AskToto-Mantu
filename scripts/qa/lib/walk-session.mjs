@@ -133,6 +133,20 @@ export const placeOf = (label, nth = 0) => `(() => {
 })()`
 
 /**
+ * Looks until two looks in a row give the same place. Text that comes in moves a button in steps. After 40 looks the
+ * press goes ahead and says what it meets.
+ */
+export async function untilStill(look, wait) {
+  let place
+  for (let looks = 0; looks < 40; looks++) {
+    const now = await look()
+    if (now === place) return
+    place = now
+    await wait()
+  }
+}
+
+/**
  * Presses, and presses again when the button had moved away before the click arrived. As a person would, it first waits
  * until the button stands still: a summary being written pushes the buttons under it down for seconds. Gives how often
  * it had moved. When the button still stood there, the press is never repeated: if the app does nothing then, or
@@ -234,16 +248,11 @@ export function walkSession({
       async () => click(await point(label, options)),
       // A press can end the page, which then has no answer.
       () => evaluate('window.__moved').catch(() => null),
-      async () => {
-        let place
-        // Text that comes in moves it in steps. After 20 s the press goes ahead and says what it meets.
-        for (let looks = 0; looks < 40; looks++) {
-          const now = await evaluate(placeOf(label, options?.nth)).catch(() => null)
-          if (now === place) return
-          place = now
-          await sleep(500)
-        }
-      }
+      () =>
+        untilStill(
+          () => evaluate(placeOf(label, options?.nth)).catch(() => null),
+          () => sleep(500)
+        )
     )
     await sleep(600)
   }

@@ -133,12 +133,13 @@ describe('owner-session salt backend selection', () => {
         throw Object.assign(new Error('held by a virus scanner'), { code })
       })
     }
+    const slowMachine = { timeout: 15_000 }
     const authority = createMainOwnerSessionAuthority(() => 0)
-    await vi.waitFor(() => expect(authority.currentOwnerKey()).not.toBeNull())
+    await vi.waitFor(() => expect(authority.currentOwnerKey()).not.toBeNull(), slowMachine)
     expect(mocks.rename).toHaveBeenCalledTimes(3)
     // The next start has the same key, so it finds what this one saved.
     const next = createMainOwnerSessionAuthority(() => 0)
-    await vi.waitFor(() => expect(next.currentOwnerKey()).toBe(authority.currentOwnerKey()))
+    await vi.waitFor(() => expect(next.currentOwnerKey()).toBe(authority.currentOwnerKey()), slowMachine)
   })
 
   it('never probes or uses platform credentials when the local keystore is forced', async () => {

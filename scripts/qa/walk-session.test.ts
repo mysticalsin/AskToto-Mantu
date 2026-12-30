@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { aimAt, placeOf, pressWhereItIs } from './lib/walk-session.mjs'
+import { aimAt, placeOf, pressWhereItIs, untilStill } from './lib/walk-session.mjs'
 
 /** A page with one button of 20 by 20 pixels. */
 function pageWith(label: string) {
@@ -69,6 +69,22 @@ describe('a press on a button that can move', () => {
     expect([await press([undefined, false]), done]).toEqual([0, 1])
     await expect(press([true, true, true, false])).rejects.toThrow('"Stop meeting" had moved away')
     expect(done).toBe(3)
+  })
+
+  it('waits until the button rests, and not for ever', async () => {
+    const looksAt = async (placeAt: (look: number) => string | null): Promise<number> => {
+      let looks = 0
+      await untilStill(
+        async () => placeAt(looks++),
+        async () => {}
+      )
+      return looks
+    }
+    const slide = ['344,361', '344,427', '344,466']
+    expect(await looksAt((look) => slide[look] ?? '344,466')).toBe(4)
+    // Gone is a place too: the press then says that there is nothing to press.
+    expect(await looksAt(() => null)).toBe(2)
+    expect(await looksAt((look) => `344,${look}`)).toBe(40)
   })
 
   it('looks where a button is without touching the page', () => {
