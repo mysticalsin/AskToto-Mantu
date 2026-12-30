@@ -192,6 +192,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
   not sent until you press Send there.
 - Report issue shows whether the logs and the screenshot are switched on.
+- The Report issue window is no longer see-through.
 - A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
 - The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.
 - Meeting Prep 360 says a Monid key is saved, not connected, until a check succeeds, and says when Monid rejects one. A rejected new key is not saved and stays in the field.
