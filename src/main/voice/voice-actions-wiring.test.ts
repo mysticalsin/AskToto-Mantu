@@ -9,6 +9,7 @@ const seen = vi.hoisted(() => ({
   dictionarySubscribers: 0
 }))
 const hostFor = vi.hoisted(() => ({ host: { tag: 'standalone' } as unknown as DictationCaptureHost | null }))
+const heldTurn = vi.hoisted(() => ({ usesParakeet: true }))
 const chromeState = vi.hoisted(() => ({
   minimized: false,
   islandResting: false,
@@ -32,6 +33,7 @@ vi.mock('../features/dictation-capture', () => ({
     seen.platforms.push(platform)
     return hostFor.host
   },
+  standaloneTurnUsesParakeet: async () => heldTurn.usesParakeet,
   createDictationRefiner: () => (text: string) => `refined:${text}`,
   createDictationRescue: () => ({ copy: () => true }),
   // The share is a stand-in with distinct faces, so a test can tell which one each session was given.
@@ -74,6 +76,23 @@ describe('production wiring of voice actions', () => {
     createVoiceActionsRuntime(base)
     expect(seen.deps?.voice?.capture).toEqual({ face: 'voice', of: hostFor.host })
     expect(seen.deps?.dictation?.capture).toBe(hostFor.host)
+  })
+
+  it('loads Parakeet for a held turn only where Parakeet does the turn', async () => {
+    const ensure = vi.fn(async () => undefined)
+    const parakeet = { refreshPresence: async () => true, ensure, release: async () => undefined }
+    createVoiceActionsRuntime({ ...base, parakeet })
+    heldTurn.usesParakeet = false
+    await seen.deps?.parakeet.ensure()
+    expect(ensure).not.toHaveBeenCalled()
+    heldTurn.usesParakeet = true
+    await seen.deps?.parakeet.ensure()
+    expect(ensure).toHaveBeenCalledOnce()
+
+    // Without a window of its own the turn is decoded elsewhere, and nothing changes.
+    hostFor.host = null
+    createVoiceActionsRuntime({ ...base, parakeet })
+    expect(seen.deps?.parakeet).toBe(parakeet)
   })
 
   it('leaves hold-to-talk on the renderer where there is no standalone host, or the caller brought its own dictation host', () => {

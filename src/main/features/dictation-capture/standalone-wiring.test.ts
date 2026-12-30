@@ -32,6 +32,25 @@ function makeDeps(overrides: Partial<StandaloneDictationSpeechDeps> = {}): Stand
 }
 
 describe('standalone dictation speech routing', () => {
+  it('routes to TinyASR, and to Whisper when TinyASR fails', async () => {
+    const whisperFiles = { encoder: '/w/enc', decoder: '/w/dec', tokens: '/w/tok' }
+    const tinyAsrTranscribe = vi.fn(async () => 'tinyasr text')
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: 'tinyasr', asrLanguage: 'auto' }),
+      installedTinyAsr: async () => ({}),
+      tinyAsrTranscribe,
+      bestInstalledWhisperTier: vi.fn(async () => ({ files: whisperFiles }))
+    })
+    expect(await shouldWarmParakeetForDictation(deps)).toBe(false)
+
+    const samples = new Float32Array(1600).fill(0.1)
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('tinyasr text')
+    expect(tinyAsrTranscribe).toHaveBeenCalledWith(samples, { priority: 'dictation', side: 'you', language: 'auto' })
+
+    tinyAsrTranscribe.mockRejectedValueOnce(new Error('the speech library failed'))
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('whisper text')
+  })
+
   it('routes to Cohere Transcribe 2 and skips Parakeet prewarm when Cohere is selected and installed', async () => {
     const cohereFiles = { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' }
     const deps = makeDeps({

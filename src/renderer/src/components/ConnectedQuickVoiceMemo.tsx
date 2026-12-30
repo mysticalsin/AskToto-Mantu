@@ -8,6 +8,7 @@ import {
 import { VOICE_MEMO_MAX_MS, VOICE_MEMO_SEGMENT_MS } from '../lib/bar-speak-audio'
 import { QuickVoiceMemoButton } from './QuickVoiceMemoButton'
 import { isWindows } from '../lib/keys'
+import { sherpaSpeakFeeds } from '../lib/speak-engines'
 
 export interface ConnectedQuickVoiceMemoProps {
   disabled?: boolean
@@ -106,10 +107,7 @@ export function ConnectedQuickVoiceMemo({ disabled = false, onSaved }: Connected
       appleSpeechFeed: !isWindows
         ? (samples, speaker, startedAt, partial) => window.toto.appleSpeechFeed(samples, speaker, startedAt, partial)
         : undefined,
-      whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
-      cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.cohereSherpaFeed(samples, speaker, startedAt, partial, language),
+      ...sherpaSpeakFeeds(),
       onStateChange: (next, msg) => {
         setStatus(next)
         if (next === 'error') {

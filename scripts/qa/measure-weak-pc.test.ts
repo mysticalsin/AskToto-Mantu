@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { tinyAsrFilesFor } from '../../src/shared/tinyasr-packs'
 
 // The specifier is built at run time, so this file type-checks before the modules exist.
 const load = async (name: string): Promise<any> => import(/* @vite-ignore */ `./${name}`)
@@ -148,9 +149,43 @@ describe('a recording both sides hear', () => {
     expect(gone.ready).toBe(false)
     expect(gone.seconds).toBeLessThan(5)
     const source = readFileSync(join(ROOT, 'scripts/qa/measure-weak-pc.mjs'), 'utf8')
-    const waits = source.indexOf('await waitForOwnModel(page, app)')
+    const waits = source.indexOf('await waitForOwnModel(page, app, undefined, details.asrEngine)')
     expect(waits).toBeGreaterThan(0)
     expect(waits).toBeLessThan(source.indexOf('await click(page, BAR)'))
+  })
+
+  it('waits for the TinyASR card of a PC that got TinyASR', async () => {
+    const { waitForOwnModel } = await load('measure-weak-pc.mjs')
+    const states = ['downloading', 'selected']
+    const speechModels = async () => ({
+      cards: [{ id: 'tinyasr-v1', state: states.length > 1 ? states.shift() : states[0] }]
+    })
+    const page = {
+      evaluate: (expression: string) => new Function('window', `return ${expression}`)({ toto: { speechModels } })
+    }
+    expect(await waitForOwnModel(page, { exited: () => false }, 5_000, 'tinyasr')).toMatchObject({ ready: true })
+    expect(states).toEqual(['selected'])
+  })
+
+  it('expects the files a new English computer downloads', async () => {
+    const { TINYASR_FILES } = await load('measure-weak-pc.mjs')
+    const files = tinyAsrFilesFor('auto', 'en-US')
+    expect(TINYASR_FILES).toEqual(Object.fromEntries(files.map((file) => [file.filename, file.bytes])))
+    expect(files.reduce((sum, file) => sum + file.bytes, 0)).toBe(70_291_291)
+  })
+
+  it('fails a weak PC that did not get, run and keep to TinyASR', async () => {
+    const { speechModelProblem, TINYASR_FILES, hardFaults } = await load('measure-weak-pc.mjs')
+    const good = { asrEngine: 'tinyasr', ran: 'tinyasr', bytes: { tinyasr: 70_291_291 }, files: TINYASR_FILES }
+    expect(speechModelProblem(good)).toBeNull()
+    expect(speechModelProblem({ ...good, asrEngine: 'whisper' })).toMatch(/did not get TinyASR/)
+    expect(speechModelProblem({ ...good, ran: 'tinyasr and whisper' })).toMatch(/TinyASR alone/)
+    expect(speechModelProblem({ ...good, files: { ...TINYASR_FILES, 'fr-de.tzf.gz': 1 } })).toMatch(/fr-de/)
+    expect(speechModelProblem({ ...good, files: { ...TINYASR_FILES, 'ja.tzf.gz': 9 } })).toMatch(/ja\.tzf\.gz/)
+    const second = { ...good, bytes: { ...good.bytes, 'whisper-sherpa': 161_000_000 } }
+    expect(speechModelProblem(second)).toMatch(/second speech model.*whisper-sherpa/)
+    const ran = { started: true, crashed: null, limits: null, savedText: 'words', wordsLost: 0 }
+    expect(hardFaults({ ...ran, model: speechModelProblem(second) })).toHaveLength(1)
   })
 
   it('sums the memory of each kind of process', async () => {
@@ -199,6 +234,7 @@ port.emit('message', { data: { type: 'warmup', id: 1 } })
 port.emit('message', { data: { type: 'transcribe', id: 2, files: { kind: 'whisper' }, pcm: new ArrayBuffer(16000 * 4 * 2) } })
 port.emit('message', { data: { type: 'transcribe', id: 3, files: {}, pcm: new ArrayBuffer(16000 * 4) } })
 port.emit('message', { data: { type: 'transcribe', id: 4, pcm: new ArrayBuffer(16000 * 2) } })
+port.emit('message', { data: { type: 'transcribe', id: 5, files: { kind: 'tinyasr' }, pcm: new ArrayBuffer(16000) } })
 setTimeout(() => process.stdout.write('1'), 200)`
     run(code, { METIS_QA_WEAK_PC: '2,4,1.5', METIS_QA_WEAK_PC_LOG: log })
     const rows = readFileSync(log, 'utf8')
@@ -210,7 +246,8 @@ setTimeout(() => process.stdout.write('1'), 200)`
     expect(windows.map((row) => [row.audioMs, row.engine])).toEqual([
       [2000, 'whisper'],
       [1000, 'parakeet'],
-      [500, 'whisper']
+      [500, 'whisper'],
+      [250, 'tinyasr']
     ])
     expect(windows[0].busyMs).toBeGreaterThanOrEqual(20)
     for (const row of windows) expect(Math.abs(Date.now() - row.endedAt)).toBeLessThan(60_000)

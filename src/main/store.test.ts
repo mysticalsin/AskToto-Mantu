@@ -648,12 +648,12 @@ describe('store', () => {
     it.each([
       ['2 cores with 16 GiB', 16, 2],
       ['4 GiB with 8 cores', 4, 8]
-    ] as const)('selects Whisper for a fresh ultra-low-end profile: %s (LISTEN-FR-11)', (_label, ramGiB, cores) => {
+    ] as const)('selects TinyASR for a fresh ultra-low-end profile: %s (LISTEN-FR-11)', (_label, ramGiB, cores) => {
       hardware.totalmem.mockReturnValue(ramGiB * 1024 ** 3)
       hardware.cores.mockReturnValue(cores)
       resetSettingsCacheForTests()
 
-      expect(getSettings().asrEngine).toBe('whisper')
+      expect(getSettings().asrEngine).toBe('tinyasr')
       expect(existsSync(join(userData, 'settings.json'))).toBe(false)
     })
 
@@ -710,12 +710,12 @@ describe('store', () => {
       expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'cohere' })
     })
 
-    it('persists Whisper when a fresh 2-core setup completes', () => {
+    it('persists TinyASR when a fresh 2-core setup completes', () => {
       hardware.cores.mockReturnValue(2)
       resetAsrHardwarePreferenceForTests()
 
-      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('whisper')
-      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'whisper' })
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('tinyasr')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'tinyasr' })
     })
 
     it('does not persist a derived engine on unrelated writes while setup is incomplete', () => {

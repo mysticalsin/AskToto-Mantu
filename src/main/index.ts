@@ -89,6 +89,8 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
+import { fetchChosenSpeechModel } from './lifecycle/speech-models-wiring'
+import { tinyAsrTranscribe } from './tiny-asr'
 import * as commandSpeech from './lifecycle/command-speech-wiring'
 import { formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
 import { askForProfileRecovery, setLockedProfileAside } from './lifecycle/profile-recovery'
@@ -901,10 +903,9 @@ import {
   bestInstalledWhisperTier,
   getWhisperDeviceTierState,
   installRecommendedWhisperTier,
-  maybeAutoInstallBestWhisperForDevice,
   removeWhisperDeviceModels
 } from './whisper-device-provisioner'
-import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
+import { cohereTierIpcDeps } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -2042,8 +2043,7 @@ function initializeImportJobs(): void {
       let highTierVerified = false
       const asrEngine = getSettings().asrEngine
       if (
-        asrEngine !== 'parakeet' &&
-        asrEngine !== 'cohere' &&
+        !['parakeet', 'cohere', 'tinyasr'].includes(asrEngine) &&
         hasHighMemoryWhisperImportHeadroom(memory.totalMemoryBytes, memory.freeMemoryBytes)
       ) {
         try {
@@ -2096,6 +2096,8 @@ function initializeImportJobs(): void {
       }
     },
     probeLanguageName: async (samples) => {
+      // TinyASR detects each window itself and must not fetch Parakeet for a vote.
+      if (getSettings().asrEngine === 'tinyasr') return null
       try {
         await ensureParakeetModel()
         const text = await parakeetTranscribe(samples)
@@ -5756,11 +5758,7 @@ function registerIpc(): void {
     }
     const next = await untilSaved(cur, applySettingsWithSpeakerPolicy(p), notifySettingsChanged)
     speechPackDesktop?.refresh()
-    if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
-      void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
-    } else if (next.asrEngine === 'cohere' && cur.asrEngine !== 'cohere') {
-      void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
-    }
+    fetchChosenSpeechModel(cur, next)
     auditLog('settings.changed', { keys: Object.keys(p) })
     // A confirmed window deletes the meetings the dialog counted now, not at the next launch or interval.
     if (next.transcriptRetentionDays !== cur.transcriptRetentionDays)
@@ -6539,6 +6537,7 @@ function registerIpc(): void {
     removeVoxtral: removeVoxtralModel,
     ...cohereTierIpcDeps,
     cohereSherpaTranscribe,
+    tinyAsrTranscribe,
     bestInstalledTier: bestInstalledWhisperTier,
     whisperSherpaTranscribe,
     getSettings,

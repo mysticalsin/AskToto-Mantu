@@ -150,6 +150,18 @@ jobs:
         displayName: On-device OCR addon (win32-x64)
         condition: and(succeeded(), ne(variables.OCR_CORE_CACHED, 'true'))
 
+      - task: Cache@2
+        displayName: Cache the TinyASR speech addon
+        inputs:
+          key: 'tinyasr-core | win32-x64 | resources/metis/native/tinyasr-core/Cargo.toml | resources/metis/native/tinyasr-core/Cargo.lock | resources/metis/native/tinyasr-core/.cargo/config.toml | resources/metis/native/tinyasr-core/build.rs | resources/metis/native/tinyasr-core/src/** | resources/metis/native/tinyasr-core/SHA256SUMS | resources/metis/native/tinyasr-core/vendor/** | resources/metis/scripts/build-tinyasr-core.mjs'
+          path: $(APP)/native/tinyasr-core/prebuilt
+          cacheHitVar: TINYASR_CORE_CACHED
+
+      - bash: bash scripts/ci/build-tinyasr-core-target.sh win32-x64
+        workingDirectory: $(APP)
+        displayName: TinyASR speech addon (win32-x64)
+        condition: and(succeeded(), ne(variables.TINYASR_CORE_CACHED, 'true'))
+
       - pwsh: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
         displayName: Free disk space
 

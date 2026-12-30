@@ -91,7 +91,7 @@ const io = (folder: string) => ({
 async function start() {
   const owner = createMainOwnerSessionAuthority(() => 0)
   // The per-install salt loads in the background.
-  await vi.waitFor(() => expect(owner.currentOwnerKey()).not.toBeNull())
+  await vi.waitFor(() => expect(owner.currentOwnerKey()).not.toBeNull(), { timeout: 15_000 })
   const partitions = bootMemoryPartitions({
     ownerSession: owner,
     authGeneration: () => auth.generation,

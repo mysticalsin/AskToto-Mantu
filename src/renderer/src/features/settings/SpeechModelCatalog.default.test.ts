@@ -6,9 +6,10 @@ describe('the device default engine follows the automatic choice', () => {
   const of = (ramGB: number, cpuCores: number, locale: string, windows = true): string =>
     buildSpeechHardwareDefaults({ ramGB, cpuCores, locale, windows }).recommendedEngine
 
-  it('is Whisper on 2 cores and 4 GB, also on a Mac', () => {
-    expect(of(4, 2, 'en-US')).toBe('whisper')
-    expect(of(4, 2, 'en-US', false)).toBe('whisper')
+  it('is TinyASR on 2 cores and 4 GB for English or French, also on a Mac, else Whisper', () => {
+    expect(of(4, 2, 'en-US')).toBe('tinyasr')
+    expect(of(4, 2, 'fr-FR', false)).toBe('tinyasr')
+    expect(of(4, 2, 'es-ES')).toBe('whisper')
   })
 
   it('is Cohere on 4 cores and 8 GB for English or French, else Whisper', () => {

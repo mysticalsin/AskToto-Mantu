@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SpeechModelAction, SpeechModelCard, SpeechModelsReply } from '@shared/speech-model-cards'
 import type { SpeechModelProblem } from '@shared/speech-model-choice'
-import type { SpeechModelId } from '@shared/speech-model-table'
+import type { SpeechModelEngine, SpeechModelId, SpeechModelRow } from '@shared/speech-model-table'
 import { formatWhisperTierSize } from '@shared/whisper-device-tier'
 import { TextButton } from '../../components/ui'
 import { dispatchSpeechTierChanged } from './speech-tier-store'
@@ -14,7 +14,14 @@ export const WARNINGS: Readonly<Record<SpeechModelProblem, string>> = {
   'free-memory': 'May slow this computer down',
   disk: 'Not enough free disk space',
   'language-detection': 'Choose a language: this model cannot detect it',
-  language: 'Does not cover your language'
+  language: 'Does not cover your language',
+  component: 'Cannot run on this computer.'
+}
+
+/** A card's warning. Whisper is named only where it does this model's meetings. */
+export function warningOf(card: Pick<SpeechModelCard, 'problem' | 'whisperStandsIn'>): string | undefined {
+  if (!card.problem) return undefined
+  return card.whisperStandsIn ? `${WARNINGS[card.problem]} Whisper does the meetings.` : WARNINGS[card.problem]
 }
 
 function status(card: SpeechModelCard): string {
@@ -37,6 +44,12 @@ function status(card: SpeechModelCard): string {
     case 'blocked':
       return 'Your organization manages this'
   }
+}
+
+/** Codes read as a list up to about two lines; beyond that the count says more. */
+function coverage(languages: SpeechModelRow['languages']): string {
+  if (languages === 'all') return 'All languages'
+  return languages.length > 30 ? `${languages.length} languages` : languages.join(', ').toUpperCase()
 }
 
 const ACTIONS: Readonly<Record<SpeechModelCard['state'], readonly (readonly [string, SpeechModelAction])[]>> = {
@@ -77,9 +90,9 @@ export function SpeechModelCardList({
               {card.picked ? ' · Picked for this computer' : ''}
             </span>
             <span>
-              {status(card)} · {card.languages === 'all' ? 'All languages' : card.languages.join(', ').toUpperCase()}
+              {status(card)} · {coverage(card.languages)}
             </span>
-            {card.problem ? <span>{WARNINGS[card.problem]}</span> : null}
+            {card.problem ? <span>{warningOf(card)}</span> : null}
           </div>
           <div className="flex gap-2">
             {card.update && card.state !== 'downloading' ? (
@@ -88,6 +101,8 @@ export function SpeechModelCardList({
             {ACTIONS[card.state]
               // Parakeet ships or downloads as its own pack: it is not removed from here.
               .filter(([, action]) => action !== 'remove' || card.id !== 'parakeet-v3')
+              // Nothing to fetch or use where it cannot run; its files can still be removed.
+              .filter(([, action]) => card.problem !== 'component' || (action !== 'download' && action !== 'use'))
               .map(([label, action]) => (
                 <TextButton key={action} onClick={() => onAction(action, card)}>
                   {action === 'remove' && removing === card.id ? 'Confirm removal' : label}
@@ -108,7 +123,7 @@ export function SpeechModelCards({
   choice
 }: {
   /** Saves the engine through Settings too, so this window redraws. */
-  onUse: (engine: 'whisper' | 'cohere' | 'parakeet') => void
+  onUse: (engine: SpeechModelEngine) => void
   /** The settings that decide which card is in use: a change asks main at once, not at the next poll. */
   choice?: string
   /** Main's answer, for the rest of the page. */
@@ -126,7 +141,7 @@ export function SpeechModelCards({
         const used = request?.action === 'use' && reply.cards.find((card) => card.id === request.id)
         // Not only 'in-use': under cloud speech or a pinned language another state holds, and the choice is saved.
         if (used && ['in-use', 'selected', 'ready', 'included'].includes(used.state)) {
-          use.current(used.id.split('-')[0] as 'whisper' | 'cohere' | 'parakeet')
+          use.current(used.id.split('-')[0] as SpeechModelEngine)
         }
       })
       .catch(() => undefined)

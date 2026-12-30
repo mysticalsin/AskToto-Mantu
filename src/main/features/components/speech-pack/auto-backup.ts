@@ -43,12 +43,12 @@ export function shouldArmAutoBackup(contract: PackageRuntimeContract): boolean {
 type SpeechHardware = { totalMemoryBytes: number; availableMemoryBytes: number; cpuCount: number }
 
 /**
- * A PC too weak for the Parakeet default (the fresh-setup tier rules) with Whisper or Cohere selected. It should not
+ * A PC too weak for the Parakeet default (the fresh-setup tier rules) with Whisper, Cohere or TinyASR selected. It should not
  * run two model downloads at once, so the backup waits for that engine's own model.
  */
 export function speechBackupWaitsForEngineModel(engine: string, hardware: SpeechHardware): boolean {
   const weak = preferredFreshAsrEngine(hardware.totalMemoryBytes, hardware.cpuCount) !== 'parakeet'
-  return (engine === 'whisper' || engine === 'cohere') && weak
+  return (engine === 'whisper' || engine === 'cohere' || engine === 'tinyasr') && weak
 }
 
 /** On the managed cloud route the engine's own model never downloads, so waiting for it would never end. */

@@ -12,6 +12,7 @@ import { getSettings } from '../store'
 import { noteAutomaticEngine, readSpeechSpeed, stepDownIfSlow } from './speech-models-wiring'
 import { atomicSavedWrite } from '../infra/storage/atomic-saved-write'
 import { bestInstalledWhisperTier } from '../whisper-device-provisioner'
+import { installedTinyAsr, TINYASR_MODEL_ID, tinyAsrTranscribe } from '../tiny-asr'
 
 const recordPath = (): string => join(app.getPath('userData'), 'speech-speed.json')
 
@@ -30,6 +31,11 @@ async function installedLiveModel(): ReturnType<SpeechSpeedCheckDeps['liveModel'
     return (
       tier && { modelId: tier.tier.id, transcribe: (s) => cohereSherpaTranscribe(s, tier.files, { language: 'en' }) }
     )
+  }
+  if (engine === 'tinyasr') {
+    const language = settings.asrLanguage || 'auto'
+    if (!(await installedTinyAsr(language))) return null
+    return { modelId: TINYASR_MODEL_ID, transcribe: (s) => tinyAsrTranscribe(s, { language }) }
   }
   if (engine !== 'parakeet' || !(await parakeetModelReady())) return null
   return { modelId: 'parakeet-v3', transcribe: (s) => parakeetTranscribe(s) }

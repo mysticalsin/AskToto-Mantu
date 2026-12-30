@@ -53,10 +53,37 @@ function harness(over: Partial<SpeechModelLibraryDeps> = {}) {
 describe('the models a person can download themselves', () => {
   it('lists every model, marks the one picked for this PC and warns about a slow one', async () => {
     const h = harness()
-    expect((await h.library.list()).map((c) => c.id)).toHaveLength(5)
+    expect((await h.library.list()).map((c) => c.id)).toHaveLength(6)
     expect((await h.card('cohere-transcribe-2-nano')).picked).toBe(true)
     expect((await h.card('parakeet-v3')).problem).toBeDefined()
     expect((await h.card('whisper-turbo')).state).toBe('not-downloaded')
+  })
+
+  it('shows a model whose engine cannot run here as such, with Whisper in use instead', async () => {
+    let works = true
+    const h = harness({
+      settings: () => ({ asrEngine: 'tinyasr', asrLanguage: 'auto' }),
+      runnable: async (row) => works || row.engine !== 'tinyasr'
+    })
+    await h.library.act('download', 'tinyasr-v1')
+    await h.library.finished('tinyasr-v1')
+    works = false
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(async () => expect((await h.card('whisper-base')).state).toBe('in-use'))
+    await vi.waitFor(async () => expect((await h.card('tinyasr-v1')).state).toBe('selected'))
+    expect((await h.card('tinyasr-v1')).problem).toBe('component')
+    expect((await h.card('tinyasr-v1')).whisperStandsIn).toBe(true)
+    // The size is that of the files the meeting language needs.
+    expect((await h.card('tinyasr-v1')).downloadBytes).toBe(BODY.length)
+  })
+
+  it('downloads nothing for a model that cannot run here, and names Whisper only for the chosen one', async () => {
+    const h = harness({ runnable: async (row) => row.engine !== 'tinyasr' })
+    await h.library.act('download', 'tinyasr-v1')
+    await h.library.finished('tinyasr-v1')
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect((await h.card('tinyasr-v1')).state).toBe('not-downloaded')
+    expect((await h.card('tinyasr-v1')).whisperStandsIn).toBeUndefined()
   })
 
   it('downloads, uses and removes the model the person asked for', async () => {
@@ -253,5 +280,27 @@ describe('"Try again" after a download the app started by itself was cut', () =>
     await h.library.finished('whisper-turbo')
     expect(h.fetchImpl).toHaveBeenCalled()
     expect(existsSync(join(dir, 'model.onnx.partial'))).toBe(true)
+  })
+})
+
+describe('a model whose files follow the meeting language', () => {
+  it('fetches the files asked for while it was still downloading others', async () => {
+    const sha256 = createHash('sha256').update(BODY).digest('hex')
+    const named = (filename: string) => ({ filename, bytes: BODY.length, sha256 })
+    let language = 'first'
+    const root = mkdtempSync(join(tmpdir(), 'metis-models-'))
+    roots.push(root)
+    const h = harness({
+      tier: (row) =>
+        row.engine === 'tinyasr'
+          ? { root, baseUrl: `https://huggingface.co/x/resolve/${'a'.repeat(40)}`, files: [named(`${language}.bin`)] }
+          : null
+    })
+    await h.library.act('download', 'tinyasr-v1')
+    language = 'second'
+    await h.library.act('download', 'tinyasr-v1')
+    await h.library.finished('tinyasr-v1')
+    expect(existsSync(join(root, 'tinyasr-v1', 'first.bin'))).toBe(true)
+    expect(existsSync(join(root, 'tinyasr-v1', 'second.bin'))).toBe(true)
   })
 })

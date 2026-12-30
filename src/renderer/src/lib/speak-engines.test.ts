@@ -18,3 +18,25 @@ describe('dictation', () => {
     expect(whisperSherpaFeed).not.toHaveBeenCalled()
   })
 })
+
+describe('dictation with TinyASR', () => {
+  // Too short for the knock filter to judge: it counts as speech.
+  const speech = new Float32Array(800).fill(0.2)
+  const order = (language: string): string[] =>
+    speechEngines(
+      {
+        getAsrBackend: () => 'tinyasr',
+        getLanguage: () => language,
+        tinyAsrFeed: async () => '',
+        whisperSherpaFeed: async () => ''
+      },
+      speech,
+      0,
+      false
+    ).map((engine) => engine.id)
+
+  it('asks TinyASR first, and Whisper first for a language it does not know', () => {
+    expect(order('auto')).toEqual(['tinyasr', 'whisper'])
+    expect(order('Welsh')).toEqual(['whisper'])
+  })
+})

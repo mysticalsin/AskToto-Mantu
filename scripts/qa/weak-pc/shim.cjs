@@ -50,7 +50,7 @@ if (spec) {
           : (event) => {
               const data = event?.data ?? event
               if (data?.type === 'transcribe' && data.pcm) {
-                // 16 kHz Float32 mono. The model files of Whisper and Cohere carry their kind, those of Parakeet none.
+                // 16 kHz Float32 mono. The model files of TinyASR, Whisper and Cohere carry their kind, those of Parakeet none.
                 // The helper for imports is sent no files: it only runs Whisper.
                 waiting.set(data.id, {
                   at: performance.now(),

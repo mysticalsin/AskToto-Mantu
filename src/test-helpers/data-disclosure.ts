@@ -623,6 +623,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'voxtral-audio',
       'whisper-sherpa',
       'cohere-sherpa',
+      'tinyasr',
       'managed-node',
       'managed-cli',
       'vcredist',
@@ -633,6 +634,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'speech-speed.json'
     ],
     evidence: [
+      'src/shared/tinyasr-packs',
       'src/main/speech-pack-bootstrap',
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',

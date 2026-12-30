@@ -1,11 +1,12 @@
 export interface RecognizerStatus {
-  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
+  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'
   model:
     | 'whisper-base'
     | 'whisper-large-v3-turbo'
     | 'parakeet'
     | 'apple-speech'
     | 'cohere-transcribe-2-nano'
+    | 'tinyasr-v1'
     | 'cloud-stt'
     | null
   /** Effective engine behavior, which can differ from the user's requested language. */
@@ -33,11 +34,16 @@ export function recognizerStatusFor(
           ? 'apple-speech'
           : engine === 'cohere'
             ? 'cohere-transcribe-2-nano'
-            : 'cloud-stt'
+            : engine === 'tinyasr'
+              ? 'tinyasr-v1'
+              : 'cloud-stt'
   const requestedLanguage = language === 'auto' ? null : language
   // Parakeet's live recognizer auto-detects regardless of the configured preference. Keep the preference
   // separately for supportability, but never present it as an engine-enforced language.
   if (engine === 'parakeet') return { engine, model, languageMode: 'engine-auto', language: null, requestedLanguage }
+  // TinyASR on 'auto' decides per window and per side of the call.
+  if (engine === 'tinyasr' && language === 'auto')
+    return { engine, model, languageMode: 'engine-auto', language: null, requestedLanguage }
   return language !== 'auto'
     ? { engine, model, languageMode: 'explicit', language, requestedLanguage }
     : pinnedLanguage
@@ -59,7 +65,7 @@ export function statusAfterLanguageChange(
   if (cloudLive) return current
   if (current?.engine !== engine) return recognizerStatusFor(engine, null, language, null)
   const requestedLanguage = language === 'auto' ? null : language
-  return engine === 'parakeet'
+  return engine === 'parakeet' || (engine === 'tinyasr' && language === 'auto')
     ? { ...current, languageMode: 'engine-auto', language: null, requestedLanguage }
     : {
         ...current,

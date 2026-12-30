@@ -10,10 +10,11 @@ import { ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 import { holdFeedsUntil } from './listen-parakeet-window'
+import { readTinyAsrCard, tinyAsrOnDisk } from './listen-tinyasr'
 import { MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
 
 /** Engines Listen can start with. */
-export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
+export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'
 
 export type StartEngineGate =
   | { ok: true; engine: ListenStartEngine }
@@ -37,7 +38,7 @@ interface StartPreflightDeps {
   whisperRuntimeAvailable(): boolean
   parakeetReady(): Promise<boolean>
   /** False only when the preferred engine's model is known to be absent. */
-  modelReady?(engine: 'whisper' | 'cohere'): Promise<boolean>
+  modelReady?(engine: 'whisper' | 'cohere' | 'tinyasr'): Promise<boolean>
   /** Whether the on-device backup understands the pinned speech language. */
   parakeetCovers?(language: string): Promise<boolean>
 }
@@ -65,6 +66,10 @@ const defaultPreflightDeps: StartPreflightDeps = {
   modelReady: async (engine) => {
     // Without the sherpa boot the web worker may run a bundled Whisper the tier state does not list.
     if (engine === 'whisper' && !hasWhisperSherpaBoot()) return true
+    if (engine === 'tinyasr') {
+      const card = await readTinyAsrCard()
+      return !card || tinyAsrOnDisk(card)
+    }
     const state = await preflightBridge()?.whisperTierState?.()
     return (engine === 'cohere' ? state?.cohere?.ready : state?.ready) !== false
   },
@@ -85,9 +90,9 @@ export async function gateStartEngine(
 ): Promise<StartEngineGate & { note: string | null }> {
   const gate = resolveStartEngine(requested, resolveEnterpriseLiveProfile(enterpriseLive ?? {}), cloudSttProvider)
   const kept = { ...gate, note: null }
-  if (!gate.ok || (gate.engine !== 'whisper' && gate.engine !== 'cohere')) return kept
+  if (!gate.ok || (gate.engine !== 'whisper' && gate.engine !== 'cohere' && gate.engine !== 'tinyasr')) return kept
   let note = RUNTIME_FALLBACK_NOTE
-  if (gate.engine === 'cohere' || deps.whisperRuntimeAvailable()) {
+  if (gate.engine !== 'whisper' || deps.whisperRuntimeAvailable()) {
     // Listen starts with a ready model rather than waiting for the preferred one to download.
     const usable = (await deps.modelReady?.(gate.engine).catch(() => true)) ?? true
     if (usable || !((await deps.parakeetCovers?.(language).catch(() => false)) ?? true)) return kept

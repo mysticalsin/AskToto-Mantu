@@ -5,9 +5,9 @@ Status: built (2026-12-24). The model cards and their states are in `SPEECH-MODE
 ## What the page shows
 
 "Speech & Audio models": one summary line naming the computer and the engine Métis picks for it, one card per speech
-engine (Parakeet, Whisper, Cohere, Apple Speech) with "Device default" and "Selected" or "In use", and "Use device
+engine (Parakeet, Whisper, Cohere, TinyASR, Apple Speech) with "Device default" and "Selected" or "In use", and "Use device
 default" when the selected engine differs. Apple Speech is built into macOS and is disabled on Windows. The other
-three are downloaded at onboarding, when a person picks one, or when one is needed; a full installer ships Parakeet.
+four are downloaded at onboarding, when a person picks one, or when one is needed; a full installer ships Parakeet.
 The "Speech on this computer" cards on the same page download and remove them.
 
 Summary line: "{class} device ({RAM} GB RAM · {cores} cores) · Default: {engine}".
@@ -27,6 +27,7 @@ use can carry it.
 | Whisper | downloading / installed / not installed | Downloading (%) / Installed offline / Auto-sized to your computer |
 | Cohere | cannot run here | switched off, with the reason |
 | Cohere | downloading / installed / not installed | Downloading (%) / Installed offline / Downloads when you choose it |
+| TinyASR | the card says who makes it and its licence | Telegram, Apache-2.0 ([TINYASR-ENGINE.md](TINYASR-ENGINE.md)) |
 | Apple Speech | Windows | switched off, Only on a Mac |
 | "Transcription engine" list | Cohere cannot run here | the Cohere entry is switched off, "not available on this computer" |
 | "Speech on this computer" | the model a meeting would run | In use |
@@ -58,7 +59,7 @@ the summary line, so it offered a model nobody could download.
 
 ## What stays
 
-- The four engine cards, the summary line and "Use device default".
+- The five engine cards, the summary line and "Use device default".
 - The Voxtral card, only for files already on the computer, so they can be removed.
 - The S1 model facts in `src/shared/speech-hardware-tier.ts`. No screen reads them.
 - The `localLlm` settings shape, so an old `settings.json` still parses.

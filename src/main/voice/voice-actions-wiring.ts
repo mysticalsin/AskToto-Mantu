@@ -8,7 +8,8 @@ import {
   createDictationRefiner,
   createDictationRescue,
   createStandaloneDictationCapture,
-  shareCaptureHost
+  shareCaptureHost,
+  standaloneTurnUsesParakeet
 } from '../features/dictation-capture'
 import { createDictationTermCache } from '../features/dictation-capture/dictation-term-cache'
 import type { DictationVocabularyEntry } from '../features/dictation-capture/term-source'
@@ -25,9 +26,11 @@ export { createCommandMicAvailability } from './voice-actions-runtime'
 function loadDictionary(): Promise<readonly DictationVocabularyEntry[]> {
   const memory = currentDictationMemory()
   if (!memory) return Promise.resolve([])
-  return memory.dictionaryList().then((list) =>
-    list.status === 'ok' ? list.entries.map((entry) => ({ heard: entry.heard, preferred: entry.preferred })) : []
-  )
+  return memory
+    .dictionaryList()
+    .then((list) =>
+      list.status === 'ok' ? list.entries.map((entry) => ({ heard: entry.heard, preferred: entry.preferred })) : []
+    )
 }
 
 export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceActionsRuntime {
@@ -38,8 +41,14 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
   const own = deps.dictation?.capture ? null : createStandaloneDictationCapture(deps.platform)
   const shared = own ? shareCaptureHost(own) : null
   const capture = deps.dictation?.capture ?? shared?.dictation ?? undefined
+  // That window's turns are decoded by the chosen model, and the speech process holds one model at a time: loading
+  // Parakeet for a turn it does not do would push the chosen one out, at every press of the key.
+  const ensure = async (): Promise<void> => {
+    if (await standaloneTurnUsesParakeet()) await deps.parakeet.ensure()
+  }
   return createRuntime({
     ...deps,
+    parakeet: own ? { ...deps.parakeet, ensure } : deps.parakeet,
     windowShown:
       deps.windowShown ??
       (() => {

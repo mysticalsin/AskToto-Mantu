@@ -37,3 +37,24 @@ describe('the speech model cards', () => {
     for (const text of texts) expect(render(over)).toContain(text)
   })
 })
+
+describe('a model with a long list of languages', () => {
+  it('gives the count instead of seventy codes', () => {
+    const many = Array.from({ length: 73 }, (_, i) => `x${i}`)
+    expect(render({ id: 'tinyasr-v1', label: 'TinyASR', languages: many })).toContain('73 languages')
+    expect(render({ languages: ['en', 'fr'] })).toContain('EN, FR')
+  })
+})
+
+describe('a model that cannot run on this computer', () => {
+  it('offers no download and names Whisper only for the chosen engine', () => {
+    const other = render({ id: 'tinyasr-v1', problem: 'component' })
+    expect(other).toContain('Cannot run on this computer.')
+    expect(other).not.toContain('Whisper does the meetings.')
+    expect(other).not.toContain('Download</')
+    const chosen = render({ id: 'tinyasr-v1', problem: 'component', state: 'ready', whisperStandsIn: true })
+    expect(chosen).toContain('Whisper does the meetings.')
+    expect(chosen).toContain('Remove')
+    expect(chosen).not.toContain('>Use<')
+  })
+})

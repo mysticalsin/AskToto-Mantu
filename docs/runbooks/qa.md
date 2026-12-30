@@ -41,7 +41,9 @@ Every step starts the app at normal priority, as a click does. GitHub runs its o
 it; the weak PC step fails when the app did not get normal priority.
 
 The weak PC step waits for the speech model that belongs to the PC before it presses Start, for three minutes at most;
-when the model is still missing then, the report says so. It names the engine that ran in the meeting. With the full
+when the model is still missing then, the report says so. It names the engine that ran in the meeting. A weak PC gets
+TinyASR: the step fails when it got another engine, when the four TinyASR files (70,291,291 bytes) are not there, or
+when a second speech model was downloaded. With the full
 installer, a meeting that starts before this model is there runs on Parakeet, which the installer carries. On such a PC
 that takes about 0.4 GB more memory, so its figures must not be compared with the others. Once a meeting is saved, the full
 installer listens to its recording a second time with Parakeet. The report shows that work apart: W1 holds only the meeting

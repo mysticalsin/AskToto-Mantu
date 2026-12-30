@@ -10,7 +10,8 @@ import {
   captureHealthForTrack,
   micSelectionOutcome,
   type CaptureDegraded,
-  type CaptureHealth
+  type CaptureHealth,
+  type ListenCaptureEngine
 } from './listen-capture-state'
 import { frameIsAudible, type ListenMicCapture } from './listen-audio-channels'
 import { acquireLoopback } from './listen-audio-recovery'
@@ -43,7 +44,8 @@ import {
 } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 import { createTurnPreview } from './listen-turn-preview'
-import { dispatchCohereSherpaWindow, hasCohereSherpaFeed } from './listen-cohere-sherpa'
+import { cohereWindowLanguage, dispatchCohereSherpaWindow, hasCohereSherpaFeed } from './listen-cohere-sherpa'
+import { dispatchTinyAsrWindow, fallbackReason, hasTinyAsrFeed, tinyAsrCovers } from './listen-tinyasr'
 import {
   bootWhisperSherpaSession,
   dispatchWhisperSherpaWindow,
@@ -79,7 +81,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: ListenCaptureEngine }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudCaptureIdRef = getHost().cloudCaptureIdRef
   const cloudSttPushesRef = getHost().cloudSttPushesRef
@@ -300,6 +302,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       return
     }
 
+    // A language chosen during the meeting that TinyASR does not know goes to Whisper before a window is taken.
+    if (engineRef.current === 'tinyasr' && !tinyAsrCovers(asrLanguageRef.current)) return fallBackToWhisper()
+
     preview.settle()
     if (themDegradedRef) dropHeldCloudAudio(queue.current, themDegradedRef)
     syncAdmittedEpoch(queue, sessionEpochRef.current)
@@ -423,18 +428,15 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         })
       return
     }
-    if (engineRef.current === 'cohere' && hasCohereSherpaFeed()) {
-      const osLocale = typeof navigator === 'undefined' ? '' : navigator.language
-      const cohereFallback =
-        asrLanguageRef?.current === 'auto' && !pinnedLangRef?.current
-          ? (resolveFrenchLanguageHint({ session: asrLanguageRef?.current, osLocale }) ?? 'auto')
-          : null
-      dispatchCohereSherpaWindow({
+    const tiny = engineRef.current === 'tinyasr'
+    if (tiny ? hasTinyAsrFeed() : engineRef.current === 'cohere' && hasCohereSherpaFeed()) {
+      ;(tiny ? dispatchTinyAsrWindow : dispatchCohereSherpaWindow)({
         audio: job.audio,
         speaker: job.speaker,
         startedAt: job.startedAt,
         partial: job.partial,
-        language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? cohereFallback),
+        // Never a pin for TinyASR: it hears each side of the call by itself, and a pin is one language for both.
+        language: tiny ? asrLanguageRef.current : cohereWindowLanguage(asrLanguageRef?.current, pinnedLangRef?.current),
         jobEpoch,
         currentEpoch: () => sessionEpochRef.current,
         clearProvisional,
@@ -530,7 +532,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const fallBackToWhisper = (): void => {
     if (engineRef.current === 'cloud') return
 
-    if (engineRef.current !== 'parakeet' && engineRef.current !== 'apple' && engineRef.current !== 'cohere') return
+    if (!['parakeet', 'apple', 'cohere', 'tinyasr'].includes(engineRef.current)) return
     const epoch = sessionEpochRef.current
     const failedEngine = engineRef.current
     const gate = whisperFallbackGate(enterpriseLiveRef.current)
@@ -545,9 +547,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     engineRef.current = 'whisper'
     setReadyNow(false)
     parakeetFailures.current = 0
-    const failedLabel =
-      failedEngine === 'apple' ? 'Apple Speech' : failedEngine === 'cohere' ? 'Cohere Transcribe 2' : 'Parakeet'
-    onFallbackRef.current?.(`${failedLabel} failed repeatedly`)
+    onFallbackRef.current?.(fallbackReason(failedEngine, asrLanguageRef.current))
     // Keep fallback silent; onEngineFallback records its Settings footnote.
     setState((s) => ({ ...s, loading: true }))
     if (hasWhisperSherpaBoot()) {

@@ -25,6 +25,8 @@ import {
 } from './parakeet-decode-config'
 import { parakeetDecodeConfig } from './parakeet-hotwords'
 import { computeSherpaEmbeddingInProcess, warmupSherpaEmbeddingInProcess } from './speaker-embed-sherpa'
+import { createTinyAsrEngine, type TinyAsrNative, type TinyAsrSpeech } from './tiny-asr-host-engine'
+import type { TinyAsrModelFiles } from '../shared/tinyasr-packs'
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
@@ -87,7 +89,12 @@ function rmsOf(samples: Float32Array): number {
   return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
 }
 
-type ModelFiles = ParakeetModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles
+type SherpaFiles = ParakeetModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles
+type ModelFiles = SherpaFiles | TinyAsrModelFiles
+
+function isTinyAsrFiles(files: ModelFiles): files is TinyAsrModelFiles {
+  return 'kind' in files && files.kind === 'tinyasr'
+}
 
 function isWhisperFiles(files: ModelFiles): files is WhisperSherpaModelFiles {
   return 'kind' in files && files.kind === 'whisper'
@@ -102,7 +109,7 @@ type HostRequest =
   | { type: 'probe'; id: string }
   | { type: 'speaker-warmup'; id: string; model: string }
   | { type: 'speaker-embed'; id: string; model: string; pcm: ArrayBuffer }
-  | { type: 'warmup'; id: string; files: ModelFiles; vocabulary?: string[]; language?: string }
+  | { type: 'warmup'; id: string; files: ModelFiles; vocabulary?: string[]; language?: string; speech?: TinyAsrSpeech }
   | {
       type: 'transcribe'
       id: string
@@ -111,6 +118,7 @@ type HostRequest =
       vocabulary?: string[]
       language?: string
       priority?: string
+      speech?: TinyAsrSpeech
     }
 
 export interface ParakeetHostPort {
@@ -121,6 +129,7 @@ export interface ParakeetHostPort {
 
 interface HostDependencies {
   loadSherpa?: () => any
+  loadTinyAsr?: () => TinyAsrNative
   logError?: (...args: unknown[]) => void
 }
 
@@ -138,6 +147,17 @@ function errorMessage(error: unknown): string {
 function validFiles(value: unknown): value is ModelFiles {
   if (!value || typeof value !== 'object') return false
   const record = value as Record<string, unknown>
+  const isPath = (file: unknown): boolean => typeof file === 'string' && file.length > 0
+  if (record.kind === 'tinyasr') {
+    const packs = record.packs as TinyAsrModelFiles['packs']
+    return (
+      Array.isArray(packs) &&
+      packs.length > 0 &&
+      packs.every((pack) => isPath(pack?.path) && Array.isArray(pack.languages)) &&
+      (record.detector === null || isPath(record.detector)) &&
+      isPath(record.voiceDetector)
+    )
+  }
   if (record.kind === 'whisper' || record.kind === 'cohere') {
     return [record.encoder, record.decoder, record.tokens].every((file) => typeof file === 'string' && file.length > 0)
   }
@@ -149,6 +169,7 @@ function validFiles(value: unknown): value is ModelFiles {
 export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDependencies = {}): void {
   const loadSherpa = dependencies.loadSherpa ?? defaultLoadSherpa
   const logError = dependencies.logError ?? console.error
+  const tinyAsr = createTinyAsrEngine(dependencies.loadTinyAsr)
   let sherpa: any | undefined
   let recognizer: any | null = null
   let recognizerKey: string | null = null
@@ -179,7 +200,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
   }
 
-  function getRecognizer(files: ModelFiles, decodingMethod: 'greedy_search', language?: string): any {
+  function getRecognizer(files: SherpaFiles, decodingMethod: 'greedy_search', language?: string): any {
     if (isCohereFiles(files)) {
       const isoLang = cohereIsoLanguageCode(language ?? files.language)
       // Include language in the host key: sherpa-onnx-node has no native free() for OfflineRecognizer,
@@ -299,12 +320,16 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         throw new Error('Invalid Parakeet request.')
       }
       const vocabulary = requestVocabulary(request)
+      const files = request.files
+      const speech = (request as Partial<{ speech: TinyAsrSpeech }>).speech
+      if (isTinyAsrFiles(files) && !speech?.candidates?.length) throw new Error('Invalid Parakeet request.')
       const decodingMethod =
-        isWhisperFiles(request.files) || isCohereFiles(request.files)
+        isTinyAsrFiles(files) || isWhisperFiles(files) || isCohereFiles(files)
           ? ('greedy_search' as const)
-          : (await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)).decodingMethod
+          : (await parakeetDecodeConfig(files.tokens, vocabulary, request.language)).decodingMethod
       if (request.type === 'warmup') {
-        getRecognizer(request.files, decodingMethod, request.language)
+        if (isTinyAsrFiles(files)) await tinyAsr.warm(files, speech!)
+        else getRecognizer(files, decodingMethod, request.language)
         port.postMessage({ type: 'result', id: request.id })
         return
       }
@@ -317,7 +342,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       for (const sample of samples) {
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
-      const rec = getRecognizer(request.files, decodingMethod, request.language)
+      const tiny = isTinyAsrFiles(files)
+      const rec = isTinyAsrFiles(files)
+        ? await tinyAsr.recognizer(files, speech!, samples, vocabulary)
+        : getRecognizer(files, decodingMethod, request.language)
       const decode = async (input: Float32Array): Promise<string> => {
         const stream = rec.createStream()
         stream.acceptWaveform({ samples: input, sampleRate: SAMPLE_RATE })
@@ -328,16 +356,17 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       // Gate before the tail pad. A pad of zeros would look like a quiet bed and skip a loud one.
       // A quiet bed returns the same buffer, so clean windows stay byte-identical into the decoder.
       const prepared = applyAsrNoiseFront(samples)
-      const withTail = new Float32Array(prepared.length + TAIL_PAD_SAMPLES)
+      // TinyASR hears the window as it is: it was measured without added silence and does its own retry.
+      const withTail = new Float32Array(prepared.length + (tiny ? 0 : TAIL_PAD_SAMPLES))
       withTail.set(prepared)
       let text = await decode(withTail)
-      if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
+      if (!tiny && text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
         // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
         const padded = new Float32Array(prepared.length + RETRY_PAD_SAMPLES)
         padded.set(prepared)
         text = await decode(padded)
       }
-      if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
+      if (!tiny && text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
         for (const seconds of HEAD_TRIMS_SEC) {
           const trimmed = prepared.subarray(Math.round(SAMPLE_RATE * seconds))
           const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)

@@ -20,14 +20,14 @@ export interface CommandSpeechAvailabilityInput {
    * waiting for space) is not.
    */
   readonly parakeetBackup?: 'ready' | 'downloading' | 'unavailable' | 'not-applicable'
-  /** The cached, last-known presence of the selected Cohere or Whisper model. */
+  /** The cached, last-known presence of the selected Cohere, TinyASR or Whisper model. */
   readonly coherePresent?: boolean
 }
 
 export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput): CommandMicAvailabilityResult {
   if (!input.authenticated) return { ok: false, reason: 'unauthorized' }
   if (!input.localSpeechAllowed) return { ok: false, reason: 'policy_blocked' }
-  if ((input.asrEngine === 'cohere' || input.asrEngine === 'whisper') && input.coherePresent) return { ok: true }
+  if (['cohere', 'tinyasr', 'whisper'].includes(input.asrEngine) && input.coherePresent) return { ok: true }
   const backup = input.parakeetBackup ?? 'not-applicable'
   if (backup === 'ready') return { ok: true }
   if (backup === 'downloading') return { ok: false, reason: 'model_downloading' }
@@ -35,7 +35,7 @@ export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput)
   // Full packages fetch the Parakeet model on demand.
   if (input.parakeetPresent) return { ok: true }
   if (input.asrEngine === 'parakeet') return { ok: true }
-  if (input.asrEngine === 'cohere' && input.coherePresent !== false) return { ok: true }
+  if (['cohere', 'tinyasr'].includes(input.asrEngine) && input.coherePresent !== false) return { ok: true }
   return { ok: false, reason: 'unsupported_engine' }
 }
 

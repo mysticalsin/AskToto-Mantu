@@ -188,3 +188,44 @@ describe('the row says why the engine model cannot be had', () => {
     ).toBe('Your organization blocked the speech model download. Ask your administrator.')
   })
 })
+
+describe('set-up with TinyASR selected', () => {
+  const card = (state: 'downloading' | 'ready' | 'failed', error?: string) => ({
+    id: 'tinyasr-v1' as const,
+    label: 'TinyASR',
+    downloadBytes: 70_000_000,
+    languages: ['en', 'fr'],
+    state,
+    progress: state === 'downloading' ? 0.5 : 0,
+    picked: true,
+    ...(error ? { error } : {})
+  })
+  const row = (state: Parameters<typeof card>[0], error?: string) =>
+    leanSpeechRow({}, null, false, 'offered', onboarding.tinyAsrCardAsBackup(card(state, error)))
+
+  it('follows the model card', () => {
+    expect(row('ready').state).toBe('ready')
+    expect(row('downloading').progress).toBe(0.5)
+    expect(row('failed', 'Not enough free disk space').detail).toMatch(/needs more free disk space/)
+  })
+
+  it('says nothing is known before the card answers', () => {
+    expect(onboarding.tinyAsrCardAsBackup(undefined)).toBeUndefined()
+  })
+})
+
+describe('setup where TinyASR cannot run', () => {
+  it('has no TinyASR row, so that the Whisper download is followed instead', () => {
+    const card = {
+      id: 'tinyasr-v1',
+      label: 'TinyASR',
+      downloadBytes: 70,
+      languages: ['en'],
+      state: 'not-downloaded',
+      progress: 0,
+      picked: false,
+      problem: 'component'
+    } as const
+    expect(onboarding.tinyAsrCardAsBackup(card)).toBeUndefined()
+  })
+})

@@ -17,7 +17,7 @@ import {
   type SpeakFeedReply
 } from './bar-speak-audio'
 import { createMemoPieces } from './memo-pieces'
-import { speechEngines } from './speak-engines'
+import { speechEngines, type SpeechEngineDeps } from './speak-engines'
 import { choiceMissed, createMicFollower, listMicrophones, MIC_NOTICES } from './memo-mic'
 import { acquireInteractiveMic, isTransientAdmissionFailure, type InputMicAdmission } from './input-mic-admission'
 
@@ -86,7 +86,9 @@ export interface BarSpeakAcquiredMic {
   admission?: Pick<InputMicAdmission, 'release' | 'onRevoke' | 'revoked'>
 }
 
-export interface BarSpeakToWriteDeps {
+/** The per-window models (`whisperSherpaFeed`, `cohereSherpaFeed`, `tinyAsrFeed`) are tried when selected. */
+export interface BarSpeakToWriteDeps
+  extends Pick<SpeechEngineDeps, 'whisperSherpaFeed' | 'cohereSherpaFeed' | 'tinyAsrFeed'> {
   getAsrBackend?: () => string | undefined
   getLanguage?: () => string | undefined
   getMicDeviceId?: () => string | undefined
@@ -113,22 +115,6 @@ export interface BarSpeakToWriteDeps {
     speaker: string,
     startedAt?: number,
     partial?: boolean
-  ) => Promise<SpeakFeedReply>
-  /** On-device Whisper (best tier for this device). Used when the selected engine is `whisper`. */
-  whisperSherpaFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean,
-    language?: string
-  ) => Promise<SpeakFeedReply>
-  /** On-device Cohere Transcribe 2 (sherpa-onnx int8). Used when the selected engine is `cohere`. */
-  cohereSherpaFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean,
-    language?: string
   ) => Promise<SpeakFeedReply>
   onStateChange: (state: BarSpeakToWriteState, message?: string | null) => void
   onTranscript: (text: string) => void
@@ -566,6 +552,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
 
     let text = ''
     let hadError = false
+    // Stop was pressed, or a live preview took too long. The engine did not fail, so no other one gets a turn: the
+    // speech process holds one model at a time and would load that one in place of the chosen one.
+    let givenUp = false
     const finalMs = deps.segmentMs ? PIECE_DECODE_TIMEOUT_MS : FINAL_DECODE_TIMEOUT_MS
     const timeoutMs = partial ? PARTIAL_DECODE_TIMEOUT_MS : finalMs
     const runBounded = (run: () => Promise<SpeakFeedReply>): Promise<SpeakFeedReply> =>
@@ -578,8 +567,15 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
           if (abortDecode === onAbort) abortDecode = null
           cb()
         }
-        const onAbort = (): void => finish(() => reject(new Error('Speech decode cancelled.')))
-        const timer = setTimer(() => finish(() => reject(new Error('Speech decode timed out.'))), timeoutMs)
+        const onAbort = (): void => {
+          givenUp = true
+          finish(() => reject(new Error('Speech decode cancelled.')))
+        }
+        const onTimeout = (): void => {
+          givenUp = partial
+          finish(() => reject(new Error('Speech decode timed out.')))
+        }
+        const timer = setTimer(onTimeout, timeoutMs)
         abortDecode = onAbort
         try {
           run().then(
@@ -601,7 +597,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
         if (reply !== null && typeof reply === 'object') break
       } catch {
-        if (isDisposed() || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
+        if (givenUp || isDisposed() || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
         hadError = true
       }
     }

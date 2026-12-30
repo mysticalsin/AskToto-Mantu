@@ -32,7 +32,7 @@ import {
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
-import { parakeetWanted, registerSpeechModels } from './lifecycle/speech-models-wiring'
+import { parakeetWanted, registerSpeechModels, tinyAsrModelPending } from './lifecycle/speech-models-wiring'
 import { speechStandInReady } from './lifecycle/speech-stand-in'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
@@ -74,10 +74,14 @@ const speechHardware = () => ({
 
 const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), speechHardware())
 
-/** Only a weak PC with Whisper or Cohere selected ever asks the provisioners. */
+/** Only a weak PC with a light model of its own selected ever asks for that model. */
 async function engineModelPending(): Promise<boolean> {
   if (!holdsForEngine()) return false
   const engine = getSettings().asrEngine
+  if (engine === 'tinyasr') {
+    const pending = await tinyAsrModelPending()
+    if (pending !== null) return pending
+  }
   const model = engine === 'cohere' ? await getCohereDeviceState() : await getWhisperDeviceTierState()
   return !engineModelSettled(model)
 }
@@ -233,7 +237,8 @@ export function startSpeechPackDesktopFromMain(options: {
       return {
         allows,
         identity: `${getSpeechPackPolicyIdentity()}:${getSpeechPolicyAuthorityStatus(settings).identity}`,
-        selectedEngine: settings.asrEngine === 'cohere' ? 'parakeet' : settings.asrEngine,
+        selectedEngine:
+          settings.asrEngine === 'cohere' || settings.asrEngine === 'tinyasr' ? 'parakeet' : settings.asrEngine,
         selectionIdentity: getSpeechPackSelectionIdentity(),
         cloudOnlyParakeetBlocked: !assertCloudOnlyAllowsEngine(
           resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {}),

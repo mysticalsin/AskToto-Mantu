@@ -36,3 +36,11 @@ describe('liveEngineForLanguage', () => {
     expect(liveEngineForLanguage('cloud', 'Japanese')).toBe('cloud')
   })
 })
+
+describe('liveEngineForLanguage with TinyASR', () => {
+  it('leaves a language TinyASR has no model for to Whisper', () => {
+    expect(liveEngineForLanguage('tinyasr', 'auto')).toBe('tinyasr')
+    expect(liveEngineForLanguage('tinyasr', 'French')).toBe('tinyasr')
+    expect(liveEngineForLanguage('tinyasr', 'Welsh')).toBe('whisper')
+  })
+})

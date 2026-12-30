@@ -148,7 +148,7 @@ export function useListen(
   const factoryRefsRef = useRef<ListenFactoryRefs | null>(null)
   if (factoryRefsRef.current === null) factoryRefsRef.current = createListenFactoryRefs()
   const requestedQualityRef = useRef<'best' | 'fast'>('best')
-  const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'>('parakeet')
+  const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'>('parakeet')
   const enterpriseLiveRef = useRef<EnterpriseLiveProfile | undefined>(enterpriseLive)
   enterpriseLiveRef.current = enterpriseLive
   const cloudSttProviderRef = useRef<string | undefined>(cloudSttProvider)
@@ -414,7 +414,7 @@ export function useListen(
     async (
       source: AudioSource,
       quality: 'best' | 'fast' = 'best',
-      engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
+      engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud' = 'parakeet',
       language: string = 'auto',
       startedAt?: number,
       cloudConsent?: CloudSpeechConsentAcknowledgement
