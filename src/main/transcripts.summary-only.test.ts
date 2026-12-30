@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { saveMeeting, saveDraftTranscript } from './transcripts'
+import { resetMeetingMarks, setMeetingNotes } from './features/meetings/meeting-marks-store'
 import type { SaveMeeting, Settings } from '@shared/ipc'
 
 vi.mock('electron')
@@ -112,5 +113,24 @@ describe('enterprise-live summary-only saveMeeting', () => {
     expect(readdirSync(dir).sort()).toEqual([...before, 'previous-meeting.md'].sort())
     expect(readFileSync(draft)).toEqual(original)
     expect(readFileSync(olderFile, 'utf8')).toBe('SYNTHETIC_PREVIOUS_MEETING_SENTINEL')
+  })
+
+  it('keeps the notes of a summary-only meeting in its draft, with no speech', async () => {
+    const settings = {
+      meetingsFolder: dir,
+      autoSaveTranscripts: true,
+      encryptTranscripts: false,
+      enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: true }
+    } as Settings
+    const spoken = { ...meeting(), title: 'SECRET_VERBATIM_SHOULD_NOT_PERSIST' }
+    setMeetingNotes(spoken.startedAt, ['call them back'])
+    await expect(saveDraftTranscript(settings, spoken)).resolves.toEqual({ status: 'saved' })
+    await expect(saveDraftTranscript(settings, spoken)).resolves.toEqual({ status: 'saved' })
+    const [draft, ...others] = readdirSync(dir).filter((name) => name.startsWith('.autosave-draft-'))
+    expect(others).toEqual([])
+    const md = readFileSync(join(dir, draft!), 'utf8')
+    expect(md).toContain('- call them back')
+    expect(md).not.toContain('SECRET_VERBATIM_SHOULD_NOT_PERSIST')
+    resetMeetingMarks()
   })
 })

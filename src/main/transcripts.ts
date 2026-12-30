@@ -51,6 +51,7 @@ import {
 import { meetingAudioDiscarded, meetingAudioSaved } from './features/meetings/meeting-audio-lifecycle'
 import {
   buildDraftTranscriptDocument,
+  ownWordsDraft,
   promoteDraftTranscript,
   recoveredDraftIndexFields
 } from './features/meetings/draft-transcript-document'
@@ -685,32 +686,31 @@ export async function saveDraftTranscript(
   if (!liveStartedAt.success) return { status: 'disabled' }
   let finishWrite: (() => void) | undefined
   const admission = createWriteAdmissionGuard(beforeReplace)
-  // Summary-only retention also applies to crash-recovery snapshots, which contain raw speech.
-  // Leave previously permitted files untouched, as the normal summary-only save does.
-  if (isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings)))
-    return { status: 'disabled' }
+  // Summary-only retention also applies to crash-recovery snapshots: no raw speech, only what the person wrote.
+  const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   try {
     const started = liveStartedAt.data
     // Meeting identity is sealed across folder changes, so a late tick cannot recreate a finalized
     // draft under a newly selected meetings folder.
     if (isDraftMeetingFinalized(started)) return { status: 'disabled' }
     const file = join(resolveMeetingsFolder(settings), draftFilename(started, stamp(started)))
+    const kept = summaryOnly ? ownWordsDraft(m, started, file) : m
+    if (!kept) return { status: 'disabled' }
     // Register synchronously before the first await so completed-save cleanup sees this operation.
     finishWrite = trackDraftWrite(file, started) ?? undefined
     if (!finishWrite) return { status: 'disabled' }
     return await serializeDraftWrite(file, async () => {
       await ensureMeetingsFolder(settings)
-      const title = cleanTitle(m.title) || `${m.mode} meeting`
+      const title = cleanTitle(kept.title) || `${m.mode} meeting`
       refuseReservedSpeechProse(title, m.mode)
-      const transcript = await renderMeetingTranscriptAsync(m.lines)
-      const document = buildDraftTranscriptDocument(m, started, title, transcript)
+      const transcript = summaryOnly ? '_Only the summary is kept._' : await renderMeetingTranscriptAsync(m.lines)
+      const document = buildDraftTranscriptDocument(kept, started, title, transcript)
       await writeSaved(file, document, settings.encryptTranscripts, admission.guard)
       return { status: 'saved' }
     })
   } catch {
     const refusal = admission.refusal
-    if (refusal) throw refusal.error
-    // Keep ordinary failures nonthrowing while allowing the renderer to report an unsaved snapshot.
+    if (refusal) throw refusal.error // ordinary failures do not throw: the renderer reports an unsaved snapshot
     return { status: 'failed' }
   } finally {
     finishWrite?.()

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import type { SaveMeeting } from '@shared/ipc'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import type { TranscriptLine } from '@shared/transcript-line'
@@ -9,6 +10,20 @@ import { marksSection, notesSection } from './meeting-save-document'
 import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
+
+/** Drafts this run wrote for notes alone. */
+const ownWordsDrafts = new Set<string>()
+
+/**
+ * The draft of a meeting whose speech is not kept: only what the person wrote, and no title taken from what was said.
+ * Null when there is nothing to write, or a draft with speech from before the rule applied is there: it is left alone.
+ */
+export function ownWordsDraft(m: SaveMeeting, started: number, file: string): SaveMeeting | null {
+  if (!meetingNotesFor(started).length && !meetingMarksFor(started).length) return null
+  if (!ownWordsDrafts.has(file) && existsSync(file)) return null
+  ownWordsDrafts.add(file)
+  return { ...m, title: '', lines: [] }
+}
 
 const IN_PROGRESS_SUFFIX = ' (in progress — autosaved draft)'
 
