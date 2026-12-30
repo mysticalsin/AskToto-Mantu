@@ -13,7 +13,7 @@ A test (`src/main/policy-keys-doc.test.ts`) fails when this list and the code di
 | `egressAllowlist` | all | Only these hosts, plus this PC. See [NETWORK-EGRESS.md](NETWORK-EGRESS.md). | both |
 | `requireAuth` | off | `true` blocks the app until the user signs in. | both |
 | `localSpeechPack` | app default | `blocked` stops the on-device speech download. | both |
-| `customMcp` | no custom server | Which tool servers are allowed. A per-user file can only narrow it. | both |
+| `customMcp` | none approved; people may add their own | Which tool servers are allowed. With it, only the servers it lists run, a person's own included. `{"allow": false}` allows none. Polo, Odoo, HubSpot, Spotlight Ref and Pipedream are not part of it: see `egressAllowlist`. A per-user file can only narrow it. See the [runbook](runbooks/custom-mcp-m365-admin.md). | both |
 | `azure` | built into the installer | `clientId`, `tenantId`, `allowedDomain` for sign-in. | machine |
 | `allowNoSso` | off | `true` lets the app run with no sign-in configured. | machine |
 | `allowDebugSwitches` | off | `true` lets debugging command line switches start. Test PCs only. | machine |

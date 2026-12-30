@@ -102,6 +102,22 @@ describe('research query never carries meeting content (REVIEW-S1419-P1-1)', () 
   })
 
   it.each([
+    'Which reference do we have about the pilot?',
+    'Do we have a reference in the energy sector?',
+    'Quelles références avons-nous dans la banque ?'
+  ])('a typed question that takes the screen along in case it helps is asked, in its own words only: %s', async (q) => {
+    const { gather, recall } = await run({ prompt: q, wantsScreenContext: true, inputOrigin: 'user-typed' })
+    expect(gather.mock.calls.map((call) => call[0])).toEqual([q])
+    expect(recall.mock.calls).toEqual([[q]])
+  })
+
+  it('"this" points at the screen only while the screen goes along', async () => {
+    const question = { prompt: 'Do we have a reference for this sector?', inputOrigin: 'user-typed' }
+    expect((await run(question)).gather.mock.calls.map((call) => call[0])).toEqual([question.prompt])
+    expect((await run({ ...question, wantsScreenContext: true })).gather).not.toHaveBeenCalled()
+  })
+
+  it.each([
     ['suggest', { mode: 'suggest', context: askContext('conversation', { field: true }), inputOrigin: 'user-typed' }],
     ['vision', { mode: 'vision', prompt: 'what is on screen', inputOrigin: 'user-typed' }],
     [
@@ -120,6 +136,7 @@ describe('research query never carries meeting content (REVIEW-S1419-P1-1)', () 
     ['coaching (redacted prompt)', { prompt: 'coach me', redactPrompt: true, inputOrigin: 'user-typed' }],
     ['ambient', { outputIntent: 'ambient', prompt: 'nudge', inputOrigin: 'user-typed' }],
     ['screen answer', { prompt: 'screen', wantsScreenContext: true, inputOrigin: 'user-typed' }],
+    ['about the screen', { prompt: 'What does this slide say?', wantsScreenContext: true, inputOrigin: 'user-typed' }],
     ['spoken by owner', { prompt: 'spoken question', inputOrigin: 'user-spoken-by-owner' }],
     ['no origin mark', { prompt: 'unmarked question' }],
     ['pinned agent (cascade)', { prompt: 'follow up', agentOverride: 'x', inputOrigin: 'user-typed' }],

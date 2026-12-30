@@ -37,6 +37,7 @@ function setup(fetchImpl: typeof fetch) {
     setMcpApiKey: () => undefined,
     connectMcp: vi.fn(async () => ({ ok: true })),
     auditLog: () => undefined,
+    ownServersRule: async () => null,
     fetch: fetchImpl
   })
   return (): Promise<unknown> => handlers.get(BRAIN_CONNECTOR_IPC.odooConnect)!({}, payload)

@@ -2,10 +2,11 @@
  * The one Settings place for data connections. Model sign-in stays on the AI tab.
  * A local program is an argument list the owner confirms. This file never starts one.
  */
-import { useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { Database, Link2, PlugZap, Puzzle, Server } from 'lucide-react'
 import { HUBSPOT_MCP_ENDPOINT, lastSyncLabel } from '@shared/brain-connectors'
 import type { PublicSettings } from '@shared/ipc'
+import { afterDisconnect, type McpConnection } from '@shared/mcp-connections'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import { CONNECTOR_TABS, type ConnectorTab, defaultConnectorTab, nextConnectorTab } from './custom-connectors'
@@ -313,6 +314,14 @@ export function CustomConnectionCard({
   const [command, setCommand] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Set while the company decides which tool servers run: then nobody adds their own here. Main refuses them as well.
+  const [rule, setRule] = useState<string | null>(null)
+  useEffect(() => {
+    void window.toto.customMcp.catalog().then(
+      (reply) => setRule((reply.ok && reply.ownServersRule) || null),
+      () => undefined
+    )
+  }, [])
 
   const submit = async (
     payload: Parameters<typeof window.toto.brainCustomConnect>[0],
@@ -375,15 +384,14 @@ export function CustomConnectionCard({
       ''
     )
 
-  const disconnectCustom = async (id: string): Promise<void> => {
+  // A row that is off can go. Without that it would count towards the limit of saved connections for good.
+  const disconnectCustom = async (row: McpConnection): Promise<void> => {
+    const done = { connectionId: row.id, remove: !row.connected }
     setError(null)
     try {
-      await window.toto.mcpDisconnect({ connectionId: id })
-      await patch({
-        mcpConnections: settings.mcpConnections.map((row) =>
-          row.id === id ? { ...row, connected: false, tools: [] } : row
-        )
-      })
+      const reply = await window.toto.mcpDisconnect(done)
+      if (!reply.ok) setError(reply.error ?? FAILED)
+      await patch({ mcpConnections: afterDisconnect(settings.mcpConnections, done) })
     } catch {
       setError(FAILED)
     }
@@ -399,49 +407,62 @@ export function CustomConnectionCard({
         Add custom MCP
       </div>
       <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-        Gives the coach whatever that server can search. HTTPS only. The token stays on this Mac.
+        {rule
+          ? `Your organisation decides which tool servers can be used, so you cannot add your own. (rule: ${rule})`
+          : 'Gives the coach whatever that server can search. HTTPS only. The token stays on this computer.'}
       </p>
       {saved.map((row) => (
         <div key={row.id} data-connection-id={row.id} className="flex items-center justify-between gap-2 text-[11px]">
           <span>
-            {row.label} · {row.connected ? 'Connected' : 'Disconnected'} · {lastSyncLabel(row.lastSyncAt)}
+            {row.label} · {rule ? 'Blocked by your organisation' : row.connected ? 'Connected' : 'Disconnected'} ·{' '}
+            {lastSyncLabel(row.lastSyncAt)}
           </span>
-          {row.connected ? (
-            <button type="button" className={secondary} onClick={() => void disconnectCustom(row.id)}>
-              Disconnect
-            </button>
-          ) : (row.commandArgv?.length ?? 0) > 0 ? (
+          <span className="flex shrink-0 gap-2">
             <button
               type="button"
-              data-connect-row={row.id}
               className={secondary}
-              disabled={busy}
-              onClick={() => void reconnect(row)}
+              disabled={busy && !row.connected}
+              onClick={() => void disconnectCustom(row)}
             >
-              Connect
+              {row.connected ? 'Disconnect' : 'Remove'}
             </button>
-          ) : null}
+            {!row.connected && !rule && (row.commandArgv?.length ?? 0) > 0 ? (
+              <button
+                type="button"
+                data-connect-row={row.id}
+                className={secondary}
+                disabled={busy}
+                onClick={() => void reconnect(row)}
+              >
+                Connect
+              </button>
+            ) : null}
+          </span>
         </div>
       ))}
-      {field('Name', label, setLabel)}
-      {field('Server URL', endpointUrl, setEndpointUrl)}
-      {field('Auth header name (optional)', authHeaderName, setAuthHeaderName)}
-      {field('Token (optional)', apiKey, setApiKey, 'password')}
-      <label className="flex items-center gap-2 text-[11px] text-[color:var(--cl-foreground)]">
-        <input type="checkbox" checked={advanced} onChange={(event) => setAdvanced(event.target.checked)} />
-        Advanced: I confirm this local program. It starts when I connect, not when the app opens.
-      </label>
-      {advanced ? (
-        <textarea
-          className={'min-h-[64px] w-full ' + ctl}
-          placeholder={'One argument per line\nnode\nserver.mjs'}
-          value={command}
-          onChange={(event) => setCommand(event.target.value)}
-        />
-      ) : null}
-      <button type="button" className={primaryBtnStyle} disabled={busy} onClick={() => void connect()}>
-        {busy ? 'Connecting…' : 'Connect'}
-      </button>
+      {rule ? null : (
+        <>
+          {field('Name', label, setLabel)}
+          {field('Server URL', endpointUrl, setEndpointUrl)}
+          {field('Auth header name (optional)', authHeaderName, setAuthHeaderName)}
+          {field('Token (optional)', apiKey, setApiKey, 'password')}
+          <label className="flex items-center gap-2 text-[11px] text-[color:var(--cl-foreground)]">
+            <input type="checkbox" checked={advanced} onChange={(event) => setAdvanced(event.target.checked)} />
+            Advanced: I confirm this local program. It starts when I connect, not when the app opens.
+          </label>
+          {advanced ? (
+            <textarea
+              className={'min-h-[64px] w-full ' + ctl}
+              placeholder={'One argument per line\nnode\nserver.mjs'}
+              value={command}
+              onChange={(event) => setCommand(event.target.value)}
+            />
+          ) : null}
+          <button type="button" className={primaryBtnStyle} disabled={busy} onClick={() => void connect()}>
+            {busy ? 'Connecting…' : 'Connect'}
+          </button>
+        </>
+      )}
       {error ? (
         <p role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
           {error}

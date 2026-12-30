@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plug } from 'lucide-react'
-import type { CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
+import type { CustomMcpCatalogEntry, CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'
 import {
+  approvedDraft,
+  approvedLine,
   buildHttpsDraft,
   describeError,
   serverActions,
   researchDisclosure,
+  reviewAndTurnOn,
   toggleResearchTool,
   showableServer,
   toServerRow,
@@ -28,14 +31,22 @@ const TONE: Record<ChipTone, string> = {
   neutral: 'bg-white/[0.06] text-[color:var(--cl-muted-foreground)]'
 }
 
+/** Connect takes the tile away and puts a row into the list, which can be out of sight. */
+const intoView = (el: HTMLElement | null): void => el?.scrollIntoView({ block: 'nearest' })
+
 /**
  * Custom MCP servers (CAP-30). Main owns every decision: policy, effect class and the enable confirm card.
- * This panel lists, adds (https only; stdio is policy-managed), refreshes, enables, disables and removes, and
- * lets the owner opt read tools in to Ask research. Tool descriptions are rendered as plain text nodes only.
+ * This panel offers the servers the company approved, lists, adds (https only; stdio is policy-managed), refreshes,
+ * enables, disables and removes, and lets the owner opt read tools in to Ask research. Tool descriptions are rendered
+ * as plain text nodes only.
  */
 export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): JSX.Element | null {
   const [servers, setServers] = useState<CustomMcpView[]>([])
-  const [message, setMessage] = useState<string | null>(null)
+  const [approved, setApproved] = useState<CustomMcpCatalogEntry[]>([])
+  const [tokens, setTokens] = useState<Record<string, string>>({})
+  /** `at`: the server whose button was pressed. */
+  const [message, setMessage] = useState<{ text: string; at?: string } | null>(null)
+  const [connected, setConnected] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [label, setLabel] = useState('')
   const [url, setUrl] = useState('')
@@ -46,6 +57,12 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
   const running = useRef(false)
   const reload = useCallback(async (keepMessage = false): Promise<void> => {
     const id = ++loadAttempt.current
+    void window.toto.customMcp.catalog().then(
+      (r) => {
+        if (loadAttempt.current === id && r.ok) setApproved(r.entries.filter((entry) => !entry.added))
+      },
+      () => undefined
+    )
     try {
       const r = await window.toto.customMcp.list()
       if (loadAttempt.current !== id) return
@@ -55,17 +72,17 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
       }
       if (keepMessage) return
       // A missing or unusable list uses one fixed sentence. A refusal keeps its own copy.
-      setMessage(r && r.ok === false ? describeError(r) : 'Could not load custom servers. Try again.')
+      setMessage({ text: r && r.ok === false ? describeError(r) : 'Could not load custom servers. Try again.' })
     } catch {
       if (loadAttempt.current !== id || keepMessage) return
-      setMessage('Could not load custom servers. Try again.')
+      setMessage({ text: 'Could not load custom servers. Try again.' })
     }
   }, [])
   useEffect(() => {
     void reload()
   }, [reload])
 
-  const run = async (op: () => Promise<CustomMcpResponse>): Promise<boolean> => {
+  const run = async (op: () => Promise<CustomMcpResponse>, at?: string): Promise<boolean> => {
     if (running.current) return false
     running.current = true
     setBusy(true)
@@ -73,14 +90,15 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
     try {
       const r = await op()
       if (!r || r.ok !== true) {
-        setMessage(r && r.ok === false ? describeError(r) : 'Could not update custom servers. Try again.')
+        const text = r && r.ok === false ? describeError(r) : 'Could not update custom servers. Try again.'
+        setMessage({ text, at: (r && !r.ok && r.serverId) || at })
         await reload(true)
         return false
       }
       await reload()
       return true
     } catch {
-      setMessage('Could not update custom servers. Try again.')
+      setMessage({ text: 'Could not update custom servers. Try again.', at })
       return false
     } finally {
       running.current = false
@@ -91,7 +109,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
   const add = async (): Promise<void> => {
     const built = buildHttpsDraft({ label, url, auth, secret })
     if (!built.ok) {
-      setMessage(built.message)
+      setMessage({ text: built.message })
       return
     }
     try {
@@ -106,11 +124,63 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
     }
   }
 
-  if (embedded && servers.length === 0 && !message) return null
+  const connectApproved = async (entry: CustomMcpCatalogEntry): Promise<void> => {
+    const call = approvedDraft(entry, tokens[entry.key] ?? '')
+    setTokens({}) // a typed token leaves the page with the call
+    await run(async () => {
+      const r = await window.toto.customMcp.draftFromCatalog(call)
+      setConnected((r?.ok ? r.server.id : r?.serverId) ?? null)
+      return r
+    }, entry.key)
+  }
+
+  // What went wrong stands at the pressed server: the end of the list can be out of sight.
+  const place = [...approved.map((entry) => entry.key), ...servers.map((v) => v.id)].find((key) => key === message?.at)
+  const note = (at?: string): JSX.Element | null =>
+    message && at === place ? (
+      <p role="alert" className="w-full text-[11px] text-amber-300">
+        {message.text}
+      </p>
+    ) : null
+
+  if (embedded && servers.length === 0 && approved.length === 0 && !message) return null
   const body = (
     <>
       <div className="flex flex-col gap-2">
-        {servers.length === 0 && !message && (
+        {approved.map((entry) => (
+          <div
+            key={entry.key}
+            data-approved-server={entry.key}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3"
+          >
+            <span className="min-w-0">
+              <span className="block text-[12px] font-medium text-[color:var(--cl-foreground)]">{entry.label}</span>
+              <span className="block text-[11px] text-[color:var(--cl-muted-foreground)]">{approvedLine(entry)}</span>
+            </span>
+            {entry.auth === 'choose' && (
+              <input
+                className={ctl}
+                type="password"
+                autoComplete="off"
+                aria-label={`Access token for ${entry.label}`}
+                placeholder="Access token, if this server needs one"
+                value={tokens[entry.key] ?? ''}
+                onChange={(e) => setTokens({ ...tokens, [entry.key]: e.target.value })}
+              />
+            )}
+            <button
+              type="button"
+              className={btn}
+              aria-label={`Connect ${entry.label}`}
+              disabled={busy}
+              onClick={() => void connectApproved(entry)}
+            >
+              Connect
+            </button>
+            {note(entry.key)}
+          </div>
+        ))}
+        {servers.length === 0 && !message && !embedded && (
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No custom servers yet.</p>
         )}
         {servers.map((v) => {
@@ -119,6 +189,8 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
           return (
             <div
               key={row.id}
+              ref={row.id === connected ? intoView : undefined}
+              data-tool-server={row.id}
               className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3"
             >
               <div className="flex items-center justify-between gap-2">
@@ -134,7 +206,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                 {row.transport === 'stdio' ? 'Local program (set by your organisation)' : row.target}
                 {row.authType !== 'none' ? (row.hasSecret ? ' · credential saved' : ' · no credential') : ''}
               </span>
-              {row.lastError && (
+              {row.lastError && place !== row.id && (
                 <span className="text-[11px] text-amber-300">{describeError({ ok: false, error: row.lastError })}</span>
               )}
               {row.tools.length > 0 && (
@@ -156,11 +228,13 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                             checked={t.useForAsk}
                             disabled={busy}
                             onChange={(e) =>
-                              void run(() =>
-                                window.toto.customMcp.setResearchTools(
-                                  row.id,
-                                  toggleResearchTool(row, t.name, e.target.checked)
-                                )
+                              void run(
+                                () =>
+                                  window.toto.customMcp.setResearchTools(
+                                    row.id,
+                                    toggleResearchTool(row, t.name, e.target.checked)
+                                  ),
+                                row.id
                               )
                             }
                           />
@@ -180,7 +254,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                     type="button"
                     className={btn}
                     disabled={busy}
-                    onClick={() => void run(() => window.toto.customMcp.requestEnable(row.id))}
+                    onClick={() => void run(() => reviewAndTurnOn(window.toto.customMcp, row.id), row.id)}
                   >
                     Review and turn on
                   </button>
@@ -190,7 +264,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                     type="button"
                     className={btn}
                     disabled={busy}
-                    onClick={() => void run(() => window.toto.customMcp.disable(row.id))}
+                    onClick={() => void run(() => window.toto.customMcp.disable(row.id), row.id)}
                   >
                     Turn off
                   </button>
@@ -200,7 +274,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                     type="button"
                     className={btn}
                     disabled={busy}
-                    onClick={() => void run(() => window.toto.customMcp.refresh(row.id))}
+                    onClick={() => void run(() => window.toto.customMcp.refresh(row.id), row.id)}
                   >
                     Refresh tools
                   </button>
@@ -210,12 +284,13 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
                     type="button"
                     className={btn}
                     disabled={busy}
-                    onClick={() => void run(() => window.toto.customMcp.remove(row.id))}
+                    onClick={() => void run(() => window.toto.customMcp.remove(row.id), row.id)}
                   >
                     Remove
                   </button>
                 )}
               </div>
+              {note(row.id)}
             </div>
           )
         })}
@@ -264,11 +339,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
             </div>
           </div>
         )}
-        {message && (
-          <p role="alert" className="text-[11px] text-amber-300">
-            {message}
-          </p>
-        )}
+        {note()}
       </div>
     </>
   )

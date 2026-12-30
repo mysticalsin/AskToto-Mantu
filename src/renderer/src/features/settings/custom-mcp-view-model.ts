@@ -1,4 +1,13 @@
-import type { CustomMcpDraftPayload, CustomMcpRefusal, CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
+import {
+  COMPANY_BRAIN_CATALOG_ID,
+  CUSTOM_MCP_MAX_ASK_TOOLS,
+  type CustomMcpCatalogEntry,
+  type CustomMcpDraftFromCatalogPayload,
+  type CustomMcpDraftPayload,
+  type CustomMcpRefusal,
+  type CustomMcpResponse,
+  type CustomMcpView
+} from '@shared/custom-mcp'
 
 /**
  * Pure view model for the custom MCP Settings section. It holds only what main already returns in `CustomMcpView`
@@ -60,6 +69,8 @@ export interface ServerRow {
   hasSecret: boolean
   chip: StatusChip
   lastError?: CustomMcpRefusal
+  /** The company's knowledge server: while it is on, Ask sends it each typed question, so there is no tick to offer. */
+  askedWithoutTick: boolean
   tools: ToolRow[]
 }
 
@@ -74,6 +85,7 @@ function plainText(raw: string): string {
 
 export function toServerRow(v: CustomMcpView): ServerRow {
   const on = v.state === 'enabled'
+  const knowledge = v.catalogId === COMPANY_BRAIN_CATALOG_ID
   return {
     id: v.id,
     label: v.label,
@@ -84,8 +96,9 @@ export function toServerRow(v: CustomMcpView): ServerRow {
     hasSecret: v.hasSecret,
     chip: statusChip(v),
     ...(v.lastError ? { lastError: v.lastError } : {}),
+    askedWithoutTick: knowledge && v.tools.some((t) => t.effect === 'read' && t.researchable),
     tools: v.tools.map((t) => {
-      const canUseForAsk = on && t.allowed && t.effect === 'read' && t.researchable
+      const canUseForAsk = on && !knowledge && t.allowed && t.effect === 'read' && t.researchable
       return {
         name: t.name,
         description: plainText(t.description),
@@ -132,18 +145,46 @@ export function serverActions(v: CustomMcpView): ServerActions {
 }
 
 /**
+ * Review and turn on, in one press. When nothing is there to review (switched off, the rules changed, or the last check
+ * was too long ago), the server is checked again first. What it turns on is always what the confirm card shows.
+ */
+export async function reviewAndTurnOn(
+  api: Pick<typeof window.toto.customMcp, 'requestEnable' | 'refresh'>,
+  id: string
+): Promise<CustomMcpResponse> {
+  const asked = await api.requestEnable(id)
+  if (asked.ok || (asked.error !== 'review_required' && asked.error !== 'review_expired')) return asked
+  const checked = await api.refresh(id)
+  return checked.ok ? api.requestEnable(id) : checked
+}
+
+/**
  * What "Use for Ask" sends, said before the owner ticks it: data leaves the device, to this server, on every typed Ask.
- * Null when the row has no tool that can take the opt-in.
+ * The company's knowledge server gets the question without a tick, and its row says that instead.
+ * Null when the row has no tool that can be asked.
  */
 export function researchDisclosure(row: ServerRow): string | null {
-  if (!row.tools.some((t) => t.canUseForAsk)) return null
   const where = row.transport === 'stdio' ? `the local program "${row.label}"` : `${row.label} (${row.target})`
+  if (row.askedWithoutTick)
+    return `While it is on, ${where} gets each question you type in Ask (secrets removed). Your meetings and transcripts are never sent.`
+  if (!row.tools.some((t) => t.canUseForAsk)) return null
   return `Use for Ask sends the question you type in Ask (secrets removed) to ${where} each time you ask. Your meetings and transcripts are never sent.`
 }
 
 /** The full "Use for Ask" list to send after one toggle; main still re-validates every name. */
 export function toggleResearchTool(row: ServerRow, name: string, on: boolean): string[] {
   return row.tools.filter((t) => (t.name === name ? on && t.canUseForAsk : t.useForAsk)).map((t) => t.name)
+}
+
+/** The line under the name of a server the company approved. */
+export const approvedLine = (entry: CustomMcpCatalogEntry): string =>
+  `${entry.transport === 'stdio' ? 'Local program' : entry.target} \u00b7 approved by your organisation`
+
+/** The call behind Connect on an approved server. A token goes along only where the company left the sign-in open. */
+export function approvedDraft(entry: CustomMcpCatalogEntry, token: string): CustomMcpDraftFromCatalogPayload {
+  if (entry.auth !== 'choose') return { key: entry.key }
+  const secret = token.trim()
+  return secret ? { key: entry.key, auth: { type: 'bearer' }, secret } : { key: entry.key, auth: { type: 'none' } }
 }
 
 export interface HttpsDraftInput {
@@ -188,6 +229,7 @@ const ERROR_COPY: Record<CustomMcpRefusal, string> = {
   policy_blocked: 'Blocked by your organisation.',
   endpoint_refused: 'This address is not allowed.',
   too_many_servers: 'You have reached the maximum number of servers.',
+  too_many_tools: `Ask uses at most ${CUSTOM_MCP_MAX_ASK_TOOLS} tools. Untick one first.`,
   probe_failed: 'Could not reach the server.',
   schema_invalid: 'The server returned a tool list that could not be used.',
   review_required: 'Review the tools before turning this on.',

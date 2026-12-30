@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
+import { activateCompanyBrainLink, createCompanyBrainLink } from '../brain/foundation/company-link'
+import type { Registration } from '../features/custom-mcp/registry'
 import { registerHistoryIpc } from './history-ipc'
 
 const searchMeetingsLatest = vi.hoisted(() => vi.fn())
@@ -63,6 +65,38 @@ describe('history IPC recall search [BUG-H-T1131-036]', () => {
     const handlers = register(() => true)
     await expect(handlers.get(IPC.recallSearch)?.({}, 'acme')).resolves.toEqual({ hits: [], total: 0 })
     expect(searchMeetingsLatest).toHaveBeenCalledExactlyOnceWith('acme')
+  })
+
+  it('what is typed in the search stays on this computer, also with the company knowledge server on', async () => {
+    const callTool = vi.fn(async () => ({
+      ok: true as const,
+      effect: 'read' as const,
+      output: { content: [{ type: 'text', text: JSON.stringify([{ type: 'topic', title: 'Acme', body: 'Active' }]) }] }
+    }))
+    const tool = { name: 'search_pages', effect: 'read', required: ['query'], properties: ['query'], closed: true }
+    const row = {
+      id: `cmcp-${'a'.repeat(24)}`,
+      catalogId: 'company-brain',
+      state: 'enabled',
+      tools: [tool],
+      allowedTools: ['search_pages']
+    }
+    const link = createCompanyBrainLink({
+      enabled: () => true,
+      registry: { list: async () => [row as unknown as Registration] },
+      service: { callTool: callTool as never }
+    })
+    activateCompanyBrainLink(link)
+    try {
+      searchMeetingsLatest.mockResolvedValue({ hits: [], total: 0 })
+      const handlers = register(() => true)
+      await expect(handlers.get(IPC.recallSearch)?.({}, 'acme')).resolves.toEqual({ hits: [], total: 0 })
+      expect(callTool).not.toHaveBeenCalled()
+      // The server is there and answers: only Ask may reach it.
+      expect((await link.askBlock('acme'))?.block).toContain('Acme')
+    } finally {
+      activateCompanyBrainLink(null)
+    }
   })
 
   it('does not search when the sender is not the main window', async () => {

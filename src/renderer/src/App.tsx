@@ -878,7 +878,7 @@ export function App(): JSX.Element {
       if (minimized) unminimize()
       setView('answer')
       setCollapsed(false)
-      const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
+      const id = ask.run({ mode: 'answer', prompt: q, redactPrompt: true, history: historyRef.current }) // meeting text
       pendingUserRef.current = { id, q }
     },
     [ask.run, historyRef, minimized, pendingUserRef, requireProvider, setCollapsed, setView, unminimize]

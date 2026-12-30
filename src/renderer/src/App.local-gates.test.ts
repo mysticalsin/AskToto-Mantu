@@ -19,7 +19,7 @@
  * doesn't break this file.
  */
 import { describe, it, expect } from 'vitest'
-import { sourceIndexOf, sourceSnippet } from '../../../scripts/lib/source-layout'
+import { sourceIndexOf, sourceSliceBetween, sourceSnippet } from '../../../scripts/lib/source-layout'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { noDecisionAsk } from './lib/ask-context'
 
@@ -97,6 +97,18 @@ describe('No-Decision Honk gate (H2)', () => {
 
   it('gate condition still requires settings.providerReady', () => {
     expect(gateLine).toMatch(/settings\?\.providerReady/)
+  })
+})
+
+describe('the question behind a coach card', () => {
+  // Its words come from the meeting. Marked as typed, they would go to the tools switched on for typed questions.
+  it.each([
+    ['./App', 'const submitAskPrompt = useCallback(', 'const clearAnswer = useCallback('],
+    ['./features/bar/BarContainer', 'const runDeeperAsk = useCallback(', 'const palette = useCommandPalette(']
+  ])('is marked as captured text, never as typed: %s', (file, from, to) => {
+    const body = sourceSliceBetween(readSrc(file), from, to)
+    expect(body).toContain('redactPrompt: true')
+    expect(body).not.toContain('inputOrigin')
   })
 })
 

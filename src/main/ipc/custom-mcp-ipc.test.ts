@@ -19,8 +19,9 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
   }
   const registry = { setResearchTools: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true })) }
   const catalog = {
-    list: vi.fn((): CustomMcpCatalogEntry[] => []),
-    draft: vi.fn(async () => ({ ok: true as const, server: { id } }))
+    list: vi.fn(async (): Promise<CustomMcpCatalogEntry[]> => []),
+    draft: vi.fn(async () => ({ ok: true as const, server: { id } })),
+    ownServersRule: vi.fn(async (): Promise<string | null> => null)
   }
   registerCustomMcpIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as Handler) },
@@ -130,6 +131,11 @@ describe('custom MCP IPC', () => {
       ok: false,
       error: 'tool_not_allowed'
     })
+    set.mockResolvedValueOnce({ ok: false, error: 'too_many_tools' })
+    expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['search_docs'] })).toEqual({
+      ok: false,
+      error: 'too_many_tools'
+    })
     set.mockResolvedValueOnce({ ok: false, error: 'not_researchable' })
     expect(await call(CUSTOM_MCP_IPC.setResearchTools, { id, tools: ['list_all'] })).toEqual({
       ok: false,
@@ -180,10 +186,17 @@ describe('custom MCP IPC', () => {
     const { call, catalog } = setup()
     const key = 'a'.repeat(24)
     const entry = { key, label: 'Acme', transport: 'https' as const, target: 'tiles.example', auth: 'choose' as const }
-    catalog.list.mockReturnValueOnce([entry])
+    catalog.list.mockResolvedValueOnce([entry])
     expect(await call(CUSTOM_MCP_IPC.catalog)).toEqual({ ok: true, entries: [entry] })
     await call(CUSTOM_MCP_IPC.draftFromCatalog, { key, auth: { type: 'none' } })
     expect(catalog.draft).toHaveBeenCalledWith({ key, auth: { type: 'none' } })
+  })
+
+  it("names the rule against a person's own servers only when the company has one", async () => {
+    const { call, catalog } = setup()
+    expect(await call(CUSTOM_MCP_IPC.catalog)).toEqual({ ok: true, entries: [] })
+    catalog.ownServersRule.mockResolvedValueOnce('customMcp.allow')
+    expect(await call(CUSTOM_MCP_IPC.catalog)).toEqual({ ok: true, entries: [], ownServersRule: 'customMcp.allow' })
   })
 
   it('never forwards an exception from the catalog', async () => {

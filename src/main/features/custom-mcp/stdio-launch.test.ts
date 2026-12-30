@@ -94,6 +94,40 @@ describe('stdio launcher: pin, ACL and hash verification', () => {
     expect(l.listed(stdio('/opt/srv/server'), good)).toMatchObject({ listed: true, entry: { tools: ['search'] } })
   })
 
+  it('one program can serve several approved servers: the arguments say which one', async () => {
+    const l = createStdioLauncher(posixDeps())
+    const entry = (label: string, path: string, args?: string[]) => ({ label, command: { path, sha256: HASH, args } })
+    const shell = '/opt/bin/pwsh'
+    const scripts = policyFor({
+      ...pinned(shell),
+      servers: [
+        entry('Open', shell),
+        entry('Sales', shell, ['-File', '/s.ps1']),
+        entry('Law', shell, ['-File', '/l.ps1'])
+      ]
+    })
+    for (const [label, script] of [
+      ['Sales', '/s.ps1'],
+      ['Law', '/l.ps1']
+    ]) {
+      const server = stdio(shell, ['-File', script!])
+      expect(await l.verify(server, scripts)).toMatchObject({ ok: true, command: shell, args: ['-File', script] })
+      expect(l.listed(server, scripts)).toMatchObject({ listed: true, entry: { label } })
+    }
+    // Any other call of the shell stays refused, also with an entry that names no arguments.
+    for (const args of [[], ['-File'], ['-File', '/other.ps1'], ['-File', '/s.ps1', '-x'], ['/s.ps1', '-File']]) {
+      expect(await l.verify(stdio(shell, args), scripts)).toMatchObject({ ok: false, reason: 'not_pinned' })
+    }
+
+    // A program that is no interpreter may leave its arguments open; the entry that names them goes first.
+    const both = policyFor({
+      ...pinned(),
+      servers: [entry('Open', '/opt/srv/server'), entry('Sales', '/opt/srv/server', ['--team', 'sales'])]
+    })
+    expect(l.listed(stdio('/opt/srv/server', ['--team', 'sales']), both)).toMatchObject({ entry: { label: 'Sales' } })
+    expect(l.listed(stdio('/opt/srv/server', ['--team', 'law']), both)).toMatchObject({ entry: { label: 'Open' } })
+  })
+
   it('bare node pins the script argument and runs the managed node; npx is refused', async () => {
     const managed = { node: '/app/managed/node' }
     const l = createStdioLauncher(posixDeps({ spawnDeps: spawnDeps('darwin', managed) }))

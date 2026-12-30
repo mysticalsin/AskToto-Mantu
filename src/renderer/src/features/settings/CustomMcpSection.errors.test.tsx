@@ -45,6 +45,7 @@ beforeEach(() => {
   vi.stubGlobal('window', {
     toto: {
       customMcp: {
+        catalog: async () => ({ ok: true, entries: [] }),
         list,
         draft,
         refresh,
@@ -80,9 +81,7 @@ describe('CustomMcpSection thrown calls', () => {
     list.mockResolvedValue(undefined)
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not load custom servers. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not load custom servers. Try again.')
     expect(card.text()).not.toContain('No custom servers yet.')
   })
 
@@ -90,9 +89,7 @@ describe('CustomMcpSection thrown calls', () => {
     list.mockResolvedValue({ ok: true })
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not load custom servers. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not load custom servers. Try again.')
     expect(card.text()).not.toContain('No custom servers yet.')
   })
 
@@ -100,12 +97,16 @@ describe('CustomMcpSection thrown calls', () => {
     draft.mockRejectedValue(new Error('fixture-token'))
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'Name', 'name').props.onChange({
-      target: { value: 'Docs' }
-    })
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'https://example.com/mcp', 'url').props.onChange({
-      target: { value: 'https://example.invalid/mcp' }
-    })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'Name', 'name')
+      .props.onChange({
+        target: { value: 'Docs' }
+      })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'https://example.com/mcp', 'url')
+      .props.onChange({
+        target: { value: 'https://example.invalid/mcp' }
+      })
     card.one((e) => e.type === 'select', 'auth').props.onChange({ target: { value: 'bearer' } })
     await card.settle()
     const secret = card.one((e) => e.type === 'input' && e.props.type === 'password', 'token')
@@ -145,12 +146,16 @@ describe('CustomMcpSection thrown calls', () => {
     draft.mockResolvedValue({ ok: true, server })
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'Name', 'name').props.onChange({
-      target: { value: 'Docs' }
-    })
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'https://example.com/mcp', 'url').props.onChange({
-      target: { value: 'https://example.invalid/mcp' }
-    })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'Name', 'name')
+      .props.onChange({
+        target: { value: 'Docs' }
+      })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'https://example.com/mcp', 'url')
+      .props.onChange({
+        target: { value: 'https://example.invalid/mcp' }
+      })
     await card.settle()
     button(card, 'Add server').props.onClick()
     await card.settle()
@@ -185,9 +190,7 @@ describe('CustomMcpSection thrown calls', () => {
     button(card, 'Refresh tools').props.onClick()
     await card.settle()
     expect(card.text()).toContain('Docs')
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not load custom servers. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not load custom servers. Try again.')
     expect(card.text()).not.toContain('fixture-token')
     expect(button(card, 'Refresh tools').props.disabled).toBe(false)
   })
@@ -196,9 +199,7 @@ describe('CustomMcpSection thrown calls', () => {
     list.mockResolvedValue({ ok: true, servers: [{ ...server, state: 'nope' }] })
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not load custom servers. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not load custom servers. Try again.')
     expect(card.text()).not.toContain('Docs')
   })
 
@@ -206,9 +207,7 @@ describe('CustomMcpSection thrown calls', () => {
     list.mockResolvedValue({ ok: true, servers: [null, { ...server, label: 'Docs' }] })
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not load custom servers. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not load custom servers. Try again.')
     expect(card.text()).not.toContain('Docs')
     expect(card.text()).not.toContain('No custom servers yet.')
   })
@@ -234,9 +233,7 @@ describe('CustomMcpSection thrown calls', () => {
     })
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not load custom servers. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not load custom servers. Try again.')
     expect(card.text()).not.toContain('fixture-token')
     expect(card.text()).not.toContain('alpha')
     expect(card.text()).not.toContain('Docs')
@@ -249,12 +246,16 @@ describe('CustomMcpSection thrown calls', () => {
     draft.mockReturnValue(pending.promise)
     const card = track(mountComponent(CustomMcpSection, {}))
     await card.settle()
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'Name', 'name').props.onChange({
-      target: { value: 'Docs' }
-    })
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'https://example.com/mcp', 'url').props.onChange({
-      target: { value: 'https://example.invalid/mcp' }
-    })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'Name', 'name')
+      .props.onChange({
+        target: { value: 'Docs' }
+      })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'https://example.com/mcp', 'url')
+      .props.onChange({
+        target: { value: 'https://example.invalid/mcp' }
+      })
     await card.settle()
     button(card, 'Add server').props.onClick()
     button(card, 'Add server').props.onClick()

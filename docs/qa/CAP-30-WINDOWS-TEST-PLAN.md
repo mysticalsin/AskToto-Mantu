@@ -42,14 +42,30 @@ and `realpath`. They prove the logic, not the OS behaviour.
 Not covered by seams: that real Windows realpath, `taskkill`, `cmd.exe` quoting and libuv argument handling
 behave as the fakes assume. That is exactly what section 1 verifies.
 
-## 3. Owner-blocked: real machine or tenant required
+## 3. Tried in the packaged app
+
+Once, on 2026-12-29, on two hosted Windows machines with an administrator account. The company's policy file and the
+servers were made up. Every button was pressed on the page, and Confirm with a real mouse click. This trial is not part of
+CI.
+
+- A program and a PowerShell 7 script under Program Files: Connect, Review and turn on, Use for Ask, a typed question. Each
+  server was asked once and its text was in the request to the AI. The answer came after 0.6 seconds with the program and
+  1.3 to 1.6 seconds with both.
+- Without the tick the server was not asked. A knowledge server was asked for each question, as its row says.
+- A program in a folder that everybody can write to was refused with `customMcp.stdioUntrustedAcl`, a program changed after
+  approval with `customMcp.stdioNotPinned`. Neither was started, and the reason stood at the pressed button.
+- While the app ran, a changed policy asked for a new review after 1.2 seconds, a withdrawn server was blocked after 0.6 to
+  1.3 seconds, and one approved again was offered after 0.9 to 1.5 seconds.
+- After Quit none of the started programs was left.
+
+## 4. Owner-blocked: real machine or tenant required
 
 1. After this work is on `main`, dispatch the `windows-qa.yml` `scenarios` job from `main` (the job only runs on
    `refs/heads/main` in the owner's repository) and read the result (Codex or Tony). The unit tests in section 2 already
    run on `windows-latest` on every push, through the quality matrix in `build.yml`; this job adds the real-host
    scenarios (`*.win32.test.ts`) that are skipped everywhere else.
-2. NTFS ACL trust on an admin-installed server and on a world-writable folder (needs a real domain-joined or
-   standard-user machine; CI runner is an admin account).
+2. NTFS ACL trust on an admin-installed server and on a world-writable folder, for a standard user on a real
+   domain-joined machine (section 3 ran with an administrator account).
 3. Corporate TLS inspection / enterprise root CA: not handled by the app; verify error classification on a
    machine behind an inspecting proxy.
 4. Microsoft 365 against a real single-tenant Entra app: incremental consent for Mail.Read and Files.Read,

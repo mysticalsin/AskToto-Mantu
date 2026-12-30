@@ -6,6 +6,7 @@ import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from '.
 import { areBrainContextRecordsCurrent } from './context'
 import { askBrainLookup } from './ask-brain-policy'
 import { createBrainContextEnvelope, unavailableBrainContextEnvelope, type BrainContextOwner } from './context-envelope'
+import type { MemoryServerRecord, MemoryServerResult } from '../memory-server/contract'
 
 vi.mock('electron')
 vi.mock('./context', async (importOriginal) => ({
@@ -40,8 +41,8 @@ const readyEnvelope = () =>
   })
 
 function setup(
-  gather: (prompt: string, signal?: AbortSignal) => Promise<Gathered>,
-  extra: { ready?: boolean; recall?: () => Promise<never>; mode?: string } = {}
+  gather: (prompt: string, signal?: AbortSignal, onFound?: (found: Gathered) => void) => Promise<Gathered>,
+  extra: { ready?: boolean; recall?: () => Promise<MemoryServerResult<MemoryServerRecord[]>>; mode?: string } = {}
 ) {
   const req: {
     id: string
@@ -270,6 +271,75 @@ describe('brain context dispatch with a wait cap', () => {
     expect(t.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['memory-document'])
   })
 
+  /** One tool answers at once, the other only when it is stopped. */
+  const oneQuickOneSlow = (_prompt: string, signal?: AbortSignal, onFound?: (found: Gathered) => void) => {
+    onFound?.(gathered)
+    return new Promise<Gathered>((resolve) =>
+      signal?.addEventListener('abort', () => resolve({ blocks: [], sources: [] }))
+    )
+  }
+
+  it('takes along what has arrived when the cap passes: only the slow tool is left out', async () => {
+    const record = { id: 'm1', sourceId: 's1', origin: 'document' as const, text: 'synthetic server fact', revision: 1 }
+    const t = setup(oneQuickOneSlow, { ready: true, recall: async () => ({ status: 'found', value: [record] }) })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP - 1)
+    expect(t.dispatch).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.brainContext).toContain('Maria promised pricing.')
+    expect(t.req.brainContext).toContain('synthetic server fact')
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+    expect(t.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['memory-document', 'memory-document', 'mcp-fake-search'])
+  })
+
+  it('a recall that hangs does not take what the tools found with it', async () => {
+    const t = setup(async () => gathered, { ready: true, recall: () => new Promise<never>(() => {}) })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.brainContext).toBe('Maria promised pricing.')
+    expect(t.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['memory-document', 'mcp-fake-search'])
+  })
+
+  it('asks the tools once: a refresh and a later attempt use what the first attempt got, and do not wait again', async () => {
+    const gather = vi.fn(oneQuickOneSlow)
+    const t = setup(gather)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+
+    expect(t.brain.refresh()).toBeUndefined() // Dust refreshes its context right before it sends
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+
+    t.brain.dispatch(undefined, t.dispatch, 10_000) // the command-line AI failed, another AI takes over
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+    expect(gather).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps what had arrived when the tools fail, and counts each find once', async () => {
+    const fails = setup(async (_prompt, _signal, onFound) => {
+      onFound?.(gathered)
+      throw new Error('synthetic failure')
+    })
+    fails.brain.dispatch(undefined, fails.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fails.dispatch).toHaveBeenCalledTimes(1)
+    expect(fails.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['mcp-fake-search'])
+
+    const works = setup(async (_prompt, _signal, onFound) => {
+      onFound?.(gathered)
+      return gathered
+    })
+    works.brain.dispatch(undefined, works.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(works.applied.at(-1)?.map((e) => e.sourceId)).toEqual(['mcp-fake-search'])
+  })
+
   it('still sends no context when the file proof has not settled by the cap', async () => {
     vi.mocked(areBrainContextRecordsCurrent).mockImplementationOnce(() => new Promise<boolean>(() => {}))
     const t = setup(() => new Promise<Gathered>(() => {}), { ready: true })
@@ -280,6 +350,20 @@ describe('brain context dispatch with a wait cap', () => {
     expect(t.req.brainContext).toBeUndefined()
     expect(t.req.researchContext).toBeUndefined()
     expect(t.applied.at(-1)).toEqual([])
+  })
+
+  it('says that notes were left out only while that is true for the attempt that answers', async () => {
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    const t = setup(async () => gathered, { ready: true })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    expect(t.brain.cut()).toBe(true)
+
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(t.req.brainContext).toContain('Maria promised pricing.')
+    expect(t.brain.cut()).toBe(false)
   })
 
   it('aborts the research fan-out once the dispatch went out without it', async () => {
@@ -352,6 +436,48 @@ describe('one ask waits at most one cap across the brain read and the dispatch',
 
     await vi.advanceTimersByTimeAsync(0)
     expect(t.dispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks nobody when the brain read used the whole cap', async () => {
+    const gather = vi.fn(async () => gathered)
+    const recall = vi.fn(async () => ({ status: 'unavailable' as const }))
+    const t = setup(gather, { recall })
+    await readBrain(t, CAP)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(recall).not.toHaveBeenCalled()
+
+    await t.brain.refresh()
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(gather).not.toHaveBeenCalled()
+    expect(recall).not.toHaveBeenCalled()
+  })
+
+  it('gives a later attempt the notes and the finds of the first, however long the first AI took', async () => {
+    const gather = vi.fn(async () => gathered)
+    const record = { id: 'm1', sourceId: 's1', origin: 'document' as const, text: 'synthetic memory', revision: 1 }
+    const recall = vi.fn(async () => ({ status: 'found' as const, value: [record] }))
+    const t = setup(gather, { ready: true, recall })
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementation(
+      () => new Promise((resolve) => setTimeout(() => resolve(true), 20))
+    )
+    await readBrain(t, 100)
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(30_000) // the first AI never answered
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(20)
+    expect(t.dispatch).toHaveBeenCalledTimes(2)
+    expect(t.req.brainContext).toContain('Maria promised pricing.')
+    expect(t.req.brainContext).toContain('synthetic memory')
+    expect(t.req.researchContext).toContain('synthetic wiki hit')
+    expect(t.brain.cut()).toBe(false)
+    expect(gather).toHaveBeenCalledTimes(1)
+    expect(recall).toHaveBeenCalledTimes(1)
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementation(async () => true)
   })
 
   it('waits only for what the brain read left of the cap', async () => {

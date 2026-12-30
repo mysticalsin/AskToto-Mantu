@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { CloudSpeechSegmentEventSchema } from '@shared/cloud-speech'
 import { OWNER_SESSION_IPC } from '@shared/contracts/owner-session'
@@ -30,8 +33,9 @@ import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
 import { ARTIFACT_IPC } from '@shared/artifact'
 import type { InputSessionStopReason } from '@shared/input-session'
 
+const userData = vi.hoisted(() => ({ path: '/nonexistent/user-data' }))
 vi.mock('electron', () => ({
-  app: { getPath: () => '/nonexistent/user-data', isPackaged: false, once: vi.fn(), on: vi.fn() },
+  app: { getPath: () => userData.path, isPackaged: false, once: vi.fn(), on: vi.fn() },
   safeStorage: { isEncryptionAvailable: () => false },
   webContents: {},
   shell: {},
@@ -48,6 +52,8 @@ vi.mock('../infra/storage/draft-transcript-write-state', async (importOriginal) 
   onDraftMeetingFinalizing: vi.fn(() => () => undefined)
 }))
 
+import { isLocalProgramRunning, openLocalProgram } from '../features/brain-connections/local-program'
+import { scriptedChild } from '../features/brain-connections/local-program.fixtures'
 import { checkpointAfterDraftSave } from '../features/meetings/transcript-checkpoint-binding'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
 import { createRelayRevisionTap, segmentEventToRevisionEvent } from '../features/meetings/relay-revision-adapter'
@@ -91,6 +97,24 @@ function wire() {
 }
 
 describe('owner session wiring', () => {
+  it("hands Settings the company's rule for tool servers, and a program of a person's own stops with it", async () => {
+    userData.path = mkdtempSync(join(tmpdir(), 'own-servers-'))
+    try {
+      const { wiring } = wire()
+      const own = 'c-aabbccddeeff0011'
+      const program = scriptedChild('Alpha')
+      expect(await openLocalProgram(own, ['node', 'server.mjs'], program.spawn as never)).toMatchObject({ ok: true })
+      expect(await wiring.ownServersRule()).toBeNull()
+      expect(isLocalProgramRunning(own)).toBe(true)
+      writeFileSync(join(userData.path, 'managed-config.json'), JSON.stringify({ customMcp: { allow: false } }))
+      expect(await wiring.ownServersRule()).toBe('customMcp.notConfigured')
+      expect(isLocalProgramRunning(own)).toBe(false)
+      expect(program.child.kill).toHaveBeenCalled()
+    } finally {
+      userData.path = '/nonexistent/user-data'
+    }
+  })
+
   it('registers the owner session, connector accounts, ledger, journal, artifact, assistant and user memory seams', () => {
     const { ipcMain } = wire()
     expect(ipcMain.handle.mock.calls.map((call) => call[0])).toEqual([

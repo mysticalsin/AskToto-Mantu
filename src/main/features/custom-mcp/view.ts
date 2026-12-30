@@ -7,7 +7,11 @@ import type { Registration } from './registry'
 import { toolViews } from './service-helpers'
 import { targetLabel } from './stdio-launch'
 
-export function toView(reg: Registration, hasSecret: (id: string) => boolean): CustomMcpView {
+export function toView(
+  reg: Registration,
+  hasSecret: (id: string) => boolean,
+  listed: (tool: string) => boolean = () => true
+): CustomMcpView {
   return {
     id: reg.id,
     label: reg.label,
@@ -18,7 +22,7 @@ export function toView(reg: Registration, hasSecret: (id: string) => boolean): C
     hasSecret: reg.auth.type === 'none' || reg.auth.type === 'entra' ? false : hasSecret(reg.id),
     state: reg.state,
     health: reg.health,
-    tools: toolViews(reg),
+    tools: toolViews(reg, listed),
     ...(reg.lastError ? { lastError: reg.lastError } : {}),
     ...(reg.rule ? { rule: reg.rule } : {})
   }

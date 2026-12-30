@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
   CUSTOM_MCP_CATALOG_ID,
   CUSTOM_MCP_ID,
+  CUSTOM_MCP_MAX_ASK_TOOLS,
   CUSTOM_MCP_MAX_PER_SCOPE,
   CUSTOM_MCP_REFUSALS,
   CUSTOM_MCP_STATES,
@@ -108,7 +109,11 @@ export type CreateResult =
 
 export type SetResearchResult =
   | { ok: true; registration: Registration }
-  | { ok: false; error: 'not_found' | 'tool_not_allowed' | 'needs_approval' | 'not_researchable' }
+  | { ok: false; error: 'not_found' | 'tool_not_allowed' | 'needs_approval' | 'not_researchable' | 'too_many_tools' }
+
+/** The tools Ask asks because of a tick, on every server but this one. */
+const tickedElsewhere = (all: readonly Registration[], id: string): string[] =>
+  all.filter((r) => r.id !== id && r.state === 'enabled').flatMap((r) => r.researchTools ?? [])
 
 /** Owner/tenant-scoped persistence for custom MCP registrations. Ids are minted here, never accepted from callers. */
 export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
@@ -181,6 +186,11 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         const index = all.findIndex((r) => r.id === id)
         if (index < 0) return null
         const next: Registration = { ...mutate(all[index]), id, updatedAt: now() }
+        // A server that is on again keeps the ticks that still fit. Ask would leave a further one out without a word.
+        if (next.state === 'enabled' && all[index].state !== 'enabled' && next.researchTools) {
+          const free = Math.max(0, CUSTOM_MCP_MAX_ASK_TOOLS - tickedElsewhere(all, id).length)
+          next.researchTools = next.researchTools.slice(0, free)
+        }
         all[index] = RegistrationSchema.parse(next)
         await save(key, all)
         return all[index]
@@ -205,33 +215,15 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
           if (customToolEffectClass(tool) !== 'read') return { ok: false, error: 'needs_approval' } as const
           if (!researchQueryArg(tool)) return { ok: false, error: 'not_researchable' } as const
         }
+        // Ask would leave a further tool out without a word. Taking one away is always possible.
+        if (
+          unique.length > (reg.researchTools ?? []).length &&
+          tickedElsewhere(all, id).length + unique.length > CUSTOM_MCP_MAX_ASK_TOOLS
+        )
+          return { ok: false, error: 'too_many_tools' } as const
         all[index] = { ...reg, researchTools: unique, updatedAt: now() }
         await save(key, all)
         return { ok: true, registration: all[index] } as const
-      }),
-
-    /** Binds a registration to the admin catalog id it was drafted from. An invalid id is not stored. */
-    setCatalogId: (id: string, catalogId: string): Promise<Registration | null> =>
-      serialized(async () => {
-        if (!CUSTOM_MCP_CATALOG_ID.test(catalogId)) return null
-        const key = currentKey()
-        if (!key) return null
-        const all = await load(key)
-        const index = all.findIndex((row) => row.id === id)
-        if (index < 0) return null
-        const current = all[index]
-        if (!current) return null
-        // A catalog id is chosen once, when the registration is drafted. It is not retargeted.
-        if (current.catalogId) return current
-        let next: Registration
-        try {
-          next = RegistrationSchema.parse({ ...current, catalogId, updatedAt: now() })
-        } catch {
-          return null
-        }
-        all[index] = next
-        await save(key, all)
-        return next
       }),
 
     /** Removes the registration and its stored secret. Another scope's id is simply not found. */
@@ -249,7 +241,10 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         return true
       }),
 
-    /** Owner signed out: nothing in that scope stays enabled. Returns the ids that were switched off. */
+    /**
+     * Owner signed out: nothing in that scope stays enabled. Returns the ids that were switched off. What the company
+     * blocked runs nothing and stays blocked, or it would come back as a second row beside the one connected anew.
+     */
     disableAll: (scope: ConnectorAccountScope): Promise<string[]> =>
       serialized(async () => {
         const key = keyFor(scope)
@@ -257,7 +252,7 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
         const all = await load(key)
         const changed: string[] = []
         const next = all.map((r) => {
-          if (r.state === 'disabled') return r
+          if (r.state === 'disabled' || r.state === 'policy_blocked') return r
           changed.push(r.id)
           return { ...r, state: 'disabled' as const, reviewToken: undefined, updatedAt: now() }
         })

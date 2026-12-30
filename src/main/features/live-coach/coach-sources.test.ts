@@ -251,7 +251,10 @@ describe('untrusted results', () => {
     expect(JSON.stringify(tips)).not.toContain('\u202E')
   })
   it('caps size: at most three tips, titles and reasons short', async () => {
-    const many = Array.from({ length: 10 }, (_, i) => ({ title: `Project ${i} ${'x'.repeat(500)}`, why: 'y'.repeat(900) }))
+    const many = Array.from({ length: 10 }, (_, i) => ({
+      title: `Project ${i} ${'x'.repeat(500)}`,
+      why: 'y'.repeat(900)
+    }))
     const { sources } = setup({ allowed: { 'spotlight-ref': true }, reply: text(many) })
     const tips = await ask(sources)
     expect(tips).toHaveLength(3)
@@ -382,6 +385,44 @@ describe('Odoo feeds the coach without an MCP tool list', () => {
     const tips = await ask(withRead, 'Northwind', 1000, [])
     expect(readBrain).toHaveBeenCalledTimes(1)
     expect(tips.map((tip) => tip.title)).toContain('Northwind')
+  })
+
+  it("leaves a person's own server out while the company decides which ones run, and asks the others", async () => {
+    let rule: string | null = null
+    const asked: string[] = []
+    const own = {
+      ...odoo,
+      id: 'c-aabbccddeeff0011',
+      kind: 'custom',
+      label: 'Notes',
+      tools: ['search']
+    } satisfies McpConnection
+    const sources = createCoachSources({
+      registry: { list: async () => [] },
+      service: { callTool: vi.fn() } as never,
+      settings: () => ({
+        liveCoach: true,
+        liveCoachSources: { odoo: true, [own.id]: true },
+        redactSensitive: true,
+        mcpConnections: [odoo, own]
+      }),
+      redact: (s) => s,
+      readBrain: async (conn) => {
+        asked.push(conn.id)
+        return ['Northwind']
+      },
+      ownServersRule: async () => rule
+    })
+    const listed = async (): Promise<string[]> => (await sources.list()).map((row) => row.id)
+    await ask(sources, 'Northwind', 1000, [])
+    expect(asked).toEqual(['odoo', own.id])
+    expect(await listed()).toContain(own.id)
+    rule = 'customMcp.killSwitch'
+    asked.length = 0
+    await ask(sources, 'Northwind', 2000, [])
+    expect(asked).toEqual(['odoo'])
+    expect(await listed()).not.toContain(own.id)
+    expect(await listed()).toContain('odoo')
   })
 
   it('does not ask HubSpot when it has no read tool', async () => {

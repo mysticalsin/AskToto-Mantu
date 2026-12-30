@@ -19,9 +19,9 @@ import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
 import { createCustomMcpService, type CustomMcpSecrets, type CustomMcpWire } from './custom-mcp-service'
 import { catalogEntries, createCatalogDraft } from './catalog'
-import { m365Refusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
+import { m365Refusal, ownServersRefusal, readCustomMcpPolicy, type CustomMcpPolicy } from './policy'
 import { createCustomMcpRegistry, createFileCustomMcpStore, type CustomMcpStore } from './registry'
-import { createResearchSource } from './research-source'
+import { createResearchSource, type ResearchGathered } from './research-source'
 import { activateCompanyBrainLink, createCompanyBrainLink } from '../../brain/foundation/company-link'
 import { createCustomMcpSecretStore } from './secret-store'
 import { createStdioLauncher, type StdioLauncher } from './stdio-launch'
@@ -45,6 +45,8 @@ export interface CustomMcpBootstrapDeps {
   requireAuth(): boolean
   ownerSession: Pick<OwnerSessionAuthority, 'currentOwnerKey' | 'currentTenantKey' | 'onRevoked'>
   userDataPath(): string
+  /** Stops what still runs of a person's own servers (Settings, Connections). Called when the company's rule refuses them. */
+  stopOwnServers(): void
   /** Test seams; production reads admin policy, mcpSecrets and the real https wire. */
   policy?(): CustomMcpPolicy
   secrets?: CustomMcpSecrets
@@ -95,14 +97,25 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
       const content = adminManagedContent() // also records a present-but-unreadable/untrusted/invalid file
       return readCustomMcpPolicy(content, userManaged, !managedPolicyAuthority.adminUsable)
     })
+  const refreshPolicy = async (): Promise<void> => {
+    if (!deps.policy) userManaged = await readUserManaged(deps.userDataPath)
+  }
+  /** The company's rule against servers of a person's own, or null. Read again on every call; unreadable means closed. */
+  const ownServersRule = async (): Promise<string | null> => {
+    await refreshPolicy()
+    let rule: string | null = 'customMcp.invalid'
+    try {
+      rule = ownServersRefusal(policy())
+    } catch {
+      // stays closed
+    }
+    if (rule) deps.stopOwnServers()
+    return rule
+  }
   const service = createCustomMcpService({
     registry,
     policy,
-    refreshPolicy: deps.policy
-      ? undefined
-      : async () => {
-          userManaged = await readUserManaged(deps.userDataPath)
-        },
+    refreshPolicy,
     secrets,
     wire:
       deps.wire ??
@@ -123,8 +136,8 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
   registerMcpEffectClassifier('custom', (input) => service.classify(input))
   const draftFromCatalog = createCatalogDraft({
     policy,
-    draft: (input) => service.draft(input),
-    registry,
+    draft: service.draft,
+    registry: { list: service.reconcile },
     hasSecret: (id) => secrets.has(id)
   })
   registerCustomMcpIpc(deps.ipcMain, {
@@ -132,7 +145,15 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     requireAuth: deps.requireAuth,
     service,
     registry,
-    catalog: { list: () => catalogEntries(policy()), draft: draftFromCatalog }
+    catalog: {
+      // The rules first: a row they block gives its tile back at once.
+      list: async () => {
+        const rows = await service.reconcile()
+        return catalogEntries(policy(), rows)
+      },
+      draft: draftFromCatalog,
+      ownServersRule
+    }
   })
   const companyBrain = createCompanyBrainLink({
     enabled: () => scope() !== null,
@@ -153,17 +174,25 @@ export function bootstrapCustomMcp(deps: CustomMcpBootstrapDeps) {
     service
   })
   const research = {
-    gather: async (prompt: string, signal?: AbortSignal) => {
-      const [base, company] = await Promise.all([
-        baseResearch.gather(prompt, signal),
-        companyBrain.askBlock(prompt, { signal }).catch(() => null)
-      ])
-      if (!company || signal?.aborted) return base
-      return {
-        blocks: [...base.blocks, company.block],
-        sources: [...base.sources, company.source]
+    gather: async (prompt: string, signal?: AbortSignal, onFound?: (found: ResearchGathered) => void) => {
+      const askCompany = async (): Promise<ResearchGathered> => {
+        const found = await companyBrain.askBlock(prompt, { signal }).catch(() => null)
+        if (!found) return { blocks: [], sources: [] }
+        const gathered = { blocks: [found.block], sources: [found.source] }
+        onFound?.(gathered)
+        return gathered
       }
+      const [base, company] = await Promise.all([baseResearch.gather(prompt, signal, onFound), askCompany()])
+      if (signal?.aborted) return base
+      return { blocks: [...base.blocks, ...company.blocks], sources: [...base.sources, ...company.sources] }
     }
   }
-  return { registry, service, research, companyBrain, m365Allowed: (): boolean => m365PolicyAllows(policy) }
+  return {
+    registry,
+    service,
+    research,
+    companyBrain,
+    ownServersRule,
+    m365Allowed: (): boolean => m365PolicyAllows(policy)
+  }
 }

@@ -53,6 +53,7 @@ import { bindMeetingSpeechInvalidation, bootstrapMeetingSpeech } from './meeting
 import { bootMainMemoryPartitions } from './memory-partition-wiring'
 import { createMainOwnerSessionAuthority, type OwnerSessionAuthority } from './owner-session-authority'
 import { bootstrapConnectorAccounts } from '../features/connectors'
+import { onLocalProgramExit } from '../features/brain-connections/local-program'
 import { bootstrapCustomMcp } from '../features/custom-mcp'
 import { openConnectorConfirmWindow } from './connector-confirm-window-wiring'
 
@@ -83,6 +84,8 @@ export interface OwnerSessionWiring {
   readonly artifacts: ReturnType<typeof composeArtifacts>
   /** CAP-30: the Ask research source (owner-opted custom MCP read tools); Ask's brain-context dispatch calls it. */
   readonly research: ReturnType<typeof bootstrapCustomMcp>['research']
+  /** The company's rule against servers of a person's own, or null: Settings, Connections asks it before it connects. */
+  readonly ownServersRule: () => Promise<string | null>
 }
 
 /** The `meetingSpeechWorker` kill switch from the last published settings (managed policy is already merged in). */
@@ -135,7 +138,8 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     assertMainWindow,
     requireAuth: () => requireAuth(),
     ownerSession,
-    userDataPath: () => app.getPath('userData')
+    userDataPath: () => app.getPath('userData'),
+    stopOwnServers: onLocalProgramExit
   })
   const transcriptRevision = createMainTranscriptRevision(
     (frame) => ownerSession.current(frame),
@@ -301,7 +305,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     requireAuth: () => requireAuth(),
     providerDeps: deps.translationProviderDeps,
-    customMcp: { registry: customMcp.registry, service: customMcp.service },
+    customMcp,
     host: { app, ownerSession },
     coachingAllowed: () => {
       const published = getPublishedSettingsObservation()
@@ -345,6 +349,7 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     authorizeSender,
     artifacts,
     research: customMcp.research,
+    ownServersRule: customMcp.ownServersRule,
     inputCapture: { ownerSession, authorizeSender },
     meetingSpeech,
     meetingContexts: meetingContexts.registry,

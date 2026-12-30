@@ -139,18 +139,17 @@ export function createStdioLauncher(deps: StdioLaunchDeps = {}) {
       (p) => p !== null && INTERPRETER.test(p.split(/[\\/]/).pop() ?? '')
     )
     if (policy.servers === null) return interpreter ? null : { sha256: pin.sha256, server: null }
-    const server = policy.servers.find(
+    const entries = policy.servers.filter(
       (s): s is Extract<PolicyServer, { kind: 'command' }> =>
         s.kind === 'command' && s.sha256 === pin.sha256 && samePinned(s.path)
     )
-    if (!server) return null
-    if (interpreter && !server.args) return null
-    // The pin covers the invocation: the registration's arguments (after the script in node mode) must equal the pinned ones.
-    if (server.args) {
-      const given = isNodeMode(t) ? t.args.slice(1) : t.args
-      if (given.length !== server.args.length || given.some((a, i) => a !== server.args![i])) return null
-    }
-    return { sha256: pin.sha256, server }
+    // The pin covers the invocation: the registration's arguments (after the script in node mode) must equal the pinned
+    // ones. One program can serve several entries, so the arguments also say which entry this is.
+    const given = isNodeMode(t) ? t.args.slice(1) : t.args
+    const server =
+      entries.find((s) => s.args?.length === given.length && s.args.every((a, i) => a === given[i])) ??
+      (interpreter ? undefined : entries.find((s) => !s.args))
+    return server ? { sha256: pin.sha256, server } : null
   }
 
   return {
