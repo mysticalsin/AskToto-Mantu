@@ -13,7 +13,9 @@ Status: implement-exactly
 The coach is presented on the coach step. It is a right-edge showcase, not an
 overlay-position option and not a Settings switch. The coach stays off unless
 the person chooses Turn on now. In a replay with the coach already on, the step
-says it is on, Turn on now is marked, and Turn on later switches it off.
+says it is on, Turn on now is marked, and Turn on later switches it off. When the
+company locks the coach, the step shows it as it is, both buttons are off and the
+step says "Managed by your organization".
 
 ## What the person sees
 

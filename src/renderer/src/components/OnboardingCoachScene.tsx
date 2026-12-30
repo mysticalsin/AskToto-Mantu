@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { coachSettingsPatch, type CoachChoice } from '../lib/onboarding-flow'
+import { ManagedNote } from '../ui/ManagedChip'
 
 /**
  * One short screen that introduces the Métis Coach. It opens on the coach's present setting (off on a first
@@ -23,6 +24,7 @@ const CHOICE_CLASS =
   'border-white/10 bg-white/[0.04] text-[color:var(--color-ink-2)] hover:bg-white/[0.08]'
 
 const COACH_ON_LINE = 'It is on. It only listens to your device’s meeting audio after you consent.'
+const COACH_LOCKED_OFF_LINE = 'It is off. It only listens to your device’s meeting audio after you consent.'
 
 /** The chosen mark. Always rendered so both buttons keep one size; only the chosen one shows it. */
 function ChoiceCheck({ chosen }: { chosen: boolean }): JSX.Element {
@@ -53,16 +55,21 @@ function RightEdgePreview(): JSX.Element {
 export function OnboardingCoachScene({
   patch,
   liveCoach = false,
+  managedKeys = [],
   onContinue
 }: {
   liveCoach?: boolean
+  managedKeys?: string[]
   patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   onContinue: () => void
 }): JSX.Element {
   // Until a button is pressed, the scene shows the setting, which may still be loading when it opens.
   const [picked, setChoice] = useState<CoachChoice | null>(null)
-  const choice: CoachChoice = picked ?? (liveCoach ? 'now' : 'later')
-  const lines = liveCoach ? [COACH_ON_LINE, COACH_SCENE_LINES[1]] : COACH_SCENE_LINES
+  // A coach the company locked is shown as it is: main drops a change to it.
+  const locked = managedKeys.includes('liveCoach')
+  const choice: CoachChoice = (locked ? null : picked) ?? (liveCoach ? 'now' : 'later')
+  const first = liveCoach ? COACH_ON_LINE : locked ? COACH_LOCKED_OFF_LINE : COACH_SCENE_LINES[0]
+  const lines = [first, COACH_SCENE_LINES[1]]
   return (
     <div key="coach" data-scene="coach" className="scene-enter onboard-coach flex flex-col items-center gap-5">
       <div className="flex flex-col items-center gap-1.5">
@@ -79,6 +86,7 @@ export function OnboardingCoachScene({
           type="button"
           aria-pressed={choice === 'later'}
           data-chosen={choice === 'later'}
+          disabled={locked}
           onClick={() => setChoice('later')}
           className={'onboard-coach-choice ' + CHOICE_CLASS}
         >
@@ -89,6 +97,7 @@ export function OnboardingCoachScene({
           type="button"
           aria-pressed={choice === 'now'}
           data-chosen={choice === 'now'}
+          disabled={locked}
           onClick={() => setChoice('now')}
           className={'onboard-coach-choice ' + CHOICE_CLASS}
         >
@@ -96,10 +105,11 @@ export function OnboardingCoachScene({
           Turn on now
         </button>
       </div>
+      <ManagedNote locked={locked} />
       <button
         type="button"
         onClick={() => {
-          const coachPatch = coachSettingsPatch(choice, liveCoach)
+          const coachPatch = locked ? null : coachSettingsPatch(choice, liveCoach)
           if (coachPatch) void patch?.(coachPatch).catch(() => undefined)
           onContinue()
         }}

@@ -88,6 +88,22 @@ describe('onboarding Coach scene', () => {
     expect(SRC).toContain('liveCoach: settings?.liveCoach')
   })
 
+  it('shows a coach the company locked as it is, offers no change and says who decided', () => {
+    for (const on of [true, false]) {
+      const locked = renderToStaticMarkup(
+        <OnboardingCoachScene liveCoach={on} managedKeys={['liveCoach']} onContinue={() => {}} />
+      )
+      const [later, now, next] = [...locked.matchAll(/<button[^>]*>/g)].map((m) => m[0])
+      expect(later).toContain('disabled=""')
+      expect(now).toContain('disabled=""')
+      expect(next).not.toContain('disabled=""')
+      expect(locked).toContain('Managed by your organization')
+      expect(locked).not.toContain('until you turn it on')
+      expect(locked).toContain(on ? 'It is on.' : 'It is off.')
+    }
+    expect(SRC).toContain('managedKeys: settings?.managedKeys')
+  })
+
   it('keeps the other scenes in their order: the Coach is the only insertion', () => {
     const walk: OnboardingScene[] = ['reveal']
     for (const next of [sceneAfterReveal, sceneAfterCoach, sceneAfterAppearance, sceneAfterSetup]) {
