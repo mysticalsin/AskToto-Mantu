@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
 import { PersonEntitySchema, AccountEntitySchema, DealEntitySchema } from '@shared/brain'
@@ -655,6 +655,27 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     const asked = typed('Sum up my recent calls')
     const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
     expect(block.match(/Decision number \d/g)).toEqual(['Decision number 4', 'Decision number 3', 'Decision number 2'])
+  })
+
+  it('never takes a team folder meeting for the last meeting', async () => {
+    const team = mkdtempSync(join(tmpdir(), 'asktoto-team-notes-'))
+    const file = '2026-07-09_100000-colleague.md'
+    const text = '---\ntitle: Colleague sync\n---\n## Decisions\n- Colleague decision\n'
+    writeFileSync(join(team, file), text)
+    const sourceRootId = (await canonicalSourceRootId(team))!
+    const sourceDigest = createHash('sha256').update(text).digest('hex')
+    const index = readIndex(s)
+    const key = `team/${basename(team)}/${file}`
+    await writeIndex(s, {
+      ...index,
+      ingested: { ...index.ingested, [key]: { at: 2, ok: true, sourceRootId, sourceDigest } }
+    })
+    const asked = typed('What was decided in my last meeting?')
+    const shared = { ...s, teamTranscriptFolders: [team] }
+    const { block } = await buildBrainContextWithSources(shared, asked.prompt, 8000, asked)
+    expect(block).toContain('Budget of 120,000 euros')
+    expect(block).not.toContain('Colleague decision')
+    rmSync(team, { recursive: true, force: true })
   })
 
   it('reads no meeting for words the owner did not type', async () => {

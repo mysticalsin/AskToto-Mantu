@@ -117,7 +117,8 @@ export async function newestMeetingNotes(
 ): Promise<Array<{ ref: MeetingRef; line: string }>> {
   const newest = Object.entries(receipts)
     .filter(([, r]) => r.ok && !r.skipped && r.sourceDigest && r.sourceRootId)
-    .filter(([file]) => !confidential.has(file) && !APP_NOTE_FILE.test(basename(file)))
+    // A team folder holds colleagues' meetings: "my last meeting" is never one of them.
+    .filter(([file]) => !file.startsWith('team/') && !confidential.has(file) && !APP_NOTE_FILE.test(basename(file)))
     .map(([file, r]) => ({ file, date: heldAt(file, r.sourceVersion), title: '', sourceRootId: r.sourceRootId }))
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, MAX_NOTE_MEETINGS)
