@@ -35,6 +35,10 @@ vi.mock('./store', async (importOriginal) => {
     },
     // WP04A: matched records are read once through the stable snapshot reader (bytes + digest), so
     // that read is the one that counts as opening the entity file for MQA-010.
+    loadMeetingExtraction: (s: Settings, slug: string) => {
+      opened.push(`meeting/${slug}`)
+      return actual.loadMeetingExtraction(s, slug)
+    },
     readBrainEntitySnapshot: ((s: Settings, kind: 'person' | 'account' | 'deal', slug: string) => {
       opened.push(`${kind}/${slug}`)
       return actual.readBrainEntitySnapshot(s, kind, slug)
@@ -633,14 +637,19 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
   ].join('\n')
 
   /** Meetings that were read and stored: their files, what was read in them and their rows in the ingest log. */
-  async function ingest(texts: Record<string, string>, root = folder, category = 'sales'): Promise<void> {
+  async function ingest(
+    texts: Record<string, string>,
+    root = folder,
+    category = 'sales',
+    title = 'Synthetic'
+  ): Promise<void> {
     const sourceRootId = (await canonicalSourceRootId(root))!
     const index = readIndex(s)
     const ingested = { ...index.ingested }
     for (const [file, text] of Object.entries(texts)) {
       writeFileSync(join(root, file), text)
       const key = root === folder ? file : `team/${basename(root)}/${file}`
-      const stored = MeetingExtractionSchema.parse({ title24: 'Synthetic', call_type: { category } })
+      const stored = MeetingExtractionSchema.parse({ title24: title, call_type: { category } })
       await writeMeetingExtraction(s, extractionSlug(key), { ...stored, source_file: key })
       const sourceDigest = createHash('sha256').update(text).digest('hex')
       ingested[key] = { at: 1, ok: true, sourceRootId, sourceDigest, sourceVersion: `${Date.now()}:1` }
@@ -790,6 +799,65 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     'Write questions for a recent hire meeting'
   ])('is not a question about a recent meeting: %s', (prompt) => {
     expect(asksAboutRecentMeeting(typed(prompt))).toBe(false)
+  })
+
+  describe('a question that names a saved meeting', () => {
+    const DAYS = ['2026-07-01', '2026-07-08', '2026-07-14']
+    const fileOf = (day: string): string => `${day}_100000-${day}.md`
+    const note = (day: string, flag = ''): string => `---\ndate: ${day}\n${flag}---\n## Decisions\n- Agreed on ${day}\n`
+    const ask = async (prompt: string) => {
+      const hit = await buildBrainContextWithSources(s, prompt, 8000, typed(prompt))
+      return { hit, sent: hit.block.match(/Agreed on \d{4}-\d{2}-\d{2}/g)?.map((x) => x.slice(-10)) ?? [] }
+    }
+    const weekly = (title: string, days = DAYS, flag = ''): Promise<void> =>
+      ingest(Object.fromEntries(days.map((day) => [fileOf(day), note(day, flag)])), folder, 'sales', title)
+
+    beforeEach(() => {
+      // A Wednesday.
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 6, 15, 12) })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('by its title, newest first, and by week, weekday or date within that title', async () => {
+      await weekly('Weekly pipeline')
+      const all = [...DAYS].reverse()
+      expect((await ask('What was decided in the Weekly pipeline?')).sent).toEqual(all)
+      expect((await ask("What was decided in last week's Weekly pipeline?")).sent).toEqual(['2026-07-08'])
+      expect((await ask('What did we decide in the Weekly pipeline on July 1?')).sent).toEqual(['2026-07-01'])
+      expect((await ask('What did we decide in the meeting on Tuesday?')).sent).toEqual(['2026-07-14'])
+      expect((await ask('Qu’a-t-on décidé à la réunion du 8 juillet ?')).sent).toEqual(['2026-07-08'])
+      const { hit } = await ask('What was said in the call on 2026-07-01?')
+      expect(hit.block).toContain('never say that there was no such meeting')
+      expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+    })
+
+    it('not by a title made of general words alone', async () => {
+      await weekly('Weekly sync')
+      expect((await ask('What did we say about the weekly sync?')).sent).toEqual([])
+    })
+
+    it('a confidential one sends the fixed sentence alone, which still goes out', async () => {
+      await weekly('Harbor plan', ['2026-07-08'], 'confidential: true\n')
+      for (const prompt of ['What was decided in the Harbor plan?', 'What was decided in the meeting on July 8?']) {
+        const { hit, sent } = await ask(prompt)
+        expect(sent).toEqual([])
+        expect(hit.block).toContain('never say that there was no such meeting')
+        expect(hit.block).not.toContain('Harbor')
+        expect(hit.sourceReferences).toEqual([])
+        const envelope = createBrainContextEnvelope(owner, hit)
+        expect(envelope.status).toBe('ready')
+        expect(await brainContextFilesCurrent(() => s, envelope)).toBe(true)
+      }
+    })
+
+    it('opens no stored meeting for a question that is about none', async () => {
+      await weekly('Weekly pipeline')
+      opened.length = 0
+      expect((await ask('How do I write a short email?')).hit.block).toBe('')
+      expect(opened).toEqual([])
+    })
   })
 
   it('sends what a named account asked for: its deal remarks and the open questions', async () => {

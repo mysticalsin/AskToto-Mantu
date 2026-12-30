@@ -31,7 +31,8 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
-import { NEWEST_MAY_BE_MISSING, citeTitle, meetingNotesLines, newestForQuestion } from './meeting-notes'
+import { ASKED_MAY_BE_MISSING, citeTitle, meetingNotesLines, newestForQuestion } from './meeting-notes'
+import { slugInText, tokenString } from './name-in-text'
 import type { AskedWords } from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory, seeAgendaMemory } from './agenda-memory'
@@ -58,29 +59,6 @@ export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 const MAX_PEOPLE = 6
 const MAX_ACCOUNTS = 4
 const MAX_DEALS = 4
-
-/** Same normalization as slugify (store.ts), but yields space-joined tokens for boundary-safe matching. */
-function tokenString(text: string): string {
-  const norm = text
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-  return norm ? ` ${norm} ` : ''
-}
-
-/**
- * Does the entity slug appear as a whole-token run in the question? `slug` is hyphen-joined name tokens
- * (from slugify); we rebuild the spaced form and test for it inside the space-padded haystack, so
- * "maria-silva" matches "...spoke to maria silva about..." but not a substring like "-sap-" inside
- * "disappear". Ultra-short single tokens (<4 chars, no space) are skipped — they false-match common words.
- */
-function slugInText(slug: string, haystack: string): boolean {
-  const spaced = slug.replace(/-/g, ' ')
-  if (spaced.length < 4 && !spaced.includes(' ')) return false
-  return haystack.includes(` ${spaced} `)
-}
 
 type EntityKind = 'person' | 'account' | 'deal'
 
@@ -580,9 +558,14 @@ export async function buildBrainContextWithSources(
     undoIfOverflow(mark)
   }
 
+  let namedMeeting = false
   // What was agreed lives in the saved summaries. Only a typed or screen ask reads them (the coach has its own lines).
   if (maxChars !== undefined && maxChars > SUGGEST_BRAIN_BUDGET_CHARS) {
-    const newest = await newestForQuestion(s, ingestionReceipts, asked, {
+    const {
+      notes: newest,
+      named,
+      caveat
+    } = await newestForQuestion(s, ingestionReceipts, asked, {
       names: (words) => [personKeys, accountKeys, dealKeys].some((k) => matchedSlugs(k, tokenString(words)).length > 0),
       confidential: async () => (confidentialSet ??= await readConfidentialMeetingsMemo(s))
     })
@@ -595,7 +578,8 @@ export async function buildBrainContextWithSources(
       addSource('meeting', ref.file, ref.date)
     }
     const shown = newest.filter(({ ref }) => sourceReferences.some((source) => source.source === ref.file))
-    if (shown.length) lines.unshift(NEWEST_MAY_BE_MISSING, ...shown.map((note) => note.line))
+    namedMeeting = named
+    if (shown.length || named) lines.unshift(caveat, ...shown.map((note) => note.line))
   }
 
   // Encrypted past agenda memory (attendees, emails, dates, covered topics), for Ask/Receipt Mode and Live Coach.
@@ -742,6 +726,12 @@ export async function buildBrainContextWithSources(
     } catch {
       // Strictly additive: never degrade core brain recall if Hindsight or ontology query is unavailable.
     }
+  }
+
+  // A named meeting with nothing to prove: only the fixed sentence goes out, so no answer may claim it never was.
+  if (namedMeeting && !sourceReferences.length && !recordFingerprints.length) {
+    const only = { sourceReferences, sourceReferencesComplete, recordFingerprints, recordFingerprintsComplete }
+    return { block: ASKED_MAY_BE_MISSING, matched: true, ...only, recallStatus: 'ok' }
   }
 
   if (lines.length === 0) {
