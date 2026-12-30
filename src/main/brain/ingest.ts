@@ -82,7 +82,8 @@ import { loadAliasMap } from './alias-map-load'
 import { applyCorrections, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
 import { keepScripts } from './company-name'
-import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
+import { savedMeeting } from './agenda-confidential'
+import { enrichAgendaWithMeetingExtraction, keepOnlyTheCalendar } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
 import { applyHumanMarks } from './human-marks-apply'
@@ -849,6 +850,8 @@ export async function ingestExtraction(
   x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
+    Object.assign(x, { source_file: key, source_team: sourceTeam ?? '' })
+    await enrichAgendaWithMeetingExtraction(s, x, savedMeeting(md)).catch(() => undefined)
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
   }
   const sourceMode = readMeetingSourceMode(md)
@@ -922,10 +925,7 @@ export async function ingestExtraction(
   })
   keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
-  if (x.call_type?.category !== 'recruiting') {
-    await enrichAgendaWithMeetingExtraction(s, x).catch(() => undefined)
-  }
+  await enrichAgendaWithMeetingExtraction(s, x, savedMeeting(md)).catch(() => undefined)
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   const merged = sales ? await mergeExtraction(s, x, ref, aliasMap, preparedText) : undefined
@@ -1862,15 +1862,15 @@ async function performStartRebuild(
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
-  // Live work can arrive while integrity/journal checks await IO. Refuse before the destructive step;
-  // no await sits between this check and the purge below.
-  if (rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
+  const calendarOnly = rebuildWorkBusy() ? null : await keepOnlyTheCalendar(s)
+  // Live work can arrive while the checks above await IO: no await sits between this one and the purge below.
+  if (calendarOnly === null || rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
   // Fix F: preserveCorrections copies the journal to escrow and restores it even if the wipe fails —
   // check the result and abort (nothing re-extracted, corrections safe) rather than rebuild atop a
   // half-deleted store.
   let purge: { ok: boolean }
   try {
-    purge = purgeBrain(s, { mode: 'rebuild', preserveCorrections: true })
+    purge = calendarOnly ? purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }) : { ok: false }
   } catch (error) {
     if (error instanceof BrainIndexRebuildError) {
       return { queued: 0, error: rebuildRefusalMessage(error.code) }

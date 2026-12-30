@@ -5,6 +5,7 @@ import type { RecallStatus } from '@shared/contracts/memory-partition'
 import type { Settings } from '@shared/ipc'
 import { ownedByUser } from '@shared/brain-retention-filter'
 import { citation, type BriefFact, type BriefInput } from '@shared/live-coach/brief'
+import { coachDay } from '@shared/live-coach/coach-day'
 import { resolveCoachAccount } from './meeting-context'
 import { endedInvites, isOwnPerson } from './past-invites'
 import { isUsersEntry } from '../../brain/who-said'
@@ -291,7 +292,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const latestAgenda = agendaHits[0]
         const latestAccountDate = latest?.date ?? ''
         const lastMeeting: BriefFact | null =
-          latestAgenda && (!latest || latestAgenda.date > latestAccountDate)
+          latestAgenda && (!latest || latestAgenda.date > coachDay(latestAccountDate))
             ? {
                 text: (
                   latestAgenda.coveredSummary ||

@@ -30,13 +30,25 @@ interface FlagOptions {
 const hasAnswered = (read: ReadResult): boolean =>
   read.status === 'ok' || read.status === 'missing' || isClosedFile(read)
 
-/** Whether a meeting is flagged confidential, by its own file. Null when the file does not say: it is gone, damaged, may
- *  not be read here or gives no answer. */
+/** Whether a meeting is flagged confidential, by its own file. Null when the file does not say. */
 export async function readMeetingFlag(
   folder: string,
   file: string,
-  { known, download = false }: FlagOptions = {}
+  options: FlagOptions = {}
 ): Promise<boolean | null> {
+  const text = await readOwnFile(folder, file, options)
+  if (text === null) return null
+  const flagged = hasMeetingFlag(text, 'confidential')
+  options.known?.record(file, flagged)
+  return flagged
+}
+
+/** The text of a saved meeting. Null when it is gone, damaged, may not be read here or gives no answer. */
+export async function readOwnFile(
+  folder: string,
+  file: string,
+  { download = false }: FlagOptions = {}
+): Promise<string | null> {
   try {
     const maxBytes = getMeetingSpeechReadLimitBytes() || undefined
     const gateway = storageAt(folder)
@@ -45,10 +57,7 @@ export async function readMeetingFlag(
     if (download && !hasAnswered(raw)) raw = await readClassed(gateway, file, 'unknown', { first: true, maxBytes })
     if (raw.status !== 'ok') return null
     const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, file))
-    if (!decoded.ok || !decoded.text) return null
-    const flagged = hasMeetingFlag(decoded.text, 'confidential')
-    known?.record(file, flagged)
-    return flagged
+    return (decoded.ok && decoded.text) || null
   } catch {
     return null
   }

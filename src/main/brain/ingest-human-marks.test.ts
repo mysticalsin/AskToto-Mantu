@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
@@ -9,13 +9,24 @@ import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { brainBackfillProgress, finishRebuildReplay, ingestExtraction, settleCommitment, startRebuild } from './ingest'
 import { mergeEntities, replayCorrections } from './corrections'
 import { brainDir, setDealOutcome, purgeBrain, readDeal, readIndex, slugify, writeIndex } from './store'
+import { agendaEventId } from './agenda-match'
+import { AGENDA_MEMORY_FILE, forgetPersonFromAgendaMemory, readAgendaMemory, recordAgendaEvents } from './agenda-memory'
 import { applyHumanMarks } from './human-marks-apply'
 import { readHumanMarks } from './human-marks'
+import { purgeOkfMirror } from './okf-mirror'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
 vi.mock('electron')
+vi.mock('./store', async (original) => {
+  const store = await original<typeof import('./store')>()
+  return { ...store, purgeBrain: vi.fn(store.purgeBrain) }
+})
+vi.mock('./okf-mirror', async (original) => {
+  const mirror = await original<typeof import('./okf-mirror')>()
+  return { ...mirror, purgeOkfMirror: vi.fn(mirror.purgeOkfMirror) }
+})
 
 const streamJson = vi.hoisted(() => ({ value: '{}' }))
 vi.mock('../llm', () => ({
@@ -130,6 +141,83 @@ describe('human marks survive a rebuild (Q04 / D8-2)', () => {
     expect(readFileSync(join(meetingsFolder, '.brain-preserved', 'corrections.corrupt-2026-10-01.json'), 'utf8')).toBe(
       'damaged'
     )
+  })
+
+  it('startRebuild keeps the past calendar and puts the words of each meeting back on its event', async () => {
+    const s = getSettings()
+    const startMs = Date.now() - 24 * 3_600_000
+    const held = {
+      subject: 'Acme pricing',
+      startMs,
+      endMs: startMs + 3_600_000,
+      allDay: false,
+      attendees: [{ name: 'Sarah Chen' }, { name: 'Omar Lindqvist' }]
+    }
+    await recordAgendaEvents(s, [held])
+    await forgetPersonFromAgendaMemory(s, ['Omar Lindqvist'])
+    const md = MD.replace('date:', `calendar_event: "${agendaEventId(held)}"\ndate:`)
+    writeFileSync(join(meetingsFolder, 'm1.md'), md, 'utf8')
+    await ingestExtraction(s, extraction(), md, join(meetingsFolder, 'm1.md'))
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    streamJson.value = JSON.stringify(extraction())
+
+    const r = await startRebuild(s, { trigger: 'user' })
+    expect(r.error).toBeUndefined()
+    await vi.waitFor(() => expect(readIndex(getSettings()).replayPending).toBe(false), { timeout: 15_000 })
+    await waitForIdle()
+
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    // The calendar is read again: who was forgotten does not come back.
+    await recordAgendaEvents(s, [held])
+    expect(readAgendaMemory(s)[0]?.attendees.map((a) => a.name)).toEqual(['Sarah Chen'])
+  })
+
+  const lastHour = (subject: string) => {
+    const startMs = Date.now() - 3_600_000
+    return { subject, startMs, endMs: startMs + 1_800_000, allDay: false, attendees: [{ name: 'Sarah Chen' }] }
+  }
+
+  it('startRebuild takes the words of the meetings off the calendar before it wipes anything', async () => {
+    const s = getSettings()
+    const held = lastHour('Acme pricing')
+    await recordAgendaEvents(s, [held])
+    const md = MD.replace('date:', `calendar_event: "${agendaEventId(held)}"\ndate:`)
+    writeFileSync(join(meetingsFolder, 'm1.md'), md, 'utf8')
+    await ingestExtraction(s, extraction(), md, join(meetingsFolder, 'm1.md'))
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    // The index becomes unusable while the rebuild gets ready: it is refused, and nothing was taken away.
+    const index = join(brainDir(s), 'index.json')
+    const usable = readFileSync(index)
+    vi.mocked(purgeOkfMirror).mockImplementationOnce(async () => {
+      writeFileSync(index, JSON.stringify({ schema_version: 99 }))
+      return { deleted: 0, unverifiable: 0, untouched: 0 }
+    })
+    expect((await startRebuild(s, { trigger: 'user' })).error).toContain('Update Métis')
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    writeFileSync(index, usable)
+    // The app is stopped in the middle of the wipe.
+    vi.mocked(purgeBrain).mockClear().mockReturnValueOnce({ ok: false })
+    expect((await startRebuild(s, { trigger: 'user' })).error).toContain('Could not fully reset')
+    expect(readAgendaMemory(s).map((r) => [r.subject, r.coveredSummary])).toEqual([['Acme pricing', undefined]])
+    // A calendar that cannot be read just now: nothing is wiped, and the person can try again.
+    const calendar = join(brainDir(s), AGENDA_MEMORY_FILE)
+    rmSync(calendar)
+    mkdirSync(calendar)
+    vi.mocked(purgeBrain).mockClear()
+    expect((await startRebuild(s, { trigger: 'user' })).error).toContain('Could not fully reset')
+    expect(purgeBrain).not.toHaveBeenCalled()
+    expect(readIndex(s).ingested['m1.md']?.ok).toBe(true)
+  })
+
+  it('a meeting that is confidential from the start hides the calendar event it was booked as', async () => {
+    const s = getSettings()
+    const held = lastHour('Layoffs')
+    await recordAgendaEvents(s, [held, { ...lastHour('Acme pricing'), startMs: held.startMs + 60_000 }])
+    const md = MD.replace('date:', `confidential: true\ncalendar_event: "${agendaEventId(held)}"\ndate:`)
+    writeFileSync(join(meetingsFolder, 'm1.md'), md, 'utf8')
+    await ingestExtraction(s, extraction(), md, join(meetingsFolder, 'm1.md'))
+    expect(readIndex(s).ingested['m1.md']?.skipped).toBe('confidential')
+    expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Acme pricing'])
   })
 
   it('marks follow a deal that a correction merged into another deal', async () => {

@@ -188,6 +188,37 @@ describe('brain brief port', () => {
     expect(other.kind).toBe('ready')
   })
 
+  it('keeps the saved meeting as the last one when the calendar holds it too, also on a UTC day before', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'Asia/Ho_Chi_Minh'
+    try {
+      // November 19, 06:00 there.
+      const early = { file: 'early.md', date: '2026-11-18T23:00:00.000Z', title: 'Acme early call' }
+      const read = await createBrainBriefPort(
+        io({
+          accounts: async () => [{ ...account, meetings: [...account.meetings, early] }],
+          agendaHistory: () => [
+            {
+              subject: 'Acme early call',
+              date: '2026-11-19',
+              endMs: Date.parse('2026-11-19T00:00:00Z'),
+              orgs: ['acme'],
+              attendees: [{ name: 'Tom Baker', email: 'tom@acme.example' }]
+            } as never
+          ]
+        })
+      ).read(QUERY)
+      expect(read.kind === 'ready' && read.input.lastMeeting).toEqual({
+        text: 'Acme early call',
+        source: 'Acme early call',
+        date: early.date
+      })
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   it('is empty when no account matches', async () => {
     expect(await createBrainBriefPort(io()).read({ ...QUERY, title: 'Dentist', orgs: [] })).toEqual({ kind: 'empty' })
   })

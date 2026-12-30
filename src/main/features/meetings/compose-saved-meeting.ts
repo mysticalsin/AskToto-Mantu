@@ -99,6 +99,7 @@ export async function composeSavedMeeting(
     summaryOnly,
     transcript,
     speechRoute: speechRouteFor(started),
+    calendarEvent: invite?.event?.id,
     marks: meetingMarksFor(started),
     notes: meetingNotesFor(started)
   })

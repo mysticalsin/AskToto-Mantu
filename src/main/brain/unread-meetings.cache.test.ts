@@ -51,6 +51,23 @@ describe('unreadMeetings history-cache reuse', () => {
     rmSync(folder, { recursive: true, force: true })
   })
 
+  it('lists a meeting under the day the person lived, not the UTC day', async () => {
+    const before = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      writeFileSync(join(folder, FILE), NOTE.replace('2026-06-01T10:00', '2026-06-02T01:30'))
+      const { unread } = await unreadMeetings(
+        testSettings,
+        { [FILE]: { at: 1, ok: false, sourceVersion: '1' } },
+        new Set()
+      )
+      expect(unread.map((meeting) => meeting.date)).toEqual(['2026-06-01'])
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
+  })
+
   it('reuses stat-validated History cached text instead of re-reading unread meetings', async () => {
     writeFileSync(join(folder, FILE), NOTE)
     await listMeetings()

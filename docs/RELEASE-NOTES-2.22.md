@@ -110,6 +110,14 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
 - Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- Answers and lists name the day you lived. For an evening meeting in the Americas they named the next day.
+- What was covered in a meeting is shown with the calendar event it was recorded as, and with no other. Before, it could
+  end up with the event of another week, or an unplanned call could take the place of the planned meeting.
+- After a meeting is deleted, its name also leaves the memory of past calendar events. The event of a confidential meeting
+  is shown nowhere, also after the meeting was deleted or the event got a new title. It shows again as soon as you take
+  the mark off. Update every computer that uses the same meetings folder: an earlier version does not know this rule.
+- Rebuilding the brain keeps the past calendar events. Before, they were gone until the calendar was read again, and a
+  person you had forgotten could come back with them. The title of an event no longer brings a forgotten name back either.
 - The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
   rename or a merge they say only what is kept. They exist only while publishing is on, and a saved meeting no longer
   writes a page with its title.

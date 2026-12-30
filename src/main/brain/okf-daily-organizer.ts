@@ -14,7 +14,9 @@ import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
+import { coachDay } from '@shared/live-coach/coach-day'
 import { redactSecrets } from '@shared/redact'
+import { recordingMark, recordingsOf } from './agenda-covered'
 import {
   okfGeneration,
   OkfInterrupted,
@@ -218,8 +220,10 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
       .trim()
 
   const agendaPeople = brain.agendaPeople ?? {}
+  const liveMarks = new Set([...liveFiles].map(recordingMark))
   const agendaHistory = (brain.agendaHistory ?? []).filter(
-    (r) => !r.linkedMeetingFile || liveFiles.has(r.linkedMeetingFile)
+    // An event stays out once a recording of it was removed, or was a call that makes no page (an interview, a delivery).
+    (r) => recordingsOf(r).every((mark) => liveMarks.has(mark))
   )
 
   const peopleByKey = new Map<string, OkfPayload['people'][number]>()
@@ -353,7 +357,7 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     const key = m.source_file || `meeting-${i}`
     const title = meetingTitleByFile.get(key) ?? `Meeting ${i + 1}`
     const date = cleanText(m.date)
-    recordedMeetingKeys.add(`${date}|${normKey(title)}`)
+    recordedMeetingKeys.add(`${coachDay(date)}|${normKey(title)}`)
     if (m.source_file) recordedMeetingKeys.add(`file:${m.source_file}`)
     const summaryParts = [
       ...(m.signals ?? []).slice(0, 2).map((s) => cleanText(s.statement)),

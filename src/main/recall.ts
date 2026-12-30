@@ -48,6 +48,7 @@ import { isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile, removeMeetingIndex } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
+import { noteFromFiles } from './brain/agenda-memory'
 import { brainDir } from './brain/brain-root'
 import { exciseDeletedMeeting } from './brain/ingest'
 import { publishMeetingCard } from './brain/publish'
@@ -385,12 +386,11 @@ async function deleteMeetingInFolder(
   safeName: string,
   settings: Settings
 ): Promise<{ ok: boolean; error?: string }> {
+  await noteFromFiles(settings, [safeName], 'before deletion').catch(() => undefined)
   const result = await withMeetingMutation(join(folder, safeName), () =>
     deleteMeetingWithMemoryPropagation(folder, safeName)
   )
-  if (result.ok) {
-    await cleanupDeletedMeetingDerivedData(settings, safeName)
-  }
+  if (result.ok) await cleanupDeletedMeetingDerivedData(settings, safeName)
   return result
 }
 
