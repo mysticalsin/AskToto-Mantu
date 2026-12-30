@@ -68,7 +68,42 @@ export function onlyEvent(rec: AgendaMemoryRecord): AgendaMemoryRecord {
 }
 
 /** The marks of the recordings that the brain holds now. */
-export const storedMarks = (s: Settings): Set<string> => new Set(listMeetingExtractions(s).map(markOf))
+const storedMarks = (s: Settings): Set<string> => new Set(listMeetingExtractions(s).map(markOf))
+
+/** Those, and the marks of the recordings it left out (a personal call, a confidential one, an interview it may not read):
+ *  each was a recording of its event too. */
+export async function recordedMarks(s: Settings): Promise<Set<string>> {
+  const { ingested } = await readIndexAsync(s)
+  const leftOut = Object.keys(ingested).filter((key) => ingested[key].skipped)
+  return new Set([...storedMarks(s), ...leftOut.map(recordingMark)])
+}
+
+/**
+ * Hides the event of a confidential meeting, or shows it again once the meeting is read as not confidential any more: the
+ * event it was booked as, else any it began during. This is written down soon after the recording and on the same
+ * computer, so it holds in every time zone and after the meeting was deleted.
+ */
+export function markConfidential(
+  records: readonly AgendaMemoryRecord[],
+  file: string,
+  hide: boolean,
+  bookedAs?: string
+): AgendaMemoryRecord[] {
+  const mark = recordingMark(file)
+  const own = new Set(
+    records.filter((rec) => rec.id === bookedAs || [...recordingsOf(rec), ...(rec.confidential ?? [])].includes(mark))
+  )
+  const began = beganAt(file)
+  return records.map((rec) => {
+    const marks = rec.confidential ?? []
+    const hidden = hide && (own.size > 0 ? own.has(rec) : during(rec, began))
+    if (marks.includes(mark) === hidden) return rec
+    return { ...rec, confidential: hidden ? [...marks, mark] : marks.filter((other) => other !== mark) }
+  })
+}
+
+/** Why the words of a meeting leave the calendar: its file is gone, it is confidential now, or it is only read again. */
+export type Withdrawal = 'gone' | 'confidential' | 'read again'
 
 /**
  * Removes the text taken from `file`, and text no stored meeting stands behind (no source, or one deleted before this
@@ -80,7 +115,7 @@ export async function dropRetractedText(
   s: Settings,
   records: readonly AgendaMemoryRecord[],
   file: string,
-  fileGone: boolean
+  why: Withdrawal
 ): Promise<{ records: AgendaMemoryRecord[]; dropped: number }> {
   const stored = storedMarks(s)
   const { ingested } = await readIndexAsync(s)
@@ -88,10 +123,11 @@ export async function dropRetractedText(
   const next = records.map((rec) => {
     const source = rec.linkedMeetingFile
     if (source && source !== file && stored.has(recordingMark(source))) return rec
-    const stays = !!source && (source === file ? !fileGone : source in ingested)
+    const stays = !!source && (source === file ? why !== 'gone' : source in ingested)
     if (!rec.coveredTopics && !rec.coveredSummary && (stays || !source)) return rec
     dropped += 1
     return stays ? { ...onlyEvent(rec), linkedMeetingFile: source } : onlyEvent(rec)
   })
-  return { records: next, dropped }
+  const hides = why === 'confidential' || ingested[file]?.skipped === 'confidential'
+  return { records: hides ? markConfidential(next, file, true) : next, dropped }
 }

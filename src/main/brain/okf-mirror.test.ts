@@ -517,7 +517,7 @@ it('makes no page from a calendar record whose meeting is gone', () => {
 
 it('makes one page of a meeting that the calendar holds too', () => {
   const brain = brainWith(1)
-  brain.meetings![0].date = '2026-06-01T14:02:11.000Z'
+  brain.meetings![0].date = new Date(2026, 5, 1, 14, 2, 11).toISOString()
   const event = { subject: 'Zephyr Kickoff', date: '2026-06-01', durationMin: 30, attendees: [], orgs: [] }
   const out = buildOkfPayloadFromBrain({ ...brain, agendaHistory: [event] } as unknown as BrainRead)
   expect(out.meetings.map((m) => m.title)).toEqual(['Zephyr Kickoff'])

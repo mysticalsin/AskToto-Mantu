@@ -99,11 +99,21 @@ describe('agenda memory follows meeting retraction', () => {
     await retractMeeting(s, A, { reason })
     expect(askLines()).not.toContain('umbrella discount')
     expect(askLines()).toContain('harbor rollout')
-    // The calendar entry stays, and a confidential meeting still hides it. The name goes with the meeting's own file.
-    expect(record('Zephyr Review')).toBeDefined()
+    // The calendar entry stays, unless the meeting is confidential. The name goes with the meeting's own file.
+    expect(!!record('Zephyr Review')).toBe(reason !== 'confidential')
     const fileStays = reason === 'confidential' || reason === 'reclassify'
     expect(storedText().includes('zephyr-review')).toBe(fileStays)
     expect(readAgendaMemory(s, { confidential: new Set([A]) }).map((r) => r.subject)).toEqual(['Borealis Review'])
+    // A confidential meeting is deleted, by the person or by the automatic clean-up: its event stays hidden.
+    await retractMeeting(s, A, { reason: 'delete' })
+    expect(!!record('Zephyr Review')).toBe(reason !== 'confidential')
+  })
+
+  it('hides the event of a deleted meeting that an earlier version had marked confidential', async () => {
+    const row = { at: 1, ok: true, skipped: 'confidential' as const }
+    await writeIndex(s, BrainIndexSchema.parse({ ingested: { [A]: row } }))
+    for (const file of [A, B]) await retractMeeting(s, file, { reason: 'delete' })
+    expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Borealis Review'])
   })
 
   it('takes the name of a meeting that is gone, and leaves that of a confidential one', async () => {
@@ -153,6 +163,18 @@ describe('agenda memory follows meeting retraction', () => {
     await meeting(A, 'Zephyr Review', '2026-06-01', ['umbrella discount'])
     expect(record('Zephyr Review')?.linkedMeetingFile).toBe(A)
     expect(askLines()).toContain('umbrella discount')
+  })
+
+  it('counts a recording that was left out, whichever of the two is read first', async () => {
+    const later = '2026-06-01_110000-zephyr-review.md'
+    const row = { at: 1, ok: true, skipped: 'personal' as const }
+    await writeIndex(s, BrainIndexSchema.parse({ ingested: { [later]: row } }))
+    const x = { ...MeetingExtractionSchema.parse({ retention_skipped: 'personal' }), source_file: later }
+    await enrichAgendaWithMeetingExtraction(s, x, agendaEventId(event('Zephyr Review', '2026-06-01')))
+    expect(askLines()).not.toContain('umbrella')
+    await meeting(A, 'Zephyr Review', '2026-06-01', ['umbrella discount'])
+    expect(askLines()).not.toContain('umbrella')
+    expect(record('Zephyr Review')).toBeDefined()
   })
 
   it('removes a generated second brain page a person typed into, and keeps a page of their own without blocking', async () => {

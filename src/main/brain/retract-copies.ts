@@ -4,6 +4,7 @@ import type { Settings } from '@shared/ipc'
 import { CorrectionEntrySchema } from '@shared/brain'
 import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
+import type { Withdrawal } from './agenda-covered'
 import { retractFromAgendaMemory } from './agenda-memory'
 import { brainDir, brainPreservedRelDir } from './brain-root'
 import { removeDatedCopies } from './foundation/follow'
@@ -202,9 +203,9 @@ async function dropAgendaCopies(root: string): Promise<number> {
 }
 
 /** Takes the text of `file` (and of meetings no longer stored) out of the agenda memory and drops its copies. */
-export async function scrubAgenda(s: Settings, file: string, fileGone = true): Promise<number> {
+export async function scrubAgenda(s: Settings, file: string, why: Withdrawal = 'gone'): Promise<number> {
   const unread = await dropAgendaCopies(brainDir(s))
-  const dropped = await retractFromAgendaMemory(s, file, fileGone)
+  const dropped = await retractFromAgendaMemory(s, file, why)
   if (unread > 0) throw new Error('An agenda memory copy could not be read.')
   return dropped
 }
@@ -239,10 +240,8 @@ export async function scrubCopies(
   scope: JournalScope,
   needles: string[],
   extractionFile: string,
-  /** False when the meeting is only read again: nothing is taken away for good then. */
-  removal = true,
-  /** False when the meeting's own file stays: it is confidential now, or read again. */
-  fileGone = removal
+  /** When the meeting is only read again, nothing is taken away for good. */
+  why: Withdrawal = 'gone'
 ): Promise<CopiesOutcome> {
   const out: CopiesOutcome = {
     scrubbed: 0,
@@ -262,7 +261,7 @@ export async function scrubCopies(
   }
   // Before the Second-Brain purge, so a rebuild that follows cannot read the meeting's text back.
   try {
-    out.scrubbed += await scrubAgenda(s, scope.file, fileGone)
+    out.scrubbed += await scrubAgenda(s, scope.file, why)
   } catch {
     out.unverifiable += 1
     out.agendaFailed = true
@@ -289,7 +288,7 @@ export async function scrubCopies(
   } catch {
     out.unverifiable += 1
   }
-  if (removal) {
+  if (why !== 'read again') {
     try {
       const dated = await removeDatedCopies(brainDir(s))
       out.deleted += dated.removed

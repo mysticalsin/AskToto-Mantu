@@ -17,7 +17,7 @@
  * - Excludes the events of confidential meetings at read/query time.
  * - Supports full GDPR erasure via `forgetPersonFromAgendaMemory`.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
@@ -38,12 +38,15 @@ import {
   cleanField,
   dropRetractedText,
   during,
+  markConfidential,
   onlyEvent,
+  recordedMarks,
   recordingMark,
   recordingsOf,
-  storedMarks,
-  summarizeExtraction
+  summarizeExtraction,
+  type Withdrawal
 } from './agenda-covered'
+import { forgottenPeople, hashSuppressedToken, UNNAMED_EVENT } from './agenda-forgotten'
 import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, tieHolds, withRecording } from './agenda-match'
 import { normNameKey, tokenize } from './agenda-text'
 import { AGENDA_MEMORY_FILE, brainDir, brainRelDir } from './brain-root'
@@ -79,6 +82,8 @@ interface AgendaIndexCache {
   mtimeMs: number
   size: number
   records: AgendaMemoryRecord[]
+  /** Marks of the confidential meetings whose event is left out of `records`. */
+  hidden: ReadonlySet<string>
   byEmail: Map<string, number[]>
   byName: Map<string, number[]>
   byToken: Map<string, number[]>
@@ -100,6 +105,8 @@ const seen = new Set<string>()
 let changes = 0
 let writeChain: Promise<void> = Promise.resolve()
 const lastSyncByDir = new Map<string, number>()
+/** When the calendar last answered. A try that failed says nothing about an event. */
+const lastAnswerByDir = new Map<string, number>()
 const inflightSyncByDir = new Map<string, Promise<number>>()
 
 function forgetLooks(): void {
@@ -113,6 +120,7 @@ onStorePurge(forgetLooks)
 export function resetAgendaMemoryCacheForTests(): void {
   forgetLooks()
   lastSyncByDir.clear()
+  lastAnswerByDir.clear()
   inflightSyncByDir.clear()
 }
 
@@ -279,24 +287,6 @@ function readRawStoreStrict(s: Settings): RawStoreReadResult {
   }
 }
 
-function hashSuppressedToken(salt: string, normalized: string): string {
-  return createHash('sha256').update(`${salt}:${normalized}`).digest('hex')
-}
-
-function isAttendeeSuppressed(
-  att: AgendaMemoryAttendee,
-  salt: string | undefined,
-  suppressedSet: ReadonlySet<string>
-): boolean {
-  if (!salt || suppressedSet.size === 0) return false
-  if (att.email && suppressedSet.has(hashSuppressedToken(salt, att.email.toLowerCase()))) return true
-  if (att.name) {
-    const nk = normNameKey(att.name)
-    if (nk && suppressedSet.has(hashSuppressedToken(salt, nk))) return true
-  }
-  return false
-}
-
 async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<void> {
   assertMemoryOpen()
   const root = brainDir(s)
@@ -309,9 +299,12 @@ async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<voi
 }
 
 function buildIndex(stored: AgendaMemoryRecord[], mtimeMs: number, size: number): AgendaIndexCache {
+  // The event of a confidential meeting is known to nobody, also once that meeting is deleted.
+  const shown = stored.filter((rec) => !rec.confidential?.length)
+  const hidden = new Set(stored.flatMap((rec) => rec.confidential ?? []))
   // An earlier version tied meetings to events of another week: nobody is shown such a tie or its words. Only a
   // confidential meeting still hides the event it is tied to, and the store keeps the name for a removal to find.
-  const records = stored.map((rec) =>
+  const records = shown.map((rec) =>
     tieHolds(rec)
       ? rec
       : { ...onlyEvent(rec), recordings: [...recordingsOf(rec), recordingMark(rec.linkedMeetingFile ?? '')] }
@@ -385,7 +378,7 @@ function buildIndex(stored: AgendaMemoryRecord[], mtimeMs: number, size: number)
     }
   }
 
-  return { mtimeMs, size, records, byEmail, byName, byToken, byPersonKey }
+  return { mtimeMs, size, records, hidden, byEmail, byName, byToken, byPersonKey }
 }
 
 function loadIndexSync(s: Settings): AgendaIndexCache | null {
@@ -523,18 +516,14 @@ export async function recordAgendaEvents(
       return { saved: 0, total: 0 }
     }
     const store = read.store
-    const salt = store.suppressed_salt
-    const suppressedSet = new Set(store.suppressed_hashes ?? [])
+    const forgotten = forgottenPeople(store)
     const byId = new Map<string, AgendaMemoryRecord>()
     for (const r of store.records) {
       if (!retractedIds.has(r.id)) byId.set(r.id, r)
     }
     for (const rawRec of incoming) {
       // Honor persisted GDPR suppression hashes so re-syncing never resurrects a forgotten person.
-      const filteredAttendees =
-        salt && suppressedSet.size > 0
-          ? rawRec.attendees.filter((a) => !isAttendeeSuppressed(a, salt, suppressedSet))
-          : rawRec.attendees
+      const filteredAttendees = rawRec.attendees.filter((a) => !forgotten?.attendee(a))
       if (rawRec.attendees.length > 0 && filteredAttendees.length === 0) continue
       const rec: AgendaMemoryRecord =
         filteredAttendees.length === rawRec.attendees.length
@@ -552,13 +541,15 @@ export async function recordAgendaEvents(
               ].slice(0, 20)
             }
       const prev = byId.get(rec.id)
+      // A title that stands there already was looked at: when it came in, or by the erasure.
+      if (prev?.subject !== rec.subject && forgotten?.title(rec.subject)) rec.subject = UNNAMED_EVENT
       byId.set(rec.id, prev ? mergeRecord(prev, rec) : rec)
     }
     const nextRecords = pruneAndSort([...byId.values()], nowMs)
     await writeRawStore(s, {
       schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
       updated_at: nowMs,
-      ...(salt ? { suppressed_salt: salt } : {}),
+      ...(store.suppressed_salt ? { suppressed_salt: store.suppressed_salt } : {}),
       ...(store.suppressed_hashes?.length ? { suppressed_hashes: store.suppressed_hashes } : {}),
       records: nextRecords
     })
@@ -569,6 +560,7 @@ export async function recordAgendaEvents(
 /**
  * Puts what a newly read meeting covered on the calendar event it was booked as (`calendar_event` in its file), so Ask and
  * Live Coach know it. A meeting without a booking has only the event an earlier version tied it to, if the times agree.
+ * A meeting that is not stored leaves no words, and a confidential one hides its event.
  */
 export async function enrichAgendaWithMeetingExtraction(
   s: Settings,
@@ -576,46 +568,51 @@ export async function enrichAgendaWithMeetingExtraction(
   bookedAs?: string
 ): Promise<{ linked: boolean }> {
   const file = x?.source_file
-  if (!file || x.source_team || x.retention_skipped) return { linked: false }
+  if (!file || x.source_team) return { linked: false }
   // The calendar is read every half hour at most, so the event may still be known from the recording only. Once it was
   // read after that, the calendar decides: the event may have become private since.
   const booked = bookedAs ? bookedEvent(bookedAs) : undefined
-  if (booked && booked.at > (lastSyncByDir.get(brainDir(s)) ?? 0)) await recordAgendaEvents(s, [booked.event])
-  // The words of an interview stay out of the calendar memory. That it was recorded still counts.
-  const words = x.call_type?.category === 'recruiting' ? null : summarizeExtraction(x)
+  if (booked && booked.at > (lastAnswerByDir.get(brainDir(s)) ?? 0)) await recordAgendaEvents(s, [booked.event])
+  // The words of an interview stay out of the calendar memory too. That it was recorded still counts.
+  const words = x.retention_skipped || x.call_type?.category === 'recruiting' ? null : summarizeExtraction(x)
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) return { linked: false }
-    const target = read.store.records.find((rec) =>
+    const before = read.store.records
+    const target = before.find((rec) =>
       bookedAs ? rec.id === bookedAs : recordingsOf(rec).includes(recordingMark(file))
     )
-    if (!target) return { linked: false }
-    const stored = storedMarks(s)
-    const updated = withRecording(target, file, words, (mark) => stored.has(mark))
-    await writeRawStore(s, {
-      ...read.store,
-      schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
-      updated_at: Date.now(),
-      records: read.store.records.map((rec) => (rec === target ? updated : rec))
-    })
-    return { linked: updated.linkedMeetingFile === file }
+    const recorded = await recordedMarks(s)
+    const updated = target && withRecording(target, file, words, (mark) => recorded.has(mark))
+    const tied = before.map((rec) => (updated && rec === target ? updated : rec))
+    const records = markConfidential(tied, file, x.retention_skipped === 'confidential', bookedAs)
+    if (records.some((rec, i) => rec !== before[i])) {
+      const schema_version = AGENDA_MEMORY_SCHEMA_VERSION
+      await writeRawStore(s, { ...read.store, schema_version, updated_at: Date.now(), records })
+    }
+    return { linked: updated?.linkedMeetingFile === file }
   })
 }
 
-const hiddenBy = new WeakMap<ReadonlySet<string>, { size: number; marks: Set<string>; began: number[] }>()
+const looks = new WeakMap<ReadonlySet<string>, { size: number; began: Map<string, number> }>()
 
-/** The event of a confidential meeting: the one it was booked as, and any it began during. A meeting that was confidential
- *  before it was read left no mark here. */
-function isConfidentialRecord(rec: AgendaMemoryRecord, confidential?: ReadonlySet<string>): boolean {
+/** The event of a meeting that is confidential now: the one it was booked as, and any it began during. For one that is not
+ *  written down as hidden: the meeting was not read yet, or by an earlier version, or its event came in later. */
+function isConfidentialRecord(
+  rec: AgendaMemoryRecord,
+  { hidden }: AgendaIndexCache,
+  confidential?: ReadonlySet<string>
+): boolean {
   if (!confidential?.size) return false
-  let by = hiddenBy.get(confidential)
-  if (by?.size !== confidential.size) {
-    const files = [...confidential]
-    by = { size: files.length, marks: new Set(files.map(recordingMark)), began: files.map(beganAt) }
-    hiddenBy.set(confidential, by)
+  let look = looks.get(confidential)
+  if (look?.size !== confidential.size) {
+    look = { size: confidential.size, began: new Map([...confidential].map((f) => [recordingMark(f), beganAt(f)])) }
+    looks.set(confidential, look)
   }
-  const { marks, began } = by
-  return recordingsOf(rec).some((mark) => marks.has(mark)) || began.some((ms) => during(rec, ms))
+  const { began } = look
+  if (recordingsOf(rec).some((mark) => began.has(mark))) return true
+  for (const [mark, ms] of began) if (during(rec, ms) && !hidden.has(mark)) return true
+  return false
 }
 
 /** The clock where the person is, like the day next to it. */
@@ -728,7 +725,7 @@ export function queryAgendaMemory(
   const ranked: Array<{ idx: number; score: number }> = []
   for (const [rIdx, baseScore] of scores) {
     const rec = idx.records[rIdx]
-    if (!rec || isConfidentialRecord(rec, opts?.confidential)) continue
+    if (!rec || isConfidentialRecord(rec, idx, opts?.confidential)) continue
     const ageDays = Math.max(0, (nowMs - rec.startMs) / DAY_MS)
     const recencyBoost = Math.max(0, 3 - ageDays / 45)
     const richBoost = rec.coveredSummary || rec.coveredTopics?.length ? 1.5 : 0
@@ -741,7 +738,7 @@ export function queryAgendaMemory(
     ? (() => {
         const counts = new Map<string, PersonIndexStat>()
         for (const rec of idx.records) {
-          if (isConfidentialRecord(rec, opts.confidential)) continue
+          if (isConfidentialRecord(rec, idx, opts.confidential)) continue
           const seen = new Set<string>()
           for (const att of rec.attendees) {
             const keys = [att.name ? normNameKey(att.name) : '', att.email?.toLowerCase() ?? ''].filter(Boolean)
@@ -785,7 +782,7 @@ export function readAgendaMemory(
   const idx = loadIndexSync(s)
   if (!idx) return []
   const filtered = opts?.confidential?.size
-    ? idx.records.filter((r) => !isConfidentialRecord(r, opts.confidential))
+    ? idx.records.filter((r) => !isConfidentialRecord(r, idx, opts.confidential))
     : idx.records
   return opts?.limit ? filtered.slice(0, opts.limit) : filtered
 }
@@ -933,7 +930,7 @@ export async function forgetPersonFromAgendaMemory(
       ].slice(0, 20)
       nextRecords.push({
         ...rec,
-        subject: subjectHit ? 'Past meeting' : rec.subject,
+        subject: subjectHit ? UNNAMED_EVENT : rec.subject,
         attendees: keptAttendees,
         orgs,
         domains,
@@ -954,26 +951,32 @@ export async function forgetPersonFromAgendaMemory(
 }
 
 /**
- * After the wipe of a rebuild, which leaves this file. Every meeting is read again and brings its words back. The events,
- * the marks of their recordings and who was forgotten come from no meeting, so they stay. A damaged file starts empty;
- * one that cannot be read just now is left as it is.
+ * Before the wipe of a rebuild, which leaves this file. Every meeting is read again and brings its words back, so they go
+ * first, and no copy made on the way holds them. The events, the marks of their recordings and who was forgotten come from
+ * no meeting: they stay. A file that is damaged, or that this computer has no key for, starts empty. False when the disk
+ * gives no answer just now.
  */
-export async function keepOnlyTheCalendar(s: Settings): Promise<void> {
+export async function keepOnlyTheCalendar(s: Settings): Promise<boolean> {
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
-    if (read.ok ? read.store.records.length === 0 : !read.damaged) return
+    if (!read.ok && !read.damaged) return false
+    if (read.ok && read.store.records.length === 0) return true
     const store = read.ok ? read.store : emptyStore()
-    await writeRawStore(s, { ...store, records: store.records.map(onlyEvent) })
+    return writeRawStore(s, { ...store, records: store.records.map(onlyEvent) }).then(
+      () => true,
+      () => false
+    )
   })
 }
 
 /** Retraction hook (retract-copies.ts). Throws when the store cannot be read, so the copy is reported. */
-export async function retractFromAgendaMemory(s: Settings, file: string, fileGone = true): Promise<number> {
+export async function retractFromAgendaMemory(s: Settings, file: string, why: Withdrawal = 'gone'): Promise<number> {
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) throw new Error('Agenda memory is unreadable.')
-    const { records, dropped } = await dropRetractedText(s, read.store.records, file, fileGone)
-    if (dropped > 0) await writeRawStore(s, { ...read.store, updated_at: Date.now(), records })
+    const { records, dropped } = await dropRetractedText(s, read.store.records, file, why)
+    if (records.some((rec, i) => rec !== read.store.records[i]))
+      await writeRawStore(s, { ...read.store, updated_at: Date.now(), records })
     return dropped
   })
 }
@@ -1004,10 +1007,12 @@ export function syncAgendaMemoryIfDue(
       const events = await fetchHistory()
       if (!events || events.length === 0) {
         lastSyncByDir.set(dir, nowMs)
+        if (events) lastAnswerByDir.set(dir, nowMs)
         return 0
       }
       const res = await recordAgendaEvents(s, events, { nowMs })
       lastSyncByDir.set(dir, nowMs)
+      lastAnswerByDir.set(dir, nowMs)
       mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
       return res.saved
     } catch (err) {

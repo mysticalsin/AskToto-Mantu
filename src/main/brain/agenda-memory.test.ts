@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import type { MeetingExtraction } from '@shared/brain'
+import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import type { CalendarEventWithAttendees } from '../calendar'
 import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
 import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
 import { clearRecordingInvites, pinRecordingInvite } from '../recording-invite'
+import { recordingMark } from './agenda-covered'
 import { agendaEventId } from './agenda-match'
 import { buildOkfPayloadFromBrain } from './okf-daily-organizer'
 import {
@@ -360,6 +361,18 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
   })
 
   it.each([
+    ['failed', null, true],
+    ['found nothing', [], false]
+  ])('asks the recording for its event when a later look at the calendar %s', async (_look, answer, linked) => {
+    const [event] = weekly('2026-11-18T15:00:00Z')
+    const id = agendaEventId(event)
+    pinRecordingInvite(1, { operatorName: null, attendees: [], subject: event.subject, event: { id, data: event } })
+    await syncAgendaMemoryIfDue(settings, async () => answer, { force: true, nowMs })
+    expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'a.md'), id)).toEqual({ linked })
+    clearRecordingInvites()
+  })
+
+  it.each([
     ['another week', '2026-11-04_1002-weekly-sync.md', false],
     ['earlier that day', '2026-11-25_0954-quick-call.md', false],
     ['later that day', '2026-11-25_1100-quick-call.md', false],
@@ -385,7 +398,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
       expect(await enrichAgendaWithMeetingExtraction(settings, again)).toEqual({ linked: shown })
       // Marked confidential it hides the event, also after its words are gone. Not confidential any more, it is read again.
       expect(ask(new Set([file]))).toEqual([])
-      expect(await retractFromAgendaMemory(settings, file, false)).toBe(1)
+      expect(await retractFromAgendaMemory(settings, file, 'confidential')).toBe(1)
       expect(readFileSync(path, 'utf8')).not.toContain('ayoffs')
       expect(ask(new Set([file]))).toEqual([])
       expect(await enrichAgendaWithMeetingExtraction(settings, again)).toEqual({ linked: shown })
@@ -433,6 +446,57 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     expect([`team/x/${began(0)}`, 'notes.md'].map(seen)).toEqual([1, 1])
   })
 
+  /** A meeting that is not stored, as the reader hands it over. */
+  const leftOut = (reason: NonNullable<MeetingExtraction['retention_skipped']>, file: string): MeetingExtraction => ({
+    ...MeetingExtractionSchema.parse({ retention_skipped: reason }),
+    source_file: file
+  })
+
+  it.each([
+    ['booked as its event', true],
+    ['without a booking', false]
+  ])('hides a confidential meeting %s in every time zone, and after it was deleted', async (_how, booking) => {
+    const zone = process.env.TZ
+    const file = '2026-11-25_160200-layoffs.md'
+    const events = weekly('2026-11-18T15:00:00Z', '2026-11-25T15:00:00Z', '2026-11-25T21:00:00Z')
+    const starts = (confidential?: ReadonlySet<string>): string[] =>
+      readAgendaMemory(settings, { confidential }).map((r) => r.startIso.slice(5, 16))
+    try {
+      process.env.TZ = 'Europe/Paris'
+      await recordAgendaEvents(settings, events, { nowMs })
+      const event = booking ? agendaEventId(events[1]) : undefined
+      await enrichAgendaWithMeetingExtraction(settings, leftOut('confidential', file), event)
+      expect(starts()).toEqual(['11-25T21:00', '11-18T15:00'])
+      process.env.TZ = 'America/Toronto'
+      // Read again there, and the calendar too. The event that ran there at that hour is another one.
+      await enrichAgendaWithMeetingExtraction(settings, leftOut('confidential', file), event)
+      await recordAgendaEvents(settings, events, { nowMs })
+      expect(starts(new Set([file]))).toEqual(['11-25T21:00', '11-18T15:00'])
+      expect(queryAgendaMemory(settings, 'sarah.chen@acme.com', { nowMs })[0].line).toContain('(2x)')
+      await retractFromAgendaMemory(settings, file)
+      expect(starts()).toEqual(['11-25T21:00', '11-18T15:00'])
+      // Not confidential any more, it is read again and shows its event.
+      await enrichAgendaWithMeetingExtraction(settings, heldOn(events[1].start, file), event)
+      expect(starts()).toEqual(['11-25T21:00', '11-25T15:00', '11-18T15:00'])
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
+  it('knows of a recording it did not store, and shows no words with its event', async () => {
+    const [event] = weekly('2026-11-25T15:00:00Z')
+    await recordAgendaEvents(settings, [event], { nowMs })
+    const booked = agendaEventId(event)
+    await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'booked.md'), booked)
+    await enrichAgendaWithMeetingExtraction(settings, leftOut('employment_excluded', 'interview.md'), booked)
+    expect(tied()).toEqual([])
+    expect(readAgendaMemory(settings)[0].recordings).toEqual(['booked.md', 'interview.md'].map(recordingMark))
+    const theirs = { ...leftOut('confidential', 'team/x/a.md'), source_team: 'Sales' }
+    await enrichAgendaWithMeetingExtraction(settings, theirs, booked)
+    expect(readAgendaMemory(settings).length).toBe(1)
+  })
+
   it('keeps the calendar and who was forgotten through a rebuild, and nothing a meeting said', async () => {
     const events = weekly('2026-11-18T15:00:00Z', '2026-11-25T15:00:00Z').map((event) => ({
       ...event,
@@ -442,8 +506,8 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     const booked = agendaEventId(events[0])
     await enrichAgendaWithMeetingExtraction(settings, heldOn(events[0].start, 'layoffs.md'), booked)
     await forgetPersonFromAgendaMemory(settings, ['Omar Lindqvist'])
+    expect(await keepOnlyTheCalendar(settings)).toBe(true)
     expect(purgeBrain(settings, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
-    await keepOnlyTheCalendar(settings)
     const path = join(brainDir(settings), AGENDA_MEMORY_FILE)
     expect(readFileSync(path, 'utf8')).not.toMatch(/Pricing|layoffs/)
     expect(readAgendaMemory(settings).map((r) => r.date)).toEqual(['2026-11-25', '2026-11-18'])
@@ -458,7 +522,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     writeFileSync(path, '{ damaged')
     resetAgendaMemoryCacheForTests()
     expect(await recordAgendaEvents(settings, events, { nowMs })).toEqual({ saved: 0, total: 0 })
-    await keepOnlyTheCalendar(settings)
+    expect(await keepOnlyTheCalendar(settings)).toBe(true)
     expect((await recordAgendaEvents(settings, events, { nowMs })).total).toBe(2)
     expect(purgeBrain(settings, { mode: 'erase' }).ok).toBe(true)
     expect(existsSync(path)).toBe(false)
@@ -531,6 +595,28 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     expect(rawDisk.toLowerCase()).not.toContain('cmoreau@nova.io')
     // Alex Martin's non-1:1 meetings remain intact.
     expect(readAgendaMemory(settings)).toHaveLength(2)
+  })
+
+  it('does not bring a forgotten name back with the title of an event', async () => {
+    const at = (hour: number, subject: string): CalendarEventWithAttendees => ({
+      subject,
+      startMs: Date.parse('2026-11-10T00:00:00Z') + hour * 3_600_000,
+      endMs: Date.parse('2026-11-10T00:30:00Z') + hour * 3_600_000,
+      allDay: false,
+      attendees: [{ name: 'Alex Martin', email: 'alex@nova.io' }]
+    })
+    const known = [at(9, 'Offer for Claire Moreau'), at(10, 'Nova pricing')]
+    await recordAgendaEvents(settings, known, { nowMs })
+    await forgetPersonFromAgendaMemory(settings, ['Claire Moreau', 'claire-moreau', 'cmoreau@nova.io'])
+    const added = [at(11, 'Lunch: CLAIRE MOREAU, Alex'), at(12, 'Fwd cmoreau@nova.io'), at(13, 'Claire on pricing')]
+    for (const _again of [1, 2]) await recordAgendaEvents(settings, [...known, ...added], { nowMs })
+    expect(readAgendaMemory(settings).map((r) => r.subject)).toEqual([
+      'Claire on pricing',
+      'Past meeting',
+      'Past meeting',
+      'Nova pricing',
+      'Past meeting'
+    ])
   })
 
   it('enforces 500-record / 180-day cap and runs 50 O(1) queries well under low-end 4c/8GB latency budgets', async () => {

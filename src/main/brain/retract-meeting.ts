@@ -601,9 +601,8 @@ async function retractLocked(
   if (pruned.removedNodes + pruned.removedEdges + deleted.length > 0) await writeGraph(s, pruned.graph)
 
   const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
-  const removal = item.reason !== 'reclassify'
-  const fileGone = removal && item.reason !== 'confidential'
-  const copies = await scrubCopies(s, scope, damaged, `${extractionSlug(file)}.json`, removal, fileGone)
+  const why = item.reason === 'reclassify' ? 'read again' : item.reason === 'confidential' ? 'confidential' : 'gone'
+  const copies = await scrubCopies(s, scope, damaged, `${extractionSlug(file)}.json`, why)
   if (copies.agendaFailed || copies.copyHeld) complete = false
   // A confidential meeting keeps its transcript and nothing derived from it, the stored extraction included.
   if (reason === 'confidential' && !removeMeetingExtraction(s, extractionSlug(file)).gone) complete = false

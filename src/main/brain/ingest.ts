@@ -849,6 +849,8 @@ export async function ingestExtraction(
   x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
+    Object.assign(x, { source_file: key, source_team: sourceTeam ?? '' })
+    await enrichAgendaWithMeetingExtraction(s, x, readMeetingFields(md).calendar_event).catch(() => undefined)
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
   }
   const sourceMode = readMeetingSourceMode(md)
@@ -922,7 +924,6 @@ export async function ingestExtraction(
   })
   keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  // What the meeting covered, on the calendar event it was booked as (best-effort).
   await enrichAgendaWithMeetingExtraction(s, x, readMeetingFields(md).calendar_event).catch(() => undefined)
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
@@ -1857,6 +1858,7 @@ async function performStartRebuild(
   // the re-created directory and resurrects the PRE-purge ledger: the scan sees every meeting as indexed, queues
   // nothing, and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps the folder.
   await Promise.all([whenIndexWritesSettle(), purgeOkfMirror(brainDir(s)).catch(() => null)])
+  const calendarOnly = await keepOnlyTheCalendar(s)
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
@@ -1868,7 +1870,7 @@ async function performStartRebuild(
   // half-deleted store.
   let purge: { ok: boolean }
   try {
-    purge = purgeBrain(s, { mode: 'rebuild', preserveCorrections: true })
+    purge = calendarOnly ? purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }) : { ok: false }
   } catch (error) {
     if (error instanceof BrainIndexRebuildError) {
       return { queued: 0, error: rebuildRefusalMessage(error.code) }
@@ -1882,7 +1884,6 @@ async function performStartRebuild(
         'Could not fully reset the brain store before rebuilding — nothing was re-extracted, and your corrections are safe. Try again, or check for files OneDrive/antivirus may be holding open.'
     }
   }
-  await keepOnlyTheCalendar(s)
   // Fix E: replayPending survives a crash independently of backfillRequested; clear any stale replayError.
   await updateIndex(s, (i) => {
     i.ingested = {}
