@@ -140,7 +140,7 @@ export function ArtifactChipList({
               e.preventDefault()
               onDrag(chip.artifactId)
             }}
-            className="answer__artifact flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-2)]"
+            className="answer__artifact flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-[color:var(--color-ink-2)]"
           >
             <FileText size={11} />
             <span className="truncate">{chip.displayName}</span>

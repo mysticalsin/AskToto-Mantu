@@ -252,6 +252,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - "Backups & limits" also lists a limit hit in the first seconds after a start.
 
+- The buttons of a saved note's file row wrap onto a second line instead of being cut off.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

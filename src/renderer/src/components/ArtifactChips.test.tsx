@@ -76,6 +76,13 @@ describe('ArtifactChips', () => {
     expect(html).toContain('Show in folder')
   })
 
+  it('wraps the file row, so that no button is cut off beside a long file name', () => {
+    const row = list([chip({ displayName: `${'a-long-question-'.repeat(8)}.md` })]).match(
+      /class="(answer__artifact [^"]*)"/
+    )
+    expect(row?.[1]?.split(' ')).toContain('flex-wrap')
+  })
+
   it('says honestly that a missing or changed file was moved or changed, with no actions or drag', () => {
     for (const status of ['missing', 'changed'] as const) {
       const html = list([chip({ status })])
