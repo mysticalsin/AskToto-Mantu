@@ -994,7 +994,10 @@ describe('Review after Stop, when a live note was the last thing Listen said', (
 
   it.each([
     [THEM_SILENT_MSG, /^Nothing was heard\. Check the call volume/],
-    [MEETING_AUDIO_OFF_NOTE, /^Nothing was heard\. Meeting audio was off/],
+    [
+      MEETING_AUDIO_OFF_NOTE,
+      /^Nothing was heard\. Meeting audio was off.*Screen Recording is on.*start Listen again\.$/
+    ],
     [THEM_LOST_MSG, /^Nothing was heard\. Check the call volume/],
     [MIC_LOST_MSG, /^Nothing was transcribed because microphone input stopped/],
     [OFFLINE_MSG, /^Nothing was transcribed because the speech model had not loaded/],

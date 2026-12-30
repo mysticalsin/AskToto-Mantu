@@ -137,7 +137,10 @@ const LAST_MEETING_LOSS = /^Last meeting: About \d+ seconds? of speech could not
 const AFTER_STOP = new Map([
   [THEM_SILENT_MSG, NOT_HEARD],
   [THEM_LOST_MSG, NOT_HEARD],
-  [MEETING_AUDIO_OFF_NOTE, 'Nothing was heard. Meeting audio was off, so only your microphone was used.'],
+  [
+    MEETING_AUDIO_OFF_NOTE,
+    'Nothing was heard. Meeting audio was off, so only your microphone was used. Check that Screen Recording is on for Métis, then start Listen again.'
+  ],
   [MIC_UNAVAILABLE_NOTE, MIC_WAS_UNAVAILABLE],
   [MIC_LOST_MSG, MIC_WAS_LOST],
   [MIC_RECOVERY_FAILED_MSG, MIC_WAS_LOST],
