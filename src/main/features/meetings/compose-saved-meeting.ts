@@ -6,7 +6,7 @@ import { recapStatusValidationError } from '@shared/recap-status'
 import { recordingInvite } from '../../recording-invite'
 import { parseRecapMarkdown } from '../../transcripts-recap'
 import { buildMeetingSaveDocument } from './meeting-save-document'
-import { meetingMarksFor } from './meeting-marks-store'
+import { meetingMarksFor, meetingNotesFor } from './meeting-marks-store'
 import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
 import { titleTakenFromSpeech } from './recap-title'
@@ -100,7 +100,8 @@ export async function composeSavedMeeting(
     transcript,
     speechRoute: speechRouteFor(started),
     calendarEvent: invite?.event?.id,
-    marks: meetingMarksFor(started)
+    marks: meetingMarksFor(started),
+    notes: meetingNotesFor(started)
   })
   return { started, title, durMin, document }
 }

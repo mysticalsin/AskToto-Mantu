@@ -358,7 +358,7 @@ Outlook drafts and CRM notes are user-confirmed. Never auto-send. A disconnected
 Connect, it does not pretend a send happened.
 
 ## Brain connections
-Settings → Brain is the only Connections place. Polo, Odoo, HubSpot, Spotlight Ref and a manual
+Settings → Connections is the only place where they are added. Polo, Odoo, HubSpot, Spotlight Ref and a manual
 custom MCP live there. Read-only sources are not Review push targets. See `docs/design/BRAIN-CONNECTORS.md`.
 
 ## Onboarding flow
@@ -406,3 +406,8 @@ Dust has two paths. Set up Dust does not install a CLI.
 - **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
 - **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
 - **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.
+
+## Today's Digest (History)
+
+Only the meetings of the day shown are opened, however old the day. A meeting whose words cannot be read just now says
+"not read" in place of its count, and the total says "at least", or "words not read" when nothing could be counted.

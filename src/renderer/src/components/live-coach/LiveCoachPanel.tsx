@@ -146,7 +146,7 @@ export function LiveCoachPanel({
           {spoken.nothingNew}
         </p>
       )}
-      {!cue && !question && followUps === 0 && !listening && (
+      {!cue && !question && followUps === 0 && !listening && !nothingNew && (
         <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{spoken.waiting}</p>
       )}
       <CoachStatusLines state={state} aiReady={aiReady} />

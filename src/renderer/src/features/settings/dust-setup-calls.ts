@@ -5,6 +5,7 @@
 import { type DustAgent, type DustAgentsResponse, type PublicSettings } from '@shared/ipc'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import type { ProviderId } from '@shared/providers'
+import { friendlyDustSignInError } from '../dust-signin/dust-sign-in-flow'
 import { pickReadyProvider } from './provider-readiness'
 import { DUST_OAUTH_IDLE, type DustOAuthState } from './dust-setup-effects'
 
@@ -25,7 +26,8 @@ export async function beginDustSignIn(live: () => boolean): Promise<DustOAuthSta
   try {
     if (!live()) return DUST_OAUTH_IDLE
     const r = await window.toto.dustLoginBegin()
-    if (!r.ok || !r.userCode) return failed(r.error || 'Could not start Dust sign-in.')
+    if (!r.ok || !r.userCode)
+      return failed(r.error ? friendlyDustSignInError(r.error) : 'Could not start Dust sign-in.')
     return {
       phase: 'waiting',
       userCode: r.userCode,

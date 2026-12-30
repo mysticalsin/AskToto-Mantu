@@ -1,7 +1,8 @@
 /**
- * Undo of a merge: what it renamed on other records, and whether the target changed since, so that Undo never
- * discards something that happened after it.
+ * What a rename or merge repaints for a person, and Undo of a merge: what it renamed on other records, and whether
+ * the target changed since, so that Undo never discards something that happened after it.
  */
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Settings } from '@shared/ipc'
 import {
@@ -13,8 +14,9 @@ import {
   type EntityKind,
   type PersonEntity
 } from '@shared/brain'
-import { slugify } from './entity-values'
+import { cloneEntity, pushUnique, slugify } from './entity-values'
 import {
+  commitmentKey,
   listEntities,
   readAccount,
   readDeal,
@@ -27,6 +29,15 @@ import {
 } from './store'
 
 type Entity = PersonEntity | AccountEntity | DealEntity
+
+const PROMISE_KINDS = ['person', 'deal'] as const
+type PromiseKind = (typeof PROMISE_KINDS)[number]
+const readPromised = (s: Settings, kind: PromiseKind, id: string): PersonEntity | DealEntity | null =>
+  kind === 'person' ? readPerson(s, id) : readDeal(s, id)
+const writePromised = (s: Settings, kind: PromiseKind, id: string, record: PersonEntity | DealEntity): Promise<void> =>
+  kind === 'person' ? writePerson(s, id, record as PersonEntity) : writeDeal(s, id, record as DealEntity)
+/** A promise is named in the journal by a hash, so that Undo keeps none of its words. */
+const promiseKey = (text: string): string => createHash('sha256').update(commitmentKey(text)).digest('hex')
 
 const RenamedSchema = z.object({
   /** Deals that named the merged-away company. */
@@ -49,7 +60,11 @@ const RenamedSchema = z.object({
       node: GraphNodeSchema.optional(),
       edges: z.array(z.object({ edge: GraphEdgeSchema, had: z.boolean() }))
     })
-    .optional()
+    .optional(),
+  /** Promises that named the merged-away person. */
+  promises: z
+    .array(z.object({ kind: z.enum(PROMISE_KINDS), id: z.string(), key: z.string(), by: z.string() }))
+    .default([])
 })
 type Renamed = z.infer<typeof RenamedSchema>
 
@@ -113,6 +128,7 @@ export function renamedByMerge(
     deals: [],
     people: [],
     accounts: [],
+    promises: [],
     graph: graphMovedByMerge(s, `${kind}:${merge.fromId}`, `${kind}:${merge.intoId}`)
   }
   if (kind === 'account') {
@@ -128,6 +144,15 @@ export function renamedByMerge(
       if (account !== undefined || history.length) out.people.push({ id, account, history })
     }
     return out
+  }
+  if (kind === 'person') {
+    for (const promiseKind of PROMISE_KINDS) {
+      for (const id of listEntities(s, promiseKind)) {
+        for (const c of readPromised(s, promiseKind, id)?.commitments ?? []) {
+          if (hit(c.by)) out.promises.push({ kind: promiseKind, id, key: promiseKey(c.text), by: c.by })
+        }
+      }
+    }
   }
   const field = kind === 'person' ? 'people' : 'deals'
   for (const id of listEntities(s, 'account')) {
@@ -161,6 +186,14 @@ export async function restoreRenamed(s: Settings, kind: EntityKind, intoName: st
     }
     await writePerson(s, id, person)
   }
+  for (const { kind: promiseKind, id, key, by } of parsed.data.promises) {
+    const record = readPromised(s, promiseKind, id)
+    if (!record) continue
+    const commitments = record.commitments.map((c) =>
+      c.by === intoName && promiseKey(c.text) === key ? { ...c, by } : c
+    )
+    await writePromised(s, promiseKind, id, { ...record, commitments })
+  }
   const field = kind === 'person' ? 'people' : 'deals'
   for (const { id, names, had } of parsed.data.accounts) {
     const account = readAccount(s, id)
@@ -193,7 +226,51 @@ export function changedSinceMerge(current: Entity | null, from: Entity, into: En
   return Object.entries(current).some(([key, value]) => {
     if (key === 'aliases' || key === 'meetings') return false
     if (!Array.isArray(value)) return said(value) !== said(a[key]) && said(value) !== said(b[key])
-    const known = new Set([a[key], b[key]].flatMap((side) => (Array.isArray(side) ? side.map(stable) : [])))
-    return value.some((item) => !known.has(stable(item)))
+    // Who made a promise is not compared: the merge itself repaints it with the kept name.
+    const bare = (item: unknown): string =>
+      key === 'commitments' ? stable({ ...(item as object), by: undefined }) : stable(item)
+    const known = new Set([a[key], b[key]].flatMap((side) => (Array.isArray(side) ? side.map(bare) : [])))
+    return value.some((item) => !known.has(bare(item)))
   })
+}
+
+/** A person's identity changed (renamed, OR merged into another person, both callers below): retroactively
+ *  repaint the bare display-name strings every account's `.people[]` holds (a plain array of names, not
+ *  slugs: mergeExtraction pushes `p.name` verbatim, so a stale entry never self-corrects). Rewritten
+ *  entries are re-deduped with the same exact-string `pushUnique` key mergeExtraction itself uses for
+ *  this array, so a name change that makes two entries collide collapses them exactly like a fresh
+ *  ingest would. `newName` is the entity's own new name for a rename, or the SURVIVING entity's
+ *  (unchanged) current name for a merge. The `by` of promises is repainted the same way, except where it may mean
+ *  another person who goes by that name: only on `ownId`'s record is it then certainly this one. */
+export async function sweepPersonNameDependents(
+  s: Settings,
+  newName: string,
+  surfaceForms: Set<string>,
+  ownId: string
+): Promise<void> {
+  for (const slug of listEntities(s, 'account')) {
+    const account = readAccount(s, slug)
+    if (!account || !account.people.some((n) => surfaceForms.has(slugify(n)))) continue
+    const working = cloneEntity(account)
+    const deduped: string[] = []
+    for (const n of working.people) pushUnique(deduped, surfaceForms.has(slugify(n)) ? newName : n, (x) => x)
+    working.people = deduped
+    await writeAccount(s, slug, working)
+  }
+  // A promise says who made it: on a person or a deal it names the same record, so it takes the new name too.
+  const shared = new Set<string>()
+  for (const other of listEntities(s, 'person')) {
+    const person = other === ownId ? null : readPerson(s, other)
+    for (const known of person ? [person.name, ...person.aliases] : []) shared.add(slugify(known))
+  }
+  for (const kind of PROMISE_KINDS) {
+    for (const id of listEntities(s, kind)) {
+      const record = readPromised(s, kind, id)
+      const own = kind === 'person' && id === ownId
+      const hit = (name: string): boolean => surfaceForms.has(slugify(name)) && (own || !shared.has(slugify(name)))
+      if (!record?.commitments.some((c) => hit(c.by))) continue
+      const commitments = record.commitments.map((c) => (hit(c.by) ? { ...c, by: newName } : c))
+      await writePromised(s, kind, id, { ...record, commitments })
+    }
+  }
 }

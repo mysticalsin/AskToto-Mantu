@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
 import { readModuleSource } from '../../../../test-helpers/module-source'
-import { MonidPrepSection } from './MonidPrepSection'
+import { MonidPrepSection, monidKeyLine } from './MonidPrepSection'
 
 function sampleSettings(over: Partial<PublicSettings> = {}): PublicSettings {
   return {
@@ -31,6 +31,13 @@ describe('MonidPrepSection', () => {
     const source = readModuleSource(__dirname, './MonidPrepSection').text
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(source).not.toContain('\u2014')
+  })
+
+  it('says what is known of the stored key: connected, rejected, or saved and not checked', () => {
+    expect(monidKeyLine(null)).toBe('Monid API key not set')
+    expect(monidKeyLine({ configured: true })).toBe('Monid connected')
+    expect(monidKeyLine({ configured: true, error: 'Monid API key was rejected.' })).toBe('Monid key rejected')
+    expect(monidKeyLine({ configured: true, error: 'Could not reach Monid.' })).toBe('Monid key saved, not checked')
   })
 
   it('shows the organization managed chip only when monid keys are in managedKeys', () => {

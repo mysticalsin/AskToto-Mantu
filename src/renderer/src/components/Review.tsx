@@ -1149,7 +1149,7 @@ export const Review = memo(function Review({
         ) : !recap && noSpeech ? (
           coldCallShowsEmpty ? null : (
             <p className={EMPTY_NOTE} data-review-empty="">
-              {emptyWhy}
+              <emptyMeeting.Why text={emptyWhy} />
             </p>
           )
         ) : recap && !hasSummary ? (

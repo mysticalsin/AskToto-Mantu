@@ -347,11 +347,14 @@ export function McpConnectionCard({
               Cancel
             </button>
           </div>
-          <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Request only the <code className="rounded bg-white/[0.08] px-1">mcp + write</code> scope. This is a
-            push-only integration. The endpoint depends on where your {defaultLabel} backend runs; there's no default
-            beyond the placeholder shown above.
-          </span>
+          {/* The other cards on this form only read, and say their own scope above. */}
+          {kind === 'bidstack' && (
+            <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Request only the <code className="rounded bg-white/[0.08] px-1">mcp + write</code> scope. This is a
+              push-only integration. The endpoint depends on where your {defaultLabel} backend runs; there's no default
+              beyond the placeholder shown above.
+            </span>
+          )}
         </div>
       )}
     </div>

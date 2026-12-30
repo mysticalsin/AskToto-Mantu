@@ -1,12 +1,36 @@
+import { access } from 'node:fs/promises'
 import type { SaveMeeting } from '@shared/ipc'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
 import { parse, readMeetingFields, serialize, setMeetingField } from './meeting-document'
 import { titleTakenFromSpeech } from './recap-title'
+import { meetingMarksFor, meetingNotesFor } from './meeting-marks-store'
+import { marksSection, notesSection } from './meeting-save-document'
 import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
+
+/** The meetings this run wrote a draft for with the notes alone. */
+const ownWordsDrafts = new Set<number>()
+
+/** Whether a meeting whose speech is not kept has a draft to write: the person wrote something, or took it back. */
+export const hasOwnWords = (started: number): boolean =>
+  ownWordsDrafts.has(started) || meetingNotesFor(started).length > 0 || meetingMarksFor(started).length > 0
+
+/**
+ * The draft of a meeting whose speech is not kept: only what the person wrote, and no title taken from what was said.
+ * Null when a draft with speech from before the rule applied is there: it is left alone.
+ */
+export async function ownWordsDraft(m: SaveMeeting, started: number, file: string): Promise<SaveMeeting | null> {
+  const there = await access(file).then(
+    () => true,
+    () => false
+  )
+  if (there && !ownWordsDrafts.has(started)) return null
+  ownWordsDrafts.add(started)
+  return { ...m, title: '', lines: [] }
+}
 
 const IN_PROGRESS_SUFFIX = ' (in progress — autosaved draft)'
 
@@ -53,6 +77,8 @@ export function buildDraftTranscriptDocument(
     'This is an automatic snapshot of a meeting still in progress, or one that ended without a normal ' +
     'save (crash / force quit). If Métis is still running this meeting, ignore this file — the real ' +
     'save replaces it when the meeting ends.\n\n' +
+    notesSection(meetingNotesFor(started)) +
+    marksSection(meetingMarksFor(started), false) +
     `## Transcript so far\n\n${transcript || '_No speech captured yet._'}\n`
   return frontmatter + body
 }

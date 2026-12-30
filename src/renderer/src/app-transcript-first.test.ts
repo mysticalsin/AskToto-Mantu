@@ -9,6 +9,7 @@ import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
 import { UNKNOWN_COMPANY } from '@shared/external-prebrief'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
+import { meetingNotes } from './lib/meeting-notes-live'
 import { coldCallSummarySelected, reviewModeFor } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 import { ModeRecapView, type ModeRecapSectionView } from './components/ModeRecap'
@@ -117,6 +118,7 @@ function host(
     Promise,
     String,
     TITLE_BUDGET: 50,
+    meetingNotes,
     ...meetingSession,
     meetingSessionRef: ref(meetingSession.meetingSessionNext(meetingSession.IDLE_SESSION, 'stop')), // Stop armed the recap
     listen: {
@@ -129,6 +131,7 @@ function host(
     meetingStartRef: ref(100),
     liveRecapTargetRef: ref(null),
     writeupSpansRef: ref(writeupSpans),
+    newMeetingWaitRef: ref(false), // no New meeting waits for this drain
     saveLiveMeetingNowRef: ref(
       vi.fn((saved: TranscriptLine[], started: number, recap: string) => {
         events.push(`save:${started}:${saved.length}:${JSON.stringify(recap)}`)
@@ -175,6 +178,27 @@ function host(
 }
 
 describe('M2-0430: the transcript is saved when the drain completes, never gated on the recap', () => {
+  it('saves a meeting that has notes but no transcript line, and asks for no summary', () => {
+    const h = host({ localSummaryReady: true }, [])
+    ;(h.context.listen as { text: () => string }).text = () => ''
+    h.context.meetingStartRef = ref(8100)
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true } })
+    meetingNotes.attach(8100)
+    meetingNotes.add('call them back')
+    meetingNotes.leave() // the pad is emptied at Stop, before the save is asked for
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:8100:0:""'])
+    vi.unstubAllGlobals()
+  })
+
+  it('saves nothing for a meeting with neither a line nor a note', () => {
+    const h = host({ localSummaryReady: true }, [])
+    ;(h.context.listen as { text: () => string }).text = () => ''
+    h.context.meetingStartRef = ref(8200)
+    h.maybeFireRecap()
+    expect(h.events).toEqual([])
+  })
+
   it('saves the transcript (empty recap) BEFORE requesting the recap, and does not wait for that save', async () => {
     const h = host({ localSummaryReady: true, providerReady: false })
     h.maybeFireRecap()
@@ -517,15 +541,20 @@ describe('opening coach preparation from the external pre-brief', () => {
     ['Northwind', 'Northwind']
   ])('company %s is looked up as %s', (company, expected) => {
     const openCoachEdgeTool = vi.fn()
+    const setExternalPreBrief = vi.fn()
     const context = vm.createContext({
       UNKNOWN_COMPANY,
       externalPreBrief: { company },
-      setExternalPreBrief: vi.fn(),
+      setExternalPreBrief,
       settings: {},
       setView: vi.fn(),
       openCoachEdgeTool
     })
     evaluate<() => void>(callbackSource('openExternalPreBriefCoach'), context)()
-    expect(openCoachEdgeTool).toHaveBeenCalledWith('prep', expected)
+    expect(openCoachEdgeTool.mock.calls[0]!.slice(0, 2)).toEqual(['prep', expected])
+    // The brief stays while the person is asked about the coach, and goes when the coach opens.
+    expect(setExternalPreBrief).not.toHaveBeenCalled()
+    openCoachEdgeTool.mock.calls[0]![2]()
+    expect(setExternalPreBrief).toHaveBeenCalledWith(null)
   })
 })

@@ -234,6 +234,10 @@ const REASONS = [
   {
     match: 'main/win-security.machine-policy.test.ts :: ',
     why: 'Three cases of the company policy file off Windows: only root may write it (owner and mode bits) and a symbolic link is not followed. Windows has neither; there the owner and the permissions decide, and those cases run on every platform in the same file. win32 is raised by exactly three.'
+  },
+  {
+    match: 'main/import-audio.test.ts :: ',
+    why: 'Two cases about reading a picked file: one takes the read permission away, one makes a slow read with a named pipe. Windows has neither; the same read runs on every platform in the other cases. win32 is raised by exactly two.'
   }
 ]
 
@@ -266,7 +270,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // The policy file off Windows added three POSIX-only cases (win-security.machine-policy.test.ts): +3 on win32 only.
 // Two win32-only live cases start the real tools while the person's variables are set, and two ask the real PowerShell
 // about a policy and about programs that count (win-security.test.ts): +4 on darwin and linux.
-const BASELINE = { win32: 41, darwin: hostedCi ? 60 : 50, linux: hostedCi ? 64 : 75 }
+// Two POSIX-only cases about reading a picked file (import-audio.test.ts): +2 on win32 only.
+const BASELINE = { win32: 43, darwin: hostedCi ? 60 : 50, linux: hostedCi ? 64 : 75 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

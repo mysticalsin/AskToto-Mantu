@@ -43,6 +43,8 @@ export interface RecallReadResult {
   startedAt?: number
   durationMs?: number
   recap?: string
+  /** The person's own sections that the recap does not hold, as markdown; empty when there are none. */
+  ownNotes?: string
   /** Absent on legacy/unspecified notes; text length is not proof of generation completion. */
   recapStatus?: RecapStatus
   lines?: TranscriptLine[]

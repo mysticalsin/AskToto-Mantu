@@ -35,6 +35,23 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
     void reload()
   }, [reload])
 
+  // A phone pairs on the local network, and nothing tells this page: ask again while the companion is on.
+  const phoneOn = Boolean(phone?.enabled)
+  useEffect(() => {
+    if (!api || !phoneOn) return
+    const poll = setInterval(() => {
+      // An action in flight brings its own, newer status.
+      if (running.current) return
+      api.phoneStatus().then(
+        (res) => {
+          if (res.ok && !running.current) setPhone(res.status)
+        },
+        () => {}
+      )
+    }, 3000)
+    return () => clearInterval(poll)
+  }, [api, phoneOn])
+
   const runAction = async (work: () => Promise<boolean | void>): Promise<boolean> => {
     if (!api || running.current) return false
     running.current = true

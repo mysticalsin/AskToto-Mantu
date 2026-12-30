@@ -6,6 +6,7 @@ import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { retractFromAgendaMemory } from './agenda-memory'
 import { brainDir, brainPreservedRelDir } from './brain-root'
+import { removeDatedCopies } from './foundation/follow'
 import { purgeOkfMirror } from './okf-mirror'
 import type { HumanMarks } from './human-marks'
 import {
@@ -31,6 +32,7 @@ import {
  *  - the plain-text Second-Brain folder: its generated pages are removed (okf-mirror.ts);
  *  - the v1 backup is a plaintext-equivalent snapshot of the whole old store in a shape no scrubber targets:
  *    deleted outright when any file in it cites the meeting, or cannot be read.
+ *  - the dated copies Reorganize made: deleted on every removal (foundation/follow.ts).
  */
 
 export interface CopiesOutcome {
@@ -46,6 +48,8 @@ export interface CopiesOutcome {
   backupDeleted: boolean
   /** The agenda memory still holds covered text: the retraction is not finished. */
   agendaFailed: boolean
+  /** A dated copy from Reorganize is still there: the removal is not finished. */
+  copyHeld: boolean
 }
 
 const mentions = (text: string, needles: string[]): boolean => {
@@ -228,7 +232,9 @@ export async function scrubCopies(
   s: Settings,
   scope: JournalScope,
   needles: string[],
-  extractionFile: string
+  extractionFile: string,
+  /** False when the meeting is only read again: nothing is taken away for good then. */
+  removal = true
 ): Promise<CopiesOutcome> {
   const out: CopiesOutcome = {
     scrubbed: 0,
@@ -236,7 +242,8 @@ export async function scrubCopies(
     unverifiable: 0,
     untouched: 0,
     backupDeleted: false,
-    agendaFailed: false
+    agendaFailed: false,
+    copyHeld: false
   }
   for (const path of await listCopies(s)) {
     try {
@@ -273,6 +280,15 @@ export async function scrubCopies(
     }
   } catch {
     out.unverifiable += 1
+  }
+  if (removal) {
+    try {
+      const dated = await removeDatedCopies(brainDir(s))
+      out.deleted += dated.removed
+      out.copyHeld = dated.held > 0
+    } catch {
+      out.copyHeld = true
+    }
   }
   return out
 }

@@ -127,6 +127,42 @@ describe('the right-edge coach window', () => {
     expect(lockedHtml).toContain('Locked')
   })
 
+  it('says only you can see the coach and the scratchpad only while the window is hidden from screen share', () => {
+    const pad = {
+      open: true,
+      notes: [],
+      draft: '',
+      saving: false,
+      savedFlag: false,
+      onToggleOpen: vi.fn(),
+      onClose: vi.fn(),
+      onDraftChange: vi.fn(),
+      onAddBullet: vi.fn(),
+      onRemoveBullet: vi.fn()
+    }
+    const withPad = (v: CoachEdgeView): string =>
+      renderToStaticMarkup(
+        <CoachEdgeSurface
+          view={v}
+          coach={coachOf(v)}
+          brief={briefOf(v)}
+          phase="open"
+          scratchpad={pad}
+          onEnter={vi.fn()}
+          onLeave={vi.fn()}
+        />
+      )
+    const shared = withPad(view({ contentProtection: false }))
+    expect(shared).not.toContain(LIVE_COACH_COPY.lock)
+    expect(shared).not.toContain('Hidden from screen share')
+    expect(shared).toContain(LIVE_COACH_COPY.unprotected.button)
+    expect(shared.split(LIVE_COACH_COPY.unprotected.text)).toHaveLength(3)
+    const hidden = withPad(view({ contentProtection: true }))
+    expect(hidden).toContain(LIVE_COACH_COPY.lock)
+    expect(hidden).toContain('Hidden from screen share')
+    expect(hidden).not.toContain(LIVE_COACH_COPY.unprotected.text)
+  })
+
   it('before a call it shows the brief button instead of an empty box', () => {
     const html = draw(view({ listening: false }), true)
     expect(html).toContain(LIVE_COACH_COPY.brief.open)

@@ -61,12 +61,16 @@ async function openPolo(card: Card): Promise<void> {
 
 async function fillPolo(card: Card): Promise<void> {
   await openPolo(card)
-  card.one((e) => e.type === 'input' && e.props.placeholder === 'https://example.invalid/mcp', 'url').props.onChange({
-    target: { value: 'https://example.invalid/mcp' }
-  })
-  card.one((e) => e.type === 'input' && e.props.type === 'password', 'key').props.onChange({
-    target: { value: 'fixture-key' }
-  })
+  card
+    .one((e) => e.type === 'input' && e.props.placeholder === 'https://example.invalid/mcp', 'url')
+    .props.onChange({
+      target: { value: 'https://example.invalid/mcp' }
+    })
+  card
+    .one((e) => e.type === 'input' && e.props.type === 'password', 'key')
+    .props.onChange({
+      target: { value: 'fixture-key' }
+    })
   await card.settle()
 }
 
@@ -181,9 +185,7 @@ describe('McpConnectionCard thrown calls', () => {
     await card.settle()
     button(card, 'Save').props.onClick()
     await card.settle()
-    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe(
-      'Could not save the connection. Try again.'
-    )
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Could not save the connection. Try again.')
     expect(card.text()).not.toContain('fixture-token')
     expect(spinning(card)).toBe(false)
     expect(button(card, 'Test connection').props.disabled).toBe(false)
@@ -214,9 +216,11 @@ describe('McpConnectionCard thrown calls', () => {
     await card.settle()
     button(card, 'Save').props.onClick()
     await card.settle()
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'https://example.invalid/mcp', 'url').props.onChange({
-      target: { value: 'https://other.example.invalid/mcp' }
-    })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'https://example.invalid/mcp', 'url')
+      .props.onChange({
+        target: { value: 'https://other.example.invalid/mcp' }
+      })
     await card.settle()
     expect(spinning(card)).toBe(true)
     expect(button(card, 'Test connection').props.disabled).toBe(true)
@@ -254,9 +258,11 @@ describe('McpConnectionCard thrown calls', () => {
     await fillPolo(card)
     button(card, 'Test connection').props.onClick()
     await card.settle()
-    card.one((e) => e.type === 'input' && e.props.placeholder === 'https://example.invalid/mcp', 'url').props.onChange({
-      target: { value: 'https://other.example.invalid/mcp' }
-    })
+    card
+      .one((e) => e.type === 'input' && e.props.placeholder === 'https://example.invalid/mcp', 'url')
+      .props.onChange({
+        target: { value: 'https://other.example.invalid/mcp' }
+      })
     await card.settle()
     pending.resolve({ ok: true, tools: ['stale-tool'] })
     await card.settle()
@@ -432,3 +438,25 @@ describe('McpConnectionCard thrown calls', () => {
   })
 })
 
+describe('McpConnectionCard setup note', () => {
+  it('keeps the write-scope note on the Polo card only', async () => {
+    const { card } = polo()
+    await openPolo(card)
+    expect(textOf(cardRoot(card))).toContain('push-only')
+    const other = track(
+      mountComponent(McpConnectionCard, {
+        settings: settings(),
+        patch: vi.fn(),
+        kind: 'hubspot',
+        defaultLabel: 'HubSpot',
+        title: 'HubSpot',
+        desc: 'Reads contacts and deals. Read only.',
+        endpointPlaceholder: 'https://example.invalid/mcp',
+        apiKeyHint: 'token'
+      })
+    )
+    await openPolo(other)
+    expect(textOf(cardRoot(other))).not.toContain('push-only')
+    expect(textOf(cardRoot(other))).not.toContain('mcp + write')
+  })
+})

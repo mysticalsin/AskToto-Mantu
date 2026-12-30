@@ -28,6 +28,8 @@ interface PendingMeeting {
   contentHash: string
   title: string
   text: string
+  /** One entry for each non-blank line of `text`; empty for a source without times. */
+  cueMs?: number[]
   startedAt: () => Promise<number>
 }
 
@@ -80,7 +82,7 @@ async function saveAll(deps: ImportedMeetingDeps, items: readonly PendingMeeting
         .split('\n')
         .map((line) => line.trim())
         .filter(Boolean)
-        .map((line) => toLine(line, startedAt))
+        .map((line, i) => toLine(line, startedAt + (item.cueMs?.[i] ?? 0)))
       file = await deps.saveMeeting(
         deps.getSettings(),
         { title: item.title, mode: 'general', startedAt, lines, recap: '' },
@@ -114,6 +116,7 @@ export function saveImportedTranscripts(
       contentHash: item.contentHash,
       title: item.title,
       text: item.text,
+      cueMs: item.cueMs,
       startedAt: async () => Date.parse(item.createdAt)
     }))
   )
@@ -129,6 +132,7 @@ export function saveImportedZoomMeetings(
       contentHash: item.contentHash,
       title: item.title,
       text: item.transcriptText || item.chatText || `Imported Zoom recording: ${item.title}`,
+      cueMs: item.transcriptText ? item.cueMs : undefined,
       startedAt: async () => {
         // Zoom names its folders in local time, so the trailing Z is dropped.
         if (item.recordedAt) return Date.parse(item.recordedAt.replace(/Z$/, ''))

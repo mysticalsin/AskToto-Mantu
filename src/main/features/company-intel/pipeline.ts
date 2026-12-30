@@ -2,7 +2,7 @@
  * pipeline.ts: fetch, screen, rank and summarise company intel. It takes a `CompanyRef` and nothing else about a call:
  * no meeting title, address or transcript text can reach a request, because none is ever passed in. Nothing runs
  * unless the coach and that one source are both on. Sources run in parallel, each with its own time limit, and a source
- * that fails or is late is skipped. The result is cached per company for six hours.
+ * that fails or is late is skipped, and one whose every request went unanswered counts as failed. The result is cached per company for six hours.
  */
 import {
   CompanyRefSchema,
@@ -27,7 +27,7 @@ import { hostAllowed } from '../../net/egress-policy'
 import { sanitizeToolOutput } from '../custom-mcp'
 import { buildAdapters, publishersFrom, validContact, type IntelAdapter } from './adapters'
 import { bulletsFromReply, headlineBullets, type SummariseItem } from './compose'
-import { createGuardedHttp, type FetchLike } from './http'
+import { createGuardedHttp, type FetchLike, type IntelHttp } from './http'
 import { validCompanyName } from './resolve'
 
 export interface IntelSettings {
@@ -165,7 +165,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
   const summariseTimeoutMs = deps.summariseTimeoutMs ?? INTEL_SUMMARISE_TIMEOUT_MS
   const cache = new Map<
     string,
-    { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean }
+    { at: number; sources: string; brief: IntelBrief | null; failed: string[]; timedOut: boolean; unasked: boolean }
   >()
   const inFlight = new Map<string, Promise<IntelBrief | null>>()
 
@@ -194,7 +194,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     company: CompanyRef,
     parentSignal?: AbortSignal,
     preview = false
-  ): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }> {
+  ): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean; quiet?: boolean }> {
     const s = deps.settings()
     const publishers = publishersFrom(s.companyIntelFeeds)
     const hosts = a.hosts(company, publishers)
@@ -202,10 +202,19 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     const onParentAbort = (): void => ac.abort()
     parentSignal?.addEventListener('abort', onParentAbort, { once: true })
     if (parentSignal?.aborted) ac.abort()
-    const http = createGuardedHttp({
+    const guarded = createGuardedHttp({
       fetchFn: deps.fetchFn,
       allow: (h) => hostAllowed(h, hosts) && (deps.egressAllowed ? deps.egressAllowed(h) : true)
     })
+    // Adapters turn a request with no answer into "no items". Only this count tells that apart from "nothing there".
+    let asked = 0
+    let answered = 0
+    const http: IntelHttp = async (url, opts) => {
+      asked += 1
+      const res = await guarded(url, opts)
+      if (res && res.status < 500 && res.status !== 429) answered += 1
+      return res
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     const late = new Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }>((resolve) => {
       timer = setTimeout(() => {
@@ -225,7 +234,13 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
           preview
         })
         .then(
-          (items) => ({ items, failed: false, timedOut: false }),
+          (items) => ({
+            items,
+            failed: items.length === 0 && asked > 0 && answered === 0,
+            timedOut: false,
+            // No request at all. The SEC source with its contact still answers: from the company index it holds.
+            quiet: asked === 0 && !(a.def.id === 'sec-edgar' && validContact(deps.contact?.() ?? ''))
+          }),
           () => ({ items: [] as IntelItem[], failed: true, timedOut: false })
         )
       return await Promise.race([work, late])
@@ -262,7 +277,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     company: CompanyRef,
     active: IntelAdapter[],
     preview = false
-  ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
+  ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean; unasked: boolean }> {
     // Soft-settle optimization: when timeoutMs is at production scale (>= 3s), Tier-A adapters
     // (job boards, newsroom, SEC) NEVER abort each other. Once all Tier-A adapters finish with at least
     // one real item, abort only slow Tier-B stragglers after the 2,800 ms soft window (leaving room for
@@ -288,7 +303,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
         maybeAbortTierB()
       }, softBudgetMs)
     }
-    let runs: Array<{ a: IntelAdapter; items: IntelItem[]; failed: boolean; timedOut: boolean }>
+    let runs: Array<{ a: IntelAdapter; items: IntelItem[]; failed: boolean; timedOut: boolean; quiet?: boolean }>
     try {
       runs = await Promise.all(
         active.map(async (a) => {
@@ -311,9 +326,10 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     }
     const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
     const timedOut = runs.some((r) => r.timedOut)
+    const unasked = runs.every((r) => r.quiet === true)
     const gathered = runs.flatMap((r) => r.items)
     const ranked = rankAndDedupe(screenItems(gathered), deps.now(), company.name).slice(0, INTEL_ITEMS_MAX)
-    if (ranked.length === 0) return { brief: null, failed, timedOut }
+    if (ranked.length === 0) return { brief: null, failed, timedOut, unasked }
     const top = ranked.slice(0, MODEL_ITEMS)
     let bullets = headlineBullets(top)
     if (deps.summarise) {
@@ -335,7 +351,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     return {
       brief: bullets.length > 0 ? { company: company.name, generatedAtMs: deps.now(), bullets } : null,
       failed,
-      timedOut
+      timedOut,
+      unasked
     }
   }
 
@@ -370,16 +387,23 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       const key = keyOf(company)
       const sources = setKey(active)
       const hit = cache.get(key)
-      if (hit && hit.sources === sources && deps.now() - hit.at < (hit.brief ? INTEL_CACHE_MS : NEGATIVE_CACHE_MS))
+      // A person who presses again after "could not reach" gets a new try, not the same answer from memory.
+      const retry = opts?.preview === true && hit?.brief === null && hit.failed.length > 0
+      if (
+        hit &&
+        !retry &&
+        hit.sources === sources &&
+        deps.now() - hit.at < (hit.brief ? INTEL_CACHE_MS : NEGATIVE_CACHE_MS)
+      )
         return hit.brief
       const running = inFlight.get(`${key}|${sources}`)
       if (running) return running
       const gen = forgetGen
       const job = build(company, active, opts?.preview === true)
-        .then(({ brief, failed, timedOut }) => {
+        .then(({ brief, failed, timedOut, unasked }) => {
           if (gen === forgetGen) {
             if (cache.size >= 50) cache.clear()
-            cache.set(key, { at: deps.now(), sources, brief, failed, timedOut })
+            cache.set(key, { at: deps.now(), sources, brief, failed, timedOut, unasked })
           }
           return brief
         })
@@ -392,6 +416,11 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     /** The sources (by label) that failed or ran late in the last lookup for this company. Empty when none did. */
     failed(company: CompanyRef): string[] {
       return cache.get(keyOf(company))?.failed ?? []
+    },
+
+    /** True when the last lookup for this company could make no request, so "nothing found" would not be true. */
+    unasked(company: CompanyRef): boolean {
+      return cache.get(keyOf(company))?.unasked === true
     },
 
     /** True when the last lookup for this company had a source that ran out of time. */

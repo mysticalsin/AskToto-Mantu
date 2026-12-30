@@ -17,6 +17,10 @@ Used it / Skip. A line written by the model is shown only when code can check it
 | Quoted words | it puts words in quotation marks that were not said |
 | Language | it is clearly written in the other language (English or French) |
 
+A sentence's first word counts as a name when a claim follows it ("Dana signed it off.", "Camille confirmera
+jeudi."), from a fixed list of verbs in English and French. The check also drops a card that opens with a thing nobody
+mentioned ("Pricing is the open point."), and a verb outside the list is not caught.
+
 There are no ready-made objection lines and no discovery filler. A model failure shows nothing.
 
 ## Goal line (optional)
@@ -56,6 +60,30 @@ Card text (chip, line, why, question labels, card buttons, heard label) follows 
 last lines of the meeting: French or English. Mixed speech takes the language with more words. The consent
 question and goal label follow the system language, because nothing has been said yet. Settings, pre-call
 brief, scorecard and status lines stay English in this release.
+
+## Turning it on
+
+The Settings switch and every command that needs the coach (Turn on Live Coach, the company prep tool, the demo) ask
+first with the same words. After No the coach stays off and the command does nothing: the pre-meeting brief, whose
+Coach button asks too, stays on screen until the coach opens.
+
+## Who can see it
+
+The coach window follows Hide from screen capture. While it is on, the line under the card says "Only you can see
+this." and the scratchpad says "Hidden from screen share". While it is off, both say "Others can see this if you
+share your screen." and the line under the card has a Hide it button. When the company has locked the setting off,
+the warning has no button.
+
+## Scratchpad
+
+A note belongs to the meeting in which it is written. It goes into that meeting's draft and saved file under
+"Scratchpad notes", ahead of the summary, so it is not part of what is emailed or published as the summary. It is
+kept when only the summary is: the draft then holds the notes and marked moments and no transcript. A meeting with notes and no transcript line is saved at Stop for its notes. A saved meeting opened from History shows
+them under "Scratchpad notes" beside the transcript. A note written between meetings waits in the pad for the next one; after a meeting the pad is empty.
+Marked moments go into the draft the same way, at once, so a meeting recovered after a crash shows both.
+"Saved" shows once the app holds the note for the running meeting. Notes that earlier versions kept without a meeting
+stay in the pad under "From before notes were saved with their meeting", each with its own Remove button; they are
+added to no meeting.
 
 ## Keyboard and screen reader
 

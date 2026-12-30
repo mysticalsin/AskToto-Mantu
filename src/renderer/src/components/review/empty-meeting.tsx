@@ -4,7 +4,7 @@ import type { AnswerState } from '../../lib/ask-types'
 import { confirmAction } from '../../lib/navigation-guard'
 import type { ConfirmActionInput, NavigationGuardService } from '../../lib/navigation-guard'
 import { Spinner, TextButton } from '../ui'
-import { readSpeechProblem, subscribeSpeechProblem } from '../../lib/listen-stop-drain'
+import { MIC_WAS_UNAVAILABLE, readSpeechProblem, subscribeSpeechProblem } from '../../lib/listen-stop-drain'
 
 /** Why Save is unavailable for a meeting that captured no speech. */
 export const NOTHING_TO_SAVE = 'Nothing to save: no speech was heard.'
@@ -23,6 +23,20 @@ export function useEmptyReason(finishing?: boolean, isPastMeeting?: boolean): st
   const problem = useSyncExternalStore(subscribeSpeechProblem, readSpeechProblem, readSpeechProblem)
   if (isPastMeeting) return NOTHING_TO_SAVE_OR_GENERATE
   return finishing ? STILL_FINISHING : (problem ?? NOTHING_TO_SAVE_OR_GENERATE)
+}
+
+/** The reason on the review page, with the way to fix it where the app has one. */
+export function EmptyWhy({ text }: { text: string }): JSX.Element {
+  return (
+    <>
+      {text}
+      {text === MIC_WAS_UNAVAILABLE && (
+        <TextButton onClick={() => void window.toto.openPermissionSettings('microphone')}>
+          Open Microphone settings
+        </TextButton>
+      )}
+    </>
+  )
 }
 
 /** Stop is decoding. Quit waits about 2 s, so say what quitting costs. */
@@ -299,6 +313,7 @@ export const emptyMeeting = {
   SaveButton: ReviewSaveButton,
   ColdCall: ColdCallIdle,
   Finishing: FinishingNote,
+  Why: EmptyWhy,
   canGenerate: coachingCanGenerate
 }
 

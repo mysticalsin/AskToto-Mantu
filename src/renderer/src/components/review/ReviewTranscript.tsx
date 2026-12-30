@@ -5,6 +5,7 @@ import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { SavedOwnNotes } from './SavedOwnNotes'
 import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { ReviewMarks } from './ReviewMarks'
 import { renameSavedSpeaker, SpeakerLabel } from './SpeakerLabel'
@@ -59,7 +60,14 @@ function useAskedPassage(
 
 /** For a meeting that kept no transcript: a passage asked for there is still answered in words. */
 export function PassageNotFound({ savedPath }: { savedPath: string | null | undefined }): JSX.Element | null {
-  return useAskedPassage(savedPath?.split(/[\\/]/).pop(), []) === null ? null : notFoundLine
+  const file = savedPath?.split(/[\\/]/).pop()
+  const asked = useAskedPassage(file, [])
+  return (
+    <>
+      {file ? <SavedOwnNotes file={file} /> : null}
+      {asked === null ? null : notFoundLine}
+    </>
+  )
 }
 
 /** The saved meeting's structured record (G78) above the transcript; a citation chip opens the transcript and
@@ -126,7 +134,11 @@ export function ReviewTranscript({
   return (
     <>
       {passage === -1 ? (asked?.twice ? saidTwiceLine : notFoundLine) : null}
-      {savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />}
+      {savedFile ? (
+        <SavedOwnNotes file={savedFile} />
+      ) : (
+        <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />
+      )}
       {props.open ? [record, transcript] : [transcript, record]}
     </>
   )
