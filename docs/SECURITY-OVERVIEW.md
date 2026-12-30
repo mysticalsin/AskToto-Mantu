@@ -5,7 +5,7 @@ One page. Detail and known remaining risks: [security/THREAT-MODEL.md](security/
 | Topic | How it works |
 |---|---|
 | Where data is | Meetings, notes and settings are files on the user's computer, or in the folder the user chose (which may be synced). |
-| At rest | Saved meetings are encrypted by default (AES-256-GCM, key held by the operating system). API keys and sign-in tokens are encrypted too. An administrator can add a second public key with `escrowPubKey`. |
+| At rest | Saved meetings are encrypted by default (AES-256-GCM, key held by the operating system). Quick voice memos, API keys and sign-in tokens are encrypted too. An administrator can add a second public key with `escrowPubKey`. |
 | What leaves | Text or audio goes to the AI and speech providers that the user or the administrator chose. Every host: [NETWORK-EGRESS.md](NETWORK-EGRESS.md). |
 | Telemetry | Crash reports stay on the computer. No analytics library. Usage reporting applies only when a reporting address is set, and `operatorReporting: false` stops it. |
 | Sign-in | Microsoft Entra ID, limited to one tenant and to allowed email domains. |

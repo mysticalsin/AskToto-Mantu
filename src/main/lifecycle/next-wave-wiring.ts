@@ -23,6 +23,7 @@ import {
   type MeetingDetectionConfig
 } from '@shared/meeting-workflows'
 import { enqueueIngest } from '../brain/ingest'
+import { decryptSecret, encryptSecret } from '../secrets'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
 import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
@@ -86,6 +87,9 @@ export interface NextWaveWiringDeps {
   authorizeSender: AuthorizeSender
   requireAuth: () => boolean
   userDataDir: string
+  /** The app's own secret sealing (`encryptSecret` / `decryptSecret`). */
+  seal: (plain: string) => Buffer
+  open: (sealed: Buffer) => string
   getMainWindow: () => BrowserWindow | null
   isListening: () => boolean
   listSavedMeetings: (day: string) => Promise<DigestMeetingItem[]>
@@ -226,7 +230,15 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const outbox = new MeetingWebhookOutbox({ filePath: join(dataRoot, 'webhook-outbox.json') })
   const templates = createRecapTemplateStore(join(dataRoot, 'recap-templates.json'))
   const autoFiler = createAutoFilingRuleStore(join(dataRoot, 'auto-filing-rules.json'))
-  const voiceMemos = createVoiceMemoStore(join(dataRoot, 'voice-memos.json'))
+  // Always sealed, whatever the transcript setting says: no other program reads this file.
+  const voiceMemos = createVoiceMemoStore(join(dataRoot, 'voice-memos.json'), {
+    cipher: {
+      encrypt: (plain) => deps.seal(plain).toString('base64'),
+      decrypt: (sealed) => deps.open(Buffer.from(sealed, 'base64'))
+    }
+  })
+  // In the background: a file that cannot be sealed now stays as it is and is tried again at the next start.
+  void voiceMemos.sealPlainFile().catch(() => deps.logWarn?.('[voice-memos] the file could not be sealed yet'))
   const detector = createMeetingDetector()
 
   let detectConfigCache: MeetingDetectionConfig = { ...DEFAULT_MEETING_DETECTION_CONFIG }
@@ -638,6 +650,8 @@ export function createProductionNextWaveWiring(host: {
     authorizeSender,
     requireAuth: host.requireAuth,
     userDataDir: host.userDataDir,
+    seal: encryptSecret,
+    open: decryptSecret,
     getMainWindow: host.getMainWindow,
     importedMeetings: {
       getSettings: host.getSettings,

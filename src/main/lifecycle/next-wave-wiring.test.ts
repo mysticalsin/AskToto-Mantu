@@ -67,6 +67,8 @@ function bootWithTempDir(userDataDir: string, extra: Partial<Parameters<typeof b
     authorizeSender: (() => ({ ownerKey: 'local', generation: 0 })) as never,
     requireAuth: () => true,
     userDataDir,
+    seal: (plain) => Buffer.from(plain, 'utf8').reverse(),
+    open: (sealed) => Buffer.from(sealed).reverse().toString('utf8'),
     getMainWindow: () => null,
     isListening: () => false,
     listSavedMeetings: async () => [],
@@ -332,6 +334,8 @@ describe('bootNextWaveRuntime meeting-detection persistence', () => {
       authorizeSender: (() => ({ ownerKey: 'local', generation: 0 })) as never,
       requireAuth: () => true,
       userDataDir: dir,
+      seal: (plain) => Buffer.from(plain),
+      open: (sealed) => sealed.toString('utf8'),
       getMainWindow: () => null,
       isListening: () => listening,
       listSavedMeetings: async () => [],
@@ -586,5 +590,42 @@ describe('saved meetings for the local tools', () => {
       running.mockRestore()
       vi.mocked(listMeetings).mockResolvedValue([])
     }
+  })
+})
+
+describe('quick voice memos on disk', () => {
+  const memoFile = (dir: string): string => join(dir, 'metis-workflows', 'voice-memos.json')
+
+  it('a saved memo cannot be read from its file, and is read back by the app', async () => {
+    const dir = makeTempDir()
+    const { runtime, handlers } = bootWithTempDir(dir)
+    await handlers.get(MEETING_WORKFLOWS_IPC.createVoiceMemo)!(
+      {},
+      { transcript: 'The synthetic marker phrase.', durationSec: 4, source: 'desktop', tags: [] }
+    )
+    expect(readFileSync(memoFile(dir), 'utf8')).not.toContain('marker phrase')
+    expect(await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})).toMatchObject([
+      { transcript: 'The synthetic marker phrase.' }
+    ])
+    await runtime.dispose()
+  })
+
+  it('seals a readable file of an earlier version after the start', async () => {
+    const dir = makeTempDir()
+    await mkdir(join(dir, 'metis-workflows'), { recursive: true })
+    const memo = {
+      id: 'memo-earlier',
+      createdAt: '2026-12-08T10:00:00.000Z',
+      durationSec: 4,
+      transcript: 'The synthetic marker phrase.',
+      title: 'Earlier',
+      source: 'desktop',
+      tags: []
+    }
+    writeFileSync(memoFile(dir), JSON.stringify({ version: 1, memos: [memo] }))
+    const { runtime, handlers } = bootWithTempDir(dir)
+    await vi.waitFor(() => expect(readFileSync(memoFile(dir), 'utf8')).not.toContain('marker phrase'))
+    expect(await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})).toMatchObject([{ id: 'memo-earlier' }])
+    await runtime.dispose()
   })
 })

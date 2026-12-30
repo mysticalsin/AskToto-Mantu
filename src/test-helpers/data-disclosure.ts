@@ -680,7 +680,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Local workflows, memos and rules',
     reads:
-      'Your recap templates, auto-filing rules, voice memos, webhook settings, voice routes, and import dedupe hashes.',
+      'Your recap templates, auto-filing rules, voice memos, webhook settings, voice routes, and import dedupe hashes. Voice memos are always saved encrypted.',
     storedAt: ON_THIS_MAC,
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',

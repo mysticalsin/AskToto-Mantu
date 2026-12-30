@@ -113,6 +113,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   was found.
 - Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
   signed out, and both shortcuts stay on.
+- Quick voice memos, also the ones from your phone, are saved encrypted. Earlier ones are encrypted after the next start.
+  If the memo file cannot be opened, a new memo is not saved and the file is left as it is.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.

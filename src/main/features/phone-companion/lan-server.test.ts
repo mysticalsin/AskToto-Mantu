@@ -175,4 +175,35 @@ describe('PhoneCompanionLanServer & QR SVG generator', () => {
     }
     expect(srv.getStatus().connectedClients).toBe(32)
   })
+
+  it('says a capture was not saved, and does not call the session expired', async () => {
+    const srv = new PhoneCompanionLanServer({
+      port: 0,
+      hostOverride: '127.0.0.1',
+      onCapture: () => {
+        throw new Error('not saved')
+      }
+    })
+    servers.push(srv)
+    const { pairingPin } = await srv.start()
+    const paired = await srv.inject({
+      method: 'POST',
+      path: '/api/pair',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: pairingPin })
+    })
+    const res = await srv.inject({
+      method: 'POST',
+      path: '/api/capture',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${paired.json<{ token: string }>().token}`
+      },
+      body: JSON.stringify({ kind: 'dictation', text: 'A synthetic line.' })
+    })
+    expect(res.status).toBe(500)
+    const page = await srv.inject({ method: 'GET', path: '/' })
+    expect(page.body).toContain('Metis could not save it. Your text is still here.')
+    await srv.stop()
+  })
 })
