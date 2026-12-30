@@ -79,7 +79,8 @@ export interface AskedWords {
   prompt: string
 }
 
-const MEETING = String.raw`(?:meetings?|calls?|reunions?|appels?|rencontres?)`
+// A call for tenders (appel d'offres) or to action is no meeting.
+const MEETING = String.raw`(?:meetings?|calls?(?!\s+(?:for\s+(?:tenders?|proposals?|bids?|papers|applications)|to\s+action))|reunions?|appels?(?!\s+(?:d'offres?|a\s+(?:projets?|candidatures?|l'action)))|rencontres?)`
 /** "last, latest, previous or recent meeting or call", yesterday's too, in English or French (accents removed). */
 const RECENT_MEETING = [
   // Up to two words between ("last steering committee meeting"), never the ones that start another phrase.

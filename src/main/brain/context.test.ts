@@ -722,7 +722,10 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     'Who sends the proposal and when?',
     'How do I run a good meeting?',
     'What is the last thing to call out?',
-    'Explain the latest version of the standard'
+    'Explain the latest version of the standard',
+    'Rédige une réponse au dernier appel d’offres',
+    'Draft a reply to the latest call for tenders',
+    'Write questions for a recent hire meeting'
   ])('is not a question about a recent meeting: %s', (prompt) => {
     expect(asksAboutRecentMeeting(typed(prompt))).toBe(false)
   })
