@@ -414,6 +414,7 @@ export function AudioTab({
                           aria-label="Cloudflare account id for Nova"
                           className={'w-full ' + ctl}
                         />
+                        <ManagedChip keys={settings.managedKeys} k="cloudflareAccountId" />
                       </label>
                       <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                         CF AI Gateway id
@@ -425,6 +426,7 @@ export function AudioTab({
                           aria-label="CF AI Gateway id for Nova"
                           className={'w-full ' + ctl}
                         />
+                        <ManagedChip keys={settings.managedKeys} k="cfAiGatewayId" />
                       </label>
                     </div>
                   )}
@@ -660,6 +662,7 @@ export function AudioTab({
             onChange={(v) => patch({ asrEntityBias: v })}
             disabled={settings.managedKeys.includes('asrEntityBias')}
           />
+          <ManagedNote locked={settings.managedKeys.includes('asrCorrections')} />
           <VocabCorrectionsTextarea
             corrections={settings.asrCorrections}
             onCommit={(next) => patch({ asrCorrections: next })}

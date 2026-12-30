@@ -96,8 +96,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - At the end of set-up, a stopped speech download is no longer headed "Finishing your setup…".
 - The screen capture check says what it does: it reads one frame on this device and asks no AI.
 - A shorter auto-delete window deletes the old meetings as soon as it is confirmed.
-- A setting the company locked says "Managed by your organization" also on the profile, custom instructions, microphone
-  and appearance controls.
+- A setting the company locked says "Managed by your organization" also on the profile, custom instructions, microphone,
+  appearance, vocabulary, Cloudflare id and Operator address controls.
 - Settings search finds every section title and the usual actions, such as deleting everything, exporting your data,
   importing existing history or finding the job description and CV fields.
 - The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and

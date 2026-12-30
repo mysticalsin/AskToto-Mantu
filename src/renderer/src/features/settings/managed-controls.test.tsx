@@ -7,6 +7,7 @@ import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { StealthThemePicker } from '../../components/StealthThemePicker'
 import { AudioTab } from './AudioTab'
 import { CustomInstructionsSection } from './CustomInstructionsSection'
+import { OperatorUrlField } from './OperatorUrlField'
 import { ProfileEditor } from './ProfileEditor'
 import { ShowOnDisplay } from './ShowOnDisplay'
 
@@ -57,6 +58,28 @@ describe('a control locked by the company says so', () => {
       })
     expect(said(tab(['micDeviceId'])) - said(tab([]))).toBe(1)
     vi.unstubAllGlobals()
+  })
+
+  it.each(['asrCorrections', 'cloudflareAccountId', 'cfAiGatewayId'])('speech engine: %s', (key) => {
+    vi.stubGlobal('window', { toto: {} })
+    const tab = (managedKeys: string[]) =>
+      createElement(AudioTab, {
+        // The Cloudflare id fields show only under a cloud-only company profile.
+        settings: {
+          ...settings(managedKeys),
+          enterpriseLive: { ...DEFAULT_SETTINGS.enterpriseLive, managed: true, inferenceMode: 'cloud-only' }
+        },
+        part: 'engine',
+        patch: async () => settings(managedKeys),
+        refreshSettings: async () => undefined
+      })
+    expect(said(tab([key])) - said(tab([]))).toBe(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('operator address', () => {
+    const field = (locked: boolean) => <OperatorUrlField value="" disabled={locked} patch={nothing} />
+    expect(said(field(true)) - said(field(false))).toBe(1)
   })
 
   it('does not blame the company for a picker that is only busy saving', () => {

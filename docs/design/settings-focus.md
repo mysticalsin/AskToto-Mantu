@@ -91,8 +91,10 @@ and the quoted words are the ones on the screen.
 
 ### Company locks
 
-Every control the company locked carries the "Managed by your organization" chip at the control, not only the pill in
-the header. A picker that is dimmed because it is saving carries none.
+A locked switch, picker or field carries the "Managed by your organization" chip at the control, not only the pill in
+the header. This covers the switches, the profile, custom instructions, the microphone, the appearance pickers,
+vocabulary corrections, the Cloudflare ids, the Operator address and the coach step of set-up. A picker that is dimmed
+because it is saving carries none. Model ids, the own endpoint address and the vault folder are not covered yet.
 
 ### Search
 
