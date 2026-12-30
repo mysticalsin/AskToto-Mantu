@@ -8,6 +8,13 @@ import { ipcErrorMessage } from '../../lib/save-failure'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
+/** What is known of the stored key. */
+export function monidKeyLine(status: Pick<MonidStatus, 'configured' | 'error'> | null): string {
+  if (status?.configured !== true) return 'Monid API key not set'
+  if (!status.error) return 'Monid connected'
+  return status.error.includes('rejected') ? 'Monid key rejected' : 'Monid key saved, not checked'
+}
+
 export function MonidPrepSection({
   settings,
   patch
@@ -19,6 +26,8 @@ export function MonidPrepSection({
   const [status, setStatus] = useState<MonidStatus | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingKey, setSavingKey] = useState(false)
+  // Why the last save or removal did not happen. Kept apart from the status, which is about the stored key.
+  const [keyError, setKeyError] = useState<string | null>(null)
   const [vaultFolder, setVaultFolder] = useState(settings.monidVaultSyncFolder ?? '')
   const [pathSaved, setPathSaved] = useState(false)
   const [pathError, setPathError] = useState<string | null>(null)
@@ -50,26 +59,19 @@ export function MonidPrepSection({
     const trimmed = apiKeyInput.trim()
     if (!api || trimmed.length < 8 || savingKey) return
     setSavingKey(true)
+    setKeyError(null)
     try {
       const next = await api.saveKey(trimmed)
+      if (next.notSaved) {
+        // The typed key stays in the field, and the line above keeps speaking of the stored one.
+        setKeyError(`${next.error} The new key was not saved.`)
+        setStatus((prev) => prev ?? { ...next, error: undefined })
+        return
+      }
       setStatus(next)
       if (next.configured) setApiKeyInput('')
     } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : 'Could not save Monid API key.'
-      setStatus((prev) =>
-        prev
-          ? { ...prev, error: msg }
-          : {
-              configured: false,
-              enabled: settings.monidPrepEnabled === true,
-              autoSecondBrain: settings.monidAutoSecondBrain === true,
-              vaultSyncFolder: settings.monidVaultSyncFolder ?? '',
-              workspaceName: null,
-              balanceUsd: null,
-              heldUsd: null,
-              error: msg
-            }
-      )
+      setKeyError(err instanceof Error && err.message ? err.message : 'Could not save Monid API key.')
     } finally {
       setSavingKey(false)
     }
@@ -78,25 +80,12 @@ export function MonidPrepSection({
   const onClearKey = async (): Promise<void> => {
     if (!api || savingKey) return
     setSavingKey(true)
+    setKeyError(null)
     try {
       await api.clearKey()
       await loadStatus()
     } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : 'Could not remove Monid API key.'
-      setStatus((prev) =>
-        prev
-          ? { ...prev, error: msg }
-          : {
-              configured: false,
-              enabled: settings.monidPrepEnabled === true,
-              autoSecondBrain: settings.monidAutoSecondBrain === true,
-              vaultSyncFolder: settings.monidVaultSyncFolder ?? '',
-              workspaceName: null,
-              balanceUsd: null,
-              heldUsd: null,
-              error: msg
-            }
-      )
+      setKeyError(err instanceof Error && err.message ? err.message : 'Could not remove Monid API key.')
     } finally {
       setSavingKey(false)
     }
@@ -164,13 +153,7 @@ export function MonidPrepSection({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[color:var(--cl-border)] px-3 py-2 text-[12px]">
           <div className="flex flex-wrap items-center gap-2">
             <KeyRound size={13} className="text-[color:var(--cl-muted-foreground)]" aria-hidden="true" />
-            <span className="font-medium text-[color:var(--cl-foreground)]">
-              {!configured
-                ? 'Monid API key not set'
-                : status?.error
-                  ? 'Monid key saved, not checked'
-                  : 'Monid connected'}
-            </span>
+            <span className="font-medium text-[color:var(--cl-foreground)]">{monidKeyLine(status)}</span>
             {status?.workspaceName && (
               <span className="text-[color:var(--cl-muted-foreground)]">({status.workspaceName})</span>
             )}
@@ -209,7 +192,10 @@ export function MonidPrepSection({
           <input
             type="password"
             value={apiKeyInput}
-            onChange={(e) => setApiKeyInput(e.target.value)}
+            onChange={(e) => {
+              setApiKeyInput(e.target.value)
+              setKeyError(null)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !savingKey && apiKeyInput.trim().length >= 8) {
                 e.preventDefault()
@@ -230,7 +216,9 @@ export function MonidPrepSection({
           </button>
         </div>
 
-        {status?.error && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{status.error}</p>}
+        {(keyError ?? status?.error) && (
+          <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{keyError ?? status?.error}</p>
+        )}
 
         {/* Toggles */}
         <ToggleRow

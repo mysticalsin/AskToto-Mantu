@@ -683,4 +683,16 @@ describe('Settings HIG behaviour (C25)', () => {
     await page.getByText('Monid key saved, not checked').waitFor()
     expect(await page.getByText('Monid connected').count()).toBe(0)
   })
+
+  it('a rejected new key is not called saved, and the stored one stays connected', async () => {
+    const connected = { configured: true, enabled: false, workspaceName: null, balanceUsd: null }
+    const rejected = { ...connected, error: 'Monid API key was rejected.', notSaved: true }
+    await mount({ section: 'monid', settings: SETTINGS, monid: { status: connected, saved: rejected } })
+    const field = page.getByLabel('Monid API key')
+    await field.fill('placeholder-not-a-real-key')
+    await page.getByRole('button', { name: 'Save key' }).click()
+    await page.getByText('Monid API key was rejected. The new key was not saved.').waitFor()
+    expect(await page.getByText('Monid connected').count()).toBe(1)
+    expect(await field.inputValue()).toBe('placeholder-not-a-real-key')
+  })
 })
