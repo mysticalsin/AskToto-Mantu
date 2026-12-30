@@ -15,11 +15,13 @@ import type { TinyAsrModelFiles } from '../shared/tinyasr-packs'
 
 const SAMPLE_RATE = 16_000
 
-/** The numbers measured on 2026-12-30: one finished window at a time, no silence added. */
+/** The numbers measured on 2026-12-30: one finished window at a time. Silence is added only for a last try. */
 export const TINYASR_TUNING = {
   beam: 4,
   /** Beam 4 can return no words for fast speech; one more try with beam 1. */
   retryBeam: 1,
+  /** A window that starts inside speech can give no words at any beam. Silence before it brings them back. */
+  retryPadSeconds: 0.5,
   /** An interim window shorter than this keeps the last language of its side of the call. */
   detectMinSeconds: 1.8,
   /** What the addon accepts as context phrases; a longer list or term would fail every decode. */
@@ -97,6 +99,13 @@ function loadTinyAsrNative(): TinyAsrNative {
 }
 
 const unzip = promisify(gunzip)
+
+function withSilenceAround(samples: Float32Array): Float32Array {
+  const pad = Math.round(SAMPLE_RATE * TINYASR_TUNING.retryPadSeconds)
+  const padded = new Float32Array(samples.length + 2 * pad)
+  padded.set(samples, pad)
+  return padded
+}
 
 async function unpack(path: string): Promise<Uint8Array> {
   try {
@@ -201,6 +210,10 @@ export function createTinyAsrEngine(loadNative: () => TinyAsrNative = loadTinyAs
         stream.words = await loaded.transcribe(stream.samples, { ...options, beam: TINYASR_TUNING.beam })
         if (joinWords(stream.words) === '') {
           stream.words = await loaded.transcribe(stream.samples, { ...options, beam: TINYASR_TUNING.retryBeam })
+        }
+        if (joinWords(stream.words) === '') {
+          const padded = withSilenceAround(stream.samples)
+          stream.words = await loaded.transcribe(padded, { ...options, beam: TINYASR_TUNING.beam })
         }
       },
       getResult: (stream: TinyAsrStream): { text: string } => ({ text: joinWords(stream.words) })

@@ -47,7 +47,7 @@ function window(language: 'en' | 'fr' | 'none', seconds = 2): Float32Array {
   return samples
 }
 
-function fakeAddon(answer?: (beam: number) => string[]) {
+function fakeAddon(answer?: (beam: number, pcm: Float32Array) => string[]) {
   const decoded: Array<{ pack: string; language: string; beam: number; length: number; phrases?: string[] }> = []
   const detect = vi.fn(async (pcm: Float32Array) =>
     pcm[0] === 0.25 ? null : { language: pcm[0] === 0.5 ? 'fr' : 'en', probability: 0.9 }
@@ -59,7 +59,7 @@ function fakeAddon(answer?: (beam: number) => string[]) {
       dispose: () => undefined,
       transcribe: async (pcm: Float32Array, options: { language: string; beam: number; phrases?: string[] }) => {
         decoded.push({ pack, ...options, length: pcm.length })
-        const words = answer ? answer(options.beam) : ['said', options.language]
+        const words = answer ? answer(options.beam, pcm) : ['said', options.language]
         return words.map((text) => ({ text, start: 0, end: 1 }))
       }
     }
@@ -125,7 +125,16 @@ describe('TinyASR in the speech process', () => {
     expect(await host(() => some.native)(window('en'), auto('them'))).toMatchObject({ text: 'found' })
     const none = fakeAddon(() => [])
     expect(await host(() => none.native)(window('en', 3), auto('them'))).toMatchObject({ type: 'result', text: '' })
-    expect(none.decoded.map((call) => call.beam)).toEqual([TINYASR_TUNING.beam, TINYASR_TUNING.retryBeam])
+    const { beam, retryBeam } = TINYASR_TUNING
+    expect(none.decoded.map((call) => call.beam)).toEqual([beam, retryBeam, beam])
+  })
+
+  it('gives a window that stays empty one last try with silence before and after it', async () => {
+    const pad = 16_000 * TINYASR_TUNING.retryPadSeconds
+    const addon = fakeAddon((_beam, pcm) => (pcm[0] === 0 ? ['found'] : []))
+    const samples = window('en')
+    expect(await host(() => addon.native)(samples, auto('them'))).toMatchObject({ text: 'found' })
+    expect(addon.decoded.at(-1)?.length).toBe(samples.length + 2 * pad)
   })
 
   it('passes the custom terms the addon can take', async () => {

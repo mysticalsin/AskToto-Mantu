@@ -27,11 +27,13 @@ it had before. Computers that can carry Cohere or Parakeet keep them: both make 
 ## How it runs
 
 - In the speech process (`src/main/parakeet-asr-host.ts`), as a small Node-API addon, `native/tinyasr-core`, built from
-  the library's source at one pinned commit. The app's noise front, retries on empty windows, filter for faint audio and
+  the library's source at one pinned commit. The app's noise front, filter for faint audio and
   correction of terms are used as for the other engines. Custom vocabulary goes to the library as context phrases.
 - One finished window at a time, as the app already cuts them, beam 4, no silence added. A window that passed the app's
   silence check and came back empty is tried once more with beam 1. These numbers stand together in `TINYASR_TUNING`
-  (`src/main/tiny-asr-host-engine.ts`).
+  (`src/main/tiny-asr-host-engine.ts`). If it is still empty, it is tried a last time with half a second of silence
+  before and after it: in the app, a window that began inside a sentence came back empty without it, and the last
+  sentence of a turn was missing from the transcript.
 
 ## Language
 
@@ -90,7 +92,7 @@ Limits of these figures:
 - TinyASR lost passages (27 words in English) where Whisper Base lost none.
 - A processor without AVX was only forced on newer hardware (0.19 / 0.25 s of work for a second of speech). A real old
   processor, a real weak laptop, macOS, mixed languages in one sentence, a French meeting, vocabulary biasing and the
-  retry with beam 1 were not measured.
+  retries for an empty window were not measured there.
 
 ## When it cannot run
 
