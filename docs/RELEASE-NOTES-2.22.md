@@ -92,6 +92,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A speech model download that finds no network says to check the connection, not a network error code.
 - With no network, connecting an app through Pipedream or setting up Dust says to check the connection, without
   error codes.
+- The setup forms for HubSpot and Spotlight Ref no longer show the Polo note about a write scope.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 
