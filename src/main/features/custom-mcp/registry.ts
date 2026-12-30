@@ -128,20 +128,30 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
   }
 
   /**
-   * The holder of the existing data has nothing under its own key yet: the servers added without a sign-in move there
-   * the first time they are read. Their secrets are kept by server id, so those stay where they are.
+   * The holder of the existing data takes over the servers added without a sign-in: they move to its own list, which
+   * may already hold some, the first time that list is read. The old list is left empty, so a server removed later stays
+   * removed. Their secrets are kept by server id, so those stay where they are.
    */
-  const takeOver = async (key: string): Promise<unknown> => {
+  const takeOver = async (key: string, own: unknown): Promise<unknown> => {
     const scope = deps.currentScope()
     const former = scope && formerLocalOwner(accountScope(), scope.ownerKey)
-    if (!scope || !former || connectorAccountScopeKey(scope) !== key) return null
-    const state = await deps.store.load(connectorAccountScopeKey(former))
-    if (state !== null) await deps.store.save(key, state)
+    if (!scope || !former || connectorAccountScopeKey(scope) !== key) return own
+    const formerKey = connectorAccountScopeKey(former)
+    const left = StateSchema.safeParse(await deps.store.load(formerKey).catch(() => null))
+    if (!left.success || left.data.registrations.length === 0) return own
+    const mine = StateSchema.safeParse(own ?? { registrations: [] })
+    if (!mine.success) return own
+    const idOf = (item: unknown): unknown => (item as { id?: unknown } | null)?.id
+    const held = new Set(mine.data.registrations.map(idOf))
+    const moved = left.data.registrations.filter((item) => !held.has(idOf(item)))
+    const state = { registrations: [...moved, ...mine.data.registrations] }
+    await deps.store.save(key, state)
+    await deps.store.save(formerKey, { registrations: [] })
     return state
   }
 
   const load = async (key: string): Promise<Registration[]> => {
-    const parsed = StateSchema.safeParse((await deps.store.load(key)) ?? (await takeOver(key)))
+    const parsed = StateSchema.safeParse(await takeOver(key, await deps.store.load(key)))
     if (!parsed.success) return []
     const out: Registration[] = []
     for (const item of parsed.data.registrations) {

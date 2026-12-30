@@ -28,6 +28,7 @@ vi.mock('../auth', () => ({
 import { app } from 'electron'
 import { ownerCommand } from '@shared/context-authority'
 import { eraseAccountStore } from '../account-stores'
+import { connectorAccountScopeKey } from '../features/connectors/account-ref'
 import { createCustomMcpRegistry, createFileCustomMcpStore } from '../features/custom-mcp/registry'
 import { createMeetingAudioSpool, type SpoolKeyCustody } from '../features/meetings/meeting-audio-spool'
 import { appendRecoveredTranscript } from '../features/meetings/recovered-audio-journal'
@@ -360,6 +361,44 @@ describe('what else the first account takes over', () => {
     expect((await registryOf(await start()).list()).map((r) => r.label)).toEqual(['Docs'])
     signedIn(SECOND)
     expect(await registryOf(await start()).list()).toEqual([])
+  })
+
+  it('tool servers made without a sign-in, for an account that already has its own list', async () => {
+    const store = createFileCustomMcpStore(() => userData)
+    const scopeOf = (running: App) => ({
+      ownerKey: running.owner.currentOwnerKey() as string,
+      tenantKey: running.owner.currentTenantKey() as string
+    })
+    const registryOf = (running: App) =>
+      createCustomMcpRegistry({ currentScope: () => scopeOf(running), store, clearSecret: () => undefined })
+    const add = (running: App, label: string) =>
+      registryOf(running).create({
+        label,
+        transport: { kind: 'https', url: 'https://mcp.example.com/mcp' },
+        auth: { type: 'none' },
+        state: 'draft',
+        health: 'unknown',
+        tools: [],
+        allowedTools: [],
+        catalogRevision: 0,
+        toolsFingerprint: '',
+        policyDigest: ''
+      })
+    const labels = async (running: App): Promise<string[]> => (await registryOf(running).list()).map((r) => r.label)
+    expect((await add(await start(), 'Docs')).ok).toBe(true)
+
+    // The account saved a list of its own before it took anything over (here: one it has emptied again).
+    signedIn(FIRST)
+    const first = await start()
+    await store.save(connectorAccountScopeKey(scopeOf(first)), { registrations: [] })
+    expect(await labels(first)).toEqual(['Docs'])
+    expect((await add(first, 'Later')).ok).toBe(true)
+    expect(await labels(await start())).toEqual(['Docs', 'Later'])
+
+    // Removed, it does not come back from the list made without a sign-in.
+    const [docs] = await registryOf(first).list()
+    expect(await registryOf(first).remove(docs.id)).toBe(true)
+    expect(await labels(await start())).toEqual(['Later'])
   })
 
   it('temporary meeting audio recorded without a sign-in', async () => {
