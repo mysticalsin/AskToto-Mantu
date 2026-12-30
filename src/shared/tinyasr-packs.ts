@@ -96,6 +96,8 @@ const ALIASES: Readonly<Record<string, string>> = { nb: 'no', nn: 'no', iw: 'he'
 
 /** The pack code of a Settings language name or a locale tag, or '' when TinyASR does not know it. */
 function tinyAsrCode(value: string): string {
+  // Whisper has one code for both Chinese settings; TinyASR has a file of its own for Cantonese.
+  if (value.trim().toLowerCase() === 'cantonese') return 'yue'
   const code = whisperIsoLanguageCode(value) || value.trim().toLowerCase().split(/[-_]/)[0]
   const known = ALIASES[code] ?? code
   return TINYASR_LANGUAGES.includes(known) ? known : ''

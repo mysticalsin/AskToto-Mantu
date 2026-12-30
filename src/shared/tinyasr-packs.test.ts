@@ -15,6 +15,11 @@ describe('TinyASR files', () => {
     expect(names('Persian', 'en-US')).toEqual(['fa.tzf.gz', 'silero_vad.onnx.gz'])
   })
 
+  it('hears Cantonese with the Cantonese file, not the Mandarin one', () => {
+    expect(names('Cantonese', 'en-US')).toEqual(['yue.tzf.gz', 'silero_vad.onnx.gz'])
+    expect(names('Chinese', 'en-US')).toEqual(['zh.tzf.gz', 'silero_vad.onnx.gz'])
+  })
+
   it.each([
     ['en-US', ['en', 'fr'], ['en-es-it-pt.tzf.gz', 'fr-de.tzf.gz']],
     ['fr_CA', ['en', 'fr'], ['en-es-it-pt.tzf.gz', 'fr-de.tzf.gz']],
