@@ -26,6 +26,8 @@ Status: Implemented
 
 ## The person's own endpoint (Custom)
 
+- The line under the title says that a key without a known owner is tried with OpenAI, DeepSeek and Mistral. It names the
+  providers of `AUTO_PROBE_PROVIDERS` in `src/main/api-key-detect.ts`: change both together.
 - A key for Custom is checked against the person's own server, so the address comes first. With none set (or the
   placeholder), choosing Custom shows the address field under the paste box; once the address is saved, the key still in
   the paste box is checked and saved. The field stays when that check fails.

@@ -22,8 +22,6 @@ export function activationPatch(provider: ProviderId, customBaseUrl: string): Pa
   return { provider }
 }
 
-/** A pasted key without the quotes, the 'Bearer ' prefix or the line breaks that often come with it. */
-
 const OUTER_QUOTE_PAIRS: readonly [string, string][] = [
   ['"', '"'],
   ["'", "'"],
@@ -42,6 +40,7 @@ function stripOuterQuotes(value: string): string {
   return value
 }
 
+/** A pasted key without the quotes, the 'Bearer ' prefix or the line breaks that often come with it. */
 export function cleanKeyInput(raw: string): string {
   let text = raw.replace(/[\r\n\u200B-\u200D\uFEFF]/g, '').trim()
   for (let i = 0; i < 3; i++) {
