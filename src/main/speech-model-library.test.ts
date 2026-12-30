@@ -59,6 +59,20 @@ describe('the models a person can download themselves', () => {
     expect((await h.card('whisper-turbo')).state).toBe('not-downloaded')
   })
 
+  it('shows a model whose engine cannot run here as such, with Whisper in use instead', async () => {
+    const h = harness({
+      settings: () => ({ asrEngine: 'tinyasr', asrLanguage: 'auto' }),
+      runnable: async (row) => row.engine !== 'tinyasr'
+    })
+    await h.library.act('download', 'tinyasr-v1')
+    await h.library.act('download', 'whisper-base')
+    await vi.waitFor(async () => expect((await h.card('whisper-base')).state).toBe('in-use'))
+    await vi.waitFor(async () => expect((await h.card('tinyasr-v1')).state).toBe('selected'))
+    expect((await h.card('tinyasr-v1')).problem).toBe('component')
+    // The size is that of the files the meeting language needs.
+    expect((await h.card('tinyasr-v1')).downloadBytes).toBe(BODY.length)
+  })
+
   it('downloads, uses and removes the model the person asked for', async () => {
     const h = harness()
     await h.library.act('download', 'whisper-small')

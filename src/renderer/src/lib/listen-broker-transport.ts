@@ -26,10 +26,10 @@ import { acquireMic } from './listen-audio-recovery'
 import { admissionDeniedMessage } from './listen-notes'
 import { isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
 import { gateStartEngine, loadParakeet } from './listen-engine-fallback'
-import { liveSpeechEngine } from './listen-tinyasr'
 import { takeCarriedNotice } from './listen-stop-drain'
 import { releaseBundledWhisper } from './listen-whisper-sherpa'
 import { createOnDeviceSwitch } from './listen-on-device-switch'
+import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
 import { retireBrokerForLocalDecode } from './broker-uncovered-audio'
@@ -187,7 +187,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
     try {
       const configuredBroker = brokerSpeechRef.current
       const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
-      engine = liveSpeechEngine(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
+      engine = liveEngineForLanguage(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
       if (configuredBroker?.transport === 'refused' || (brokerMode && configuredBroker.engine === 'unconfigured')) {
         setState((s) => ({ ...s, error: 'Broker speech settings are invalid or unconfigured.' }))
         return

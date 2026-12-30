@@ -14,7 +14,8 @@ export const WARNINGS: Readonly<Record<SpeechModelProblem, string>> = {
   'free-memory': 'May slow this computer down',
   disk: 'Not enough free disk space',
   'language-detection': 'Choose a language: this model cannot detect it',
-  language: 'Does not cover your language'
+  language: 'Does not cover your language',
+  component: 'Cannot run on this computer. Whisper does the meetings.'
 }
 
 function status(card: SpeechModelCard): string {

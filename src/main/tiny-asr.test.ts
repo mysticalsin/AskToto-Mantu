@@ -120,6 +120,15 @@ describe('a TinyASR request to the speech process', () => {
     expect(await text).toBe('hello')
   })
 
+  it('counts a window that names no side as the person, not the other side', async () => {
+    download('auto')
+    const text = tinyAsrTranscribe(speech())
+    await vi.waitFor(() => expect(child.sent).toHaveLength(1))
+    expect(child.sent[0]).toMatchObject({ speech: { side: 'you' } })
+    child.emit('message', { type: 'result', id: child.sent[0].id, text: '' })
+    await text
+  })
+
   it('fails the window in flight when the model is removed, and every one after it', async () => {
     download('auto')
     const text = tinyAsrTranscribe(speech())

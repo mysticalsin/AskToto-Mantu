@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import { resolveSpeechSlot } from '@shared/speech-slot'
 import { gateStartEngine, type ListenStartEngine } from '../../lib/listen-engine-fallback'
-import { liveSpeechEngine } from '../../lib/listen-tinyasr'
 
 const NAMES: Record<ListenStartEngine, string> = {
   parakeet: 'Parakeet',
@@ -24,7 +24,7 @@ type RunningSpeechSettings = Pick<PublicSettings, 'asrEngine'> &
 export async function runningSpeechEngine(settings: RunningSpeechSettings): Promise<ListenStartEngine> {
   if (resolveSpeechSlot(settings) === 'cloud') return 'cloud'
   const language = settings.asrLanguage ?? 'auto'
-  const requested = liveSpeechEngine(settings.asrEngine, language)
+  const requested = liveEngineForLanguage(settings.asrEngine, language)
   const gate = await gateStartEngine(requested, settings.enterpriseLive, settings.cloudSttProvider, undefined, language)
   return gate.engine
 }

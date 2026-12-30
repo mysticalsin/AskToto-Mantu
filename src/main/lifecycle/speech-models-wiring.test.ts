@@ -76,7 +76,7 @@ vi.mock('../whisper-device-provisioner', () => ({
   stopWhisperDownload: () => undefined
 }))
 
-import { autoInstallTinyAsr, registerSpeechModels } from './speech-models-wiring'
+import { autoInstallTinyAsr, fetchChosenSpeechModel, registerSpeechModels } from './speech-models-wiring'
 
 describe('speech model card downloads', () => {
   it('receives the redirect of the model host instead of failing on it', async () => {
@@ -139,6 +139,16 @@ describe('TinyASR fetched by itself', () => {
   it('downloads its files through the model library, unless the person removed them', async () => {
     expect(await run()).toEqual(['download tinyasr-v1'])
     expect(await run({ removed: true })).toEqual([])
+  })
+
+  it('is fetched again when the meeting language changes, and not for another setting', async () => {
+    const french = { asrEngine: 'tinyasr', asrLanguage: 'French' }
+    electron.settings = french
+    electron.tinyAsr = { canRun: true, removed: false }
+    electron.acted = []
+    fetchChosenSpeechModel(french, french)
+    fetchChosenSpeechModel({ asrEngine: 'tinyasr', asrLanguage: 'auto' }, french)
+    await vi.waitFor(() => expect(electron.acted).toEqual(['download tinyasr-v1']))
   })
 
   it('downloads Whisper Base instead where TinyASR cannot run', async () => {

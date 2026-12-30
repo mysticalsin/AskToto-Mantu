@@ -5,11 +5,12 @@ import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-devi
 import { selectHardwareSpeechProfile, type SpeechEngineOption } from '@shared/speech-hardware-tier'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { resolveSpeechSlot } from '@shared/speech-slot'
+import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { SpeechModelCard } from '@shared/speech-model-cards'
 import { TINYASR_LANGUAGES } from '@shared/tinyasr-packs'
 import { SPEECH_MODELS, type SpeechModelId } from '@shared/speech-model-table'
 import { isWindows } from '../../lib/keys'
-import { liveSpeechEngine, tinyAsrCardOf, tinyAsrDownloadSize, tinyAsrOnDisk } from '../../lib/listen-tinyasr'
+import { tinyAsrCardOf, tinyAsrDownloadSize, tinyAsrOnDisk } from '../../lib/listen-tinyasr'
 import { refreshSpeechTierState, useSpeechTierState } from './speech-tier-store'
 import { WARNINGS } from './SpeechModelCards'
 
@@ -246,7 +247,7 @@ export function SpeechModelCatalog({
   // The engine a meeting would run: none under cloud speech, Whisper for a language Parakeet or TinyASR lacks.
   const live =
     resolveSpeechSlot(settings) === 'local'
-      ? liveSpeechEngine(settings.asrEngine, settings.asrLanguage ?? 'auto')
+      ? liveEngineForLanguage(settings.asrEngine, settings.asrLanguage ?? 'auto')
       : null
 
   const isUsingHardwareDefault = settings.asrEngine === hw.recommendedEngine

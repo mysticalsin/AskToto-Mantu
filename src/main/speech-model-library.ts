@@ -46,6 +46,8 @@ export interface SpeechModelLibraryDeps {
   pc: () => SpeechPcFacts
   osLocale: () => string | null
   speed: () => Promise<SpeechSpeed | null>
+  /** False for a model whose engine cannot run on this computer: meetings then run on Whisper. */
+  runnable?: (row: SpeechModelRow) => Promise<boolean>
   /** Null for Parakeet, which has its own pack. */
   tier: (row: SpeechModelRow) => SpeechModelTier | null
   /** Progress or failure of a download the app started by itself. */
@@ -113,7 +115,9 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     const { asrEngine, asrLanguage } = deps.settings()
     const chosen = await loaded(asrEngine)
     // What a meeting would run: none under cloud speech, Whisper for a language Parakeet lacks.
-    const live = liveEngineForLanguage(asrEngine, asrLanguage)
+    const dead = await Promise.all(SPEECH_MODELS.map(async (row) => (await deps.runnable?.(row)) === false))
+    const wanted = liveEngineForLanguage(asrEngine, asrLanguage)
+    const live = SPEECH_MODELS.some((row, index) => dead[index] && row.engine === wanted) ? 'whisper' : wanted
     const cloud = resolveSpeechSlot(deps.settings()) === 'cloud'
     const inUse = cloud ? undefined : live === asrEngine ? chosen : await loaded(live)
     const pack = await deps.parakeet.state()
@@ -143,12 +147,14 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
       return {
         id: row.id,
         label: row.label,
-        downloadBytes: row.downloadBytes,
+        // TinyASR's files depend on the meeting language, so its size does too.
+        downloadBytes:
+          row.engine === 'tinyasr' && tier ? tier.files.reduce((sum, file) => sum + file.bytes, 0) : row.downloadBytes,
         languages: row.languages,
         state,
         progress: progress ?? 0,
         picked: row.id === picked,
-        problem: speechModelProblems(row, input)[0],
+        problem: dead[index] ? 'component' : speechModelProblems(row, input)[0],
         ...(error ? { error } : {}),
         ...(parakeet?.update ? { update: true } : {})
       }

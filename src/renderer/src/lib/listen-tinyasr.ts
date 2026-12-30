@@ -2,7 +2,6 @@
  * Live Listen bridge for TinyASR (main-process speech helper). Its own start and dispatch, beside
  * listen-cohere-sherpa.ts, so the decode pump stays small. The files are those of its model card in Settings.
  */
-import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { SpeechModelAction, SpeechModelCard, SpeechModelsReply } from '@shared/speech-model-cards'
 import type { SpeechModelId } from '@shared/speech-model-table'
 import { tinyAsrCandidates, tinyAsrFilesFor } from '@shared/tinyasr-packs'
@@ -29,11 +28,6 @@ const systemLanguage = (): string => (typeof navigator === 'undefined' ? '' : na
 /** False for a chosen language TinyASR does not know: Whisper does those meetings. */
 export function tinyAsrCovers(language: string): boolean {
   return tinyAsrCandidates(language, systemLanguage()).length > 0
-}
-
-/** The engine a meeting in this language runs, for the selected one. */
-export function liveSpeechEngine<E extends string>(engine: E, language: string): E | 'whisper' {
-  return engine === 'tinyasr' && !tinyAsrCovers(language) ? 'whisper' : liveEngineForLanguage(engine, language)
 }
 
 const FALLBACK_NAMES: Readonly<Record<string, string>> = {
@@ -81,6 +75,8 @@ async function fetchTinyAsr(
 ): Promise<SpeechModelCard | undefined> {
   const ask = getTinyAsrBridge()!.speechModels!
   let card = tinyAsrCardOf((await ask()).cards)
+  // No component here: nothing is downloaded for a model that cannot run.
+  if (card?.problem === 'component') return undefined
   if (isOpen() && (card?.state === 'not-downloaded' || card?.state === 'failed')) {
     card = tinyAsrCardOf((await ask({ action: 'download', id: MODEL_ID })).cards)
   }

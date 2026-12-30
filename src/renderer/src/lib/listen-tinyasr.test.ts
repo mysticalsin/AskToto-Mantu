@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { SpeechModelCard } from '@shared/speech-model-cards'
 import { createListenDecodePump } from './listen-decode-pump'
 import { gateStartEngine } from './listen-engine-fallback'
 import { recognizerStatusFor, statusAfterLanguageChange } from './listen-recognizer-status'
 import { resolveListenEngine } from './listen-startup-policy'
 import { stopDrainNoProgressMs } from './listen-stop-drain'
-import { bootTinyAsrSession, fallbackReason, liveSpeechEngine } from './listen-tinyasr'
+import { bootTinyAsrSession, fallbackReason } from './listen-tinyasr'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -62,6 +63,13 @@ describe('a meeting starts TinyASR', () => {
     expect(s.onReady).not.toHaveBeenCalled()
   })
 
+  it('downloads nothing for a model that cannot run here', async () => {
+    const s = start([card('not-downloaded', { problem: 'component' })])
+    await s.done
+    expect(s.speechModels).toHaveBeenCalledTimes(1)
+    expect(s.onFail).toHaveBeenCalledTimes(1)
+  })
+
   it('reports a failed download with its reason', async () => {
     const s = start([card('failed', { error: 'HTTP 404' })])
     await s.done
@@ -80,10 +88,10 @@ describe('a meeting starts TinyASR', () => {
 describe('which engine a TinyASR meeting runs', () => {
   it('is TinyASR, and Whisper for a language it does not know', async () => {
     expect(resolveListenEngine({ asrEngine: 'tinyasr' })).toBe('tinyasr')
-    expect(liveSpeechEngine('tinyasr', 'auto')).toBe('tinyasr')
-    expect(liveSpeechEngine('tinyasr', 'French')).toBe('tinyasr')
-    expect(liveSpeechEngine('tinyasr', 'Welsh')).toBe('whisper')
-    expect(liveSpeechEngine('parakeet', 'Japanese')).toBe('whisper')
+    expect(liveEngineForLanguage('tinyasr', 'auto')).toBe('tinyasr')
+    expect(liveEngineForLanguage('tinyasr', 'French')).toBe('tinyasr')
+    expect(liveEngineForLanguage('tinyasr', 'Welsh')).toBe('whisper')
+    expect(liveEngineForLanguage('parakeet', 'Japanese')).toBe('whisper')
   })
 
   it('starts on a ready Parakeet rather than wait for a download', async () => {

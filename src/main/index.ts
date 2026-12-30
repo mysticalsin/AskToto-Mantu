@@ -89,7 +89,7 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
-import { autoInstallTinyAsr } from './lifecycle/speech-models-wiring'
+import { fetchChosenSpeechModel } from './lifecycle/speech-models-wiring'
 import { tinyAsrTranscribe } from './tiny-asr'
 import * as commandSpeech from './lifecycle/command-speech-wiring'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
@@ -904,10 +904,9 @@ import {
   bestInstalledWhisperTier,
   getWhisperDeviceTierState,
   installRecommendedWhisperTier,
-  maybeAutoInstallBestWhisperForDevice,
   removeWhisperDeviceModels
 } from './whisper-device-provisioner'
-import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
+import { cohereTierIpcDeps } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -5765,13 +5764,7 @@ function registerIpc(): void {
     }
     const next = await untilSaved(cur, applySettingsWithSpeakerPolicy(p), notifySettingsChanged)
     speechPackDesktop?.refresh()
-    if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
-      void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
-    } else if (next.asrEngine === 'cohere' && cur.asrEngine !== 'cohere') {
-      void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
-    } else if (next.asrEngine === 'tinyasr' && (cur.asrEngine !== 'tinyasr' || cur.asrLanguage !== next.asrLanguage)) {
-      void autoInstallTinyAsr({ resetUserRemoved: cur.asrEngine !== 'tinyasr' })
-    }
+    fetchChosenSpeechModel(cur, next)
     auditLog('settings.changed', { keys: Object.keys(p) })
     // A confirmed window deletes the meetings the dialog counted now, not at the next launch or interval.
     if (next.transcriptRetentionDays !== cur.transcriptRetentionDays)

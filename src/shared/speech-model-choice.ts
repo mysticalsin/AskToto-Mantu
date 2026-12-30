@@ -33,13 +33,8 @@ export interface SpeechChoiceInput {
 }
 
 export type SpeechModelProblem =
-  | 'language'
-  | 'language-detection'
-  | 'memory'
-  | 'cores'
-  | 'free-memory'
-  | 'disk'
-  | 'slow'
+  /** The part of Métis that runs the model is not on this computer. */
+  'component' | 'language' | 'language-detection' | 'memory' | 'cores' | 'free-memory' | 'disk' | 'slow'
 
 export interface SpeechModelChoice {
   /** Null when no on-device model applies (cloud only, or a locked engine without a download). */

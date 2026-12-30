@@ -118,7 +118,7 @@ export async function tinyAsrTranscribe(samples: Float32Array, options: TinyAsrO
   return tinyAsrHostTranscribe(
     samples,
     installed.files,
-    { ...installed.speech, side: options.side ?? 'them', partial: options.partial === true },
+    { ...installed.speech, side: options.side ?? 'you', partial: options.partial === true },
     { vocabulary: options.vocabulary, priority: options.priority }
   )
 }

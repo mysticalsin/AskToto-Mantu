@@ -13,6 +13,7 @@ import {
   canEverRunCohere,
   getCohereDeviceState,
   installCohereModel,
+  maybeAutoInstallCohereForDevice,
   removeCohereModel,
   stopCohereDownload
 } from '../cohere-device-provisioner'
@@ -37,13 +38,21 @@ import {
 import {
   getWhisperDeviceTierState,
   installRecommendedWhisperTier,
+  maybeAutoInstallBestWhisperForDevice,
   readFreeDiskBytes,
   removeWhisperDeviceModels,
   stopWhisperDownload,
   whisperSherpaRoot
 } from '../whisper-device-provisioner'
 import { writeChosenTier } from '../speech-chosen-tier'
-import { removeTinyAsrModels, TINYASR_MODEL_ID, tinyAsrCanRun, tinyAsrModelTier, tinyAsrUserRemoved } from '../tiny-asr'
+import {
+  removeTinyAsrModels,
+  TINYASR_MODEL_ID,
+  tinyAsrAddonPresent,
+  tinyAsrCanRun,
+  tinyAsrModelTier,
+  tinyAsrUserRemoved
+} from '../tiny-asr'
 
 const userFile = (name: string): string => join(app.getPath('userData'), name)
 const PARAKEET_WANTED = 'speech-parakeet-wanted'
@@ -164,6 +173,7 @@ function speechModels(): SpeechModelLibrary {
     osLocale: () => app.getLocale?.() ?? null,
     speed: readSpeechSpeed,
     tier: tierOf,
+    runnable: async (row) => row.engine !== 'tinyasr' || tinyAsrAddonPresent(),
     automatic: automaticDownload,
     own: ownInstaller,
     // Not net.fetch: it throws on the redirect with which the model host answers every file.
@@ -258,6 +268,20 @@ export async function autoInstallTinyAsr(options: { resetUserRemoved?: boolean }
   await speechModels().finished(TINYASR_MODEL_ID)
 }
 
+/** Settings changed the engine: fetch its model. TinyASR's files also follow the meeting language. */
+export function fetchChosenSpeechModel(
+  before: { asrEngine: string; asrLanguage: string },
+  next: { asrEngine: string; asrLanguage: string }
+): void {
+  const chosen = next.asrEngine !== before.asrEngine
+  if (next.asrEngine === 'tinyasr' && (chosen || next.asrLanguage !== before.asrLanguage)) {
+    void autoInstallTinyAsr({ resetUserRemoved: chosen })
+  }
+  if (!chosen) return
+  if (next.asrEngine === 'whisper') void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
+  if (next.asrEngine === 'cohere') void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
+}
+
 /** The speed check found this PC too slow: move an automatic engine one step down, once its model is here. */
 export async function stepDownIfSlow(speed: SpeechSpeed, captureActive: () => boolean): Promise<void> {
   const marker = userFile(AUTOMATIC_ENGINE)
@@ -273,15 +297,17 @@ export async function stepDownIfSlow(speed: SpeechSpeed, captureActive: () => bo
     osLocale: app.getLocale?.() ?? null
   })
   if (!down || blockedReason()) return
-  const id = down === 'cohere' ? 'cohere-transcribe-2-nano' : down === 'tinyasr' ? TINYASR_MODEL_ID : 'whisper-base'
+  // Without its component TinyASR would be no step down at all.
+  const to = down === 'tinyasr' && !(await tinyAsrAddonPresent()) ? 'whisper' : down
+  const id = to === 'cohere' ? 'cohere-transcribe-2-nano' : to === 'tinyasr' ? TINYASR_MODEL_ID : 'whisper-base'
   await speechModels().act('download', id)
   await speechModels().finished(id)
   // The download can outlast the wait for a meeting: never switch under one. The next start switches.
   if (!(await speechModels().present(id)) || captureActive()) return
   // Written before the switch, so the runtime loads Base and not a larger size already on disk.
-  if (down === 'whisper') await writeChosenTier(whisperSherpaRoot(), id)
+  if (to === 'whisper') await writeChosenTier(whisperSherpaRoot(), id)
   speechModelsChanged()
-  await writeFile(marker, down, 'utf8')
-  setSettings({ asrEngine: down })
+  await writeFile(marker, to, 'utf8')
+  setSettings({ asrEngine: to })
   mainLog.info(`[speech-speed] ${speed.modelId} is too slow here, now using ${id}`)
 }
