@@ -13,6 +13,7 @@ Unify speech-to-text and dictation into a single user-facing feature ("Speak to 
    - Removed the separate `VoiceActionsSection` card from `AudioTab.tsx` (while keeping `VoiceActionsSection.tsx` intact on disk for standalone contract tests).
    - Updated the unified **Speak to write (Dictation)** card directly below **Speech engine** so the copy explains both entry points: clicking the Mic button in the Métis bar or holding the global shortcut anywhere.
    - Gated the shortcut-clash warning in `DictationSection.tsx` on `voiceActions.enabled === true` so users do not see false conflicts against a disabled voice-actions chord.
+   - A smart link (`SmartDictationPanel.tsx`) is saved only with a web or mail address; anything else gets a sentence under the fields and nothing is saved.
 
 2. **Settings > Keyboard shortcuts (`Shortcuts.tsx`)**
    - Always displays the unified **Speak to write (Dictation)** hold shortcut row (`data-dictation-shortcut-row`), pointing to `Settings › Speech`.

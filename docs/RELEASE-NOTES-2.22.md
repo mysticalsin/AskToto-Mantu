@@ -70,6 +70,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
 - Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
   Settings, About.
 - Each account on a computer keeps its own meetings and personal settings. When another person signs in, the AI keys of the
