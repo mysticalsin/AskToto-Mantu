@@ -453,6 +453,7 @@ describe('research is not history', () => {
       fs: {
         readdir: (path) => (basename(path) === basename(team) ? new Promise<string[]>(() => {}) : readdir(path)),
         readFile: (path) => readFile(path),
+        readFileBounded: (path) => readFile(path),
         realpath: (path) => realpath(path),
         stat: (path) => stat(path),
         lstat: async (path) => {

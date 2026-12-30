@@ -33,7 +33,7 @@ export function citeTitle(ref: MeetingRef): string {
 }
 
 /** What a saved meeting's notes hold in their known sections, as sentences; '' when they hold none. */
-export function noteSentences(text: string, type: string | undefined): string {
+function noteSentences(text: string, type: string | undefined): string {
   const recap = parseRecapMarkdown(extractRecapBody(text, type))
   const actions = recap.actionItems.map((item) => {
     const who = [item.owner, item.dueDateText && `due ${item.dueDateText}`].filter(Boolean).join(', ')
@@ -47,6 +47,12 @@ export function noteSentences(text: string, type: string | undefined): string {
   ]
     .filter(Boolean)
     .join(' ')
+}
+
+/** A saved meeting's notes: the sentences of the known sections, and its whole summary as it stands. */
+export function savedNotes(text: string): { sentences: string; body: string } {
+  const { type } = readMeetingFields(text)
+  return { sentences: noteSentences(text, type), body: extractRecapBody(text, type) }
 }
 
 /**
