@@ -22,7 +22,8 @@ Screen capture (`Cmd+Shift+S` or the Capture screen toolbar button) reads the ac
 ### 2. Renderer screen capture reachability (`src/renderer/src/features/answer/useAskController.ts`)
 
 - `askScreen()` allows capture to proceed when `settings?.screenAsk ?? true` is enabled even if `requireProvider('vision')` would otherwise return false.
-- When `settings?.screenAsk` is explicitly `false`, `askScreen()` continues to gate on `requireProvider('vision')`.
+- When `settings?.screenAsk` is `false`, nothing looks at the screen: not the Capture button or its shortcut, a quick action, Enter on an empty box or a retry, whichever AI is ready. The answer page says that screen access is off and that it is turned on in Settings, Privacy, or that the organization turned it off. A quick action that still has typed text or a meeting transcript answers from that.
+- Main refuses the same way (`features/screen-observation`): no frame for a request or a hover while the switch is off. The screen capture check in Settings, a test the person starts, still runs.
 
 ### 3. Usage-cap exclusion and healthy LLM failover (`src/main/index.ts`)
 

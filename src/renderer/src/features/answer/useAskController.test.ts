@@ -279,6 +279,31 @@ describe('askScreen', () => {
     expect(window.toto.capture).not.toHaveBeenCalled()
   })
 
+  it('takes no screen while screen access is off, and says so on the answer page, with a ready provider too', async () => {
+    const off = render({
+      settings: { providerReady: true, visionAvailable: true, screenAsk: false, backgroundScreenContext: true }
+    })
+    window.toto.screenContext = vi.fn(async () => ({ capturedAt: 4 }))
+    await off.api.capture()
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(window.toto.screenContext).not.toHaveBeenCalled()
+    expect(off.ask.run).not.toHaveBeenCalled()
+    expect(off.setView).toHaveBeenCalledWith('answer')
+    expect(off.setCollapsed).toHaveBeenCalledWith(false)
+    expect(off.setCaptureError).toHaveBeenLastCalledWith(
+      'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+    )
+    const byOrg = render({ settings: { providerReady: true, screenAsk: false, managedKeys: ['screenAsk'] } })
+    await byOrg.api.capture()
+    byOrg.api.submit() // Enter on the empty box
+    expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(byOrg.ask.run).not.toHaveBeenCalled()
+    expect(byOrg.setCaptureError.mock.calls.map((call) => call[0]).filter(Boolean)).toEqual([
+      'Your organization turned screen access off, so Métis did not look at your screen.',
+      'Your organization turned screen access off, so Métis did not look at your screen.'
+    ])
+  })
+
   it('captures for on-device OCR when screenAsk is enabled even with no configured LLM provider', async () => {
     const ocrOnly = render({ settings: {} })
     await expect(ocrOnly.api.askScreen('Help me with what is on my screen.')).resolves.toBe('run-1')
@@ -344,7 +369,7 @@ describe('askScreen', () => {
     liveSettings = { screenAsk: false, providerReady: true }
     const third = mount()
     await third.capture()
-    expect(window.toto.capture).toHaveBeenCalledTimes(1)
+    expect(window.toto.capture).not.toHaveBeenCalled()
     expect(openSettings).not.toHaveBeenCalledWith('privacy', expect.anything())
   })
 

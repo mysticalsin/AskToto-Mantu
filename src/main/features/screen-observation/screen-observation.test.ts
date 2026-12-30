@@ -17,13 +17,16 @@ class PrivateViewError extends Error {
 
 type CaptureRequest = { displayId: number; region?: { x: number; y: number; width: number; height: number } }
 
-function makeHarness(init: { background?: boolean; access?: string; prewarm?: boolean; issuedLimit?: number } = {}) {
+function makeHarness(
+  init: { background?: boolean; access?: string; prewarm?: boolean; ask?: boolean; issuedLimit?: number } = {}
+) {
   let clock = 1_000_000
   const state = {
     privateView: false,
     access: init.access ?? 'granted',
     background: init.background ?? true,
     prewarm: init.prewarm ?? true,
+    ask: init.ask ?? true,
     cursorDisplay: 7,
     capturedDisplay: null as number | null,
     mismatch: false,
@@ -52,6 +55,7 @@ function makeHarness(init: { background?: boolean; access?: string; prewarm?: bo
     screenAccess: () => state.access,
     backgroundAllowed: () => state.background,
     prewarmAllowed: () => state.prewarm,
+    askAllowed: () => state.ask,
     now: () => clock,
     audit: (event, data) => {
       audits.push({ event, data })
@@ -797,6 +801,20 @@ function harnessDeps(h: ReturnType<typeof makeHarness>): ScreenObservationDeps {
     privateViewBlockedError: () => new PrivateViewError(),
     screenAccess: () => h.state.access,
     backgroundAllowed: () => h.state.background,
-    prewarmAllowed: () => h.state.prewarm
+    prewarmAllowed: () => h.state.prewarm,
+    askAllowed: () => h.state.ask
   }
 }
+
+describe('screen access switched off', () => {
+  it('takes no frame for an ask or a hover, and still runs the check a person starts in Settings', async () => {
+    const h = makeHarness({ ask: false })
+    for (const reason of ['ask', 'prewarm']) {
+      await expect(h.observation.capture({ reason })).rejects.toMatchObject({ code: 'screen-off' })
+    }
+    expect(h.captureOnce).not.toHaveBeenCalled()
+    await h.observation.capture({ reason: 'check', phase: 'screen-check' })
+    expect(h.captureOnce).toHaveBeenCalledTimes(1)
+    await expect(h.observation.capture({ reason: 'ask' })).rejects.toMatchObject({ code: 'screen-off' })
+  })
+})

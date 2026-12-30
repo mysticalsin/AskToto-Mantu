@@ -20,6 +20,7 @@ import {
   fieldContext,
   fixedAction,
   promptContext,
+  screenOffNotice,
   withContext
 } from '../../lib/ask-context'
 
@@ -64,6 +65,9 @@ export function useQuickActions(deps: QuickActionDeps) {
     copilotHistoryRef,
     pendingUserRef
   } = deps
+  // A quick action left with nothing but the screen says why it did not look, not what else to switch.
+  const screenIsOff = settings?.screenAsk === false
+  const sayScreenOff = (): void => setCaptureError(screenOffNotice(settings?.managedKeys))
   const factCheck = useCallback(() => {
     if (!requireProvider()) return
     const claim = input.trim()
@@ -74,7 +78,8 @@ export function useQuickActions(deps: QuickActionDeps) {
     setView('answer')
     setCollapsed(false)
     if (route.transport === 'local-error') {
-      ask.fail(quickActionUnavailableMessage('factcheck'), 'Fact-check')
+      if (screenIsOff) sayScreenOff()
+      else ask.fail(quickActionUnavailableMessage('factcheck'), 'Fact-check')
       return
     }
     if (route.transport === 'screen') {
@@ -135,7 +140,8 @@ export function useQuickActions(deps: QuickActionDeps) {
     setCollapsed(false)
     setCaptureError(null)
     if (route.transport === 'local-error') {
-      ask.fail(quickActionUnavailableMessage('whatnext'), 'What to say next')
+      if (screenIsOff) sayScreenOff()
+      else ask.fail(quickActionUnavailableMessage('whatnext'), 'What to say next')
       return
     }
     if (route.transport === 'screen') {
@@ -266,6 +272,12 @@ export function useQuickActions(deps: QuickActionDeps) {
           )
           return
         }
+        if (screenIsOff && !typed && !transcript.trim()) {
+          setView('answer')
+          setCollapsed(false)
+          sayScreenOff()
+          return
+        }
         const explain = explainAsk(typed, !!transcript.trim()) // the transcript-sourced prompt is redacted in main
         if (route.target === 'copilot') {
           setView('copilot')
@@ -305,7 +317,8 @@ export function useQuickActions(deps: QuickActionDeps) {
         setView('answer')
         setCollapsed(false)
         if (route.transport === 'local-error') {
-          ask.fail(quickActionUnavailableMessage('summarize'), 'Summarize')
+          if (screenIsOff) sayScreenOff()
+          else ask.fail(quickActionUnavailableMessage('summarize'), 'Summarize')
           return
         }
         if (route.transport === 'screen') {

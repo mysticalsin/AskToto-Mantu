@@ -125,6 +125,13 @@ export const emailRecapAsk = (title: string | undefined, recapText: string, wins
 export const bookMeetingsAsk = (notes: string): CoachPrompt =>
   fixedAction<CoachPrompt>({ mode: 'answer', prompt: BOOK_MEETING_PROMPT + `\n\nCoaching notes:\n${notes}` })
 
+/** The sentence for a way that would have looked at the screen while the person, or the company, has that off. */
+export function screenOffNotice(managedKeys: readonly string[] | undefined): string {
+  return managedKeys?.includes('screenAsk')
+    ? 'Your organization turned screen access off, so Métis did not look at your screen.'
+    : 'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+}
+
 // Soft, dismissible notice text for a multi-monitor screen-capture mismatch (see hasDisplayMismatch below).
 export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
   'Captured a different monitor than your cursor, so that may not be the right screen.'

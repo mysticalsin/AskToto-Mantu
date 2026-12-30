@@ -74,7 +74,8 @@ describe('factCheck, whatNext, and answerNow', () => {
     )
     const empty = harness({ settings: { providerReady: true, visionAvailable: false, screenAsk: false } })
     empty.api.factCheck()
-    expect(empty.ask.fail).toHaveBeenCalled()
+    expect(empty.setCaptureError).toHaveBeenLastCalledWith(expect.stringContaining('Screen access is off'))
+    expect(empty.ask.fail).not.toHaveBeenCalled()
     expect(empty.ask.run).not.toHaveBeenCalled()
     expect(empty.askScreen).not.toHaveBeenCalled()
   })
@@ -90,7 +91,8 @@ describe('factCheck, whatNext, and answerNow', () => {
     expect(screen.suggest.run).not.toHaveBeenCalled()
     const empty = harness({ settings: { providerReady: true, visionAvailable: false, screenAsk: false } })
     empty.api.whatNext()
-    expect(empty.ask.fail).toHaveBeenCalled()
+    expect(empty.setCaptureError).toHaveBeenLastCalledWith(expect.stringContaining('Screen access is off'))
+    expect(empty.ask.fail).not.toHaveBeenCalled()
     expect(empty.askScreen).not.toHaveBeenCalled()
   })
 
@@ -117,6 +119,17 @@ describe('factCheck, whatNext, and answerNow', () => {
 })
 
 describe('onQuickAction', () => {
+  it('says screen access is off when Explain or Summarize would have had only the screen', () => {
+    for (const kind of ['explain', 'summarize'] as const) {
+      const off = harness({ settings: { providerReady: true, visionAvailable: true, screenAsk: false } })
+      off.api.onQuickAction(kind)
+      expect(off.setCaptureError).toHaveBeenLastCalledWith(expect.stringContaining('Screen access is off'))
+      expect(off.askScreen).not.toHaveBeenCalled()
+      expect(off.ask.run).not.toHaveBeenCalled()
+      expect(off.ask.fail).not.toHaveBeenCalled()
+    }
+  })
+
   it('routes every kind', () => {
     const fact = harness({ input: 'A claim' })
     fact.api.onQuickAction('factcheck')

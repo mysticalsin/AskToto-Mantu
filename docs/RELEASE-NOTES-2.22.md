@@ -36,6 +36,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When an AI does not answer and another one takes over, your meeting notes get a wait of their own again. Before, they
   were left out when the first AI had taken longer than that wait, 10 seconds at most.
 - The live coach speaks only when what was said supports the hint.
+- With "Let Métis see your screen on request" off, by you or by your company, nothing looks at your screen, the Capture
+  button included, and the answer page says why.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.

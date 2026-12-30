@@ -4578,8 +4578,7 @@ async function captureScreenshotOnce(displayId: number, region?: ScreenRegion): 
 const PRIVATE_VIEW_BLOCKED_MESSAGE =
   'Private View is on — screen capture is blocked. Turn it off to let Métis see your screen.'
 
-/** Thrown by getScreenshot() when Private View is on — lets callers show a specific message instead of a
- *  generic capture failure. */
+/** Thrown by getScreenshot() when Private View is on, so callers can say so. */
 class PrivateViewBlockedError extends Error {
   constructor() {
     super(PRIVATE_VIEW_BLOCKED_MESSAGE)
@@ -4597,6 +4596,7 @@ const screenObservation = createScreenObservation({
   privateViewBlockedError: () => new PrivateViewBlockedError(),
   screenAccess: () =>
     process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : windowsScreenStatus(),
+  askAllowed: () => getSettings().screenAsk !== false,
   backgroundAllowed: () => getSettings().backgroundScreenContext === true,
   prewarmAllowed: () => getSettings().screenHoverPrewarm === true,
   onSourceChange: (sourceId, at, revoked) => {
