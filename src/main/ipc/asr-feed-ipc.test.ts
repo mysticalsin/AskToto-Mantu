@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { readModuleSource } from '../../test-helpers/module-source'
+import { noteRecording } from '../features/live-coach/recording-session'
 
 type Feed = (event: IpcMainInvokeEvent, payload: unknown) => Promise<unknown>
 
@@ -178,16 +179,37 @@ describe('asr feed handlers', () => {
     )
   })
 
-  it('answers a decode that was ended on purpose with no words, not with an error', async () => {
-    const ended = Object.assign(new Error('Parakeet processing was cancelled.'), { name: 'ParakeetCancelledError' })
+  const cancelled = (): Error =>
+    Object.assign(new Error('Parakeet processing was cancelled.'), { name: 'ParakeetCancelledError' })
+  const window = { samples: speech(), speaker: 'you', startedAt: 1 }
+
+  // Main's recording goes off at Stop, and the last words are still fed after that.
+  it('answers a cancelled decode of an ended meeting with no words, not with an error', async () => {
+    noteRecording(true, 0, 1)
+    noteRecording(false)
     const { feed } = await loadFeeds({
       parakeetTranscribe: vi.fn(async () => {
-        throw ended
+        throw cancelled()
       })
     })
-    await expect(feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'you', startedAt: 1 })).resolves.toEqual(
-      { text: '' }
-    )
+    await expect(feed(IPC.parakeetFeed)(event(), window)).resolves.toEqual({ text: '' })
+  })
+
+  // A model removed mid-meeting, or a dictation: the caller still waits for the words and tries again.
+  it.each([
+    ['of a meeting that still runs', 1],
+    ['of a window that is no meeting window', 999]
+  ])('keeps a cancelled decode %s a failure', async (_case, startedAt) => {
+    noteRecording(true, 0, 1)
+    const { feed } = await loadFeeds({
+      parakeetTranscribe: vi.fn(async () => {
+        throw cancelled()
+      })
+    })
+    await expect(feed(IPC.parakeetFeed)(event(), { ...window, startedAt })).rejects.toMatchObject({
+      name: 'ParakeetCancelledError'
+    })
+    noteRecording(false)
   })
 
   it('captures the live key before decode so a later meeting cannot steal the window', async () => {

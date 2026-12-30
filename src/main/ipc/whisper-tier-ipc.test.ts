@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
 import { WHISPER_DEVICE_TIERS } from '@shared/whisper-device-tier'
+import { noteRecording } from '../features/live-coach/recording-session'
 import { registerWhisperTierIpc, speechModelsChanged, type WhisperTierIpcDependencies } from './whisper-tier-ipc'
 
 function setupIpc(overrides: Partial<WhisperTierIpcDependencies> = {}) {
@@ -101,7 +102,9 @@ describe('whisper-tier-ipc', () => {
   })
 
   // An objection or the end of a meeting ends a decode that is still running.
-  it('answers a decode that was ended on purpose with no words, not with an error', async () => {
+  it('answers a cancelled decode of an ended meeting with no words, not with an error', async () => {
+    noteRecording(true, 0, 1)
+    noteRecording(false)
     const ended = Object.assign(new Error('Parakeet processing was cancelled.'), { name: 'ParakeetCancelledError' })
     const h = setupIpc({
       whisperSherpaTranscribe: vi.fn(async () => {
@@ -109,7 +112,20 @@ describe('whisper-tier-ipc', () => {
       })
     })
     const feed = h.handlers.get(IPC.whisperSherpaFeed)!
-    await expect(feed({}, { samples: new Float32Array(1600).fill(0.1), speaker: 'you' })).resolves.toEqual({ text: '' })
+    const window = { samples: new Float32Array(1600).fill(0.1), speaker: 'you', startedAt: 1 }
+    await expect(feed({}, window)).resolves.toEqual({ text: '' })
+  })
+
+  // The window that loads the model has no words and no meeting time; the end of a meeting cancels it.
+  it('answers a cancelled model load with no words', async () => {
+    const h = setupIpc({
+      whisperSherpaTranscribe: vi.fn(async () => {
+        throw Object.assign(new Error('Parakeet processing was cancelled.'), { name: 'ParakeetCancelledError' })
+      })
+    })
+    const feed = h.handlers.get(IPC.whisperSherpaFeed)!
+    const window = { samples: new Float32Array(0), speaker: 'you', partial: true }
+    await expect(feed({}, window)).resolves.toEqual({ text: '' })
   })
 
   it('loads the newly chosen model on the next window after the models changed', async () => {

@@ -335,7 +335,8 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
         ? cohereSherpaTranscribe
           ? cohereSherpaTranscribe(p.samples, resolved.files, { language })
           : Promise.resolve('')
-        : whisperSherpaTranscribe(p.samples, resolved.files, { language })
+        : whisperSherpaTranscribe(p.samples, resolved.files, { language }),
+      p
     )
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null

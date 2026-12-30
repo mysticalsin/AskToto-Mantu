@@ -174,7 +174,7 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
       session: getSettings().asrLanguage,
       detected: typeof p.language === 'string' ? p.language : undefined
     })
-    const decode = wordsUnlessCancelled(parakeetTranscribe(p.samples, hint ? { language: hint } : undefined))
+    const decode = wordsUnlessCancelled(parakeetTranscribe(p.samples, hint ? { language: hint } : undefined), p)
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )
