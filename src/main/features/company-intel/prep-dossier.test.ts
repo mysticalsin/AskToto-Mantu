@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -353,6 +353,36 @@ describe('enrichBriefWithPrepDossier', () => {
     expect(summaries.some((s) => s.includes('Tier-1 engineering partners'))).toBe(true)
     expect(summaries.some((s) => s.includes('Fifth highlight'))).toBe(false)
     expect(summaries.some((s) => s.includes('Claire Laurent'))).toBe(true)
+  })
+})
+
+describe('what counts as a past conversation', () => {
+  it('leaves the app log out and dates each entry by the local day', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      const dir = await makeTempMeetingsDir()
+      await mkdir(join(dir, 'brain'), { recursive: true })
+      await writeFile(join(dir, 'brain', 'log.md'), '- ingested meetings/contoso-review.md about Contoso\n', 'utf8')
+      await writeFile(
+        join(dir, 'contoso-review.md'),
+        '---\ntitle: "Contoso Review"\ndate: "2026-12-30T03:00:00.000Z"\n---\nContoso asked for a staffing plan.',
+        'utf8'
+      )
+      const undated = join(dir, 'contoso-notes.md')
+      await writeFile(undated, '# Contoso Notes\nContoso wants a short follow-up.', 'utf8')
+      await utimes(undated, new Date('2026-12-28T02:00:00Z'), new Date('2026-12-28T02:00:00Z'))
+
+      const enriched = await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })
+
+      expect(enriched!.dossier!.memoryContext.map((m) => [m.title, m.date])).toEqual([
+        ['Contoso Review', '2026-12-29'],
+        ['Contoso Notes', '2026-12-27']
+      ])
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 })
 

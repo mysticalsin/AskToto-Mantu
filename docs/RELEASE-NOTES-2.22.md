@@ -37,6 +37,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   were left out when the first AI had taken longer than that wait, 10 seconds at most.
 - The live coach speaks only when what was said supports the hint.
 
+## Company prep and voice notes
+- Prep a meeting lists only real conversations, each dated by the day on this computer. The app's own log is not one of them.
+
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
