@@ -29,7 +29,7 @@ import { readMeetingFields } from './meeting-document'
 import { getMeetingSpeechReadLimitBytes, renderMeetingTranscriptAsync } from './meeting-speech'
 import { stamp } from './transcript-document-format'
 import { matchesSavedReceiptIdentity } from './saved-receipt-identity'
-import { restoreKeptMeetings } from './unsaved-meeting-keep'
+import { keptDraftNames, restoreKeptMeetings } from './unsaved-meeting-keep'
 import { readRevisionCheckpoint } from './transcript-checkpoint'
 
 /** `.autosave-draft-<stamp>-<ms>.md`, capturing the second-resolution stamp every saved meeting name starts with. */
@@ -270,6 +270,8 @@ export async function recoverOrphanDrafts(settings: Settings): Promise<{ recover
   await crashedMeetingAudioRecovery()
   await erasureFenceReady() // G82: the fence file is read before any recovery asks it a question
   await restoreKeptMeetings(settings).catch(() => undefined) // meetings the folder refused last session
+  // One it refuses again waits as a whole: recovered from its older draft, the newer copy would never be shown.
+  const waiting = await keptDraftNames()
   // A save killed between its temp write and its rename leaves `<meeting>.md.<hex>.tmp`; recovery rebuilds the
   // meeting from the draft or journal, so the stale temp is dead weight (and a stray copy of the transcript).
   try {
@@ -291,7 +293,9 @@ export async function recoverOrphanDrafts(settings: Settings): Promise<{ recover
   // Asked per draft: a meeting can start, and autosave, while this pass is still at work.
   const notOrphan = {
     has: (name: string): boolean =>
-      savedDrafts.has(name) || [...meetingsOfThisRun()].some((at) => ownDraftName(at) === withoutMark(name))
+      savedDrafts.has(name) ||
+      waiting.some((kept) => withoutMark(kept) === withoutMark(name)) ||
+      [...meetingsOfThisRun()].some((at) => ownDraftName(at) === withoutMark(name))
   }
   const result = await inPromotionTurn(() => promoteOrphanDrafts(settings, notOrphan, journal?.draftHooks() ?? null))
   if (!journal) return result
@@ -301,7 +305,7 @@ export async function recoverOrphanDrafts(settings: Settings): Promise<{ recover
     // Without a readable folder listing no draft can be ruled out, so neither promotion nor the sweep may run.
     if (listing.status !== 'ok') return result
     const { promoted } = await journal.recoverRemaining({
-      draftNames: listing.names.filter((name) => DRAFT_NAME.test(name)),
+      draftNames: [...listing.names.filter((name) => DRAFT_NAME.test(name)), ...waiting],
       meetingExists: (startedAt) => meetingExistsFor(settings, startedAt),
       promote: (startedAt, lines) => promoteJournalOnlyMeeting(settings, startedAt, lines)
     })

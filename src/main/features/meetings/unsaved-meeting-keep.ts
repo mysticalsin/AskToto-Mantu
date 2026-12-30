@@ -1,7 +1,9 @@
-import { copyFile, mkdir, readdir, rename, unlink } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SaveMeeting, Settings } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { renameWhenFree } from '../../infra/storage/durable-write'
+import { isErasureFencedName } from '../../memory-partition/erasure-fence'
 import { isOpenAccountName, settledMark } from '../../memory-partition/item-owner'
 import { ensureMeetingsFolder, writeSaved } from '../../transcripts'
 import { buildDraftTranscriptDocument } from './draft-transcript-document'
@@ -29,12 +31,16 @@ export async function keepUnsavedMeeting(settings: Settings, m: SaveMeeting): Pr
   }
 }
 
+/** The kept copies of the open account. Another account's copy waits for that account. */
+export async function keptDraftNames(): Promise<string[]> {
+  await settledMark()
+  return (await readdir(keptMeetingsDir()).catch((): string[] => [])).filter(isOpenAccountName)
+}
+
 /** Moves kept meetings into the meetings folder, byte for byte. A copy the folder still refuses stays. */
 export async function restoreKeptMeetings(settings: Settings): Promise<void> {
   const dir = keptMeetingsDir()
-  await settledMark()
-  // Another account's copy waits for that account: the folder open now may be someone else's.
-  const names = (await readdir(dir).catch((): string[] => [])).filter(isOpenAccountName)
+  const names = await keptDraftNames()
   if (!names.length) return
   const folder = await ensureMeetingsFolder(settings)
   for (const name of names) {
@@ -43,7 +49,9 @@ export async function restoreKeptMeetings(settings: Settings): Promise<void> {
     const partial = `${target}.part`
     try {
       await copyFile(join(dir, name), partial)
-      await rename(partial, target)
+      await renameWhenFree(partial, target, () => {
+        if (isErasureFencedName(name)) throw new Error('erased while it waited')
+      })
       await unlink(join(dir, name))
     } catch {
       await unlink(partial).catch(() => undefined)
