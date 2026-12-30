@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
+import { coachDay } from '@shared/live-coach/coach-day'
 import { redactSecrets } from '@shared/redact'
 import {
   okfGeneration,
@@ -353,7 +354,7 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     const key = m.source_file || `meeting-${i}`
     const title = meetingTitleByFile.get(key) ?? `Meeting ${i + 1}`
     const date = cleanText(m.date)
-    recordedMeetingKeys.add(`${date}|${normKey(title)}`)
+    recordedMeetingKeys.add(`${coachDay(date)}|${normKey(title)}`)
     if (m.source_file) recordedMeetingKeys.add(`file:${m.source_file}`)
     const summaryParts = [
       ...(m.signals ?? []).slice(0, 2).map((s) => cleanText(s.statement)),

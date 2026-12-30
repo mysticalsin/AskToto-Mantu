@@ -604,6 +604,33 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     expect(block).toContain('never say that nothing was agreed')
   })
 
+  it('names the day the person lived, not the UTC day of the saved timestamp', async () => {
+    const before = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      const evening = '2026-06-02T01:30:00.000Z' // June 1, 21:30 in Toronto
+      const rootId = (await canonicalSourceRootId(folder))!
+      const commitment = { text: 'send the proposal', by: 'Sam', due_hint: '', meeting: FILE, date: evening }
+      await writeAccount(
+        s,
+        'northwind',
+        AccountEntitySchema.parse({
+          id: 'northwind',
+          name: 'Northwind',
+          meetings: [{ file: FILE, date: evening, title: 'Northwind pilot', sourceRootId: rootId }],
+          commitments: [{ ...commitment, status: 'open' }]
+        })
+      )
+      await settleBrainWritesForTests()
+      const { block } = await buildBrainContextWithSources(s, 'What did we agree with Northwind?', 8000)
+      expect(block).toContain('"Northwind pilot" (2026-06-01)')
+      expect(block).not.toContain('2026-06-02')
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
+  })
+
   it('keeps a live suggestion small: no saved notes are read for it', async () => {
     const result = await buildBrainContextWithSources(s, 'Northwind', 4000)
     expect(result.block).not.toContain('Budget of 120,000 euros')

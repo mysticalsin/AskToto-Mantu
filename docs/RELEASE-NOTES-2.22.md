@@ -51,6 +51,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- Answers and lists name the day you lived. For an evening meeting in the Americas they named the next day.
+- What was covered in a meeting is shown with the calendar event it began in, and with no other. Before, it could end up
+  with the event of another week, or an unplanned call could take the place of the planned meeting with the same people.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from

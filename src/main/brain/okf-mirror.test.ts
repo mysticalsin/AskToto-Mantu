@@ -513,6 +513,14 @@ it('makes no page from a calendar record whose meeting is gone', () => {
   expect(out.people).toEqual([])
 })
 
+it('makes one page of a meeting that the calendar holds too', () => {
+  const brain = brainWith(1)
+  brain.meetings![0].date = '2026-06-01T14:02:11.000Z'
+  const event = { subject: 'Zephyr Kickoff', date: '2026-06-01', durationMin: 30, attendees: [], orgs: [] }
+  const out = buildOkfPayloadFromBrain({ ...brain, agendaHistory: [event] } as unknown as BrainRead)
+  expect(out.meetings.map((m) => m.title)).toEqual(['Zephyr Kickoff'])
+})
+
 describe('one bad file does not spoil the run', () => {
   it('skips a locked page, writes the rest and does not count the day', async () => {
     const disk = fakeDisk('zephyr-kickoff.md.metis-tmp')

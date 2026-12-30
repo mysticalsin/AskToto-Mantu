@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { coachDay } from '@shared/live-coach/coach-day'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import { brainRecallStatus } from './recall-status'
 import { foundationAskLines } from './foundation/reader'
@@ -749,6 +750,8 @@ export async function buildBrainContextWithSources(
     const title = citeTitle(ref)
     if (title !== ref.file) body = body.split(`[${ref.file}`).join(`[${title}`)
   }
+  // Stored dates are UTC timestamps. The answer names the day the person lived, which in the evening is another one.
+  body = body.replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)/g, coachDay)
   const bodyCap = brainBodyCap(maxChars)
   if (body.length > bodyCap) body = clipAtLine(body, bodyCap) + '\n(…more in the meeting brain)'
   // Fence and label the assembled facts before they enter the prompt: the live transcript alone can match

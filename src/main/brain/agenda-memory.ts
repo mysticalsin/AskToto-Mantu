@@ -33,6 +33,7 @@ import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { onStorePurge } from '../memory-partition/store-purge'
 import { decodeSavedResult, readSavedFile, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { cleanField, dropRetractedText, summarizeExtraction } from './agenda-covered'
+import { eventDay, eventOf, nearEvent } from './agenda-match'
 import { normNameKey, tokenize } from './agenda-text'
 import { brainDir, brainRelDir } from './brain-root'
 
@@ -198,7 +199,7 @@ function eventToRecord(ev: CalendarEventWithAttendees): AgendaMemoryRecord | nul
   return {
     id: recordIdFor(subject, ev.startMs),
     subject,
-    date: startIso.slice(0, 10),
+    date: eventDay(ev),
     startIso,
     endIso,
     startMs: ev.startMs,
@@ -221,16 +222,19 @@ function parseStore(raw: unknown): AgendaMemoryStore | null {
   if (!raw || typeof raw !== 'object') return null
   const obj = raw as Partial<AgendaMemoryStore>
   if (!Array.isArray(obj.records)) return null
-  const records = obj.records.filter(
-    (r): r is AgendaMemoryRecord =>
-      !!r &&
-      typeof r === 'object' &&
-      typeof r.id === 'string' &&
-      typeof r.subject === 'string' &&
-      typeof r.date === 'string' &&
-      typeof r.startMs === 'number' &&
-      Array.isArray(r.attendees)
-  )
+  const records = obj.records
+    .filter(
+      (r): r is AgendaMemoryRecord =>
+        !!r &&
+        typeof r === 'object' &&
+        typeof r.id === 'string' &&
+        typeof r.subject === 'string' &&
+        typeof r.date === 'string' &&
+        typeof r.startMs === 'number' &&
+        Array.isArray(r.attendees)
+    )
+    // Earlier versions stored the UTC day, which is one off in the evening and for whole days east of UTC.
+    .map((r) => ({ ...r, date: eventDay(r) }))
   const suppressed_hashes = Array.isArray(obj.suppressed_hashes)
     ? obj.suppressed_hashes.filter((h): h is string => typeof h === 'string' && /^[a-f0-9]{64}$/.test(h)).slice(0, 2000)
     : undefined
@@ -290,7 +294,14 @@ async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<voi
   seen.delete(path)
 }
 
-function buildIndex(records: AgendaMemoryRecord[], mtimeMs: number, size: number): AgendaIndexCache {
+function buildIndex(stored: AgendaMemoryRecord[], mtimeMs: number, size: number): AgendaIndexCache {
+  // An earlier version tied a meeting to the event of another week. The file keeps that link until the meeting is read
+  // again or removed; nobody is shown its words under the wrong day. A meeting's file name starts with its day.
+  const records = stored.map((rec) =>
+    rec.linkedMeetingFile && !nearEvent(rec, rec.linkedMeetingFile.slice(0, 10))
+      ? { ...rec, linkedMeetingFile: undefined, coveredTopics: undefined, coveredSummary: undefined }
+      : rec
+  )
   const byEmail = new Map<string, number[]>()
   const byName = new Map<string, number[]>()
   const byToken = new Map<string, number[]>()
@@ -542,55 +553,6 @@ export async function recordAgendaEvents(
   })
 }
 
-function scoreExtractionMatch(rec: AgendaMemoryRecord, x: MeetingExtraction): number {
-  const xDateMs = x.date ? Date.parse(`${x.date}T12:00:00Z`) : Number.NaN
-  if (Number.isFinite(xDateMs) && Math.abs(rec.startMs - xDateMs) > 2 * DAY_MS) return 0
-  let score = 0
-  let titleHits = 0
-  let attendeeHits = 0
-  if (x.date && rec.date === x.date) score += 3
-  const xTitle = normNameKey(x.title24 || x.source_file || '')
-  const rTitle = normNameKey(rec.subject)
-  const exactTitle = Boolean(xTitle && rTitle && xTitle === rTitle)
-  if (exactTitle) score += 6
-  const xTitleTokens = new Set(tokenize(x.title24 || x.source_file || ''))
-  const rTitleTokens = tokenize(rec.subject)
-  for (const tok of rTitleTokens) {
-    if (xTitleTokens.has(tok)) {
-      score += 3
-      titleHits += 1
-    }
-  }
-  const recPeople = new Set(
-    rec.attendees
-      .flatMap((a) => [a.name ? normNameKey(a.name) : '', ...(a.name ? tokenize(a.name) : [])])
-      .filter(Boolean)
-  )
-  for (const p of x.people ?? []) {
-    const nk = normNameKey(p.name)
-    if (nk && recPeople.has(nk)) {
-      score += 4
-      attendeeHits += 1
-    } else {
-      for (const tok of tokenize(p.name)) {
-        if (recPeople.has(tok)) {
-          score += 2
-          attendeeHits += 1
-          break
-        }
-      }
-    }
-  }
-  if (x.account?.name) {
-    const acc = normNameKey(x.account.name)
-    if (rec.orgs.some((o) => normNameKey(o) === acc)) score += 3
-  }
-  // Prevent false cross-links between unrelated same-day meetings sharing 1 generic title word:
-  // require either attendee overlap, an exact normalized title match, or >= 2 distinct shared title tokens.
-  if (attendeeHits === 0 && !exactTitle && titleHits < 2) return 0
-  return score
-}
-
 /**
  * Cross-links a newly ingested Brain meeting extraction onto the matching past agenda record so
  * Ask and Live Coach immediately know what was covered in that calendar meeting.
@@ -606,16 +568,8 @@ export async function enrichAgendaWithMeetingExtraction(
     const read = readRawStoreStrict(s)
     if (!read.ok || read.store.records.length === 0) return { linked: false }
     const store = read.store
-    let bestIdx = -1
-    let bestScore = 0
-    for (let i = 0; i < store.records.length; i++) {
-      const sc = scoreExtractionMatch(store.records[i], x)
-      if (sc > bestScore) {
-        bestScore = sc
-        bestIdx = i
-      }
-    }
-    if (bestIdx < 0 || bestScore < 6) return { linked: false }
+    const bestIdx = eventOf(store.records, x)
+    if (bestIdx < 0) return { linked: false }
     const target = store.records[bestIdx]
     const updated: AgendaMemoryRecord = {
       ...target,
@@ -640,10 +594,10 @@ function isConfidentialRecord(rec: AgendaMemoryRecord, confidential?: ReadonlySe
   return !!(confidential && rec.linkedMeetingFile && confidential.has(rec.linkedMeetingFile))
 }
 
-function formatUtcTime(iso: string): string {
-  // "2026-11-18T14:30:00.000Z" -> "14:30 UTC"
-  const hhmm = iso.slice(11, 16)
-  return hhmm && /^\d{2}:\d{2}$/.test(hhmm) ? `${hhmm} UTC` : ''
+/** The clock where the person is, like the day next to it. */
+function localTime(ms: number): string {
+  const at = new Date(ms)
+  return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
 }
 
 function formatAgendaLine(
@@ -659,7 +613,7 @@ function formatAgendaLine(
     .slice(0, 48)
   const when = rec.allDay
     ? `${rec.date} (all day)`
-    : `${rec.date}${formatUtcTime(rec.startIso) ? ` ${formatUtcTime(rec.startIso)}` : ''}${rec.durationMin > 0 ? ` (${rec.durationMin}m)` : ''}`
+    : `${rec.date} ${localTime(rec.startMs)}${rec.durationMin > 0 ? ` (${rec.durationMin}m)` : ''}`
   const visibleAttendees = rec.attendees
     .filter((a) => !(a.email && opts?.ownEmails?.has(a.email.toLowerCase())))
     .slice(0, 4)

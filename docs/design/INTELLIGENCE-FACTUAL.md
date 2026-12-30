@@ -38,6 +38,13 @@ The same letters, digits and `& + #` in any script, plus the same legal form in 
 
 Every fact with a source opens that meeting in Métis, at the passage when the words are found; otherwise the meeting, with a line saying the passage was not found. The page sends a file name and the words; the main process decides. A meeting that is deleted, confidential, outside the current account's index or unknown is neither opened nor named.
 
+## Calendar events
+
+What was covered in a meeting is shown with a calendar event only when the meeting began during that event or within a
+quarter of an hour of it (when only its day is known: on that day) and shares its people or its title. An unplanned call
+with the same people, or last week's meeting of the same series, is never shown under it. Days and hours are those of the
+person's own clock.
+
 ## Due dates
 
 The words said stay on screen. A date is added only when fixed rules, English or French, read one date from those words and the day of the meeting; otherwise the words stand alone. Computed on read, never stored.

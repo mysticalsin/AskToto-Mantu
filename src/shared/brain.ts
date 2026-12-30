@@ -680,7 +680,7 @@ export interface AgendaMemoryAttendee {
 export interface AgendaMemoryRecord {
   id: string
   subject: string
-  /** UTC calendar date (YYYY-MM-DD). */
+  /** The day as the person's calendar shows it (YYYY-MM-DD). */
   date: string
   startIso: string
   endIso: string
