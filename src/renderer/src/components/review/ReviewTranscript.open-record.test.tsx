@@ -255,8 +255,19 @@ describe('the summary on screen after a speaker is renamed in the saved meeting'
     const { setEdited, onSaved, screen } = page('/meetings/a.md')
     await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
     await screen.settle()
-    expect(setEdited.mock.calls).toEqual([[{ base: before, text: after }]])
-    expect(onSaved.mock.calls).toEqual([[after]])
+    const change = setEdited.mock.calls[0]?.[0] as (held: object | null) => object
+    expect(change(null)).toEqual({ base: before, text: after, renamed: true })
+    expect(onSaved.mock.calls).toEqual([[after, false]])
+  })
+
+  it('does not count as an edit of the notes, and keeps an earlier edit counted', async () => {
+    const { setEdited, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
+    await screen.settle()
+    // Regenerate asks about replacing edited notes unless the copy came from renames alone.
+    const change = setEdited.mock.calls[0]?.[0] as (held: object | null) => { renamed?: boolean }
+    expect(change({ base: before, text: before, renamed: true }).renamed).toBe(true)
+    expect(change({ base: before, text: before }).renamed).toBeFalsy()
   })
 
   it('is changed in an open editor too, so saving does not write the old name back', async () => {

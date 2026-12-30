@@ -2200,7 +2200,7 @@ export function App(): JSX.Element {
             : undefined
         }
         onRecapSaved={
-          pm ? (recap) => setPastMeeting((prev) => (prev ? withEditedRecap(prev, recap) : prev)) : undefined
+          pm ? (recap, edited) => setPastMeeting((held) => held && withEditedRecap(held, recap, edited)) : undefined
         }
         onUpdateRecap={updateRecapManually}
         onDone={

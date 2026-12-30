@@ -224,7 +224,7 @@ export const Review = memo(function Review({
   isPastMeeting?: boolean
   /** Called with the new recap markdown after a successful in-place edit save, so the owner (App) can keep
    *  its own copy (used by Resume + follow-up generation) consistent without a disk re-read. */
-  onRecapSaved?: (recap: string) => void
+  onRecapSaved?: (recap: string, edited?: boolean) => void
   /** App-owned same-file ordering boundary. Status is intentionally omitted for manual edits. */
   onUpdateRecap?: (file: string, recap: string) => Promise<{ ok: boolean; error?: string }>
   navigationGuard: NavigationGuardService
@@ -1248,7 +1248,7 @@ export const Review = memo(function Review({
               <TextButton
                 onClick={async () => {
                   // Q07 (D4-3): notes a person edited are not the generation's to replace without asking.
-                  if (recapEdited || editedRecap !== null) {
+                  if (recapEdited || (editedRecap && !editedRecap.renamed)) {
                     if (!(await askToConfirm(REPLACE_EDITED_NOTES_CONFIRMATION))) return
                   }
                   summaryRef.current?.focus()

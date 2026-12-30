@@ -5,6 +5,7 @@ import { certainOwners } from '@shared/recap-certain-owners'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { recapOwnTitle } from '@shared/mode-recap'
 import { useCarefulPass } from './useCarefulPass'
+import type { EditedRecap } from './review-recap'
 import { recapOwed, recapWritten, takeLandedRecap } from '../../lib/recap-write-coordinator'
 
 /** Names reach a saved meeting after Stop (voices are told apart then, sometimes minutes later). */
@@ -125,8 +126,8 @@ export function useOwedRecap(
   reopen: ((file: string) => void) | false | undefined,
   shown: string,
   base: string | undefined,
-  setEdited: (edited: { base: string; text: string }) => void,
-  onSaved: ((text: string) => void) | undefined,
+  setEdited: (change: (held: EditedRecap | null) => EditedRecap) => void,
+  onSaved: ((text: string, edited?: boolean) => void) | undefined,
   follow: (change: (text: string) => string) => void
 ): string | undefined {
   const page = useRef({ shown, base, setEdited, onSaved, follow })
@@ -142,8 +143,10 @@ export function useOwedRecap(
       const text = certainOwners(saved.recap, [])
       if (text === page.current.shown) return
       page.current.follow((open) => renamedInEditor(open, text, from, to))
-      page.current.setEdited({ base: page.current.base ?? '', text })
-      page.current.onSaved?.(text)
+      const base = page.current.base ?? ''
+      // A rename is not an edit of the notes: regenerating asks only if the person had edited them before.
+      page.current.setEdited((held) => ({ base, text, renamed: !held || held.renamed }))
+      page.current.onSaved?.(text, false)
     }
     speakerRenamed.add(take)
     return () => {
