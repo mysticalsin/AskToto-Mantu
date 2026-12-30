@@ -8,7 +8,7 @@
 // stand-in. Every name is invented; the pictures are published with the build.
 // On a Mac, for work on this script: give the Electron binary, and `--pre <arg>` for each argument before the app's.
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
@@ -19,6 +19,7 @@ import {
   heardOf,
   leftRunning,
   nothingLeft,
+  shown,
   sleep,
   waitFor,
   walkSession
@@ -27,8 +28,8 @@ import {
 export { nothingLeft }
 
 /** The step has 12 minutes: rows not begun by then are reported as not run, and the report is still written. */
-const BUDGET_MS = 10.5 * 60_000
-const ROW_MS = 150_000
+const BUDGET_MS = 26 * 60_000
+const ROW_MS = 6 * 60_000
 
 const USER = 'Alex Morgan'
 const RENAMED = 'Zoé Lambert'
@@ -39,11 +40,13 @@ const RECAP = `## Summary\n\n${SUMMARY_MARK}: the team agreed the plan for the w
 
 export const ROWS = {
   start: 'First start and onboarding',
+  import: 'Voices in an import before the first meeting',
   listen: 'Listen with played audio',
   lines: 'Live lines',
   stop: 'Stop',
   summary: 'Summary (stand-in AI)',
   names: 'Names',
+  voices: 'Voices of the other side after Stop',
   rename: 'Rename a speaker',
   search: 'History search with accents',
   export: 'Export',
@@ -51,6 +54,7 @@ export const ROWS = {
   delete: 'Delete one meeting',
   settings: 'Every settings page',
   models: 'AI models page',
+  pick: 'A speech model picked by hand: download, cancel, use, a meeting, remove',
   quit: 'Quit in the middle of a meeting and start again',
   unwritable: 'Unwritable meetings folder'
 }
@@ -158,7 +162,7 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     report: 'walk',
     markdown: summaryMarkdown
   })
-  const { profile, moved, mine, rows, answer, evaluate, send, screen, api, sees, press, typeOver, key } = session
+  const { profile, answers, moved, mine, rows, answer, evaluate, send, screen, api, sees, press, typeOver, key } = session
   const { open, close, home, meetings, read, folder, transcripts, startListening, showLive, hear } = session
   const { openHistory, picture, row } = session
 
@@ -210,6 +214,27 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       await close().catch(() => {})
     }
 
+    await row('import', async () => {
+      const model = join(profile, 'models', 'speaker', 'embedding.onnx')
+      await waitFor(async () => existsSync(model), 150_000, 'the voice model did not arrive in 150 s')
+      const had = (await meetings()).map((one) => one.file)
+      answer({ open: session.importPath })
+      const picked = await api('importAudioPick()')
+      answer({})
+      const token = picked?.token ?? picked?.files?.[0]?.token
+      check(token, `the recording was not taken: ${JSON.stringify(picked)?.slice(0, 160)}`)
+      await api(`importAudioStart(${JSON.stringify(token)})`)
+      const file = await waitFor(
+        async () => (await meetings()).map((one) => one.file).find((name) => !had.includes(name)),
+        180_000,
+        'no imported meeting after 180 s'
+      )
+      const labels = (await read(file)).lines.map((line) => line.name ?? line.speaker)
+      const found = new Set(labels.filter((name) => /^Speaker \d+$/.test(name)))
+      check(found.size >= 2, `three people speak in the recording, the lines say: ${labels.join(', ')}`)
+      return `three people speak in the recording, the lines say: ${labels.join(', ')}`
+    })
+
     let live = null
     let startedAt = 0
     // Meeting files already there before the first meeting; a draft of it may be written while it runs.
@@ -234,6 +259,8 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     })
 
     let meeting = null
+    // Two people speak on the other side; the second one starts after 29 seconds.
+    await sleep(Math.max(0, 54_000 - (Date.now() - startedAt)))
     await row('stop', async () => {
       const where = await folder()
       await press('Stop meeting')
@@ -279,6 +306,24 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       ]
       check(!invented.length, `a speaker was given a name nobody said: ${invented.join(', ')}`)
       return `my lines carry "${USER}", nobody else was given a name`
+    })
+
+    const voices = async (file, everyLine) => {
+      const lines = (await read(file)).lines
+      return lines.filter((line) => everyLine || line.speaker === 'them').map((line) => line.name ?? line.speaker)
+    }
+    await row('voices', async () => {
+      check(meeting, 'no saved meeting to look at')
+      let labels = []
+      await waitFor(
+        async () => (labels = await voices(meeting.file)).some((name) => /^Speaker \d+$/.test(name)),
+        150_000,
+        'late'
+      ).catch(() => {
+        throw new Error(`no voice told apart 150 s after Stop: ${labels.join(', ')}`)
+      })
+      await sleep(3_000)
+      return `lines of the other side: ${(await voices(meeting.file)).join(', ')}`
     })
 
     await row('rename', async () => {
@@ -437,6 +482,107 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       text = await screen()
       check(/(Parakeet|Whisper)[\s\S]{0,200}In use/.test(text), 'no speech model is shown "In use"')
       return 'the connected AI and the speech model in use are both shown'
+    })
+
+    // Every press is one a person makes on the list "Speech on this computer".
+    await row('pick', async (result) => {
+      const says = async (id) =>
+        (await evaluate(`document.querySelector('[data-testid="speech-model-${id}"]')?.innerText ?? ''`)).replace(/\s+/g, ' ')
+      const until = (id, words, ms, problem) =>
+        waitFor(async () => words.test(await says(id)), ms, 'late').catch(async () => {
+          throw new Error(`${problem}; the card says "${(await says(id)).slice(0, 160)}"`)
+        })
+      const pressOn = async (id, label) => {
+        const nth = await evaluate(`${shown(label)}.findIndex((e) => e.closest('[data-testid="speech-model-${id}"]'))`)
+        check(nth >= 0, `no "${label}" on the card, which says "${await says(id)}"`)
+        await press(label, { nth })
+      }
+      const openList = async () => {
+        await home()
+        await press('Settings')
+        await openAdvanced()
+        await press('Speech & dictation')
+        await waitFor(
+          () => evaluate(`!!document.querySelector('[data-testid=speech-model-cards]')`),
+          20_000,
+          'the list of speech models did not show'
+        )
+      }
+      const bytes = (dir) =>
+        !existsSync(dir)
+          ? 0
+          : readdirSync(dir, { recursive: true, withFileTypes: true })
+              .filter((one) => one.isFile())
+              .reduce((sum, one) => sum + statSync(join(one.parentPath, one.name)).size, 0)
+      const engines = () => {
+        const file = join(answers, 'engines.jsonl')
+        return existsSync(file)
+          ? readFileSync(file, 'utf8')
+              .split('\n')
+              .filter(Boolean)
+              .map((line) => JSON.parse(line))
+          : []
+      }
+
+      await openList()
+      const { cards } = await api('speechModels()')
+      const states = cards.map((card) => `${card.id} ${card.state}`).join(', ')
+      const first = cards.find((card) => card.state === 'in-use')
+      check(first, `no model is in use: ${states}`)
+      const picked = ['cohere-transcribe-2-nano', 'whisper-base', 'whisper-small']
+        .map((id) => cards.find((card) => card.id === id && card.state === 'not-downloaded'))
+        .find(Boolean)
+      check(picked, `every model is here already: ${states}`)
+      const engine = picked.id.split('-')[0]
+      const where = join(profile, `${engine}-sherpa`, picked.id)
+
+      await pressOn(picked.id, 'Download')
+      await until(picked.id, /Downloading, [1-9]\d* %/, 90_000, 'the download never moved')
+      result.pictures.push(await picture('pick downloading'))
+      await pressOn(picked.id, 'Cancel')
+      await until(picked.id, /Not on this computer/, 20_000, 'Cancel did not stop the download')
+      const left = bytes(where)
+      await sleep(4_000)
+      check(bytes(where) <= left, 'the download went on after Cancel')
+
+      await pressOn(picked.id, 'Download')
+      const askedAt = Date.now()
+      await until(picked.id, /Ready to use/, 240_000, 'the model never became ready')
+      const fetched = Math.round((Date.now() - askedAt) / 1000)
+      check(bytes(where) >= picked.downloadBytes, `only ${bytes(where)} of ${picked.downloadBytes} bytes are on disk`)
+      await pressOn(picked.id, 'Use')
+      await until(picked.id, /In use/, 20_000, '"Use" did not take the model')
+      check(!/In use/.test(await says(first.id)), 'two models are shown "In use"')
+      result.pictures.push(await picture('pick in use'))
+
+      await home()
+      const had = (await meetings()).map((one) => one.file)
+      const startedAt = Date.now()
+      await startListening()
+      await showLive()
+      const got = await hear(12, 0, 60_000)
+      const heardAfter = Math.round((Date.now() - startedAt) / 1000)
+      check(got.mine >= 12, `a meeting with ${picked.id} heard ${got.mine} words: "${got.text.slice(0, 160)}"`)
+      await press('Stop meeting')
+      await waitFor(
+        async () => (await meetings()).some((one) => !had.includes(one.file)),
+        90_000,
+        'the meeting was not in History 90 s after Stop'
+      )
+      const sent = engines().filter((one) => one.at >= startedAt && one.engine !== 'import')
+      const by = [...new Set(sent.map((one) => one.engine))].join(' and ')
+      check(sent.some((one) => one.engine === engine), `the meeting was transcribed by ${by || 'nobody'}, not by ${engine}`)
+
+      await openList()
+      await pressOn(first.id, 'Use')
+      await until(first.id, /In use/, 20_000, 'the first model was not taken back')
+      await pressOn(picked.id, 'Remove')
+      await pressOn(picked.id, 'Confirm removal')
+      await until(picked.id, /Not on this computer/, 30_000, 'the model was not removed')
+      const rest = bytes(where)
+      check(rest < 1_000_000, `${rest} bytes of the removed model are still on disk`)
+      result.pictures.push(await picture('pick removed'))
+      return `${picked.id} beside ${first.id}: cancelled once, then fetched in ${fetched} s (${Math.round(picked.downloadBytes / 1e6)} MB), "In use", ${got.mine} words heard within ${heardAfter} s of Start by ${by}, ${first.id} taken back, the picked one removed (${rest} bytes left)`
     })
 
     await row('quit', async (result) => {

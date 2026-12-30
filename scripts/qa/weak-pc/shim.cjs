@@ -31,7 +31,10 @@ if (spec) {
   log({ kind: 'hardware', cores: os.cpus().length, ramGB })
   try {
     const entry = require('node:path').basename(module.parent?.filename ?? 'unknown')
-    require('./qa-weak-pc-profile.cjs').watch(log, entry, `${process.env.METIS_QA_WEAK_PC_LOG}.ask`)
+    // The load at rest without the recorder's own.
+    if (process.env.METIS_QA_PHASE !== 'the idle windows') {
+      require('./qa-weak-pc-profile.cjs').watch(log, entry, `${process.env.METIS_QA_WEAK_PC_LOG}.ask`)
+    }
   } catch {
     // Without it the report still has its figures, only no function names.
   }
@@ -173,6 +176,20 @@ async function everySecond(round) {
 // The Windows walk (scripts/qa/windows-walk.mjs): nothing can press a native dialog from the outside, so each one
 // is answered from <METIS_QA_WALK>/dialog.json and noted in dialogs.jsonl. Links and folders are not opened.
 const walk = process.env.METIS_QA_WALK
+// Which model a window of speech was sent to: Parakeet's files carry no kind.
+if (walk && !spec && process.parentPort) {
+  const port = process.parentPort
+  const on = port.on.bind(port)
+  port.on = (name, listener) =>
+    on(name, (event) => {
+      const data = event?.data ?? event
+      if (name === 'message' && data?.type === 'transcribe' && data.pcm) {
+        const engine = data.files ? (data.files.kind ?? 'parakeet') : 'import'
+        appendFile(path.join(walk, 'engines.jsonl'), `${JSON.stringify({ engine, at: Date.now() })}\n`, () => {})
+      }
+      return listener(event)
+    })
+}
 if (walk && process.type === 'browser' && require('node:worker_threads').isMainThread) {
   const { join } = require('node:path')
   const { app, dialog, safeStorage, shell } = require('electron')

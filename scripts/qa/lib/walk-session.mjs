@@ -105,7 +105,7 @@ export const heardOf = (text, reference) => new Set(normaliseWords(text).filter(
 const PRESSABLE =
   'button,[role=button],[role=tab],[role=switch],[role=menuitem],[role=option],[role=radio],a,input,textarea,summary,label'
 export const NAME = `(e) => (e.getAttribute('aria-label') || e.innerText || e.placeholder || e.title || '').trim()`
-const shown = (label) =>
+export const shown = (label) =>
   `[...document.querySelectorAll('${PRESSABLE}')].filter((e) => e.getClientRects().length && !e.disabled && (${NAME})(e).toLowerCase().startsWith(${JSON.stringify(label.toLowerCase())}))`
 /**
  * What the page runs to find a button, and to note whether it has moved by the time the next click arrives: the bar moves
@@ -169,7 +169,12 @@ export function walkSession({
   const wavPath = join(base, 'microphone.wav')
   writeFileSync(wavPath, wavFromClips(['fr-fr-clean', 'en-us-clean'].map((id) => readPcm(repoRoot, id))))
   // The other side of the call starts after ten seconds, so both sides are heard apart at first.
-  const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates')], { leadSeconds: 10 }).toString('base64')
+  const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates'), readPcm(repoRoot, 'en-au-clean')], { leadSeconds: 10, gapSeconds: 2 }).toString('base64')
+  const importPath = join(base, 'recording to import.wav')
+  writeFileSync(
+    importPath,
+    wavFromClips(['en-us-clean', 'en-uk-clean', 'en-au-clean'].map((id) => readPcm(repoRoot, id)), { gapSeconds: 2 })
+  )
   const mine = new Set([...referenceWords(repoRoot, 'fr-fr-clean'), ...referenceWords(repoRoot, 'en-us-clean')])
   // Without the words both sides say: the microphone alone must not count as the other side.
   const theirs = new Set([...referenceWords(repoRoot, 'en-uk-dates')].filter((word) => !mine.has(word)))
@@ -451,6 +456,7 @@ export function walkSession({
 
   return {
     base,
+    importPath,
     profile,
     answers,
     moved,
