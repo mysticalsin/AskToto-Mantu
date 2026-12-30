@@ -61,7 +61,10 @@ export function ShowOnDisplay(props: {
       </select>
       {saved === null && !choices?.fallback ? (
         <p className="mt-1 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-          Métis follows your mouse from one screen to another. Pick a screen to keep it there.
+          {/* A choice locked by the organisation is not one to ask for. */}
+          {props.locked
+            ? 'Métis follows your mouse from one screen to another.'
+            : 'Métis follows your mouse from one screen to another. Pick a screen to keep it there.'}
         </p>
       ) : null}
       {choices?.fallback ? (

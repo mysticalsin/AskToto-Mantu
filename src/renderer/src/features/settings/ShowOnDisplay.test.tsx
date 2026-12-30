@@ -8,4 +8,10 @@ describe('Show Métis on', () => {
     expect(html).toContain('>Whichever screen my mouse is on</option>')
     expect(html).toContain('Métis follows your mouse from one screen to another. Pick a screen to keep it there.')
   })
+
+  it('does not ask for a screen when the organisation has locked the choice', () => {
+    const html = renderToStaticMarkup(<ShowOnDisplay value={null} locked onChange={() => undefined} />)
+    expect(html).toContain('Métis follows your mouse from one screen to another.')
+    expect(html).not.toContain('Pick a screen to keep it there')
+  })
 })
