@@ -264,4 +264,16 @@ describe('Intelligence graph status', () => {
     expect(buttonNamed(mounted, 'Retry')).toBeUndefined()
     expect(loadingOrbs(mounted)).toEqual([])
   })
+
+  it('says a failed rebuild left the older graph on screen', async () => {
+    graphifyStatus.mockResolvedValue(readyStatus())
+    graphifyRebuild.mockResolvedValue(readyStatus({ error: 'Graph tool refused the folder.' }))
+    const mounted = mountGraph()
+    await mounted.settle()
+    buttonNamed(mounted, 'Rebuild now')?.props.onClick()
+    await mounted.settle()
+    expect(mounted.text()).toContain('4 nodes · 7 links')
+    expect(mounted.text()).toContain('The last rebuild failed, so the graph shown is the older one.')
+    expect(mounted.text()).toContain('Graph tool refused the folder.')
+  })
 })

@@ -242,6 +242,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
   reads "Install again".
 
+- A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

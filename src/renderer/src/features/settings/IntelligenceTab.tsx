@@ -729,6 +729,13 @@ export function GraphSection({
               <AlertCircle size={12} /> {rebuildErr}
             </div>
           )}
+          {/* With no older graph, the status line above already says why. */}
+          {status?.error && status.hasGraph && !status.building && !busy && (
+            <div role="alert" className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-danger)]">
+              <AlertCircle size={12} className="shrink-0" /> The last rebuild failed, so the graph shown is the older
+              one. {status.error}
+            </div>
+          )}
         </div>
       )}
     </Section>

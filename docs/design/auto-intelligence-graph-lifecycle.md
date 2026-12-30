@@ -6,6 +6,10 @@ Status: Implemented
 
 Mantu Intelligence (`.brain/`) and the Knowledge Graph (`userData/graph/graph.json` and `userData/graph/graph.html`) must build automatically and improve after every saved, imported, or edited meeting, and deleting any meeting must remove it immediately and completely from every graph and derived intelligence store.
 
+## The Settings card after a failed build
+
+When a build fails and an older graph is there, the card keeps its counts and says under the buttons that the last rebuild failed, that the graph shown is the older one, and why. With no older graph the status line says why.
+
 ## Key Design Changes
 
 1. **Immediate post-meeting extraction by default**
