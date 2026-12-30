@@ -8,8 +8,9 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BrainIndexSchema, MeetingExtractionSchema, type BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
@@ -143,6 +144,37 @@ describe('agenda memory follows meeting retraction', () => {
     rmSync(join(folder, file))
     expect(await shownAfterALook()).toBe(false)
     expect(readAgendaMemory(s)).toHaveLength(2)
+  })
+
+  it('asks a confidential meeting once, and one from before the oldest event kept never', async () => {
+    const reads: string[] = []
+    useStorageForTests({
+      fs: {
+        readdir: (path) => readdir(path),
+        readFile: (path) => {
+          reads.push(basename(path))
+          return readFile(path)
+        },
+        realpath: (path) => realpath(path),
+        stat: (path) => stat(path),
+        lstat: async (path) => ({ isSymbolicLink: (await lstat(path)).isSymbolicLink() })
+      }
+    })
+    const [old, recent] = ['2025-06-04_100000-old.md', '2026-06-04_100000-juniper.md']
+    for (const file of [old, recent])
+      writeFileSync(
+        join(folder, file),
+        `---\ntype: meeting-transcript\ndate: ${file.slice(0, 10)}T10:00:00.000Z\nconfidential: true\n---\n`
+      )
+    const look = () =>
+      syncAgendaMemoryIfDue(s, async () => [event('Juniper Review', '2026-06-04')], { force: true, nowMs: NOW })
+    await look()
+    expect(record('Juniper Review')).toBeUndefined()
+    expect(JSON.parse(storedText()).confidential).toHaveLength(1)
+    reads.length = 0
+    await look()
+    expect(reads.filter((file) => file === old || file === recent)).toEqual([])
+    expect(record('Juniper Review')).toBeUndefined()
   })
 
   it('goes by what the file of a meeting says when it is flagged later', async () => {

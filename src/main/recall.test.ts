@@ -38,6 +38,7 @@ import {
 import { meetingOpenTarget } from './history-actions'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { noteFromFiles, readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
+import { readIndex, writeIndex } from './brain/store'
 import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
@@ -1761,6 +1762,33 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     startedAt,
     lines: [{ speaker: 'them', text: 'Pilot goes live in March', t: startedAt }],
     recap: 'Pilot in March.'
+  })
+
+  it('keeps the calendar event of a confidential meeting hidden when its file is deleted unread', async () => {
+    const hour = 3_600_000
+    const [layoffs, pricing, townHall] = ['Layoffs', 'Pricing', 'Town hall'].map((subject, i) => {
+      const startMs = 1_700_000_000_000 + i * 2 * hour
+      return { subject, startMs, endMs: startMs + hour, allDay: false, attendees: [] }
+    })
+    await recordAgendaEvents(testSettings, [layoffs, pricing, townHall], { nowMs: townHall.endMs })
+    const save = async (event: typeof layoffs): Promise<string> =>
+      basename(await saveMeeting(testSettings, meeting(event.subject, event.startMs)))
+    // Marked by an earlier version, which leaves no note, and only in the cloud since.
+    const marked = await save(layoffs)
+    await setMeetingConfidential(testSettings, marked, true)
+    // An ordinary one, read and stored before it went to the cloud, and one that is gone already.
+    const stored = await save(pricing)
+    await writeIndex(testSettings, { ...readIndex(testSettings), ingested: { [stored]: { at: 1, ok: true } } })
+    const gone = await save(townHall)
+    rmSync(join(folder, gone))
+    for (const file of [marked, stored]) cloudOnly.add(join(folder, file))
+    reads = []
+
+    for (const file of [marked, stored]) expect((await deleteMeeting(file)).ok).toBe(true)
+    expect((await deleteMeeting(gone)).ok).toBe(false)
+    expect(reads.filter((path) => path.endsWith('.md') && cloudOnly.has(path))).toEqual([])
+    const shown = readAgendaMemory(testSettings).map((r) => r.subject)
+    expect(shown.sort()).toEqual(['Pricing', 'Town hall'])
   })
 
   it('lists a dataless meeting as a not-downloaded row without reading it, and keeps the local one whole', async () => {

@@ -386,7 +386,7 @@ async function deleteMeetingInFolder(
   safeName: string,
   settings: Settings
 ): Promise<{ ok: boolean; error?: string }> {
-  await noteFromFiles(settings, [safeName]).catch(() => undefined) // after this no file says whether it is confidential
+  await noteFromFiles(settings, [safeName], 'before deletion').catch(() => undefined)
   const result = await withMeetingMutation(join(folder, safeName), () =>
     deleteMeetingWithMemoryPropagation(folder, safeName)
   )

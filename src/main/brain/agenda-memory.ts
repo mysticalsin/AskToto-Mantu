@@ -976,12 +976,12 @@ export async function retractFromAgendaMemory(
 }
 
 /** Makes the notes follow their files. Read under the lock: a flag is written before its note, so the last one wins. */
-export async function noteFromFiles(s: Settings, files: readonly string[]): Promise<void> {
+export async function noteFromFiles(s: Settings, files: readonly string[], when?: 'before deletion'): Promise<void> {
   if (files.length === 0) return
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) return
-    const confidential = await askFiles(s, read.store.confidential, files)
+    const confidential = await askFiles(s, read.store.confidential, files, when)
     if (confidential !== read.store.confidential) await writeRawStore(s, { ...read.store, confidential })
   })
 }
@@ -1016,7 +1016,7 @@ export function syncAgendaMemoryIfDue(
       if (res) mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
       await seeAgendaMemory(s)
       const held = loadIndexSync(s)
-      if (held) await noteFromFiles(s, await inDoubt(s, held.notes))
+      if (held) await noteFromFiles(s, await inDoubt(s, held.notes, nowMs - MAX_AGENDA_AGE_DAYS * DAY_MS))
       return res?.saved ?? 0
     } catch (err) {
       mainLog.warn(`[brain] agenda memory sync skipped: ${err instanceof Error ? err.name : typeof err}`)

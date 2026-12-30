@@ -7,11 +7,13 @@
 import type { AgendaMemoryRecord } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
+import { storageAt } from '../infra/storage/meetings-storage'
 import { resolveMeetingsFolder } from '../transcripts'
 import { beganAt, during, recordingMark, recordingsOf } from './agenda-covered'
 import { readOwnFile } from './confidential-flags'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { listSavedMeetingFiles } from './confidential-sources'
+import { readIndexAsync } from './store'
 
 export interface ConfidentialNote {
   mark: string
@@ -53,11 +55,22 @@ export function withoutNote(notes: readonly ConfidentialNote[], file: string): r
   return notes.some((note) => note.mark === mark) ? notes.filter((note) => note.mark !== mark) : notes
 }
 
-/** The notes after asking these meetings. The file of each decides; one that gives no answer changes nothing. */
+/** Whether a file that gives no answer, as when it is only in the cloud, may be a confidential meeting. Only one that was
+ *  read and stored is known not to be. */
+async function mayBeConfidential(s: Settings, folder: string, file: string): Promise<boolean> {
+  const found = (await storageAt(folder).classify([file])).get(file)
+  if (found?.status === 'missing') return false
+  const row = (await readIndexAsync(s)).ingested[file]
+  return !row?.ok || row.skipped !== undefined
+}
+
+/** The notes after asking these meetings. The file of each decides; one that gives no answer changes nothing, except
+ *  before its deletion: nobody can ask it later. */
 export async function askFiles(
   s: Settings,
   notes: readonly ConfidentialNote[],
-  files: readonly string[]
+  files: readonly string[],
+  when?: 'before deletion'
 ): Promise<readonly ConfidentialNote[]> {
   const folder = resolveMeetingsFolder(s)
   let next = notes
@@ -65,17 +78,20 @@ export async function askFiles(
     const text = await readOwnFile(folder, file)
     const saved = text === null ? undefined : savedMeeting(text)
     if (saved) next = saved.confidential ? withNote(next, file, saved) : withoutNote(next, file)
+    else if (when && (await mayBeConfidential(s, folder, file))) next = withNote(next, file)
   }
   return next
 }
 
 /** The saved meetings whose note and mark disagree. A mark can be set or taken off outside Métis, on another computer or
- *  by an earlier version, which also writes the calendar memory back without the notes. */
-export async function inDoubt(s: Settings, notes: readonly ConfidentialNote[]): Promise<string[]> {
+ *  by an earlier version, which also writes the calendar memory back without the notes. A recording from before `oldestMs`
+ *  needs none: the calendar memory keeps no event of that time. */
+export async function inDoubt(s: Settings, notes: readonly ConfidentialNote[], oldestMs: number): Promise<string[]> {
   const confidential = await readConfidentialMeetingsMemo(s)
   const noted = new Set(notes.map((note) => note.mark))
   const files = await listSavedMeetingFiles(resolveMeetingsFolder(s))
-  return files.filter((file) => confidential.has(file) !== noted.has(recordingMark(file)))
+  const recent = files.filter((file) => !(beganAt(file) < oldestMs))
+  return recent.filter((file) => confidential.has(file) !== noted.has(recordingMark(file)))
 }
 
 /** Notes for the meetings that are confidential and have none yet, or whose file cannot be read. All that is known of them

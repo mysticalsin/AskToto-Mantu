@@ -70,9 +70,11 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   event stays hidden in every time zone, under a new title, and after the meeting is gone. A note is kept for 180 days,
   like the events, and "Delete all my data" removes it with everything else. Until there is one, the time in the name of
   the file decides, on the clock of this computer.
+- A file that gives no answer, as when it is only in the cloud, counts as confidential while it exists. When it is deleted,
+  it gets a note made from its name, unless the meeting was read and stored before.
 - An earlier version that uses the same folder on another computer writes the calendar memory back without the notes. The
-  next look at the calendar makes them again for every meeting that still exists. For a deleted one nothing can: its event
-  shows again, as it always does in that version.
+  next look at the calendar makes them again for every meeting whose file can be read. For a deleted one nothing can: its
+  event shows again, as it always does in that version.
 - While the company has the brain switched off, nothing of a meeting enters the calendar memory but that note.
 - An interview, a personal call and a meeting the company leaves out leave their mark only, never their words, and their
   event stands on no readable page.
