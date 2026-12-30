@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Release-gate proof that the PACKAGED app can decode real audio through its real on-device ASR
- * engines — Whisper/transformers and Parakeet/sherpa, each with its bundled model. Other ASR checks
+ * engines — Whisper/transformers and Parakeet/sherpa, each with its bundled model, and TinyASR with the model
+ * it downloads (two files for English, checked by the app against their pins). Other ASR checks
  * (check-sherpa-platform, check-local-model) inspects FILES — the right binary is present for the
  * right arch, the right model files exist on disk — but none of them actually decode audio through
  * the native addon inside a packaged Electron process. That gap is exactly the shape of the 1.2.0 DOA
@@ -15,7 +16,7 @@
  * production utility-process requests/results without replacing their data, then require successful
  * PCM results from the requested packaged child and model. A Whisper-to-Parakeet fallback fails.
  * Whisper runs first; import-idle releases its Parakeet language-probe helper before the separate
- * Parakeet job. This also proves both native stacks can decode in one application session (MQA-234).
+ * Parakeet job. This also proves the native stacks can decode in one application session (MQA-234).
  *
  * MQA-233 — deviation from a pure playwright-core-over-CDP design, recorded honestly: CDP alone cannot reach
  * Electron's OS-level dialog.showOpenDialog (it runs in the main process, not any Chromium page CDP
@@ -67,7 +68,7 @@ const timeoutIndex = argv.indexOf('--timeout-seconds')
 const timeoutSeconds = timeoutIndex === -1 ? 180 : Number(argv[timeoutIndex + 1])
 const SAPI_SYNTH_TIMEOUT_MS = 180_000
 const PHRASE = 'The quarterly revenue target is seven million dollars'
-const ENGINES = ['whisper', 'parakeet']
+const ENGINES = ['whisper', 'parakeet', 'tinyasr']
 
 if (process.platform !== 'win32') {
   console.error(
@@ -246,6 +247,7 @@ async function main() {
     await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData')),
     'whisper-sherpa'
   )
+  const tinyAsrRoot = join(await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData')), 'tinyasr')
 
   // ── 3. Substitute only the native picker's RETURN VALUE inside the real main process. ───────────────
   // Runs in Electron's main process (not a Chromium page — this is Playwright's Electron bridge), so this
@@ -276,6 +278,20 @@ async function main() {
     const confirmedEngine = await page.evaluate(async () => (await window.toto.getSettings()).asrEngine)
     if (confirmedEngine !== engine)
       return fail(`asrEngine did not stick — getSettings() reported "${confirmedEngine}", expected "${engine}".`)
+    // No package carries TinyASR: ask for it as its card does, and wait for the checked files.
+    if (engine === 'tinyasr') {
+      const card = () =>
+        page.evaluate(async () => (await window.toto.speechModels()).cards.find((c) => c.id === 'tinyasr-v1'))
+      await page.evaluate(() => window.toto.speechModels({ action: 'download', id: 'tinyasr-v1' }))
+      const downloadDeadline = Date.now() + timeoutSeconds * 1000
+      let state = await card()
+      while (state?.state === 'downloading' && Date.now() < downloadDeadline) {
+        await sleep(1000)
+        state = await card()
+      }
+      if (!['ready', 'selected', 'in-use'].includes(state?.state))
+        return fail(`tinyasr: its model was not downloaded (${state?.state ?? 'no card'} ${state?.error ?? ''}).`)
+    }
     const afterSequence = await app.evaluate(() => globalThis.__metisPackagedAsrGate.sequence)
     const logOffset = existsSync(mainLogPath) ? readFileSync(mainLogPath, 'utf8').length : 0
     const picked = await page.evaluate(() => window.toto.importAudioPick())
@@ -335,6 +351,7 @@ async function main() {
         ...observed,
         resourcesPath,
         whisperSherpaRoot,
+        tinyAsrRoot,
         afterSequence,
         transcript,
         mainLog: readFileSync(mainLogPath, 'utf8').slice(logOffset)
@@ -346,7 +363,9 @@ async function main() {
     console.log(`[check:packaged-asr] VERIFIED ${JSON.stringify(verified)}`)
   }
 
-  console.log('[check:packaged-asr] OK — separate real Whisper and Parakeet imports verified; no engine fallback.')
+  console.log(
+    '[check:packaged-asr] OK — separate real Whisper, Parakeet and TinyASR imports verified; no engine fallback.'
+  )
 
   try {
     await app.evaluate(({ app: electronApp }) => electronApp.exit(0))
