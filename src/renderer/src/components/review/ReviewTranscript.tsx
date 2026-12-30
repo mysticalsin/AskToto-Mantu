@@ -8,7 +8,7 @@ import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { ReviewMarks } from './ReviewMarks'
-import { renameSavedSpeaker, SpeakerLabel } from './SpeakerLabel'
+import { SpeakerLabel, useSavedSpeakerRename } from './SpeakerLabel'
 import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { SpeakerNameChoices, useStableSpeakerChoices } from '../SpeakerNameChoices'
@@ -171,6 +171,7 @@ const TranscriptRows = memo(function TranscriptRows({
   choiceLabels: readonly string[]
   passage?: number | null
 }): JSX.Element {
+  const rename = useSavedSpeakerRename(file, () => speechLines.map((line) => speakerDisplay(line)))
   return (
     <>
       {speechLines.map((l, i) => (
@@ -190,11 +191,11 @@ const TranscriptRows = memo(function TranscriptRows({
                 (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
               }
             >
-              <SpeakerLabel file={file} label={speakerDisplay(l)} />
+              <SpeakerLabel file={file} label={speakerDisplay(l)} onRename={rename} />
               <SpeakerNameChoices
                 labels={choiceLabels}
                 current={speakerDisplay(l)}
-                onChoose={file ? (to) => void renameSavedSpeaker(file, speakerDisplay(l), to) : undefined}
+                onChoose={file ? (to) => void rename(speakerDisplay(l), to) : undefined}
               />
               {speakerConfirmationBadge(l) ? (
                 <span

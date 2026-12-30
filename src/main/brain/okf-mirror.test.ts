@@ -17,6 +17,7 @@ import { basename, dirname, join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { recordingMark } from './agenda-covered'
 import { brainDir } from './brain-root'
 import { forgetPersonWithReceipt } from '../ipc/brain-governance-live'
 import { exciseDeletedMeeting } from './ingest'
@@ -199,6 +200,7 @@ describe('Second-Brain folder follows the publish choice', () => {
           attendees: [],
           orgs: [],
           linkedMeetingFile: MEETING,
+          recordings: [recordingMark(MEETING)],
           coveredSummary: 'discount approved',
           coveredTopics: ['discount']
         }
@@ -504,13 +506,21 @@ it('makes no page from a calendar record whose meeting is gone', () => {
         durationMin: 30,
         attendees: [{ name: 'Jane Doe' }],
         orgs: [],
-        linkedMeetingFile: MEETING
+        recordings: [recordingMark(MEETING)]
       }
     ]
   } as unknown as BrainRead
   const out = buildOkfPayloadFromBrain(brain)
   expect(out.meetings).toEqual([])
   expect(out.people).toEqual([])
+})
+
+it('makes one page of a meeting that the calendar holds too', () => {
+  const brain = brainWith(1)
+  brain.meetings![0].date = new Date(2026, 5, 1, 14, 2, 11).toISOString()
+  const event = { subject: 'Zephyr Kickoff', date: '2026-06-01', durationMin: 30, attendees: [], orgs: [] }
+  const out = buildOkfPayloadFromBrain({ ...brain, agendaHistory: [event] } as unknown as BrainRead)
+  expect(out.meetings.map((m) => m.title)).toEqual(['Zephyr Kickoff'])
 })
 
 describe('one bad file does not spoil the run', () => {

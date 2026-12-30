@@ -27,7 +27,7 @@ import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { Markdown } from './Markdown'
-import { Chip, TextButton } from './ui'
+import { Chip, FOCUS_AT_END, TextButton } from './ui'
 import { FollowupFooter } from './FollowupFooter'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { ReviewEntityStrip } from './ReviewEntityStrip'
@@ -1023,7 +1023,7 @@ export const Review = memo(function Review({
       {/* Entities in this meeting (Task MI-3) — the moment-of-truth correction strip. Renders nothing
           until the meeting's extraction lands (and never when the brain is off), so it can't shift the
           layout for anyone else; dismissible; blocks no other Review interaction. */}
-      <ReviewEntityStrip file={savedPath} title={meetingMeta?.title} />
+      <ReviewEntityStrip file={confidentialFlag ? null : savedPath} title={meetingMeta?.title} />
 
       {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
@@ -1047,7 +1047,7 @@ export const Review = memo(function Review({
           <div className="flex flex-col gap-2">
             <textarea
               value={recapDraft}
-              autoFocus
+              {...FOCUS_AT_END}
               onChange={(e) => handleRecapDraftChange(e.target.value)}
               onKeyDown={(e) => {
                 // Escape cancels; stopPropagation keeps it from bubbling to App's global Escape handler

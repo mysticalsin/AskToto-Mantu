@@ -11,7 +11,7 @@ import {
   serialize,
   setMeetingField
 } from './features/meetings/meeting-document'
-import { ownSections } from './features/meetings/own-sections'
+import { keepingOwnSections, ownSections } from './features/meetings/own-sections'
 import {
   resolveMeetingsFolder,
   decodeSavedMeetingAsync,
@@ -48,6 +48,7 @@ import { isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile, removeMeetingIndex } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
+import { noteFromFiles } from './brain/agenda-memory'
 import { brainDir } from './brain/brain-root'
 import { exciseDeletedMeeting } from './brain/ingest'
 import { publishMeetingCard } from './brain/publish'
@@ -385,12 +386,11 @@ async function deleteMeetingInFolder(
   safeName: string,
   settings: Settings
 ): Promise<{ ok: boolean; error?: string }> {
+  await noteFromFiles(settings, [safeName], 'before deletion').catch(() => undefined)
   const result = await withMeetingMutation(join(folder, safeName), () =>
     deleteMeetingWithMemoryPropagation(folder, safeName)
   )
-  if (result.ok) {
-    await cleanupDeletedMeetingDerivedData(settings, safeName)
-  }
+  if (result.ok) await cleanupDeletedMeetingDerivedData(settings, safeName)
   return result
 }
 
@@ -501,8 +501,7 @@ function sanitizeRecap(s: string): string {
  * no index/README).
  *
  * Encryption stays as found (not the live `encryptTranscripts` toggle, which may differ from when this file was
- * saved), so an edited encrypted meeting stays encrypted and still opens. index.md is not touched: it carries
- * only title/date/duration/link, none of which the recap changes.
+ * saved), so an edited meeting still opens. index.md is not touched: the recap changes nothing it carries.
  */
 async function updateMeetingRecapUnlocked(
   settings: Settings,
@@ -571,7 +570,8 @@ async function updateMeetingRecapUnlocked(
     }
   }
 
-  // Generated text may predate the names on the lines. Stored notes written back keep their settled or typed owners.
+  // Generated text holds none of the person's own sections, and may predate the names. Stored owners stay.
+  updated = keepingOwnSections(text, updated, Boolean(recapStatus), type)
   if (recapStatus && recapBodyOf(text, type) !== body) updated = await settledSummary(updated, settings.profile?.name)
   const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {

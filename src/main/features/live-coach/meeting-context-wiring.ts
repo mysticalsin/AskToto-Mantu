@@ -1,6 +1,7 @@
 import { loadMembers } from '../../brain/account-members'
 import { shownClaim } from '../../brain/shown-claim'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
+import { localDay } from '@shared/brain-decision-labels'
 import { coachMeetingFileOk, type CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { authSessionGeneration, authStatus } from '../../auth'
 import { queryAgendaMemory, seeAgendaMemory } from '../../brain/agenda-memory'
@@ -282,7 +283,7 @@ export function createProductionCoachContext(host: {
     if (snap.generation !== generationOf()) return false
     if (!account) return false
     if (account.meetings.some((meeting) => meeting.file === file)) return true
-    const date = new Date().toISOString().slice(0, 10)
+    const date = localDay(new Date())
     await writeAccount(settings, account.id, {
       ...account,
       meetings: [...account.meetings, { file, date, title: snap.title }]

@@ -3,6 +3,7 @@
  * recording's start time. It sits outside features so the calendar read that chooses and the save that writes it can
  * both reach it. Nothing else inherits it: an import or a pulled transcript has no entry.
  */
+import type { CalendarEventWithAttendees } from './calendar'
 import { judgeCallWindows } from './call-window-match'
 import { recordingMeetingStart } from './features/live-coach/recording-session'
 
@@ -12,6 +13,8 @@ export interface RecordingInvite {
   operatorName: string | null
   attendees: string[]
   subject: string | null
+  /** The calendar event, and the name it has in the calendar memory. */
+  event?: { id: string; data: CalendarEventWithAttendees }
 }
 
 const INVITE_CAP = 50
@@ -55,9 +58,18 @@ export function pinRecordingInvite(startedAt: number, invite: RecordingInvite): 
   invites.set(startedAt, {
     operatorName: invite.operatorName,
     attendees: [...invite.attendees],
-    subject: subject && !/^\(no subject\)$/i.test(subject) ? subject.slice(0, 120) : null
+    subject: subject && !/^\(no subject\)$/i.test(subject) ? subject.slice(0, 120) : null,
+    ...(invite.event ? { event: invite.event } : {})
   })
   while (invites.size > INVITE_CAP) invites.delete(invites.keys().next().value!)
+}
+
+/** The calendar event of that name as the last recording that was booked as it saw it, and when that recording began.
+ *  Known until the app is closed. */
+export function bookedEvent(id: string): { event: CalendarEventWithAttendees; at: number } | undefined {
+  let last: { event: CalendarEventWithAttendees; at: number } | undefined
+  for (const [at, { event }] of invites) if (event?.id === id) last = { event: event.data, at }
+  return last
 }
 
 /** Whether that recording was booked at all, even on an invite its call window later ruled out. */

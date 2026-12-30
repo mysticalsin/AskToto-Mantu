@@ -10,6 +10,7 @@ import { cleanRosterDisplayName, canonicalRosterName } from '@shared/speaker-att
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { authStatus } from '../../auth'
+import { agendaEventId } from '../../brain/agenda-match'
 import { loadEntityDisplayNames } from '../../brain/store'
 import { calendarActiveAttendees, type CalendarAttendeeEntry, type CalendarEventWithAttendees } from '../../calendar'
 import { AUTOSTART_EARLY_MS } from '../../calendar/meeting-autostart'
@@ -231,6 +232,17 @@ function resolveOtherAttendeesForEvent(
   return attendees
 }
 
+const isHeld = (ev: CalendarEventWithAttendees): boolean =>
+  !ev.allDay &&
+  !ev.isCancelled &&
+  ev.response !== 'declined' &&
+  Number.isFinite(ev.startMs) &&
+  Number.isFinite(ev.endMs) &&
+  ev.endMs > ev.startMs
+
+const isNear = (ev: CalendarEventWithAttendees, nowMs: number): boolean =>
+  ev.startMs > nowMs && ev.startMs - nowMs <= ACTIVE_MEETING_LEAD_MS
+
 /**
  * The one meeting that can name what is said now, or null: a wrong name is worse than none. A running meeting beats
  * one that has not started, a meeting that ended never counts, and two with other people name nobody. A meeting in
@@ -241,19 +253,9 @@ export function selectActiveCalendarMeeting(
   nowMs: number,
   hasOtherAttendees?: (ev: CalendarEventWithAttendees) => boolean
 ): CalendarEventWithAttendees | null {
-  const timed = events.filter(
-    (ev) =>
-      !ev.allDay &&
-      !ev.isCancelled &&
-      ev.response !== 'declined' &&
-      Number.isFinite(ev.startMs) &&
-      Number.isFinite(ev.endMs) &&
-      ev.endMs > ev.startMs
-  )
+  const timed = events.filter(isHeld)
   const running = timed.filter((ev) => ev.startMs <= nowMs && nowMs < ev.endMs - AUTOSTART_EARLY_MS)
-  const counting = running.length
-    ? running
-    : timed.filter((ev) => ev.startMs > nowMs && ev.startMs - nowMs <= ACTIVE_MEETING_LEAD_MS)
+  const counting = running.length ? running : timed.filter((ev) => isNear(ev, nowMs))
 
   const otherCheck =
     hasOtherAttendees ??
@@ -276,9 +278,11 @@ export function extractMeetingAttendees(input: ExtractAttendeesInput): ActiveMee
   return chooseMeeting(input).snapshot
 }
 
-/** The chosen event and its people come from one choice, so a title and its names never disagree. */
+/** The chosen event and its people come from one choice, so a title and its names never disagree. `sure` is false when
+ *  the next meeting begins within minutes: what is recorded now may already be that one. */
 function chooseMeeting(input: ExtractAttendeesInput): {
   event: CalendarEventWithAttendees | null
+  sure: boolean
   snapshot: ActiveMeetingAttendeesSnapshot
 } {
   const brainPeople = input.brainPeople ?? []
@@ -299,7 +303,12 @@ function chooseMeeting(input: ExtractAttendeesInput): {
   }
 
   const active = selectActiveCalendarMeeting(input.events, input.nowMs, (ev) => othersOf(ev).length > 0)
-  return { event: active, snapshot: { operatorName, attendees: active ? othersOf(active) : [] } }
+  const next = input.events.filter((ev) => ev !== active && isHeld(ev) && isNear(ev, input.nowMs))
+  return {
+    event: active,
+    sure: next.every((ev) => othersOf(ev).length === 0),
+    snapshot: { operatorName, attendees: active ? othersOf(active) : [] }
+  }
 }
 
 function mergeScreenPeople(attendees: readonly string[], brainPeople: readonly string[]): string[] {
@@ -377,7 +386,11 @@ export async function refreshActiveMeetingAttendees(
     readBrainNames().catch(() => [])
   ])
 
-  const { event, snapshot: extracted } = chooseMeeting({
+  const {
+    event,
+    sure,
+    snapshot: extracted
+  } = chooseMeeting({
     events: events ?? [],
     nowMs,
     operatorEmail: auth.email,
@@ -387,8 +400,13 @@ export async function refreshActiveMeetingAttendees(
   // A sign-out or erasure while the calendar answered: nothing from that answer is kept.
   if (recordingInviteEpoch() !== epoch) return getActiveMeetingContext()
   // A block nobody else is in, with no call link, is not a meeting: its title would name an unplanned call wrongly.
-  const subject = event && (extracted.attendees.length > 0 || event.online) ? event.subject : null
-  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject })
+  const booked = event && (extracted.attendees.length > 0 || event.online) ? event : null
+  if (meeting !== null && events)
+    pinRecordingInvite(meeting, {
+      ...extracted,
+      subject: booked?.subject ?? null,
+      ...(booked && sure ? { event: { id: agendaEventId(booked), data: booked } } : {})
+    })
   // A recording that started or ended while this read was out owns the live context now.
   if (recordingMeetingStart() !== meeting) return getActiveMeetingContext()
   setActiveMeetingContext(extracted)

@@ -95,6 +95,8 @@ export function buildMeetingSaveDocument(input: {
   transcript: string
   /** Present only when the meeting continued on the on-device backup (LS-2); older meetings carry no such line. */
   speechRoute?: SpeechRoute
+  /** The calendar event the recording was booked as when it started, by its name in the calendar memory. */
+  calendarEvent?: string
   /** Moments the owner marked during the meeting; the section is absent when there are none. */
   marks?: readonly MeetingMark[]
   /** The meeting's scratchpad. Ahead of the summary, so it is never part of what is sent or published as one. */
@@ -124,6 +126,7 @@ export function buildMeetingSaveDocument(input: {
     ...(m.recapStatus ? [`recap_status: ${m.recapStatus}`] : []),
     ...(tags.length ? [`topics: [${tags.map(yamlSafe).join(', ')}]`] : []),
     ...(summaryOnly ? ['retention: summary-only'] : []),
+    ...(input.calendarEvent ? [`calendar_event: "${input.calendarEvent}"`] : []),
     ...(input.speechRoute ? [`speech_route: "${serializeSpeechRoute(input.speechRoute)}"`] : []),
     ...savedRevisionFrontmatter(started, summaryOnly),
     ...(input.taskLines ? [`task_lines: ${input.taskLines}`] : []),

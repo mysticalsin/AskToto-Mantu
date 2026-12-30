@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
+import { daysForTimestamps } from '@shared/live-coach/coach-day'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import { brainRecallStatus } from './recall-status'
 import { foundationAskLines } from './foundation/reader'
@@ -29,13 +30,8 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
-import {
-  type AskedWords,
-  NEWEST_MAY_BE_MISSING,
-  citeTitle,
-  meetingNotesLines,
-  newestForQuestion
-} from './meeting-notes'
+import { NEWEST_MAY_BE_MISSING, citeTitle, meetingNotesLines, newestForQuestion } from './meeting-notes'
+import type { AskedWords } from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory, seeAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
@@ -771,6 +767,8 @@ export async function buildBrainContextWithSources(
     const title = citeTitle(ref)
     if (title !== ref.file) body = body.split(`[${ref.file}`).join(`[${title}`)
   }
+  // Stored dates are UTC timestamps. The answer names the day the person lived, which in the evening is another one.
+  body = daysForTimestamps(body)
   const bodyCap = brainBodyCap(maxChars)
   if (body.length > bodyCap) body = clipAtLine(body, bodyCap) + '\n(…more in the meeting brain)'
   // Fenced as untrusted: the transcript alone can match a name and pull an unrelated past meeting's data in.

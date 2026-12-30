@@ -5,6 +5,7 @@
 import { basename, join } from 'node:path'
 import type { BrainIndex } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
+import { coachDay } from '@shared/live-coach/coach-day'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
 import { getMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { cachedMeeting, cachedText } from '../history-cache'
@@ -110,7 +111,7 @@ export async function unreadMeetings(
     const fields = readMeetingFields(text)
     const header = {
       title: fields.title || key.replace(/\.md$/, ''),
-      date: (fields.date || '').slice(0, 10),
+      date: coachDay(fields.date || '').slice(0, 10),
       attendees: attendeesOf(text)
     }
     headers.set(key, { version, header })

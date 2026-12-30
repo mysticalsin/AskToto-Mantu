@@ -1142,8 +1142,8 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps (correction journal, human marks, deal decisions, erasure suppression list,
-// Keep apart answers). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+// Root files a rebuild keeps (correction journal, human marks, deal decisions, erasure suppression list, Keep apart
+// answers, the calendar). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
 const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, ...BRAIN_ROOT_KEPT_FILES]
 
 /**

@@ -47,6 +47,17 @@ describe('DealDecisionForm', () => {
     expect(html()).not.toContain('Clear decision')
     expect(html({ hasDecision: true })).toContain('Clear decision')
   })
+  it('lists a meeting under the day the person lived, not the UTC day', () => {
+    const before = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      const h = html({ meetings: [{ file: 'm3.md', date: '2026-09-16T01:30:00.000Z', title: 'Evening call' }] })
+      expect(h).toContain('Evening call · 2026-09-15')
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
+  })
   it('shows the main error string', () => {
     expect(html({ error: 'Deal not found.' })).toContain('Deal not found.')
   })

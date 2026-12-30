@@ -13,7 +13,8 @@ const m = vi.hoisted(() => ({
   retract: vi.fn(async (_s: unknown, _f: string, _o?: unknown) => ({ complete: true, counts: {}, warningNeedles: [] })),
   index: { ingested: {} as BrainIndex['ingested'], revision: 0 } as Pick<BrainIndex, 'ingested' | 'revision'>,
   extractions: {} as Record<string, MeetingExtraction>,
-  removed: [] as string[]
+  removed: [] as string[],
+  noteFromFiles: vi.fn(async (_s: unknown, _files: readonly string[]): Promise<void> => undefined)
 }))
 vi.mock('electron')
 vi.mock('../logger', () => ({ auditLog: m.audit, mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }))
@@ -24,6 +25,7 @@ vi.mock('../transcripts', () => ({
   readSavedFile: (p: string) => (p.endsWith('needs.md') ? '---\ntitle: "Intro call"\ndate: 2026-10-02\n---\n' : '')
 }))
 vi.mock('./inputs', () => ({ extractionSlug: (k: string) => k.replace(/\.md$/, '') }))
+vi.mock('./agenda-memory', () => ({ noteFromFiles: m.noteFromFiles }))
 vi.mock('./store', () => ({
   readIndexAsync: async () => m.index,
   listMeetingExtractions: () => Object.keys(m.extractions),
@@ -173,6 +175,8 @@ describe('confidential unflag and recruiting policy', () => {
     expect(await reingestAfterUnflag(s, 'other.md', p)).toBe(false)
     expect(await reingestAfterUnflag(s, '../x.md', p)).toBe(false)
     expect(p.enqueueIngest).toHaveBeenCalledTimes(1)
+    // Without a provider nothing reads the meeting again, so its calendar event does not wait for that.
+    expect(m.noteFromFiles.mock.calls.map(([, files]) => files)).toEqual([[FILE], ['other.md'], ['x.md']])
   })
 
   it('re-ingests a meeting whose stored extraction the flag removed', async () => {

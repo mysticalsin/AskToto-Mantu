@@ -3,6 +3,7 @@ import type { TranscriptLine } from '@shared/transcript-line'
 import { Markdown } from '../Markdown'
 import { ModeRecapView, modeRecapSections } from '../ModeRecap'
 import { setRecapActionDone, stripHiddenRecapSections, updateRecapTagsInMarkdown } from '../recap-section-parser'
+import { draftWithFileOwners } from './useReviewLines'
 export { updateRecapTagsInMarkdown }
 
 export const INCOMPLETE_RECAP_COPY = 'This summary may be incomplete. Review it before using it, or retry.'
@@ -99,8 +100,11 @@ export function applyInlineRecapChange(args: {
   args.setEditedRecap({ base: args.recapBase, text: updated })
   args.setRecapEditError(null)
   const file = targetPath.split(/[/\\]/).pop() ?? targetPath
-  const send = (): Promise<{ ok: boolean; error?: string }> =>
-    args.onUpdateRecap ? args.onUpdateRecap(file, updated) : window.toto.recallUpdateRecap(file, updated)
+  // The screen may not hold the person's own sections (a summary written again), so the write takes the file's.
+  const send = async (): Promise<{ ok: boolean; error?: string }> => {
+    const text = await draftWithFileOwners(file, updated, args.recapText, args.recapText)
+    return args.onUpdateRecap ? args.onUpdateRecap(file, text) : window.toto.recallUpdateRecap(file, text)
+  }
   // One at a time: App reports a save that a newer one overtook as failed.
   let saves = inlineSaves.get(args.savedPathRef)
   if (!saves?.waiting || saves.path !== targetPath) {

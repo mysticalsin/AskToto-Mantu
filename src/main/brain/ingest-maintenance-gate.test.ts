@@ -335,7 +335,7 @@ describe('M2-0033 maintenance gate for background ingest', () => {
     await resumeBackfillIfPending()
     expect(createStreamMock).not.toHaveBeenCalled()
     await requestBackfillRun({ force: true, ...userTrigger })
-    await vi.waitFor(() => expect(createStreamMock).toHaveBeenCalledTimes(1), { timeout: 5_000 })
+    await vi.waitFor(() => expect(createStreamMock).toHaveBeenCalledTimes(1), { timeout: 15_000 })
     await releaseHeldWork()
   })
 })

@@ -36,10 +36,13 @@ import { calendarTodayForAlert, type CalendarEventWithAttendees } from './calend
 import { createMeetingAlert, type MeetingAlertDeps } from './calendar/meeting-alert'
 import { createMeetingAutoStart } from './calendar/meeting-autostart'
 import { sendMeetingRecordPrompt } from './calendar/meeting-record-prompt'
+import { agendaEventId } from './brain/agenda-match'
 import { noteRecording } from './features/live-coach/recording-session'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
 import { evaluateMeetingAutoStopStep, createInitialAutoStopState } from './features/meetings/meeting-auto-stop'
+import { readMeetingFields } from './features/meetings/meeting-document'
 import { mainLog } from './logger'
+import { bookedEvent } from './recording-invite'
 import { createSmartAutoStopController } from './features/meetings/smart-auto-stop-controller'
 import {
   getActiveMeetingContext,
@@ -117,14 +120,14 @@ describe('N1: a recording keeps the meeting it started in', () => {
     invite('Acme review', T0, T0 + 60 * MIN, 'Sera Voss'),
     invite('Northwind planning', T0 + 75 * MIN, T0 + 135 * MIN, 'Orin Pell')
   ]
-  const refreshAt = (nowMs: number) =>
+  const refreshAt = (nowMs: number, calendar = events) =>
     refreshActiveMeetingAttendees({
       now: () => nowMs,
       force: true,
       readAuth: () => ({}),
       readProfileName: () => 'Quinn Host',
       readBrainNames: async () => [],
-      fetchCalendarEvents: async () => events,
+      fetchCalendarEvents: async () => calendar,
       applyScreenUserName: () => {},
       applyScreenPeople: () => {}
     })
@@ -148,10 +151,32 @@ describe('N1: a recording keeps the meeting it started in', () => {
     expect(saved.title).toBe('Acme review')
     expect(saved.document).toContain('Sera Voss')
     expect(saved.document).not.toContain('Orin Pell')
+    expect(readMeetingFields(saved.document).calendar_event).toBe(agendaEventId(events[0]!))
+    expect(bookedEvent(agendaEventId(events[0]!))).toEqual({ event: events[0], at: T0 })
 
     const imported = await composeSavedMeeting(DEFAULT_SETTINGS, meeting(T0 - 24 * 60 * MIN))
     expect(imported.title).toBe('Budget talk')
     expect(imported.document).not.toContain('Sera Voss')
+    expect(imported.document).not.toContain('calendar_event')
+  })
+
+  it.each([
+    ['in the middle of a meeting', 30, true],
+    ['when the next one begins within minutes', 57, false]
+  ])('ties a recording to its calendar event, but not when it may be either of two: %s', async (_when, minute, tied) => {
+    const at = T0 + 7 * 24 * 60 * MIN
+    const backToBack = [
+      invite('Acme review', at, at + 60 * MIN, 'Sera Voss'),
+      invite('Northwind planning', at + 60 * MIN, at + 120 * MIN, 'Orin Pell'),
+      // Nobody else is in it: no meeting that could be meant.
+      { ...invite('Lunch', at + 31 * MIN, at + 50 * MIN, ''), attendees: [] }
+    ]
+    const began = at + minute * MIN
+    noteRecording(true, began, began)
+    await refreshAt(began, backToBack)
+    const saved = await composeSavedMeeting(DEFAULT_SETTINGS, meeting(began))
+    expect(saved.title).toBe('Acme review')
+    expect(readMeetingFields(saved.document).calendar_event).toBe(tied ? agendaEventId(backToBack[0]!) : undefined)
   })
 
   it('picks the meeting about to start over the one ending at that instant', () => {
@@ -402,6 +427,7 @@ describe('N1: only a meeting that is running, or about to, names a recording', (
     expect(got.title).toBe('Budget talk')
     expect(got.document).not.toContain('Sera Voss')
     expect(got.document).not.toContain('Orin Pell')
+    expect(got.document).not.toContain('calendar_event')
     expect(got.live).toEqual([])
   }
 

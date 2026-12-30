@@ -91,6 +91,16 @@ describe('resolveEntityIds — chip name → live entity id (exact, case-insensi
     expect(resolved.map((c) => c.id)).toEqual(['maria-silva', 'acme-corp', 'core-banking'])
   })
 
+  it('shows the name the record has now, once, when the meeting holds an earlier spelling', () => {
+    const chips: StripChip[] = [
+      { kind: 'person', name: 'M Silva', confidence: 'EXTRACTED' },
+      { kind: 'person', name: 'Maria Silva', confidence: 'INFERRED' }
+    ]
+    expect(resolveEntityIds(chips, read)).toEqual([
+      { kind: 'person', name: 'Maria Silva', confidence: 'EXTRACTED', id: 'maria-silva' }
+    ])
+  })
+
   it('a name matching nothing stays id-less (display-only chip)', () => {
     const resolved = resolveEntityIds([{ kind: 'person', name: 'Nobody', confidence: 'EXTRACTED' }], read)
     expect(resolved[0].id).toBeUndefined()

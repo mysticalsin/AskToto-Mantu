@@ -46,6 +46,46 @@ another person" to join them."
 
 Every fact with a source opens that meeting in Métis, at the passage when the words are found; otherwise the meeting, with a line saying the passage was not found. The page sends a file name and the words; the main process decides. A meeting that is deleted, confidential, outside the current account's index or unknown is neither opened nor named.
 
+## Calendar events
+
+When a recording starts, the app books it as the calendar event that is running or about to begin (if there is one), and
+the saved meeting keeps that booking (`calendar_event` in its file). What was covered in a meeting is shown with that event
+and with no other. Nothing is guessed afterwards from names, titles or days:
+
+- A meeting without a booking is shown with no event: an unplanned call, an import, a recording started while the calendar
+  could not be read, a draft recovered after a crash. The same goes for a recording that starts within five minutes of the
+  next meeting while another one still runs: it may be either.
+- A meeting saved before version 2.22 has no booking. What that version tied by likeness is shown only when the recording
+  began during that event.
+- When two recordings were booked as one event, the words of neither are shown with it, because a short call just before a
+  meeting, or during one that did not take place, is booked as that meeting too. A recording that is not stored counts.
+- The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
+  the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there until the
+  next rebuild, because by that name an earlier version on another computer hides the event.
+- The event of a confidential meeting is shown nowhere: the one it was booked as, and any other that ran when the
+  recording began, since a renamed event cannot be told from a second one. The calendar memory keeps one note per
+  confidential recording: the moment it began and its booking, both from the meeting's own file. While that file exists
+  the note follows it: when the mark is set or taken off, when the meeting is read, before it is deleted, and at each look
+  at the calendar (every half hour at most) for a mark that was changed outside Métis or by an earlier version. So the
+  event stays hidden in every time zone, under a new title, and after the meeting is gone. A note is kept for 180 days,
+  like the events, and "Delete all my data" removes it with everything else. Until there is one, the time in the name of
+  the file decides, on the clock of this computer.
+- A file that gives no answer, as when it is only in the cloud, counts as confidential while it exists. When it is deleted,
+  it gets a note made from its name, unless the brain holds what was read in the meeting: marking one takes that out.
+- An earlier version that uses the same folder on another computer writes the calendar memory back without the notes. The
+  next look at the calendar makes them again for every meeting whose file can be read. For a deleted one nothing can: its
+  event shows again, as it always does in that version.
+- While the company has the brain switched off, nothing of a meeting enters the calendar memory but that note.
+- An interview, a personal call and a meeting the company leaves out leave their mark only, never their words, and their
+  event stands on no readable page.
+- A rebuild takes the words off the events, then reads every meeting again, and each brings its words back. The events, the
+  marks, the notes and the list of forgotten people stay, because no meeting could bring them back. A rebuild that is
+  refused at its start takes nothing away. One that has to stop later leaves the words off until it is run again.
+- A forgotten person does not come back when the calendar is read again: not as an attendee, also under another address
+  made of their full name, and not in a title. An event whose title named them is called "Past meeting".
+
+Days and hours are those of the person's own clock.
+
 ## Due dates
 
 The words said stay on screen. A date is added only when fixed rules, English or French, read one date from those words and the day of the meeting; otherwise the words stand alone. Computed on read, never stored.

@@ -196,6 +196,27 @@ describe('coach context wiring', () => {
     expect(mocks.loadEntitySlugs).toHaveBeenCalledTimes(1)
   })
 
+  it('writes the day the person lived, also in the evening west of UTC', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-30T01:30:00Z') })
+    try {
+      const service = createProductionCoachContext({
+        harnessCalendar: () => [event('Northwind Example quarterly review', 'northwind.example')],
+        heldNews: () => null
+      })
+      await expect(service.get()).resolves.toMatchObject({ kind: 'ready' })
+      service.pin()
+      const file = '2026-11-29_2030-quarterly.md'
+      await expect(service.link({ file, title: null })).resolves.toBe(true)
+      expect(meetings.find((item) => item.file === file)?.date).toBe('2026-11-29')
+    } finally {
+      vi.useRealTimers()
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   it("never writes a null-title link onto an account other than the current meeting's", async () => {
     let events = [event('Northwind Example quarterly review', 'northwind.example')]
     const service = createProductionCoachContext({

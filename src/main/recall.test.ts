@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { writeFile } from 'node:fs/promises'
 import { safeStorage } from 'electron'
 import { saveMeeting, isEncryptedFile } from './transcripts'
+import { resetMeetingMarks, setMeetingMark } from './features/meetings/meeting-marks-store'
 import {
   listMeetings,
   deleteMeeting,
@@ -37,7 +38,11 @@ import {
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
+import { noteFromFiles, readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
+import { extractionSlug } from './brain/inputs'
+import { readIndex, writeIndex, writeMeetingExtraction } from './brain/store'
 import { publishMeetingCard, wikiDir } from './brain/publish'
+import { MeetingExtractionSchema } from '@shared/brain'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
 import { useStorageForTests } from './infra/storage/meetings-storage'
@@ -316,6 +321,28 @@ describe('recall — deleteMeeting', () => {
 
     const after = await listMeetings()
     expect(after.some((m) => file.endsWith(m.file))).toBe(false)
+  })
+
+  it('keeps the calendar event of a confidential meeting hidden, also when nothing had read the meeting yet', async () => {
+    const startMs = meeting.startedAt
+    const held = { subject: 'Layoffs', startMs, endMs: startMs + 3_600_000, allDay: false, attendees: [] }
+    await recordAgendaEvents(testSettings, [held], { nowMs: held.endMs })
+    const file = basename(await saveMeeting(testSettings, meeting))
+    expect(await setMeetingConfidential(testSettings, file, true)).toEqual({ ok: true })
+    expect((await deleteMeeting(file)).ok).toBe(true)
+    expect(readAgendaMemory(testSettings)).toEqual([])
+    // An ordinary one leaves its event.
+    const later = { ...held, subject: 'Pricing', startMs: held.endMs, endMs: held.endMs + 3_600_000 }
+    await recordAgendaEvents(testSettings, [later], { nowMs: later.endMs })
+    const lines = [{ speaker: 'them' as const, text: 'Prices', t: later.startMs }]
+    const plain = basename(await saveMeeting(testSettings, { ...meeting, startedAt: later.startMs, lines }))
+    // Its mark was set, and taken off in the file alone.
+    await setMeetingConfidential(testSettings, plain, true)
+    await noteFromFiles(testSettings, [plain])
+    expect(readAgendaMemory(testSettings)).toEqual([])
+    await setMeetingConfidential(testSettings, plain, false)
+    expect((await deleteMeeting(plain)).ok).toBe(true)
+    expect(readAgendaMemory(testSettings).map((r) => r.subject)).toEqual(['Pricing'])
   })
 
   it('accepts a bare basename (what the renderer sends) as well as a full path', async () => {
@@ -763,6 +790,51 @@ describe('recall — updateMeetingRecap', () => {
     expect(await updateMeetingRecap(testSettings, file, meeting.recap!.replace('deck', 'plan'), 'complete')).toEqual({
       ok: true
     })
+  })
+
+  /** The meeting saved with one marked moment, as Stop writes it. */
+  const saveMarked = async (): Promise<string> => {
+    setMeetingMark(meeting.startedAt, { t: meeting.startedAt + 1_000, note: 'keep this' })
+    const file = await saveMeeting(testSettings, meeting)
+    resetMeetingMarks()
+    return file
+  }
+  const marksIn = (file: string): number => (readFileSync(file, 'utf8').match(/^## Marked moments/gm) ?? []).length
+
+  it('a summary the app writes later keeps the marked moments, once', async () => {
+    const file = await saveMarked()
+    expect(marksIn(file)).toBe(1)
+    await updateMeetingRecap(testSettings, file, '## Overview:\nWritten again.', 'complete')
+    expect(marksIn(file)).toBe(1)
+    expect(readFileSync(file, 'utf8')).toMatch(/keep this\n\n## Full transcript/)
+    // The stored summary written back, marks and all, as the catch-up does.
+    const read = await recallRead(file)
+    await updateMeetingRecap(testSettings, file, read.ok ? (read.recap ?? '') : '', 'complete')
+    await updateMeetingRecap(testSettings, file, '## Overview:\nA third one.', 'complete')
+    expect(marksIn(file)).toBe(1)
+  })
+
+  it('a box ticked on a screen without the marked moments keeps them, in an encrypted file too', async () => {
+    vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((v: string) =>
+      Buffer.from('B64:' + Buffer.from(v, 'utf8').toString('base64'))
+    )
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((b: Buffer) =>
+      Buffer.from(b.toString('utf8').slice(4), 'base64').toString('utf8')
+    )
+    testSettings = { ...testSettings, encryptTranscripts: true } as Settings
+    const file = await saveMarked()
+    const ticked = meeting.recap!.replace('- Send deck', '- [x] Send deck')
+    expect(await updateMeetingRecap(testSettings, file, ticked)).toEqual({ ok: true, ticksOnly: true })
+    const read = await recallRead(file)
+    expect(read.ok && read.recap).toContain('## Marked moments')
+    expect(isEncryptedFile(file)).toBe(true)
+  })
+
+  it("a person's own edit of the notes is free to remove the marked moments", async () => {
+    const file = await saveMarked()
+    await updateMeetingRecap(testSettings, file, 'Only my words.')
+    expect(marksIn(file)).toBe(0)
   })
 
   it('rewrites only the recap section; recallRead returns the edit and the transcript still parses', async () => {
@@ -1738,6 +1810,37 @@ describe('recall — dataless files are listed, never read (M2-0193)', () => {
     startedAt,
     lines: [{ speaker: 'them', text: 'Pilot goes live in March', t: startedAt }],
     recap: 'Pilot in March.'
+  })
+
+  it('keeps the calendar event of a confidential meeting hidden when its file is deleted unread', async () => {
+    const hour = 3_600_000
+    const [layoffs, pricing, townHall] = ['Layoffs', 'Pricing', 'Town hall'].map((subject, i) => {
+      const startMs = 1_700_000_000_000 + i * 2 * hour
+      return { subject, startMs, endMs: startMs + hour, allDay: false, attendees: [] }
+    })
+    await recordAgendaEvents(testSettings, [layoffs, pricing, townHall], { nowMs: townHall.endMs })
+    const save = async (event: typeof layoffs): Promise<string> =>
+      basename(await saveMeeting(testSettings, meeting(event.subject, event.startMs)))
+    // Marked by an earlier version, which leaves no note, and only in the cloud since.
+    const marked = await save(layoffs)
+    await setMeetingConfidential(testSettings, marked, true)
+    // An ordinary one, and one that is gone already.
+    const stored = await save(pricing)
+    const gone = await save(townHall)
+    // Both were read before they went to the cloud. Marking the first took out what was read in it, not its row.
+    const row = { at: 1, ok: true }
+    await writeIndex(testSettings, { ...readIndex(testSettings), ingested: { [marked]: row, [stored]: row } })
+    const read = { ...MeetingExtractionSchema.parse({ title24: 'Pricing' }), source_file: stored }
+    await writeMeetingExtraction(testSettings, extractionSlug(stored), read)
+    rmSync(join(folder, gone))
+    for (const file of [marked, stored]) cloudOnly.add(join(folder, file))
+    reads = []
+
+    for (const file of [marked, stored]) expect((await deleteMeeting(file)).ok).toBe(true)
+    expect((await deleteMeeting(gone)).ok).toBe(false)
+    expect(reads.filter((path) => path.endsWith('.md') && cloudOnly.has(path))).toEqual([])
+    const shown = readAgendaMemory(testSettings).map((r) => r.subject)
+    expect(shown.sort()).toEqual(['Pricing', 'Town hall'])
   })
 
   it('lists a dataless meeting as a not-downloaded row without reading it, and keeps the local one whole', async () => {
