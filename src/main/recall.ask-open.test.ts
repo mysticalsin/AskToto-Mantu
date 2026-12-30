@@ -116,6 +116,10 @@ describe('opening an ask from History', () => {
     const opened = await recallRead(file)
     expect(opened).toMatchObject({ ok: true, title: 'What is the total?', lines: [] })
     expect(opened.ok && opened.recap).toBe(`user: What is the total?\nassistant: ${answer}`)
+    expect(opened.chat).toEqual([
+      { role: 'user', text: 'What is the total?' },
+      { role: 'assistant', text: answer }
+    ])
   })
 
   it('orders turns by seq when the file stored them out of order', async () => {
