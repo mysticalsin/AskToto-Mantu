@@ -694,5 +694,8 @@ describe('Settings HIG behaviour (C25)', () => {
     await page.getByText('Monid API key was rejected. The new key was not saved.').waitFor()
     expect(await page.getByText('Monid connected').count()).toBe(1)
     expect(await field.inputValue()).toBe('placeholder-not-a-real-key')
+    // A new check of the stored key replaces what was said about the typed one.
+    await page.getByRole('button', { name: 'Refresh Monid balance' }).click()
+    await expect.poll(() => page.getByText(/The new key was not saved/).count()).toBe(0)
   })
 })

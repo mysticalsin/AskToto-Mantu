@@ -48,7 +48,9 @@ export function MonidPrepSection({
   const loadStatus = useCallback(async (): Promise<void> => {
     if (!api) return
     const next = await api.status().catch(() => null)
-    if (next) setStatus(next)
+    if (!next) return
+    setStatus(next)
+    setKeyError(null)
   }, [api])
 
   useEffect(() => {
