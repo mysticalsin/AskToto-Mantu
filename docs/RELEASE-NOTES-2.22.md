@@ -53,6 +53,12 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - On a Mac, the line about voice names says "this Mac".
 
 ## Answers
+- A question can name a saved meeting by its title, its week or its date ("last week's", "on December 16"), and its
+  notes go with the question.
+- A passing remark such as "I'm working on it" is no longer remembered as your project. A name is, as in "I'm working on
+  Project Atlas".
+- The "most recent" meeting of a person, company or deal is the one with the latest date, also when an older recording was
+  read after it. The same holds for the date on a deal in Intelligence.
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
   by your company always wins.
 - The answer to a general question is kept on this computer, encrypted, for seven days. An answer built on your meetings is
