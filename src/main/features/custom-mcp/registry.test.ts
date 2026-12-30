@@ -159,7 +159,7 @@ describe('custom MCP registry', () => {
         if (!made.ok) throw new Error('create failed')
         return made.registration.id
       }
-      const first = await add(['search_a', 'search_b'])
+      const first = await add(['search_a', 'search_b', 'search_e'])
       const second = await add(['search_c', 'search_d'])
       expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
       expect(await registry.setResearchTools(second, ['search_c'])).toMatchObject({ ok: true })
@@ -173,10 +173,10 @@ describe('custom MCP registry', () => {
 
       // A server that is off is not asked, so its ticks do not count.
       await registry.update(second, (row) => ({ ...row, state: 'disabled' }))
-      expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
-      // More than three can only come from a file of another version: one can still be taken away.
+      expect(await registry.setResearchTools(first, ['search_a', 'search_b', 'search_e'])).toMatchObject({ ok: true })
+      // Five can only come from a file of another version: one can be taken away, although four stay.
       await registry.update(second, (row) => ({ ...row, state: 'enabled' }))
-      expect(await registry.setResearchTools(first, ['search_a'])).toMatchObject({ ok: true })
+      expect(await registry.setResearchTools(first, ['search_a', 'search_b'])).toMatchObject({ ok: true })
     })
 
     it('unknown id and another scope are not found', async () => {
