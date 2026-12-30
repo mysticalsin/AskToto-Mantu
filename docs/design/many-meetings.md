@@ -19,7 +19,7 @@ tab showed only a spinner until everything was read.
   other way starts at the top.
 - **History lists again when the window comes back to the front**, so a meeting synced from another device shows up.
 - **"Upcoming"** shows the next three events of today: what is over is left out, also while History stays open, and
-  whole-day events come after the meetings with a time.
+  whole-day events come after the meetings with a time. After midnight it reads the calendar again and shows the new day.
 
 ## Rules behind it
 

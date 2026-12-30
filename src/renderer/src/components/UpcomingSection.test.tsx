@@ -68,6 +68,23 @@ describe('Upcoming in History', () => {
     expect(await shown()).toEqual(['Fabrikam check in'])
   })
 
+  it('shows the new day after midnight while History stays open', async () => {
+    const shown = await open([event('Company day', '00:00', '00:00', true)])
+    expect(await shown()).toEqual(['Company day'])
+    const tomorrow = {
+      ...event('Kick-off', '09:00', '10:00'),
+      start: '2026-11-20T09:00:00',
+      end: '2026-11-20T10:00:00'
+    }
+    vi.stubGlobal('window', {
+      toto: { getSettings: async () => ({}), calendarToday: async () => ({ ok: true, events: [tomorrow] }) }
+    })
+    vi.advanceTimersByTime(8 * 60 * 60_000)
+    expect(await shown()).toEqual(['Company day'])
+    vi.advanceTimersByTime(61 * 60_000)
+    expect(await shown()).toEqual(['Kick-off'])
+  })
+
   it('says so when the day is over', async () => {
     expect(await rows([event('Stand-up', '09:00', '09:15')])).toEqual([])
   })

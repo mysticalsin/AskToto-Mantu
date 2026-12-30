@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Calendar, RefreshCw } from 'lucide-react'
 import { InlineOrb } from './AgentStatus'
+import { localDay } from '@shared/brain-decision-labels'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 
@@ -61,15 +62,17 @@ export function UpcomingSection({ onConnectCalendar }: { onConnectCalendar?: () 
     }
   }, [])
 
-  useEffect(() => {
-    void load()
-  }, [load])
-
   const [, lookAtClock] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => lookAtClock((n) => n + 1), LOOK_AT_CLOCK_MS)
     return () => clearInterval(timer)
   }, [])
+
+  // The list is that of one day: after midnight it is read again.
+  const today = localDay()
+  useEffect(() => {
+    void load()
+  }, [load, today])
 
   const showConnect = !loading && (!res?.ok || res?.needsConsent)
   const events = res?.ok && res.events ? stillToCome(res.events, Date.now()) : []

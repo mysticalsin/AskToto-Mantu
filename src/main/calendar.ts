@@ -349,9 +349,10 @@ export async function calendarPastHistoryForBrain(
       .map(toEventWithAttendees)
       .filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
     auditLog('calendar.read', { count: events.length, scope: 'history' })
-    // The newest come first. When there are more than one answer takes, it is complete only after its oldest one.
+    // The newest come first. When there are more than one answer takes, it is complete only after its oldest one, and that
+    // one may have begun before the time that was asked for.
     const cut = data.value.length >= HISTORY_EVENTS_MAX || !!data['@odata.nextLink']
-    return { events, since: cut ? Math.min(...events.map((e) => e.startMs)) + 1 : from, until }
+    return { events, since: cut ? Math.max(from, Math.min(...events.map((e) => e.startMs)) + 1) : from, until }
   } catch {
     return null
   }

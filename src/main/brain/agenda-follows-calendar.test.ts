@@ -7,6 +7,7 @@ import { MeetingExtractionSchema } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { calendarPastHistoryForBrain } from '../calendar'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { clearRecordingInvites, pinRecordingInvite } from '../recording-invite'
 import { agendaEventId } from './agenda-match'
 import {
   enrichAgendaWithMeetingExtraction,
@@ -44,13 +45,23 @@ async function look(body: object, { ok = true, now = NOW } = {}): Promise<string
   return readAgendaMemory(s).map((r) => `${r.date} ${r.subject}`)
 }
 
-/** The meeting of that day was recorded as this event. */
-async function record(subject: string, day: string): Promise<void> {
+/** A recording of that day starts, and is booked as this event. */
+function start(subject: string, day: string): void {
+  const [startMs, endMs] = ['15:00', '16:00'].map((time) => Date.parse(`${day}T${time}:00Z`))
+  const data = { subject, startMs, endMs, allDay: false, attendees: [] }
+  const booked = { id: agendaEventId(data), data }
+  pinRecordingInvite(startMs + 120_000, { operatorName: null, attendees: [], subject, event: booked })
+}
+
+/** The meeting of that day, which was recorded as this event, is read. */
+async function read(subject: string, day: string): Promise<{ linked: boolean }> {
   const x = MeetingExtractionSchema.parse({ title24: subject, topics: ['Discount'] })
   Object.assign(x, { source_file: `${day}_1000-${subject}.md`, date: `${day}T15:02:00.000Z` })
   const booked = agendaEventId({ subject, startMs: Date.parse(`${day}T15:00:00Z`) })
-  expect(await enrichAgendaWithMeetingExtraction(s, x, { event: booked })).toEqual({ linked: true })
+  return enrichAgendaWithMeetingExtraction(s, x, { event: booked })
 }
+const record = async (subject: string, day: string): Promise<void> =>
+  expect(await read(subject, day)).toEqual({ linked: true })
 
 beforeEach(async () => {
   useStorageForTests()
@@ -62,6 +73,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  clearRecordingInvites()
   resetAgendaMemoryCacheForTests()
   useStorageForTests()
   rmSync(folder, { recursive: true, force: true })
@@ -87,6 +99,43 @@ it('keeps an event that was recorded, until it is private', async () => {
   expect(await look({ value: [madePrivate, kickOff] })).toEqual(['2026-11-20 Kick-off'])
 })
 
+it.each([
+  ['cancelled', { isCancelled: true }],
+  ['declined', { responseStatus: { response: 'declined' } }]
+])('keeps an event that was recorded when it is %s afterwards', async (_what, now) => {
+  await record('Pricing', '2026-11-25')
+  const shown = await look({ value: [event('Pricing', '2026-11-25', now), kickOff] })
+  expect(shown).toEqual(['2026-11-25 Pricing', '2026-11-20 Kick-off'])
+  expect(readAgendaMemory(s)[0].coveredTopics).toEqual(['Discount'])
+})
+
+it.each([
+  ['gone', []],
+  ['cancelled', [event('Pricing', '2026-11-25', { isCancelled: true })]]
+])('knows a recording from its start on: its event is %s before the meeting is read', async (_what, now) => {
+  start('Pricing', '2026-11-25')
+  expect(await look({ value: [...now, kickOff] })).toEqual(['2026-11-25 Pricing', '2026-11-20 Kick-off'])
+  await record('Pricing', '2026-11-25')
+  expect(readAgendaMemory(s)[0].coveredTopics).toEqual(['Discount'])
+})
+
+it('does not bring back a private event when its recording is read', async () => {
+  start('Pricing', '2026-11-25')
+  const madePrivate = event('Pricing', '2026-11-25', { sensitivity: 'private' })
+  expect(await look({ value: [madePrivate, kickOff] })).toEqual(['2026-11-20 Kick-off'])
+  expect(await read('Pricing', '2026-11-25')).toEqual({ linked: false })
+  expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Kick-off'])
+})
+
+it('keeps nothing of a private event on an open one of that name and minute', async () => {
+  await record('Pricing', '2026-11-25')
+  const open = event('Pricing', '2026-11-25', { attendees: [] })
+  const madePrivate = event('Pricing', '2026-11-25', { sensitivity: 'private' })
+  expect(await look({ value: [open, madePrivate, kickOff] })).toEqual(['2026-11-25 Pricing', '2026-11-20 Kick-off'])
+  expect(readAgendaMemory(s)[0].attendees).toEqual([])
+  expect(readAgendaMemory(s)[0].coveredTopics).toBeUndefined()
+})
+
 it('keeps what lies before the time the answer covers', async () => {
   // There are more events than one answer takes, so it says nothing about the days before its oldest one.
   const more = { '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/calendarView?$skip=1' }
@@ -96,9 +145,11 @@ it('keeps what lies before the time the answer covers', async () => {
   expect(after).toHaveLength(151)
   expect(after).toContain('2026-11-20 Kick-off')
   // Three months later the look back begins after both.
-  expect(await look({ value: [event('Review', '2027-03-01')] }, { now: Date.parse('2027-03-02T18:00:00Z') })).toContain(
-    '2026-11-20 Kick-off'
-  )
+  const later = { now: Date.parse('2027-03-02T18:00:00Z') }
+  expect(await look({ value: [event('Review', '2027-03-01')] }, later)).toContain('2026-11-20 Kick-off')
+  // That holds too when the oldest event of a cut answer began long before, and still ran on the first day looked at.
+  const leave = event('Leave', '2026-11-10', { end: { dateTime: '2026-12-20T16:00:00.0000000', timeZone: 'UTC' } })
+  expect(await look({ value: [leave], ...more }, later)).toContain('2026-11-20 Kick-off')
 })
 
 it.each([

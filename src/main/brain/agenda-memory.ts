@@ -150,13 +150,12 @@ function sanitizeEmail(raw: string | undefined | null): string | undefined {
   return email
 }
 
-function isSensitiveEvent(ev: CalendarEventWithAttendees): boolean {
-  if (ev.isCancelled === true) return true
-  const resp = typeof ev.response === 'string' ? ev.response.toLowerCase() : ''
-  if (resp === 'declined') return true
+/** Why an event does not come in: it is private, or it was cancelled or declined. */
+function keptOut(ev: CalendarEventWithAttendees): 'hidden' | 'off' | undefined {
   const sens = typeof ev.sensitivity === 'string' ? ev.sensitivity.toLowerCase() : ''
-  if (sens === 'private' || sens === 'confidential') return true
-  return false
+  if (sens === 'private' || sens === 'confidential') return 'hidden'
+  const resp = typeof ev.response === 'string' ? ev.response.toLowerCase() : ''
+  return ev.isCancelled === true || resp === 'declined' ? 'off' : undefined
 }
 
 function normalizeAttendees(raw: readonly CalendarEventWithAttendees['attendees'][number][]): AgendaMemoryAttendee[] {
@@ -198,7 +197,7 @@ function normalizeAttendees(raw: readonly CalendarEventWithAttendees['attendees'
 }
 
 function eventToRecord(ev: CalendarEventWithAttendees): AgendaMemoryRecord | null {
-  if (isSensitiveEvent(ev)) return null
+  if (keptOut(ev)) return null
   if (!Number.isFinite(ev.startMs) || !Number.isFinite(ev.endMs) || ev.startMs <= 0) return null
   const subject = cleanField(ev.subject, MAX_SUBJECT_CHARS)
   if (!subject) return null
@@ -495,19 +494,20 @@ export async function recordAgendaEvents(
 ): Promise<{ saved: number; total: number }> {
   const nowMs = opts?.nowMs ?? Date.now()
   const incoming: AgendaMemoryRecord[] = []
-  const retractedIds = new Set<string>()
+  const out = { hidden: new Set<string>(), off: new Set<string>() }
   for (const ev of events) {
-    if (isSensitiveEvent(ev)) {
-      // If a previously stored event later became private, confidential, cancelled, or declined, retract it!
+    const why = keptOut(ev)
+    if (why) {
+      // It may stand there from before.
       if (Number.isFinite(ev.startMs) && ev.startMs > 0 && typeof ev.subject === 'string' && ev.subject.trim()) {
-        if (cleanField(ev.subject, MAX_SUBJECT_CHARS)) retractedIds.add(agendaEventId(ev))
+        if (cleanField(ev.subject, MAX_SUBJECT_CHARS)) out[why].add(agendaEventId(ev))
       }
       continue
     }
     const rec = eventToRecord(ev)
     if (rec) incoming.push(rec)
   }
-  if (incoming.length === 0 && retractedIds.size === 0) {
+  if (incoming.length + out.hidden.size + out.off.size === 0) {
     const existing = loadIndexSync(s)
     return { saved: 0, total: existing?.records.length ?? 0 }
   }
@@ -520,8 +520,8 @@ export async function recordAgendaEvents(
     }
     const store = read.store
     const forgotten = forgottenPeople(store)
-    const look = { held: new Set(incoming.map((rec) => rec.id)), off: retractedIds, whole: opts?.whole }
-    const byId = new Map(stillInCalendar(store.records, look).map((rec) => [rec.id, rec]))
+    const look = { ...out, held: new Set(incoming.map((rec) => rec.id)), whole: opts?.whole }
+    const byId = new Map(stillInCalendar(store.records, look, (id) => !!bookedEvent(id)).map((rec) => [rec.id, rec]))
     for (const rawRec of incoming) {
       // Honor persisted GDPR suppression hashes so re-syncing never resurrects a forgotten person.
       const filteredAttendees = rawRec.attendees.filter((a) => !forgotten?.attendee(a))
