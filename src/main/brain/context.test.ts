@@ -858,6 +858,19 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
       expect(sent).toEqual(['2026-07-14', '2026-07-01', '2026-07-08'])
     })
 
+    it('by a date together with a company name, past the three newest of that company', async () => {
+      const days = ['2026-06-10', '2026-06-17', '2026-06-24', ...DAYS]
+      await weekly('Synthetic', days)
+      const { ingested } = readIndex(s)
+      const meetings = days.map((day) => {
+        const { sourceRootId } = ingested[fileOf(day)]!
+        return { file: fileOf(day), date: day, title: 'Synthetic', sourceRootId }
+      })
+      await writeAccount(s, 'fabrikam', AccountEntitySchema.parse({ id: 'fabrikam', name: 'Fabrikam', meetings }))
+      const { sent } = await ask('What did we decide with Fabrikam on June 17?')
+      expect(sent).toEqual(['2026-06-17', '2026-07-14', '2026-07-08'])
+    })
+
     it('not by a title made of general words alone', async () => {
       await weekly('Weekly sync')
       expect((await ask('What did we say about the weekly sync?')).sent).toEqual([])

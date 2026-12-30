@@ -144,7 +144,12 @@ export async function newestForQuestion(
   s: Settings,
   receipts: BrainIndex['ingested'],
   asked: AskedWords | undefined,
-  lookup: { names(words: string): boolean; confidential(): Promise<ReadonlySet<string>> }
+  lookup: {
+    names(words: string): boolean
+    /** The meeting files of the people, companies and deals the question named. */
+    theirs: ReadonlySet<string>
+    confidential(): Promise<ReadonlySet<string>>
+  }
 ): Promise<MeetingsForQuestion> {
   const none = { notes: [], named: false, caveat: NEWEST_MAY_BE_MISSING }
   if (asked?.inputOrigin !== 'user-typed') return none
@@ -153,8 +158,11 @@ export async function newestForQuestion(
   const recent = asksAboutRecentMeeting(asked)
   if (!days && !recent && !asksWhatHappened(words)) return none
   const namesSomeone = lookup.names(asked.routeOn || asked.prompt)
-  const byDay = Boolean(days) && !namesSomeone && looksBack(words) && new RegExp(String.raw`\b${MEETING}\b`).test(words)
-  const named = await namedMeetings(s, receipts, words, days, byDay, lookup)
+  // A named person, company or deal picks among its own meetings; a day alone has to say it is about a meeting.
+  const byDay =
+    Boolean(days) && looksBack(words) && (namesSomeone || new RegExp(String.raw`\b${MEETING}\b`).test(words))
+  const only = namesSomeone ? lookup.theirs : null
+  const named = await namedMeetings(s, receipts, words, days, byDay, only, lookup)
   // "In our last meeting, what did we plan for Monday?": the day may be the subject, so the last meeting stays first.
   if (recent && !namesSomeone && !named.titled && named.notes.length) {
     const newest = await newestMeetingNotes(s, receipts, await lookup.confidential())
@@ -195,6 +203,7 @@ async function namedMeetings(
   words: string,
   days: AskedDays | null,
   byDay: boolean,
+  only: ReadonlySet<string> | null,
   lookup: { confidential(): Promise<ReadonlySet<string>> }
 ): Promise<{ asked: boolean; titled: boolean; notes: MeetingsForQuestion['notes'] }> {
   const inDays = ownMeetings(receipts).filter((ref) => {
@@ -211,7 +220,8 @@ async function namedMeetings(
   const titled = looked.filter(
     ({ stored, title }) => titleInQuestion(title, words) || (stored && titleInQuestion(stored.title24, words))
   )
-  const chosen = titled.length ? titled : byDay ? looked : []
+  const ofTheDay = only ? looked.filter(({ ref }) => only.has(ref.file)) : looked
+  const chosen = titled.length ? titled : byDay ? ofTheDay : []
   const asked = titled.length > 0 || byDay
   const found = { asked, titled: titled.length > 0 }
   if (!chosen.length) return { ...found, notes: [] }

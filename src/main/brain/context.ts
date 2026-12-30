@@ -567,12 +567,14 @@ export async function buildBrainContextWithSources(
       caveat
     } = await newestForQuestion(s, ingestionReceipts, asked, {
       names: (words) => [personKeys, accountKeys, dealKeys].some((k) => matchedSlugs(k, tokenString(words)).length > 0),
+      theirs: new Set(sourceOwners.keys()),
       confidential: async () => (confidentialSet ??= await readConfidentialMeetingsMemo(s))
     })
     const refs = [...sourceOwners.values()]
       .flat()
       .filter((r) => sourceReferences.some((x) => x.source === r.file) && !newest.some((n) => n.ref.file === r.file))
-    lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)))
+    // A meeting the question named comes first; the newest of the named entities fill what is left of the three.
+    lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)).slice(0, Math.max(0, 3 - newest.length)))
     for (const { ref } of newest) {
       if (!sourceOwners.has(ref.file)) sourceOwners.set(ref.file, [ref])
       addSource('meeting', ref.file, ref.date)
