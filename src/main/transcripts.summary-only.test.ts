@@ -17,7 +17,6 @@ describe('enterprise-live summary-only saveMeeting', () => {
   })
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true })
-    resetMeetingMarks() // every meeting here starts at the same time
   })
 
   const meeting = (): SaveMeeting => ({
@@ -75,7 +74,8 @@ describe('enterprise-live summary-only saveMeeting', () => {
       encryptTranscripts: false,
       enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: true }
     } as Settings
-    const spoken = meeting()
+    // A meeting of its own: Métis remembers per meeting that a draft of the person's own words was written.
+    const spoken = { ...meeting(), startedAt: Date.parse('2026-09-13T21:00:00Z') }
     setMeetingMark(spoken.startedAt, { t: spoken.startedAt + 5000, note: '' })
     expect(await saveDraftTranscript(settings, { ...spoken, lines: [] })).toEqual({ status: 'disabled' })
     expect(await saveDraftTranscript(settings, spoken)).toEqual({ status: 'saved' })
