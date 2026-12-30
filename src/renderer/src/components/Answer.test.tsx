@@ -336,4 +336,19 @@ describe('Answer thinking and failures are not answer content', () => {
     expect(html).not.toContain('Retry')
     expect(html).not.toContain('Open Settings')
   })
+
+  it('offers Retry, not Settings, when the AI is rate-limited: the sentence says to wait and try again', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text=""
+        streaming={false}
+        error="Claude is rate-limited right now and no backup is configured. Add another provider in Settings → AI, or wait a moment and try again."
+        onRetry={() => {}}
+        onOpenSettings={() => {}}
+      />
+    )
+    expect(html).toContain('data-answer-status')
+    expect(html).toContain('Retry')
+    expect(html).not.toContain('Open Settings</button>')
+  })
 })

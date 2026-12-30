@@ -89,7 +89,9 @@ function describeError(error: string): { sentence: string; detail: string | null
   // Retry would ask about the same missing line: the sentence itself says what to press.
   if (error === STALE_CLAIM_MESSAGE) return { sentence: error, detail: null, fix: null, setup: true }
   // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.
-  if (/ is at its cap \(| is out of credit:| hit its usage limit| is rate-limited right now/.test(error))
+  // A rate limit passes by itself, so its sentence says to try again and the card offers that.
+  if (/ is rate-limited right now/.test(error)) return { sentence: error, detail: null, fix: 'retry', setup: true }
+  if (/ is at its cap \(| is out of credit:| hit its usage limit/.test(error))
     return { sentence: error, detail: null, fix: 'settings', setup: true }
   if (isSetupPrompt(error)) return { sentence: error, detail: null, fix: 'settings', setup: true }
   const hint = errorHint(error)
