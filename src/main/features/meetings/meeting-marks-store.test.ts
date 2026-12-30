@@ -1,6 +1,6 @@
 import fc from 'fast-check'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { buildDraftTranscriptDocument, promoteDraftTranscript } from './draft-transcript-document'
+import { buildDraftTranscriptDocument, hasOwnWords, promoteDraftTranscript } from './draft-transcript-document'
 import { buildMeetingSaveDocument, marksSection } from './meeting-save-document'
 import { ownSections } from './own-sections'
 import { meetingMarksFor, resetMeetingMarks, setMeetingMark, setMeetingNotes } from './meeting-marks-store'
@@ -18,6 +18,12 @@ describe('meeting marks store', () => {
       { t: 5000, note: 'ask about renewal' }
     ])
     expect(meetingMarksFor(300)).toEqual([])
+  })
+  it("counts the words on a marked moment as the person's own, and a bare mark not", () => {
+    setMeetingMark(400, { t: 5000, note: '' })
+    expect(hasOwnWords(400)).toBe(false)
+    setMeetingMark(400, { t: 5000, note: 'call about the budget' })
+    expect(hasOwnWords(400)).toBe(true)
   })
   it('remembers a bounded number of meetings', () => {
     for (let i = 1; i <= 20; i++) setMeetingMark(i, { t: 1000 + i, note: '' })

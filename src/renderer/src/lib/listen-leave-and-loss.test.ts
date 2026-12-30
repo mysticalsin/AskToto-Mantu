@@ -97,7 +97,15 @@ function session(install: () => Promise<{ ok: boolean; error?: string; state?: {
     host[name] = () => Promise.resolve(true)
   const controller = createListenStopController(() => host)
   const stop = () => new Promise<void>((resolve) => controller.stop(() => resolve()))
-  return { stop, committed, notes, phase, marked, controller: controller as unknown as { endStopWait?: () => boolean } }
+  return {
+    stop,
+    committed,
+    notes,
+    phase,
+    marked,
+    host,
+    controller: controller as unknown as { endStopWait?: () => boolean }
+  }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -121,6 +129,58 @@ describe('a second Start during a model-load wait', () => {
     expect(s.marked).toEqual([MISSING])
     const carried = (drain as unknown as { takeCarriedNotice?: () => string | null }).takeCarriedNotice?.()
     expect(carried).toBe(`Last meeting: ${MISSING}`)
+  })
+})
+
+describe('a meeting thrown away while Stop waits for the model', () => {
+  it.each([
+    'during the drain',
+    'with the Stop itself'
+  ])('ends at once and reports nothing missing (%s)', async (when) => {
+    const s = session(() => new Promise(() => {}))
+    const controller = s.controller as unknown as { stop: (done?: () => void, end?: 'discard') => void }
+    const stopped = new Promise<void>((resolve) => {
+      if (when === 'with the Stop itself') return controller.stop(() => resolve(), 'discard')
+      controller.stop(() => resolve())
+      setTimeout(() => controller.stop(undefined, 'discard'), 100)
+    })
+    await Promise.race([stopped, new Promise((_, no) => setTimeout(() => no(new Error('still waiting')), 2_000))])
+    expect(s.phase.current.error).toBeNull()
+    expect(s.marked).toEqual([])
+    expect(drain.takeCarriedNotice()).toBeNull()
+  })
+})
+
+describe('a meeting thrown away while a window is still decoding', () => {
+  // A reply of the Whisper worker names no meeting: the next one would take it for its own.
+  it.each([
+    ['ends', 'a decode in flight', true, 1],
+    ['keeps', 'nothing decoding', false, 0]
+  ])('%s the Whisper worker with %s', async (_what, _with, decoding, ended) => {
+    const s = session(() => new Promise(() => {}))
+    const terminate = vi.fn()
+    const worker = s.host.workerRef as { current: unknown }
+    worker.current = { terminate }
+    ;(s.host.busy as { current: boolean }).current = decoding
+    const controller = s.controller as unknown as { stop: (done: () => void, end: 'discard') => void }
+    await new Promise<void>((resolve) => controller.stop(() => resolve(), 'discard'))
+    expect(terminate).toHaveBeenCalledTimes(ended)
+    expect(worker.current === null).toBe(decoding)
+  })
+})
+
+describe('an objection heard while the model is still loading', () => {
+  it.each(['with the Stop itself', 'during the drain'])('promises no save while it finishes (%s)', async (when) => {
+    const s = session(() => new Promise(() => {}))
+    const controller = s.controller as unknown as {
+      stop: (done?: () => void, end?: 'objected') => void
+      endStopWait: () => boolean
+    }
+    if (when === 'during the drain') controller.stop()
+    controller.stop(undefined, 'objected')
+    await new Promise((r) => setTimeout(r, 100))
+    expect(s.phase.current.error).not.toBe(drain.FINISHING_MSG)
+    expect(controller.endStopWait()).toBe(true) // still waiting for the words
   })
 })
 

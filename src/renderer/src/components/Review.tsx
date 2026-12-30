@@ -329,7 +329,7 @@ export const Review = memo(function Review({
   const recapText = withSavedOwners(shownRecap, savedRecap) // owners the file gained once the voices were named
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
-  const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting)
+  const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting, !!savedPath)
   const coldCallShowsEmpty =
     modeBlockSelected(mode, 'cold-call') &&
     !!coldCall &&

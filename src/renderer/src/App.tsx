@@ -137,7 +137,7 @@ export function meetingSaveIsRedundant(
   savedId: string,
   claimed: ReadonlySet<string>
 ): boolean {
-  return (!lineCount && !meetingNotes.of(Number(id)).length) || savedId === id || claimed.has(id)
+  return (!lineCount && !meetingNotes.hasOwnWords(Number(id))) || savedId === id || claimed.has(id)
 }
 
 export { saveFailureReason }
@@ -569,8 +569,7 @@ export function App(): JSX.Element {
     if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return
     const lines = [...listen.getLines()]
     const action = recapPersistAction(a, liveRecapTargetRef.current, id)
-    // Same redundancy + in-flight guards as the auto-save effect — without them a double-click (or a
-    // Save tapped while autosave is mid-IPC) writes the meeting twice under two paths.
+    // The auto-save's guards: without them a double-click, or Save during an autosave, writes the meeting twice.
     if (saveError && savedRef.current !== id && claimedSavesRef.current.has(id)) {
       meetingSaveRetry.leaveMeeting() // Save means now: drop the backoff that holds the claim
       if (await savingPromiseRef.current) return
@@ -1020,8 +1019,7 @@ export function App(): JSX.Element {
       meetingPauseRef.current = freshMeetingPauseClock()
       savedRef.current = ''
       setSavedPath(null)
-      savingPromiseRef.current = null // this meeting hasn't autosaved yet — don't let a PRIOR meeting's
-      // already-settled save promise be read as if it belonged to this one (see its own declaration comment).
+      savingPromiseRef.current = null // a PRIOR meeting's settled save is never read as this one's
       setSaveError(null)
       setSaveAttempts(0)
       setSaveGaveUp(false)
@@ -1117,7 +1115,7 @@ export function App(): JSX.Element {
     const tx = listen.text()
     if (!tx.trim()) {
       setRecapSkipped(false)
-      if (meetingNotes.of(meetingStartRef.current).length)
+      if (meetingNotes.hasOwnWords(meetingStartRef.current))
         void saveLiveMeetingNowRef.current?.([], meetingStartRef.current, '')
       return
     }
@@ -1218,6 +1216,7 @@ export function App(): JSX.Element {
     ask.cancel()
     suggest.clear()
     advanceMeetingSession(meetingSessionRef, 'hand-off')
+    meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() } // "Keep" saves this length
     // Require a fresh consent process before any future recording session may start.
     const managedConsent = latestSettingsRef.current?.managedKeys?.includes('recordingConsent')
     void patch({
@@ -1234,16 +1233,17 @@ export function App(): JSX.Element {
     firedRef: objectionStopFiredRef,
     stopped: consentObjectionStopped,
     setStopped: setConsentObjectionStopped,
-    onStopping: () => (startWatchdog.disarm(), stoppingForObjection()),
+    onStopping: () => (startWatchdog.disarm(), setCollapsed(false), stoppingForObjection()),
     onStopped: useCallback(() => {
       advanceMeetingSession(meetingSessionRef, 'drained')
       setView('answer')
       setCollapsed(false)
     }, [setView]),
     onKeep: () => {
-      void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')
       lastQuestion.pin() // nothing runs here: this drops the question of an earlier Stop
       setView('review')
+      advanceMeetingSession(meetingSessionRef, 'keep') // from here on an ordinary stopped meeting
+      maybeFireRecap() // saved and summarised the way Stop does it
     }
   })
   // A start that began elsewhere clears the stale rights notice.
@@ -1368,7 +1368,7 @@ export function App(): JSX.Element {
       }
       if (discardedMeetingRef.current === ownerId) return
       const lines = retiring ? retiring.readLines() : [...listen.getLines()]
-      if (!lines.length && !meetingNotes.of(started).length) {
+      if (!lines.length && !meetingNotes.hasOwnWords(started)) {
         const pendingPath = savingPromiseRef.current ? await savingPromiseRef.current : null
         if (!pendingPath) await preserveDraft()
         return
@@ -1541,11 +1541,12 @@ export function App(): JSX.Element {
     if (!unsavedOutsideReview && !wasListening) meetingStartRef.current = nextMeetingStart(meetingStartRef.current)
     const resetOwner = meetingStartRef.current
     if (wasListening) {
+      const drop = discardedMeetingRef.current === ownerKey && 'discard' // thrown away: nobody waits for its words
       listen.stop(() => {
         if (persistsOnExit) void persistLiveMeetingOnExitRef.current?.(recapSnapshot, undefined, retiring)
         // Clear only the transcript this reset retired, never a meeting that began while it drained.
         if (meetingStartRef.current === resetOwner) listen.clear()
-      })
+      }, drop)
     }
     retireSpeculativeMeeting()
     meetingPauseRef.current = wasListening
@@ -1599,9 +1600,8 @@ export function App(): JSX.Element {
     const setDiscardError = (message: string | null): void => {
       if (String(meetingStartRef.current) === ownerId) setSaveError(message)
     }
-    // An autosave triggered by the recap settling (the effect above) can still be in flight here — there's
-    // no "saving" indicator on screen, so a click landing in that window used to read savedPath as still
-    // null, skip the delete branch entirely, and let the save land moments later anyway. Await it so the
+    // An autosave triggered by the recap settling (the effect above) can still be in flight here, with nothing on
+    // screen to say so: reading savedPath now would skip the delete and let that save land anyway. Await it, so the
     // decision below always reads the FINAL outcome instead of a stale null.
     try {
       const inFlightPath = savingPromiseRef.current ? await savingPromiseRef.current : null

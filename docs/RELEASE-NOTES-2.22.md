@@ -5,6 +5,13 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- Words typed on a marked moment are kept like scratchpad notes, also when nothing was transcribed. The page after Stop
+  then says that your notes are saved.
+- "Keep, it was not about the recording" saves the meeting and writes its summary, as Stop does.
+- After an objection, Métis says at once that recording stopped, and no longer says that the meeting will be saved while
+  it finishes.
+- A recording thrown away by an objection (button or meeting chat), or by Disregard while the transcript was still
+  finishing, no longer comes back after a restart, and the rest of its audio is not transcribed.
 - "Draft with AI": the subject line the AI writes is now the subject of the Outlook draft and of the mail Métis opens, and
   it is no longer repeated in the body or in what Copy puts on the clipboard.
 - "Record" on the "Record this call?" card, "Start Listen" on the pre-meeting card and "Start listening" under Settings,

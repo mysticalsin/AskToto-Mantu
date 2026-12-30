@@ -68,6 +68,12 @@ describe('meeting session', () => {
     expect(canStop(run(['start', 'stop', 'drained', 'leave', 'start']))).toBe(true)
   })
 
+  it('a meeting kept after an objection is owed its summary like any stopped one', () => {
+    const kept = run(['start', 'hand-off', 'drained', 'keep'])
+    expect(drainAction(kept)).toBe('recap')
+    expect(meetingSessionNext(kept, 'drained').phase).toBe('review')
+  })
+
   it('drained is a no-op outside a stopping session', () => {
     for (const events of [[], ['start'], ['start', 'stop', 'drained']] as const) {
       const session = run([...events])

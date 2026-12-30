@@ -1,4 +1,5 @@
 import { cleanScratchNote, NOTES_MAX, type MeetingNotesSet } from '@shared/meeting-marks'
+import { liveMeetingMarks } from './meeting-marks-live'
 
 /**
  * The scratchpad of this window. A note belongs to the meeting that runs when it is written, keyed by its `startedAt`;
@@ -54,6 +55,12 @@ export const meetingNotes = {
   get: (): MeetingNotes => pad,
   /** The notes written in a meeting, also after the pad is emptied. */
   of: (startedAt: number): readonly string[] => kept.get(startedAt) ?? [],
+  /**
+   * Whether the person wrote anything in a meeting: a note, or words on a marked moment. That alone makes a draft and
+   * a saved meeting. A mark without words does not.
+   */
+  hasOwnWords: (startedAt: number): boolean =>
+    meetingNotes.of(startedAt).length > 0 || liveMeetingMarks.forMeeting(startedAt).some((mark) => mark.note !== ''),
   subscribe(listener: () => void): () => void {
     listeners.add(listener)
     return () => {
