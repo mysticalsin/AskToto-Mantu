@@ -69,7 +69,7 @@ export function DecisionsSection({
       ) : (
         <>
           {summary.decided === 0 ? (
-            <EmptyNote>No decisions recorded for this customer yet. Record one from the deal in Métis: Brain, deal, Record decision.</EmptyNote>
+            <EmptyNote>No decisions recorded for this customer yet. Record one in Métis: History, Intelligence, then Record decision on the deal.</EmptyNote>
           ) : (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
               <StatTile label="Decided" value={summary.decided} />

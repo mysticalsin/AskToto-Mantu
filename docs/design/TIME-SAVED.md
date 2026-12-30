@@ -56,6 +56,9 @@ The older meeting write-up model (`src/shared/time-saved.ts`, adjustable ratio) 
 line: "from meeting notes". It is also an estimate. The event log is the primary figure because it
 is tied to real events, not an invented share of meeting length.
 
+Its minimum and maximum per meeting move each other, so the minimum stays at or below the maximum, and a line under the
+sliders says so.
+
 ## Event shape
 
 ```

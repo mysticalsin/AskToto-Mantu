@@ -24,6 +24,9 @@ Newest meeting first, up to three at once (one with a local model), paused while
 
 The same letters, digits and `& + #` in any script, plus the same legal form in any spelling, is one record. A different or missing legal form is only suggested, in Accounts: "Same company? Acme / Acme Inc." with Merge and Keep apart. Merge is the journaled merge, with Undo while the app stays open (afterwards from the record page in Métis). Undo puts both records back, and the company name on every deal and person the merge renamed. It is refused when the merged record changed since: an edit, a mark or a newly read meeting.
 
+The full dashboard draws one dot for each company and deal record. Its graph engine never merges two of them by a similar name. A group on
+Relationships is named by its most connected account, else its most connected dot.
+
 The promises of a merged or renamed person carry the kept name, and Undo puts the earlier one back. Where another person goes by the earlier name too, only the promises on the renamed or kept person's own record change. A rename to a name another
 person, account or deal already has is refused on the record page: "Another person already has that name. Use "Merge into
 another person" to join them."
@@ -34,6 +37,7 @@ another person" to join them."
 |---|---|
 | Win likelihood nobody reviewed | "Good (unconfirmed)" with the existing Accept control; no colour, no chart count |
 | Stage not stated | "Stage unknown" |
+| Account cadence with under 30 days since the first meeting | The number of meetings, and "a monthly rate needs 30 days of history" |
 | Band, amount or date evidence not found in the transcript | The value stays, without the quote |
 | Unread backlog | Counts every unread meeting, although the list stops at the newest 200 |
 | Paraphrase | Plain text, no quote marks. "Quoted evidence" only when every item has a quote |

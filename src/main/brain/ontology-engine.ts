@@ -395,40 +395,6 @@ export function getCachedCompiledOntology(partitionKey: string): CompiledOntolog
 
 // ── JS Parity Fallback (when Rust binary is absent in unit tests / stripped environments) ──────
 
-const CORP_SUFFIXES = new Set([
-  'inc',
-  'incorporated',
-  'llc',
-  'ltd',
-  'limited',
-  'corp',
-  'corporation',
-  'co',
-  'company',
-  'sas',
-  'sarl',
-  'sa',
-  'gmbh',
-  'ag',
-  'plc',
-  'bv',
-  'nv',
-  'srl',
-  'spa',
-  'pty',
-  'group',
-  'holdings'
-])
-
-function stripCorpWordsJs(norm: string, stripCorp: boolean): string {
-  const words = norm.split(/\s+/).filter(Boolean)
-  if (stripCorp) {
-    while (words.length > 1 && CORP_SUFFIXES.has(words[words.length - 1])) {
-      words.pop()
-    }
-  }
-  return words.join(' ')
-}
 const ANTISYMMETRIC = new Set([
   'has_component',
   'builds',
@@ -445,7 +411,8 @@ const ANTISYMMETRIC = new Set([
   'reports_to',
   'reports-to'
 ])
-const PROTECTED_KINDS = new Set(['timestamp', 'subject', 'meeting', 'date'])
+// Companies and deals are one record only when the store says so (brain/company-name.ts), never by a similar name.
+const PROTECTED_KINDS = new Set(['timestamp', 'subject', 'meeting', 'date', 'account', 'organization', 'deal'])
 const CONF_RANK: Record<string, number> = { EXTRACTED: 3, INFERRED: 2, AMBIGUOUS: 1 }
 
 function normNameJs(raw: string): string {
@@ -559,8 +526,7 @@ export function compileOntologyJsFallback(payload: OntologyCompilePayload): Comp
   const aliasSets = nodes.map((n, i) => new Set([normLabels[i], ...n.aliases.map(normNameJs)].filter(Boolean)))
   const clusterSim = new Map<number, number>()
 
-  for (const [kind, idxs] of byKind) {
-    const stripCorp = kind === 'account' || kind === 'organization'
+  for (const idxs of byKind.values()) {
     for (let a = 0; a < idxs.length; a++) {
       const i = idxs[a]
       for (let b = a + 1; b < idxs.length; b++) {
@@ -573,21 +539,17 @@ export function compileOntologyJsFallback(payload: OntologyCompilePayload): Comp
           }
         }
         if (sim === 0) {
-          const la = stripCorpWordsJs(normLabels[i], stripCorp)
-          const lb = stripCorpWordsJs(normLabels[j], stripCorp)
-          if (stripCorp && la && la === lb) {
-            sim = 1
-          } else {
-            const wa = new Set(la.split(/\s+/).filter(Boolean))
-            const wb = new Set(lb.split(/\s+/).filter(Boolean))
-            const subset =
-              wa.size >= 2 && wb.size >= 2 && ([...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w)))
-            if (!subset) continue
-            const s = trigramCosineJs(normLabels[i], normLabels[j])
-            const ratio = Math.min(la.length, lb.length) / Math.max(1, Math.max(la.length, lb.length))
-            if (s >= threshold || (ratio >= 0.72 && s >= 0.78)) sim = s
-            else continue
-          }
+          const la = normLabels[i]
+          const lb = normLabels[j]
+          const wa = new Set(la.split(/\s+/).filter(Boolean))
+          const wb = new Set(lb.split(/\s+/).filter(Boolean))
+          const subset =
+            wa.size >= 2 && wb.size >= 2 && ([...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w)))
+          if (!subset) continue
+          const s = trigramCosineJs(la, lb)
+          const ratio = Math.min(la.length, lb.length) / Math.max(1, Math.max(la.length, lb.length))
+          if (s >= threshold || (ratio >= 0.72 && s >= 0.78)) sim = s
+          else continue
         }
         const ra = find(i)
         const rb = find(j)

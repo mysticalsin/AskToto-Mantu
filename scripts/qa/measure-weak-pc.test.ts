@@ -198,18 +198,21 @@ port.on('message', (e) => setTimeout(() => port.postMessage({ type: 'result', id
 port.emit('message', { data: { type: 'warmup', id: 1 } })
 port.emit('message', { data: { type: 'transcribe', id: 2, files: { kind: 'whisper' }, pcm: new ArrayBuffer(16000 * 4 * 2) } })
 port.emit('message', { data: { type: 'transcribe', id: 3, files: {}, pcm: new ArrayBuffer(16000 * 4) } })
-port.emit('message', { data: { type: 'transcribe', id: 4, pcm: new ArrayBuffer(16000 * 4) } })
+port.emit('message', { data: { type: 'transcribe', id: 4, pcm: new ArrayBuffer(16000 * 2) } })
 setTimeout(() => process.stdout.write('1'), 200)`
     run(code, { METIS_QA_WEAK_PC: '2,4,1.5', METIS_QA_WEAK_PC_LOG: log })
     const rows = readFileSync(log, 'utf8')
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
-    const windows = rows.filter((row) => row.kind === 'decode')
-    expect(windows).toHaveLength(3)
-    expect(windows[0].audioMs).toBe(2000)
+    // The rows are written without waiting for each other, so they land in any order.
+    const windows = rows.filter((row) => row.kind === 'decode').sort((a, b) => b.audioMs - a.audioMs)
+    expect(windows.map((row) => [row.audioMs, row.engine])).toEqual([
+      [2000, 'whisper'],
+      [1000, 'parakeet'],
+      [500, 'whisper']
+    ])
     expect(windows[0].busyMs).toBeGreaterThanOrEqual(20)
-    expect(windows.map((row) => row.engine)).toEqual(['whisper', 'parakeet', 'whisper'])
     for (const row of windows) expect(Math.abs(Date.now() - row.endedAt)).toBeLessThan(60_000)
   })
 

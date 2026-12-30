@@ -26,6 +26,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
+- Today's Digest counts the words said in each meeting. It showed 0 for every meeting. It opens only the meetings of
+  the day asked for, so an older day shows its meetings too, and a meeting that cannot be opened just now says "not
+  read".
 - An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
 - A file that is not a recording is named as that when you pick it, and the other files still import.
 - The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
@@ -53,6 +56,15 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
 - Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
+- A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
+  read that way stays Internal until you change its call type in History, which reads it again.
+- The full dashboard shows each date as your own calendar day, also for an evening meeting.
+- An account page no longer lists somebody who has since moved to another company.
+- An account without decisions names the real place where one is recorded.
+- Numbers shows a monthly meeting rate for an account only after 30 days of history, and the count before that.
+- Relationships names each group by its most connected account, so groups can be told apart.
+- Time saved: the smallest and the largest time per meeting can no longer contradict each other.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from

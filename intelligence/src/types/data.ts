@@ -290,6 +290,8 @@ export interface Reason {
 export interface Account {
   slug: string
   name: string
+  /** Older or other spellings of the same company. */
+  aliases?: string[]
   sector: string
   strategic: boolean
   win_reasons: Reason[]
