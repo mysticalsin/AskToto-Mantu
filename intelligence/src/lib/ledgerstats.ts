@@ -11,6 +11,8 @@
  * neither kept nor broken is genuinely open rather than one the user already struck out.
  */
 
+import { dayOf } from './dates'
+
 export interface CommitmentLike {
   status?: string
   date?: string
@@ -82,7 +84,7 @@ export function agingBuckets<T extends CommitmentLike>(commitments: T[], now: nu
   for (const row of commitments) {
     const status = (row.status ?? 'open').toLowerCase()
     if (status !== 'open') continue
-    const t = row.date ? parseDateUTC(row.date) : null
+    const t = row.date ? parseDateUTC(dayOf(row.date)) : null
     if (t === null) {
       undated.push(row)
       continue

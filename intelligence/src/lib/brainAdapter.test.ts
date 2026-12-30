@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { brainToDashboard, type BrainRead } from './brainAdapter.ts'
 import { slug } from './slug.ts'
+import { daysSince, shortDate } from './dates.ts'
+import { accountCadence } from './momentum.ts'
+import { lastMet } from './today.ts'
 
 /**
  * Synthetic BrainRead fixture exercising every corner brainAdapter.ts touches: 2 accounts, 3 people,
@@ -832,5 +835,36 @@ describe('brainToDashboard — per-meeting transcript and note signal', () => {
     expect(empty.wordCount).toBeUndefined()
     expect(empty.note).toBeUndefined()
     expect(empty.hasTranscript).toBeUndefined()
+  })
+})
+
+describe('brainToDashboard — an evening meeting keeps its own day', () => {
+  it('shows the local day everywhere for a meeting saved after midnight UTC', () => {
+    const before = process.env.TZ
+    process.env.TZ = 'America/Sao_Paulo'
+    try {
+      // 29 Dec 01:00 UTC is 28 Dec 22:00 where this person is.
+      const meetings = [{ file: 'late.md', date: '2026-12-29T01:00:00.000Z', title: 'Late call' }]
+      const data = brainToDashboard({
+        index: { warnings: [], ingested: { 'late.md': { at: 1, ok: true } } },
+        graph: { nodes: [{ id: 'account:northwind', type: 'account', label: 'Northwind' }], edges: [] },
+        accounts: [{ name: 'Northwind', sector: 'technology', meetings }],
+        people: [{ name: 'Nadia Haddad', account: 'Northwind', meetings }],
+        deals: [{ name: 'Northwind deal', account: 'Northwind', meetings }],
+        meetings: [{ source_file: 'late.md', date: meetings[0].date, title24: 'Late call' }]
+      } as unknown as BrainRead)
+      expect(shortDate(data.meetings_feed[0].date, '2026-12-28')).toBe('28 Dec')
+      expect(shortDate(data.account_graph.nodes[0].last_touch, '2026-12-28')).toBe('28 Dec')
+      expect(shortDate(data.accounts[0].meetings?.[0]?.date, '2026-12-28')).toBe('28 Dec')
+      expect(shortDate(lastMet(data.deals[0]), '2026-12-28')).toBe('28 Dec')
+      expect(daysSince(data.people[0].meetings?.[0]?.date, '2026-12-28')).toBe(0)
+      // The evening it was held, it is today: nothing is a day old or a day ahead.
+      const evening = Date.parse('2026-12-29T02:00:00.000Z')
+      const cadence = accountCadence([{ account: 'Northwind', date: meetings[0].date }], evening)
+      expect([cadence[0].lastDate, cadence[0].daysSinceLast]).toEqual(['2026-12-28', 0])
+    } finally {
+      if (before === undefined) delete process.env.TZ
+      else process.env.TZ = before
+    }
   })
 })

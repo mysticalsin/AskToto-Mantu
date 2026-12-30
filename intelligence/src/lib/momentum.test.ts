@@ -103,7 +103,7 @@ describe('rollingAverage', () => {
 
 describe('accountCadence', () => {
   // now = Sun 2026-03-01 (2026 is not a leap year: Jan has 31 days, Feb has 28).
-  const now = Date.UTC(2026, 2, 1, 0, 0, 0)
+  const now = Date.UTC(2026, 2, 1, 12, 0, 0)
 
   it('computes count, lastDate, daysSinceLast and a full-tenure meetingsPerMonth, sorted stalest-first', () => {
     const meetings: MeetingLike[] = [
