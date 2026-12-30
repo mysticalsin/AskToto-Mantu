@@ -8,7 +8,7 @@ const POINTER = 'pointer'
 
 type ListDisplays = () => Promise<DisplayChoices | null>
 
-/** The "Show Métis on" picker: where the pointer is (default) or one of the connected displays, named as the OS names them. */
+/** The "Show Métis on" picker: the screen the mouse is on (default) or one of the connected displays, named as the OS names them. */
 export function ShowOnDisplay(props: {
   value: DisplayPref | null
   locked: boolean
@@ -49,7 +49,7 @@ export function ShowOnDisplay(props: {
           props.onChange(picked ? picked.pref : null)
         }}
       >
-        <option value={POINTER}>Where my pointer is</option>
+        <option value={POINTER}>Whichever screen my mouse is on</option>
         {options.map((o) => (
           <option key={o.id} value={String(o.id)}>
             {o.name} ({o.detail})
@@ -59,6 +59,11 @@ export function ShowOnDisplay(props: {
           <option value={String(saved.id)}>{saved.label || 'Saved display'} (not connected)</option>
         ) : null}
       </select>
+      {saved === null && !choices?.fallback ? (
+        <p className="mt-1 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          Métis follows your mouse from one screen to another. Pick a screen to keep it there.
+        </p>
+      ) : null}
       {choices?.fallback ? (
         <p className="mt-1 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
           That display is not connected, so Métis is on the one your pointer is on. It moves back when the display

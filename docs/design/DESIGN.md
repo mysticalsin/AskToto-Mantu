@@ -86,6 +86,9 @@ CLI install, CLI session). R17 (vault last4) is Operator. Do not implement `#key
    gutter, so no opaque rectangle shows behind it. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
    Hide 8×2. Never Island peek. Never the live 880×325 Cmd+, crush. Closing Settings
    `leaveSettingsSurface` then parks. Identity pass lives here ([`IDENTITY-CARD.md`](IDENTITY-CARD.md)).
+   Appearance says in words what a control changes: the see-through slider changes the background, not
+   the text (History, Summary and Commitments stay dark), and "Show Métis on" offers "Whichever screen
+   my mouse is on", which follows the mouse, or one named screen.
 4. **Review / recap** — drops below the bar in the same Panel shell as History / Agenda / Brain.
    Must **fit or scroll**. Never clip. `Panel` is the one overflow-y scroller (`html`/`body`/`#root`
    stay hidden). Cap is screen-derived (`panelMaxHeight`), never `vh` / `innerHeight`: leave room for

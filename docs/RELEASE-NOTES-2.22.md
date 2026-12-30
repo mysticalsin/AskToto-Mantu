@@ -319,6 +319,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A command-line tool installed while Métis is open, such as the Dust CLI, shows as installed when you come back to Métis.
 - The small globe you put against an edge of the screen comes back to that very spot after you open and fold the bar.
 - The button that folds the bar now says that it shrinks Métis to a small globe, and that a click on the globe opens it again.
+- Settings now says what the see-through slider changes (the background, not the text), and the screen choice reads "Whichever screen my mouse is on".
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
