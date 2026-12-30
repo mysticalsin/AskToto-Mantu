@@ -40,9 +40,12 @@ The job "Windows package" builds the installer and then uses it. It runs for pul
 Every step starts the app at normal priority, as a click does. GitHub runs its own steps below that and a child inherits
 it; the weak PC step fails when the app did not get normal priority.
 
-The weak PC step waits for the speech model that belongs to the PC before it presses Start, and the report names the
-engine that ran. With the full installer, a meeting that starts before this model is there runs on Parakeet, which the
-installer carries. On such a PC that takes about 0.4 GB more memory, so its figures must not be compared with the others.
+The weak PC step waits for the speech model that belongs to the PC before it presses Start, for three minutes at most;
+when the model is still missing then, the report says so. It names the engine that ran in the meeting. With the full
+installer, a meeting that starts before this model is there runs on Parakeet, which the installer carries. On such a PC
+that takes about 0.4 GB more memory, so its figures must not be compared with the others. Once a meeting is saved, the full
+installer listens to its recording a second time with Parakeet. The report shows that work apart: W1 holds only the meeting
+(reports up to 2026-12-29 counted both).
 
 The walk and the long use run only when the workflow is started by hand. This leaves the Mac out and takes 65 to 110
 minutes:

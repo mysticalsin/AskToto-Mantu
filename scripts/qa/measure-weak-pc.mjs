@@ -127,21 +127,34 @@ export function decodeMetric(rows, speechSeconds) {
   }
 }
 
-/** The speech engines that decoded, as the helper got them: the setting only says which one was asked for. */
-export function enginesThatRan(rows) {
-  const engines = new Set(rows.filter((row) => row.kind === 'decode').map((row) => row.engine))
-  return [...engines].join(' and ') || 'none'
+/** The decode rows of the meeting, and those of the second listen a full installer does once the meeting is saved. What
+ *  ended before Start is neither: the app can time its speech engine then. */
+export function decodesOfMeeting(rows, startedAt, savedAt = Infinity) {
+  const since = rows.filter((row) => row.kind === 'decode' && row.endedAt > startedAt)
+  return { live: since.filter((row) => row.endedAt <= savedAt), later: since.filter((row) => row.endedAt > savedAt) }
+}
+
+/** The engines as the speech helper got them, since the setting only says which one was asked for, and their time. */
+export function decodeSummary(rows) {
+  const busy = rows.reduce((sum, row) => sum + row.busyMs, 0)
+  return {
+    engine: [...new Set(rows.map((row) => row.engine))].join(' and ') || 'none',
+    windows: rows.length,
+    busySeconds: Math.round(busy / 100) / 10
+  }
 }
 
 /** A meeting that starts before the PC's own speech model is there runs on the one a full installer carries, with other
  *  figures. So the measurement waits for the model a person's PC has from its second minute on. */
-export async function waitForOwnModel(page, limitMs = 180_000) {
+export async function waitForOwnModel(page, app, limitMs = 180_000) {
   const from = Date.now()
-  const ready = await page.until('window.toto.whisperTierState().then((state) => state.ready)', limitMs).then(
-    () => true,
-    () => false
-  )
-  return { ready, seconds: Math.round((Date.now() - from) / 100) / 10 }
+  let state = null
+  while (!state?.ready && !app.exited() && Date.now() - from < limitMs) {
+    if (state) await sleep(500)
+    state = (await page.evaluate('window.toto.whisperTierState()').catch(() => null)) ?? {}
+  }
+  const seconds = Math.round((Date.now() - from) / 100) / 10
+  return { ready: !!state?.ready, seconds, ...(state?.error ? { error: state.error } : {}) }
 }
 
 /** W4: the peak sample's memory, summed for each kind of process. */
@@ -297,15 +310,18 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     facts.limits = mainSawShim ? limitsProblem(probe, LIMITS.affinity) : 'the shim did not run in the app'
     details.probe = probe
     details.asrEngine = await page.evaluate('window.toto.getSettings().then((s) => s.asrEngine)')
-    const own = (details.ownModel = await waitForOwnModel(page))
-    if (!own.ready)
-      note(`the PC's own speech model was not there after ${own.seconds} s, so the figures are of another one`)
+    // Whisper is what the app gives a weak PC. With another engine this model would never come.
+    if (details.asrEngine === 'whisper') {
+      const own = (details.ownModel = await waitForOwnModel(page, app))
+      if (!own.ready)
+        note(`the PC's own speech model was not there at Start, ${own.seconds} s waited ${own.error ?? ''}`)
+    }
     await sleep(5000)
     const downloads = () => folderBytes(join(profile, 'whisper-sherpa'))
     details.speechBytesDownloadedAtStart = downloads()
 
     await page.evaluate(FREEZE_PROBE)
-    const startedAt = Date.now()
+    const startedAt = (details.startedAt = Date.now())
     if (!(await click(page, BAR))) throw new Error('the Start listening button could not be clicked')
     // A slow start shows the button late, and a notice can still move it: pressed until the transcript is open.
     details.transcriptPresses = 0
@@ -365,7 +381,8 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       if (!saved.length) await sleep(1000)
     }
     if (saved.length) {
-      details.savedAfterStopSeconds = (Date.now() - stoppedAt) / 1000
+      details.savedAt = Date.now()
+      details.savedAfterStopSeconds = (details.savedAt - stoppedAt) / 1000
       // Let the last windows be written before reading back.
       await sleep(5000)
       const meeting = await page.evaluate(`window.toto.recallRead(${JSON.stringify(saved[0].file)})`)
@@ -460,13 +477,10 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       : []
     details.profiles = rows.filter((row) => row.kind === 'profile').slice(0, 80)
     details.decodeRows = rows.filter((row) => row.kind === 'decode')
-    const busy = details.decodeRows.reduce((sum, row) => sum + row.busyMs, 0)
-    details.decode = {
-      engine: enginesThatRan(rows),
-      windows: details.decodeRows.length,
-      busySeconds: Math.round(busy / 100) / 10
-    }
-    metrics.W1 = decodeMetric(rows, speech.speechSeconds)
+    const { live, later } = decodesOfMeeting(rows, details.startedAt, details.savedAt)
+    details.decode = decodeSummary(live)
+    details.secondListen = decodeSummary(later)
+    metrics.W1 = decodeMetric(live, speech.speechSeconds)
     if (details.freezeMs) {
       const { endedAt, secondsAfterStart } = details.freezeMs
       const names = namesOfFreeze(details.profiles, endedAt, metrics.W6.value)
@@ -502,6 +516,10 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       `the other side (the same recording, as computer sound), for information: ` +
         `${normaliseWords(details.otherSide.text).length} words saved, word error rate ${details.otherSide.score.wer}`
     )
+  }
+  if (details.secondListen?.windows) {
+    const { engine, windows, busySeconds } = details.secondListen
+    note(`after the meeting it was heard once more, engine ${engine}: ${windows} windows, ${busySeconds} s, not in W1`)
   }
   note(
     `speech model downloaded by the app: ${details.speechBytesDownloadedAtStart ?? '?'} bytes at Start, ` +

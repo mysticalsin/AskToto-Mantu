@@ -51,10 +51,11 @@ if (spec) {
               const data = event?.data ?? event
               if (data?.type === 'transcribe' && data.pcm) {
                 // 16 kHz Float32 mono. The model files of Whisper and Cohere carry their kind, those of Parakeet none.
+                // The helper for imports is sent no files: it only runs Whisper.
                 waiting.set(data.id, {
                   at: performance.now(),
                   audioMs: data.pcm.byteLength / 4 / 16,
-                  engine: data.files?.kind ?? 'parakeet'
+                  engine: data.files ? (data.files.kind ?? 'parakeet') : 'whisper'
                 })
               }
               return listener(event)
@@ -70,7 +71,8 @@ if (spec) {
           kind: 'decode',
           engine: request.engine,
           audioMs: request.audioMs,
-          busyMs: now - Math.max(request.at, lastReply)
+          busyMs: now - Math.max(request.at, lastReply),
+          endedAt: Date.now()
         })
         lastReply = now
       }
