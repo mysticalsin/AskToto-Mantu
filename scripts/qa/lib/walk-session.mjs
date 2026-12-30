@@ -126,15 +126,23 @@ export const aimAt = (label, nth = 0) => `(() => {
   return [r.x + r.width / 2, r.y + r.height / 2]
 })()`
 
+/** Where a button is now, as a text. It only looks: no scrolling, and no note about the next click. */
+export const placeOf = (label, nth = 0) => `(() => {
+  const r = ${shown(label)}[${nth}]?.getBoundingClientRect()
+  return r ? Math.round(r.x) + ',' + Math.round(r.y) : null
+})()`
+
 /**
- * Presses, and presses again when the button had moved away before the click arrived, as a person would. Gives how often
- * it had. When the button still stood there, the press is never repeated: if the app does nothing then, or something
- * lies over the button, that is the app's fault and must show.
+ * Presses, and presses again when the button had moved away before the click arrived. As a person would, it first waits
+ * until the button stands still: a summary being written pushes the buttons under it down for seconds. Gives how often
+ * it had moved. When the button still stood there, the press is never repeated: if the app does nothing then, or
+ * something lies over the button, that is the app's fault and must show.
  */
-export async function pressWhereItIs(label, pressOnce, moved) {
+export async function pressWhereItIs(label, pressOnce, moved, standsStill) {
   for (let misses = 0; misses < 3; misses++) {
     await pressOnce()
     if ((await moved()) !== true) return misses
+    await standsStill()
   }
   throw new Error(`"${label}" had moved away before each of three presses`)
 }
@@ -225,7 +233,17 @@ export function walkSession({
       label,
       async () => click(await point(label, options)),
       // A press can end the page, which then has no answer.
-      () => evaluate('window.__moved').catch(() => null)
+      () => evaluate('window.__moved').catch(() => null),
+      async () => {
+        let place
+        // Text that comes in moves it in steps. After 20 s the press goes ahead and says what it meets.
+        for (let looks = 0; looks < 40; looks++) {
+          const now = await evaluate(placeOf(label, options?.nth)).catch(() => null)
+          if (now === place) return
+          place = now
+          await sleep(500)
+        }
+      }
     )
     await sleep(600)
   }
