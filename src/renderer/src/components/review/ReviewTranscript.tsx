@@ -144,6 +144,7 @@ export function ReviewTranscript({
       divider={divider}
       passage={passage}
       file={savedFile}
+      renameFile={notesFile}
     />
   )
   return (
@@ -184,16 +185,18 @@ const TranscriptRows = memo(function TranscriptRows({
   dividerAt,
   choiceLabels,
   passage,
-  file
+  file,
+  renameFile = file
 }: {
   file?: string | null
+  renameFile?: string | null
   speechLines: TranscriptLine[]
   dividerIndex?: number
   dividerAt?: number
   choiceLabels: readonly string[]
   passage?: number | null
 }): JSX.Element {
-  const rename = useSavedSpeakerRename(file, () => speechLines.map((line) => speakerDisplay(line)))
+  const rename = useSavedSpeakerRename(renameFile, () => speechLines.map((line) => speakerDisplay(line)))
   return (
     <>
       {speechLines.map((l, i) => (
@@ -214,12 +217,13 @@ const TranscriptRows = memo(function TranscriptRows({
               }
             >
               <SpeakerLabel file={file} label={speakerDisplay(l)} onRename={rename} />
-              {/* A saved meeting renames in its file. Before that, a press renames the live voice, where there is one. */}
+              {/* Once saved, a press renames in the file, which holds the names shown. Before that it renames the live
+                  voice, where there is one. */}
               {(file || canNameLiveVoice(l)) && (
                 <SpeakerNameChoices
                   labels={choiceLabels}
                   current={speakerDisplay(l)}
-                  onChoose={file ? (to) => void rename(speakerDisplay(l), to) : undefined}
+                  onChoose={renameFile ? (to) => void rename(speakerDisplay(l), to) : undefined}
                 />
               )}
               {speakerConfirmationBadge(l) ? (
@@ -255,11 +259,13 @@ export function TranscriptDisclosure({
   onCopy,
   divider = null,
   passage,
-  file
+  file,
+  renameFile
 }: TranscriptProps & {
   divider?: { index: number; at: number } | null
   passage?: number | null
   file?: string | null
+  renameFile?: string | null
 }): JSX.Element {
   const meetingAttendees = useMeetingAttendeeNames(open)
   const choiceLabels = useStableSpeakerChoices(speechLines, meetingAttendees)
@@ -315,6 +321,7 @@ export function TranscriptDisclosure({
               choiceLabels={choiceLabels}
               passage={passage}
               file={file}
+              renameFile={renameFile}
             />
           </>
         )}

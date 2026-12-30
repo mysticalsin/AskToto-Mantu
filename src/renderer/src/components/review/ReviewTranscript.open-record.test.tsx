@@ -174,6 +174,9 @@ describe("the person's own notes on the page after a call", () => {
       onCopy: () => {}
     })
     expect(screen.byType(SavedOwnNotes).map((el) => el.props.file)).toEqual(['2026-10-26-sync.md'])
+    // A name button writes to the saved file too: the names on screen may exist only there.
+    const transcript = screen.byType(TranscriptDisclosure)[0].props
+    expect([transcript.file, transcript.renameFile]).toEqual([null, '2026-10-26-sync.md'])
   })
 
   it('show the scratchpad and the marked moments, and a marked moment opens its line', async () => {

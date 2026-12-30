@@ -45,3 +45,5 @@ Live meetings failed to resolve remote speakers to the names of the people on th
 - All IPC handlers enforce `assertMainWindow` and `requireAuth`.
 
 The name buttons on the live transcript are offered only on a paragraph of the other side whose line carries a voice label or a name, the only place a press can rename something. Lines without a voice label are not renamed together: several people can speak on that side.
+
+On the page right after a call, once the meeting is saved, a press renames that voice in the saved file, as on the page from History.
