@@ -12,7 +12,7 @@ import { errorWithSavedNote, saveRevokedMeeting } from './lib/revoked-meeting-sa
 import { retiringMeeting } from './lib/retiring-meeting'
 import * as meetingSession from './lib/meeting-session'
 import { createLatestGate } from './lib/latest-request'
-import { STOP_STILL_FINISHING_MSG } from './lib/listen-toggle'
+import { STOP_STILL_FINISHING_MSG, createStartWatchdog, type StartWatchdog } from './lib/listen-toggle'
 import { LISTEN_RIGHTS_MSG, rememberRights, runPendingStart, type RightsEntry } from './lib/listen-preflight'
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted, withWrittenRecap } from './lib/past-meeting'
@@ -2113,6 +2113,7 @@ describe('meeting exit while the stop drain is in flight', () => {
       copilotHistoryRef: ref([]),
       pendingUserRef: ref(null),
       newMeetingWaitRef: ref(false),
+      startWatchdog: { disarm: vi.fn() },
       setRecapSkipped: vi.fn(),
       setInput: vi.fn(),
       setCaptureError: vi.fn(),
@@ -2344,6 +2345,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     pendingUserRef: ref(null),
     memory: { newThread: () => undefined },
     newMeetingWaitRef: ref(false),
+    startWatchdog: { arm: vi.fn(), disarm: vi.fn() },
     isDustReady: () => false,
     generateColdCallCoaching: vi.fn(),
     // Closed over by maybeFireRecap. Default off so existing stops do not coach.
@@ -3394,5 +3396,38 @@ describe('a summary belongs to its meeting, not to the screen', () => {
     expect(s.ctx.lastQuestion.pin).toHaveBeenCalledTimes(1)
     s.reset()
     expect(s.ctx.ask.cancel).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Start arms a check that reports a Start which produced nothing. A Stop, or a new chat, ends what it was checking.
+describe('a Stop ends the check of a Start that is still under way', () => {
+  const ways: Array<[string, (s: ReturnType<typeof stopHost>) => void]> = [
+    ['the Stop button', (s) => s.endReview()],
+    ['the shortcut for a new chat', (s) => s.reset()],
+    [
+      'a recording objection',
+      (s) => {
+        s.ctx.latestSettingsRef = ref(null)
+        s.ctx.stoppingForObjection = callback('stoppingForObjection', s.ctx)
+        const options = appCallArgs('useConsentObjection')[0]!
+        const onStopping = /\bonStopping: ([\s\S]+?),\n\s*onStopped:/.exec(options)![1]!
+        evaluate<() => void>(onStopping, s.ctx)()
+      }
+    ]
+  ]
+  it.each(ways)('%s: no failure is reported afterwards', async (_way, stop) => {
+    vi.useFakeTimers()
+    try {
+      const s = stopHost()
+      const notify = vi.fn()
+      s.ctx.startWatchdog = createStartWatchdog({ read: () => ({ listening: false, hasVisibleReason: false }), notify })
+      s.listen.listening = false // still starting
+      ;(s.ctx.startWatchdog as StartWatchdog).arm()
+      stop(s)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(notify).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

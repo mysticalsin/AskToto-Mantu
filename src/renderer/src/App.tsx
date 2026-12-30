@@ -367,8 +367,7 @@ export function App(): JSX.Element {
   // One renderer-session coordinator for live retries and saved-meeting generations. It serializes only
   // writes to the SAME meeting file, allowing unrelated files to remain independent.
   const recapWriteCoordinatorRef = useRef(new RecapWriteCoordinator())
-  // Completed/in-flight live run keys prevent duplicate exit/effect writes. Each owner is retired only
-  // after its final rescue settles, so the set is bounded by the current meeting plus in-flight exits.
+  // Live run keys stop duplicate exit/effect writes; an owner's keys are retired once its final rescue settles.
   const liveRecapWritesRef = useRef<Set<string>>(new Set())
   const persistLiveMeetingOnExitRef = useRef<
     ((snapshot: AnswerState | null, maxAttempts?: number, retiring?: RetiringMeeting) => Promise<void>) | null
@@ -1196,8 +1195,14 @@ export function App(): JSX.Element {
     maybeFireRecap()
   }, [maybeFireRecap])
 
+  const startWatchdog = useStartWatchdog(
+    listen,
+    !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
+    setOperatorGateNotice
+  )
   const endReview = useCallback(() => {
     if (!canStop(meetingSessionRef.current)) return
+    startWatchdog.disarm() // on every Stop: there is no Start left to report on
     advanceMeetingSession(meetingSessionRef, 'stop')
     // MQA-285: nothing here blocks the Stop click; listen.stop() only starts the drain. M2-0430: the on-device
     // SUMMARY slot is warmed with the recap's own prefix (80,000 chars is its transcript cap).
@@ -1209,7 +1214,7 @@ export function App(): JSX.Element {
     setView('review')
     setCollapsed(false)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
-  }, [listen.stop, listen.text, maybeFireRecap, lastQuestion.pin])
+  }, [listen.stop, listen.text, maybeFireRecap, lastQuestion.pin, startWatchdog])
 
   const stoppingForObjection = useCallback(() => {
     ask.cancel()
@@ -1231,7 +1236,7 @@ export function App(): JSX.Element {
     firedRef: objectionStopFiredRef,
     stopped: consentObjectionStopped,
     setStopped: setConsentObjectionStopped,
-    onStopping: stoppingForObjection,
+    onStopping: () => (startWatchdog.disarm(), stoppingForObjection()),
     onStopped: useCallback(() => {
       advanceMeetingSession(meetingSessionRef, 'drained')
       setView('answer')
@@ -1243,11 +1248,6 @@ export function App(): JSX.Element {
       setView('review')
     }
   })
-  const startWatchdog = useStartWatchdog(
-    listen,
-    !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
-    setOperatorGateNotice
-  )
   // A start that began elsewhere clears the stale rights notice.
   useEffect(() => {
     if (listen.listening) setOperatorGateNotice((n) => (isListenRightsNotice(n) ? null : n))
@@ -1502,6 +1502,7 @@ export function App(): JSX.Element {
     setDemoDismissed(true)
     if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
+    startWatchdog.disarm() // a new chat during a Start leaves nothing to report either
     suggest.cancel()
     const owner = meetingStartRef.current
     const ownerKey = String(owner)
@@ -1646,9 +1647,8 @@ export function App(): JSX.Element {
     }
   }, [savedPath, listen.lines, mode, reset, meetingSaveRetry])
 
-  // The live transcript lives in Copilot. A screen answer can replace that view during a meeting, so
-  // the first Transcript click must return to Copilot and show it; a pressed-looking button with an
-  // invisible transcript would be a no-op. Subsequent clicks in Copilot toggle the session-only view.
+  // The live transcript lives in Copilot, and a screen answer can replace that view: the first Transcript click
+  // returns there and shows it. Later clicks in Copilot toggle the session-only view.
   const toggleTranscript = useCallback(() => {
     if (view !== 'copilot' || collapsed) {
       setTranscriptShown(true)
