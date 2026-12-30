@@ -146,4 +146,39 @@ describe('servers approved by the company', () => {
     expect(textOf(alert)).toBe('Blocked by your organisation. (rule: customMcp.stdioNotPinned)')
     expect(connect(program.label).props.disabled).toBe(false)
   })
+
+  it('what went wrong stands at the server whose button was pressed, once', async () => {
+    const says = 'Could not reach the server.'
+    servers = [
+      { ...reviewed, id: `cmcp-${'b'.repeat(24)}`, label: 'Other' },
+      { ...reviewed, state: 'enabled' }
+    ]
+    draftFromCatalog.mockResolvedValue({ ok: false, error: 'probe_failed' })
+    const { card, tiles, connect } = await section()
+    connect(remote.label).props.onClick()
+    await card.settle()
+    expect(tiles().map((tile) => textOf(tile).includes(says))).toEqual([false, true])
+    expect(card.text().split(says)).toHaveLength(2)
+
+    refresh.mockImplementation(async () => {
+      servers = [servers[0]!, { ...reviewed, state: 'degraded', lastError: 'probe_failed' }]
+      return { ok: false, error: 'probe_failed' }
+    })
+    const rows = (): El[] => card.all().filter((e) => e.props['data-tool-server'] !== undefined)
+    const buttons = card.all().filter((e) => e.type === 'button' && textOf(e) === 'Refresh tools')
+    buttons.at(-1)!.props.onClick()
+    await card.settle()
+    expect(rows().map((row) => textOf(row).includes(says))).toEqual([false, true])
+    expect(card.text().split(says)).toHaveLength(2)
+
+    // The company takes the pressed server out of its list while it connects: the message stays on the page.
+    draftFromCatalog.mockImplementation(async () => {
+      entries = [program]
+      return { ok: false, error: 'policy_blocked' }
+    })
+    connect(remote.label).props.onClick()
+    await card.settle()
+    expect(tiles()).toHaveLength(1)
+    expect(textOf(card.one((e) => e.props.role === 'alert', 'alert'))).toBe('Blocked by your organisation.')
+  })
 })

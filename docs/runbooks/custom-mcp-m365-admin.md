@@ -119,6 +119,10 @@ writable by non-administrators either. In the usual installation, per user, it i
 Shells and interpreters are admitted only with `args`, and the hash then covers the interpreter, not the script: keep the
 script where only administrators can write.
 
+One program can serve several servers, for example two scripts for PowerShell. Give each its own entry in `servers` with
+its own `args`; an entry with exactly these arguments goes before one without `args`. In `stdioExecutables` a path counts
+once, with the first hash listed for it.
+
 Windows behaviour is tested on macOS through injected platform seams and, on every push, by the `windows-latest` job of the quality matrix in `build.yml`; a run on an installed Windows build has not been done.
 
 ## 3. Kill switch
