@@ -623,6 +623,7 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     const hit = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
     expect(hit.block).toContain('Notes of "Northwind pilot" (2026-06-01)')
     expect(hit.block).toContain('Budget of 120,000 euros')
+    expect(hit.block).toContain('The latest meeting may be missing')
     expect(hit.recordFingerprints).toEqual([])
     expect(hit.sourceReferences.map((ref) => ref.source)).toEqual([FILE])
     // The proof made right before sending must hold for a block that rests on no entity record.

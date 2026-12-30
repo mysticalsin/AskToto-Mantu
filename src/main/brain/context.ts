@@ -171,6 +171,9 @@ function renderableField<T>(field: ProvenantField<T> | undefined): ProvenantFiel
     : undefined
 }
 
+const NEWEST_MAY_BE_MISSING =
+  'Recent meetings whose notes could be read. The latest meeting may be missing from them: give the date of each one you use.'
+
 /** The latest remarks that are neither praise nor objection: what was asked for lives only here. */
 const remarks = (d: DealEntity): DealEntity['signals'] => d.signals.filter((x) => x.kind === 'neutral').slice(-3)
 
@@ -593,7 +596,10 @@ export async function buildBrainContextWithSources(
     // "What was decided in my last meeting?" names nobody: the newest meetings answer it, each with its own proof.
     if (!recordFingerprints.length && asked && asksAboutRecentMeeting(asked)) {
       confidentialSet ??= await readConfidentialMeetingsMemo(s)
-      for (const { ref, line } of await newestMeetingNotes(s, ingestionReceipts, confidentialSet)) {
+      const newest = await newestMeetingNotes(s, ingestionReceipts, confidentialSet)
+      // One not read yet, changed since or confidential is not here: none of these may pass for the last one unsaid.
+      if (newest.length) lines.push(NEWEST_MAY_BE_MISSING)
+      for (const { ref, line } of newest) {
         sourceOwners.set(ref.file, [ref])
         addSource('meeting', ref.file, ref.date)
         lines.push(line)
