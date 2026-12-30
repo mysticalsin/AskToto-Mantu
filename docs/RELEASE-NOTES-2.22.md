@@ -5,6 +5,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- "Keep, it was not about the recording" saves the meeting and writes its summary, as Stop does.
 - After an objection, Métis says at once that recording stopped, and no longer says that the meeting will be saved while
   it finishes.
 - A recording thrown away by an objection (button or meeting chat), or by Disregard while the transcript was still

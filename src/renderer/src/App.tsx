@@ -569,8 +569,7 @@ export function App(): JSX.Element {
     if (discardPendingOwnerRef.current === id || discardedMeetingRef.current === id) return
     const lines = [...listen.getLines()]
     const action = recapPersistAction(a, liveRecapTargetRef.current, id)
-    // Same redundancy + in-flight guards as the auto-save effect — without them a double-click (or a
-    // Save tapped while autosave is mid-IPC) writes the meeting twice under two paths.
+    // The auto-save's guards: without them a double-click, or Save during an autosave, writes the meeting twice.
     if (saveError && savedRef.current !== id && claimedSavesRef.current.has(id)) {
       meetingSaveRetry.leaveMeeting() // Save means now: drop the backoff that holds the claim
       if (await savingPromiseRef.current) return
@@ -1020,8 +1019,7 @@ export function App(): JSX.Element {
       meetingPauseRef.current = freshMeetingPauseClock()
       savedRef.current = ''
       setSavedPath(null)
-      savingPromiseRef.current = null // this meeting hasn't autosaved yet — don't let a PRIOR meeting's
-      // already-settled save promise be read as if it belonged to this one (see its own declaration comment).
+      savingPromiseRef.current = null // a PRIOR meeting's settled save is never read as this one's
       setSaveError(null)
       setSaveAttempts(0)
       setSaveGaveUp(false)
@@ -1218,6 +1216,7 @@ export function App(): JSX.Element {
     ask.cancel()
     suggest.clear()
     advanceMeetingSession(meetingSessionRef, 'hand-off')
+    meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() } // "Keep" saves this length
     // Require a fresh consent process before any future recording session may start.
     const managedConsent = latestSettingsRef.current?.managedKeys?.includes('recordingConsent')
     void patch({
@@ -1241,9 +1240,10 @@ export function App(): JSX.Element {
       setCollapsed(false)
     }, [setView]),
     onKeep: () => {
-      void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')
       lastQuestion.pin() // nothing runs here: this drops the question of an earlier Stop
       setView('review')
+      advanceMeetingSession(meetingSessionRef, 'keep') // from here on an ordinary stopped meeting
+      maybeFireRecap() // saved and summarised the way Stop does it
     }
   })
   // A start that began elsewhere clears the stale rights notice.

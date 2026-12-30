@@ -3529,6 +3529,28 @@ describe('a summary belongs to its meeting, not to the screen', () => {
   })
 })
 
+describe('"Keep, it was not about the recording"', () => {
+  it.each([
+    ['with an AI', { providerReady: true, onboardingDone: true }, ['recap'], false],
+    ['without one', { onboardingDone: true }, [], true]
+  ])('saves and summarises like Stop, %s', async (_name, settings, asked, skipped) => {
+    const s = stopHost(settings)
+    Object.assign(s.ctx, { useCallback: (fn: unknown) => fn, consentObjectionStopped: true })
+    // The heard objection stopped the recording and its drain has ended.
+    for (const event of ['start', 'hand-off', 'drained'] as const) {
+      s.ctx.meetingSessionRef.current = meetingSessionNext(s.ctx.meetingSessionRef.current, event)
+    }
+    s.listen.listening = false
+    s.ctx.maybeFireRecap = callback('maybeFireRecap', s.ctx)
+    evaluate<{ onKeep: () => void }>(appCallArgs('useConsentObjection')[0]!, s.ctx).onKeep()
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect(recapRuns(s.recapRun)).toEqual(asked)
+    expect(s.ctx.setRecapSkipped).toHaveBeenLastCalledWith(skipped)
+  })
+})
+
 // Start arms a check that reports a Start which produced nothing. A Stop, or a new chat, ends what it was checking.
 describe('a Stop ends the check of a Start that is still under way', () => {
   const ways: Array<[string, (s: ReturnType<typeof stopHost>) => void]> = [
