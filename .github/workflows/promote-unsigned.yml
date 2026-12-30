@@ -148,7 +148,7 @@ jobs:
             printf '\n## Residual risks and known limits\n\n%s\n' "$RESIDUALS" >> "$PUBLISHED_NOTES_PATH"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - name: Dry run: list the bytes that would be published
+      - name: Dry run, list the bytes that would be published
         if: ${{ inputs.publish != true }}
         env:
           VERSION: ${{ steps.stage.outputs.version }}

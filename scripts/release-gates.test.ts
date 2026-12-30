@@ -425,6 +425,12 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
     expect(promote).toContain('--prerelease')
     expect(promote).toContain('--latest=false')
     expect(promote).toContain('name: metis-unsigned-set')
+    for (const line of promote.split('\n')) {
+      const match = line.match(/^\s+- name:\s*(.*)$/)
+      if (match?.[1].includes(':') && !/^['"]/.test(match[1])) {
+        throw new Error(`unquoted colon in step name would fail YAML parse: ${match[1]}`)
+      }
+    }
   })
 
   it('does not change the signed release.yml gates', () => {
