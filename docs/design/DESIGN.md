@@ -411,3 +411,5 @@ Dust has two paths. Set up Dust does not install a CLI.
 
 Only the meetings of the day shown are opened, however old the day. A meeting whose words cannot be read just now says
 "not read" in place of its count, and the total says "at least", or "words not read" when nothing could be counted.
+
+A voice memo file that cannot be opened leaves its memos out; the meetings and dictations of the day still show.
