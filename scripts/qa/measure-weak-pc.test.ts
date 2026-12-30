@@ -407,6 +407,7 @@ describe('what fails the job', () => {
   it.each([
     [{ started: false }, /did not start/],
     [{ crashed: 'the main process exited' }, /crash/],
+    [{ crashes: '1 crash dumps' }, /on the way: 1 crash dumps/],
     [{ limits: 'affinity 15' }, /limits/],
     [{ savedText: '' }, /no text/],
     [{ savedText: null }, /no text/],

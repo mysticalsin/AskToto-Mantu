@@ -9,6 +9,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { connect, overlayTarget } from './cdp.mjs'
+import { crashCounter } from './crash-count.mjs'
 import { allowNoSsoOnRunner } from './managed-config.mjs'
 import { makeCertificate, startMock, trustOnRunner } from './stream-mock.mjs'
 import { startApp, throwawayEnv } from './windows-host.mjs'
@@ -174,6 +175,7 @@ export function walkSession({
   // Without the words both sides say: the microphone alone must not count as the other side.
   const theirs = new Set([...referenceWords(repoRoot, 'en-uk-dates')].filter((word) => !mine.has(word)))
 
+  const crashes = crashCounter({ exe, profile, since: began })
   const rows = []
   const write = () => {
     const all = everyRowOf(names, rows)
@@ -304,7 +306,9 @@ export function walkSession({
 
   async function close() {
     letGo()
+    const running = !!app && !app.exited()
     await app?.stop()
+    if (running) crashes.endedByCheck()
     app = null
   }
 
@@ -411,6 +415,18 @@ export function walkSession({
     console.log(`[${what}] ${result.pass ? 'PASS' : 'FAIL'} ${result.name} (${result.seconds} s): ${result.detail}`)
   }
 
+  /** The last row of every walk, whatever became of the others. */
+  function crashRow() {
+    let found
+    try {
+      found = crashes.count()
+    } catch (error) {
+      found = { pass: false, detail: `could not be counted: ${String(error.message).slice(0, 300)}` }
+    }
+    rows.push({ id: 'crashes', name: names.crashes, seconds: 0, pictures: [], ...found })
+    console.log(`[${what}] ${found.pass ? 'PASS' : 'FAIL'} ${names.crashes}: ${found.detail}`)
+  }
+
   /** The certificate and stand-in AI around `body(url)`, then the report and the clean-up, whatever happened. */
   async function walkThrough(reply, body) {
     let mock = null
@@ -427,19 +443,23 @@ export function walkSession({
       await body(mock.url)
     } catch (error) {
       for (const id of Object.keys(names)) {
-        if (!rows.some((r) => r.id === id)) {
+        if (id !== 'crashes' && !rows.some((r) => r.id === id)) {
           rows.push({ id, name: names[id], pass: false, seconds: 0, detail: `not run: ${error.message}`, pictures: [] })
         }
       }
     } finally {
-      write()
-      for (const step of [close, () => mock?.close(), untrust, removeConfig]) {
+      const cleanUp = async (step) => {
         try {
           await step()
         } catch (error) {
           console.error(`[${what}] clean-up failed: ${error.message}`)
         }
       }
+      // Closed first, so that the count sees everything the app wrote.
+      await cleanUp(close)
+      crashRow()
+      write()
+      for (const step of [() => mock?.close(), untrust, removeConfig]) await cleanUp(step)
       try {
         rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
       } catch (error) {
@@ -474,6 +494,7 @@ export function walkSession({
     start,
     letGo,
     close,
+    endedByCheck: crashes.endedByCheck,
     home,
     meetings,
     read,

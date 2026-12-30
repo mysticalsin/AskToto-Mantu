@@ -64,6 +64,10 @@ gh run view <run id> --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
 gh run download <run id> -n metis-windows-walk -n metis-windows-long-use -n metis-windows-weak-pc -n metis-windows-measurements -D qa-report
 ```
 
+The walk, the long use and the weak PC step also say whether a part of the app crashed on the way: the crash dumps in the
+app's own folder, the unclean ends in its run log that the check did not force itself, and the Windows event log entries
+that name one of the app's programs. Any number above 0 is red (in the walk and the long use, the row "Crashes on the way").
+
 `walk.md` and `long-use.md` hold one row for each check with its verdict, its figures and what was seen, and one picture for
 each row. A red row is a fault until its cause is known: the slow disk of a hosted PC can stop an app for seconds, and the
 column "the app says it stopped" tells this from a fault of the app.

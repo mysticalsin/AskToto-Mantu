@@ -70,6 +70,7 @@ export const ROWS = {
   network: 'C: network gone for 30 s',
   settings: 'C: settings file cut in half',
   second: 'C: second copy started',
+  crashes: 'Crashes on the way',
   twelve: 'B: twelve meetings in a row'
 }
 
@@ -1023,6 +1024,7 @@ export async function longUse({ exe, out, pre = [], repoRoot = process.cwd(), en
         await sleep(10_000)
         const all = processesOf(exe, session.pid())
         session.letGo()
+        session.endedByCheck()
         for (const entry of all) endByForce(entry.pid)
         await waitFor(async () => session.exited(), 20_000, 'the app did not end')
         await close()
