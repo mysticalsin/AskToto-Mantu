@@ -343,7 +343,7 @@ describe('MQA-079 — blockedUpdateChannel guards the manual check, not just ini
       expect(net.fetch).toHaveBeenCalledTimes(1)
       expect(net.fetch).toHaveBeenCalledWith(
         'https://api.github.com/repos/mysticalsin/Metis-Releases/releases/latest',
-        expect.objectContaining({ signal: expect.any(AbortSignal) })
+        expect.objectContaining({ signal: expect.any(AbortSignal), credentials: 'omit' })
       )
       expect(r.available).toBe(true)
     } finally {

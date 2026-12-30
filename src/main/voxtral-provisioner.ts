@@ -15,7 +15,8 @@ import { createHash } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, promises as fsp, renameSync, rmSync, statSync } from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
 import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
@@ -122,7 +123,7 @@ function defaultDeps(): VoxtralProvisionerDeps {
     isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
     downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
-    fetchImpl: (url, init) => net.fetch(url, init),
+    fetchImpl: (url, init) => appFetch(url, init),
     log: {
       info: (...args) => loggerMod.mainLog.info(...args),
       warn: (...args) => loggerMod.mainLog.warn(...args)
