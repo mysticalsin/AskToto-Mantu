@@ -90,6 +90,38 @@ describe('CoachEdgePublisher', () => {
     expect(after.brief.result).toEqual({ kind: 'empty' })
   })
 
+  it('hands the edge window the sources a prep lookup could not reach', async () => {
+    const publish = vi.fn(async () => undefined)
+    let act: ((action: unknown) => void) | null = null
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: {
+          publish,
+          onAct: (listener: (action: unknown) => void) => {
+            act = listener
+            return () => undefined
+          }
+        },
+        liveCoach: {
+          briefGet: vi.fn(async () => ({ kind: 'empty' })),
+          onBriefDue: () => () => undefined,
+          intelTest: vi.fn(async () => ({ kind: 'empty', brief: null, failed: ['Wikipedia'] }))
+        }
+      }
+    })
+    const Harness = ({ listening }: { listening: boolean }): null => {
+      CoachEdgeLivePublisher({ coach, listening, stopping: false, contentProtection: true, onHideIt: vi.fn() })
+      return null
+    }
+    mounted = mountComponent(Harness, { listening: false })
+    await mounted.settle()
+    act!({ type: 'prep-company', company: 'Contoso', seq: 1 })
+    await mounted.settle()
+    expect((publish.mock.calls.at(-1) as unknown[])[0]).toMatchObject({
+      prep: { phase: 'empty', failed: ['Wikipedia'] }
+    })
+  })
+
   it('publishes the account context the overlay asked for', async () => {
     const northwind = {
       kind: 'ready' as const,

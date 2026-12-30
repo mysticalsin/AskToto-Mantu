@@ -351,3 +351,25 @@ describe('Company intel test timing', () => {
     expect(m.text()).not.toContain(LIVE_COACH_COPY.intel.testing)
   })
 })
+
+describe('Company intel test with sources out of reach', () => {
+  it('names them, and does not say that nothing was found', async () => {
+    vi.stubGlobal('window', {
+      toto: {
+        liveCoach: {
+          intelTest: async (): Promise<IntelTestReply> => ({ kind: 'empty', brief: null, failed: ['Wikipedia'] })
+        }
+      }
+    })
+    const mounted = mountComponent(CompanyIntelTest as never, {} as never)
+    const input = mounted.one((e) => e.type === 'input', 'company box')
+    ;(input.props.onChange as (e: unknown) => void)({ target: { value: 'Contoso' } })
+    await mounted.settle()
+    const button = mounted.one((e) => textOf(e) === LIVE_COACH_COPY.intel.testButton && !!e.props.onClick, 'button')
+    ;(button.props.onClick as () => void)()
+    await mounted.settle()
+    expect(mounted.text()).toContain(LIVE_COACH_COPY.intel.testFailed.replace('{sources}', 'Wikipedia'))
+    expect(mounted.text()).not.toContain(LIVE_COACH_COPY.intel.testEmpty)
+    mounted.unmount()
+  })
+})

@@ -143,8 +143,7 @@ export function CompanyIntelTest(): JSX.Element {
       )}
       {reply?.kind === 'empty' && (
         <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-          {copy.testEmpty}
-          {reply.failed?.length ? ` ${copy.testFailed.replace('{sources}', reply.failed.join(', '))}` : ''}
+          {reply.failed?.length ? copy.testFailed.replace('{sources}', reply.failed.join(', ')) : copy.testEmpty}
         </p>
       )}
       {reply?.needsContact && (

@@ -7,6 +7,7 @@ import {
   type IntelBullet,
   type IntelTestReply
 } from '@shared/live-coach/company-intel'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { safeHref } from '@shared/safe-url'
 
 export interface RecentMeetingRef {
@@ -20,7 +21,7 @@ export type PrepDossierState =
   | { phase: 'loading'; company: string }
   | { phase: 'needs-sources'; company: string }
   | { phase: 'ready'; company: string; brief: IntelBrief; openers: readonly string[] }
-  | { phase: 'empty'; company: string }
+  | { phase: 'empty'; company: string; failed?: readonly string[] }
   | { phase: 'error'; company: string }
 
 export interface CompanyPrepPanelProps {
@@ -56,9 +57,15 @@ const CITATION_LINK =
 
 const NEWS_OFF = 'Major media sources are currently off for Company Prep.'
 
-/** What a brief without headlines says. "Found none" only where news was searched. */
+const couldNotReach = (sources: readonly string[]): string =>
+  LIVE_COACH_COPY.intel.testFailed.replace('{sources}', sources.join(', '))
+
+/** What a brief without headlines says. "Found none" only where news was searched and the sources answered. */
 function noNewsLine(brief: IntelBrief, company: string): string {
-  return brief.news === 'off' ? NEWS_OFF : `No recent major-media headlines found for ${company}.`
+  if (brief.news === 'off') return NEWS_OFF
+  return brief.unreached?.length
+    ? couldNotReach(brief.unreached)
+    : `No recent major-media headlines found for ${company}.`
 }
 
 const FUNDING_RE = /\b(fund(?:ed|ing)|raise[sd]?|series\s+[a-f]|invest(?:ment|ed|ing|or))\b/i
@@ -294,7 +301,7 @@ export function CompanyPrepPanel({
         setState({ phase: 'ready', company: reply.brief.company || company, brief: reply.brief, openers })
         return
       }
-      setState({ phase: 'empty', company })
+      setState({ phase: 'empty', company, failed: reply.failed })
     } catch {
       if (!mountedRef.current || attemptRef.current !== attempt) return
       setRefreshing(false)
@@ -478,7 +485,9 @@ export function CompanyPrepPanel({
       {state.phase === 'empty' && (
         <div className={cardClass} data-prep-empty>
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
-            {`No recent verified coverage found for ${state.company}.`}
+            {state.failed?.length
+              ? couldNotReach(state.failed)
+              : `No recent verified coverage found for ${state.company}.`}
           </p>
         </div>
       )}

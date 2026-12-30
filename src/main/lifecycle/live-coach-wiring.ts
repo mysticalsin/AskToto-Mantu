@@ -100,7 +100,8 @@ function normalizePrepCompany(company: string): string {
 
 /** Whether news was searched for this answer. Added on the way out, so a cached dossier never carries an old state. */
 function withNewsState(brief: IntelBrief, reply: IntelTestReply): IntelBrief {
-  return reply.kind === 'off' ? { ...brief, news: 'off' } : brief
+  if (reply.kind === 'off') return { ...brief, news: 'off' }
+  return reply.kind === 'empty' && reply.failed?.length ? { ...brief, unreached: reply.failed } : brief
 }
 
 function compassEgressFetch(): typeof fetch {

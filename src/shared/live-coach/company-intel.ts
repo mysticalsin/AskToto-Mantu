@@ -245,7 +245,9 @@ export const IntelBriefSchema = z
     bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX),
     dossier: PrepDossierSchema.optional(),
     /** No news source was on, so the brief rests on local notes alone. Absent: news was searched. */
-    news: z.literal('off').optional()
+    news: z.literal('off').optional(),
+    /** The sources (by label) that could not be reached, when the brief has no headline. */
+    unreached: z.array(z.string().max(60)).max(10).optional()
   })
   .strict()
 export type IntelBrief = z.infer<typeof IntelBriefSchema>

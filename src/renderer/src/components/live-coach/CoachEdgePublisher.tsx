@@ -89,7 +89,7 @@ export function CoachEdgeLivePublisher({
           setPrep({ company: reply.brief.company || company, phase: 'ready', brief: reply.brief, ...seqPart })
           return
         }
-        setPrep({ company, phase: 'empty', brief: null, ...seqPart })
+        setPrep({ company, phase: 'empty', brief: null, failed: reply.failed, ...seqPart })
       })
       .catch(() => {
         if (prepGenRef.current !== gen) return

@@ -515,4 +515,37 @@ describe('CompanyPrepPanel', () => {
       expect(text).not.toContain('No recent major-media headlines')
     }
   })
+
+  it('says which sources could not be reached, not that nothing was found', async () => {
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'empty', brief: null, failed: ['Wikipedia', 'Job boards'] })
+    })
+    await mounted.settle()
+    expect(mounted.text()).toContain('Could not reach: Wikipedia, Job boards.')
+    expect(mounted.text()).not.toContain('No recent verified coverage')
+
+    const brief: IntelBrief = {
+      company: 'Contoso',
+      generatedAtMs: 1,
+      bullets: [],
+      unreached: ['Wikipedia'],
+      dossier: {
+        newsRecap: [],
+        memoryContext: [{ title: 'Contoso Review', summary: 'Asked for a plan.', source: 'meeting' }],
+        howToWorkWithThem: [],
+        callGamePlan: []
+      }
+    }
+    mounted.unmount()
+    mounted = mountComponent<CompanyPrepPanelProps>(CompanyPrepPanel, {
+      initialCompany: 'Contoso',
+      lookupCompany: async () => ({ kind: 'ready', brief })
+    })
+    await mounted.settle()
+    for (const text of [mounted.text(), formatBriefForClipboard('Contoso', brief, [])]) {
+      expect(text).toContain('Could not reach: Wikipedia.')
+      expect(text).not.toContain('No recent major-media headlines')
+    }
+  })
 })
