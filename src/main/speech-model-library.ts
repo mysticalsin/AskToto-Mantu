@@ -77,6 +77,9 @@ async function installed(tier: SpeechModelTier, id: SpeechModelId): Promise<bool
 
 interface SpeechModelJob {
   stop: AbortController
+  /** The files this job fetches, and whether another set was asked for while it ran. */
+  files: string
+  again: boolean
   progress: number
   done?: Promise<unknown>
 }
@@ -167,8 +170,11 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     failed.delete(row.id)
     const tier = deps.tier(row)
     if (!tier) return deps.parakeet.download()
-    if (running.has(row.id)) return
-    const job: SpeechModelJob = { stop: new AbortController(), progress: 0 }
+    const files = tier.files.map((file) => file.filename).join()
+    const current = running.get(row.id)
+    // TinyASR's files follow the meeting language: a second set is fetched after the first.
+    if (current) return void (current.again ||= current.files !== files)
+    const job: SpeechModelJob = { stop: new AbortController(), files, again: false, progress: 0 }
     running.set(row.id, job)
     job.done = fetchModel(row, tier, job)
       .then(() => deps.changed())
@@ -177,7 +183,12 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
           failed.set(row.id, error instanceof Error ? error.message.slice(0, 200) : 'Try again')
         }
       })
-      .finally(() => running.delete(row.id))
+      .finally(() => {
+        running.delete(row.id)
+        if (!job.again || job.stop.signal.aborted) return undefined
+        download(row)
+        return running.get(row.id)?.done
+      })
   }
 
   async function fetchModel(row: SpeechModelRow, tier: SpeechModelTier, job: SpeechModelJob): Promise<void> {

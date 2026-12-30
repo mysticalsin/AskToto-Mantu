@@ -269,3 +269,25 @@ describe('"Try again" after a download the app started by itself was cut', () =>
     expect(existsSync(join(dir, 'model.onnx.partial'))).toBe(true)
   })
 })
+
+describe('a model whose files follow the meeting language', () => {
+  it('fetches the files asked for while it was still downloading others', async () => {
+    const sha256 = createHash('sha256').update(BODY).digest('hex')
+    const named = (filename: string) => ({ filename, bytes: BODY.length, sha256 })
+    let language = 'first'
+    const root = mkdtempSync(join(tmpdir(), 'metis-models-'))
+    roots.push(root)
+    const h = harness({
+      tier: (row) =>
+        row.engine === 'tinyasr'
+          ? { root, baseUrl: `https://huggingface.co/x/resolve/${'a'.repeat(40)}`, files: [named(`${language}.bin`)] }
+          : null
+    })
+    await h.library.act('download', 'tinyasr-v1')
+    language = 'second'
+    await h.library.act('download', 'tinyasr-v1')
+    await h.library.finished('tinyasr-v1')
+    expect(existsSync(join(root, 'tinyasr-v1', 'first.bin'))).toBe(true)
+    expect(existsSync(join(root, 'tinyasr-v1', 'second.bin'))).toBe(true)
+  })
+})
