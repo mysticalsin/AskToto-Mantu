@@ -28,6 +28,7 @@ import { ScreenPermissionRow } from ${modulePath('components/ScreenPermissionRow
 import { Settings } from ${modulePath('features/settings/SettingsRoot.tsx')}
 import { Shortcuts } from ${modulePath('features/settings/Shortcuts.tsx')}
 import { OperatorUrlField } from ${modulePath('features/settings/OperatorUrlField.tsx')}
+import { MonidPrepSection } from ${modulePath('features/settings/MonidPrepSection.tsx')}
 import { SmartDictationPanel } from ${modulePath('features/settings/SmartDictationPanel.tsx')}
 import { DEFAULT_SETTINGS, PublicSettingsSchema } from ${modulePath('../../shared/ipc.ts')}
 
@@ -71,7 +72,7 @@ const patches = []
 let rejectPatch = !!config.rejectPatch
 const patch = (next) => {
   patches.push(next)
-  if (rejectPatch) return Promise.reject(new Error('EACCES: cannot write /sandbox/settings.json'))
+  if (rejectPatch) return Promise.reject(new Error(config.patchError ?? 'EACCES: cannot write /sandbox/settings.json'))
   if (!config.refusePatch) settings = { ...settings, ...next }
   rerender()
   return Promise.resolve(settings)
@@ -93,6 +94,7 @@ function Host() {
     recoverEncryptedProfile: () => Promise.resolve({ ok: true }), testKey: () => Promise.resolve({ ok: true }),
     navigationGuard: guard, initialTab: config.tab ?? 'personalize', listening: !!config.listening, onLogout: appLogout
   })
+  if (config.section === 'monid') section = createElement(MonidPrepSection, { settings: { managedKeys: [], ...settings }, patch })
   if (config.section === 'smart-links') section = createElement(SmartDictationPanel, { dictation: settings.dictation ?? {}, disabled: false, managed: false, onChange: patch })
   if (config.section === 'danger') section = createElement(DangerZoneSection, { settings, patch })
   if (config.section === 'meetings') section = createElement(MeetingsTab, { settings, patch })
@@ -655,5 +657,17 @@ describe('Settings HIG behaviour (C25)', () => {
       .toEqual([
         { smartLinks: [{ trigger: 'my calendar', label: 'Book', url: 'https://calendar.example.invalid/me' }] }
       ])
+  })
+
+  it('a vault folder that main refuses is not called saved, and the reason sits under the field', async () => {
+    const reason = "Métis can't find that folder. Enter the full path of a folder that exists."
+    await mount({ section: 'monid', settings: SETTINGS, rejectPatch: true, patchError: reason })
+    const field = page.getByLabel('Obsidian Second Brain vault folder (optional)')
+    await field.fill('/nonexistent/vault')
+    await page.getByRole('button', { name: 'Save path' }).click()
+    await page.getByRole('alert').filter({ hasText: reason }).waitFor()
+    expect(await page.getByRole('button', { name: 'Path saved' }).count()).toBe(0)
+    await field.fill('/nonexistent/other')
+    expect(await page.getByRole('alert').count()).toBe(0)
   })
 })

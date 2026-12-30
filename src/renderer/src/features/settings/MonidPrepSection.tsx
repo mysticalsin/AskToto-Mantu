@@ -3,6 +3,8 @@ import { Building2, ExternalLink, KeyRound, RefreshCw, Save, Sparkles, Trash2, U
 import type { PublicSettings } from '@shared/ipc'
 import type { MonidMeetingPrepResult, MonidSecondBrainSyncResult, MonidStatus } from '@shared/monid-prep'
 import { safeHref } from '@shared/safe-url'
+import { unreportedPatch } from '../../lib/report-settings-patch'
+import { ipcErrorMessage } from '../../lib/save-failure'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 
@@ -11,7 +13,7 @@ export function MonidPrepSection({
   patch
 }: {
   settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void | Promise<unknown>
+  patch: (p: Partial<PublicSettings>) => void | Promise<PublicSettings>
 }): JSX.Element {
   const api = typeof window !== 'undefined' ? window.toto?.liveCoach?.monidPrep : undefined
   const [status, setStatus] = useState<MonidStatus | null>(null)
@@ -19,6 +21,7 @@ export function MonidPrepSection({
   const [savingKey, setSavingKey] = useState(false)
   const [vaultFolder, setVaultFolder] = useState(settings.monidVaultSyncFolder ?? '')
   const [pathSaved, setPathSaved] = useState(false)
+  const [pathError, setPathError] = useState<string | null>(null)
 
   const [testName, setTestName] = useState('')
   const [testCompany, setTestCompany] = useState('')
@@ -252,7 +255,10 @@ export function MonidPrepSection({
             <input
               id="monid-vault-folder"
               value={vaultFolder}
-              onChange={(e) => setVaultFolder(e.target.value)}
+              onChange={(e) => {
+                setVaultFolder(e.target.value)
+                setPathError(null)
+              }}
               disabled={settings.managedKeys.includes('monidVaultSyncFolder')}
               placeholder="/path/to/AI Second Brain"
               className="no-drag cl-focus min-w-0 flex-1 rounded-md border border-[color:var(--cl-border)] bg-transparent px-2.5 py-1 text-[12px] text-[color:var(--cl-foreground)] disabled:opacity-50"
@@ -261,12 +267,15 @@ export function MonidPrepSection({
               type="button"
               disabled={settings.managedKeys.includes('monidVaultSyncFolder')}
               onClick={async () => {
+                setPathError(null)
                 try {
-                  await patch({ monidVaultSyncFolder: vaultFolder.trim() })
+                  // Main refuses a folder that is not there. The reason belongs beside this field.
+                  await unreportedPatch(patch)({ monidVaultSyncFolder: vaultFolder.trim() })
                   setPathSaved(true)
                   window.setTimeout(() => setPathSaved(false), 2500)
-                } catch {
+                } catch (err) {
                   setPathSaved(false)
+                  setPathError(ipcErrorMessage(err, 'Métis could not save that path.'))
                 }
               }}
               className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)] disabled:opacity-50"
@@ -274,6 +283,11 @@ export function MonidPrepSection({
               {pathSaved ? 'Path saved' : 'Save path'}
             </button>
           </div>
+          {pathError && (
+            <p role="alert" className="text-[12px] text-[color:var(--cl-muted-foreground)]">
+              {pathError}
+            </p>
+          )}
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
             Writes dated work-context snapshots to 00_Inbox/from-metis/meeting-prep/ without overwriting existing notes.
           </p>
