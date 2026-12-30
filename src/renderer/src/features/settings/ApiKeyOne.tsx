@@ -211,6 +211,7 @@ function savedKeyRow(args: {
                 {options.length} live
               </span>
             ) : null}
+            <ManagedChip keys={settings.managedKeys} k="providerModels" />
           </label>
         </div>
       ) : null}
@@ -491,6 +492,8 @@ export function ApiKeyOne({
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = settings.managedKeys.includes('provider') || modelPolicyLocked
   const modelsLocked = modelPolicyLocked || settings.managedKeys.includes('providerModels')
+  const thinkLocked =
+    provider === 'anthropic' || modelPolicyLocked || settings.managedKeys.includes('providerModelsThinking')
   const def = PROVIDERS[provider]
   const showAdvanced = !NON_API_PROVIDERS.has(provider) && (saved.includes(provider) || provider === 'custom')
 
@@ -686,6 +689,7 @@ export function ApiKeyOne({
         </details>
       ) : null}
 
+      <ManagedChip keys={settings.managedKeys} k="provider" />
       {saved.length > 0 ? (
         <ul className="mt-3 flex flex-col gap-2 border-t border-[var(--cl-border)] pt-3">
           {saved.map((id) =>
@@ -765,27 +769,16 @@ export function ApiKeyOne({
                   id={`think-${provider}`}
                   list={`m-${provider}`}
                   value={settings.providerModelsThinking[provider] ?? ''}
-                  disabled={
-                    provider === 'anthropic' ||
-                    modelPolicyLocked ||
-                    settings.managedKeys.includes('providerModelsThinking')
-                  }
+                  disabled={thinkLocked}
                   onCommit={(v) =>
                     patch({
                       providerModelsThinking: { ...settings.providerModelsThinking, [provider]: v }
                     })
                   }
                   placeholder={def.thinkModel || def.defaultModel || 'thinking model id'}
-                  className={[
-                    'w-full',
-                    ctl,
-                    provider === 'anthropic' ||
-                    modelPolicyLocked ||
-                    settings.managedKeys.includes('providerModelsThinking')
-                      ? 'opacity-60'
-                      : ''
-                  ].join(' ')}
+                  className={['w-full', ctl, thinkLocked ? 'opacity-60' : ''].join(' ')}
                 />
+                <ManagedChip keys={settings.managedKeys} k="providerModelsThinking" />
               </div>
               {provider === 'anthropic' ? (
                 <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">

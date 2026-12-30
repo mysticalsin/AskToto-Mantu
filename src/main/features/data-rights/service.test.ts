@@ -130,6 +130,15 @@ describe('data rights service (G82)', () => {
     expect(await service.exportData()).toEqual({ ok: false, reason: 'signed-out' })
   })
 
+  it('signed out on a computer no organisation reaches says so, and only then', async () => {
+    const alone = harness({ organisation: () => false })
+    alone.state.scope = null
+    expect(await alone.service.preview()).toEqual({ ok: false, reason: 'signed-out', organisation: false })
+    const managed = harness({ organisation: () => true })
+    managed.state.scope = null
+    expect(await managed.service.preview()).toEqual({ ok: false, reason: 'signed-out' })
+  })
+
   it('concurrent confirm busy', async () => {
     let release: () => void = () => undefined
     const { service } = harness({

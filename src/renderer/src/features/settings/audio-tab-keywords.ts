@@ -21,6 +21,7 @@ export const AUDIO_CAPTURE_KEYWORDS: string[] = [
   'instant suggestions',
   'preload screen context',
   'preload screen context (on-device)',
+  'screen reading',
   // Proactive controls (G77)
   'when métis speaks up',
   'when metis speaks up',

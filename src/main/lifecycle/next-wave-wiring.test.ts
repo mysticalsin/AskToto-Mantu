@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { LOCAL_TOOLS_IPC } from '@shared/local-tools'
+import { LOCAL_TOOLS_IPC, type LocalMcpStatus } from '@shared/local-tools'
 import { MEETING_WORKFLOWS_IPC } from '@shared/meeting-workflows'
 
 vi.mock('electron', () => ({
@@ -646,7 +646,9 @@ describe('local tools server and the programs set up with it', () => {
       await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: true, port: 0 })
       await call(LOCAL_TOOLS_IPC.mcpInstallClient, { clientId: 'claude-code' })
       const first = written().headers.Authorization
-      await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: false })
+      const off = (await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: false })) as { status: LocalMcpStatus }
+      // With no server running the program cannot connect, so it does not read "Installed".
+      expect(off.status.clients.find((c) => c.id === 'claude-code')).toMatchObject({ installed: true, outdated: true })
       await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: true, port: 0 })
 
       const entry = written()

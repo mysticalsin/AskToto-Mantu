@@ -320,8 +320,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
   where to remove them.
 
-- Programs set up under Local AI Tools get the new key when the server is turned on. One that could not be updated
-  reads "Install again".
+- Programs set up under Local AI Tools get the new key when the server is turned on. While the server is off, or when
+  one could not be updated, a program reads "Install again" instead of "Installed".
 
 - A failed "Rebuild now" of the knowledge graph says so, also when an older graph is still shown, and it says why in a
   plain sentence instead of the command line. While your settings allow no graph, the card says what to turn on.
@@ -335,6 +335,24 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - "Backups & limits" also lists a limit hit in the first seconds after a start.
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
+
+- On a computer enrolled with the Operator service, a report that was sent or queued no longer also opens a mail draft.
+  A queued report that the service later does not take opens its draft then.
+
+- "Export my data" includes the voice memos, and names their file when it cannot be opened.
+
+- Signed out, "Erase my Métis data" names an organisation's records only on a computer that reports to one.
+
+- The problem report form says what its button does on this computer, and names no person.
+- On a computer whose Operator enrolment was revoked, the report form offers to save the report instead of a Send
+  button that did nothing.
+
+- Searching Settings for "screen reading" finds the pages that switch it.
+
+- A program under Local AI Tools that cannot be set up is told with its file and the reason.
+
+- A locked model, provider, endpoint address, second brain folder or time-saved number says "Managed by your
+  organization".
 
 ## Set-up and the bar
 - In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
