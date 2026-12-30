@@ -30,6 +30,7 @@ import { isSilentChunk } from './silence-gate'
 import { resolveAsrVocabulary } from './asr-vocabulary'
 import { bestInstalledCohereTier } from './cohere-device-provisioner'
 import { cohereSherpaTranscribe, whisperSherpaTranscribe } from './parakeet'
+import { installedTinyAsr, tinyAsrTranscribe } from './tiny-asr'
 import * as storeMod from './store'
 import { bestInstalledWhisperTier, ensureBestWhisperForDevice } from './whisper-device-provisioner'
 
@@ -531,6 +532,18 @@ export async function whisperImportTranscribe(
 ): Promise<string> {
   // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
   if (isSilentChunk(samples)) return ''
+  if (
+    storeMod.getSettings?.().asrEngine === 'tinyasr' &&
+    (await installedTinyAsr(language).catch(() => null)) !== null
+  ) {
+    try {
+      const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+      return finalizeDecodedText(await tinyAsrTranscribe(samples, { language, vocabulary, side: 'import' }))
+    } catch (error) {
+      // The way back is Whisper, below.
+      mainLog.warn('[import] TinyASR could not decode, using Whisper:', (error as Error)?.message)
+    }
+  }
   if (storeMod.getSettings?.().asrEngine === 'cohere') {
     const installedCohere = await bestInstalledCohereTier().catch(() => null)
     if (installedCohere) {

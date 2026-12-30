@@ -24,6 +24,7 @@ import {
   type WhisperSherpaFiles
 } from '../../parakeet'
 import { getSettings } from '../../store'
+import { installedTinyAsr, tinyAsrTranscribe, type TinyAsrOptions } from '../../tiny-asr'
 import { bestInstalledWhisperTier } from '../../whisper-device-provisioner'
 import { createMenuBarActivityController } from '../../tray/menu-bar-activity'
 import { createElectronTrayActivityTarget } from '../../tray/tray-registry'
@@ -66,6 +67,8 @@ export interface StandaloneDictationSpeechDeps {
     samples: Float32Array,
     options?: { priority?: 'dictation' | 'live'; language?: string }
   ) => Promise<string>
+  installedTinyAsr?: (language: string) => Promise<unknown>
+  tinyAsrTranscribe?: (samples: Float32Array, options?: TinyAsrOptions) => Promise<string>
   appleSpeechAvailable?: () => boolean
   appleSpeechTranscribe?: (samples: Float32Array, locale?: string) => Promise<string>
 }
@@ -76,6 +79,10 @@ export async function shouldWarmParakeetForDictation(deps: StandaloneDictationSp
   if (engine === 'cohere') {
     const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
     if (installedCohere) return false
+  }
+  if (engine === 'tinyasr') {
+    const language = deps.getSettings().asrLanguage || 'auto'
+    if (await deps.installedTinyAsr?.(language).catch(() => null)) return false
   }
   if (engine === 'whisper') {
     const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
@@ -93,7 +100,8 @@ export async function transcribeStandaloneDictation(
   // The dictation language, when the person set one, wins over the meeting's.
   const lang = dictationLanguage && dictationLanguage !== 'auto' ? dictationLanguage : settings.asrLanguage
   const explicitLang = lang && lang !== 'auto' ? lang : undefined
-  // A failed Apple Speech run falls through to any model that is ready; it is reported only when none is.
+  // A failed Apple Speech or TinyASR run falls through to any model that is ready; reported only when none is.
+  let tinyFailure: { error: unknown } | null = null
   let appleFailure: { error: unknown } | null = null
   if (settings.asrEngine === 'apple' && deps.appleSpeechTranscribe && deps.appleSpeechAvailable?.()) {
     try {
@@ -111,7 +119,21 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
-  if (settings.asrEngine === 'whisper' || appleFailure) {
+  if (settings.asrEngine === 'tinyasr' || appleFailure) {
+    const installed = await deps.installedTinyAsr?.(explicitLang ?? 'auto').catch(() => null)
+    if (installed && deps.tinyAsrTranscribe) {
+      try {
+        return await deps.tinyAsrTranscribe(samples, {
+          priority: 'dictation',
+          side: 'you',
+          language: explicitLang ?? 'auto'
+        })
+      } catch (error) {
+        tinyFailure = { error }
+      }
+    }
+  }
+  if (settings.asrEngine === 'whisper' || settings.asrEngine === 'tinyasr' || appleFailure) {
     const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
     if (installedWhisper) {
       return deps.whisperSherpaTranscribe(samples, installedWhisper.files, {
@@ -120,7 +142,8 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
-  if (appleFailure && !(await deps.parakeetModelReady().catch(() => false))) throw appleFailure.error
+  const failure = appleFailure ?? tinyFailure
+  if (failure && !(await deps.parakeetModelReady().catch(() => false))) throw failure.error
   let language: 'fr' | null = null
   try {
     language = resolveFrenchLanguageHint({
@@ -153,6 +176,8 @@ export function createStandaloneDictationCapture(
     cohereSherpaTranscribe,
     whisperSherpaTranscribe,
     parakeetTranscribe,
+    installedTinyAsr,
+    tinyAsrTranscribe,
     appleSpeechAvailable,
     appleSpeechTranscribe
   }

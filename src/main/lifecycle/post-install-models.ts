@@ -7,7 +7,7 @@ import { ensureSegmentationModel } from '../speaker-segmentation-ensure'
 import { maybeAutoInstallBestWhisperForDevice } from '../whisper-device-provisioner'
 import { maybeAutoInstallCohereForDevice } from '../cohere-device-provisioner'
 import { runAsMaintenance } from '../infra/scheduler/maintenance'
-import { installBaseIfCohereCannot } from './speech-models-wiring'
+import { autoInstallTinyAsr, installBaseIfCohereCannot } from './speech-models-wiring'
 import { startSpeechDownloadRetry } from './speech-retry-wiring'
 import { runSpeechSpeedCheck } from './speech-speed-wiring'
 
@@ -16,6 +16,7 @@ export interface PostInstallModelDeps {
   getAllowedProviders: () => readonly string[] | null
   installWhisper: () => Promise<unknown>
   installCohere: () => Promise<unknown>
+  installTinyAsr?: () => Promise<unknown>
   ensureLocalModel: (modelId: string) => Promise<boolean>
   ensureSpeakerEmbedding: () => Promise<unknown>
   ensureSpeakerSegmentation: () => Promise<unknown>
@@ -37,7 +38,9 @@ export function triggerPostInstallModelProvisioning(deps: PostInstallModelDeps):
       ? deps.installWhisper()
       : settings.asrEngine === 'cohere'
         ? deps.installCohere()
-        : Promise.resolve()
+        : settings.asrEngine === 'tinyasr' && deps.installTinyAsr
+          ? deps.installTinyAsr()
+          : Promise.resolve()
   // Timing needs the model on disk; a failed install can still leave an older one worth timing.
   void installed
     .catch(() => undefined)
@@ -73,6 +76,7 @@ export function triggerDefaultPostInstallModels(
     getAllowedProviders,
     installWhisper: () => maybeAutoInstallBestWhisperForDevice(),
     installCohere: () => maybeAutoInstallCohereForDevice().then(installBaseIfCohereCannot),
+    installTinyAsr: () => autoInstallTinyAsr(),
     ensureLocalModel: (modelId) => ensureLocalModel(modelId),
     ensureSpeakerEmbedding: () => ensureSpeakerEmbeddingModel(),
     ensureSpeakerSegmentation: () => ensureSegmentationModel(),

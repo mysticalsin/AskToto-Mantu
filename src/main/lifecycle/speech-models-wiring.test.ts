@@ -23,7 +23,10 @@ const electron = vi.hoisted(() => ({
   canEverRun: vi.fn(async () => true),
   installWhisper: vi.fn(async () => null),
   installCohere: vi.fn(async () => null),
-  run: null as null | ((request: { action?: string; id?: string }) => Promise<unknown>)
+  run: null as null | ((request: { action?: string; id?: string }) => Promise<unknown>),
+  settings: {} as { asrEngine?: string; asrLanguage?: string },
+  acted: [] as string[],
+  tinyAsr: { canRun: true, removed: false }
 }))
 
 vi.mock('electron', () => ({
@@ -33,7 +36,13 @@ vi.mock('electron', () => ({
 vi.mock('../speech-model-library', () => ({
   createSpeechModelLibrary: (deps: NonNullable<typeof electron.library>) => {
     electron.library = deps
-    return { list: async () => [], act: async () => undefined, busy: () => false }
+    return {
+      list: async () => [],
+      act: async (action: string, id: string) => void electron.acted.push(`${action} ${id}`),
+      present: async () => false,
+      finished: async () => undefined,
+      busy: () => false
+    }
   }
 }))
 vi.mock('../ipc/speech-models-ipc', () => ({
@@ -41,7 +50,14 @@ vi.mock('../ipc/speech-models-ipc', () => ({
     electron.run = deps.run
   }
 }))
-vi.mock('../store', () => ({ getSettings: () => ({}) }))
+vi.mock('../store', () => ({ getSettings: () => electron.settings }))
+vi.mock('../tiny-asr', () => ({
+  TINYASR_MODEL_ID: 'tinyasr-v1',
+  tinyAsrCanRun: async () => electron.tinyAsr.canRun,
+  tinyAsrUserRemoved: async () => electron.tinyAsr.removed,
+  tinyAsrModelTier: (language: string) => ({ root: '/models/tinyasr', baseUrl: language, files: [] }),
+  removeTinyAsrModels: async () => undefined
+}))
 vi.mock('../speech-downloads-blocked', () => ({
   speechDownloadsBlocked: () => false,
   speechDownloadsBlockedNow: async () => false
@@ -60,7 +76,7 @@ vi.mock('../whisper-device-provisioner', () => ({
   stopWhisperDownload: () => undefined
 }))
 
-import { registerSpeechModels } from './speech-models-wiring'
+import { autoInstallTinyAsr, registerSpeechModels } from './speech-models-wiring'
 
 describe('speech model card downloads', () => {
   it('receives the redirect of the model host instead of failing on it', async () => {
@@ -107,5 +123,25 @@ describe('the models the app fetches by itself', () => {
     electron.whisper = { status: 'downloading', available: true, label: 'Whisper Small' }
     await expect(electron.library!.own(base)).resolves.toBeNull()
     await expect(electron.library!.own(small)).resolves.not.toBeNull()
+  })
+})
+
+describe('TinyASR fetched by itself', () => {
+  const run = async (tinyAsr: Partial<typeof electron.tinyAsr> = {}): Promise<string[]> => {
+    electron.settings = { asrEngine: 'tinyasr', asrLanguage: 'auto' }
+    electron.tinyAsr = { canRun: true, removed: false, ...tinyAsr }
+    electron.whisper = { status: 'idle', available: true, label: 'Whisper Base' }
+    electron.acted = []
+    await autoInstallTinyAsr()
+    return electron.acted
+  }
+
+  it('downloads its files through the model library, unless the person removed them', async () => {
+    expect(await run()).toEqual(['download tinyasr-v1'])
+    expect(await run({ removed: true })).toEqual([])
+  })
+
+  it('downloads Whisper Base instead where TinyASR cannot run', async () => {
+    expect(await run({ canRun: false })).toEqual(['download whisper-base'])
   })
 })

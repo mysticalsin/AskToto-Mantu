@@ -11,23 +11,27 @@ import {
 import { commandsUseLiveModel } from '../speech-command-model'
 import { getAdminLocalSpeechPackPolicy, getSettings } from '../store'
 import { bestInstalledWhisperTier } from '../whisper-device-provisioner'
+import { installedTinyAsr, tinyAsrTranscribe } from '../tiny-asr'
 
 type Decode = (samples: Float32Array, options?: { language?: string }) => Promise<string>
 
 /**
  * What decodes a meeting that cloud speech dropped, on a weak PC that has no Parakeet: the selected engine's own model,
- * else Whisper when Cohere cannot load. Null: Parakeet serves, as before.
+ * else Whisper when Cohere or TinyASR cannot load. Null: Parakeet serves, as before.
  */
 async function standIn(): Promise<Decode | null> {
   const { asrEngine, asrLanguage } = getSettings()
   const hardware = { totalMemoryBytes: totalmem(), cpuCount: cpus().length }
-  // Parakeet "ready" in this question asks only whether this is a weak PC on Whisper or Cohere.
+  // Parakeet "ready" in this question asks only whether this is a weak PC on a light model of its own.
   if (!commandsUseLiveModel(asrEngine, hardware, true) || getAdminLocalSpeechPackPolicy() === 'blocked') return null
   if (await parakeetModelReady().catch(() => false)) return null
   const session = asrLanguage && asrLanguage !== 'auto' ? asrLanguage : undefined
   if (asrEngine === 'cohere') {
     const cohere = await bestInstalledCohereTier().catch(() => null)
     if (cohere) return (samples) => cohereSherpaTranscribe(samples, cohere.files, { language: session })
+  }
+  if (asrEngine === 'tinyasr' && (await installedTinyAsr(session ?? 'auto').catch(() => null))) {
+    return (samples) => tinyAsrTranscribe(samples, { language: session })
   }
   const whisper = await bestInstalledWhisperTier().catch(() => null)
   if (!whisper) return null

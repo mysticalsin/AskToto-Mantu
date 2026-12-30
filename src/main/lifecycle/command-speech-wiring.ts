@@ -13,6 +13,7 @@ import {
 import { commandsUseLiveModel } from '../speech-command-model'
 import { getSettings } from '../store'
 import { bestInstalledWhisperTier } from '../whisper-device-provisioner'
+import { installedTinyAsr, tinyAsrTranscribe } from '../tiny-asr'
 
 export { ensureMeetingSpeech, meetingSpeechReady, transcribeMeetingSpeech } from './speech-stand-in'
 
@@ -20,6 +21,9 @@ export { ensureMeetingSpeech, meetingSpeechReady, transcribeMeetingSpeech } from
 export async function liveSpeechModelReady(): Promise<boolean> {
   const engine = getSettings().asrEngine
   if (engine === 'cohere') return Boolean(await bestInstalledCohereTier().catch(() => null))
+  if (engine === 'tinyasr') {
+    return Boolean(await installedTinyAsr(getSettings().asrLanguage || 'auto').catch(() => null))
+  }
   if (engine === 'whisper') return Boolean(await bestInstalledWhisperTier().catch(() => null))
   return false
 }
@@ -48,7 +52,9 @@ export async function transcribeCommandSpeech(
     parakeetModelReady,
     cohereSherpaTranscribe,
     whisperSherpaTranscribe,
-    parakeetTranscribe
+    parakeetTranscribe,
+    installedTinyAsr,
+    tinyAsrTranscribe
   }
   return transcribeStandaloneDictation(samples, speech, options?.language)
 }

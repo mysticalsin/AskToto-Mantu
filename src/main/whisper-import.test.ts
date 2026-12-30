@@ -33,6 +33,11 @@ const hardware = vi.hoisted(() => ({
 const highTierFiles = vi.hoisted(() => ({ ready: vi.fn(async () => true) }))
 const modelsPath = vi.hoisted(() => ({ resolve: vi.fn(async () => '/tmp/metis-test-models') }))
 
+const tinyAsr = vi.hoisted(() => ({
+  installed: vi.fn(async (_language: string) => ({}) as object | null),
+  transcribe: vi.fn(async () => 'bonjour a tous')
+}))
+vi.mock('./tiny-asr', () => ({ installedTinyAsr: tinyAsr.installed, tinyAsrTranscribe: tinyAsr.transcribe }))
 vi.mock('electron', () => electron)
 vi.mock('node:os', () => ({ totalmem: hardware.totalmem, freemem: hardware.freemem }))
 vi.mock('./logger', () => logger)
@@ -735,6 +740,23 @@ describe('whisper-import holds an un-pinned window on the probe instead of decod
       child.emit('exit', 0)
     } finally {
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('an imported recording with TinyASR selected', () => {
+  it('is decoded by TinyASR, as the import side, in the meeting language', async () => {
+    onDevice.getSettings.mockReturnValue({ asrEngine: 'tinyasr', asrEntityBias: false, asrCorrections: [] } as never)
+    try {
+      expect(await whisperImportTranscribe(speechChunk(), 'French')).toBe('bonjour a tous')
+      expect(tinyAsr.installed).toHaveBeenCalledWith('French')
+      expect(tinyAsr.transcribe).toHaveBeenCalledWith(expect.any(Float32Array), {
+        language: 'French',
+        vocabulary: expect.any(Array),
+        side: 'import'
+      })
+    } finally {
+      onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [] })
     }
   })
 })

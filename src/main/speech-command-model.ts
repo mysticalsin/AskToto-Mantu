@@ -6,6 +6,6 @@ export function commandsUseLiveModel(
   hardware: { totalMemoryBytes: number; cpuCount: number },
   parakeetReady: boolean
 ): boolean {
-  if (engine !== 'whisper' && engine !== 'cohere') return false
+  if (engine !== 'whisper' && engine !== 'cohere' && engine !== 'tinyasr') return false
   return !parakeetReady || preferredFreshAsrEngine(hardware.totalMemoryBytes, hardware.cpuCount) !== 'parakeet'
 }

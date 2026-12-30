@@ -230,3 +230,47 @@ describe('whisper-tier-ipc', () => {
     )
   })
 })
+
+describe('the TinyASR feed', () => {
+  const event = {}
+  const window = (): Float32Array => new Float32Array(16_000).fill(0.1)
+
+  it('passes the meeting language and the side of the call, never the page locale hint', async () => {
+    const tinyAsrTranscribe = vi.fn(async () => 'bonjour')
+    const h = setupIpc({ tinyAsrTranscribe })
+    const answer = await h.handlers.get(IPC.tinyAsrFeed)!(event, {
+      samples: window(),
+      speaker: 'you',
+      partial: true,
+      language: 'French'
+    })
+    expect(answer).toEqual({ text: 'bonjour' })
+    expect(tinyAsrTranscribe).toHaveBeenCalledWith(expect.any(Float32Array), {
+      language: 'auto',
+      side: 'you',
+      partial: true
+    })
+  })
+
+  it('rejects, never answers silence, when TinyASR cannot run the window', async () => {
+    const h = setupIpc({
+      tinyAsrTranscribe: vi.fn(async () => {
+        throw new Error('No installed speech model can decode this window.')
+      })
+    })
+    await expect(h.handlers.get(IPC.tinyAsrFeed)!(event, { samples: window(), speaker: 'them' })).rejects.toThrow()
+  })
+
+  it('decodes nothing under a company profile that allows no speech on the device', async () => {
+    const tinyAsrTranscribe = vi.fn(async () => 'bonjour')
+    const h = setupIpc({
+      tinyAsrTranscribe,
+      getSettings: () => ({
+        asrLanguage: 'auto',
+        enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: false }
+      })
+    })
+    expect(await h.handlers.get(IPC.tinyAsrFeed)!(event, { samples: window(), speaker: 'them' })).toBe('')
+    expect(tinyAsrTranscribe).not.toHaveBeenCalled()
+  })
+})

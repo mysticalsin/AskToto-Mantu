@@ -53,7 +53,7 @@ function harness(over: Partial<SpeechModelLibraryDeps> = {}) {
 describe('the models a person can download themselves', () => {
   it('lists every model, marks the one picked for this PC and warns about a slow one', async () => {
     const h = harness()
-    expect((await h.library.list()).map((c) => c.id)).toHaveLength(5)
+    expect((await h.library.list()).map((c) => c.id)).toHaveLength(6)
     expect((await h.card('cohere-transcribe-2-nano')).picked).toBe(true)
     expect((await h.card('parakeet-v3')).problem).toBeDefined()
     expect((await h.card('whisper-turbo')).state).toBe('not-downloaded')

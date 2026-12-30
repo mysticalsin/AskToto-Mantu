@@ -9,6 +9,7 @@ const pc = vi.hoisted(() => ({
   cohere: null as null | { files: string },
   whisper: null as null | { files: string },
   policy: null as string | null,
+  tinyAsr: null as null | object,
   decoded: [] as Array<{ by: string; language?: string }>
 }))
 
@@ -20,6 +21,13 @@ vi.mock('electron', () => ({ app: { getLocale: () => 'en-US' } }))
 vi.mock('../store', () => ({
   getSettings: () => ({ asrEngine: pc.engine, asrLanguage: pc.language }),
   getAdminLocalSpeechPackPolicy: () => pc.policy
+}))
+vi.mock('../tiny-asr', () => ({
+  installedTinyAsr: async () => pc.tinyAsr,
+  tinyAsrTranscribe: async (_s: unknown, options?: { language?: string }) => {
+    pc.decoded.push({ by: 'tinyasr', language: options?.language })
+    return 'tinyasr'
+  }
 }))
 vi.mock('../cohere-device-provisioner', () => ({ bestInstalledCohereTier: async () => pc.cohere }))
 vi.mock('../whisper-device-provisioner', () => ({ bestInstalledWhisperTier: async () => pc.whisper }))
@@ -47,6 +55,7 @@ describe('the meeting that cloud speech dropped', () => {
   beforeEach(() => {
     Object.assign(pc, { engine: 'whisper', language: 'auto', cores: 2, gib: 4, parakeet: false, policy: null })
     pc.cohere = null
+    pc.tinyAsr = null
     pc.whisper = { files: 'base' }
     pc.decoded = []
   })
@@ -64,6 +73,14 @@ describe('the meeting that cloud speech dropped', () => {
     pc.cohere = { files: 'nano' }
     expect(await transcribeMeetingSpeech(audio)).toBe('cohere')
     pc.cohere = null
+    expect(await transcribeMeetingSpeech(audio)).toBe('whisper')
+  })
+
+  it('uses TinyASR where it can run, and Whisper where it cannot', async () => {
+    Object.assign(pc, { engine: 'tinyasr', language: 'French' })
+    pc.tinyAsr = {}
+    expect(await transcribeMeetingSpeech(audio)).toBe('tinyasr')
+    pc.tinyAsr = null
     expect(await transcribeMeetingSpeech(audio)).toBe('whisper')
   })
 
