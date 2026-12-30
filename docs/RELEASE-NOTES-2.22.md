@@ -44,6 +44,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
   rename or a merge they say only what is kept. They exist only while publishing is on, and a saved meeting no longer
   writes a page with its title.
+- Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
+  page yet.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from

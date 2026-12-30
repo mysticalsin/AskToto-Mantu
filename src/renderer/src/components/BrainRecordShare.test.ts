@@ -129,7 +129,10 @@ describe('BrainRecordPage company share', () => {
 
   it('names an invalid page, a signed-out session, and an unavailable brain', async () => {
     for (const [error, copy] of [
-      ['invalid', 'That page is not in the brain.'],
+      [
+        'invalid',
+        'There is no page for this record yet. In Settings, Intelligence, turn on Publish meeting intelligence and press Reorganize.'
+      ],
       ['signed-out', 'Sign in to share a page.'],
       ['unavailable', 'Sharing is not set up on this computer.']
     ] as const) {

@@ -91,6 +91,12 @@ A reviewer can dismiss a suggested field value on the dashboard. The decision is
   a dictionary by anyone who holds the store and so also holds the salt. This is the same exposure the suppression
   hashes already carry.
 
+## Reorganize, Restore and Share
+
+- They work in the meetings folder in force, the default one included. Restore with nothing reorganized says Organized.
+- Share with no page for the record says: "There is no page for this record yet. In Settings, Intelligence, turn on
+  Publish meeting intelligence and press Reorganize."
+
 ## Related
 
 - `docs/design/INTELLIGENCE-UPDATE.md`

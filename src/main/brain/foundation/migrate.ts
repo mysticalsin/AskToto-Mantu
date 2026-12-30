@@ -639,7 +639,8 @@ export async function restoreBrain(root: string): Promise<{ ok: boolean; kept: s
 
 async function restoreUnlocked(root: string): Promise<{ ok: boolean; kept: string[]; error?: string }> {
   const map = await readMap(root)
-  if (!map) return { ok: false, kept: [] }
+  // No map at all: nothing was reorganized. A map that cannot be read is a failure.
+  if (!map) return { ok: !(await exists(join(root, MAP_REL))), kept: [] }
   if (map.backup && !safeBackupName(root, map.backup)) return { ok: false, kept: [], error: 'backup' }
   const backup = map.backup ? backupDir(root, map.backup) : ''
   const kind = backup ? await pathKind(backup) : 'missing'
