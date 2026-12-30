@@ -189,6 +189,15 @@ describe('Bar screen-share visibility control (MQA-036)', () => {
     expect(visible).toContain('Visible in screen share')
     expect(visible).toContain('Click to hide Métis')
   })
+
+  it('a locked setting says the state in force, and that the organisation manages it', () => {
+    const off = renderToStaticMarkup(<Bar {...props({ stealth: false, stealthLocked: true })} />)
+    expect(off).toContain('Visible in screen share: managed by your organization')
+    expect(off).not.toContain('Hidden from screen share')
+
+    const on = renderToStaticMarkup(<Bar {...props({ stealth: true, stealthLocked: true })} />)
+    expect(on).toContain('Hidden from screen share: managed by your organization')
+  })
 })
 
 // t1171u — the eye next to the rainbow defaults OFF. OFF leaves the bar in the screen share.

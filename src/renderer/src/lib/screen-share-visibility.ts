@@ -1,3 +1,5 @@
+import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+
 export type ScreenShareVisibility = 'hidden' | 'visible'
 
 /**
@@ -14,5 +16,5 @@ export async function toggleScreenShareVisibility(
   const applied = await patch({ contentProtection: nextHidden })
   // Main may keep the old value (a locked key, a refused caller): then nothing changed and the eye
   // stays as it was, so there is nothing to confirm.
-  if (applied.contentProtection === nextHidden) announce(nextHidden ? 'hidden' : 'visible')
+  if (applied.contentProtection === nextHidden) announce(hiddenFromScreenShare(nextHidden) ? 'hidden' : 'visible')
 }

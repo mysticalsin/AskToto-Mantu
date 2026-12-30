@@ -5,6 +5,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The eye on the bar says whether Métis is hidden or visible in a screen share, also when your organization manages the
+  setting.
 - The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
   transcript. What is said during a pause is not.
