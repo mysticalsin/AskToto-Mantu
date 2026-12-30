@@ -116,11 +116,29 @@ function heldAt(key: string, sourceVersion: string | undefined): string {
 /** Stamped meetings first: rewriting an older note without a stamp must not make it the last meeting. */
 const rank = (ref: { file: string; date: string }): string => `${Number(STAMPED.test(basename(ref.file)))}${ref.date}`
 
+/** One not read yet, changed since or confidential is not among them: none may pass for the last one unsaid. */
+export const NEWEST_MAY_BE_MISSING =
+  'Recent meetings whose notes could be read. The latest meeting may be missing from them: give the date of each one you use.'
+
+/**
+ * "What was decided in my last meeting?" names nobody: the newest meetings answer it. Judged on the typed words
+ * alone, because during a call the lookup text also holds every name said in it.
+ */
+export async function newestForQuestion(
+  s: Settings,
+  receipts: BrainIndex['ingested'],
+  asked: AskedWords | undefined,
+  lookup: { names(words: string): boolean; confidential(): Promise<ReadonlySet<string>> }
+): Promise<Array<{ ref: MeetingRef; line: string }>> {
+  if (!asked || !asksAboutRecentMeeting(asked) || lookup.names(asked.routeOn || asked.prompt)) return []
+  return newestMeetingNotes(s, receipts, await lookup.confidential())
+}
+
 /**
  * The notes of the newest meetings that are not confidential, each with the reference that proves it at send time.
  * Only meetings the ingest log has a receipt for, so nothing is sent that cannot be proved.
  */
-export async function newestMeetingNotes(
+async function newestMeetingNotes(
   s: Settings,
   receipts: BrainIndex['ingested'],
   confidential: ReadonlySet<string>
