@@ -169,6 +169,12 @@ function verifyPackagedDependencyPruning() {
   }
 }
 
+// The TinyASR addon is built, not tracked: without this check a package ships without it and no gate notices.
+for (const arch of target === 'mac' ? packagedArches : ['x64']) {
+  const name = `tinyasr-core.${target === 'mac' ? 'darwin' : 'win32'}-${arch}.node`
+  requireRegularFile(join(resourcesRoot, 'tinyasr-core', name))
+}
+
 verifyPackagedDependencyPruning()
 
 function verifyAsarUnpackedReferences() {
