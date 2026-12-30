@@ -73,9 +73,13 @@ describe('buildExternalPreBrief', () => {
   it('names no meeting title on the card or its notice while the screen is shared', async () => {
     installScreenShareReader(() => ({ available: true, state: 'sharing' }))
     try {
-      const payload = await buildExternalPreBrief(EVENT, EXTERNAL_INFO, async () => ({ kind: 'unavailable' }), NOW)
+      // With no account in the brain the company is guessed from the title's own words.
+      const guessed: CoachMeetingContext = { kind: 'none', company: 'Acme Cloud', line: 'No history', newsGap: null }
+      const payload = await buildExternalPreBrief(EVENT, EXTERNAL_INFO, async () => guessed, NOW)
       expect(payload.subject).toBe('A meeting')
-      expect(JSON.stringify(externalPreBriefNotice(payload))).not.toContain(EVENT.subject)
+      expect(payload.company).toBe('Acme')
+      expect(payload.fallbackLine).not.toContain('Acme Cloud')
+      expect(externalPreBriefNotice(payload).title).toBe('Acme in 5 min')
     } finally {
       installScreenShareReader(null)
     }
