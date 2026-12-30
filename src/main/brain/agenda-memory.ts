@@ -34,7 +34,9 @@ import { onStorePurge } from '../memory-partition/store-purge'
 import { bookedEvent } from '../recording-invite'
 import { decodeSavedResult, readSavedFile, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import {
+  askFiles,
   hiddenBy,
+  inDoubt,
   notYetNoted,
   parseNotes,
   withNote,
@@ -592,9 +594,8 @@ export async function enrichAgendaWithMeetingExtraction(
     const updated = target && withRecording(target, file, words, (mark) => recorded.has(mark))
     const next = confidential ? withNote(notes, file, saved) : withoutNote(notes, file)
     if (updated || next !== notes) {
-      const schema_version = AGENDA_MEMORY_SCHEMA_VERSION
       const records = before.map((rec) => (updated && rec === target ? updated : rec))
-      await writeRawStore(s, { ...read.store, schema_version, updated_at: Date.now(), confidential: next, records })
+      await writeRawStore(s, { ...read.store, updated_at: Date.now(), confidential: next, records })
     }
     return { linked: updated?.linkedMeetingFile === file }
   })
@@ -964,9 +965,9 @@ export async function retractFromAgendaMemory(
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) throw new Error('Agenda memory is unreadable.')
-    const { records, dropped, confidential } = await dropRetractedText(s, read.store.records, file, why)
+    const { records, dropped } = await dropRetractedText(s, read.store.records, file, why)
     // The flag may have been taken off again since: its file decides, when it gives an answer.
-    const hide = why === 'confidential' ? saved?.confidential !== false : why === 'gone' && confidential
+    const hide = why === 'confidential' && saved?.confidential !== false
     const notes = hide ? withNote(read.store.confidential, file, saved) : read.store.confidential
     if (dropped > 0 || notes !== read.store.confidential)
       await writeRawStore(s, { ...read.store, updated_at: Date.now(), confidential: notes, records })
@@ -974,12 +975,13 @@ export async function retractFromAgendaMemory(
   })
 }
 
-/** The flag was taken off: the event shows again at once, also when nothing reads the meeting again. */
-export async function showEventAgain(s: Settings, file: string): Promise<void> {
+/** Makes the notes follow their files. Read under the lock: a flag is written before its note, so the last one wins. */
+export async function noteFromFiles(s: Settings, files: readonly string[]): Promise<void> {
+  if (files.length === 0) return
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) return
-    const confidential = withoutNote(read.store.confidential, file)
+    const confidential = await askFiles(s, read.store.confidential, files)
     if (confidential !== read.store.confidential) await writeRawStore(s, { ...read.store, confidential })
   })
 }
@@ -1008,16 +1010,14 @@ export function syncAgendaMemoryIfDue(
   const run = (async () => {
     try {
       const events = await fetchHistory()
-      if (!events || events.length === 0) {
-        lastSyncByDir.set(dir, nowMs)
-        if (events) lastAnswerByDir.set(dir, nowMs)
-        return 0
-      }
-      const res = await recordAgendaEvents(s, events, { nowMs })
+      const res = events?.length ? await recordAgendaEvents(s, events, { nowMs }) : undefined
       lastSyncByDir.set(dir, nowMs)
-      lastAnswerByDir.set(dir, nowMs)
-      mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
-      return res.saved
+      if (events) lastAnswerByDir.set(dir, nowMs)
+      if (res) mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
+      await seeAgendaMemory(s)
+      const held = loadIndexSync(s)
+      if (held) await noteFromFiles(s, await inDoubt(s, held.notes))
+      return res?.saved ?? 0
     } catch (err) {
       mainLog.warn(`[brain] agenda memory sync skipped: ${err instanceof Error ? err.name : typeof err}`)
       return 0

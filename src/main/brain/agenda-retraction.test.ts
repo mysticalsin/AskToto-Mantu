@@ -20,7 +20,8 @@ import {
   queryAgendaMemory,
   readAgendaMemory,
   recordAgendaEvents,
-  resetAgendaMemoryCacheForTests
+  resetAgendaMemoryCacheForTests,
+  syncAgendaMemoryIfDue
 } from './agenda-memory'
 import { agendaEventId } from './agenda-match'
 import { brainDir } from './brain-root'
@@ -109,15 +110,39 @@ describe('agenda memory follows meeting retraction', () => {
     expect(!!record('Zephyr Review')).toBe(reason !== 'confidential')
   })
 
-  it.each([
-    ['from the start', { skipped: 'confidential' }],
-    ['after it had been read', {}]
-  ])('hides the event of a deleted meeting that an earlier version knew as confidential %s', async (_since, why) => {
-    const ingested = { [A]: { at: 1, ok: true, ...why }, [B]: { at: 1, ok: true } }
-    await writeIndex(s, BrainIndexSchema.parse({ ingested }))
-    removeMeetingExtraction(s, slugify(A))
-    for (const file of [A, B]) await retractMeeting(s, file, { reason: 'delete' })
-    expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Borealis Review'])
+  it('follows the files at every look at the calendar, whoever set or took off the mark', async () => {
+    const held = event('Juniper Review', '2026-06-04')
+    // Its name holds the clock of another time zone: only what the file says leads to the event.
+    const file = '2026-06-05_030000-juniper.md'
+    const save = (confidential: boolean): void =>
+      writeFileSync(
+        join(folder, file),
+        `---\ntype: meeting-transcript\ndate: ${new Date(held.startMs).toISOString()}\nconfidential: ${confidential}\n---\n`
+      )
+    const shownAfterALook = async (): Promise<boolean> => {
+      await syncAgendaMemoryIfDue(s, async () => [held], { force: true, nowMs: NOW })
+      return readAgendaMemory(s).some((r) => r.subject === held.subject)
+    }
+    save(false)
+    expect(await shownAfterALook()).toBe(true)
+    // Marked by an earlier version, which leaves no note.
+    save(true)
+    expect(await shownAfterALook()).toBe(false)
+    // That version, on another computer, writes the calendar memory back without the notes.
+    const path = join(brainDir(s), AGENDA_MEMORY_FILE)
+    const { confidential: notes, ...rest } = JSON.parse(readFileSync(path, 'utf8'))
+    expect(notes).toHaveLength(1)
+    writeFileSync(path, JSON.stringify(rest))
+    expect(record(held.subject)).toBeTruthy()
+    expect(await shownAfterALook()).toBe(false)
+    // Taken off outside Métis, then set again there and the file deleted.
+    save(false)
+    expect(await shownAfterALook()).toBe(true)
+    save(true)
+    expect(await shownAfterALook()).toBe(false)
+    rmSync(join(folder, file))
+    expect(await shownAfterALook()).toBe(false)
+    expect(readAgendaMemory(s)).toHaveLength(2)
   })
 
   it('goes by what the file of a meeting says when it is flagged later', async () => {

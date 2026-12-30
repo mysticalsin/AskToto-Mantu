@@ -19,6 +19,7 @@ import {
   enrichAgendaWithMeetingExtraction,
   forgetPersonFromAgendaMemory,
   keepOnlyTheCalendar,
+  noteFromFiles,
   queryAgendaMemory,
   readAgendaMemory,
   readAgendaPeopleSummary,
@@ -26,7 +27,6 @@ import {
   resetAgendaMemoryCacheForTests,
   retractFromAgendaMemory,
   seeAgendaMemory,
-  showEventAgain,
   syncAgendaMemoryIfDue
 } from './agenda-memory'
 import { brainDir } from './brain-root'
@@ -70,6 +70,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
   beforeEach(() => {
     tmp = mkdtempSync(join(tmpdir(), 'metis-agenda-mem-'))
     settings = makeSettings(tmp)
+    useStorageForTests()
     resetAgendaMemoryCacheForTests()
   })
 
@@ -523,8 +524,11 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     await forgetPersonFromAgendaMemory(settings, ['Omar Lindqvist'])
     expect(await keepOnlyTheCalendar(settings)).toBe(true)
     expect(titles()).toEqual(['Pricing'])
-    // The flag is taken off: the events are there again, without the meeting being read.
-    await showEventAgain(settings, 'layoffs.md')
+    // The file gives no answer: nothing changes. The flag is taken off: the events are there again.
+    await noteFromFiles(settings, ['layoffs.md'])
+    expect(titles()).toEqual(['Pricing'])
+    writeFileSync(join(tmp, 'layoffs.md'), '---\ntype: meeting-transcript\nconfidential: false\n---\n')
+    await noteFromFiles(settings, ['layoffs.md'])
     expect(titles()).toEqual(['Pricing', 'Weekly sync', 'Restructuring', 'Town hall'])
   })
 

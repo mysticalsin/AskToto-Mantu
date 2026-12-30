@@ -1862,9 +1862,9 @@ async function performStartRebuild(
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
-  const calendarOnly = !rebuildWorkBusy() && (await keepOnlyTheCalendar(s))
+  const calendarOnly = rebuildWorkBusy() ? null : await keepOnlyTheCalendar(s)
   // Live work can arrive while the checks above await IO: no await sits between this one and the purge below.
-  if (rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
+  if (calendarOnly === null || rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
   // Fix F: preserveCorrections copies the journal to escrow and restores it even if the wipe fails —
   // check the result and abort (nothing re-extracted, corrections safe) rather than rebuild atop a
   // half-deleted store.

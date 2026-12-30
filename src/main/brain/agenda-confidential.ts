@@ -1,11 +1,17 @@
 /**
  * Which past events belong to a confidential recording, so that they are shown nowhere. One note for each such recording:
  * when it began, as an instant, and the event it was booked as. The note outlives the meeting, is right in every time
- * zone, and also covers an event that was renamed, or read from the calendar later.
+ * zone, and also covers an event that was renamed, or read from the calendar later. While the file of the meeting exists,
+ * the note follows what that file says.
  */
 import type { AgendaMemoryRecord } from '@shared/brain'
+import type { Settings } from '@shared/ipc'
 import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
+import { resolveMeetingsFolder } from '../transcripts'
 import { beganAt, during, recordingMark, recordingsOf } from './agenda-covered'
+import { readOwnFile } from './confidential-flags'
+import { readConfidentialMeetingsMemo } from './confidential-memo'
+import { listSavedMeetingFiles } from './confidential-sources'
 
 export interface ConfidentialNote {
   mark: string
@@ -47,8 +53,33 @@ export function withoutNote(notes: readonly ConfidentialNote[], file: string): r
   return notes.some((note) => note.mark === mark) ? notes.filter((note) => note.mark !== mark) : notes
 }
 
-/** Notes for the meetings that are confidential and have none: nothing read them yet, or an earlier version did. All that
- *  is known of them is the time in the name of the file, on the clock of this computer. */
+/** The notes after asking these meetings. The file of each decides; one that gives no answer changes nothing. */
+export async function askFiles(
+  s: Settings,
+  notes: readonly ConfidentialNote[],
+  files: readonly string[]
+): Promise<readonly ConfidentialNote[]> {
+  const folder = resolveMeetingsFolder(s)
+  let next = notes
+  for (const file of files) {
+    const text = await readOwnFile(folder, file)
+    const saved = text === null ? undefined : savedMeeting(text)
+    if (saved) next = saved.confidential ? withNote(next, file, saved) : withoutNote(next, file)
+  }
+  return next
+}
+
+/** The saved meetings whose note and mark disagree. A mark can be set or taken off outside Métis, on another computer or
+ *  by an earlier version, which also writes the calendar memory back without the notes. */
+export async function inDoubt(s: Settings, notes: readonly ConfidentialNote[]): Promise<string[]> {
+  const confidential = await readConfidentialMeetingsMemo(s)
+  const noted = new Set(notes.map((note) => note.mark))
+  const files = await listSavedMeetingFiles(resolveMeetingsFolder(s))
+  return files.filter((file) => confidential.has(file) !== noted.has(recordingMark(file)))
+}
+
+/** Notes for the meetings that are confidential and have none yet, or whose file cannot be read. All that is known of them
+ *  is the time in the name of the file, on the clock of this computer. */
 export function notYetNoted(
   files: ReadonlySet<string> | undefined,
   notes: readonly ConfidentialNote[]

@@ -37,7 +37,7 @@ import {
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
-import { readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
+import { noteFromFiles, readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
 import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
@@ -332,6 +332,11 @@ describe('recall — deleteMeeting', () => {
     await recordAgendaEvents(testSettings, [later], { nowMs: later.endMs })
     const lines = [{ speaker: 'them' as const, text: 'Prices', t: later.startMs }]
     const plain = basename(await saveMeeting(testSettings, { ...meeting, startedAt: later.startMs, lines }))
+    // Its mark was set, and taken off in the file alone.
+    await setMeetingConfidential(testSettings, plain, true)
+    await noteFromFiles(testSettings, [plain])
+    expect(readAgendaMemory(testSettings)).toEqual([])
+    await setMeetingConfidential(testSettings, plain, false)
     expect((await deleteMeeting(plain)).ok).toBe(true)
     expect(readAgendaMemory(testSettings).map((r) => r.subject)).toEqual(['Pricing'])
   })

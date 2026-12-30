@@ -92,7 +92,7 @@ export async function dropRetractedText(
   records: readonly AgendaMemoryRecord[],
   file: string,
   why: Withdrawal
-): Promise<{ records: AgendaMemoryRecord[]; dropped: number; confidential: boolean }> {
+): Promise<{ records: AgendaMemoryRecord[]; dropped: number }> {
   const stored = storedMarks(s)
   const { ingested } = await readIndexAsync(s)
   let dropped = 0
@@ -104,8 +104,5 @@ export async function dropRetractedText(
     dropped += 1
     return stays ? { ...onlyEvent(rec), linkedMeetingFile: source } : onlyEvent(rec)
   })
-  // An earlier version gave no reason when a meeting was flagged after it had been read: only its reading is missing.
-  const row = ingested[file]
-  const confidential = !!row?.ok && (row.skipped ? row.skipped === 'confidential' : !stored.has(recordingMark(file)))
-  return { records: next, dropped, confidential }
+  return { records: next, dropped }
 }

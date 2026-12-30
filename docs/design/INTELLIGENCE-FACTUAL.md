@@ -63,18 +63,22 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there until the
   next rebuild, because by that name an earlier version on another computer hides the event.
 - The event of a confidential meeting is shown nowhere: the one it was booked as, and any other that ran when the
-  recording began, since a renamed event cannot be told from a second one. The calendar memory notes one fact per
-  confidential recording: the moment it began and its booking, both from the meeting's own file. The note is made when the
-  meeting is marked, read for the first time or deleted. So the event stays hidden in every time zone, under a new title,
-  and after the meeting is gone, until the mark is taken off. A note is kept for 180 days, like the events, and "Delete all
-  my data" removes it with everything else. Before there is one, the time in the name of the file decides, on the clock of
-  this computer.
+  recording began, since a renamed event cannot be told from a second one. The calendar memory keeps one note per
+  confidential recording: the moment it began and its booking, both from the meeting's own file. While that file exists
+  the note follows it: when the mark is set or taken off, when the meeting is read, before it is deleted, and at each look
+  at the calendar (every half hour at most) for a mark that was changed outside Métis or by an earlier version. So the
+  event stays hidden in every time zone, under a new title, and after the meeting is gone. A note is kept for 180 days,
+  like the events, and "Delete all my data" removes it with everything else. Until there is one, the time in the name of
+  the file decides, on the clock of this computer.
+- An earlier version that uses the same folder on another computer writes the calendar memory back without the notes. The
+  next look at the calendar makes them again for every meeting that still exists. For a deleted one nothing can: its event
+  shows again, as it always does in that version.
 - While the company has the brain switched off, nothing of a meeting enters the calendar memory but that note.
 - An interview, a personal call and a meeting the company leaves out leave their mark only, never their words, and their
   event stands on no readable page.
 - A rebuild takes the words off the events, then reads every meeting again, and each brings its words back. The events, the
   marks, the notes and the list of forgotten people stay, because no meeting could bring them back. A rebuild that is
-  refused takes nothing away.
+  refused at its start takes nothing away. One that has to stop later leaves the words off until it is run again.
 - A forgotten person does not come back when the calendar is read again: not as an attendee, also under another address
   made of their full name, and not in a title. An event whose title named them is called "Past meeting".
 

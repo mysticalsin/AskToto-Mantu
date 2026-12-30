@@ -17,7 +17,7 @@ import { setMeetingCallType } from '../features/meetings/call-type-label'
 import { readMeetingFields } from '../features/meetings/meeting-document'
 import { decodeSavedMeetingAsync, readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
-import { showEventAgain } from './agenda-memory'
+import { noteFromFiles } from './agenda-memory'
 import { reclassifyMeeting, type ReclassifyDeps } from './call-type-reclassify'
 import { callOffConfidentialRetraction, retractMeeting } from './retract-meeting'
 import { meetingKeyOf } from './confidential-sources'
@@ -183,7 +183,7 @@ export async function reingestAfterUnflag(s: Settings, rawFile: string, port: Ca
   const key = safeMeetingBasename(rawFile)
   if (!key) return false
   const begun = await callOffConfidentialRetraction(s, key, port.updateIndex)
-  await showEventAgain(s, key).catch(() => undefined) // reading it again shows the event too
+  await noteFromFiles(s, [key]).catch(() => undefined) // its event shows again, also when nothing reads the meeting
   const row = (await readIndexAsync(s)).ingested[key]
   // Flagging removes the stored extraction. A meeting ingested before the flag keeps its ledger row without a skip
   // reason, so a row with no extraction behind it is stale too.

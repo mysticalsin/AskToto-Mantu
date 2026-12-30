@@ -48,10 +48,10 @@ import { isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile, removeMeetingIndex } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
+import { noteFromFiles } from './brain/agenda-memory'
 import { brainDir } from './brain/brain-root'
 import { exciseDeletedMeeting } from './brain/ingest'
 import { publishMeetingCard } from './brain/publish'
-import { hideEventIfConfidential } from './brain/retract-copies'
 import { pruneDeletedMeetingFromGraph } from './graphify'
 import { deleteMeetingWithMemoryPropagation, propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
@@ -386,7 +386,7 @@ async function deleteMeetingInFolder(
   safeName: string,
   settings: Settings
 ): Promise<{ ok: boolean; error?: string }> {
-  await hideEventIfConfidential(settings, safeName)
+  await noteFromFiles(settings, [safeName]).catch(() => undefined) // after this no file says whether it is confidential
   const result = await withMeetingMutation(join(folder, safeName), () =>
     deleteMeetingWithMemoryPropagation(folder, safeName)
   )
