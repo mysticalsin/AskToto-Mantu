@@ -42,6 +42,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A second Enter on the empty box no longer replaces the question that is still being answered.
 - An answer from your meetings cites them by title and date, not by file name.
 - When the AI is rate-limited, the message offers Retry.
+- When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.

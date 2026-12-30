@@ -140,8 +140,9 @@ export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
 // re-sends that flag long after the description expired, so the answer is text-only. Same voice as the
 // capture-failure copy above — the degrade is announced, never silent.
 export const SCREEN_CONTEXT_LOST_NOTICE =
-  'Métis couldn’t see your screen for this answer. Answering from context only. Ask again to re-capture.'
-/** Asking again cannot help while the permission is off; this wording brings up the settings button. */
+  'Métis couldn’t see your screen for this answer. Answering from context only. Use Capture screen to include it.'
+// Neither a typed question nor a replay captures, so the sentence names the button that does.
+/** Capturing cannot help while the permission is off; this wording brings up the settings button. */
 export const screenMissedNotice = (screenRecording: string): string =>
   screenRecording === 'granted'
     ? SCREEN_CONTEXT_LOST_NOTICE
