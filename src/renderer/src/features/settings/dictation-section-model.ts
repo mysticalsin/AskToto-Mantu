@@ -13,7 +13,7 @@ export const DICTATION_COPY = {
   desc: 'Press the Mic button in the Métis bar or hold your shortcut in any app, speak, and Métis writes your words using your selected speech engine.',
   toggleLabel: 'Use Speak to Text (Dictation)',
   toggleDesc:
-    'Turns the dictation shortcut on or off. Hold it in any app, speak, and Métis writes for you using your selected speech engine. The Mic button in the Métis bar records when you press it, with this switch on or off.',
+    'Turns the dictation shortcut on or off. Use it in any app, speak, and Métis writes for you using your selected speech engine. The Mic button in the Métis bar records when you press it, with this switch on or off.',
   preview: 'Off until you turn it on.',
   managed: "Your organization sets this. You can't change it here.",
   cloudOnly: 'Your organization requires cloud speech. Dictation uses on-device speech.',

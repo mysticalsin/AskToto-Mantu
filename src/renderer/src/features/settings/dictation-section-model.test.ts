@@ -23,6 +23,8 @@ describe('dictation Settings copy', () => {
 
   it('the switch says it governs the shortcut, and that the Mic button records with it on or off', () => {
     expect(DICTATION_COPY.toggleDesc).toMatch(/^Turns the dictation shortcut on or off\./)
+    // 'Press once to start' is a choice in the same card, so the switch text must not tell people to hold.
+    expect(DICTATION_COPY.toggleDesc).not.toMatch(/\bhold/i)
     expect(DICTATION_COPY.toggleDesc).toContain(
       'The Mic button in the Métis bar records when you press it, with this switch on or off.'
     )
