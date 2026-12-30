@@ -2413,6 +2413,11 @@ describe('import decoder wait and signed-out recovery (MF-24, MF-65, MF-66)', ()
     }
   })
 
+  it('tells the open window once the saved imports are found, so an open History lists them', () => {
+    const index = readModuleSource(__dirname, './index').text
+    expect(index).toMatch(/importJobs\?\.recover\(\) \?\? Promise\.resolve\(\)\)\.then\(notifySettingsChanged\)/)
+  })
+
   it('index wires the tracked retry, the identity-checked waiter, and a caught failDecoder', () => {
     const index = readModuleSource(__dirname, './index').text
     expect(index).toContain('scheduleImportRecovery(')

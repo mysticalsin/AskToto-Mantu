@@ -55,6 +55,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   earlier version may be offered once more.
 - Right after a call, what goes to the CRM, a task list, mail or PDF carries the saved meeting's title and date.
 - A saved import paused because Métis closed says so on its row. Only an import your organization holds says "policy".
+- History opened right after a restart now lists the saved imports as soon as they are found.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
