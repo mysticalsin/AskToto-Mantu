@@ -2527,6 +2527,26 @@ const drainTail: TranscriptLine = { speaker: 'them', text: 'Synthetic tail commi
 const recapRuns = (run: { mock: { calls: Array<[{ mode: string }]> } }) =>
   run.mock.calls.map(([request]) => request.mode).filter((mode) => mode === 'recap' || mode === 'summary')
 
+// New meeting pressed while the last words are being written waits for them. Quit and Log out end that wait.
+describe('a Quit or Log out while the next meeting waits for the last words', () => {
+  it.each<[string, (s: ReturnType<typeof stopHost>) => void]>([
+    ['after Stop', (s) => s.endReview()],
+    ['after a new chat', (s) => s.reset()]
+  ])('starts no further meeting, %s', async (_name, end) => {
+    const s = stopHost()
+    s.ctx.meetingSessionRef.current = meetingSessionNext(IDLE_SESSION, 'start')
+    end(s)
+    s.ctx.startListen() // New meeting, pressed during the drain
+    const flushed = callback<() => Promise<void>>('flushLiveMeeting', s.ctx)() // Quit and Log out both run this
+    await settle()
+    s.finishDrain(drainTail)
+    await flushed
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    expect(s.listen.start).not.toHaveBeenCalled()
+  })
+})
+
 describe('leaving Review while Stop drains', () => {
   it('Escape during the drain: the saved meeting holds the drained tail and its summary is still requested', async () => {
     const s = stopHost()

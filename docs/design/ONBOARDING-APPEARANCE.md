@@ -19,7 +19,9 @@ The owner asks Hidden vs Island vs Bar during onboarding, with a live preview an
 2. Hidden copy: mouse to the top, **click to trigger**. Not hover-only in this ask.
 3. Live preview at the top of the exclusive stage. Card click updates the preview on the same tick. No lag.
 4. Persist the existing overlay setting. Replay / already-chosen island or bar stays selected. Finish does not overwrite `overlayLayout`.
-5. After Get started, park the chosen layout with the **existing** rest surfaces (Hide 8×2, Island peek at `bounds.y`, Bar at workArea). Do not restyle those surfaces here.
+5. After Get started the bar is shown once, so the person sees where Métis is. Only Bar stays: with Hidden and Pill a click
+   elsewhere puts it back to the **existing** rest surface (Hide 8×2, Island peek at `bounds.y`). Do not restyle those
+   surfaces here.
 
 ## Placement (HARD)
 
@@ -76,7 +78,7 @@ appearanceSettingsPatch(layout) === { overlayLayout: layout, autoHideOverlay: au
 - Replay / existing profile: keep the saved layout as the selected card.
 - Click patches immediately via the existing `patch` IPC. No reinstall.
 - `OnboardingV2` `onDone` still writes `mode`, `recordingConsent`, `onboardingDone`, `onboardingDoneAt` only. Never `overlayLayout`.
-- Settings Replay onboarding still patches only `onboardingDone: false`.
+- Settings Replay onboarding still saves only `onboardingDone: false`.
 - Managed `overlayLayout`: cards disabled, preview still shows the locked value.
 
 ## Do not touch

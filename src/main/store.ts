@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   rmSync,
-  renameSync,
   statSync,
   readdirSync,
   mkdtempSync,
@@ -16,7 +15,7 @@ import {
   closeSync,
   type Stats
 } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { cpus, totalmem as physicalTotalMemory } from 'node:os'
 import {
   DEFAULT_SETTINGS,
@@ -108,7 +107,7 @@ import {
 } from './fresh-lean-speech-defaults'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
 import { mergeCliConnectedWrite } from '@shared/ai-clis'
-import { isProfileRecoveryFileName } from './profile-recovery-files'
+import { lockedProfileEntries } from './profile-recovery-files'
 import { noteOpenedSettings, noteSealedSettings, sealedBeforeKeySaved } from './settings-key-pending'
 
 const dir = () => app.getPath('userData')
@@ -169,19 +168,10 @@ const keyPath = (provider: KeyId) => join(dir(), `key-${provider}.bin`)
 export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
   freshLeanSpeechAuthority.configure(compiledProfile, contract, dir())
 
-function encryptedProfileFiles(): string[] {
-  const d = dir()
-  if (!existsSync(d)) return []
-  return readdirSync(d, { withFileTypes: true })
-    .filter((entry) => {
-      if (!entry.isFile()) return false
-      return isProfileRecoveryFileName(entry.name)
-    })
-    .map((entry) => entry.name)
-}
+const entriesOf = (folder: string) => (existsSync(folder) ? readdirSync(folder, { withFileTypes: true }) : [])
 
-function ensureDir(): void {
-  mkdirSync(dir(), { recursive: true })
+function ensureDir(folder = dir()): void {
+  mkdirSync(folder, { recursive: true })
 }
 
 /** A key or token file; a held one is written later. */
@@ -929,17 +919,18 @@ export interface EncryptedProfileArchive {
 /**
  * Archive the current encrypted profile before starting a fresh local profile.
  *
- * This is intentionally explicit and reversible: the old key, settings, provider keys, and auth
- * caches are moved (never deleted or overwritten) into a hidden directory under userData. Meeting
- * files remain where they are so they can be read again if the original Keychain access is restored
- * and the archived files are put back in the root.
+ * This is intentionally explicit and reversible: the old key and everything that only it opens (settings, provider
+ * keys, auth caches, chats, assistants, memory, the identity key: profile-recovery-files.ts) are moved, never deleted
+ * or overwritten, into a hidden directory under userData, each under the path it had. All of it moves or nothing does.
+ * Meeting files remain where they are so they can be read again if the old key can be read again and the
+ * archived files are put back where they were.
  */
 export function archiveEncryptedProfile(): EncryptedProfileArchive {
   ensureDir()
   const d = dir()
   // First: nothing of the archived profile may be written back, and no file may come or go while they are moved.
   forgetHeldWrite()
-  const files = encryptedProfileFiles()
+  const files = lockedProfileEntries((folder) => entriesOf(join(d, folder)))
   if (!files.length) {
     throw new Error('No encrypted profile files were found to archive.')
   }
@@ -948,23 +939,24 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
   const moved: string[] = []
   try {
     for (const name of files) {
-      renameSync(join(d, name), join(backupDir, name))
+      ensureDir(dirname(join(backupDir, name)))
+      renameWhenFreeSync(join(d, name), join(backupDir, name))
       moved.push(name)
     }
   } catch (error) {
     let rollbackFailed = false
     for (const name of [...moved].reverse()) {
       try {
-        renameSync(join(backupDir, name), join(d, name))
+        renameWhenFreeSync(join(backupDir, name), join(d, name))
       } catch {
         rollbackFailed = true
       }
     }
     if (!rollbackFailed) {
       try {
-        rmSync(backupDir, { recursive: false, force: true })
+        rmSync(backupDir, { recursive: true, force: true })
       } catch {
-        /* best-effort cleanup; no profile file was intentionally discarded */
+        /* best-effort cleanup of the empty folder: every file is back where it was */
       }
     }
     if (rollbackFailed) {

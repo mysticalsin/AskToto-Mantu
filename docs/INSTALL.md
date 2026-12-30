@@ -37,6 +37,18 @@ Install only a Developer ID-signed, notarized DMG from the releases page. Do not
 quarantine attributes or use a helper to bypass a trust warning. If the public signed DMG is unavailable,
 the macOS release gate has not completed; wait for the signed release.
 
+## Updating from 2.21 on a Mac
+
+Version 2.21 locked the key of your saved chats, memory and personal settings with your Mac's keychain, and macOS asks for
+the login password before another version may use it. The first start of 2.22 therefore shows "Your saved chats, memory and
+personal settings are still locked":
+
+- **Continue**: macOS asks for the password you log in to this Mac with. Métis never sees it. This happens once.
+- **Later**: Métis listens and answers, but your chats, memory and personal settings stay locked, and changes to those
+  settings are not saved. It asks again at the next start.
+
+A Mac that never ran 2.21 or an earlier version sees neither question.
+
 ## Build Installers Locally
 
 From the repo root:

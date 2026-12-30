@@ -1,4 +1,5 @@
 import { net, type App, type IpcMain } from 'electron'
+import { appFetch } from '../net/app-request'
 import { policyCapabilityFor } from '@shared/capability-router'
 import type { IntelBrief, IntelTestReply, PrepMemoryItem } from '@shared/live-coach/company-intel'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
@@ -119,7 +120,9 @@ function compassEgressFetch(): typeof fetch {
     if (!host || !hostAllowed(host, allow)) {
       return Promise.reject(new Error(`Blocked by egressAllowlist: ${host ?? 'unknown'}`))
     }
-    return (net?.fetch ? net.fetch(input as string, init as never) : fetch(input, init)) as ReturnType<typeof fetch>
+    return (
+      typeof net?.fetch === 'function' ? appFetch(input as string, init as never) : fetch(input, init)
+    ) as ReturnType<typeof fetch>
   }) as typeof fetch
 }
 
