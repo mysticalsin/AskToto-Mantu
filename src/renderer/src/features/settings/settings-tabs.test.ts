@@ -452,3 +452,9 @@ describe('Settings search finds a control by the name on the screen', () => {
     expect(words.filter(([word, page]) => !pages(word).includes(page as never)).map(([word]) => word)).toEqual([])
   })
 })
+
+describe('searching for screen reading', () => {
+  it('finds the pages whose switches let Métis read the screen', () => {
+    expect(searchSettingsTabs('screen reading').map((tab) => tab.id)).toEqual(['meetings', 'privacy'])
+  })
+})
