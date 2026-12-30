@@ -13,6 +13,7 @@ import { auditLog, mainLog } from '../logger'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
 import { resolveEntitySlug } from './corrections'
+import { followRecords } from './foundation/follow'
 import { slugify } from './entity-values'
 import {
   addSuppressedFirstNames,
@@ -398,6 +399,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)
   const copies = await scrubCopies(s, scope, needles, '__no-extraction__.json')
   counts.copies = copies.scrubbed + copies.deleted
+  if (copies.copyHeld) complete = false
   // Not a failure: a permanently unreadable copy would block the erasure for ever. It is reported instead.
   if (copies.unverifiable > 0) counts.unverifiable = copies.unverifiable
 
@@ -434,6 +436,9 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   const confidential = s.publishBrainPages ? await readConfidentialMeetings(s).catch(() => null) : null
   if (s.publishBrainPages && !confidential) complete = false
   try {
+    const gone = [...new Set([slug, id, ...tombIds])].map((v) => `person:${v}`)
+    const write = !!s.publishBrainPages
+    complete = (await followRecords(brainDir(s), { write, changed: [...changed, ...unread], gone })) === 0 && complete
     for (const v of new Set([slug, id, ...tombIds])) {
       const done = await removeFromWiki(s, 'person', v)
       if (done) counts.wiki_pages += 1

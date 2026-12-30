@@ -236,10 +236,22 @@ function sameTitleKey(title: string): string {
   return `${slugifyConcept(title)}:${letters.replace(/^-+|-+$/g, '')}`
 }
 
+/** Pages written from records (migrate.ts). Two records of one name are two, so their pages are never joined. */
+async function recordPages(root: string): Promise<Set<string>> {
+  try {
+    const raw = (await readText(join(root, '.metis/migration-map.json'))) ?? ''
+    const map = JSON.parse(raw) as { projections?: { to: string }[] }
+    return new Set((map.projections ?? []).map((item) => item.to))
+  } catch {
+    return new Set()
+  }
+}
+
 async function mergeExactDuplicates(root: string, pages: Page[]): Promise<boolean> {
   const groups = new Map<string, Page[]>()
+  const records = await recordPages(root)
   for (const page of pages) {
-    if (!BACKLINK.has(page.inferred) || !page.title) continue
+    if (records.has(page.rel) || !BACKLINK.has(page.inferred) || !page.title) continue
     const key = `${page.inferred}:${sameTitleKey(page.title)}`
     groups.set(key, [...(groups.get(key) ?? []), page])
   }

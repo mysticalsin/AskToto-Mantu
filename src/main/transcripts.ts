@@ -26,7 +26,6 @@ import { devEnv, isPackagedBuild } from './dev-env'
 import { safeMeetingBasename } from './meeting-path'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
-import { runListenFoundationHook } from './brain/foundation/listen-hook'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
@@ -595,7 +594,6 @@ export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeRepl
   const namePart = (settings.encryptTranscripts ? opaqueNamePart() : slug(title)) + (await settledMark())
   const file = await freeFile(folder, `${stamp(started)}-${namePart}`)
   await writeSaved(file, document, settings.encryptTranscripts, beforeReplace)
-  void runListenFoundationHook(settings, { title, startedAt: started, file })
   if (!settings.encryptTranscripts) {
     await appendIndexRow(folder, indexDateString(started), title, m.mode, durMin, file.slice(folder.length + 1))
   }

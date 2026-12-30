@@ -68,6 +68,7 @@ import { recordCommitmentMark, readHumanMarks } from './human-marks'
 import { readDealDecisions, recordDealDecision } from './deal-decisions'
 import type { DealDecision } from '@shared/brain-decision'
 import { mergeExtraction } from './merge-extraction'
+import { startReorganize } from './foundation/maintain'
 import { publishAll, publishEntity, wikiDir } from './publish'
 import {
   brainDir,
@@ -334,6 +335,17 @@ describe('before the erasure (the residue is real)', () => {
 })
 
 describe('forgetPerson', () => {
+  it('takes the person out of the readable pages Reorganize wrote', async () => {
+    expect((await startReorganize(s)).ok).toBe(true)
+    const own = join(brainDir(s), 'people', 'quentin-vale.md')
+    expect(existsSync(own)).toBe(true)
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r.ok && r.found && r.complete).toBe(true)
+    expect(existsSync(own)).toBe(false)
+    expect(existsSync(join(brainDir(s), 'people', 'dana-roe.md'))).toBe(true)
+    expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
   it('QA-2121 reports incomplete and keeps the entity when the wiki removal fails, and a retry finishes the job', async () => {
     wiki.fail = true
     const first = await forgetPerson(s, 'quentin-vale')

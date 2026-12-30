@@ -56,6 +56,15 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
 - Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
+- The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
+  rename or a merge they say only what is kept. They exist only while publishing is on, and a saved meeting no longer
+  writes a page with its title.
+- A delete, a confidential mark or a forgotten person also removes the copy Reorganize made of the brain. Restore
+  previous layout then moves the files back without it.
+- The optional graphify map keeps its cache, which names every note, in Métis's own folder. What an earlier version
+  left in the meetings folder is removed at the next start.
+- Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
+  page yet.
 - The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
 - A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
   read that way stays Internal until you change its call type in History, which reads it again.

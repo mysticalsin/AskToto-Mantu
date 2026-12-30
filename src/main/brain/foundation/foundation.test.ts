@@ -14,7 +14,6 @@ import { migrateBrain, planMigration, restoreBrain } from './migrate'
 import { checkBrainHealth } from './health'
 import { createCompanyBrain, previewCompanyShare, shareToCompanyBrain } from './company'
 import { runBrainStructureCli } from './cli'
-import { runListenFoundationHook, setListenFoundationHook } from './listen-hook'
 
 vi.mock('electron')
 
@@ -27,7 +26,6 @@ async function tempRoot(): Promise<string> {
 }
 
 afterEach(async () => {
-  setListenFoundationHook(null)
   await Promise.all(
     roots.splice(0).map(async (root) => {
       const base = basename(root)
@@ -567,23 +565,6 @@ describe('company brain slot', () => {
     const withCompany = await queryBrain(root, 'Ada', company)
     expect(withCompany.some((hit) => hit.origin === 'personal')).toBe(true)
     expect(withCompany.some((hit) => hit.origin === 'company')).toBe(false)
-  })
-})
-
-describe('listen hook', () => {
-  it('runs the registered hook and swallows a failure', async () => {
-    const seen: string[] = []
-    setListenFoundationHook(async (_settings, input) => {
-      seen.push(input.title)
-    })
-    await runListenFoundationHook({} as Settings, { title: 'Harbor sync', startedAt: 1, file: '2026-04-02-harbor.md' })
-    expect(seen).toEqual(['Harbor sync'])
-    setListenFoundationHook(async () => {
-      throw new Error('disk')
-    })
-    await expect(
-      runListenFoundationHook({} as Settings, { title: 'Harbor sync', startedAt: 1, file: 'x.md' })
-    ).resolves.toBeUndefined()
   })
 })
 
