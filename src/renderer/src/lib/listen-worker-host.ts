@@ -28,6 +28,7 @@ import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 import { bootCohereSherpaSession, hasCohereSherpaBoot } from './listen-cohere-sherpa'
+import { bootTinyAsrSession, hasTinyAsrBoot } from './listen-tinyasr'
 import { bootWhisperSherpaSession, claimBundledWhisper, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 type Speaker = 'them' | 'you'
 export function createListenWorkerHost(getHost: () => Record<string, any>) {
@@ -36,7 +37,9 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
+  const engineRef = getHost().engineRef as {
+    current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'
+  }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const micProfileNameRef = getHost().micProfileNameRef
   const cloudSttUnsubRef = getHost().cloudSttUnsubRef
@@ -314,7 +317,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   }
   const bootSessionEngines = async (
     quality: 'best' | 'fast',
-    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
+    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud',
     language: string,
     startedAt: number | undefined,
     cloudProvider: any,
@@ -483,15 +486,17 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       }
     }
 
-    if (engine === 'cohere') {
+    if (engine === 'cohere' || engine === 'tinyasr') {
+      const tiny = engine === 'tinyasr'
+      const boot = tiny ? bootTinyAsrSession : bootCohereSherpaSession
       if (workerRef.current) {
         workerRef.current.terminate()
         workerRef.current = null
       }
       loadedQualityRef.current = null
-      let cohereFailed: string | null = null
-      if (hasCohereSherpaBoot()) {
-        await bootCohereSherpaSession({
+      let loadFailed: string | null = null
+      if (tiny ? hasTinyAsrBoot() : hasCohereSherpaBoot()) {
+        await boot({
           language: asrLanguageRef.current,
           isOpen: () => captureAdmissionIsOpen(myEpoch),
           setReadyNow,
@@ -506,22 +511,22 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
               recognizerStatus: status
             })),
           onFail: (message) => {
-            cohereFailed = message
+            loadFailed = message
           },
           pump
         })
       } else {
-        cohereFailed = 'Cohere Transcribe 2 is not available on this install.'
+        loadFailed = `${tiny ? 'TinyASR' : 'Cohere Transcribe 2'} is not available on this install.`
       }
       if (!captureAdmissionIsOpen(myEpoch)) return
-      if (cohereFailed === null) return
+      if (loadFailed === null) return
       const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
       if (!whisperGate.ok) {
-        console.warn('[listen] cohere unavailable; CLOUD_ONLY blocks Whisper fallback')
+        console.warn(`[listen] ${engine} unavailable; CLOUD_ONLY blocks Whisper fallback`)
         failAdmittedCapture(whisperGate.error)
         return
       }
-      console.warn('[listen] cohere unavailable, using whisper:', cohereFailed)
+      console.warn(`[listen] ${engine} unavailable, using whisper:`, loadFailed)
       if (!updateCaptureEngine(myEpoch, 'whisper')) return
       engineRef.current = 'whisper'
     }

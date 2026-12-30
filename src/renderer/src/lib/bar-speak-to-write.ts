@@ -17,7 +17,7 @@ import {
   type SpeakFeedReply
 } from './bar-speak-audio'
 import { createMemoPieces } from './memo-pieces'
-import { speechEngines } from './speak-engines'
+import { speechEngines, type SpeechEngineDeps } from './speak-engines'
 import { choiceMissed, createMicFollower, listMicrophones, MIC_NOTICES } from './memo-mic'
 import { acquireInteractiveMic, isTransientAdmissionFailure, type InputMicAdmission } from './input-mic-admission'
 
@@ -86,7 +86,9 @@ export interface BarSpeakAcquiredMic {
   admission?: Pick<InputMicAdmission, 'release' | 'onRevoke' | 'revoked'>
 }
 
-export interface BarSpeakToWriteDeps {
+/** The per-window models (`whisperSherpaFeed`, `cohereSherpaFeed`, `tinyAsrFeed`) are tried when selected. */
+export interface BarSpeakToWriteDeps
+  extends Pick<SpeechEngineDeps, 'whisperSherpaFeed' | 'cohereSherpaFeed' | 'tinyAsrFeed'> {
   getAsrBackend?: () => string | undefined
   getLanguage?: () => string | undefined
   getMicDeviceId?: () => string | undefined
@@ -113,22 +115,6 @@ export interface BarSpeakToWriteDeps {
     speaker: string,
     startedAt?: number,
     partial?: boolean
-  ) => Promise<SpeakFeedReply>
-  /** On-device Whisper (best tier for this device). Used when the selected engine is `whisper`. */
-  whisperSherpaFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean,
-    language?: string
-  ) => Promise<SpeakFeedReply>
-  /** On-device Cohere Transcribe 2 (sherpa-onnx int8). Used when the selected engine is `cohere`. */
-  cohereSherpaFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean,
-    language?: string
   ) => Promise<SpeakFeedReply>
   onStateChange: (state: BarSpeakToWriteState, message?: string | null) => void
   onTranscript: (text: string) => void

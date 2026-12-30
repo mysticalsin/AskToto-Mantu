@@ -26,10 +26,10 @@ import { acquireMic } from './listen-audio-recovery'
 import { admissionDeniedMessage } from './listen-notes'
 import { isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
 import { gateStartEngine, loadParakeet } from './listen-engine-fallback'
+import { liveSpeechEngine } from './listen-tinyasr'
 import { takeCarriedNotice } from './listen-stop-drain'
 import { releaseBundledWhisper } from './listen-whisper-sherpa'
 import { createOnDeviceSwitch } from './listen-on-device-switch'
-import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { AudioSource, BrokerStartInput } from './listen-api-types'
 import { retireBrokerForLocalDecode } from './broker-uncovered-audio'
@@ -44,7 +44,9 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
+  const engineRef = getHost().engineRef as {
+    current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'
+  }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudSttProviderRef = getHost().cloudSttProviderRef
   const brokerSpeechRef = getHost().brokerSpeechRef
@@ -173,7 +175,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const runListenStart = async (
     source: AudioSource,
     quality: 'best' | 'fast' = 'best',
-    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
+    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud' = 'parakeet',
     language: string = 'auto',
     startedAt?: number,
     cloudConsent?: CloudSpeechConsentAcknowledgement
@@ -185,7 +187,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
     try {
       const configuredBroker = brokerSpeechRef.current
       const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
-      engine = liveEngineForLanguage(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
+      engine = liveSpeechEngine(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
       if (configuredBroker?.transport === 'refused' || (brokerMode && configuredBroker.engine === 'unconfigured')) {
         setState((s) => ({ ...s, error: 'Broker speech settings are invalid or unconfigured.' }))
         return

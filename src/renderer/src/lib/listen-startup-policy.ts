@@ -25,19 +25,17 @@ export function listenOperatorGateNotice(settings: OperatorSettings): string | n
   return gate.allowed ? null : gate.reason || 'Listen is not available.'
 }
 
-type ListenEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
+type ListenEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud'
 
 export function resolveListenEngine(
   settings?: {
     brokerSpeech?: { transport?: string }
     enterpriseLive?: Parameters<typeof resolveEnterpriseLiveProfile>[0]
     cloudSttProvider?: Parameters<typeof shouldUseCloudSttEngine>[1]
-    asrEngine?: ListenEngine | 'tinyasr'
+    asrEngine?: ListenEngine
   } | null
 ): ListenEngine {
   if (settings?.brokerSpeech?.transport === 'broker-v1') return 'cloud'
   const profile = resolveEnterpriseLiveProfile(settings?.enterpriseLive)
-  if (shouldUseCloudSttEngine(profile, settings?.cloudSttProvider)) return 'cloud'
-  // The page has no TinyASR path yet: such a meeting runs on Whisper.
-  return settings?.asrEngine === 'tinyasr' ? 'whisper' : (settings?.asrEngine ?? 'parakeet')
+  return shouldUseCloudSttEngine(profile, settings?.cloudSttProvider) ? 'cloud' : (settings?.asrEngine ?? 'parakeet')
 }

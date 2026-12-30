@@ -48,7 +48,7 @@ export interface ListenApi {
   start: (
     source: AudioSource,
     quality?: 'best' | 'fast',
-    engine?: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
+    engine?: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud',
     language?: string,
     startedAt?: number,
     cloudConsent?: CloudSpeechConsentAcknowledgement

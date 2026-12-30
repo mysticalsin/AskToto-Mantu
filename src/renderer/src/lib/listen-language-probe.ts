@@ -148,7 +148,7 @@ export function probeResultIsStale(
   dispatchEpoch: number,
   currentEpoch: number,
   live: boolean,
-  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
+  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'tinyasr' | 'cloud',
   language: string
 ): boolean {
   return dispatchEpoch !== currentEpoch || !live || engine !== 'whisper' || language !== 'auto'
@@ -161,14 +161,13 @@ export function effectiveSherpaLanguage(asrLanguage: string | undefined | null, 
 }
 
 /** Update the live recognizer status badge when an auto-mode session confirms a pinned language. */
-export function recognizerStatusWithPin<S extends { engine: string; languageMode: string; language: string | null; requestedLanguage: string | null }>(
-  current: S | null,
-  engine: string,
-  pin: string,
-  fallback: () => S
-): S {
+export function recognizerStatusWithPin<
+  S extends { engine: string; languageMode: string; language: string | null; requestedLanguage: string | null }
+>(current: S | null, engine: string, pin: string, fallback: () => S): S {
   if (current?.engine !== engine) return fallback()
-  if (engine === 'parakeet') return { ...current, languageMode: 'engine-auto', language: null, requestedLanguage: null }
+  // Both hear the language per window: a pin read from their text binds nothing.
+  if (engine === 'parakeet' || engine === 'tinyasr')
+    return { ...current, languageMode: 'engine-auto', language: null, requestedLanguage: null }
   return { ...current, languageMode: 'pinned', language: pin, requestedLanguage: null }
 }
 
