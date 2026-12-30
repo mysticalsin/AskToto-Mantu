@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,8 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { BRAIN_STRUCTURE_IPC, type BrainStructureView } from '@shared/brain-structure'
 import type { Settings } from '@shared/ipc'
 import { registerBrainStructureIpc } from '../../ipc/brain-structure-ipc'
+import { followOnce, followRecords } from './follow'
+import { checkBrainHealth } from './health'
 import { startReorganize } from './maintain'
 
 vi.mock('electron')
@@ -107,5 +109,59 @@ describe('the Settings brain actions with the default meetings folder', () => {
       if (before === undefined) delete process.env.ASKTOTO_USERDATA
       else process.env.ASKTOTO_USERDATA = before
     }
+  })
+})
+
+describe('two records of one name', () => {
+  const ids = ['zed-qq', 'zed-qq-2']
+
+  async function reorganized(): Promise<{ folder: string; root: string }> {
+    const folder = await mkdtemp(join(tmpdir(), 'brain-namesakes-'))
+    roots.push(folder)
+    const root = join(folder, '.brain')
+    await mkdir(join(root, 'entities/person'), { recursive: true })
+    for (const [n, id] of ids.entries()) {
+      const commitments = [{ text: `send plan ${n}`, date: `2026-06-0${n + 1}`, by: 'Zed Qq' }]
+      await writeFile(join(root, `entities/person/${id}.json`), JSON.stringify({ id, name: 'Zed Qq', commitments }))
+    }
+    expect((await startReorganize({ meetingsFolder: folder })).ok).toBe(true)
+    return { folder, root }
+  }
+
+  async function naming(dir: string): Promise<string[]> {
+    const out: string[] = []
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...(await naming(path)))
+      else if (/zed.qq/i.test(await readFile(path, 'utf8'))) out.push(path)
+    }
+    return out
+  }
+
+  async function forgetBoth(root: string): Promise<void> {
+    for (const id of ids) await rm(join(root, `entities/person/${id}.json`))
+    expect(await followRecords(root, { write: true, gone: ids.map((id) => `person:${id}`) })).toBe(0)
+    expect(await naming(root)).toEqual([])
+  }
+
+  it('keep a page each, and both go when both are forgotten', async () => {
+    const { root } = await reorganized()
+    for (const id of ids) expect(await readFile(join(root, `people/${id}.md`), 'utf8')).not.toContain('Joined')
+    await forgetBoth(root)
+  })
+
+  it('get a page each again where an earlier version joined them', async () => {
+    const { root } = await reorganized()
+    const mapAt = join(root, '.metis/migration-map.json')
+    const map = await readFile(mapAt, 'utf8')
+    // The earlier version did not know these pages as record pages and joined them.
+    await writeFile(mapAt, JSON.stringify({ ...JSON.parse(map), projections: [] }))
+    await checkBrainHealth(root, { fix: true })
+    await writeFile(mapAt, map)
+    expect(await readFile(join(root, 'people/zed-qq.md'), 'utf8')).toContain('Joined with another page')
+    await followOnce(root, { write: true, again: false })
+    expect(await readFile(join(root, 'people/zed-qq.md'), 'utf8')).not.toContain('send plan 1')
+    expect(await readFile(join(root, 'people/zed-qq-2.md'), 'utf8')).toContain('send plan 1')
+    await forgetBoth(root)
   })
 })

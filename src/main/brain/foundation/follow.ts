@@ -22,7 +22,8 @@ import { markdownTargets, parsePage } from './text'
 
 const RECORD_FOLDERS = ['people', 'organizations', 'projects']
 const RECORD_TYPES = ['person', 'organization', 'project']
-const RECORD_LINE = /^(# .*|## Decisions|## Meetings|- .*)?$/
+// The "Joined" line is health.ts's own, from when an earlier version joined two record pages of one name.
+const RECORD_LINE = /^(# .*|## Decisions|## Meetings|- .*|> Joined with another page of the same name\..*)?$/
 const DECISION_LINE = /^(# .*|Who: .*)?$/
 
 export interface FollowOptions {
@@ -130,7 +131,11 @@ async function follow(root: string, opts: FollowOptions): Promise<number> {
         removed.push(item)
         for (const link of links) decisions.add(link)
       })
-      if (!ok) failed += 1
+      // The original an earlier join set aside names the record too, and its page is then written again.
+      const parked = await removeOurs(root, `.metis/merged/${item.to}`, RECORD_TYPES, RECORD_LINE, () => {
+        if (!removed.includes(item)) removed.push(item)
+      })
+      if (!ok || !parked) failed += 1
     } catch {
       failed += 1
     }
