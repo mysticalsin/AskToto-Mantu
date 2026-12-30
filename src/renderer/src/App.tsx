@@ -137,7 +137,7 @@ export function meetingSaveIsRedundant(
   savedId: string,
   claimed: ReadonlySet<string>
 ): boolean {
-  return (!lineCount && !meetingNotes.of(Number(id)).length) || savedId === id || claimed.has(id)
+  return (!lineCount && !meetingNotes.hasOwnWords(Number(id))) || savedId === id || claimed.has(id)
 }
 
 export { saveFailureReason }
@@ -1115,7 +1115,7 @@ export function App(): JSX.Element {
     const tx = listen.text()
     if (!tx.trim()) {
       setRecapSkipped(false)
-      if (meetingNotes.of(meetingStartRef.current).length)
+      if (meetingNotes.hasOwnWords(meetingStartRef.current))
         void saveLiveMeetingNowRef.current?.([], meetingStartRef.current, '')
       return
     }
@@ -1368,7 +1368,7 @@ export function App(): JSX.Element {
       }
       if (discardedMeetingRef.current === ownerId) return
       const lines = retiring ? retiring.readLines() : [...listen.getLines()]
-      if (!lines.length && !meetingNotes.of(started).length) {
+      if (!lines.length && !meetingNotes.hasOwnWords(started)) {
         const pendingPath = savingPromiseRef.current ? await savingPromiseRef.current : null
         if (!pendingPath) await preserveDraft()
         return

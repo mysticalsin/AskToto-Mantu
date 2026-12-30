@@ -199,6 +199,28 @@ describe('startDraftAutosave and what the person writes during the meeting', () 
     liveMeetingMarks.clear()
   })
 
+  it('drafts a meeting with no line for the words on a marked moment, not for a bare mark', async () => {
+    vi.stubGlobal('window', { toto: { meetingMarkSet: async () => true } })
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines: () => [],
+      getStartedAt: () => 7000,
+      title: () => 'Standup',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    const mark = liveMeetingMarks.add(7000)!
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save).not.toHaveBeenCalled()
+    liveMeetingMarks.setNote(7000, mark.t, 'call about the budget')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(save.mock.calls.map(([m]) => [m.startedAt, m.lines.length])).toEqual([[7000, 0]])
+    stop()
+    liveMeetingMarks.clear()
+  })
+
   it('writes the draft as soon as a scratchpad note changes, and not after the meeting', async () => {
     const { save, stop } = start()
     await vi.advanceTimersByTimeAsync(70_000)

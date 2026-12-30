@@ -10,6 +10,7 @@ import { UNKNOWN_COMPANY } from '@shared/external-prebrief'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
 import { meetingNotes } from './lib/meeting-notes-live'
+import { liveMeetingMarks } from './lib/meeting-marks-live'
 import { coldCallSummarySelected, reviewModeFor } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 import { ModeRecapView, type ModeRecapSectionView } from './components/ModeRecap'
@@ -188,6 +189,21 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     meetingNotes.leave() // the pad is emptied at Stop, before the save is asked for
     h.maybeFireRecap()
     expect(h.events).toEqual(['save:8100:0:""'])
+    vi.unstubAllGlobals()
+  })
+
+  it('saves a meeting with no line for the words on a marked moment, not for a bare mark', () => {
+    const h = host({ localSummaryReady: true }, [])
+    ;(h.context.listen as { text: () => string }).text = () => ''
+    h.context.meetingStartRef = ref(8150)
+    vi.stubGlobal('window', { toto: { meetingMarkSet: async () => true } })
+    const mark = liveMeetingMarks.add(8150)!
+    h.maybeFireRecap()
+    expect(h.events).toEqual([])
+    liveMeetingMarks.setNote(8150, mark.t, 'call about the budget')
+    h.maybeFireRecap()
+    expect(h.events).toEqual(['save:8150:0:""'])
+    liveMeetingMarks.clear()
     vi.unstubAllGlobals()
   })
 
