@@ -228,6 +228,8 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Wand2,
     keywords: [
+      'prompt',
+      'custom',
       'obsidian second brain vault folder (optional)',
       'test 360 attendee and company lookup',
       'enrich external pre-meeting recaps automatically',
@@ -353,6 +355,7 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Link2,
     keywords: [
+      'api key',
       'expose read-only metis context to local ai tools',
       'allow local phone capture over wi-fi',
       'add an https server',
@@ -449,6 +452,7 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Info,
     keywords: [
+      'quality',
       'report a problem or suggest a feature',
       'latency',
       'by provider',
