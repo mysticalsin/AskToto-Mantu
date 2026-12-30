@@ -56,8 +56,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function setup(answer: boolean) {
-  let stored = [TODAY, OLDER]
+function setup(answer: boolean, earlier = [OLDER]) {
+  let stored = [TODAY, ...earlier]
   const deleteVoiceMemo = vi.fn(async (id: string) => {
     stored = stored.filter((m) => m.id !== id)
     return { ok: true }
@@ -94,6 +94,19 @@ describe('DailyDigestPanel voice memos', () => {
     expect(t.deleteVoiceMemo).toHaveBeenCalledWith(OLDER.id)
     expect(t.panel.text()).not.toContain(OLDER.title)
     expect(t.onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws a long list of earlier memos in steps', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({ ...OLDER, id: `older-${i}`, title: `Older memo ${i}.` }))
+    const t = setup(true, many)
+    await press(t.panel, 'Earlier memos')
+    expect(t.panel.text()).toContain('Older memo 49.')
+    expect(t.panel.text()).not.toContain('Older memo 50.')
+    await press(t.panel, 'Show more of 120 memos')
+    expect(t.panel.text()).toContain('Older memo 99.')
+    await press(t.panel, 'Show more of 120 memos')
+    expect(t.panel.text()).toContain('Older memo 119.')
+    expect(t.panel.text()).not.toContain('Show more')
   })
 
   it('deletes nothing when the answer is no', async () => {
