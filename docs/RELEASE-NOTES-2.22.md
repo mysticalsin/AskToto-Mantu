@@ -71,6 +71,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A typed question about the last, latest, previous or recent meeting or call, or yesterday's (English and French),
   takes along the notes of up to three of the newest meetings. Confidential meetings are left out.
 - Naming a company also takes along what it asked for and the open questions of its latest meetings.
+- With encryption on and publishing off, "Show connections" says why there are none and what to turn on, not to build a
+  graph first.
 
 ## Live coach
 - The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off

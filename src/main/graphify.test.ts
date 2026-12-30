@@ -35,6 +35,7 @@ vi.mock('./store', () => ({
 
 import {
   computeRelated,
+  relatedNotes,
   windowsPythonDirs,
   graphifyRefusalReason,
   graphifySourceDir,
@@ -159,6 +160,16 @@ describe('graphifyRefusalReason / graphifySourceDir (Task MI-5 — graphify inhe
     const settings = s({ encryptTranscripts: true, publishBrainPages: true })
     expect(graphifyRefusalReason(settings)).toBeNull()
     expect(graphifySourceDir(settings)).toBe(join('/meetings', 'wiki'))
+  })
+
+  it('show connections with no graph gives the refusal, not an order to build one that cannot be built', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'graphify-related-'))
+    vi.mocked(app.getPath).mockReturnValue(userData)
+    store.settings = s({ encryptTranscripts: true })
+    expect(relatedNotes('a.md').error).toMatch(/encryption.*Publish meeting intelligence/)
+    store.settings = s({ encryptTranscripts: false })
+    expect(relatedNotes('a.md').error).toBe('No graph yet — build it first.')
+    rmSync(userData, { recursive: true, force: true })
   })
 })
 
