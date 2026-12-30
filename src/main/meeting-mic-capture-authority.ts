@@ -134,7 +134,7 @@ export class MeetingMicCaptureAuthority {
     if (startedAt === null) return false
     return [...this.#owners.values()].some(
       (owner) =>
-        owner.state === 'permission-authorized' &&
+        owner.state !== 'pending' &&
         owner.webContentsId === webContentsId &&
         owner.startedAt === startedAt &&
         owner.authSessionGeneration === context.authSessionGeneration &&

@@ -159,6 +159,10 @@ describe('MeetingMicCaptureAuthority', () => {
     expect(established.authority.admit(topFrame(), 654)).toEqual({ captureId: captureA, startedAt: 654 })
     expect(established.authority.claimPermissionRequest(topFrame())).toBe(true)
     expect(established.authority.confirm(topFrame(), captureA, 654)).toBe(true)
+    // Readable while the meeting microphone is live, not after it is released.
+    const live = () =>
+      established.authority.hasPermissionCheckOwner(41, 654, context, 'https://metis.example/app/index.html')
+    expect(live()).toBe(true)
 
     const pending = setup()
     pending.setNextCaptureId(captureB)
@@ -193,6 +197,8 @@ describe('MeetingMicCaptureAuthority', () => {
     established.authority.revokePending('window-hidden')
     expect(established.onRevoked).not.toHaveBeenCalled()
     expect(established.authority.release(41, captureA)).toBe(true)
+    established.setCurrent({ isWindowVisible: true })
+    expect(live()).toBe(false)
     expect(established.authority.release(41, captureA)).toBe(false)
     expect(established.onRevoked).not.toHaveBeenCalled()
   })

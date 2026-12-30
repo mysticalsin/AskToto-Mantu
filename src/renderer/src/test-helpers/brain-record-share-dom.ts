@@ -103,6 +103,11 @@ export class MiniNode {
     }
   }
 
+  // React reads and marks the options of a <select>.
+  get options(): MiniNode[] {
+    return this.childNodes.filter((child) => child.nodeName === 'OPTION')
+  }
+
   get disabled(): boolean {
     return this.hasAttribute('disabled')
   }

@@ -197,8 +197,8 @@ function MicPicker({
         controller.signal
       )
       s.getTracks().forEach((t) => t.stop()) // just needed the grant so labels populate
+      const unlabeled = await refresh() // read while the lease lives: only then does the list carry names
       await admission.release()
-      const unlabeled = await refresh()
       if (unlabeled) finish('denied')
       else {
         finish('idle')
