@@ -856,6 +856,7 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
       await weekly('Weekly pipeline')
       const { sent } = await ask('In our last meeting, what did we plan for July 1?')
       expect(sent).toEqual(['2026-07-14', '2026-07-01', '2026-07-08'])
+      expect((await ask("What was decided in last week's meeting?")).sent).toEqual(['2026-07-08'])
     })
 
     it('by a date together with a company name, past the three newest of that company', async () => {

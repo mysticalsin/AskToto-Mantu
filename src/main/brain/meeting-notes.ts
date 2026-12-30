@@ -101,11 +101,15 @@ const RECENT_MEETING = [
 const folded = (asked: AskedWords): string =>
   (asked.routeOn || asked.prompt).toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('’', "'")
 
+const namesLastMeeting = (words: string): boolean => RECENT_MEETING.some((pattern) => pattern.test(words))
+
 export function asksAboutRecentMeeting(asked: AskedWords): boolean {
-  if (asked.inputOrigin !== 'user-typed') return false
-  const words = folded(asked)
-  return RECENT_MEETING.some((pattern) => pattern.test(words))
+  return asked.inputOrigin === 'user-typed' && namesLastMeeting(folded(asked))
 }
+
+/** "Last week's" or "last Tuesday's" meeting says when it was; it does not ask for the last one. */
+const LAST_DAY =
+  /\blast\s+(?:week|(?:mon|tues|wednes|thurs|fri|satur|sun)day)(?:'s)?|\b(?:semaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s+(?:dernier|derniere|passee?)\b/g
 
 /** The time Métis puts in the name of a meeting it saves. */
 const STAMPED = /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})-/
@@ -164,7 +168,7 @@ export async function newestForQuestion(
   const only = namesSomeone ? lookup.theirs : null
   const named = await namedMeetings(s, receipts, words, days, byDay, only, lookup)
   // "In our last meeting, what did we plan for Monday?": the day may be the subject, so the last meeting stays first.
-  if (recent && !namesSomeone && !named.titled && named.notes.length) {
+  if (namesLastMeeting(words.replace(LAST_DAY, ' ')) && !namesSomeone && !named.titled && named.notes.length) {
     const newest = await newestMeetingNotes(s, receipts, await lookup.confidential())
     const both = [...newest.slice(0, 1), ...named.notes, ...newest.slice(1)]
     const notes = [...new Map(both.map((note) => [note.ref.file, note])).values()].slice(0, MAX_NOTE_MEETINGS)
