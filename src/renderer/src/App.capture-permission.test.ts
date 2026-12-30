@@ -45,8 +45,10 @@ describe('screen-capture permission recovery', () => {
     expect(submitStart).toBeGreaterThan(-1)
     // No typed-question askScreen call survives …
     expect(submitBlock).not.toMatch(/askScreen\(q/)
-    // … the blank "look at my screen" gesture is the ONLY askScreen call in submit …
-    expect(submitBlock.match(/askScreen\(/g)?.length).toBe(1)
+    // … the blank "look at my screen" gesture is the ONLY question askScreen gets in submit. The empty call beside
+    // it asks nothing: with screen access off it says so …
+    expect(submitBlock.match(/askScreen\((?!''\))/g)?.length).toBe(1)
+    expect(submitBlock).toMatch(/if \(settings\?\.screenAsk === false\) void askScreen\(''\)/)
     expect(submitBlock).toMatch(/askScreen\('Help me with what is on my screen\.'/)
     // … and the typed branch answers plainly.
     expect(submitBlock).toMatch(
@@ -78,7 +80,9 @@ describe('screen-capture permission recovery', () => {
   })
 
   it('uses the shared permission classifier so Windows denial cannot become a context-only ask', () => {
-    expect(app).toMatch(/import \{ isScreenCapturePermissionError, withCaptureTimeout \} from '@shared\/screen-capture'/)
+    expect(app).toMatch(
+      /import \{ isScreenCapturePermissionError, withCaptureTimeout \} from '@shared\/screen-capture'/
+    )
   })
 
   it('does not turn a Windows screen-permission failure during Assist into a transcript-only suggestion', () => {
