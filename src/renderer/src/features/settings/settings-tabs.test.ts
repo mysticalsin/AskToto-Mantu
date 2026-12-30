@@ -286,13 +286,19 @@ const ACTIONS: Array<[string, string]> = [
   ['suggest a feature', 'about']
 ]
 
+/** The source of every settings card, by the name of its component. */
+const CARDS = new Map(
+  readdirSync(__dirname)
+    .filter((name) => /(?<!\.test)\.tsx$/.test(name))
+    .map((name) => [name.slice(0, name.indexOf('.')), readFileSync(join(__dirname, name), 'utf8')])
+)
+
 describe('Settings search finds what is on the pages', () => {
   const pages = (query: string): string[] => searchSettingsTabs(query).map((t) => t.id)
 
   it('knows the page of every section title written in a settings card', () => {
-    const titles = readdirSync(__dirname)
-      .filter((name) => /(?<!\.test)\.tsx$/.test(name))
-      .flatMap((name) => [...readFileSync(join(__dirname, name), 'utf8').matchAll(/<Section\s+title="([^"]+)"/g)])
+    const titles = [...CARDS.values()]
+      .flatMap((source) => [...source.matchAll(/<Section\s+title="([^"]+)"/g)])
       .map((match) => match[1])
     expect(titles.length).toBeGreaterThan(40)
     expect(titles.filter((title) => !(title in SECTION_PAGES))).toEqual([])
@@ -400,7 +406,11 @@ function namesIn(source: string): { tag: string; name: string }[] {
 }
 
 function namesByPage(): [string, string][] {
-  const read = (file: string): string => readFileSync(join(__dirname, `${file}.tsx`), 'utf8')
+  const read = (card: string): string => {
+    const source = CARDS.get(card)
+    if (source === undefined) throw new Error(`no settings card is named ${card}`)
+    return source
+  }
   const out: [string, string][] = []
   for (const [page, files] of Object.entries(PAGE_FILES)) {
     for (const file of files.split(' ')) out.push(...namesIn(read(file)).map((n): [string, string] => [page, n.name]))
