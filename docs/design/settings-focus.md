@@ -98,8 +98,9 @@ because it is saving carries none. Model ids, the own endpoint address and the v
 
 ### Search
 
-Every section title and usual action is a keyword of the page that shows it; `settings-tabs.test.ts` fails when a new
-`<Section title>` has none.
+Every section, row and switch name and every usual action is a keyword of the page that shows it, with common words for
+what exists ("dark", "theme", "audit log"); `settings-tabs.test.ts` reads the names from the pages' source and fails when
+one is not found.
 
 ### Erase receipt
 

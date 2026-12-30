@@ -48,9 +48,9 @@ export interface SettingsTab {
 // (see the `<Section title=...>` calls), so a search never promises a match that is not there.
 //
 // INVARIANT: fuzzyIncludes(keyword, query) matches when a KEYWORD contains the typed query as a
-// substring, so a Section's exact title is only findable if some keyword in its tab's list contains
-// it verbatim. Whenever a `<Section title="...">` is added or renamed under a tab, add that exact
-// title text to this tab's `keywords` too.
+// substring, so a name on screen is only findable if some keyword in its tab's list contains it
+// verbatim. Whenever a section, row or switch is added or renamed under a tab, add that exact name
+// to this tab's `keywords` too (settings-tabs.test.ts reads the names from the pages' source).
 //
 // Basics come first and are always listed; the Advanced group follows (specs/006-settings-focus/DESIGN.md).
 export const TABS: SettingsTab[] = [
@@ -60,6 +60,13 @@ export const TABS: SettingsTab[] = [
     group: 'basics',
     icon: Calendar,
     keywords: [
+      'encrypt transcripts at rest',
+      'meeting alerts',
+      'auto record meetings',
+      'tell the teams meeting chat',
+      'join the call as métis',
+      'auto-detect calls',
+      'smart auto-stop',
       'meetings',
       'notifications',
       'microsoft',
@@ -116,6 +123,18 @@ export const TABS: SettingsTab[] = [
     group: 'basics',
     icon: ShieldCheck,
     keywords: [
+      'hide from screen capture',
+      'private view',
+      'let métis see your screen on request',
+      'carry context into follow-up questions',
+      'keep my chats on this computer',
+      'remember answers (0 llm tokens)',
+      'i will inform participants before recording',
+      'show the listening reminder',
+      'keep meeting audio briefly to improve the transcript',
+      'redact secrets before sending to ai',
+      'support bundle',
+      'audit log',
       'screen capture',
       'screen access',
       'background observation',
@@ -146,6 +165,7 @@ export const TABS: SettingsTab[] = [
     group: 'basics',
     icon: User,
     keywords: [
+      'your account',
       'account',
       'profile',
       'identity',
@@ -178,6 +198,10 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Settings2,
     keywords: [
+      'keep métis above other windows',
+      'hidden mode glow',
+      'dark',
+      'theme',
       'general',
       'appearance',
       'show métis on',
@@ -199,6 +223,9 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Wand2,
     keywords: [
+      'enrich external pre-meeting recaps automatically',
+      'feed second brain automatically after enrichment',
+      'let the coach use this source',
       'modes',
       'modes & coach',
       'live assistance',
@@ -228,6 +255,10 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Cpu,
     keywords: [
+      'prefer a free backup when a paid provider runs out',
+      'switch before hitting a limit',
+      'speaker identification (beta)',
+      'save voiceprints',
       'ai',
       'ai models',
       'provider',
@@ -264,7 +295,39 @@ export const TABS: SettingsTab[] = [
     label: 'Speech & dictation',
     group: 'advanced',
     icon: Mic,
-    keywords: [...AUDIO_ENGINE_KEYWORDS]
+    keywords: [
+      'on-device speech model',
+      'optional components',
+      'also on this device',
+      'speech on this computer',
+      'on-device speech backup',
+      'cloud speech',
+      'prefer large live whisper (development)',
+      'use speak to text (dictation)',
+      'speak to text shortcut',
+      'press once to start, again to stop',
+      'keep the microphone ready for a few seconds',
+      'play a sound when dictation starts and stops',
+      'remember what i dictate on this computer',
+      'when a field will not take typing',
+      'try it here',
+      'live preview in pill',
+      'menu bar activity icon',
+      'correction whisper',
+      'paste recovery hint',
+      'pause media while dictating',
+      'audio quality alerts',
+      'smart spacing and casing',
+      'smart auto-lists',
+      'fast streaming pre-decode',
+      'continuous hands-free (hotmic)',
+      'fact-guarded ai polish',
+      'transform highlighted text',
+      'recover interrupted clips',
+      'voice insights',
+      'spell known names correctly',
+      ...AUDIO_ENGINE_KEYWORDS
+    ]
   },
   {
     id: 'connections',
@@ -272,6 +335,9 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Link2,
     keywords: [
+      'enable local mcp server',
+      'enable phone companion',
+      'advanced: custom mcp url or json-rpc',
       'connections',
       'operator-managed connections',
       'power & integrations',
@@ -310,6 +376,9 @@ export const TABS: SettingsTab[] = [
     group: 'advanced',
     icon: Network,
     keywords: [
+      'publish meeting intelligence',
+      'build a knowledge graph of my notes',
+      'auto-rebuild after each note',
       'mantu intelligence',
       'intelligence',
       'brain',
