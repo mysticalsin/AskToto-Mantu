@@ -27,5 +27,8 @@ export const FORGOTTEN_FILE = 'forgotten.json'
 /** "Keep apart" answers on suggested duplicate companies (company-suggestions.ts): a person's choice. */
 export const COMPANY_KEEP_APART_FILE = 'company-keep-apart.json'
 
-/** Root files declared here that hold a person's choice, so a rebuild keeps them. */
-export const BRAIN_ROOT_KEPT_FILES = [FORGOTTEN_FILE, COMPANY_KEEP_APART_FILE] as const
+/** Past calendar events and who was forgotten in them (agenda-memory.ts). */
+export const AGENDA_MEMORY_FILE = 'agenda-memory.json'
+
+/** Root files declared here that no meeting can bring back (a person's choice, the calendar), so a rebuild keeps them. */
+export const BRAIN_ROOT_KEPT_FILES = [FORGOTTEN_FILE, COMPANY_KEEP_APART_FILE, AGENDA_MEMORY_FILE] as const

@@ -222,7 +222,7 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
   const agendaPeople = brain.agendaPeople ?? {}
   const liveMarks = new Set([...liveFiles].map(recordingMark))
   const agendaHistory = (brain.agendaHistory ?? []).filter(
-    // An event stays out once a recording of it was removed.
+    // An event stays out once a recording of it was removed, or was a call that makes no page (an interview, a delivery).
     (r) => recordingsOf(r).every((mark) => liveMarks.has(mark))
   )
 

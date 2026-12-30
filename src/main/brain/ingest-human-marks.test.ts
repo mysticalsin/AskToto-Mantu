@@ -9,6 +9,8 @@ import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { brainBackfillProgress, finishRebuildReplay, ingestExtraction, settleCommitment, startRebuild } from './ingest'
 import { mergeEntities, replayCorrections } from './corrections'
 import { brainDir, setDealOutcome, purgeBrain, readDeal, readIndex, slugify, writeIndex } from './store'
+import { agendaEventId } from './agenda-match'
+import { forgetPersonFromAgendaMemory, readAgendaMemory, recordAgendaEvents } from './agenda-memory'
 import { applyHumanMarks } from './human-marks-apply'
 import { readHumanMarks } from './human-marks'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
@@ -130,6 +132,35 @@ describe('human marks survive a rebuild (Q04 / D8-2)', () => {
     expect(readFileSync(join(meetingsFolder, '.brain-preserved', 'corrections.corrupt-2026-10-01.json'), 'utf8')).toBe(
       'damaged'
     )
+  })
+
+  it('startRebuild keeps the past calendar and puts the words of each meeting back on its event', async () => {
+    const s = getSettings()
+    const startMs = Date.now() - 24 * 3_600_000
+    const held = {
+      subject: 'Acme pricing',
+      startMs,
+      endMs: startMs + 3_600_000,
+      allDay: false,
+      attendees: [{ name: 'Sarah Chen' }, { name: 'Omar Lindqvist' }]
+    }
+    await recordAgendaEvents(s, [held])
+    await forgetPersonFromAgendaMemory(s, ['Omar Lindqvist'])
+    const md = MD.replace('date:', `calendar_event: "${agendaEventId(held)}"\ndate:`)
+    writeFileSync(join(meetingsFolder, 'm1.md'), md, 'utf8')
+    await ingestExtraction(s, extraction(), md, join(meetingsFolder, 'm1.md'))
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    streamJson.value = JSON.stringify(extraction())
+
+    const r = await startRebuild(s, { trigger: 'user' })
+    expect(r.error).toBeUndefined()
+    await vi.waitFor(() => expect(readIndex(getSettings()).replayPending).toBe(false), { timeout: 15_000 })
+    await waitForIdle()
+
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    // The calendar is read again: who was forgotten does not come back.
+    await recordAgendaEvents(s, [held])
+    expect(readAgendaMemory(s)[0]?.attendees.map((a) => a.name)).toEqual(['Sarah Chen'])
   })
 
   it('marks follow a deal that a correction merged into another deal', async () => {

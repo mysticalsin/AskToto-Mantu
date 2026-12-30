@@ -82,7 +82,7 @@ import { loadAliasMap } from './alias-map-load'
 import { applyCorrections, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
 import { keepScripts } from './company-name'
-import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
+import { enrichAgendaWithMeetingExtraction, keepOnlyTheCalendar } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
 import { applyHumanMarks } from './human-marks-apply'
@@ -1882,6 +1882,7 @@ async function performStartRebuild(
         'Could not fully reset the brain store before rebuilding — nothing was re-extracted, and your corrections are safe. Try again, or check for files OneDrive/antivirus may be holding open.'
     }
   }
+  await keepOnlyTheCalendar(s)
   // Fix E: replayPending survives a crash independently of backfillRequested; clear any stale replayError.
   await updateIndex(s, (i) => {
     i.ingested = {}

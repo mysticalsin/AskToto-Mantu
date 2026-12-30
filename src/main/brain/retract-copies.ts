@@ -179,26 +179,32 @@ const AGENDA_COPY = /^agenda-memory(?!\.json$).*\.(json|tmp)$/
 /** How such a file starts when Métis wrote it: the encrypted envelope, or the plain store. */
 const AGENDA_START = /^(ATKENC[12]\n|\s*\{\s*"(schema_version|updated_at|records)")/
 
-/** Removes those copies, each only after it was read and recognised. Returns how many could not be read. */
+/** Removes those copies, and the one a rebuild that was cut short left beside the folder, each only after it was read and
+ *  recognised. Returns how many could not be read. */
 async function dropAgendaCopies(root: string): Promise<number> {
+  const beside = dirname(root)
+  const escrow = `${basename(root)}.agenda-memory-preserve.json`
+  const copies = [
+    ...(await namesIn(root)).filter((name) => AGENDA_COPY.test(name)).map((name) => ({ dir: root, name })),
+    ...(await namesIn(beside)).filter((name) => name === escrow).map((name) => ({ dir: beside, name }))
+  ]
   let unread = 0
-  for (const name of await namesIn(root)) {
-    if (!AGENDA_COPY.test(name)) continue
-    const read = await storageAt(root).read(name)
+  for (const { dir, name } of copies) {
+    const read = await storageAt(dir).read(name)
     if (read.status !== 'ok') {
       unread += 1
       continue
     }
     const head = read.bytes.subarray(0, 40).toString('latin1')
-    if (!head || AGENDA_START.test(head)) await rm(join(root, name), { force: true })
+    if (!head || AGENDA_START.test(head)) await rm(join(dir, name), { force: true })
   }
   return unread
 }
 
 /** Takes the text of `file` (and of meetings no longer stored) out of the agenda memory and drops its copies. */
-export async function scrubAgenda(s: Settings, file: string): Promise<number> {
+export async function scrubAgenda(s: Settings, file: string, fileGone = true): Promise<number> {
   const unread = await dropAgendaCopies(brainDir(s))
-  const dropped = await retractFromAgendaMemory(s, file)
+  const dropped = await retractFromAgendaMemory(s, file, fileGone)
   if (unread > 0) throw new Error('An agenda memory copy could not be read.')
   return dropped
 }
@@ -234,7 +240,9 @@ export async function scrubCopies(
   needles: string[],
   extractionFile: string,
   /** False when the meeting is only read again: nothing is taken away for good then. */
-  removal = true
+  removal = true,
+  /** False when the meeting's own file stays: it is confidential now, or read again. */
+  fileGone = removal
 ): Promise<CopiesOutcome> {
   const out: CopiesOutcome = {
     scrubbed: 0,
@@ -254,7 +262,7 @@ export async function scrubCopies(
   }
   // Before the Second-Brain purge, so a rebuild that follows cannot read the meeting's text back.
   try {
-    out.scrubbed += await scrubAgenda(s, scope.file)
+    out.scrubbed += await scrubAgenda(s, scope.file, fileGone)
   } catch {
     out.unverifiable += 1
     out.agendaFailed = true

@@ -194,7 +194,9 @@ describe('what a removal takes with it', () => {
     await seed()
     const copies = [
       put(join(brainDir(s), 'agenda-memory-LAPTOP.json'), '{"schema_version":1,"records":[]}'),
-      put(join(brainDir(s), `${AGENDA_MEMORY_FILE}.0a1b2c3d4e5f.tmp`), '{"schema_version":1,"rec')
+      put(join(brainDir(s), `${AGENDA_MEMORY_FILE}.0a1b2c3d4e5f.tmp`), '{"schema_version":1,"rec'),
+      // What a rebuild leaves beside the folder when the app is stopped in the middle of it.
+      put(`${brainDir(s)}.agenda-memory-preserve.json`, '{"schema_version":1,"records":[]}')
     ]
     const other = put(join(brainDir(s), 'agenda-memory-mine.json'), '["my list"]')
     await retractMeeting(s, FILE, { reason: 'delete' })

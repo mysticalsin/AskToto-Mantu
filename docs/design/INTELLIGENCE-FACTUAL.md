@@ -53,13 +53,19 @@ the saved meeting keeps that booking (`calendar_event` in its file). What was co
 and with no other. Nothing is guessed afterwards from names, titles or days:
 
 - A meeting without a booking is shown with no event: an unplanned call, an import, a recording started while the calendar
-  could not be read, a draft recovered after a crash, and every meeting saved before version 2.22.
+  could not be read, a draft recovered after a crash, and every meeting saved before version 2.22. The same goes for a
+  recording that starts within five minutes of the next meeting while another one still runs: it may be either.
 - When two recordings were booked as one event, the words of neither are shown with it, because a short call just before a
   meeting, or during one that did not take place, is booked as that meeting too.
 - What an earlier version tied by likeness is shown only when the recording began during that event.
 - The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
-  the calendar memory; the mark stays, so that the event of a confidential meeting stays hidden.
-- An interview leaves its mark only, never its words.
+  the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there, because by
+  that name an earlier version on another computer hides the event.
+- The event of a confidential meeting is shown nowhere: the one it was booked as, and any other that ran when the recording
+  began. That needs no mark, so it holds for a meeting that was confidential from the start.
+- An interview leaves its mark only, never its words, and its event stands on no readable page.
+- A rebuild reads every meeting again. The events, the marks and the list of forgotten people stay, because no meeting
+  could bring them back; the words come back with each meeting.
 
 Days and hours are those of the person's own clock.
 

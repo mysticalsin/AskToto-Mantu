@@ -14,11 +14,12 @@
  *
  * Privacy & governance:
  * - Never stores `private` or `confidential` sensitivity events, cancelled events, or declined invites.
- * - Excludes any record linked to a confidential meeting at read/query time.
+ * - Excludes the events of confidential meetings at read/query time.
  * - Supports full GDPR erasure via `forgetPersonFromAgendaMemory`.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
@@ -34,8 +35,11 @@ import { onStorePurge } from '../memory-partition/store-purge'
 import { bookedEvent } from '../recording-invite'
 import { decodeSavedResult, readSavedFile, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import {
+  beganAt,
   cleanField,
   dropRetractedText,
+  during,
+  onlyEvent,
   recordingMark,
   recordingsOf,
   storedMarks,
@@ -43,9 +47,9 @@ import {
 } from './agenda-covered'
 import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, tieHolds, withRecording } from './agenda-match'
 import { normNameKey, tokenize } from './agenda-text'
-import { brainDir, brainRelDir } from './brain-root'
+import { AGENDA_MEMORY_FILE, brainDir, brainRelDir } from './brain-root'
 
-export const AGENDA_MEMORY_FILE = 'agenda-memory.json'
+export { AGENDA_MEMORY_FILE }
 export const AGENDA_MEMORY_SCHEMA_VERSION = 1
 
 export const MAX_AGENDA_RECORDS = 500
@@ -296,13 +300,13 @@ async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<voi
 }
 
 function buildIndex(stored: AgendaMemoryRecord[], mtimeMs: number, size: number): AgendaIndexCache {
-  // An earlier version tied meetings to events of another week: nobody is shown such a tie or its words. The mark stays,
-  // so that a confidential meeting hides the event it is tied to, and the store keeps the name for a removal to find.
-  const records = stored.map((rec) => {
-    if (tieHolds(rec)) return rec
-    const { linkedMeetingFile, coveredTopics, coveredSummary, ...event } = rec
-    return { ...event, recordings: recordingsOf(rec) }
-  })
+  // An earlier version tied meetings to events of another week: nobody is shown such a tie or its words. Only a
+  // confidential meeting still hides the event it is tied to, and the store keeps the name for a removal to find.
+  const records = stored.map((rec) =>
+    tieHolds(rec)
+      ? rec
+      : { ...onlyEvent(rec), recordings: [...recordingsOf(rec), recordingMark(rec.linkedMeetingFile ?? '')] }
+  )
   const byEmail = new Map<string, number[]>()
   const byName = new Map<string, number[]>()
   const byToken = new Map<string, number[]>()
@@ -564,16 +568,17 @@ export async function enrichAgendaWithMeetingExtraction(
 ): Promise<{ linked: boolean }> {
   const file = x?.source_file
   if (!file || x.source_team || x.retention_skipped) return { linked: false }
-  // The calendar is read every half hour at most, so the event may still be known from the recording only.
-  const event = bookedAs ? bookedEvent(bookedAs) : undefined
-  if (event) await recordAgendaEvents(s, [event])
+  // The calendar is read every half hour at most, so the event may still be known from the recording only. Once it was
+  // read after that, the calendar decides: the event may have become private since.
+  const booked = bookedAs ? bookedEvent(bookedAs) : undefined
+  if (booked && booked.at > (lastSyncByDir.get(brainDir(s)) ?? 0)) await recordAgendaEvents(s, [booked.event])
   // The words of an interview stay out of the calendar memory. That it was recorded still counts.
   const words = x.call_type?.category === 'recruiting' ? null : summarizeExtraction(x)
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) return { linked: false }
     const target = read.store.records.find((rec) =>
-      bookedAs ? rec.id === bookedAs : recordingsOf(rec).includes(recordingMark(file)) && tieHolds(rec, file)
+      bookedAs ? rec.id === bookedAs : recordingsOf(rec).includes(recordingMark(file))
     )
     if (!target) return { linked: false }
     const stored = storedMarks(s)
@@ -588,13 +593,20 @@ export async function enrichAgendaWithMeetingExtraction(
   })
 }
 
-const marksOf = new WeakMap<ReadonlySet<string>, Set<string>>()
+const hiddenBy = new WeakMap<ReadonlySet<string>, { size: number; marks: Set<string>; began: number[] }>()
 
+/** The event of a confidential meeting: the one it was booked as, and any it began during. A meeting that was confidential
+ *  before it was read left no mark here. */
 function isConfidentialRecord(rec: AgendaMemoryRecord, confidential?: ReadonlySet<string>): boolean {
   if (!confidential?.size) return false
-  const marks = marksOf.get(confidential) ?? new Set([...confidential].map(recordingMark))
-  marksOf.set(confidential, marks)
-  return recordingsOf(rec).some((mark) => marks.has(mark))
+  let by = hiddenBy.get(confidential)
+  if (by?.size !== confidential.size) {
+    const files = [...confidential]
+    by = { size: files.length, marks: new Set(files.map(recordingMark)), began: files.map(beganAt) }
+    hiddenBy.set(confidential, by)
+  }
+  const { marks, began } = by
+  return recordingsOf(rec).some((mark) => marks.has(mark)) || began.some((ms) => during(rec, ms))
 }
 
 /** The clock where the person is, like the day next to it. */
@@ -932,12 +944,25 @@ export async function forgetPersonFromAgendaMemory(
   })
 }
 
+/**
+ * After the wipe of a rebuild, which leaves this file. Every meeting is read again and brings its words back. The events,
+ * the marks of their recordings and who was forgotten come from no meeting, so they stay. A file that cannot be read goes.
+ */
+export async function keepOnlyTheCalendar(s: Settings): Promise<void> {
+  return withAgendaWriteLock(async () => {
+    if (!existsSync(agendaFilePath(s))) return
+    const read = readRawStoreStrict(s)
+    if (read.ok) await writeRawStore(s, { ...read.store, records: read.store.records.map(onlyEvent) })
+    else await rm(agendaFilePath(s), { force: true })
+  })
+}
+
 /** Retraction hook (retract-copies.ts). Throws when the store cannot be read, so the copy is reported. */
-export async function retractFromAgendaMemory(s: Settings, file: string): Promise<number> {
+export async function retractFromAgendaMemory(s: Settings, file: string, fileGone = true): Promise<number> {
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok) throw new Error('Agenda memory is unreadable.')
-    const { records, dropped } = dropRetractedText(s, read.store.records, file)
+    const { records, dropped } = await dropRetractedText(s, read.store.records, file, fileGone)
     if (dropped > 0) await writeRawStore(s, { ...read.store, updated_at: Date.now(), records })
     return dropped
   })

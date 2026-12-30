@@ -16,6 +16,7 @@ import {
   MAX_AGENDA_RECORDS,
   enrichAgendaWithMeetingExtraction,
   forgetPersonFromAgendaMemory,
+  keepOnlyTheCalendar,
   queryAgendaMemory,
   readAgendaMemory,
   readAgendaPeopleSummary,
@@ -27,6 +28,7 @@ import {
 } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { buildBrainContextWithSources } from './context'
+import { purgeBrain } from './store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 
 /** The running app shows what its last look found; a test asks the disk unless it says otherwise. */
@@ -348,6 +350,12 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     })
     expect(tied()).toEqual([['2026-11-18', 'a.md', ['Pricing']]])
     expect(readAgendaMemory(settings).length).toBe(1)
+    // The calendar was read after the recording began, and the event is private now: it does not come back.
+    await syncAgendaMemoryIfDue(settings, async () => [{ ...event, sensitivity: 'private' }], { force: true, nowMs })
+    expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'a.md'), first)).toEqual({
+      linked: false
+    })
+    expect(readAgendaMemory(settings)).toEqual([])
     clearRecordingInvites()
   })
 
@@ -375,16 +383,85 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
       // Read again, the meeting keeps its event or stays without one.
       const again = { ...heldOn('2026-11-25T15:00:00.000Z', file), topics: ['Layoffs'] }
       expect(await enrichAgendaWithMeetingExtraction(settings, again)).toEqual({ linked: shown })
-      // A confidential meeting hides the event, also after everything it left there is gone.
+      // Marked confidential it hides the event, also after its words are gone. Not confidential any more, it is read again.
       expect(ask(new Set([file]))).toEqual([])
+      expect(await retractFromAgendaMemory(settings, file, false)).toBe(1)
+      expect(readFileSync(path, 'utf8')).not.toContain('ayoffs')
+      expect(ask(new Set([file]))).toEqual([])
+      expect(await enrichAgendaWithMeetingExtraction(settings, again)).toEqual({ linked: shown })
+      expect(tied()).toEqual(shown ? [['2026-11-25', file, ['Layoffs']]] : [])
+      // Deleted, it takes its name with it.
       expect(await retractFromAgendaMemory(settings, file)).toBe(1)
       expect(readFileSync(path, 'utf8')).not.toMatch(/ayoffs|quick-call|weekly-sync/)
-      expect(ask(new Set([file]))).toEqual([])
       expect(ask().length).toBe(1)
     } finally {
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone
     }
+  })
+
+  it('does not show what an earlier version on another computer ties to an event by likeness', async () => {
+    const [event] = weekly('2026-11-25T15:00:00Z')
+    await recordAgendaEvents(settings, [event], { nowMs })
+    await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'booked.md'), agendaEventId(event))
+    const path = join(brainDir(settings), AGENDA_MEMORY_FILE)
+    const store = JSON.parse(readFileSync(path, 'utf8'))
+    const other = '2026-11-04_1002-weekly-sync.md'
+    Object.assign(store.records[0], { linkedMeetingFile: other, coveredTopics: ['Layoffs'], coveredSummary: 'Layoffs' })
+    writeFileSync(path, JSON.stringify(store))
+    resetAgendaMemoryCacheForTests()
+    expect(tied()).toEqual([])
+    for (const file of ['booked.md', other])
+      expect(readAgendaMemory(settings, { confidential: new Set([file]) })).toEqual([])
+    // Read again, the one that was booked as this event stands there.
+    await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'booked.md'), agendaEventId(event))
+    expect(tied()).toEqual([['2026-11-25', 'booked.md', ['Pricing']]])
+  })
+
+  it('hides the event of a meeting that was confidential before anything was read from it', async () => {
+    const [event] = weekly('2026-11-25T15:00:00Z')
+    await recordAgendaEvents(settings, [event], { nowMs })
+    const began = (minutes: number): string => {
+      const at = new Date(event.startMs + minutes * 60_000)
+      const two = (n: number): string => String(n).padStart(2, '0')
+      const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+      return `${day}_${two(at.getHours())}${two(at.getMinutes())}00-layoffs.md`
+    }
+    const seen = (file: string): number => readAgendaMemory(settings, { confidential: new Set([file]) }).length
+    expect([-6, -5, 0, 59, 60].map((minutes) => seen(began(minutes)))).toEqual([1, 0, 0, 0, 1])
+    // A colleague's meeting at that time, or a file with a name of its own, says nothing about this event.
+    expect([`team/x/${began(0)}`, 'notes.md'].map(seen)).toEqual([1, 1])
+  })
+
+  it('keeps the calendar and who was forgotten through a rebuild, and nothing a meeting said', async () => {
+    const events = weekly('2026-11-18T15:00:00Z', '2026-11-25T15:00:00Z').map((event) => ({
+      ...event,
+      attendees: [...event.attendees, { name: 'Omar Lindqvist', email: 'omar@acme.com', type: 'required' as const }]
+    }))
+    await recordAgendaEvents(settings, events, { nowMs })
+    const booked = agendaEventId(events[0])
+    await enrichAgendaWithMeetingExtraction(settings, heldOn(events[0].start, 'layoffs.md'), booked)
+    await forgetPersonFromAgendaMemory(settings, ['Omar Lindqvist'])
+    expect(purgeBrain(settings, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    await keepOnlyTheCalendar(settings)
+    const path = join(brainDir(settings), AGENDA_MEMORY_FILE)
+    expect(readFileSync(path, 'utf8')).not.toMatch(/Pricing|layoffs/)
+    expect(readAgendaMemory(settings).map((r) => r.date)).toEqual(['2026-11-25', '2026-11-18'])
+    expect(readAgendaMemory(settings, { confidential: new Set(['layoffs.md']) }).map((r) => r.date)).toEqual([
+      '2026-11-25'
+    ])
+    await recordAgendaEvents(settings, events, { nowMs })
+    expect(queryAgendaMemory(settings, 'Omar Lindqvist', { nowMs })).toEqual([])
+    await enrichAgendaWithMeetingExtraction(settings, heldOn(events[0].start, 'layoffs.md'), booked)
+    expect(tied()).toEqual([['2026-11-18', 'layoffs.md', ['Pricing']]])
+    // A damaged file is started again. "Delete all" leaves none.
+    writeFileSync(path, '{ damaged')
+    resetAgendaMemoryCacheForTests()
+    await keepOnlyTheCalendar(settings)
+    expect(existsSync(path)).toBe(false)
+    await recordAgendaEvents(settings, events, { nowMs })
+    expect(purgeBrain(settings, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(path)).toBe(false)
   })
 
   it.each([

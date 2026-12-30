@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MeetingExtractionSchema, type BrainRead } from '@shared/brain'
+import { BrainIndexSchema, MeetingExtractionSchema, type BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
@@ -26,7 +26,7 @@ import { agendaEventId } from './agenda-match'
 import { brainDir } from './brain-root'
 import { runOkfDailyOrganize } from './okf-daily-organizer'
 import { retractMeeting } from './retract-meeting'
-import { slugify, writeMeetingExtraction } from './store'
+import { removeMeetingExtraction, slugify, writeIndex, writeMeetingExtraction } from './store'
 
 vi.mock('electron')
 
@@ -53,6 +53,8 @@ const event = (subject: string, date: string) => ({
 })
 
 const record = (subject: string) => readAgendaMemory(s).find((r) => r.subject === subject)
+
+const storedText = (): string => readFileSync(join(brainDir(s), AGENDA_MEMORY_FILE), 'utf8')
 
 const askLines = (): string =>
   queryAgendaMemory(s, 'zephyr borealis review', { nowMs: NOW })
@@ -97,10 +99,22 @@ describe('agenda memory follows meeting retraction', () => {
     await retractMeeting(s, A, { reason })
     expect(askLines()).not.toContain('umbrella discount')
     expect(askLines()).toContain('harbor rollout')
-    // The calendar entry stays without the meeting's name, and a confidential meeting still hides it.
+    // The calendar entry stays, and a confidential meeting still hides it. The name goes with the meeting's own file.
     expect(record('Zephyr Review')).toBeDefined()
-    expect(readFileSync(join(brainDir(s), AGENDA_MEMORY_FILE), 'utf8')).not.toContain('zephyr-review')
+    const fileStays = reason === 'confidential' || reason === 'reclassify'
+    expect(storedText().includes('zephyr-review')).toBe(fileStays)
     expect(readAgendaMemory(s, { confidential: new Set([A]) }).map((r) => r.subject)).toEqual(['Borealis Review'])
+  })
+
+  it('takes the name of a meeting that is gone, and leaves that of a confidential one', async () => {
+    const row = { at: 1, ok: true, skipped: 'confidential' as const }
+    await writeIndex(s, BrainIndexSchema.parse({ ingested: { [A]: row } }))
+    // Both were taken out before: A is confidential, B was deleted by a version that left its name here.
+    for (const file of [A, B]) removeMeetingExtraction(s, slugify(file))
+    await retractMeeting(s, '2026-06-05_100000-other.md', { reason: 'delete' })
+    expect(storedText()).toContain('zephyr-review')
+    expect(storedText()).not.toContain('borealis-review')
+    expect(askLines()).not.toMatch(/umbrella|harbor/)
   })
 
   it('drops covered text that can no longer be tied to a stored meeting', async () => {
@@ -135,6 +149,7 @@ describe('agenda memory follows meeting retraction', () => {
       expect(readAgendaMemory(s, { confidential: new Set([file]) }).map((r) => r.subject)).toEqual(['Borealis Review'])
     // The later one is deleted: read again, the first is the only one.
     await retractMeeting(s, later, { reason: 'delete' })
+    removeMeetingExtraction(s, slugify(later))
     await meeting(A, 'Zephyr Review', '2026-06-01', ['umbrella discount'])
     expect(record('Zephyr Review')?.linkedMeetingFile).toBe(A)
     expect(askLines()).toContain('umbrella discount')

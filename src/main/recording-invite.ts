@@ -64,10 +64,12 @@ export function pinRecordingInvite(startedAt: number, invite: RecordingInvite): 
   while (invites.size > INVITE_CAP) invites.delete(invites.keys().next().value!)
 }
 
-/** The calendar event of that name, when a recording since the start of the app was booked as it. */
-export function bookedEvent(id: string): CalendarEventWithAttendees | undefined {
-  for (const { event } of invites.values()) if (event?.id === id) return event.data
-  return undefined
+/** The calendar event of that name as the last recording that was booked as it saw it, and when that recording began.
+ *  Known until the app is closed. */
+export function bookedEvent(id: string): { event: CalendarEventWithAttendees; at: number } | undefined {
+  let last: { event: CalendarEventWithAttendees; at: number } | undefined
+  for (const [at, { event }] of invites) if (event?.id === id) last = { event: event.data, at }
+  return last
 }
 
 /** Whether that recording was booked at all, even on an invite its call window later ruled out. */
