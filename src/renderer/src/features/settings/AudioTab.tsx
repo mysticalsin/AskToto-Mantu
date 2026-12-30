@@ -18,7 +18,7 @@ import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
-import { ManagedChip } from '../../ui/ManagedChip'
+import { ManagedChip, ManagedNote } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { AsrModelRow } from './WhisperQualityRow'
@@ -243,6 +243,7 @@ function MicPicker({
           onPermissionGranted={() => void refresh()}
         />
       </div>
+      <ManagedNote locked={locked} />
       {needsPerm ? (
         <>
           <button

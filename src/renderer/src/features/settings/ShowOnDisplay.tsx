@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { DisplayChoices, DisplayPref } from '@shared/display-target'
 import { ctl } from '../../ui/ctl'
+import { ManagedNote } from '../../ui/ManagedChip'
 import { totoMembers } from '../../components/voice/use-bridge-state'
 
 const POINTER = 'pointer'
@@ -35,6 +36,7 @@ export function ShowOnDisplay(props: {
       >
         Show Métis on
       </label>
+      <ManagedNote locked={props.locked} />
       <select
         id="show-metis-on"
         aria-label="Show Métis on"
@@ -59,7 +61,8 @@ export function ShowOnDisplay(props: {
       </select>
       {choices?.fallback ? (
         <p className="mt-1 mb-0 text-[11px] text-[color:var(--cl-muted-foreground)]">
-          That display is not connected, so Métis is on the one your pointer is on. It moves back when the display returns.
+          That display is not connected, so Métis is on the one your pointer is on. It moves back when the display
+          returns.
         </p>
       ) : null}
     </>
