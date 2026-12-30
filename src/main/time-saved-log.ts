@@ -76,7 +76,9 @@ export async function hashLoggedNames(filePath = timeSavedLogPath()): Promise<vo
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const raw = await readFile(filePath)
       const text = raw.toString('utf8')
-      const next = text.split('\n').flatMap(convertLine).join('\n')
+      let next = text.split('\n').flatMap(convertLine).join('\n')
+      // The next event is appended as its own line, also when the last one was cut short and dropped.
+      if (next && !next.endsWith('\n')) next += '\n'
       if (next === text) return
       await writeFile(temp, next, 'utf8')
       // Nothing is awaited between the look and the swap, so no append and no erase can come in between.

@@ -86,6 +86,20 @@ describe('no meeting name in the log', () => {
   })
 })
 
+describe('a log whose last line was cut short', () => {
+  it('keeps the next event on a line of its own', async () => {
+    const file = tmpLog()
+    const whole = { kind: 'note-taking', timestamp: 1, estimatedMinutes: 3 }
+    writeFileSync(file, `${JSON.stringify(whole)}\n{"kind":"note-ta`, 'utf8')
+
+    await hashLoggedNames(file)
+    appendTimeSavedEvent({ kind: 'second-brain', estimatedMinutes: 5 }, file)
+    await hashLoggedNames(file)
+
+    expect(summarizeTimeSaved(file).savedMinutes).toBe(8)
+  })
+})
+
 describe('parseTimeSavedLine', () => {
   it('rejects an unknown kind or a negative estimate', () => {
     expect(parseTimeSavedLine(JSON.stringify({ kind: 'vanity', timestamp: 1, estimatedMinutes: 9 }))).toBeNull()
