@@ -1,6 +1,24 @@
 import type { ListenAudioChannel } from './listen-audio-channels'
 import { BEHIND_MSG, FULL_MSG, MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
-import { CLOUD_LANGUAGE_NEXT_START_MSG, ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
+import { isWindows } from './keys'
+import {
+  CLOUD_LANGUAGE_NEXT_START_MSG,
+  cloudTrackLostMessage,
+  cloudTrackReconnectingMessage,
+  DROPPED_MSG,
+  LOADING_DROPPED_MSG,
+  MEETING_AUDIO_OFF_NOTE,
+  MIC_LOST_MSG,
+  MIC_RECOVERY_FAILED_MSG,
+  MIC_UNAVAILABLE_NOTE,
+  OFFLINE_MSG,
+  ON_DEVICE_FALLBACK_NOTE,
+  RECONNECTING_MSG,
+  RUNTIME_FALLBACK_NOTE,
+  THEM_LOST_MSG,
+  THEM_SILENT_MSG
+} from './listen-notes'
+import { PARAKEET_STALLED_MSG } from './listen-parakeet-window'
 
 export type StopDrainOutcome = 'drained' | 'aborted' | 'revoked'
 export type StopDrainCallback = (outcome: StopDrainOutcome) => void
@@ -96,13 +114,55 @@ const NOT_A_PROBLEM = new Set([
   CLOUD_LANGUAGE_NEXT_START_MSG
 ])
 
+export const MIC_WAS_UNAVAILABLE =
+  'Nothing was transcribed because the microphone could not be opened. Check that a microphone is connected, free and allowed for Métis, then start Listen again.'
+const MIC_WAS_LOST =
+  'Nothing was transcribed because microphone input stopped. Check your microphone, then start Listen again.'
+const NOT_HEARD = `Nothing was heard. Check the call volume and that ${
+  isWindows ? 'the meeting plays through your default output device' : 'Screen Recording is on'
+}, then start Listen again.`
+const NOT_LOADED =
+  'Nothing was transcribed because the speech model had not loaded. Check your internet connection, then start Listen again.'
+const cloudDropped = (side: 'you' | 'them'): [string, string][] => {
+  const past = `Nothing was transcribed. Cloud transcription for ${side === 'you' ? 'your microphone' : 'the other side'} dropped. Check your internet connection, then start Listen again.`
+  return [
+    [cloudTrackReconnectingMessage(side), past],
+    [cloudTrackLostMessage(side), past]
+  ]
+}
+// The last meeting's loss report, shown while this one ran: it is not about this one.
+const LAST_MEETING_LOSS = /^Last meeting: About \d+ seconds? of speech could not be transcribed\./
+
+// A note about a capture that is running is written for that moment. After Stop it is said as what happened.
+const AFTER_STOP = new Map([
+  [THEM_SILENT_MSG, NOT_HEARD],
+  [THEM_LOST_MSG, NOT_HEARD],
+  [
+    MEETING_AUDIO_OFF_NOTE,
+    'Nothing was heard. Meeting audio was off, so only your microphone was used. Check that Screen Recording is on for Métis, then start Listen again.'
+  ],
+  [MIC_UNAVAILABLE_NOTE, MIC_WAS_UNAVAILABLE],
+  [MIC_LOST_MSG, MIC_WAS_LOST],
+  [MIC_RECOVERY_FAILED_MSG, MIC_WAS_LOST],
+  [OFFLINE_MSG, NOT_LOADED],
+  [RECONNECTING_MSG, NOT_LOADED],
+  ...cloudDropped('you'),
+  ...cloudDropped('them'),
+  [LOADING_DROPPED_MSG, 'Nothing was transcribed because the speech model was still loading. Start Listen again.'],
+  [DROPPED_MSG, 'Nothing was transcribed because transcription fell behind. Start Listen again.'],
+  [PARAKEET_STALLED_MSG, 'Nothing was transcribed because speech recognition failed on the audio. Start Listen again.']
+])
+
 // Listen's own reason, mirrored for Review, which is not handed Listen's state.
 let speechProblem: string | null = null
 const speechProblemListeners = new Set<() => void>()
 
 export function publishSpeechProblem(error: string | null, modelFailed: boolean): void {
-  const shown = error && !NOT_A_PROBLEM.has(error) ? error : null
-  const next = shown ?? (modelFailed ? MODEL_FAILED_STOP_MSG : null)
+  // A stop warning can follow the live note in the same text: the warning is then the reason.
+  const [live, past] = [...AFTER_STOP].find(([note]) => error?.startsWith(note)) ?? ['', null]
+  const rest = error?.slice(live.length).replace(LAST_MEETING_LOSS, '').trim()
+  const shown = rest && !NOT_A_PROBLEM.has(rest) ? rest : null
+  const next = shown ?? (modelFailed ? MODEL_FAILED_STOP_MSG : past)
   if (next === speechProblem) return
   speechProblem = next
   for (const listener of speechProblemListeners) listener()

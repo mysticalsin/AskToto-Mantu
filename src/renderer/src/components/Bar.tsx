@@ -921,7 +921,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           ref={modePopoverRef}
           data-overlay
           data-bar-mode-popover
-          className="glass-strong absolute left-1/2 top-full z-20 mt-1.5 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[14px] p-1.5"
+          className="glass-strong absolute left-1/2 top-full z-20 bg-[rgb(from_var(--aw-glass-bot)_r_g_b_/_1)]! mt-1.5 max-w-[calc(100%-16px)] -translate-x-1/2 rounded-[14px] p-1.5"
           style={{ left: '50%' }}
         >
           <ModePicker

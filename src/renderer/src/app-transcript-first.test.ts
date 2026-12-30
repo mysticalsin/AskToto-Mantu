@@ -129,6 +129,7 @@ function host(
     meetingStartRef: ref(100),
     liveRecapTargetRef: ref(null),
     writeupSpansRef: ref(writeupSpans),
+    newMeetingWaitRef: ref(false), // no New meeting waits for this drain
     saveLiveMeetingNowRef: ref(
       vi.fn((saved: TranscriptLine[], started: number, recap: string) => {
         events.push(`save:${started}:${saved.length}:${JSON.stringify(recap)}`)

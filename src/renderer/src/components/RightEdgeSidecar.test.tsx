@@ -445,7 +445,8 @@ describe('right-edge dock', () => {
       expect(call).toContain('onSettings={onBarSettings}')
       expect(call).toContain('liveNotice={liveError}')
     }
-    expect(app.match(/meetingPauseRef\.current = freshMeetingPauseClock\(\)/g)).toHaveLength(2)
+    // A new clock at every start and at a new chat, except while the meeting it leaves still drains.
+    expect(app.match(/[=:] freshMeetingPauseClock\(\)/g)).toHaveLength(2)
     expect(app).toContain('meetingPauseRef.current = setMeetingPaused(meetingPauseRef.current')
     expect(app).toMatch(
       /const toggleTranscript = useCallback\(\(\) => \{\s*if \(view !== 'copilot' \|\| collapsed\) \{\s*setTranscriptShown\(true\)\s*setCollapsed\(false\)\s*setView\('copilot'\)/
