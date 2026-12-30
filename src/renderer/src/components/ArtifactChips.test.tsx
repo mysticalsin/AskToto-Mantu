@@ -83,6 +83,12 @@ describe('ArtifactChips', () => {
     expect(row?.[1]?.split(' ')).toContain('flex-wrap')
   })
 
+  it('keeps the file icon beside a long file name', () => {
+    expect(list([chip({ displayName: `${'a-long-question-'.repeat(8)}.md` })])).toMatch(
+      /<span class="[^"]*\bmin-w-0\b[^"]*"><svg[^>]*>(?:(?!<\/svg>).)*<\/svg><span class="truncate">/
+    )
+  })
+
   it('says honestly that a missing or changed file was moved or changed, with no actions or drag', () => {
     for (const status of ['missing', 'changed'] as const) {
       const html = list([chip({ status })])
