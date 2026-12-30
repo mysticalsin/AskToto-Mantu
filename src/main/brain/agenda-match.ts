@@ -21,10 +21,14 @@ export function agendaEventId(ev: { subject: string; startMs: number }): string 
   return createHash('sha256').update(key).digest('hex').slice(0, 16)
 }
 
-/** Whether what an event shows of a recording may stand there: an earlier version, also one that runs on another computer
- *  now, ties by likeness. */
-export function tieHolds(rec: AgendaMemoryRecord): boolean {
-  return !rec.linkedMeetingFile || recordingsOf(rec).includes(recordingMark(rec.linkedMeetingFile))
+/** An event as it may be shown. An earlier version, also one that runs on another computer now, ties meetings by likeness,
+ *  even to the event of another week. Such a tie is not shown, nor its words. Its mark stays: if that meeting is
+ *  confidential, it still hides the event. The store itself keeps the name, for a removal to find. */
+export function shownEvent(rec: AgendaMemoryRecord): AgendaMemoryRecord {
+  const file = rec.linkedMeetingFile
+  const recordings = recordingsOf(rec)
+  if (!file || recordings.includes(recordingMark(file))) return rec
+  return { ...onlyEvent(rec), recordings: [...recordings, recordingMark(file)] }
 }
 
 /** An event with one more recording. It shows the words of a recording only while that is its only one: a call just before

@@ -696,7 +696,6 @@ export interface AgendaMemoryRecord {
   coveredSummary?: string
   /** Marks (hashes, no file names) of the recordings made during this event, removed ones too: agenda-covered.ts. */
   recordings?: string[]
-  confidential?: string[] // the marks of those that hide it, also after they were deleted
 }
 
 /** Per-person agenda summary (emails, last met date/title, total meeting count). */
@@ -785,7 +784,8 @@ export interface BrainStatus {
   intelligenceIndex?: { running: boolean; lastError?: string }
   /** requireAuth / provider failures must surface here instead of a silent null. */
   error?: string
-  /** Set while index.json cannot be used on this device (M2-0003): indexing is paused and nothing was changed. */
+  /** Set while index.json exists but cannot be used on this device (M2-0003). Indexing is paused and
+   *  nothing was changed. */
   indexUnavailable?: IndexUnavailableCause
   /** What a read of the verified owner's partition found (G19): signed-out, locked, partition-empty, ... */
   recallStatus?: RecallStatus

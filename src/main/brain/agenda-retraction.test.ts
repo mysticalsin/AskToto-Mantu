@@ -66,7 +66,7 @@ async function meeting(file: string, title: string, date: string, topics: string
   const x = extraction(file, title, date, topics)
   if (kind === 'recruiting') x.call_type = { ...x.call_type, category: 'recruiting' } as typeof x.call_type
   await writeMeetingExtraction(s, slugify(file), x)
-  await enrichAgendaWithMeetingExtraction(s, x, agendaEventId(event(title, date)))
+  await enrichAgendaWithMeetingExtraction(s, x, { event: agendaEventId(event(title, date)) })
 }
 
 beforeEach(async () => {
@@ -109,11 +109,32 @@ describe('agenda memory follows meeting retraction', () => {
     expect(!!record('Zephyr Review')).toBe(reason !== 'confidential')
   })
 
-  it('hides the event of a deleted meeting that an earlier version had marked confidential', async () => {
-    const row = { at: 1, ok: true, skipped: 'confidential' as const }
-    await writeIndex(s, BrainIndexSchema.parse({ ingested: { [A]: row } }))
+  it.each([
+    ['from the start', { skipped: 'confidential' }],
+    ['after it had been read', {}]
+  ])('hides the event of a deleted meeting that an earlier version knew as confidential %s', async (_since, why) => {
+    const ingested = { [A]: { at: 1, ok: true, ...why }, [B]: { at: 1, ok: true } }
+    await writeIndex(s, BrainIndexSchema.parse({ ingested }))
+    removeMeetingExtraction(s, slugify(A))
     for (const file of [A, B]) await retractMeeting(s, file, { reason: 'delete' })
     expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Borealis Review'])
+  })
+
+  it('goes by what the file of a meeting says when it is flagged later', async () => {
+    const held = event('Juniper Review', '2026-06-04')
+    await recordAgendaEvents(s, [held], { nowMs: NOW })
+    const save = (file: string, confidential: boolean): void =>
+      writeFileSync(
+        join(folder, file),
+        `---\ntype: meeting-transcript\ndate: ${new Date(held.startMs).toISOString()}\nconfidential: ${confidential}\n---\n`
+      )
+    // The name of this one holds the clock of another time zone.
+    const file = '2026-06-05_030000-juniper.md'
+    save(file, true)
+    // The flag of this one was taken off again before its turn came.
+    save(B, false)
+    for (const name of [file, B]) await retractMeeting(s, name, { reason: 'confidential' })
+    expect(readAgendaMemory(s).map((r) => r.subject)).toEqual(['Borealis Review', 'Zephyr Review'])
   })
 
   it('takes the name of a meeting that is gone, and leaves that of a confidential one', async () => {
@@ -170,7 +191,7 @@ describe('agenda memory follows meeting retraction', () => {
     const row = { at: 1, ok: true, skipped: 'personal' as const }
     await writeIndex(s, BrainIndexSchema.parse({ ingested: { [later]: row } }))
     const x = { ...MeetingExtractionSchema.parse({ retention_skipped: 'personal' }), source_file: later }
-    await enrichAgendaWithMeetingExtraction(s, x, agendaEventId(event('Zephyr Review', '2026-06-01')))
+    await enrichAgendaWithMeetingExtraction(s, x, { event: agendaEventId(event('Zephyr Review', '2026-06-01')) })
     expect(askLines()).not.toContain('umbrella')
     await meeting(A, 'Zephyr Review', '2026-06-01', ['umbrella discount'])
     expect(askLines()).not.toContain('umbrella')

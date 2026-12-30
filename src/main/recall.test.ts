@@ -37,6 +37,7 @@ import {
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
+import { readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
 import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
@@ -316,6 +317,23 @@ describe('recall — deleteMeeting', () => {
 
     const after = await listMeetings()
     expect(after.some((m) => file.endsWith(m.file))).toBe(false)
+  })
+
+  it('keeps the calendar event of a confidential meeting hidden, also when nothing had read the meeting yet', async () => {
+    const startMs = meeting.startedAt
+    const held = { subject: 'Layoffs', startMs, endMs: startMs + 3_600_000, allDay: false, attendees: [] }
+    await recordAgendaEvents(testSettings, [held], { nowMs: held.endMs })
+    const file = basename(await saveMeeting(testSettings, meeting))
+    expect(await setMeetingConfidential(testSettings, file, true)).toEqual({ ok: true })
+    expect((await deleteMeeting(file)).ok).toBe(true)
+    expect(readAgendaMemory(testSettings)).toEqual([])
+    // An ordinary one leaves its event.
+    const later = { ...held, subject: 'Pricing', startMs: held.endMs, endMs: held.endMs + 3_600_000 }
+    await recordAgendaEvents(testSettings, [later], { nowMs: later.endMs })
+    const lines = [{ speaker: 'them' as const, text: 'Prices', t: later.startMs }]
+    const plain = basename(await saveMeeting(testSettings, { ...meeting, startedAt: later.startMs, lines }))
+    expect((await deleteMeeting(plain)).ok).toBe(true)
+    expect(readAgendaMemory(testSettings).map((r) => r.subject)).toEqual(['Pricing'])
   })
 
   it('accepts a bare basename (what the renderer sends) as well as a full path', async () => {

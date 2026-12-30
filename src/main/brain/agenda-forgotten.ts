@@ -8,15 +8,15 @@ import { normNameKey } from './agenda-text'
 
 /** What an event is called once its title named a forgotten person. */
 export const UNNAMED_EVENT = 'Past meeting'
-const MAX_NAME_WORDS = 6
+const MAX_NAME_WORDS = 8
 
 export function hashSuppressedToken(salt: string, normalized: string): string {
   return createHash('sha256').update(`${salt}:${normalized}`).digest('hex')
 }
 
+/** Both by the rules of the erasure itself (forgetPersonFromAgendaMemory). */
 export interface ForgottenPeople {
   attendee: (att: AgendaMemoryAttendee) => boolean
-  /** By the rule of the erasure itself: whole words, four characters at least. */
   title: (text: string) => boolean
 }
 
@@ -30,9 +30,13 @@ export function forgottenPeople(store: {
   const kept = new Set(hashes)
   const has = (text: string): boolean => text.length > 0 && kept.has(hashSuppressedToken(salt, text))
   return {
-    attendee: ({ email, name }) => has(email?.toLowerCase() ?? '') || has(normNameKey(name ?? '')),
+    attendee: ({ email = '', name = '' }) => {
+      const local = normNameKey(email.split('@')[0])
+      return has(email.toLowerCase()) || has(normNameKey(name)) || (local.includes(' ') && has(local))
+    },
     title: (text) => {
-      if ((text.toLowerCase().match(/[^\s<>(),;:]+@[^\s<>(),;:]+/g) ?? []).some(has)) return true
+      const addresses = text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}._%+'-]*@[\p{L}\p{N}.-]*[\p{L}\p{N}]/gu)
+      if (addresses?.some(has)) return true
       const words = normNameKey(text).split(' ')
       for (let from = 0; from < words.length; from += 1) {
         for (let to = from + 1; to <= Math.min(words.length, from + MAX_NAME_WORDS); to += 1) {

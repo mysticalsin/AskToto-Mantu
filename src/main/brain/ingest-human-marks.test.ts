@@ -13,6 +13,7 @@ import { agendaEventId } from './agenda-match'
 import { AGENDA_MEMORY_FILE, forgetPersonFromAgendaMemory, readAgendaMemory, recordAgendaEvents } from './agenda-memory'
 import { applyHumanMarks } from './human-marks-apply'
 import { readHumanMarks } from './human-marks'
+import { purgeOkfMirror } from './okf-mirror'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
@@ -21,6 +22,10 @@ vi.mock('electron')
 vi.mock('./store', async (original) => {
   const store = await original<typeof import('./store')>()
   return { ...store, purgeBrain: vi.fn(store.purgeBrain) }
+})
+vi.mock('./okf-mirror', async (original) => {
+  const mirror = await original<typeof import('./okf-mirror')>()
+  return { ...mirror, purgeOkfMirror: vi.fn(mirror.purgeOkfMirror) }
 })
 
 const streamJson = vi.hoisted(() => ({ value: '{}' }))
@@ -180,6 +185,16 @@ describe('human marks survive a rebuild (Q04 / D8-2)', () => {
     writeFileSync(join(meetingsFolder, 'm1.md'), md, 'utf8')
     await ingestExtraction(s, extraction(), md, join(meetingsFolder, 'm1.md'))
     expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    // The index becomes unusable while the rebuild gets ready: it is refused, and nothing was taken away.
+    const index = join(brainDir(s), 'index.json')
+    const usable = readFileSync(index)
+    vi.mocked(purgeOkfMirror).mockImplementationOnce(async () => {
+      writeFileSync(index, JSON.stringify({ schema_version: 99 }))
+      return { deleted: 0, unverifiable: 0, untouched: 0 }
+    })
+    expect((await startRebuild(s, { trigger: 'user' })).error).toContain('Update Métis')
+    expect(readAgendaMemory(s)[0]?.coveredSummary).toContain(PROMISE)
+    writeFileSync(index, usable)
     // The app is stopped in the middle of the wipe.
     vi.mocked(purgeBrain).mockClear().mockReturnValueOnce({ ok: false })
     expect((await startRebuild(s, { trigger: 'user' })).error).toContain('Could not fully reset')

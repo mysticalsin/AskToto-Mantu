@@ -4,9 +4,11 @@ import type { Settings } from '@shared/ipc'
 import { CorrectionEntrySchema } from '@shared/brain'
 import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
+import { savedMeeting } from './agenda-confidential'
 import type { Withdrawal } from './agenda-covered'
 import { retractFromAgendaMemory } from './agenda-memory'
 import { brainDir, brainPreservedRelDir } from './brain-root'
+import { readMeetingFlag, readOwnFile } from './confidential-flags'
 import { removeDatedCopies } from './foundation/follow'
 import { purgeOkfMirror } from './okf-mirror'
 import type { HumanMarks } from './human-marks'
@@ -205,9 +207,16 @@ async function dropAgendaCopies(root: string): Promise<number> {
 /** Takes the text of `file` (and of meetings no longer stored) out of the agenda memory and drops its copies. */
 export async function scrubAgenda(s: Settings, file: string, why: Withdrawal = 'gone'): Promise<number> {
   const unread = await dropAgendaCopies(brainDir(s))
-  const dropped = await retractFromAgendaMemory(s, file, why)
+  const text = why === 'confidential' ? await readOwnFile(resolveMeetingsFolder(s), file) : null
+  const dropped = await retractFromAgendaMemory(s, file, why, text === null ? undefined : savedMeeting(text))
   if (unread > 0) throw new Error('An agenda memory copy could not be read.')
   return dropped
+}
+
+/** Before a meeting is deleted. When nothing has read it yet, only its own file says that it is confidential. */
+export async function hideEventIfConfidential(s: Settings, file: string): Promise<void> {
+  if (!(await readMeetingFlag(resolveMeetingsFolder(s), file))) return
+  await scrubAgenda(s, file, 'confidential').catch(() => undefined)
 }
 
 /** True when any file under `dir` cites a needle or cannot be read (the backup is then not worth keeping). */

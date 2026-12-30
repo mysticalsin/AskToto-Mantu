@@ -82,6 +82,7 @@ import { loadAliasMap } from './alias-map-load'
 import { applyCorrections, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
 import { keepScripts } from './company-name'
+import { savedMeeting } from './agenda-confidential'
 import { enrichAgendaWithMeetingExtraction, keepOnlyTheCalendar } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
@@ -850,7 +851,7 @@ export async function ingestExtraction(
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     Object.assign(x, { source_file: key, source_team: sourceTeam ?? '' })
-    await enrichAgendaWithMeetingExtraction(s, x, readMeetingFields(md).calendar_event).catch(() => undefined)
+    await enrichAgendaWithMeetingExtraction(s, x, savedMeeting(md)).catch(() => undefined)
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
   }
   const sourceMode = readMeetingSourceMode(md)
@@ -924,7 +925,7 @@ export async function ingestExtraction(
   })
   keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  await enrichAgendaWithMeetingExtraction(s, x, readMeetingFields(md).calendar_event).catch(() => undefined)
+  await enrichAgendaWithMeetingExtraction(s, x, savedMeeting(md)).catch(() => undefined)
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   const merged = sales ? await mergeExtraction(s, x, ref, aliasMap, preparedText) : undefined
@@ -1858,12 +1859,11 @@ async function performStartRebuild(
   // the re-created directory and resurrects the PRE-purge ledger: the scan sees every meeting as indexed, queues
   // nothing, and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps the folder.
   await Promise.all([whenIndexWritesSettle(), purgeOkfMirror(brainDir(s)).catch(() => null)])
-  const calendarOnly = await keepOnlyTheCalendar(s)
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
-  // Live work can arrive while integrity/journal checks await IO. Refuse before the destructive step;
-  // no await sits between this check and the purge below.
+  const calendarOnly = !rebuildWorkBusy() && (await keepOnlyTheCalendar(s))
+  // Live work can arrive while the checks above await IO: no await sits between this one and the purge below.
   if (rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
   // Fix F: preserveCorrections copies the journal to escrow and restores it even if the wipe fails —
   // check the result and abort (nothing re-extracted, corrections safe) rather than rebuild atop a

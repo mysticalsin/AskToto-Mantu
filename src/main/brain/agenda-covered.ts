@@ -78,30 +78,6 @@ export async function recordedMarks(s: Settings): Promise<Set<string>> {
   return new Set([...storedMarks(s), ...leftOut.map(recordingMark)])
 }
 
-/**
- * Hides the event of a confidential meeting, or shows it again once the meeting is read as not confidential any more: the
- * event it was booked as, else any it began during. This is written down soon after the recording and on the same
- * computer, so it holds in every time zone and after the meeting was deleted.
- */
-export function markConfidential(
-  records: readonly AgendaMemoryRecord[],
-  file: string,
-  hide: boolean,
-  bookedAs?: string
-): AgendaMemoryRecord[] {
-  const mark = recordingMark(file)
-  const own = new Set(
-    records.filter((rec) => rec.id === bookedAs || [...recordingsOf(rec), ...(rec.confidential ?? [])].includes(mark))
-  )
-  const began = beganAt(file)
-  return records.map((rec) => {
-    const marks = rec.confidential ?? []
-    const hidden = hide && (own.size > 0 ? own.has(rec) : during(rec, began))
-    if (marks.includes(mark) === hidden) return rec
-    return { ...rec, confidential: hidden ? [...marks, mark] : marks.filter((other) => other !== mark) }
-  })
-}
-
 /** Why the words of a meeting leave the calendar: its file is gone, it is confidential now, or it is only read again. */
 export type Withdrawal = 'gone' | 'confidential' | 'read again'
 
@@ -116,7 +92,7 @@ export async function dropRetractedText(
   records: readonly AgendaMemoryRecord[],
   file: string,
   why: Withdrawal
-): Promise<{ records: AgendaMemoryRecord[]; dropped: number }> {
+): Promise<{ records: AgendaMemoryRecord[]; dropped: number; confidential: boolean }> {
   const stored = storedMarks(s)
   const { ingested } = await readIndexAsync(s)
   let dropped = 0
@@ -128,6 +104,8 @@ export async function dropRetractedText(
     dropped += 1
     return stays ? { ...onlyEvent(rec), linkedMeetingFile: source } : onlyEvent(rec)
   })
-  const hides = why === 'confidential' || ingested[file]?.skipped === 'confidential'
-  return { records: hides ? markConfidential(next, file, true) : next, dropped }
+  // An earlier version gave no reason when a meeting was flagged after it had been read: only its reading is missing.
+  const row = ingested[file]
+  const confidential = !!row?.ok && (row.skipped ? row.skipped === 'confidential' : !stored.has(recordingMark(file)))
+  return { records: next, dropped, confidential }
 }

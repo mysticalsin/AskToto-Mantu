@@ -104,7 +104,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - What was covered in a meeting is shown with the calendar event it was recorded as, and with no other. Before, it could
   end up with the event of another week, or an unplanned call could take the place of the planned meeting.
 - After a meeting is deleted, its name also leaves the memory of past calendar events. The event of a confidential meeting
-  is shown nowhere, also when the meeting was confidential from the start and after it was deleted.
+  is shown nowhere, also after the meeting was deleted or the event got a new title. It shows again as soon as you take
+  the mark off.
 - Rebuilding the brain keeps the past calendar events. Before, they were gone until the calendar was read again, and a
   person you had forgotten could come back with them. The title of an event no longer brings a forgotten name back either.
 - The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
