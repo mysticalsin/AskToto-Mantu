@@ -37,7 +37,6 @@ import {
   HYDRATION_FAILED_MSG
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
-import { crmPushDone, crmPushKey, seedCrmPushed } from '../renderer/src/lib/review-push-memory'
 import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { noteFromFiles, readAgendaMemory, recordAgendaEvents } from './brain/agenda-memory'
 import { extractionSlug } from './brain/inputs'
@@ -146,24 +145,23 @@ describe('recall — language tags round-trip through save → recallRead', () =
     expect((await recallRead(file)).durationMs).toBeUndefined()
   })
 
-  it('gives back a summary and a marker under which the CRM push is still known', async () => {
+  // What the page's memory of a push is made of: review-push-memory.test.ts goes on from these three.
+  it('gives back the start, the summary and the marker of a CRM push', async () => {
     const startedAt = 1_700_000_000_000
-    const recap = '## Overview\r\nPrice the pilot.\r\n'
     setMeetingMark(startedAt, { t: startedAt + 5_000, note: 'budget' })
     const file = basename(
       await saveMeeting(testSettings, {
         title: 'Synthetic push check',
         mode: 'meeting',
         startedAt,
-        recap,
+        recap: '## Overview\r\nPrice the pilot.\r\n',
         lines: [{ t: startedAt, speaker: 'unknown', text: 'Synthetic speech.' }]
       })
     )
-    const key = crmPushKey({ summary: recap, startedAt }, 'crm')
-    expect((await setMeetingCrmPushed(testSettings, file, key)).ok).toBe(true)
+    expect((await setMeetingCrmPushed(testSettings, file, '1abc9z')).ok).toBe(true)
     const read = await recallRead(file)
-    seedCrmPushed(read.crmPushedKey)
-    expect(crmPushDone('idle', { summary: read.recap ?? '', startedAt: read.startedAt }, 'crm')).toBe(true)
+    expect(read).toMatchObject({ startedAt, crmPushedKey: '1abc9z' })
+    expect(read.recap).toMatch(/^## Overview\nPrice the pilot\.\n+## Marked moments\n+- \d\d:\d\d:\d\d: budget\n*$/)
     resetMeetingMarks()
   })
 
