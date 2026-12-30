@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DATA_STORES, type DataStoreId } from '@shared/data-store-inventory'
-import { runErasure, type ErasureDeps, type StoreEraser } from './erasure-orchestrator'
+import { reportsToOrganisation, runErasure, type ErasureDeps, type StoreEraser } from './erasure-orchestrator'
 
 const ok = (count = 1): StoreEraser => ({ erase: async () => ({ outcome: 'erased', count }) })
 
@@ -105,6 +105,36 @@ describe('runErasure (G82)', () => {
     expect(result.stores.find((s) => s.store === 'operator-records')?.outcome).toBe('external-pending')
     expect(result.exceptions).toContainEqual({ store: 'operator-records', code: 'operator-endpoint-missing' })
     expect(result.exceptions).toContainEqual({ store: 'cloud-sync-copies', code: 'cloud-sync-recycle-bin' })
+  })
+
+  it('names memory outside this computer only when there can be some', async () => {
+    const codes = async (memoryServer: () => boolean, organisation: () => boolean): Promise<string[]> =>
+      (await runErasure(deps({ outside: { memoryServer, organisation } }))).exceptions.map((e) => e.code)
+    const none = await codes(
+      () => false,
+      () => false
+    )
+    expect(none).not.toContain('memory-server-owner-delete-missing')
+    expect(none).not.toContain('operator-endpoint-missing')
+    expect(none).toContain('cloud-sync-recycle-bin')
+    const both = await codes(
+      () => true,
+      () => true
+    )
+    expect(both).toContain('memory-server-owner-delete-missing')
+    expect(both).toContain('operator-endpoint-missing')
+    const unknown = (): boolean => {
+      throw new Error('settings unreadable')
+    }
+    expect(await codes(unknown, unknown)).toEqual(both)
+  })
+
+  it('knows a computer that reports to an organisation', () => {
+    expect(reportsToOrganisation({}, {})).toBe(false)
+    expect(reportsToOrganisation({ operatorEnrollState: 'unenrolled' }, {})).toBe(false)
+    expect(reportsToOrganisation({ operatorEnrollState: 'enrolled' }, {})).toBe(true)
+    expect(reportsToOrganisation({ operatorEnrollState: 'revoked' }, {})).toBe(true)
+    expect(reportsToOrganisation({ operatorIngestSecret: 'secret' }, {})).toBe(true)
   })
 
   it('a fence that cannot be written erases nothing', async () => {
