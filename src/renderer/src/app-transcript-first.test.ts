@@ -540,15 +540,20 @@ describe('opening coach preparation from the external pre-brief', () => {
     ['Northwind', 'Northwind']
   ])('company %s is looked up as %s', (company, expected) => {
     const openCoachEdgeTool = vi.fn()
+    const setExternalPreBrief = vi.fn()
     const context = vm.createContext({
       UNKNOWN_COMPANY,
       externalPreBrief: { company },
-      setExternalPreBrief: vi.fn(),
+      setExternalPreBrief,
       settings: {},
       setView: vi.fn(),
       openCoachEdgeTool
     })
     evaluate<() => void>(callbackSource('openExternalPreBriefCoach'), context)()
-    expect(openCoachEdgeTool).toHaveBeenCalledWith('prep', expected)
+    expect(openCoachEdgeTool.mock.calls[0]!.slice(0, 2)).toEqual(['prep', expected])
+    // The brief stays while the person is asked about the coach, and goes when the coach opens.
+    expect(setExternalPreBrief).not.toHaveBeenCalled()
+    openCoachEdgeTool.mock.calls[0]![2]()
+    expect(setExternalPreBrief).toHaveBeenCalledWith(null)
   })
 })

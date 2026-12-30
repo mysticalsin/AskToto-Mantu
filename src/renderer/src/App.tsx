@@ -534,9 +534,8 @@ export function App(): JSX.Element {
   // default): seeded from it at each meeting start (see startListen) and never written back to disk.
   const [transcriptShown, setTranscriptShown] = useState(false)
 
-  // Drives the overlay's glass-background alpha (Settings → Personalize → Appearance). A single CSS
-  // variable multiplies every --glass-* alpha channel (see styles.css) — default 1 reproduces today's
-  // exact look untouched.
+  // Drives the overlay's glass-background alpha (Settings → Personalize → Appearance): one CSS variable multiplies every
+  // --glass-* alpha channel (see styles.css). Default 1 is the untouched look.
   useEffect(() => {
     document.documentElement.style.setProperty('--overlay-opacity-scale', String(settings?.overlayOpacity ?? 1))
   }, [settings?.overlayOpacity])
@@ -860,10 +859,11 @@ export function App(): JSX.Element {
   })
   const lastQuestion = useLastQuestion(ask.answer, suggest, typedSuggestion, view === 'review' && !pastMeeting)
   const openCoachEdgeTool = useCallback(
-    (tool: 'prep' | 'demo', company?: string): void => {
-      withCoachOn(settings, patch, openSettings, () =>
+    (tool: 'prep' | 'demo', company?: string, opened?: () => void): void => {
+      withCoachOn(settings, patch, openSettings, () => {
+        opened?.()
         setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
-      )
+      })
     },
     [openSettings, patch, settings]
   )
@@ -2286,12 +2286,12 @@ export function App(): JSX.Element {
   }, [dismissExternalPreBrief, listen.listening, toggleListen])
   const openExternalPreBriefCoach = useCallback(() => {
     const company = externalPreBrief?.company === UNKNOWN_COMPANY ? '' : externalPreBrief?.company?.trim() || ''
-    setExternalPreBrief(null)
     if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+      setExternalPreBrief(null)
       setView('brain')
       return
     }
-    openCoachEdgeTool('prep', company || undefined)
+    openCoachEdgeTool('prep', company || undefined, () => setExternalPreBrief(null))
   }, [externalPreBrief?.company, openCoachEdgeTool, setView, settings?.liveCoach, settings?.managedKeys])
 
   const gateView = renderAppGate({

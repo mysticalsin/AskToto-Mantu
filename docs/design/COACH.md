@@ -64,7 +64,8 @@ brief, scorecard and status lines stay English in this release.
 ## Turning it on
 
 The Settings switch and every command that needs the coach (Turn on Live Coach, the company prep tool, the demo) ask
-first with the same words. After No the coach stays off and the command does nothing.
+first with the same words. After No the coach stays off and the command does nothing: the pre-meeting brief, whose
+Coach button asks too, stays on screen until the coach opens.
 
 ## Who can see it
 
