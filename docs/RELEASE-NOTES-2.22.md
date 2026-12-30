@@ -44,6 +44,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Scratchpad notes belong to the meeting they were written in: they are saved with it and survive a crash, and the pad
   is empty for the next one. Notes left in the pad by earlier versions are removed.
 - A meeting in which you wrote notes is saved even when no speech was transcribed.
+- The coach no longer stays paused for the rest of a meeting after some audio was skipped.
 - The coach keeps working while the transcript is only running behind or uses a fallback speech model.
 - A meeting that is not a sales or cold call no longer opens with a sales question.
 - A command that needs the Live Coach asks before it turns the coach on, the demo too.
