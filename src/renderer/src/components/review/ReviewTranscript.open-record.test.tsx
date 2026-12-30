@@ -5,6 +5,7 @@ import { SpeakerNameChoices } from '../SpeakerNameChoices'
 import { ConfirmContext } from '../../ui/confirm-context'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
+import { SavedOwnNotes } from './SavedOwnNotes'
 import { SpeakerLabel } from './SpeakerLabel'
 import { RecapWriteCoordinator } from '../../lib/recap-write-coordinator'
 
@@ -151,5 +152,40 @@ describe('the record of a meeting whose summary is made while it is open', () =>
     screen.update({})
     await screen.settle()
     expect(get).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("the person's own notes on the page after a call", () => {
+  const at = new Date(2026, 9, 26, 10, 0, 5).getTime()
+  const speechLines = [
+    { speaker: 'them' as const, text: 'Hello.', t: at },
+    { speaker: 'you' as const, text: 'Terms next.', t: at + 30_000 }
+  ]
+
+  it('come from the saved file as soon as the meeting is saved, as on the page from History', () => {
+    const screen = mountComponent(ReviewTranscript, {
+      savedFile: null,
+      notesFile: '2026-10-26-sync.md',
+      speechLines,
+      open: false,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    expect(screen.byType(SavedOwnNotes).map((el) => el.props.file)).toEqual(['2026-10-26-sync.md'])
+  })
+
+  it('show the scratchpad and the marked moments, and a marked moment opens its line', async () => {
+    const ownNotes = '## Scratchpad notes\n\n- Ask for terms\n\n## Marked moments\n\n- 10:00:20: price'
+    vi.stubGlobal('window', { toto: { recallRead: async () => ({ ok: true, ownNotes }) } })
+    const onJump = vi.fn()
+    const screen = mountComponent(SavedOwnNotes, { file: '2026-10-26-sync.md', speechLines, onJump })
+    await screen.settle()
+
+    const buttons = screen.all().filter((el) => el.type === 'button')
+    expect(buttons).toHaveLength(1)
+    ;(buttons[0] as El).props.onClick()
+    expect(onJump).toHaveBeenCalledWith(at + 30_000)
   })
 })

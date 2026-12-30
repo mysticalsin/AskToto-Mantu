@@ -71,13 +71,27 @@ export function PassageNotFound({ savedPath }: { savedPath: string | null | unde
   )
 }
 
+/** A reopened meeting has its whole saved file. One just recorded has it for the person's own notes, once saved. */
+export function reviewFiles(
+  savedPath: string | null | undefined,
+  past: boolean | undefined
+): { savedFile: string | null; notesFile: string | null } {
+  const file = savedPath?.split(/[\\/]/).pop() ?? null
+  return { savedFile: past ? file : null, notesFile: file }
+}
+
 /** The saved meeting's structured record (G78) above the transcript; a citation chip opens the transcript and
  *  scrolls to the cited line. Hidden for a live meeting, which has no saved file yet. */
 export function ReviewTranscript({
   savedFile,
+  notesFile = savedFile,
   startedAt,
   ...props
-}: TranscriptProps & { savedFile?: string | null; startedAt?: number | null }): JSX.Element {
+}: TranscriptProps & {
+  savedFile?: string | null
+  notesFile?: string | null
+  startedAt?: number | null
+}): JSX.Element {
   const jump = (item: RecordItem): void => {
     if (!item.citation) return
     props.onOpenChange(true)
@@ -135,8 +149,15 @@ export function ReviewTranscript({
   return (
     <>
       {passage === -1 ? (asked?.twice ? saidTwiceLine : notFoundLine) : null}
-      {savedFile ? (
-        <SavedOwnNotes file={savedFile} />
+      {notesFile ? (
+        <SavedOwnNotes
+          file={notesFile}
+          speechLines={props.speechLines}
+          onJump={jumpToLine}
+          before={
+            savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />
+          }
+        />
       ) : (
         <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />
       )}

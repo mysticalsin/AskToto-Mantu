@@ -48,3 +48,7 @@ when the mark is taken off and the meeting has been read again.
 
 Scratchpad notes and marked moments are the person's own. A summary Métis writes (again, another mode, late) replaces
 the summary only and leaves them. They go only when the person removes them while editing the notes.
+
+## Own notes right after a call
+
+The page right after a call shows the scratchpad notes and marked moments from the saved file as soon as the meeting is saved, as the page from History does. Until then, the marked moments of the call are shown. A marked moment opens the transcript at its line in both.

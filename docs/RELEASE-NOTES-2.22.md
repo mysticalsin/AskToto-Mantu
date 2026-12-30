@@ -5,6 +5,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The page right after a call shows your scratchpad notes, as the page from History does.
 - "Prep a meeting" shows past conversations as meetings, with their title, date and notes, also when meetings are saved
   encrypted.
 - A name button on the live transcript shows only where pressing it names a voice, never on your own lines.
