@@ -243,7 +243,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - "Optional components" shows at once that a speech model was removed or downloaded further down the same page.
 - "Create new local profile", for a profile whose key is gone, gives a working one. Before, the locked chats, assistants,
   memory and voice memos stayed in place and kept the new profile from saving its own. Everything that only the old key
-  opens now goes into a recovery folder, and "Delete all my data" removes that folder too.
+  opens now goes into a recovery folder, and "Delete all my data" removes that folder too, with what it holds of every
+  account on this computer. A recovery that was cut off can be finished by pressing the button again.
 - A Mac whose keychain gave no answer at the start no longer loses its profile to "Create new local profile": Métis says
   that the key may still be there and changes nothing.
 - When Mantu Intelligence was saved under another key, its page says so and shows the button that rebuilds it. Before, it
@@ -331,7 +332,8 @@ app, and a [threat model](security/THREAT-MODEL.md).
 - Going back from 2.22 to 2.21 on a Mac: saved chats and the memory stay locked there until 2.22 is back. Nothing is lost.
 - After "Create new local profile", the old chats, assistants and memory do not come along. They stay in the recovery
   folder, and only the old key opens them. Mantu Intelligence starts again from the meetings that can still be read, after
-  one press on "Preserve & Rebuild Index" on its page.
+  one press on "Preserve & Rebuild Index" on its page. For a second account on the same computer it starts again by itself.
+  That account's earlier Mantu Intelligence folder stays in the meetings folder, and "Delete all my data" does not remove it.
 - Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
   Intune, a proxy with sign-in, endpoint protection), and a signed installer.
 - A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"

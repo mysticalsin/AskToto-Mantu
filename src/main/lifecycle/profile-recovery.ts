@@ -20,7 +20,7 @@ export async function askForProfileRecovery(win: BrowserWindow | null): Promise<
     message: 'Métis cannot unlock your existing encrypted profile.',
     detail: [
       'Everything that only the old key opens moves into a hidden recovery folder inside the Métis data folder: settings, API keys, the sign-in, chats, assistants, memory, saved voices and unfinished recordings. Saved voice memos are set aside too. Nothing is deleted.',
-      'Métis then starts empty, and you sign in again. Your saved meetings stay where they are, but encrypted ones stay closed until the old key is back. If Keychain access is restored later, the files can be put back to recover the old profile.'
+      'Métis then starts empty, and you sign in again. Your saved meetings stay where they are, but encrypted ones stay closed until the old key is back. If that key can be read again later, the files can be put back to recover the old profile.'
     ].join('\n\n'),
     buttons: ['Create new local profile', 'Cancel'],
     defaultId: 1,

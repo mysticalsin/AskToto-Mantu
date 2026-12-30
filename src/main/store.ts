@@ -922,7 +922,7 @@ export interface EncryptedProfileArchive {
  * This is intentionally explicit and reversible: the old key and everything that only it opens (settings, provider
  * keys, auth caches, chats, assistants, memory, the identity key: profile-recovery-files.ts) are moved, never deleted
  * or overwritten, into a hidden directory under userData, each under the path it had. All of it moves or nothing does.
- * Meeting files remain where they are so they can be read again if the original Keychain access is restored and the
+ * Meeting files remain where they are so they can be read again if the old key can be read again and the
  * archived files are put back where they were.
  */
 export function archiveEncryptedProfile(): EncryptedProfileArchive {

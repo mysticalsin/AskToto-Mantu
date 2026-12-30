@@ -71,6 +71,18 @@ describe('everything of a locked profile', () => {
     )
   })
 
+  it('still finds the rest after a recovery that was cut off anywhere', () => {
+    const root = ['secret-key.bin', 'settings.json', 'key-openai.bin', 'conversations/', 'user-memory/', 'identity/']
+    const all = lockedProfileEntries(folder(root, ['owner-key-salt.v1']))
+    expect(all).toHaveLength(6)
+    for (let moved = 1; moved < all.length; moved += 1) {
+      const gone = new Set(all.slice(0, moved))
+      const left = root.filter((name) => !gone.has(name.replace(/\/$/, '')))
+      const salt = gone.has(join('identity', 'owner-key-salt.v1')) ? [] : ['owner-key-salt.v1']
+      expect(lockedProfileEntries(folder(left, salt)), `${moved} moved`).toEqual(all.slice(moved))
+    }
+  })
+
   it('finds nothing to set aside where no profile was ever saved', () => {
     expect(lockedProfileEntries(folder(['conversations/', 'identity/'], ['owner-key-salt.v1']))).toEqual([])
   })

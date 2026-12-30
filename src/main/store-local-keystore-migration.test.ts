@@ -173,5 +173,35 @@ describe('store local-keystore migration', () => {
       expect(readFileSync(join(userData, 'secret-key.bin'), 'utf8')).toBe('wrapped:gone')
       expect(recoveryFolders()).toEqual([])
     })
+
+    it.each([
+      'conversations',
+      'owner-key-salt.v1',
+      'secret-key.bin'
+    ])('can be finished when it stopped at %s and nothing could be put back', async (held) => {
+      const moveFile = fs.renameSync
+      vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (String(from).includes('.metis-recovery-') || String(from).endsWith(held)) throw new Error('held')
+        moveFile(from, to)
+      })
+      syncBuiltinESMExports()
+      const { archiveEncryptedProfile } = await import('./store')
+      try {
+        expect(() => archiveEncryptedProfile()).toThrow('no files were deleted')
+      } finally {
+        vi.restoreAllMocks()
+        syncBuiltinESMExports()
+      }
+
+      archiveEncryptedProfile()
+
+      for (const name of [...sealed, 'secret-key.bin']) {
+        expect(existsSync(join(userData, name)), name).toBe(false)
+        expect(
+          recoveryFolders().filter((folder) => existsSync(join(userData, folder, name))),
+          name
+        ).toHaveLength(1)
+      }
+    })
   })
 })

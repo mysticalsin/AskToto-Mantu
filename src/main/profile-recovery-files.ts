@@ -60,6 +60,8 @@ const IDENTITY_FILES = new Set(['owner-key-salt.v1', 'memory-partitions.v1.json'
  * none of it and the app never writes over a file it cannot open: whatever stayed behind would keep its part of the new
  * profile shut for good. The person gets a new identity key with it and takes the meetings over again, as after a
  * reinstall. The record of what was erased (`identity/erasures.v1.json`) is not sealed and stays in force.
+ *
+ * The files that prove a profile come last: while one of them is in place, a recovery that was cut off can be finished.
  */
 export function lockedProfileEntries(list: (folder: string) => readonly Dirent[]): string[] {
   const root = list('')
@@ -68,7 +70,11 @@ export function lockedProfileEntries(list: (folder: string) => readonly Dirent[]
   // A second account's store carries its mark in the name (memory-partition/item-owner.ts).
   const stores = root.filter((e) => !files.includes(e) && SEALED_STORES.has(e.name.replace(/~u-\w+/, '')))
   const identity = list('identity').filter((entry) => IDENTITY_FILES.has(entry.name))
-  return [...[...files, ...stores].map((entry) => entry.name), ...identity.map((entry) => join('identity', entry.name))]
+  return [
+    ...stores.map((entry) => entry.name),
+    ...identity.map((entry) => join('identity', entry.name)),
+    ...files.map((entry) => entry.name)
+  ]
 }
 
 /**
