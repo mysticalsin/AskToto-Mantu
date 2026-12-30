@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mountComponent, type El } from '../../test-helpers/hook-runtime'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
+import { SpeakerLabel } from './SpeakerLabel'
 
 vi.mock('react', async (original) => {
   const { installHookRuntime } = await import('../../test-helpers/hook-runtime')
@@ -60,5 +61,16 @@ describe('opening the transcript of a saved meeting', () => {
     press(false)
     expect(onOpenChange).toHaveBeenLastCalledWith(false)
     expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest' })
+  })
+})
+
+describe('renaming a speaker of a saved meeting', () => {
+  it('opens the box with the old name selected, so typing replaces it', async () => {
+    const screen = mountComponent(SpeakerLabel, { file: 'a.md', label: 'Them' })
+    screen.one((el) => el.props['aria-label'] === 'Rename speaker Them', 'speaker name').props.onClick()
+    await screen.settle()
+    const select = vi.fn()
+    screen.one((el) => el.type === 'input', 'name box').props.onFocus?.({ currentTarget: { select } })
+    expect(select).toHaveBeenCalledTimes(1)
   })
 })

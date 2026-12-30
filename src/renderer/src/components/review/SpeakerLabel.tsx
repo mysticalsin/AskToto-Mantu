@@ -27,6 +27,8 @@ export function SpeakerLabel({ file, label }: { file?: string | null; label: str
     <span className="inline-flex items-center gap-1 normal-case">
       <input
         autoFocus
+        // The old name is selected, so typing replaces it.
+        onFocus={(event) => event.currentTarget.select()}
         defaultValue={label}
         maxLength={80}
         aria-label={`New name for ${label}`}
