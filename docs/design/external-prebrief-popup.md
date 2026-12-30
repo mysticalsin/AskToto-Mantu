@@ -37,6 +37,7 @@ Resource room and automated calendar addresses (such as `*.resource.calendar.goo
 - Deduplication sets (`preBriefKeys` and `notifiedKeys`) are bounded (`1_000` entries) and cleared on every auth generation change (`bindOwner(gen)`).
 - The card "Record this call?" in the app and its notification name the meeting by the same rule: a private or confidential event reads "A private meeting", never its title.
 - **Start Listen** on this card and **Record** on the "Record this call?" card start listening with that one click.
+- Under Settings, Commands, **Return** on "Start listening" clicks that row, so it starts listening like a mouse click.
 - The popup automatically dismisses once `startIso` is reached (or after 5 minutes if the timestamp is invalid) so it hands off cleanly to the `T = 0` start alert without overlapping chrome.
 - Errors or timeouts in pre-brief context loading never block or crash the notifier tick; the context read is capped at `1_500 ms`.
 
