@@ -43,6 +43,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - An answer from your meetings cites them by title and date, not by file name.
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
+- Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
