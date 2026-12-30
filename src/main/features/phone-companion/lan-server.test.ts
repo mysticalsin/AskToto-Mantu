@@ -176,6 +176,27 @@ describe('PhoneCompanionLanServer & QR SVG generator', () => {
     expect(srv.getStatus().connectedClients).toBe(32)
   })
 
+  it('refuses a recording that came without words, and does not tell the phone it was sent', async () => {
+    const onCapture = vi.fn()
+    const srv = new PhoneCompanionLanServer({ port: 0, hostOverride: '127.0.0.1', onCapture })
+    servers.push(srv)
+    const { pairingPin } = await srv.start()
+    const paired = await srv.inject({ method: 'POST', path: '/api/pair', body: JSON.stringify({ pin: pairingPin }) })
+    const res = await srv.inject({
+      method: 'POST',
+      path: '/api/capture',
+      headers: { Authorization: `Bearer ${paired.json<{ token: string }>().token}` },
+      body: JSON.stringify({ kind: 'memo', text: '', audioBase64: 'c3ludGhldGlj', mimeType: 'audio/webm' })
+    })
+    expect(res.status).toBe(422)
+    expect(res.json()).toEqual({ ok: false, error: 'no_words' })
+    expect(onCapture).not.toHaveBeenCalled()
+    expect(srv.getStatus().recentCaptures).toHaveLength(0)
+    const page = await srv.inject({ method: 'GET', path: '/' })
+    expect(page.body).toContain('Nothing was saved. Metis found no words with this recording.')
+    await srv.stop()
+  })
+
   it('says a capture was not saved, and does not call the session expired', async () => {
     const srv = new PhoneCompanionLanServer({
       port: 0,

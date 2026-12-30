@@ -1,3 +1,5 @@
+import { takeOverLocalOwner } from './local-owner'
+
 /** The partition in force and the verified owner and tenant keys. */
 export interface SealedScope {
   partitionId: string
@@ -59,7 +61,7 @@ export function createSealedScopedStore<D extends SealedScopedDoc>(
     const bytes = await deps.io.read(scope.partitionId, name)
     if (bytes === null) return deps.empty(scope, name)
     try {
-      const parsed = deps.schema.safeParse(JSON.parse(deps.open(bytes)))
+      const parsed = deps.schema.safeParse(takeOverLocalOwner(JSON.parse(deps.open(bytes)), scope))
       return parsed.success &&
         parsed.data.partitionId === scope.partitionId &&
         parsed.data.ownerKey === scope.ownerKey &&

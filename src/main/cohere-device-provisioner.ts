@@ -11,7 +11,8 @@ import { createWriteStream } from 'node:fs'
 import { access, mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
 import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
@@ -375,7 +376,7 @@ function defaultDeps(): CohereProvisionerDeps {
     downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
     selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
-    fetchImpl: proxyFetch((url, init) => net.fetch(url, init)),
+    fetchImpl: proxyFetch((url, init) => appFetch(url, init)),
     releaseHost: () => parakeetRelease(),
     log: {
       info: (...args) => loggerMod.mainLog.info(...args),

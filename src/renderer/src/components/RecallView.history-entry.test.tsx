@@ -998,6 +998,8 @@ describe('the place in the History list', () => {
     const doc = installDom({
       ...quietToto,
       recallList: () => Promise.resolve(all),
+      recallSearch: () => Promise.resolve({ hits: all.slice(0, 3), total: 3 }),
+      callTypeList: () => Promise.resolve({ 'm-1.md': { needsClassification: true } }),
       brainStatus: () => new Promise(() => undefined),
       reportHistoryTransition: () => Promise.resolve()
     })
@@ -1060,5 +1062,43 @@ describe('the place in the History list', () => {
     await go('history')
     expect(host.textContent).toContain('Show all 130 meetings')
     expect(panel(host).scrollTop).toBe(0)
+  })
+
+  /** What React holds for a node: what a person's typing or press reaches. */
+  const reactProps = <T,>(node: MiniNode): T =>
+    (node as unknown as Record<string, T>)[Object.keys(node).find((name) => name.startsWith('__reactProps'))!]
+
+  type Box = { 'aria-label'?: string; value: string; onChange: (event: { target: { value: string } }) => void }
+  const searchBox = (host: MiniNode): Box =>
+    host
+      .querySelectorAll('input')
+      .map((node) => reactProps<Box>(node))
+      .find((props) => props['aria-label'] === 'Search past meetings')!
+
+  type Toggle = { 'aria-pressed'?: boolean; onClick: () => void }
+  const callTypeToggle = (host: MiniNode): Toggle =>
+    reactProps<Toggle>(host.querySelectorAll('button').find((node) => node.textContent.includes('Needs a call type'))!)
+
+  const searchAndFilter = async (host: MiniNode): Promise<void> => {
+    await act(async () => searchBox(host).onChange({ target: { value: 'budget' } }))
+    await act(async () => callTypeToggle(host).onClick())
+  }
+
+  it('keeps the search text and the call type filter for Back from a meeting', async () => {
+    const { host, go } = await app()
+    await searchAndFilter(host)
+    await go('review')
+    await go('history')
+    expect(searchBox(host).value).toBe('budget')
+    expect(callTypeToggle(host)['aria-pressed']).toBe(true)
+  })
+
+  it('starts History empty and unfiltered when it was left another way', async () => {
+    const { host, go } = await app()
+    await searchAndFilter(host)
+    await go('answer')
+    await go('history')
+    expect(searchBox(host).value).toBe('')
+    expect(callTypeToggle(host)['aria-pressed']).toBe(false)
   })
 })

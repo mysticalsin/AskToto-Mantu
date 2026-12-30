@@ -19,10 +19,13 @@ import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import type { PublicSettings } from '@shared/ipc'
 import { AiConnectConnector, CLI_FALLBACK_LINE, type ConnectorRow } from './AiConnectConnector'
 import { limitRowFor, ProviderLimitLine } from '../features/settings/ProviderLimitLine'
+import { onAppActive } from '../lib/permission-ask'
 import { pickReadyProvider } from '../features/settings/provider-readiness'
 
 type Variant = 'settings' | 'onboarding'
 const AI_DETECT_TIMEOUT_MS = 8_000
+/** The least time between two looks for a missing tool on the way back to Métis. */
+const LOOK_AGAIN_MS = 10_000
 const CLI_COLOR: Record<AiCliKey, string> = {
   'claude-cli': '--color-cli-claude',
   'codex-cli': '--color-cli-codex',
@@ -183,6 +186,37 @@ export function AiConnectCard({
       if (detectTimer.current !== undefined) clearTimeout(detectTimer.current)
     }
   }, [foundSeed])
+
+  // A tool is installed in a terminal, outside Métis. Look again when the person comes back, so a row does not
+  // keep saying "Not installed" until they find a button.
+  const missing = useRef(false)
+  missing.current = !!found?.some((f) => !f.installed)
+  useEffect(() => {
+    let live = true
+    let looking = false
+    let lookedAt = -LOOK_AGAIN_MS
+    const off = onAppActive(() => {
+      if (!missing.current || looking || connectBusy.current) return
+      // A look starts a process per tool, and some tools are never installed. Quick window switching does not repeat it.
+      if (Date.now() - lookedAt < LOOK_AGAIN_MS) return
+      lookedAt = Date.now()
+      looking = true
+      const epoch = sweepEpoch.current
+      void window.toto.aiClisDetect().then(
+        (next) => {
+          looking = false
+          if (live && sweepEpoch.current === epoch) setFound(next)
+        },
+        () => {
+          looking = false
+        }
+      )
+    })
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
 
   const connect = useCallback(async () => {
     const epoch = ++sweepEpoch.current

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { RenameSpeakerPayloadSchema } from '@shared/speaker-rename'
 import { useConfirm } from '../../ui/confirm-context'
 import { mergeSpeakersConfirmation } from './review-confirmations'
-import { savedLinesChanged } from './useReviewLines'
+import { savedLinesChanged, speakerRenamed } from './useReviewLines'
 
 type Renamed = { ok: boolean; error?: string }
 
@@ -90,6 +90,11 @@ export async function renameSavedSpeaker(
   const result = await window.toto
     .renameSavedSpeaker(name, from, to)
     .catch(() => ({ ok: false, error: 'Could not rename.' }))
-  if (result.ok) savedLinesChanged.notify()
+  if (result.ok) {
+    savedLinesChanged.notify()
+    // As the file writes it.
+    const written = RenameSpeakerPayloadSchema.shape.to.safeParse(to).data ?? to
+    for (const listener of speakerRenamed) listener(name, from, written)
+  }
   return result
 }

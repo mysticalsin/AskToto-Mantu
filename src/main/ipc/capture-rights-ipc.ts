@@ -30,7 +30,11 @@ export function registerCaptureRightsIpc(
         return await shell.openExternal(url, { activate: true })
       }
     },
-    probeScreen: probeScreenWithHistory,
+    // The Mac's own prompt for this capture offers "Open System Settings": get out of the way before it is raised.
+    probeScreen: () => {
+      opts?.beforeOpenExternal?.()
+      return probeScreenWithHistory()
+    },
     readPerms: getPlatformPermissions,
     audit: (event, data) => auditLog(event, data)
   })

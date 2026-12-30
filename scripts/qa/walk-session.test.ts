@@ -1,5 +1,9 @@
 // The walk of the packaged app presses buttons that move. Here: a press is repeated when the button had moved away
 // before the click arrived, and never when it still stood there.
+// And the count of what crashed on the way, on made-up folders and made-up event texts.
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { aimAt, pressWhereItIs } from './lib/walk-session.mjs'
 
@@ -81,5 +85,76 @@ describe('a press on a button that can move', () => {
     button.label = 'Start listening'
     click(690, 437)
     expect(window.__moved).toBe(false)
+  })
+})
+
+describe('what crashed on the way', () => {
+  // The specifier is built at run time, so this file type-checks before the module exists.
+  const load = async (name: string): Promise<any> => import(/* @vite-ignore */ `./${name}`)
+
+  it('counts dumps, unclean ends the check did not force and event entries that name a program of the app', async () => {
+    const { crashCounter } = await load('lib/crash-count.mjs')
+    const base = mkdtempSync(join(tmpdir(), 'metis-crash-count-'))
+    try {
+      const profile = join(base, 'user data')
+      const install = join(base, 'app')
+      for (const folder of [join(profile, 'logs'), join(install, 'resources')]) mkdirSync(folder, { recursive: true })
+      writeFileSync(join(install, 'Metis.exe'), '')
+      writeFileSync(join(install, 'resources', 'metis-helper.exe'), '')
+      const log = (file: string, ...records: object[]) =>
+        writeFileSync(join(profile, 'logs', file), records.map((record) => `${JSON.stringify(record)}\n`).join(''))
+      const started = (bootId: string, prevBootId?: string, prevShutdown = 'unknown') => ({
+        event: 'app.started',
+        bootId,
+        prevBootId,
+        prevShutdown
+      })
+      let output = ''
+      const counter = crashCounter({
+        exe: join(install, 'Metis.exe'),
+        profile,
+        platform: 'win32',
+        events: () => output
+      })
+
+      // Nothing there, then an end the check forced itself.
+      expect(counter.count().pass).toBe(true)
+      log('audit-1.log', started('a'))
+      counter.endedByCheck()
+      log('audit.log', started('b', 'a', 'unclean'), { event: 'app.shutdown.clean', bootId: 'b' })
+      expect(counter.count()).toEqual({
+        pass: true,
+        detail:
+          '0 crash dumps; 0 unclean ends not forced by the check (run log: 1 clean, 1 unclean); 0 Windows error entries'
+      })
+
+      // An end nobody asked for, a dump, and one entry, which PowerShell writes as a plain text.
+      log('audit.log', started('b', 'a', 'unclean'), started('c', 'b', 'unclean'))
+      mkdirSync(join(profile, 'Crashpad', 'reports'), { recursive: true })
+      writeFileSync(join(profile, 'Crashpad', 'reports', 'one.dmp'), '')
+      writeFileSync(join(profile, 'Crashpad', 'settings.dat'), '')
+      output = JSON.stringify('Faulting application name: Metis.exe, version: 1.0.0.0')
+      expect(counter.count()).toEqual({
+        pass: false,
+        detail:
+          '1 crash dumps; 1 unclean ends not forced by the check (run log: 0 clean, 2 unclean); 1 Windows error entries naming Metis.exe'
+      })
+
+      // A list: other programs, also ones whose name only ends or begins like ours, are not counted.
+      output = JSON.stringify([
+        'Faulting application name: OtherMetis.exe',
+        'Faulting application name: notepad.exe',
+        'P1: metis-helper.exe P2: 1.0'
+      ])
+      expect(counter.count().detail).toContain('1 Windows error entries naming metis-helper.exe')
+    } finally {
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
+  it('is a row of the walk and of the long use', async () => {
+    for (const script of ['windows-walk.mjs', 'windows-long-use.mjs']) {
+      expect((await load(script)).ROWS.crashes).toBe('Crashes on the way')
+    }
   })
 })

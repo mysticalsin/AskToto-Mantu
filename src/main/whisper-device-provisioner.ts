@@ -48,7 +48,8 @@ async function atomicReplace(partial: string, dest: string): Promise<void> {
 import { cpus, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch } from './net/app-request'
 import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
@@ -774,7 +775,7 @@ const defaultProvisioner = createWhisperDeviceProvisioner({
   downloadsBlocked: speechDownloadsBlockedNow,
   egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
   selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
-  fetchImpl: proxyFetch((url, init) => net.fetch(url, init)),
+  fetchImpl: proxyFetch((url, init) => appFetch(url, init)),
   releaseHost: parakeetRelease,
   audit: (event, data) => loggerMod.auditLog?.(event, data),
   log: loggerMod.mainLog

@@ -598,6 +598,11 @@ export const Answer = memo(function Answer({
             </div>
           )}
         </div>
+        {/* The menu closes on the click, and a sealed note gets no file row, so the save is said here. The region
+            stays in place so that a screen reader hears the words arrive. */}
+        <div role="status" className={saved ? 'text-[11px] text-[color:var(--color-ink-3)]' : 'sr-only'}>
+          {saved ? 'Note saved' : ''}
+        </div>
         <ArtifactChips turnId={askId} settled={!streaming} refreshKey={artifactRefresh} />
         <LinkFailureNotice />
         {saveError && (

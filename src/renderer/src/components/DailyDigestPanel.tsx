@@ -16,6 +16,9 @@ export interface DailyDigestPanelProps {
   onChanged?: () => void
 }
 
+/** Rows of earlier memos drawn at once: an imported dictation history can hold thousands. */
+const EARLIER_ROWS = 50
+
 const SMALL_BUTTON =
   'no-drag focus-ring rounded-[var(--radius-sm)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:border-[var(--color-hair-strong)] hover:text-[color:var(--color-ink)]'
 
@@ -55,6 +58,7 @@ export function DailyDigestPanel({
   const [opened, setOpened] = useState<Record<string, string>>({})
   /** Null while the list of earlier memos is folded. */
   const [earlier, setEarlier] = useState<VoiceMemoRecord[] | null>(null)
+  const [earlierRows, setEarlierRows] = useState(EARLIER_ROWS)
   const [memoError, setMemoError] = useState('')
 
   const listMemos = async (): Promise<VoiceMemoRecord[]> => {
@@ -90,6 +94,7 @@ export function DailyDigestPanel({
     }
     try {
       const today = new Set(digest.blocks.flatMap((b) => b.entries.map((e) => e.id)))
+      setEarlierRows(EARLIER_ROWS)
       setEarlier((await listMemos()).filter((m) => !today.has(m.id)))
     } catch {
       setMemoError('Could not read your memos.')
@@ -269,7 +274,7 @@ export function DailyDigestPanel({
           <p className="text-[11px] text-[color:var(--color-ink-3)]">No earlier memos.</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
-            {earlier.map((memo) => (
+            {earlier.slice(0, earlierRows).map((memo) => (
               <li key={memo.id} className="flex flex-col gap-0.5">
                 <div className="flex items-center gap-1.5 text-[12px]">
                   <span className="min-w-0 flex-1 truncate font-medium text-[color:var(--color-ink)]">
@@ -284,6 +289,15 @@ export function DailyDigestPanel({
             ))}
           </ul>
         ))}
+      {earlier && earlier.length > earlierRows && (
+        <button
+          type="button"
+          className={`${SMALL_BUTTON} self-start`}
+          onClick={() => setEarlierRows((rows) => rows + EARLIER_ROWS)}
+        >
+          Show more of {earlier.length} memos
+        </button>
+      )}
       {memoError && (
         <p role="alert" className="text-[11px] text-[color:var(--color-ink-2)]">
           {memoError}

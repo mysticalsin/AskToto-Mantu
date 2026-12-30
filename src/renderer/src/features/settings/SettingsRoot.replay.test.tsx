@@ -6,6 +6,8 @@ import { NavigationGuardService } from '../../lib/navigation-guard'
 import { ONBOARDING_RESUME_SETUP_KEY } from '../../components/OnboardingScreenSetup'
 import { Settings } from './SettingsRoot'
 
+type Stored = ReturnType<typeof provisionalOnboardingSettings>
+
 class MiniEvent {
   type: string
   target: MiniNode
@@ -42,8 +44,10 @@ class MiniNode {
   parentNode: MiniNode | null = null
   ownerDocument: MiniDoc
   namespaceURI: string | null
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
+  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } & Record<
+    string,
+    string
+  >
   attributes = new Map<string, string>()
   className = ''
   classList: {
@@ -78,7 +82,10 @@ class MiniNode {
       },
       remove: (...tokens: string[]) => {
         const drop = new Set(tokens)
-        this.className = this.className.split(/\s+/).filter((token) => token && !drop.has(token)).join(' ')
+        this.className = this.className
+          .split(/\s+/)
+          .filter((token) => token && !drop.has(token))
+          .join(' ')
       },
       contains: (token: string) => this.className.split(/\s+/).includes(token)
     }
@@ -165,7 +172,10 @@ class MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -248,7 +258,10 @@ class MiniDoc extends MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)
@@ -338,7 +351,8 @@ describe('Replay onboarding clears the setup resume marker first', () => {
     vi.unstubAllGlobals()
   })
 
-  it('clears metis.onboarding.resumeSetup before onboardingEnter', async () => {
+  /** Settings on its About page, with the Replay button. `answer` holds back the save when a case needs that. */
+  async function mountReplay(answer?: (settings: Stored) => Promise<Stored>) {
     const doc = installRendererDom()
     const storage = window.localStorage
     storage.setItem(ONBOARDING_RESUME_SETUP_KEY, '1')
@@ -349,7 +363,10 @@ describe('Replay onboarding clears the setup resume marker first', () => {
       const pending = guard.current()
       if (pending) guard.choose('save', pending.id)
     })
+    const patch = vi.fn(async () => ({ ...settings, onboardingDone: false }))
+    const setSettings = vi.fn(() => answer?.(settings) ?? Promise.resolve({ ...settings, onboardingDone: false }))
     const toto: Record<string, unknown> = {
+      setSettings,
       onboardingEnter: () => {
         markerAtEnter.push(storage.getItem(ONBOARDING_RESUME_SETUP_KEY))
       },
@@ -373,7 +390,7 @@ describe('Replay onboarding clears the setup resume marker first', () => {
         createElement(Settings, {
           settings,
           refreshSettings: async () => undefined,
-          patch: async () => ({ ...settings, onboardingDone: false }),
+          patch,
           saveKey: async () => undefined,
           recoverEncryptedProfile: async () => ({ ok: true }) as never,
           clearKey: async () => undefined,
@@ -386,8 +403,38 @@ describe('Replay onboarding clears the setup resume marker first', () => {
     })
     const replay = host.querySelectorAll('button').find((node) => node.textContent.includes('Replay onboarding'))
     expect(replay).toBeTruthy()
+    return { replay, markerAtEnter, patch, setSettings }
+  }
+
+  it('saves past the page, so the page does not redraw, and clears the resume marker before onboardingEnter', async () => {
+    const { replay, markerAtEnter, patch, setSettings } = await mountReplay()
     await act(async () => {
       replay?.click()
+      await Promise.resolve()
+    })
+    expect(markerAtEnter).toEqual([null])
+    // `patch` applies the value to this page, whose redraw calls main after main has handed over to a new window.
+    expect(patch).not.toHaveBeenCalled()
+    expect(setSettings).toHaveBeenCalledWith({ onboardingDone: false })
+  })
+
+  it('starts set-up although Settings was closed while the save was on its way', async () => {
+    let saved = (): void => undefined
+    const { replay, markerAtEnter, setSettings } = await mountReplay(
+      (settings) =>
+        new Promise((resolve) => {
+          saved = () => resolve({ ...settings, onboardingDone: false })
+        })
+    )
+    await act(async () => {
+      replay?.click()
+      await Promise.resolve()
+    })
+    await vi.waitFor(() => expect(setSettings).toHaveBeenCalled())
+    act(() => root?.unmount())
+    root = null
+    await act(async () => {
+      saved()
       await Promise.resolve()
     })
     expect(markerAtEnter).toEqual([null])

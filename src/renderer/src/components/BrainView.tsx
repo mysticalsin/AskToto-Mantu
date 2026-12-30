@@ -32,14 +32,15 @@ import { nextStepsCountOf, openPromisesOf } from './brain/commitment-rollups'
 import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
 import { TimeSavedCard } from './brain/TimeSavedCard'
 import {
-  brainStatusError,
+  brainPageError,
   brainStatusIsWorking,
   createBrainSnapshotRead,
   applyStatusRead,
   brainStatusPollInterval,
   createStatusSequencer,
   failStatusRead,
-  createReadAgainRule
+  createReadAgainRule,
+  sharedFailure
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
 import {
@@ -392,8 +393,7 @@ export function BrainView({
   // reopened dashboard must still show the banner while any source has ok:false, even across a reconcile
   // tick that reset the per-run counter to 0 in between.
   const durableFailed = (status?.failed ?? 0) + (status?.exhausted ?? 0)
-  const topError = status?.topError
-  const visibleError = error || statusError || brainStatusError(status)
+  const visibleError = brainPageError(error, statusError, status)
 
   return (
     <div className="fade-up flex flex-col gap-3 px-1 py-1">
@@ -453,11 +453,7 @@ export function BrainView({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <AlertTriangle size={13} className="shrink-0" />
-              <span>
-                {topError
-                  ? `Your AI provider is failing: ${topError}. Check Settings → AI`
-                  : (indexProgress?.label ?? 'Some meetings need attention.')}
-              </span>
+              <span>{sharedFailure(status) ?? indexProgress?.label ?? 'Some meetings need attention.'}</span>
             </div>
             <span className="flex shrink-0 items-center gap-1">
               {/* Per-file detail (FIX 4): failedDetails is bounded (up to 20) by main — never the whole

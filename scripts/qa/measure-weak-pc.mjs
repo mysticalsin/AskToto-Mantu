@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { connect, overlayTarget } from './lib/cdp.mjs'
+import { crashCounter } from './lib/crash-count.mjs'
 import { allowNoSsoOnRunner } from './lib/managed-config.mjs'
 import { busiest, sampleWindows } from './lib/windows-host.mjs'
 import profiler from './weak-pc/profile.cjs'
@@ -82,11 +83,12 @@ export function speechModelProblem({ asrEngine, ran, bytes, files }) {
   return second.length ? `a second speech model was downloaded: ${second.join(', ')}` : null
 }
 
-export function hardFaults({ started, crashed, limits, savedText, wordsLost, model }) {
+export function hardFaults({ started, crashed, crashes, limits, savedText, wordsLost, model }) {
   if (!started) return ['the app did not start']
   const faults = []
   if (model) faults.push(model)
   if (crashed) faults.push(`crash: ${crashed}`)
+  if (crashes) faults.push(`crashes on the way: ${crashes}`)
   if (limits) faults.push(`the weak-PC limits did not reach the app: ${limits}`)
   if (!savedText?.trim()) faults.push('no text was saved from the microphone')
   else if (wordsLost > 0) faults.push(`${wordsLost} words lost`)
@@ -299,6 +301,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
   const speech = loadSpeech(repoRoot)
   const wavPath = join(profile, 'speech.wav')
   writeFileSync(wavPath, speech.wav)
+  const crashes = crashCounter({ exe, profile })
 
   const metrics = {}
   const notes = []
@@ -332,7 +335,8 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       }
       if (app.exited()) facts.crashed = `the main process exited during ${name} (code ${app.seen().exitCode})`
       page?.close()
-      await app.stop()
+      const running = !app.exited()
+      if ((await app.stop()) === 'killed' && running) crashes.endedByCheck()
       const { peakBytes } = app.seen()
       if (peakBytes) details.peakCommittedBytes = Math.max(details.peakCommittedBytes ?? 0, peakBytes)
     }
@@ -550,6 +554,15 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     const audit = existsSync(auditLog) ? readFileSync(auditLog, 'utf8') : ''
     const fatal = audit.split('\n').find((line) => line.includes('"app.crash"') && /"fatal"\s*:\s*true/.test(line))
     if (fatal) facts.crashed ??= `the app logged a fatal crash: ${fatal.slice(0, 200)}`
+
+    let found
+    try {
+      found = crashes.count()
+    } catch (error) {
+      found = { pass: false, detail: `could not be counted: ${String(error.message).slice(0, 300)}` }
+    }
+    note(`crashes: ${found.detail}`)
+    if (!found.pass) facts.crashes = found.detail
   } finally {
     try {
       removeConfig()

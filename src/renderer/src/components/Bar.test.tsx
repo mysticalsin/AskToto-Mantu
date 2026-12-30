@@ -44,9 +44,16 @@ describe('Bar minimize-to-circle is layout-gated', () => {
     const bar = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('bar') })} />)
     const hide = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('hide') })} />)
     const island = renderToStaticMarkup(<Bar {...props({ canMinimize: overlayAllowsMinimize('island') })} />)
-    expect(bar).toContain('Minimize to the orb')
-    expect(hide).not.toContain('Minimize to the orb')
-    expect(island).not.toContain('Minimize to the orb')
+    expect(bar).toContain('Shrink Métis to a small globe')
+    expect(hide).not.toContain('Shrink Métis to a small globe')
+    expect(island).not.toContain('Shrink Métis to a small globe')
+  })
+
+  it('says what the fold button does and how to get the bar back, to the eye and to a screen reader', () => {
+    const bar = renderToStaticMarkup(<Bar {...props({ canMinimize: true })} />)
+    const says = 'Shrink Métis to a small globe. Click the globe to open it again.'
+    expect(bar).toContain(`title="${says}"`)
+    expect(bar).toContain(`aria-label="${says}"`)
   })
 
   it('docks a solving thinking-orb at rest with no painted caption', () => {

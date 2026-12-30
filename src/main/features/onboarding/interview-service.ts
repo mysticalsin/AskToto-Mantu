@@ -12,6 +12,7 @@ import {
   type InterviewView
 } from '@shared/onboarding-interview'
 import { SETUP_METER_MAX_ENTRIES, type SetupMeterEntry, type SetupMeterSummary } from '@shared/setup-metering'
+import { formerLocalOwner } from '../../infra/storage/local-owner'
 import type { AssistantScope, AssistantService } from '../assistants'
 import { freshInterviewState, type InterviewDocView, type InterviewState, type InterviewStore } from './interview-store'
 
@@ -153,9 +154,11 @@ export function createInterviewService(deps: InterviewServiceDeps): InterviewSer
       const result = await mutate((doc) => {
         const known = new Set(doc.meter.entries.map((entry) => entry.key))
         const fresh: SetupMeterEntry[] = []
+        // What was counted before the first sign-in stays counted: its key was made with the local user's keys.
+        const former = formerLocalOwner(scope.partitionId, scope.ownerKey)
         for (const subject of [...ids.map((id) => `assistant:${id}`), 'interview']) {
           const key = meterKey(scope, subject)
-          if (known.has(key)) continue
+          if (known.has(key) || (former && known.has(meterKey({ ...scope, ...former }, subject)))) continue
           known.add(key)
           fresh.push({ key, kind: subject === 'interview' ? 'interview-completed' : 'assistant-created', at: now })
         }

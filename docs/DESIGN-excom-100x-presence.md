@@ -60,7 +60,7 @@ All visual tokens live exclusively in `src/renderer/src/tokens.css` (zero raw he
 - **R12. Per-App Polish Levels:** Classifies frontmost app (`code`, `terminal`, `chat`, `email`, `docs`) with configurable polish (`verbatim`, `clean`, `polished`) and optional email sign-off, guarded by `verifyNoInvention`.
 - **R13. Highlight-and-Speak Selection Transform:** Transforms currently selected text in any app via Voice Command with surrounding context awareness and deterministic fast paths.
 - **R14. Spoken Smart Links & Voice Snippets:** Configurable spoken trigger phrases expanding into Markdown links or reusable snippets inside `dictation-cleanup.ts`.
-- **R15. Dictation Crash Recovery & 1-Click Re-Transcribe:** Atomic active-capture marker quarantining interrupted audio clips for recovery on relaunch, plus 1-click re-transcription with another ASR engine/language.
+- **R15. Dictation Crash Recovery (removed):** Métis keeps no recording of a finished dictation, and there is no recovery or re-transcribe of one. The words are kept only with "Remember what I dictate".
 - **R16. Personal Voice Insights Strip:** Compact personal productivity strip (today/7d/30d WPM, time saved vs 40-WPM typing baseline, top apps) wired into ExCom adoption ROI telemetry.
 
 ### Brand Polish

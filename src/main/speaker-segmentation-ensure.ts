@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
+import { appFetch } from './net/app-request'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { extractTarBz2Windows } from '../../scripts/tar-bz2-extract.mjs'
 import { mainLog } from './logger'
@@ -219,7 +220,7 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
   safeUnlink(extractDir)
   safeUnlink(modelPartial)
 
-  const fetchImpl = deps.fetchImpl ?? (net && typeof net.fetch === 'function' ? net.fetch.bind(net) : fetch)
+  const fetchImpl = deps.fetchImpl ?? (net && typeof net.fetch === 'function' ? appFetch : fetch)
   if (!isTarBz2) {
     try {
       await downloadToFile(url, modelPartial, fetchImpl)

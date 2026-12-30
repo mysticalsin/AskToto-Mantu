@@ -158,4 +158,11 @@ describe('mcp-client-installer', () => {
       expect(current.find((c) => c.id === id)?.outdated).toBeUndefined()
     }
   })
+
+  it('says why a file it cannot read was left alone', async () => {
+    await mkdir(join(homeDir, '.cursor'), { recursive: true })
+    await writeFile(join(homeDir, '.cursor', 'mcp.json'), '[1]')
+    const cursor = (await detectMcpClients(env)).find((c) => c.id === 'cursor')
+    expect(cursor?.detail).toBe('Métis cannot read it as JSON, so it was left as it is.')
+  })
 })
