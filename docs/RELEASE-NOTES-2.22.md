@@ -316,6 +316,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - "Export my data" includes the voice memos, and names their file when it cannot be opened.
 
+- Signed out, "Erase my Métis data" names an organisation's records only on a computer that reports to one.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

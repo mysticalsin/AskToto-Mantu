@@ -133,6 +133,16 @@ describe('DataRightsSection export does not start twice', () => {
   })
 })
 
+describe('DataRightsSection erase while signed out with no organisation', () => {
+  it('names no organisation, on the sheet or after it', async () => {
+    toto.dataRights.preview.mockResolvedValue({ ok: false, reason: 'signed-out', organisation: false } as never)
+    const mounted = pressErase()
+    await mounted.settle()
+    expect(asked[0]?.message).toContain('stay until you sign in')
+    expect(`${asked[0]?.message} ${mounted.text()}`).not.toContain('organisation')
+  })
+})
+
 describe('DataRightsSection erase while signed out', () => {
   it('asks with a non-destructive sheet, then reports the cancelled attempt in the past tense', async () => {
     const mounted = pressErase()

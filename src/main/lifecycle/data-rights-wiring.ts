@@ -80,6 +80,7 @@ export function bootstrapDataRights(deps: DataRightsWiringDeps): DataRightsServi
     now,
     newId: () => randomBytes(16).toString('hex'),
     hasOpenSession: deps.hasOpenSession,
+    organisation: () => deps.outside?.organisation() ?? true,
     counts: async () => ({ meetings: await deps.host.meetingCount() }),
     erase: (pinned) => {
       // The erasure belongs to the owner who confirmed it: once another partition is in force (a sign-out, another

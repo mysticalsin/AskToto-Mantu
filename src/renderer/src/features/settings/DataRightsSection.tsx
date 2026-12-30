@@ -46,10 +46,11 @@ export function DataRightsSection(): JSX.Element {
       const preview = await window.toto.dataRights.preview()
       if (!preview.ok && preview.reason === 'signed-out') {
         // The sheet is a question, so it speaks in the present. The line left behind is the past result.
-        const sheet = signedOutEraseConfirmation()
+        const organisation = preview.organisation !== false
+        const sheet = signedOutEraseConfirmation(organisation)
         const signIn = await askToConfirm(sheet)
         if (!signIn) {
-          setMessage(signedOutEraseAudit().summary)
+          setMessage(signedOutEraseAudit(organisation).summary)
           return
         }
         setMessage(null)
