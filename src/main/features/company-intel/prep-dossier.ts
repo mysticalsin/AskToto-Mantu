@@ -25,7 +25,7 @@ import { readMeetingFields } from '../meetings/meeting-document'
 /** How the saved meetings are read for one lookup. */
 export interface PrepMeetingRead {
   meetingsRoot?: string | null
-  /** False for a meeting that this reader may not use (a recruiting call). */
+  /** False for a meeting that this reader may not use (a recruiting call, or one the memory did not store). */
   mayRead?: (file: string) => Promise<boolean>
   /** The company's redaction, when it is on. */
   redact?: (text: string) => string

@@ -68,4 +68,4 @@ Typical cost per new external meeting (1 company + 1 attendee): **$0.015 to $0.0
 
 ## Past conversations on the dossier
 
-A past conversation is a saved meeting about the company: its title, its date and what its notes say, in sentences. It is read the same way whether meetings are saved encrypted or not. Confidential meetings and recruiting calls stay out, and redaction applies. Records of the memory that belong to no meeting are not a source. A company with no meeting shows "No prior Mantu Intelligence history".
+A past conversation is a saved meeting about the company: its title, its date and what its notes say, in sentences. It is read the same way whether meetings are saved encrypted or not. Only a meeting the Second Brain has read into its memory is used: confidential meetings, recruiting calls, and a meeting that is not read yet, left out by policy or saved while the memory was paused stay out. Redaction applies. Records of the memory that belong to no meeting are not a source. A company with no meeting shows "No prior Mantu Intelligence history".

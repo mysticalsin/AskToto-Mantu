@@ -146,6 +146,16 @@ export async function newestForQuestion(
 }
 
 /**
+ * True when the memory stored this meeting and a sales or briefing reader may use it. The ingest log does not say what
+ * kind of call a stored one was. An interview stays in a context of its own, and so does a meeting the memory has not
+ * stored: not read yet, left out by policy, or saved while the memory was paused.
+ */
+export async function isStoredForSales(s: Settings, file: string): Promise<boolean> {
+  const stored = await loadMeetingExtraction(s, extractionSlug(file))
+  return stored !== null && isSalesReadable(stored)
+}
+
+/**
  * The notes of the newest meetings that are neither confidential nor an interview, each with the reference that proves it
  * at send time. Only meetings the ingest log has a receipt for, so nothing is sent that cannot be proved.
  */
@@ -163,9 +173,7 @@ async function newestMeetingNotes(
     .slice(0, MAX_LOOKED_AT)
   const newest: typeof candidates = []
   for (const ref of candidates) {
-    // The ingest log does not say what kind of call a stored one was. An interview stays in a context of its own.
-    const stored = await loadMeetingExtraction(s, extractionSlug(ref.file))
-    if (stored && isSalesReadable(stored)) newest.push(ref)
+    if (await isStoredForSales(s, ref.file)) newest.push(ref)
     if (newest.length === MAX_NOTE_MEETINGS) break
   }
   const notes = await Promise.all(

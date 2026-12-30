@@ -11,9 +11,7 @@ import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { buildBrainContextWithSources } from '../brain/context'
 import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
 import { calendarPastHistoryForBrain } from '../calendar'
-import { isSalesReadable } from '@shared/call-type-visibility'
-import { extractionSlug } from '../brain/inputs'
-import { loadMeetingExtraction } from '../brain/store'
+import { isStoredForSales } from '../brain/meeting-notes'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
@@ -429,15 +427,10 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           return null
         }
       })()
-      // Saved meetings are read here for a briefing: recruiting calls stay out, and redaction applies.
+      // Saved meetings are read here for a briefing: only what the memory stored for sales use, redacted.
       const meetingRead = {
         meetingsRoot,
-        ...(settings
-          ? {
-              mayRead: async (file: string) =>
-                isSalesReadable(await loadMeetingExtraction(settings, extractionSlug(file)))
-            }
-          : {}),
+        ...(settings ? { mayRead: (file: string) => isStoredForSales(settings, file) } : {}),
         ...(settings?.redactSensitive && callDeps?.redactSecrets
           ? { redact: (text: string) => callDeps.redactSecrets(text) }
           : {})
