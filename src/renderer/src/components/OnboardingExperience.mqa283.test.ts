@@ -149,7 +149,9 @@ describe('MQA-283 — Ready\'s honest empty-state line (Métis\'s equivalent of 
 describe('MQA-283 — adding a personal AI provider from Ready is optional, never a gate', () => {
   it('the provider link only renders when onOpenAiSettings was actually passed in', () => {
     expect(experienceSrc).toMatch(/\{onOpenAiSettings && \(/)
-    expect(experienceSrc).toMatch(/onboardingReadinessCopy\(asrReady, aiReady\)/)
+    expect(experienceSrc).toMatch(/onboardingReadinessCopy\(asrReady, aiReady, asrStopped\)/)
+    // The row's own stop, so a failure with no "Try again" (repair or reinstall) counts too.
+    expect(experienceSrc).toContain("asrStopped: asrRow.state === 'action'")
     expect(experienceSrc).toMatch(/\{readinessCopy\.aiAction\}/)
     expect(experienceSrc).not.toMatch(/You'll add a provider key on the next step/)
   })

@@ -6,7 +6,9 @@ import { cliLimitsSettled, restoreCliLimits } from './cli-limit-store'
 import { parkCliLimit } from './cli-limit-park'
 import {
   isCoolingDown,
+  recordAuthFailure,
   recordExhausted,
+  recordRateLimited,
   resetAllProviderHealth,
   resetProviderHealth,
   unhealthyProviders
@@ -75,5 +77,21 @@ describe('a capped CLI login survives a restart', () => {
     recordExhausted('openai', 'usage-cap', { resetAt: now + HOUR }, now)
     await cliLimitsSettled()
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual([])
+  })
+})
+
+describe('the window learns of a limit at once', () => {
+  it('tells the app when a key is rate limited or rejected, not only for a spent usage window', async () => {
+    let told = 0
+    await restoreCliLimits(file, now, () => {
+      told += 1
+    })
+    recordRateLimited('custom', undefined, now)
+    expect(told).toBe(1)
+    recordAuthFailure('openai', '401', now)
+    expect(told).toBe(1) // one rejection is not yet a verdict
+    recordAuthFailure('openai', '401', now)
+    expect(told).toBe(2)
+    await cliLimitsSettled()
   })
 })

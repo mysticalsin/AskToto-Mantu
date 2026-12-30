@@ -16,6 +16,7 @@ import { createWriteStream, existsSync, mkdirSync, promises as fsp, renameSync, 
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, net } from 'electron'
+import { isNetworkFailure } from '@shared/bundle-response'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   VOXTRAL_REALTIME_4B_SPEC,
@@ -77,7 +78,7 @@ export function voxtralUserError(error: unknown): string {
   if (/sha256|did not verify|expected /i.test(text)) return VERIFY_ERROR
   const leaked = /\/Users|\\Users|Application Support|[A-Za-z]:\\/.test(text)
   if (leaked && /\b(ENOENT|EACCES|EPERM|ENOSPC|EIO)\b/.test(text)) return SAVE_ERROR
-  if (/\b(ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN)\b|network|offline|fetch failed/i.test(text)) {
+  if (isNetworkFailure(text) || /network|offline/i.test(text)) {
     return CONNECTION_ERROR
   }
   if (leaked || /[\\/]/.test(text)) return GENERIC_ERROR

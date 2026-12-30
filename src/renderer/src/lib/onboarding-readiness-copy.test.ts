@@ -6,6 +6,11 @@ describe('setup describes transcription and AI readiness separately', () => {
     expect(onboardingReadinessCopy(false, true).title).toBe('Finishing your setup…')
   })
 
+  it('says it is not ready, not that it is finishing, once nothing is in progress', () => {
+    expect(onboardingReadinessCopy(false, true, true).title).toBe('Transcription is not ready yet.')
+    expect(onboardingReadinessCopy(true, true, true).title).toBe('You’re all set.')
+  })
+
   it('allows transcription-only use but explains what summaries and answers need', () => {
     const copy = onboardingReadinessCopy(true, false)
     expect(copy.title).toBe('Transcription is ready.')

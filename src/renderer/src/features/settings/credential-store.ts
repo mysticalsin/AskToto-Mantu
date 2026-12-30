@@ -14,8 +14,10 @@ export function apiKeyStorageNote(hasEncryption: boolean, keyInKeychain = false)
   return apiKeyStorageCopy(isWindows ? 'windows' : 'mac', hasEncryption, keyInKeychain)
 }
 
-/** One line under the API-key title. The other-software sentence stays behind Learn more. */
-export const API_KEY_STORAGE_SHORT = 'Stored encrypted on this device and sent only to that provider.'
+/** Under the API-key title: names the providers of main's AUTO_PROBE_PROVIDERS. The other-software sentence stays behind Learn more. */
+export const API_KEY_STORAGE_SHORT =
+  'Stored encrypted on this device and sent only to its provider. ' +
+  'If a key does not show whose it is, Métis tries it with OpenAI, DeepSeek and Mistral.'
 
 export function apiKeyAreaCopy(note: string, hasEncryption: boolean): { short: string; detail: string | null } {
   const text = note.trim()

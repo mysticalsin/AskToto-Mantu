@@ -50,7 +50,7 @@ export function DailyDigestPanel({
   onChanged
 }: DailyDigestPanelProps): JSX.Element {
   const [copied, setCopied] = useState(false)
-  const confirm = useConfirm()
+  const ask = useConfirm()
   /** The memos read in full, by id. */
   const [opened, setOpened] = useState<Record<string, string>>({})
   /** Null while the list of earlier memos is folded. */
@@ -98,7 +98,7 @@ export function DailyDigestPanel({
 
   const deleteMemo = async (id: string, title: string): Promise<void> => {
     setMemoError('')
-    const yes = await confirm({
+    const yes = await ask({
       title: 'Delete this memo?',
       message: `"${title}" is removed from this computer for good. This cannot be undone.`,
       confirmLabel: 'Delete',

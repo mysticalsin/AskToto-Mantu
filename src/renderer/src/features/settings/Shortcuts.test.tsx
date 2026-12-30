@@ -1,7 +1,10 @@
-import { createElement } from 'react'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
-import { KeyChips, keyEventToAccelerator, splitDisplayAccelerator } from './Shortcuts'
+import { describe, expect, it, vi } from 'vitest'
+import type { PublicSettings } from '@shared/ipc'
+import { installDocument, type MiniNode } from '../../test-helpers/brain-record-share-dom'
+import { KeyChips, keyEventToAccelerator, Shortcuts, splitDisplayAccelerator } from './Shortcuts'
 
 function keyEvent(
   key: string,
@@ -52,5 +55,34 @@ describe('KeyChips and splitDisplayAccelerator', () => {
     expect(chips).toHaveLength(2)
     expect(chips[1]).toBe('+')
     expect(chips.every((chip) => chip.length > 0)).toBe(true)
+  })
+})
+
+function find(node: MiniNode, match: (n: MiniNode) => boolean): MiniNode | null {
+  if (match(node)) return node
+  for (const child of node.childNodes) {
+    const hit = find(child, match)
+    if (hit) return hit
+  }
+  return null
+}
+
+describe('recording a shortcut', () => {
+  it('says why Shift with a letter is not taken, saves nothing and keeps recording', async () => {
+    const doc = installDocument()
+    Object.assign(window, { toto: { getShortcutFailures: async () => [] } })
+    const patch = vi.fn()
+    const host = doc.createElement('div')
+    const root = createRoot(host as unknown as Element)
+    const settings = { shortcuts: {}, managedKeys: [] } as unknown as PublicSettings
+    await act(async () => root.render(createElement(Shortcuts, { settings, patch })))
+    const labelled = (label: string) => find(host, (n) => n.getAttribute('aria-label') === label)
+    await act(async () => labelled('Edit Open settings shortcut')!.click())
+    await act(async () => labelled('Open settings shortcut')!.press('A', { code: 'KeyA', shiftKey: true }))
+
+    expect(host.textContent).toContain('ordinary typing')
+    expect(patch).not.toHaveBeenCalled()
+    expect(labelled('Open settings shortcut')).not.toBeNull()
+    await act(async () => root.unmount())
   })
 })

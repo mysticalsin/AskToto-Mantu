@@ -1,4 +1,10 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { DICTATION_COPY } from './dictation-section-model'
+import { MEETING_AUDIO_COPY } from './MeetingAudioSection'
+import { PROACTIVE_CONTROLS_COPY } from './ProactiveControlsSection'
 import {
   DEFAULT_SETTINGS_TAB,
   TABS,
@@ -191,5 +197,116 @@ describe('Settings focus: the Advanced group', () => {
       ...BASICS,
       'audio'
     ])
+  })
+})
+
+/** Every section title in Settings and the page or pages that show it. */
+const SECTION_PAGES: Record<string, string[]> = {
+  'AI from your CLI': ['ai'],
+  'API keys': ['ai'],
+  Account: ['profile'],
+  'Administrator settings': ['about'],
+  Appearance: ['personalize'],
+  'Background observation': ['privacy'],
+  'Backups & limits': ['ai'],
+  Brain: ['intelligence'],
+  'Brain consolidation': ['intelligence'],
+  'Call detection & smart stop': ['meetings'],
+  Connections: ['connections', 'modes'],
+  'Context documents': ['modes'],
+  'Conversation memory': ['privacy'],
+  'Custom MCP servers': ['connections'],
+  'Custom instructions': ['ai'],
+  'Danger zone': ['meetings'],
+  'Data handling': ['privacy'],
+  Diagnostics: ['privacy'],
+  'Export or erase': ['meetings'],
+  'In meetings': ['meetings'],
+  'Keyboard shortcuts': ['shortcuts'],
+  'Knowledge graph': ['intelligence'],
+  Language: ['language'],
+  'Listen to': ['meetings'],
+  'Local AI Tools (MCP Server)': ['connections'],
+  'Mantu Intelligence': ['intelligence'],
+  'Meeting Prep 360 (Monid.ai)': ['modes'],
+  'Meetings & follow-up': ['intelligence'],
+  'Meetings & transcripts': ['meetings'],
+  'Microsoft / Outlook': ['meetings'],
+  Modes: ['modes'],
+  Notifications: ['meetings'],
+  'Operator-managed connections': ['connections'],
+  'Organisation reporting': ['privacy'],
+  Permissions: ['privacy'],
+  'Phone Companion (Wi-Fi QR)': ['connections'],
+  'Published wiki (Dust-readable)': ['intelligence'],
+  'Quick commands': ['shortcuts'],
+  'Recap templates': ['meetings'],
+  'Recording consent': ['privacy'],
+  'Screen access': ['privacy'],
+  'Screen capture': ['privacy'],
+  'Sensitive data': ['privacy'],
+  'Sounds & effects': ['personalize'],
+  'Speaker identification': ['ai'],
+  'Speech engine': ['audio'],
+  Thanks: ['about'],
+  'Thinking mode': ['ai'],
+  'Time saved': ['intelligence'],
+  "Today's agenda": ['meetings'],
+  Updates: ['about'],
+  Usage: ['privacy', 'about'],
+  'Vocabulary corrections': ['audio'],
+  'Why “Métis”': ['about'],
+  'Your account': ['ai'],
+  'Your coding level': ['ai'],
+  'Your name and profile': ['profile'],
+  // Titles the cards take from a copy table.
+  [DICTATION_COPY.title]: ['audio'],
+  [MEETING_AUDIO_COPY.title]: ['privacy'],
+  [PROACTIVE_CONTROLS_COPY.title]: ['meetings'],
+  [LIVE_COACH_COPY.settings.title]: ['modes'],
+  [LIVE_COACH_COPY.intel.title]: ['modes'],
+  'Dust CLI · Your agents': ['ai']
+}
+
+/** What a person would type for the usual actions, and the page that does it. */
+const ACTIONS: Array<[string, string]> = [
+  ['import existing history', 'meetings'],
+  ['delete everything', 'meetings'],
+  ['export my data', 'meetings'],
+  ['erase my métis data', 'meetings'],
+  ['auto-delete', 'meetings'],
+  ['resume', 'profile'],
+  ['cv', 'profile'],
+  ['job description', 'profile'],
+  ['sign out', 'profile'],
+  ['replay onboarding', 'profile'],
+  ['check screen capture', 'privacy'],
+  ['export diagnostics bundle', 'privacy'],
+  ['report a problem', 'about'],
+  ['suggest a feature', 'about']
+]
+
+describe('Settings search finds what is on the pages', () => {
+  const pages = (query: string): string[] => searchSettingsTabs(query).map((t) => t.id)
+
+  it('knows the page of every section title written in a settings card', () => {
+    const titles = readdirSync(__dirname)
+      .filter((name) => /(?<!\.test)\.tsx$/.test(name))
+      .flatMap((name) => [...readFileSync(join(__dirname, name), 'utf8').matchAll(/<Section\s+title="([^"]+)"/g)])
+      .map((match) => match[1])
+    expect(titles.length).toBeGreaterThan(40)
+    expect(titles.filter((title) => !(title in SECTION_PAGES))).toEqual([])
+  })
+
+  it('offers that page for each title', () => {
+    const missed = Object.entries(SECTION_PAGES).flatMap(([title, ids]) =>
+      ids.filter((id) => !pages(title).includes(id as never)).map((id) => `${title} -> ${id}`)
+    )
+    expect(missed).toEqual([])
+  })
+
+  it('offers the page for the usual actions', () => {
+    const missed = ACTIONS.filter(([query, id]) => !pages(query).includes(id as never)).map(([query]) => query)
+    expect(missed).toEqual([])
   })
 })

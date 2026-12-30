@@ -81,6 +81,13 @@ export const TABS: SettingsTab[] = [
       'erase',
       'delete',
       'ingest',
+      'call detection & smart stop',
+      'recap templates',
+      'import existing history',
+      'delete everything',
+      'auto-delete meetings',
+      'export my data',
+      'erase my métis data',
       ...AUDIO_CAPTURE_KEYWORDS
     ]
   },
@@ -127,7 +134,10 @@ export const TABS: SettingsTab[] = [
       'operator',
       'Operator',
       'operator url',
-      'ingest secret'
+      'ingest secret',
+      'data handling',
+      'check screen capture',
+      'export diagnostics bundle'
     ]
   },
   {
@@ -153,7 +163,13 @@ export const TABS: SettingsTab[] = [
       'your name',
       'sales and interview profile',
       'licence',
-      'seat'
+      'seat',
+      'your role',
+      'your company',
+      'job description',
+      'job you are interviewing for',
+      'your background or cv',
+      'resume'
     ]
   },
   {
@@ -188,6 +204,7 @@ export const TABS: SettingsTab[] = [
       'live assistance',
       'context documents',
       'live coach',
+      'connections',
       'métis coach',
       'coach',
       'company intel',
@@ -259,7 +276,9 @@ export const TABS: SettingsTab[] = [
       'operator-managed connections',
       'power & integrations',
       'local ai tools',
+      'local ai tools (mcp server)',
       'phone companion',
+      'phone companion (wi-fi qr)',
       'qr',
       'pipedream',
       'slack',
@@ -341,8 +360,11 @@ export const TABS: SettingsTab[] = [
       'version',
       'credits',
       'updates',
+      'usage',
       'ratings',
       'feedback',
+      'report a problem',
+      'suggest a feature',
       'support',
       'administrator settings',
       'show administrator settings'

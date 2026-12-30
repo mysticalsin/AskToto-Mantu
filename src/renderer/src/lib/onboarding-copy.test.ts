@@ -37,7 +37,7 @@ describe('onboarding user-facing copy — no em dash (U+2014)', () => {
 
   it('keeps sign-in and coach chrome and drops only the personalize lead', () => {
     const source = readFileSync(files[0], 'utf8')
-    expect(source.match(/<OnboardingWindowControls \/>/g)).toHaveLength(2)
+    expect(source.match(/<OnboardingWindowControls\b/g)).toHaveLength(2)
     expect(source).toContain('<OnboardingCoachShowcase />')
     expect(source).toContain("scene === 'coach' ? ' onboard-root--coach'")
     expect(source).toContain('onBack={() => setScene(sceneBeforeReveal())}')

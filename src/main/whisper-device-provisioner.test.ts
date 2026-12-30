@@ -300,6 +300,16 @@ describe('a Whisper download that cannot start says why, so setup does not show 
     )
   })
 
+  it('says to check the connection when the network stack fails, not its error code', async () => {
+    const h = setupHarness()
+    h.fetchImpl.mockImplementation(async () => {
+      throw new Error('net::ERR_NAME_NOT_RESOLVED')
+    })
+    const sentence = 'The Whisper model could not be downloaded. Check the connection and try again.'
+    await expect(h.provisioner.installRecommendedWhisperTier({ explicit: true })).rejects.toThrow(sentence)
+    expect((await h.provisioner.getWhisperDeviceTierState()).error).toBe(sentence)
+  })
+
   it('asks only for the missing bytes after a cut download', async () => {
     const h = setupHarness()
     const whole = h.tiers.turbo.blobs[h.tiers.turbo.spec.encoderFile]
