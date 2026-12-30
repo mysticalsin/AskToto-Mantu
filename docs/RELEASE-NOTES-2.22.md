@@ -99,6 +99,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
+- Marking a meeting confidential also takes "In this meeting" off its page at once.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - A meeting marked confidential leaves an open dashboard by itself, with its people, accounts and deals. The number of
   indexed meetings stays.

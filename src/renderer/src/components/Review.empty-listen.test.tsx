@@ -429,8 +429,9 @@ afterEach(() => {
   root = null
 })
 
-async function mount(node: ReactElement): Promise<MiniNode> {
+async function mount(node: ReactElement, toto: Record<string, unknown> = {}): Promise<MiniNode> {
   const doc = installDocument()
+  Object.assign((doc.defaultView as { toto: Record<string, unknown> }).toto, toto)
   const host = doc.createElement('div')
   doc.body.appendChild(host)
   root = createRoot(host as unknown as Element)
@@ -1041,5 +1042,31 @@ describe('Review after Stop, when a live note was the last thing Listen said', (
   it('keeps a real failure that was added to a live note', async () => {
     publishSpeechProblem(`${THEM_SILENT_MSG} About 3 seconds of speech could not be transcribed.`, false)
     expect(readSpeechProblem()).toBe('About 3 seconds of speech could not be transcribed.')
+  })
+})
+
+describe('the entities of a meeting marked confidential', () => {
+  it('leave the page with the mark and come back when it is taken off', async () => {
+    const host = await mount(review({ lines: [SPEECH], savedPath: '/notes/synthetic.md', isPastMeeting: true }), {
+      brainStatus: () => Promise.resolve({ enabled: true }),
+      brainMeetingExtraction: () =>
+        Promise.resolve({ account: null, deal: null, people: [{ name: 'Ada Quill', confidence: 'EXTRACTED' }] }),
+      brainRead: () => Promise.resolve({ people: [], accounts: [], deals: [] })
+    })
+    const settle = (): Promise<void> => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    const mark = async (): Promise<void> => {
+      const toggle = buttons(host).find((button) => buttonText(button).startsWith('Confidential:'))
+      await act(async () => {
+        toggle?.click()
+      })
+      await settle()
+    }
+    await settle()
+    expect(host.textContent).toContain('In this meeting')
+    await mark()
+    expect(host.textContent).not.toContain('In this meeting')
+    expect(host.textContent).not.toContain('Ada Quill')
+    await mark()
+    expect(host.textContent).toContain('In this meeting')
   })
 })
