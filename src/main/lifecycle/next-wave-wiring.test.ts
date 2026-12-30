@@ -38,6 +38,7 @@ import { importRecapSystemPrefixFor } from '../import-recap'
 import { buildSystem } from '../personas'
 import { loadEntitySlugs, loadPerson } from '../brain/store'
 import { listMeetings, readMeetings } from '../history-read'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { localDay } from '../features/memos/daily-digest'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
 import {
@@ -515,6 +516,7 @@ describe('saved meetings for the local tools', () => {
   })
 
   it('counts the words of a saved meeting in the daily digest', async () => {
+    useStorageForTests() // the Mac's own cloud check is a program this job does not build
     const meetingsFolder = makeTempDir()
     const date = '2026-12-29T15:00:00.000Z'
     writeFileSync(
@@ -549,6 +551,7 @@ describe('saved meetings for the local tools', () => {
   })
 
   it('opens only the meetings of the asked day for the digest, however old', async () => {
+    useStorageForTests()
     const meetingsFolder = makeTempDir()
     const at = (i: number): string => ([1, 2, 70].includes(i) ? '2026-03-02T10:00:00' : '2026-03-09T10:00:00')
     const rows = Array.from({ length: 80 }, (_, i) => ({ file: `m${i}.md`, title: `M${i}`, date: at(i) }))

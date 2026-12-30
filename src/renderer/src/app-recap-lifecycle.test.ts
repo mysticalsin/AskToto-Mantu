@@ -2441,7 +2441,7 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     rightEdgeDismissalLockRef: ref(null),
     objectionStopFiredRef: ref(false),
     setConsentObjectionStopped: vi.fn(),
-    screenAskRef: ref(true),
+    settingsRef: ref({ screenAsk: true }),
     window: {
       ...ctx.window,
       toto: {
@@ -3428,7 +3428,7 @@ describe('a Stop ends the check of a Start that is still under way', () => {
         s.ctx.latestSettingsRef = ref(null)
         s.ctx.stoppingForObjection = callback('stoppingForObjection', s.ctx)
         const options = appCallArgs('useConsentObjection')[0]!
-        const onStopping = /\bonStopping: ([\s\S]+?),\n\s*onStopped:/.exec(options)![1]!
+        const onStopping = /\bonStopping: ([\s\S]+?),\s+onStopped:/.exec(options)![1]!
         evaluate<() => void>(onStopping, s.ctx)()
       }
     ]
