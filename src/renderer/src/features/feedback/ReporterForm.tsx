@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { FEEDBACK_TEXT_MAX_CHARS, type FeedbackKind } from '@shared/feedback-contract'
 import type { FeedbackDraftInput, FeedbackPreview, FeedbackSendResult } from '@shared/feedback-ipc'
 import { DEFAULT_FEEDBACK_RECIPIENTS } from '@shared/feedback-recipients'
+import { ToggleRow } from '../../ui/Toggle'
 import { ReporterPreview } from './ReporterPreview'
 
 const QUEUED = 'Queued; it will send when Métis is online.'
@@ -443,26 +444,12 @@ export function ReporterForm({
           'text-left text-[13px] text-[color:var(--cl-foreground)]'
         ].join(' ')}
       />
-      <button
-        type="button"
-        role="switch"
-        aria-checked={includeLogs}
-        aria-label="Include logs"
-        onClick={() => setIncludeLogs((on) => !on)}
-        className="no-drag focus-ring self-start text-[13px]"
-      >
-        Include logs
-      </button>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={includeScreenshot}
-        aria-label="Include a screenshot of the Métis window"
-        onClick={() => setIncludeScreenshot((on) => !on)}
-        className="no-drag focus-ring self-start text-left text-[13px]"
-      >
-        Include a screenshot of the Métis window
-      </button>
+      <ToggleRow label="Include logs" on={includeLogs} onChange={setIncludeLogs} />
+      <ToggleRow
+        label="Include a screenshot of the Métis window"
+        on={includeScreenshot}
+        onChange={setIncludeScreenshot}
+      />
       <button
         type="button"
         disabled={!ready || done}
