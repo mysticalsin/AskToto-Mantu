@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '../../test-helpers/hook-runtime'
-import { setRecapActionDone } from '../recap-section-parser'
+import { setRecapActionDone, updateRecapTagsInMarkdown } from '../recap-section-parser'
 import { applyInlineRecapChange, type EditedRecap } from './review-recap'
 
 const BASE = '## Action items\n- [ ] Send it\n- [ ] Book it'
@@ -17,7 +17,7 @@ function host() {
     writes.push({ text, result })
     return result.promise
   })
-  const tick = (index: number): void =>
+  const change = (change: (text: string) => string): void =>
     applyInlineRecapChange({
       savedPath: '/meetings/a.md',
       savedPathRef,
@@ -25,7 +25,7 @@ function host() {
       recapText: state.edited?.text ?? BASE,
       recapBase: BASE,
       prevEdited: state.edited,
-      change: (text) => setRecapActionDone(text, index, true),
+      change,
       setEditedRecap: (next) => {
         state.edited = next
       },
@@ -35,11 +35,15 @@ function host() {
       onUpdateRecap,
       onRecapSaved
     })
+  const tick = (index: number): void => change((text) => setRecapActionDone(text, index, true))
+  // The file is read before a write, so a write starts a moment after its change.
+  const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
   const answer = async (n: number, result: { ok: boolean; error?: string }): Promise<void> => {
+    await flush()
     writes[n]!.result.resolve(result)
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    await flush()
   }
-  return { writes, state, onRecapSaved, tick, answer }
+  return { writes, state, onRecapSaved, change, tick, flush, answer }
 }
 
 describe('saving ticks', () => {
@@ -47,6 +51,7 @@ describe('saving ticks', () => {
     const h = host()
     h.tick(0)
     h.tick(1)
+    await h.flush()
     expect(h.writes.map((w) => w.text)).toEqual([ONE])
     await h.answer(0, { ok: true })
     expect(h.writes.map((w) => w.text)).toEqual([ONE, BOTH])
@@ -71,5 +76,24 @@ describe('saving ticks', () => {
     await h.answer(1, { ok: false, error: 'Disk is full.' })
     expect(h.state).toEqual({ edited: { base: BASE, text: ONE }, error: 'Disk is full.' })
     expect(h.onRecapSaved.mock.calls).toEqual([[ONE]])
+  })
+})
+
+describe('a small change on a screen without the marked moments', () => {
+  const marks = '## Marked moments\n\n- 10:00: keep this'
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['a tag', (text: string) => updateRecapTagsInMarkdown(text, ['beta'])],
+    ['a tick', (text: string) => setRecapActionDone(text, 0, true)]
+  ])('keeps them in the file after %s', async (_what, change) => {
+    vi.stubGlobal('window', { toto: { recallRead: async () => ({ ok: true, recap: `${BASE}\n\n${marks}` }) } })
+    const h = host()
+    h.change(change)
+    await h.flush()
+    expect(h.writes.map((w) => w.text)).toEqual([`${change(BASE)}\n\n${marks}`])
+    expect(h.state.edited?.text).toBe(change(BASE))
   })
 })
