@@ -21,7 +21,7 @@ export type PrepDossierState =
   | { phase: 'loading'; company: string }
   | { phase: 'needs-sources'; company: string }
   | { phase: 'ready'; company: string; brief: IntelBrief; openers: readonly string[] }
-  | { phase: 'empty'; company: string; failed?: readonly string[] }
+  | { phase: 'empty'; company: string; failed?: readonly string[]; unasked?: boolean }
   | { phase: 'error'; company: string }
 
 export interface CompanyPrepPanelProps {
@@ -63,6 +63,7 @@ const couldNotReach = (sources: readonly string[]): string =>
 /** What a brief without headlines says. "Found none" only where news was searched and the sources answered. */
 function noNewsLine(brief: IntelBrief, company: string): string {
   if (brief.news === 'off') return NEWS_OFF
+  if (brief.news === 'unasked') return LIVE_COACH_COPY.intel.testUnasked
   return brief.unreached?.length
     ? couldNotReach(brief.unreached)
     : `No recent major-media headlines found for ${company}.`
@@ -301,7 +302,7 @@ export function CompanyPrepPanel({
         setState({ phase: 'ready', company: reply.brief.company || company, brief: reply.brief, openers })
         return
       }
-      setState({ phase: 'empty', company, failed: reply.failed })
+      setState({ phase: 'empty', company, failed: reply.failed, unasked: reply.unasked })
     } catch {
       if (!mountedRef.current || attemptRef.current !== attempt) return
       setRefreshing(false)
@@ -487,7 +488,9 @@ export function CompanyPrepPanel({
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
             {state.failed?.length
               ? couldNotReach(state.failed)
-              : `No recent verified coverage found for ${state.company}.`}
+              : state.unasked
+                ? LIVE_COACH_COPY.intel.testUnasked
+                : `No recent verified coverage found for ${state.company}.`}
           </p>
         </div>
       )}

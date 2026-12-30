@@ -98,6 +98,8 @@ export interface CoachEdgePrepState {
   brief: IntelBrief | null
   /** With 'empty': the sources that could not be reached. */
   failed?: string[]
+  /** With 'empty': no source could be asked. */
+  unasked?: boolean
   seq?: number
 }
 

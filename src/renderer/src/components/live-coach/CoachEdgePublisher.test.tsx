@@ -105,7 +105,7 @@ describe('CoachEdgePublisher', () => {
         liveCoach: {
           briefGet: vi.fn(async () => ({ kind: 'empty' })),
           onBriefDue: () => () => undefined,
-          intelTest: vi.fn(async () => ({ kind: 'empty', brief: null, failed: ['Wikipedia'] }))
+          intelTest: vi.fn(async () => ({ kind: 'empty', brief: null, failed: ['Wikipedia'], unasked: true }))
         }
       }
     })
@@ -118,7 +118,7 @@ describe('CoachEdgePublisher', () => {
     act!({ type: 'prep-company', company: 'Contoso', seq: 1 })
     await mounted.settle()
     expect((publish.mock.calls.at(-1) as unknown[])[0]).toMatchObject({
-      prep: { phase: 'empty', failed: ['Wikipedia'] }
+      prep: { phase: 'empty', failed: ['Wikipedia'], unasked: true }
     })
   })
 

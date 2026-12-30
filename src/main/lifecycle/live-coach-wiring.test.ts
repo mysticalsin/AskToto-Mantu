@@ -505,6 +505,8 @@ describe('bootstrapLiveCoach', () => {
       // Sources that could not be reached travel with the brief too.
       intelTest.mockResolvedValueOnce({ kind: 'empty', brief: null, failed: ['Wikipedia'] })
       expect((await runPrep('Airbus')).brief?.unreached).toEqual(['Wikipedia'])
+      intelTest.mockResolvedValueOnce({ kind: 'empty', brief: null, unasked: true })
+      expect((await runPrep('Airbus')).brief?.news).toBe('unasked')
 
       // 3. Sign-out calls intel.reset() and clears the PrepDossier cache: subsequent Prep sees 'off'.
       revoked({}, 'sign-out')

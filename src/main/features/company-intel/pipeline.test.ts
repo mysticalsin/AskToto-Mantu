@@ -132,6 +132,32 @@ describe('a source that could not be reached', () => {
   })
 })
 
+describe('a lookup in which no source could be asked', () => {
+  it('says so: the SEC source without its contact address makes no request', async () => {
+    const t = make({ on: ['sec-edgar'] })
+    await t.pipeline.lookup(ACME, { preview: true })
+    expect(t.fn).not.toHaveBeenCalled()
+    expect(t.pipeline.unasked(ACME)).toBe(true)
+  })
+
+  it('is not said once a source was asked, nor when the SEC answers from the index it already holds', async () => {
+    const asked = make({ on: ['sec-edgar', 'wikipedia'] })
+    await asked.pipeline.lookup(ACME, { preview: true })
+    expect(asked.pipeline.unasked(ACME)).toBe(false)
+
+    const listed = make({
+      on: ['sec-edgar'],
+      contact: 'it@example.org',
+      routes: [{ match: 'company_tickers', body: '{"0":{"cik_str":1,"ticker":"ZZZ","title":"Other Inc"}}' }]
+    })
+    await listed.pipeline.lookup(ACME, { preview: true })
+    const other = { ...ACME, name: 'Zebulon', domain: null }
+    await listed.pipeline.lookup(other, { preview: true })
+    expect(listed.fn).toHaveBeenCalledTimes(1)
+    expect(listed.pipeline.unasked(other)).toBe(false)
+  })
+})
+
 describe('what leaves the device', () => {
   it('is only the company name, domain and ticker: no title, attendee address or transcript text can be in a request', async () => {
     // The pipeline takes nothing but a CompanyRef, so a meeting title or an address has no way in.

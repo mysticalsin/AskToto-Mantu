@@ -122,7 +122,7 @@ describe('a company lookup answered through the edge window', () => {
     vi.unstubAllGlobals()
   })
 
-  it('passes on which sources could not be reached', async () => {
+  it('passes on which sources could not be reached, and that none could be asked', async () => {
     let onView: (payload: unknown) => void = () => undefined
     const acts: Array<{ type: string; seq?: number }> = []
     vi.stubGlobal('window', {
@@ -149,9 +149,12 @@ describe('a company lookup answered through the edge window', () => {
     const lookup = mounted.byType(CoachEdgeSurface)[0]!.props.onLookupCompany as (c: string) => Promise<unknown>
     const reply = lookup('Contoso')
     const seq = acts.find((a) => a.type === 'prep-company')!.seq
-    onView({ ...view, prep: { company: 'Contoso', phase: 'empty', brief: null, failed: ['Wikipedia'], seq } })
+    onView({
+      ...view,
+      prep: { company: 'Contoso', phase: 'empty', brief: null, failed: ['Wikipedia'], unasked: true, seq }
+    })
     await mounted.settle()
-    await expect(reply).resolves.toEqual({ kind: 'empty', brief: null, failed: ['Wikipedia'] })
+    await expect(reply).resolves.toEqual({ kind: 'empty', brief: null, failed: ['Wikipedia'], unasked: true })
     mounted.unmount()
   })
 })
