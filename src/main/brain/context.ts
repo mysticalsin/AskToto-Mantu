@@ -28,7 +28,7 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
-import { meetingNotesLines } from './meeting-notes'
+import { citeTitle, meetingNotesLines } from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory, seeAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
@@ -99,7 +99,7 @@ function matchedSlugs(entries: readonly MatchKeyEntry[], hay: string): string[] 
 /** "meeting title" (date) — the human-readable citation the answer is told to echo. */
 function cite(ref: MeetingRef | undefined): string {
   if (!ref) return ''
-  const title = ref.title?.trim() || ref.file
+  const title = citeTitle(ref)
   return ref.date ? `"${title}" (${ref.date})` : `"${title}"`
 }
 
@@ -744,6 +744,11 @@ export async function buildBrainContextWithSources(
   }
 
   let body = lines.join('\n')
+  // The answer repeats the cites below, and a file name tells the person nothing: name the meeting instead.
+  for (const ref of [...sourceOwners.values()].flat()) {
+    const title = citeTitle(ref)
+    if (title !== ref.file) body = body.split(`[${ref.file}`).join(`[${title}`)
+  }
   const bodyCap = brainBodyCap(maxChars)
   if (body.length > bodyCap) body = clipAtLine(body, bodyCap) + '\n(…more in the meeting brain)'
   // Fence and label the assembled facts before they enter the prompt: the live transcript alone can match

@@ -44,6 +44,16 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When an AI does not answer and another one takes over, your meeting notes get a wait of their own again. Before, they
   were left out when the first AI had taken longer than that wait, 10 seconds at most.
 - The live coach speaks only when what was said supports the hint.
+- With "Let Métis see your screen on request" off, by you or by your company, the Capture button and its shortcut, quick
+  actions, Enter on an empty box and Retry do not look at your screen, no screen text goes with your questions, and the
+  answer page says why. "Preload screen context (on-device)" is a separate switch and keeps reading on this computer.
+- Fact-check names the sentence it checks, and Retry checks that same sentence.
+- A second Enter on the empty box no longer replaces the question that is still being answered.
+- An answer from your meetings cites them by title and date, not by file name, where Métis knows the title. A title
+  with commas, brackets or dots also reaches the live coach whole.
+- When the AI is rate-limited, the message offers Retry.
+- When an answer went out without your screen, the note says to use Capture screen, not to ask again.
+- Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.

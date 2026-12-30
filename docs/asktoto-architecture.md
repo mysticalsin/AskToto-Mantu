@@ -248,7 +248,7 @@ Every failure state in Métis has three elements: what it shows, the exact copy,
 | Failure | Where it shows | Copy | Recovery affordance |
 |---|---|---|---|
 | **Provider not configured** | Below the Bar (App.tsx:999-1016) | "[Provider] API key" or "Connect [CLI] in Settings" | Accent CTA button → opens Settings directly |
-| **Rate limit / 429** | Answer error block | "The provider is rate-limiting you. Wait a moment, or switch providers in Settings." | Retry button + Settings link in error hint |
+| **Rate limit / 429** | Answer error block | "The provider is rate-limiting you. Wait a moment, or switch providers in Settings." | Retry button (the message itself says where to add another provider) |
 | **Invalid / expired API key** | Answer error block | "Your API key may be invalid or expired. Update it in Settings → Your AI." | Retry + settings |
 | **Timeout** | Answer error block | "The model took too long. Retry, or pick a faster tier in Settings → Thinking mode." | Retry button |
 | **Network offline** | Answer error block | "Looks like a network problem. Check your connection, then retry." | Retry button |

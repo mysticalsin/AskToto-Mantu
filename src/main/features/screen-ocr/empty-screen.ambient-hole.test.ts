@@ -20,7 +20,7 @@ describe('empty OCR with a meeting tail', () => {
     }
     applyAmbientScreenContext(req, {
       fresh: () => ({ description: NO_SCREEN_TEXT_MESSAGE }),
-      redact: false,
+      settings: { redactSensitive: false, screenAsk: true },
       log: () => undefined
     })
     expect(req.screenContext?.startsWith(NO_SCREEN_TEXT_MESSAGE)).toBe(true)
