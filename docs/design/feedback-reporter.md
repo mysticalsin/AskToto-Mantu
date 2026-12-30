@@ -18,7 +18,7 @@ From any non-About Settings section, clicking the header "Report issue" button o
 nothing of the page behind shows through the form. On About, clicking either button opens the About tab's single `ReporterForm` instance so two forms never mount simultaneously.
 
 The closed About tab shows one button: "Report a problem or suggest a feature".
-The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text naming the canonical recipients (the primary and secondary product owners, loaded from `src/shared/feedback-recipients.ts`) and the agent-approval ticket workflow, a text box, two settings switches (the same rows as the rest of Settings, so on and off can be seen), Preview, and Send or Save report…, plus Cancel.
+The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text saying what the button does on this computer (Operator service, mail draft or saved folder), with no person's name, a text box, two settings switches (the same rows as the rest of Settings, so on and off can be seen), Preview, and Send or Save report…, plus Cancel.
 
 Preview lists the scrubbed words, each attached file's name, size, and redaction count,
 and the scrubbed file text, then the total size. A screenshot, when included, is the Métis window only.

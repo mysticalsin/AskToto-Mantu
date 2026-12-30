@@ -318,6 +318,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - Signed out, "Erase my Métis data" names an organisation's records only on a computer that reports to one.
 
+- The problem report form says what its button does on this computer, and names no person.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

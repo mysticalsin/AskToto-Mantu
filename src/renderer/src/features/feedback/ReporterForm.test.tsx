@@ -196,6 +196,20 @@ describe('ReporterForm', () => {
     view.unmount()
   })
 
+  it('says what the button does on each kind of computer and names nobody', async () => {
+    for (const [transport, line] of [
+      ['operator', 'Send passes the report to the Operator service of your organisation.'],
+      ['email', 'Send opens a mail draft. It goes only when you press Send there.'],
+      ['none', 'Save report writes it to a folder you choose. Nothing is sent.']
+    ] as const) {
+      begin.mockResolvedValue({ ok: true, draftId: DRAFT, availability: { transport } })
+      const { view } = await form('bug')
+      expect(view.text()).toContain(line)
+      expect(view.text()).not.toContain('@')
+      view.unmount()
+    }
+  })
+
   it('saves instead of sending when transport is not configured', async () => {
     begin.mockResolvedValue({ ok: true, draftId: DRAFT, availability: { transport: 'none' } })
     const { view } = await form('bug')
