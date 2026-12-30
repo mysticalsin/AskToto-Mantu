@@ -40,7 +40,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   button included, and the answer page says why.
 - Fact-check names the sentence it checks, and Retry checks that same sentence.
 - A second Enter on the empty box no longer replaces the question that is still being answered.
-- An answer from your meetings cites them by title and date, not by file name.
+- An answer from your meetings cites them by title and date, not by file name, where Métis knows the title. A title
+  with commas, brackets or dots also reaches the live coach whole.
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.

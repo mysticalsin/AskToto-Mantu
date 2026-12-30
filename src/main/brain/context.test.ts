@@ -44,6 +44,7 @@ vi.mock('./store', async (importOriginal) => {
 
 import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatchKeyCacheForTests } from './context'
 import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
+import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
 import { canonicalSourceRootId } from './inputs'
 import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
@@ -142,6 +143,33 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     expect(result.sourceReferences).toContainEqual(refFor('meeting', MEETING.file, MEETING.date))
     expect(result.sourceReferencesComplete).toBe(true)
     expect(result.sourceReferences.length).toBeLessThanOrEqual(64)
+  })
+
+  it('gives the live coach the meeting title and date of a fact, whatever the title holds', async () => {
+    const long = 'Planning '.repeat(20).trim()
+    const titles: [slug: string, title: string, source: string][] = [
+      ['cite-alpha', 'Kickoff, phase 2', 'Kickoff, phase 2'],
+      ['cite-bravo', '[Acme] weekly', '(Acme) weekly'],
+      ['cite-carol', 'Release 2.22', 'Release 2.22'],
+      ['cite-delta', 'Q1/Q2 review', 'Q1/Q2 review'],
+      ['cite-echo', 'Sync with Dr. Lee', 'Sync with Dr. Lee'],
+      ['cite-foxtrot', 'The """ call\nnotes', "The ''' call notes"],
+      ['cite-golf', long, long.slice(0, 100).trim()]
+    ]
+    for (const [slug, title, source] of titles) {
+      const file = `${slug}.md`
+      const person = PersonEntitySchema.parse({
+        id: slug,
+        name: titleCase(slug),
+        meetings: [{ file, date: '2026-05-20', title, sourceRootId: ROOT }],
+        commitments: [{ text: 'send the plan', by: titleCase(slug), meeting: file, date: '2026-05-20' }]
+      })
+      await writePerson(s, slug, person)
+      await seedReceipts([file])
+      const lookup = brainLookupFrom(await buildBrainContextWithSources(s, `What does ${titleCase(slug)} owe?`))
+      const owed = lookup.ok ? lookup.hits.find((hit) => hit.text.includes('owes:')) : undefined
+      expect([owed?.source, owed?.date], title).toEqual([source, '2026-05-20'])
+    }
   })
 
   it('gates person, account, and deal fields by provenance and records verified field sources', async () => {
