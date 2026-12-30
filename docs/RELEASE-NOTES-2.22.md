@@ -244,6 +244,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   opens now goes into a recovery folder, and "Delete all my data" removes that folder too.
 - A Mac whose keychain gave no answer at the start no longer loses its profile to "Create new local profile": Métis says
   that the key may still be there and changes nothing.
+- When Mantu Intelligence was saved under another key, its page says so and shows the button that rebuilds it. Before, it
+  only said that its status could not be refreshed. Meetings that cannot be read on this computer are no longer reported
+  as a failing AI provider.
 - Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
   not sent until you press Send there.
 - Report issue shows whether the logs and the screenshot are switched on.
@@ -325,7 +328,8 @@ app, and a [threat model](security/THREAT-MODEL.md).
 ## Known limits
 - Going back from 2.22 to 2.21 on a Mac: saved chats and the memory stay locked there until 2.22 is back. Nothing is lost.
 - After "Create new local profile", the old chats, assistants and memory do not come along. They stay in the recovery
-  folder, and only the old key opens them.
+  folder, and only the old key opens them. Mantu Intelligence starts again from the meetings that can still be read, after
+  one press on "Preserve & Rebuild Index" on its page.
 - Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
   Intune, a proxy with sign-in, endpoint protection), and a signed installer.
 - A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"

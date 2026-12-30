@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX } from '@shared/encrypted-profile-recovery'
+import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX, PROFILE_KEY_OUT_OF_REACH } from '@shared/encrypted-profile-recovery'
 import type { PublicSettings } from '@shared/ipc'
 import {
   ONBOARDING_COMPLETION_ERROR,

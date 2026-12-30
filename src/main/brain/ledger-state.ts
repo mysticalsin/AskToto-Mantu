@@ -72,15 +72,17 @@ export function isPendingIngestRecord(record: BrainIndex['ingested'][string]): b
 export function ingestFailureCounts(
   idx: BrainIndex,
   minTopErrorCount = 3
-): { failed: number; exhausted: number; topError?: string } {
+): { failed: number; exhausted: number; topError?: string; topErrorUnread?: boolean } {
   let failed = 0
   let exhausted = 0
   const byError = new Map<string, number>()
+  const unread = new Set<string>()
   for (const record of Object.values(idx.ingested)) {
     if (record.ok || isPendingIngestRecord(record)) continue
     if (record.exhausted) exhausted++
     else failed++
     if (record.error) byError.set(record.error, (byError.get(record.error) ?? 0) + 1)
+    if (record.error && record.unreadable) unread.add(record.error)
   }
   let topError: string | undefined
   let topCount = 0
@@ -96,7 +98,9 @@ export function ingestFailureCounts(
   return {
     failed,
     exhausted,
-    ...(topError && topCount >= minTopErrorCount ? { topError: redactPathsInError(topError) } : {})
+    ...(topError && topCount >= minTopErrorCount
+      ? { topError: redactPathsInError(topError), ...(unread.has(topError) ? { topErrorUnread: true } : {}) }
+      : {})
   }
 }
 
