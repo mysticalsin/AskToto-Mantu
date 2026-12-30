@@ -42,6 +42,14 @@ describe('gap 7: Import meetings always ends in a visible state', () => {
     expect(fn).toMatch(/if \(picked\.cancelled\) \{\s*setNotice\(PICKER_CANCELLED_NOTICE\)/)
     expect(read('RecallView.tsx')).toMatch(/notice=\{importNotice\}/)
   })
+
+  it('keeps the button busy until the picked files are looked at, and says that they are', () => {
+    // A cloud file is downloaded while it is looked at, after the file window has closed.
+    expect(PICKER_OPEN_NOTICE).toContain('checks each one')
+    const fn = read('useImportQueue.ts').slice(read('useImportQueue.ts').indexOf('const importAudio = useCallback'))
+    expect(fn).toMatch(/if \(picking\.current\) return/)
+    expect(read('RecallView.tsx')).toMatch(/disabled=\{importPolicyBlocked \|\| importBusy\}/)
+  })
 })
 
 describe('gap 8: Open meetings folder always ends in a visible state', () => {

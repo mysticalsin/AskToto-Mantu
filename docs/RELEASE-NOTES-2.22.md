@@ -28,6 +28,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   any other meeting, and the import says which files were empty or could not be read.
 - An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
 - A file that is not a recording is named as that when you pick it, and the other files still import.
+- The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
 - Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
 
 ## Answers
