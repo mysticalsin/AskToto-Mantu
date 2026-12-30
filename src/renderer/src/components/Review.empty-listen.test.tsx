@@ -11,12 +11,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { AnswerState } from '../lib/ask-types'
 import {
+  cloudTrackLostMessage,
+  cloudTrackReconnectingMessage,
+  DROPPED_MSG,
+  LOADING_DROPPED_MSG,
   MEETING_AUDIO_OFF_NOTE,
   MIC_LOST_MSG,
   MIC_UNAVAILABLE_NOTE,
+  OFFLINE_MSG,
+  RECONNECTING_MSG,
   THEM_LOST_MSG,
   THEM_SILENT_MSG
 } from '../lib/listen-notes'
+import { PARAKEET_STALLED_MSG } from '../lib/listen-parakeet-window'
 import { publishSpeechProblem, readSpeechProblem } from '../lib/listen-stop-drain'
 import { NavigationGuardService } from '../lib/navigation-guard'
 import { Review } from './Review'
@@ -989,7 +996,16 @@ describe('Review after Stop, when a live note was the last thing Listen said', (
     [THEM_SILENT_MSG, /^Nothing was heard\. Check the call volume/],
     [MEETING_AUDIO_OFF_NOTE, /^Nothing was heard\. Meeting audio was off/],
     [THEM_LOST_MSG, /^Nothing was heard\. Check the call volume/],
-    [MIC_LOST_MSG, /^Nothing was transcribed because microphone input stopped/]
+    [MIC_LOST_MSG, /^Nothing was transcribed because microphone input stopped/],
+    [OFFLINE_MSG, /^Nothing was transcribed because the speech model had not loaded/],
+    [RECONNECTING_MSG, /^Nothing was transcribed because the speech model had not loaded/],
+    [cloudTrackReconnectingMessage('you'), /^Nothing was transcribed\. .*your microphone dropped/],
+    [cloudTrackReconnectingMessage('them'), /^Nothing was transcribed\. .*the other side dropped/],
+    [cloudTrackLostMessage('you'), /^Nothing was transcribed\. .*your microphone dropped/],
+    [cloudTrackLostMessage('them'), /^Nothing was transcribed\. .*the other side dropped/],
+    [LOADING_DROPPED_MSG, /^Nothing was transcribed because the speech model was still loading/],
+    [DROPPED_MSG, /^Nothing was transcribed because transcription fell behind/],
+    [PARAKEET_STALLED_MSG, /^Nothing was transcribed because speech recognition failed/]
   ])('%s is not shown as the reason', async (note, past) => {
     publishSpeechProblem(note, false)
     const host = await mount(review({ lines: [], onSave: () => undefined, onDiscard: () => undefined }))
@@ -1010,6 +1026,11 @@ describe('Review after Stop, when a live note was the last thing Listen said', (
       named(host, 'Open Microphone settings')?.click()
     })
     expect(open).toHaveBeenCalledWith('microphone')
+  })
+
+  it("does not give the last meeting's lost speech as the reason for this one", () => {
+    publishSpeechProblem('Last meeting: About 3 seconds of speech could not be transcribed.', false)
+    expect(readSpeechProblem()).toBeNull()
   })
 
   it('keeps a real failure that was added to a live note', async () => {
