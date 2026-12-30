@@ -62,12 +62,16 @@ export function isMeetingDocumentType(type: string | undefined): boolean {
 }
 
 /** Ask open view. Null when this is not an ask, so a meeting transcript stays on the speech decoder. */
-export function askRecallRead(text: string, fallbackTitle: string): { title: string; recap: string } | null {
+export function askRecallRead(
+  text: string,
+  fallbackTitle: string
+): { title: string; recap: string; chat: Array<{ role: 'user' | 'assistant'; text: string }> } | null {
   const fields = frontmatter(text)
   if (fields.type !== 'ask') return null
   const turns = parseAskDocument(text)?.turns ?? []
   const recap = turns.map((turn) => `${turn.role}: ${turn.text}`).join('\n')
-  return { title: fields.title || fallbackTitle, recap }
+  const chat = turns.map(({ role, text }) => ({ role, text }))
+  return { title: fields.title || fallbackTitle, recap, chat }
 }
 
 /** Asks skip the speech projector. Meeting transcripts still go through it. */
@@ -449,6 +453,8 @@ async function readMeetingUncached(
     }
     const fm = frontmatter(text)
     if (!isMeetingDocumentType(fm.type)) return null
+    // A copy without a turn, made by an earlier version, is not listed or searched. The file stays.
+    if (fm.type === 'ask' && parseAskDocument(text)?.turns.length === 0) return null
     const topics =
       fm.type === 'ask'
         ? attachmentTopics(text)
