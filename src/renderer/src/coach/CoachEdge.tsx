@@ -35,6 +35,9 @@ import type { IntelTestReply } from '@shared/live-coach/company-intel'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
+import { screenShareSentence, systemCanHideWindows } from '@shared/screen-share-visibility'
+
+const COACH_EYE_HINT = 'Use the eye icon in the Métis bar to change it.'
 
 const ignoreRejection = (p: Promise<unknown> | undefined): void => void Promise.resolve(p).catch(() => {})
 const act = (action: CoachEdgeAction): void => ignoreRejection(window.toto.coachEdge.act(action))
@@ -666,11 +669,7 @@ export function CoachEdgeSurface({
               <span
                 className="coach-edge__visibility"
                 data-coach-visibility={view.contentProtection ? 'private' : 'visible'}
-                title={
-                  view.contentProtection
-                    ? 'Hidden from screen sharing. Toggle the eye icon in the Métis bar'
-                    : 'Visible during screen sharing. Click the eye icon in the Métis bar to hide'
-                }
+                title={screenShareSentence(view.contentProtection, view.shareLocked ?? false, COACH_EYE_HINT)}
               >
                 {view.contentProtection ? (
                   <EyeOff size={12} aria-hidden="true" />
@@ -769,7 +768,7 @@ export function CoachEdgeSurface({
                 stopping={view.stopping}
                 minimized={false}
                 hidden={view.contentProtection}
-                {...(view.shareLocked ? {} : { onHideIt: () => act('hide-it') })}
+                {...(view.shareLocked || !systemCanHideWindows() ? {} : { onHideIt: () => act('hide-it') })}
                 context={context}
                 {...(onPinCue ? { onPin: onPinCue } : {})}
                 {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}

@@ -1,8 +1,9 @@
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { basename, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IntelBriefSchema, type IntelBrief } from '@shared/live-coach/company-intel'
+import { useStorageForTests } from '../../infra/storage/meetings-storage'
 import { buildDeterministicDossier, enrichBriefWithPrepDossier } from './prep-dossier'
 
 const BANNED_WORDS_RE =
@@ -47,7 +48,10 @@ async function makeTempMeetingsDir(): Promise<string> {
   return dir
 }
 
+beforeEach(() => useStorageForTests())
+
 afterEach(async () => {
+  vi.restoreAllMocks()
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
     await rm(dir, { recursive: true, force: true })
@@ -55,7 +59,7 @@ afterEach(async () => {
 })
 
 describe('enrichBriefWithPrepDossier', () => {
-  it('combines verified major-media news with matching past meetings and Second Brain notes', async () => {
+  it('combines verified major-media news with matching past meetings', async () => {
     const dir = await makeTempMeetingsDir()
     await writeFile(
       join(dir, '2026-11-28_140000-airbus-q4-review.md'),
@@ -90,14 +94,7 @@ describe('enrichBriefWithPrepDossier', () => {
     const enriched = await enrichBriefWithPrepDossier({
       company: 'Airbus',
       brief: AIRBUS_BRIEF,
-      meetingsRoot: dir,
-      brainSearch: async () => [
-        {
-          text: 'Claire Laurent (VP Engineering, Airbus) requested fixed-price milestones for Q1.',
-          source: 'Airbus Q4 Kickoff',
-          date: '2026-11-25'
-        }
-      ]
+      meetingsRoot: dir
     })
 
     expect(enriched).not.toBeNull()
@@ -107,11 +104,10 @@ describe('enrichBriefWithPrepDossier', () => {
     expect(dossier.newsRecap[0]).toContain('Reuters')
     expect(dossier.newsRecap[1]).toContain('BBC')
 
-    expect(dossier.memoryContext.length).toBeGreaterThanOrEqual(2)
-    expect(
-      dossier.memoryContext.some((m) => m.title === 'Airbus Q4 Architecture Review' && m.source === 'meeting')
-    ).toBe(true)
-    expect(dossier.memoryContext.some((m) => m.source === 'second-brain')).toBe(true)
+    // the account record of the memory is no conversation
+    expect(dossier.memoryContext.map((m) => [m.title, m.source])).toEqual([
+      ['Airbus Q4 Architecture Review', 'meeting']
+    ])
     expect(dossier.memoryContext.find((m) => m.title === 'Airbus Q4 Architecture Review')?.summary).toContain(
       'Claire Laurent'
     )
@@ -143,8 +139,7 @@ describe('enrichBriefWithPrepDossier', () => {
     const enriched = await enrichBriefWithPrepDossier({
       company: 'Airbus',
       brief: AIRBUS_BRIEF,
-      meetingsRoot: dir,
-      brainSearch: async () => []
+      meetingsRoot: dir
     })
 
     expect(enriched).not.toBeNull()
@@ -197,13 +192,12 @@ describe('enrichBriefWithPrepDossier', () => {
     const enriched = await enrichBriefWithPrepDossier({
       company: 'UnknownCo',
       brief: null,
-      meetingsRoot: dir,
-      brainSearch: async () => []
+      meetingsRoot: dir
     })
     expect(enriched).toBeNull()
   })
 
-  it('excludes confidential and encrypted meeting files from local memory lookup', async () => {
+  it('excludes confidential meetings and files that cannot be decrypted', async () => {
     const dir = await makeTempMeetingsDir()
     await writeFile(
       join(dir, '2026-12-02_110000-airbus-confidential.md'),
@@ -276,9 +270,8 @@ describe('enrichBriefWithPrepDossier', () => {
     expect(afterError!.dossier!.callGamePlan).toHaveLength(4)
   })
 
-  it('does not starve Second Brain entity files behind 80+ recent dated meetings', async () => {
+  it('finds an older meeting behind 80+ newer ones, and takes no record of the memory for one', async () => {
     const dir = await makeTempMeetingsDir()
-    // Create 85 recent dated meeting files unrelated to Airbus.
     await Promise.all(
       Array.from({ length: 85 }, (_, i) => {
         const day = String(1 + (i % 28)).padStart(2, '0')
@@ -290,31 +283,66 @@ describe('enrichBriefWithPrepDossier', () => {
         )
       })
     )
+    await writeFile(
+      join(dir, '2026-09-02_100000-older.md'),
+      '---\ntitle: "Older Review"\ndate: "2026-09-02"\n---\n# Older Review\n\n## Notes & follow-ups\n\n## Decisions\n- Airbus keeps the pilot\n',
+      'utf8'
+    )
     await mkdir(join(dir, 'brain', 'entities', 'account'), { recursive: true })
     await writeFile(
       join(dir, 'brain', 'entities', 'account', 'airbus.json'),
-      JSON.stringify({
-        name: 'Airbus',
-        sector: 'Aerospace',
-        commitments: [{ status: 'open', by: 'Tony', text: 'Send Toulouse architecture proposal' }]
-      }),
+      JSON.stringify({ name: 'Airbus', sector: 'Aerospace' }),
       'utf8'
     )
 
-    const enriched = await enrichBriefWithPrepDossier({
-      company: 'Airbus',
-      brief: null,
-      meetingsRoot: dir
-    })
+    const enriched = await enrichBriefWithPrepDossier({ company: 'Airbus', brief: null, meetingsRoot: dir })
 
-    expect(enriched).not.toBeNull()
-    expect(enriched!.dossier!.memoryContext).toHaveLength(1)
-    expect(enriched!.dossier!.memoryContext[0]?.source).toBe('second-brain')
-    expect(enriched!.dossier!.memoryContext[0]?.summary).toContain('Toulouse architecture proposal')
+    expect(enriched!.dossier!.memoryContext).toEqual([
+      { title: 'Older Review', date: '2026-09-02', summary: 'Decisions: Airbus keeps the pilot.', source: 'meeting' }
+    ])
   })
 
-  it('surfaces all MantuCompass highlights (up to 4) alongside local Second Brain context and skips extra LLM calls', async () => {
+  it('says that a meeting kept no notes, and quotes neither its header nor its transcript', async () => {
+    const dir = await makeTempMeetingsDir()
+    await writeFile(
+      join(dir, '2026-12-01_100000-contoso.md'),
+      '# Contoso demo\n\n_12/1/2026, 10:00:00 AM · sales · 2 min · Métis_\n\n## Full transcript\n\nContoso said so.',
+      'utf8'
+    )
+
+    const enriched = await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })
+    const dossier = enriched!.dossier!
+
+    expect(dossier.memoryContext.map((m) => m.summary)).toEqual(['No notes were saved for this meeting.'])
+    const said = [...dossier.howToWorkWithThem, ...dossier.callGamePlan].join('\n')
+    expect(said).not.toContain('No notes were saved')
+    expect(said).not.toContain('Contoso said so')
+  })
+
+  it('leaves out a meeting the reader may not use, and redacts what it takes', async () => {
+    const dir = await makeTempMeetingsDir()
+    await writeFile(join(dir, '2026-12-01_100000-a.md'), '# First\nContoso code SECRET-1.', 'utf8')
+    await writeFile(join(dir, '2026-12-02_100000-b.md'), '# Second\nContoso candidate talk.', 'utf8')
+
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Contoso',
+      brief: null,
+      meetingsRoot: dir,
+      mayRead: async (file) => !file.endsWith('-b.md'),
+      redact: (text) => text.replace('SECRET-1', '[redacted]')
+    })
+
+    expect(enriched!.dossier!.memoryContext.map((m) => m.summary)).toEqual(['Contoso code [redacted].'])
+  })
+
+  it('surfaces all MantuCompass highlights (up to 4) alongside past meetings and skips extra LLM calls', async () => {
     const askFastLlm = vi.fn(async () => '{"howToWorkWithThem":[],"callGamePlan":[]}')
+    const dir = await makeTempMeetingsDir()
+    await writeFile(
+      join(dir, '2026-12-05_100000-steering.md'),
+      '# Steering Note\nAirbus: previous steering note with Claire Laurent on Toulouse staffing.',
+      'utf8'
+    )
     const enriched = await enrichBriefWithPrepDossier({
       company: 'Airbus',
       brief: AIRBUS_BRIEF,
@@ -333,13 +361,7 @@ describe('enrichBriefWithPrepDossier', () => {
           'Fifth highlight should be capped by the 4-highlight budget.'
         ]
       }),
-      brainSearch: async () => [
-        {
-          text: 'Previous steering note with Claire Laurent on Toulouse staffing.',
-          source: 'Steering Note',
-          date: '2026-12-05'
-        }
-      ],
+      meetingsRoot: dir,
       askFastLlm
     })
 
@@ -389,16 +411,10 @@ describe('what counts as a past conversation', () => {
     const zone = process.env.TZ
     process.env.TZ = 'America/Toronto'
     try {
-      const enriched = await enrichBriefWithPrepDossier({
-        company: 'Contoso',
-        brief: null,
-        brainSearch: async () => [
-          { source: 'Contoso', text: '- Contoso: 1 meeting, most recent "Demo" (2026-12-30T03:00:00.000Z).' }
-        ]
-      })
-      expect(enriched!.dossier!.memoryContext[0]!.summary).toBe(
-        '- Contoso: 1 meeting, most recent "Demo" (2026-12-29).'
-      )
+      const dir = await makeTempMeetingsDir()
+      await writeFile(join(dir, 'demo.md'), '# Demo\nContoso saw the demo on 2026-12-30T03:00:00.000Z.', 'utf8')
+      const enriched = await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })
+      expect(enriched!.dossier!.memoryContext[0]!.summary).toBe('Contoso saw the demo on 2026-12-29.')
     } finally {
       if (zone === undefined) delete process.env.TZ
       else process.env.TZ = zone
@@ -417,5 +433,72 @@ describe('research is not history', () => {
     expect(said).not.toMatch(/Continue the thread|Pick up directly|Agent research/)
     expect(said).toContain('No prior Mantu Intelligence history on Contoso')
     expect(dossier.memoryContext).toHaveLength(1)
+  })
+
+  it('never opens a meeting that is only in the cloud', async () => {
+    useStorageForTests({
+      detector: { classify: async (files) => new Map(files.map((file) => [file.path, 'dataless' as const])) }
+    })
+    const dir = await makeTempMeetingsDir()
+    await writeFile(join(dir, '2026-12-01_100000-a.md'), '# First\nContoso came up.', 'utf8')
+
+    expect(await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })).toBeNull()
+  })
+
+  it('still finds the own meetings when a team folder does not answer', async () => {
+    const own = await makeTempMeetingsDir()
+    const team = await makeTempMeetingsDir()
+    await writeFile(join(own, '2026-12-01_100000-a.md'), '# Own review\nContoso came up.', 'utf8')
+    useStorageForTests({
+      fs: {
+        readdir: (path) => (basename(path) === basename(team) ? new Promise<string[]>(() => {}) : readdir(path)),
+        readFile: (path) => readFile(path),
+        readFileBounded: (path) => readFile(path),
+        realpath: (path) => realpath(path),
+        stat: (path) => stat(path),
+        lstat: async (path) => {
+          const stats = await lstat(path)
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
+      }
+    })
+
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Contoso',
+      brief: null,
+      meetingsRoot: own,
+      teamRoots: [team]
+    })
+    expect(enriched?.dossier?.memoryContext.map((m) => m.title)).toEqual(['Own review'])
+  })
+
+  it('stops reading older meetings once the lookup has taken too long', async () => {
+    const dir = await makeTempMeetingsDir()
+    await Promise.all(
+      Array.from({ length: 8 }, (_, i) => writeFile(join(dir, `2026-12-0${i + 1}_100000-standup.md`), 'Internal.'))
+    )
+    await writeFile(join(dir, '2026-09-02_100000-older.md'), '# Older\nContoso came up.', 'utf8')
+    let now = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000))
+
+    expect(await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })).toBeNull()
+  })
+
+  it('takes a meeting from a team folder too, and asks for it under the key the memory holds', async () => {
+    const own = await makeTempMeetingsDir()
+    const team = await makeTempMeetingsDir()
+    await writeFile(join(team, '2026-12-01_100000-a.md'), '# Team review\nContoso came up.', 'utf8')
+    const mayRead = vi.fn(async () => true)
+
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Contoso',
+      brief: null,
+      meetingsRoot: own,
+      teamRoots: [team],
+      mayRead
+    })
+
+    expect(enriched?.dossier?.memoryContext.map((m) => m.title)).toEqual(['Team review'])
+    expect(mayRead).toHaveBeenCalledWith(`team/${basename(team)}/2026-12-01_100000-a.md`)
   })
 })

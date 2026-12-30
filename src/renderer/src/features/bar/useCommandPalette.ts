@@ -17,6 +17,7 @@ import { meetingNotes } from '../../lib/meeting-notes-live'
 import { ipcErrorMessage } from '../../lib/save-failure'
 import type { RecentMeetingRef } from '../../components/CompanyPrepPanel'
 import type { QuickKind } from '../../components/QuickActions'
+import { systemCanHideWindows } from '@shared/screen-share-visibility'
 
 export interface UseCommandPaletteInput {
   settings: PublicSettings | null
@@ -267,14 +268,19 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
         else void askToTurnCoachOn(patch)
       }
     },
-    {
-      id: 'toggle-stealth',
-      label: settings?.contentProtection ? 'Show in screen share' : 'Hide from screen share',
-      group: 'Presence',
-      icon: 'privacy',
-      keywords: ['stealth', 'invisible', 'privacy', 'capture', 'zoom', 'teams'],
-      run: runAndFinish(onToggleStealth)
-    },
+    // Not offered where the system cannot hide a window: the command could change nothing.
+    ...(systemCanHideWindows()
+      ? [
+          {
+            id: 'toggle-stealth',
+            label: settings?.contentProtection ? 'Show in screen share' : 'Hide from screen share',
+            group: 'Presence',
+            icon: 'privacy',
+            keywords: ['stealth', 'invisible', 'privacy', 'capture', 'zoom', 'teams'],
+            run: runAndFinish(onToggleStealth)
+          } as const
+        ]
+      : []),
     {
       id: 'toggle-private-view',
       label: settings?.privateView ? 'Disable Private View' : 'Enable Private View',

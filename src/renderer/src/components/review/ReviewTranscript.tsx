@@ -5,6 +5,7 @@ import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { canNameLiveVoice } from '@shared/speaker-names'
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { ReviewMarks } from './ReviewMarks'
@@ -70,13 +71,31 @@ export function PassageNotFound({ savedPath }: { savedPath: string | null | unde
   )
 }
 
+/** A reopened meeting has its whole saved file. One just recorded has it for the person's own notes, once saved, and
+ *  takes a name press there too, unless only the summary is kept: that file has no line to rename. */
+export function reviewFiles(
+  savedPath: string | null | undefined,
+  past: boolean | undefined,
+  summaryOnly?: boolean
+): { savedFile: string | null; notesFile: string | null; renameFile: string | null } {
+  const file = savedPath?.split(/[\\/]/).pop() ?? null
+  return { savedFile: past ? file : null, notesFile: file, renameFile: summaryOnly ? null : file }
+}
+
 /** The saved meeting's structured record (G78) above the transcript; a citation chip opens the transcript and
  *  scrolls to the cited line. Hidden for a live meeting, which has no saved file yet. */
 export function ReviewTranscript({
   savedFile,
+  notesFile = savedFile,
+  renameFile = notesFile,
   startedAt,
   ...props
-}: TranscriptProps & { savedFile?: string | null; startedAt?: number | null }): JSX.Element {
+}: TranscriptProps & {
+  savedFile?: string | null
+  notesFile?: string | null
+  renameFile?: string | null
+  startedAt?: number | null
+}): JSX.Element {
   const jump = (item: RecordItem): void => {
     if (!item.citation) return
     props.onOpenChange(true)
@@ -129,13 +148,21 @@ export function ReviewTranscript({
       divider={divider}
       passage={passage}
       file={savedFile}
+      renameFile={renameFile}
     />
   )
   return (
     <>
       {passage === -1 ? (asked?.twice ? saidTwiceLine : notFoundLine) : null}
-      {savedFile ? (
-        <SavedOwnNotes file={savedFile} />
+      {notesFile ? (
+        <SavedOwnNotes
+          file={notesFile}
+          speechLines={props.speechLines}
+          onJump={jumpToLine}
+          before={
+            savedFile ? null : <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />
+          }
+        />
       ) : (
         <ReviewMarks startedAt={startedAt} speechLines={props.speechLines} onJump={jumpToLine} />
       )}
@@ -162,16 +189,18 @@ const TranscriptRows = memo(function TranscriptRows({
   dividerAt,
   choiceLabels,
   passage,
-  file
+  file,
+  renameFile = file
 }: {
   file?: string | null
+  renameFile?: string | null
   speechLines: TranscriptLine[]
   dividerIndex?: number
   dividerAt?: number
   choiceLabels: readonly string[]
   passage?: number | null
 }): JSX.Element {
-  const rename = useSavedSpeakerRename(file, () => speechLines.map((line) => speakerDisplay(line)))
+  const rename = useSavedSpeakerRename(renameFile, () => speechLines.map((line) => speakerDisplay(line)))
   return (
     <>
       {speechLines.map((l, i) => (
@@ -192,11 +221,15 @@ const TranscriptRows = memo(function TranscriptRows({
               }
             >
               <SpeakerLabel file={file} label={speakerDisplay(l)} onRename={rename} />
-              <SpeakerNameChoices
-                labels={choiceLabels}
-                current={speakerDisplay(l)}
-                onChoose={file ? (to) => void rename(speakerDisplay(l), to) : undefined}
-              />
+              {/* Once saved, a press renames in the file, which holds the names shown. Before that it renames the live
+                  voice, where there is one. */}
+              {(file || canNameLiveVoice(l)) && (
+                <SpeakerNameChoices
+                  labels={choiceLabels}
+                  current={speakerDisplay(l)}
+                  onChoose={renameFile ? (to) => void rename(speakerDisplay(l), to) : undefined}
+                />
+              )}
               {speakerConfirmationBadge(l) ? (
                 <span
                   data-speaker-badge="confirmed"
@@ -230,11 +263,13 @@ export function TranscriptDisclosure({
   onCopy,
   divider = null,
   passage,
-  file
+  file,
+  renameFile
 }: TranscriptProps & {
   divider?: { index: number; at: number } | null
   passage?: number | null
   file?: string | null
+  renameFile?: string | null
 }): JSX.Element {
   const meetingAttendees = useMeetingAttendeeNames(open)
   const choiceLabels = useStableSpeakerChoices(speechLines, meetingAttendees)
@@ -290,6 +325,7 @@ export function TranscriptDisclosure({
               choiceLabels={choiceLabels}
               passage={passage}
               file={file}
+              renameFile={renameFile}
             />
           </>
         )}

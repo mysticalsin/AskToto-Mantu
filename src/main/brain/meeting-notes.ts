@@ -32,6 +32,29 @@ export function citeTitle(ref: MeetingRef): string {
   return title.replace(/\s+/g, ' ').trim().slice(0, 100).trim() || ref.file
 }
 
+/** What a saved meeting's notes hold in their known sections, as sentences; '' when they hold none. */
+function noteSentences(text: string, type: string | undefined): string {
+  const recap = parseRecapMarkdown(extractRecapBody(text, type))
+  const actions = recap.actionItems.map((item) => {
+    const who = [item.owner, item.dueDateText && `due ${item.dueDateText}`].filter(Boolean).join(', ')
+    return who ? `${bare(item.text)} (${who})` : item.text
+  })
+  return [
+    recap.decisions.length ? sentence('Decisions', recap.decisions) : '',
+    actions.length ? sentence('Action items', actions) : '',
+    recap.openQuestions.length ? sentence('Open questions', recap.openQuestions) : '',
+    recap.overview ? `Overview: ${recap.overview}` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+/** A saved meeting's notes: the sentences of the known sections, and its whole summary as it stands. */
+export function savedNotes(text: string): { sentences: string; body: string } {
+  const { type } = readMeetingFields(text)
+  return { sentences: noteSentences(text, type), body: extractRecapBody(text, type) }
+}
+
 /**
  * One cited line per recent meeting with what its saved summary holds: overview, decisions, action items
  * and open questions.
@@ -54,23 +77,13 @@ export async function meetingNotesLines(
       const read = await readSourceText(join(root, team ? team[2]! : ref.file))
       if (read.status !== 'ok' || read.observation.sourceDigest !== receipts[ref.file]?.sourceDigest) return ''
       const fields = readMeetingFields(read.text)
-      const recap = parseRecapMarkdown(extractRecapBody(read.text, fields.type))
       // A reference built from the ingest log has no title, and its date is only what the file name or disk says.
       const held = ref.title ? ref : { ...ref, title: fields.title ?? '', date: fields.date?.slice(0, 40) || ref.date }
-      const actions = recap.actionItems.map((item) => {
-        const who = [item.owner, item.dueDateText && `due ${item.dueDateText}`].filter(Boolean).join(', ')
-        return who ? `${bare(item.text)} (${who})` : item.text
-      })
-      const parts = [
-        recap.decisions.length ? sentence('Decisions', recap.decisions) : '',
-        actions.length ? sentence('Action items', actions) : '',
-        recap.openQuestions.length ? sentence('Open questions', recap.openQuestions) : '',
-        recap.overview ? `Overview: ${recap.overview}` : ''
-      ].filter(Boolean)
-      if (parts.length === 0) return ''
+      const said = noteSentences(read.text, fields.type)
+      if (!said) return ''
       const title = citeTitle(held)
       const cite = held.date ? `"${title}" (${held.date})` : `"${title}"`
-      return `- Notes of ${cite}: ${parts.join(' ').replace(/\s+/g, ' ').slice(0, MAX_NOTE_CHARS)}`
+      return `- Notes of ${cite}: ${said.replace(/\s+/g, ' ').slice(0, MAX_NOTE_CHARS)}`
     })
   )
   return lines.filter(Boolean)
@@ -257,6 +270,16 @@ async function notesFor(
 }
 
 /**
+ * True when the memory stored this meeting and a sales or briefing reader may use it. The ingest log does not say what
+ * kind of call a stored one was. An interview stays in a context of its own, and so does a meeting the memory has not
+ * stored: not read yet, left out by policy, or saved while the memory was paused.
+ */
+export async function isStoredForSales(s: Settings, file: string): Promise<boolean> {
+  const stored = await loadMeetingExtraction(s, extractionSlug(file))
+  return stored !== null && isSalesReadable(stored)
+}
+
+/**
  * The notes of the newest meetings that are neither confidential nor an interview. Only meetings the ingest log has a
  * receipt for, so nothing is sent that cannot be proved.
  */
@@ -270,9 +293,7 @@ async function newestMeetingNotes(
     .slice(0, MAX_LOOKED_AT)
   const newest: typeof candidates = []
   for (const ref of candidates) {
-    // The ingest log does not say what kind of call a stored one was. An interview stays in a context of its own.
-    const stored = await loadMeetingExtraction(s, extractionSlug(ref.file))
-    if (stored && isSalesReadable(stored)) newest.push(ref)
+    if (await isStoredForSales(s, ref.file)) newest.push(ref)
     if (newest.length === MAX_NOTE_MEETINGS) break
   }
   return notesFor(s, newest, receipts)

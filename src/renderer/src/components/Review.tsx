@@ -41,7 +41,7 @@ import {
   friendlyDate,
   meetingTime
 } from './review/review-format'
-import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
+import { PassageNotFound, ReviewTranscript, reviewFiles } from './review/ReviewTranscript'
 import { draftWithFileOwners, savedLinesChanged, useOwedRecap, useReviewLines } from './review/useReviewLines'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
@@ -1764,7 +1764,7 @@ export const Review = memo(function Review({
       {lines.length === 0 ? <PassageNotFound savedPath={savedPath} /> : null}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          {...reviewFiles(savedPath, isPastMeeting, summaryOnly)}
           startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}

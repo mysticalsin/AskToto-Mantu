@@ -127,6 +127,12 @@ describe('the right-edge coach window', () => {
     expect(lockedHtml).toContain('Locked')
   })
 
+  it('the visibility badge of a locked setting says the state and who manages it, not to press the eye', () => {
+    const html = draw(view({ contentProtection: false, shareLocked: true }), true)
+    expect(html).toContain('title="Visible in screen share: managed by your organization"')
+    expect(html).not.toContain('eye icon')
+  })
+
   it('says only you can see the coach and the scratchpad only while the window is hidden from screen share', () => {
     const pad = {
       open: true,

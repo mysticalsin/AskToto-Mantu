@@ -5,6 +5,12 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The page right after a call shows your scratchpad notes, as the page from History does.
+- "Prep a meeting" shows past conversations as meetings, with their title, date and notes, also when meetings are saved
+  encrypted. It uses the meetings the Second Brain has read into its memory, never a recruiting call.
+- A name button on the live transcript shows only where pressing it names a voice, never on your own lines.
+- The eye on the bar says whether Métis is hidden or visible in a screen share, also when your organization manages the
+  setting.
 - Words typed on a marked moment are kept like scratchpad notes, also when nothing was transcribed. The page after Stop
   then says that your notes are saved.
 - "Keep, it was not about the recording" saves the meeting and writes its summary, as Stop does.

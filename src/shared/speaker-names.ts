@@ -223,3 +223,13 @@ export function applyConfirmedSpeakerNames<T extends { name?: string; speaker: s
     return { ...line, name: label }
   })
 }
+
+/**
+ * A live name button works on a line that carries a voice label or a name: a press renames that voice's lines. A line
+ * without one has nothing to rename, the status words stand for no voice, and the person's own lines are theirs.
+ */
+export function canNameLiveVoice(line: { speaker: string; name?: string; overlap?: boolean }): boolean {
+  const name = line.name?.trim()
+  if (line.speaker === 'you' || line.overlap || !name) return false
+  return !isOverlapSpeakerLabel(name) && !isSpeakerSeparationNotice(name)
+}

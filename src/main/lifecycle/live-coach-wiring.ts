@@ -11,6 +11,7 @@ import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
 import { buildBrainContextWithSources } from '../brain/context'
 import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
 import { calendarPastHistoryForBrain } from '../calendar'
+import { isStoredForSales } from '../brain/meeting-notes'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
@@ -426,19 +427,14 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           return null
         }
       })()
-      const brainSearch = async (query: string) => {
-        if (!settings) return []
-        try {
-          const lookup = brainLookupFrom(await buildBrainContextWithSources(settings, query))
-          if (!lookup.ok) return []
-          return lookup.hits.map((hit) => ({
-            text: settings.redactSensitive && callDeps?.redactSecrets ? callDeps.redactSecrets(hit.text) : hit.text,
-            source: hit.source,
-            date: hit.date
-          }))
-        } catch {
-          return []
-        }
+      // Saved meetings are read here for a briefing: only what the memory stored for sales use, redacted.
+      const meetingRead = {
+        meetingsRoot,
+        teamRoots: settings?.teamTranscriptFolders,
+        ...(settings ? { mayRead: (file: string) => isStoredForSales(settings, file) } : {}),
+        ...(settings?.redactSensitive && callDeps?.redactSecrets
+          ? { redact: (text: string) => callDeps.redactSecrets(text) }
+          : {})
       }
       const askFastLlm = (() => {
         if (!settings) return undefined
@@ -500,15 +496,15 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           }
         }
         ;[localMemory, compassHit, monidHit] = await Promise.all([
-          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          findLocalMemoryContext({ company: cleanCompany, ...meetingRead }).catch(() => []),
           mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null),
           monidPrep ? monidPrep.lookupCompanyForCoach(cleanCompany).catch(() => null) : Promise.resolve(null)
         ])
       } else {
-        // Cold path: overlap public intel, local Second Brain / meetings, MantuCompass Dust, and Monid 360 in parallel.
+        // Cold path: overlap public intel, saved meetings, MantuCompass Dust, and Monid 360 in parallel.
         ;[reply, localMemory, compassHit, monidHit] = await Promise.all([
           intel.test(company),
-          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          findLocalMemoryContext({ company: cleanCompany, ...meetingRead }).catch(() => []),
           mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null),
           monidPrep ? monidPrep.lookupCompanyForCoach(cleanCompany).catch(() => null) : Promise.resolve(null)
         ])

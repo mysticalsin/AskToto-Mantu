@@ -8,7 +8,7 @@ const PINNED_SENTENCES = [
   'Off until you turn it on, and every call still asks first.',
   'Short private cues while you record a call, one at a time.',
   'Short parts of the transcript go to your company AI to check things off.',
-  'Nothing is shown to other people on the call while Hide from screen capture is on.'
+  'Nothing is shown to other people on the call while Métis is hidden from screen share.'
 ] as const
 
 const PINNED_SETTINGS_DESCRIPTION = PINNED_SENTENCES.join(' ')
@@ -34,7 +34,7 @@ describe('Live coach settings description', () => {
     expect(text).toMatch(/every call still asks first/)
     expect(text.toLowerCase()).toContain('short parts of the transcript go to your company ai')
     expect(text.toLowerCase()).toContain(
-      'nothing is shown to other people on the call while hide from screen capture is on'
+      'nothing is shown to other people on the call while métis is hidden from screen share'
     )
     expect(text).not.toContain('Nothing is sent to anyone')
     expect(text).not.toContain('tick the checklist')
