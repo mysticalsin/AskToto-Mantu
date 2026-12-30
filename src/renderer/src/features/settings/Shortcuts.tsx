@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
-import { adaptAcceleratorForPlatform } from '@shared/accelerator'
+import { adaptAcceleratorForPlatform, shortcutRefusal } from '@shared/accelerator'
 import { DEFAULT_DICTATION_SETTINGS } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
 import { deviceOsLabel, displayAccelerator, isMac, isWindows } from '../../lib/keys'
@@ -349,6 +349,8 @@ export function Shortcuts({
   const set = (action: HotkeyAction, value: string): string | null => {
     if (locked) return null
     if (value) {
+      const refused = shortcutRefusal(value, hostPlatform)
+      if (refused) return refused
       const other = HOTKEY_ACTIONS.find((a) => a !== action && resolvedShortcut(a) === value)
       if (other) return `Already used by ${SHORTCUT_LABELS[other]}.`
     }

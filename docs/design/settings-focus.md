@@ -69,6 +69,12 @@ cloud speech needs them where the engine is chosen; that section is already unde
   meeting summaries never do (matches `profileTail` in `src/main/personas.ts`).
 - The shortcut failure toast now names "Shortcuts → Keyboard shortcuts", where its button already opens.
 
+### Shortcut recorder
+
+A combination that would take something away from other programs is not saved: Shift with a key that types, one
+modifier with a usual editing or window key, Alt+F4, Cmd+Space. The recorder stays open and says what to add, in the
+same line that names a collision.
+
 ## Tokens and type
 
 Only existing tokens (`var(--cl-*)`, `var(--color-ink-3)`) and the MF-48 sizes (`11px`, `12px`, `13px`). No new

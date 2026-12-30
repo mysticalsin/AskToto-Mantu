@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { adaptAcceleratorForPlatform, isSafeAccelerator } from './accelerator'
+import { adaptAcceleratorForPlatform, isSafeAccelerator, shortcutRefusal } from './accelerator'
 import { DEFAULT_SHORTCUTS } from './ipc'
 
 /**
@@ -42,6 +42,41 @@ describe('isSafeAccelerator (MQA-184)', () => {
     expect(isSafeAccelerator('Alt+Shift+Up')).toBe(true)
     expect(isSafeAccelerator('CommandOrControl+\\')).toBe(true) // the shipped 'hide' binding
     expect(isSafeAccelerator('CommandOrControl+Alt+F5')).toBe(true)
+  })
+})
+
+describe('shortcutRefusal: what the recorder does not take', () => {
+  it('refuses Shift with a key that types something', () => {
+    for (const accel of ['Shift+A', 'Shift+7', 'Shift+/', 'Shift++', 'Shift+Space']) {
+      expect(shortcutRefusal(accel, 'darwin'), accel).toContain('ordinary typing')
+    }
+    expect(shortcutRefusal('Shift+F5', 'darwin')).toBeNull()
+  })
+
+  it('refuses the usual editing and window combinations, with one modifier', () => {
+    for (const key of ['A', 'C', 'V', 'X', 'Z', 'Y', 'S', 'Q', 'W', 'N', 'O', 'P', 'F', 'T', 'R', 'H', 'M', ',']) {
+      for (const mod of ['CommandOrControl', 'Control', 'Alt']) {
+        expect(shortcutRefusal(`${mod}+${key}`, 'win32'), `${mod}+${key}`).toContain('second modifier')
+      }
+    }
+    expect(shortcutRefusal('Alt+F4', 'win32')).toContain('second modifier')
+    expect(shortcutRefusal('CommandOrControl+Space', 'darwin')).toContain('second modifier')
+    expect(shortcutRefusal('CommandOrControl+Space', 'win32')).toBeNull()
+  })
+
+  it('takes two modifiers, other single ones and every shipped default', () => {
+    for (const accel of ['CommandOrControl+Shift+C', 'CommandOrControl+\\', 'Alt+K', 'CommandOrControl+F5', '']) {
+      expect(shortcutRefusal(accel, 'darwin'), accel).toBeNull()
+    }
+    for (const platform of ['darwin', 'win32'] as const) {
+      for (const accel of Object.values(DEFAULT_SHORTCUTS)) {
+        expect(shortcutRefusal(adaptAcceleratorForPlatform(accel, platform), platform), accel).toBeNull()
+      }
+    }
+  })
+
+  it('leaves a stored binding working: only the recorder refuses', () => {
+    expect(isSafeAccelerator('CommandOrControl+C')).toBe(true)
   })
 })
 

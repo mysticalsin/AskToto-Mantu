@@ -86,6 +86,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   search in History stays on this computer.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
+- Settings, Shortcuts no longer records a combination that typing or other programs need, such as Shift with a letter or
+  Cmd or Ctrl with C, and says what to add. Shortcuts already set keep working.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

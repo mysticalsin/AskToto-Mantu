@@ -175,9 +175,10 @@ export class MiniNode {
     this.dispatch('click')
   }
 
-  press(key: string): void {
+  press(key: string, held: Record<string, unknown> = {}): void {
     const event = new MiniEvent('keydown', this)
     event.key = key
+    Object.assign(event, held)
     let node: MiniNode | null = this
     while (node) {
       event.currentTarget = node
