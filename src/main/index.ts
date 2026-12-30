@@ -6976,7 +6976,7 @@ function registerIpc(): void {
       // Screen fast-path (M13, MQA-009, MQA-180): main's own cached description; the manifest names it ambient.
       let screenGrounded = applyAmbientScreenContext(req, {
         fresh: () => (preScreenExclusion.excluded ? null : screenPreprocess.currentFreshContext()),
-        redact: s.redactSensitive,
+        settings: s,
         log: (message) => mainLog.warn(message)
       })
       if (!screenGrounded && !preScreenExclusion.excluded) {
