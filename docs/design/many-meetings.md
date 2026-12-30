@@ -15,8 +15,8 @@ tab showed only a spinner until everything was read.
 - **Intelligence** shows each part as soon as it is in: the tiles, the time-saved card, attention, meetings per week.
   A part that is not in yet is left out, never shown as zero. Rows that open a person, an account or a deal are off
   until the record can be shown. Nothing is drawn for a brain that may turn out to be empty.
-- **Back from a meeting** opened in the list returns to the same place, with "Show all" as it was. History opened any
-  other way starts at the top.
+- **Back from a meeting** opened in the list returns to the same place, with the search text, the "Needs a call type"
+  filter and "Show all" as they were. History opened any other way starts empty and at the top.
 - **History lists again when the window comes back to the front**, so a meeting synced from another device shows up.
 - **"Upcoming"** shows the next three events of today: what is over is left out, also while History stays open, and
   whole-day events come after the meetings with a time. After midnight an open list is read again, every half minute

@@ -1,11 +1,12 @@
 /**
- * Where the person was in the History list, kept for Back from a meeting opened there: 'Show all' and the scroll
- * position. App rebuilds the list on the way back. Any other way to History starts at the top.
+ * Where the person was in the History list, kept for Back from a meeting opened there: the search text, the call
+ * type filter, 'Show all' and the scroll position. App rebuilds the list on the way back. Any other way to History
+ * starts fresh.
  */
 import { useLayoutEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import type { RendererView } from '@shared/renderer-view'
 
-const place = { showAll: false, top: 0 }
+const place = { q: '', needsCallType: false, showAll: false, top: 0 }
 /** True from leaving History for a meeting until History is shown again or another view is opened. */
 let back = false
 
@@ -22,14 +23,26 @@ function holds(node: Node, list: Node): boolean {
   return false
 }
 
+/** State of the History page that is still there after Back; any other way to the page starts it at `fresh`. */
+export function usePlaceState<K extends 'q' | 'needsCallType' | 'showAll'>(
+  key: K,
+  fresh: (typeof place)[K]
+): [(typeof place)[K], Dispatch<SetStateAction<(typeof place)[K]>>] {
+  const [value, setValue] = useState<(typeof place)[K]>(() => (back ? place[key] : fresh))
+  useLayoutEffect(() => {
+    place[key] = value
+  }, [key, value])
+  return [value, setValue]
+}
+
 /** 'Show all' of the History list; the list in `listRef` returns to its place once `ready` (every row is in). */
 export function useListPlace(
   listRef: RefObject<HTMLDivElement>,
   ready: boolean
 ): [boolean, Dispatch<SetStateAction<boolean>>] {
-  const [kept] = useState(() => (back ? { ...place } : { showAll: false, top: 0 }))
-  const [showAll, setShowAll] = useState(kept.showAll)
-  const pending = useRef(kept.top)
+  const [showAll, setShowAll] = usePlaceState('showAll', false)
+  const [keptTop] = useState(() => (back ? place.top : 0))
+  const pending = useRef(keptTop)
   useLayoutEffect(() => {
     back = false
     place.top = pending.current
@@ -41,9 +54,6 @@ export function useListPlace(
     document.addEventListener('scroll', follow, true)
     return () => document.removeEventListener('scroll', follow, true)
   }, [listRef])
-  useLayoutEffect(() => {
-    place.showAll = showAll
-  }, [showAll])
   useLayoutEffect(() => {
     if (!ready || !pending.current) return
     // The first box from the list outwards that takes the position is the one that scrolls.
