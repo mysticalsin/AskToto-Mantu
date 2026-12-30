@@ -39,6 +39,9 @@ The rename box opens with the old name selected. A click on a name chip or a typ
 voice of the meeting already has that name: then Métis asks, naming both, because the two become one voice and there is
 no undo. The chips have a light background, so they do not read as part of the label.
 
+The file renames the voice in its summary too where the summary used its number ("Speaker 2"). The page shows that
+saved text at once, so the summary, the record and the transcript agree.
+
 ## A confidential meeting
 
 The "In this meeting" strip (people, company, deal) is not shown. It goes as soon as the mark is set, and comes back

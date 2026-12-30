@@ -19,7 +19,7 @@ import {
   Lock,
   PhoneCall
 } from 'lucide-react'
-import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
+import type { TranscriptLine, McpConnection, RecapExport } from '@shared/ipc'
 import { RECAP_MAX_CHARS, type RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
 import type { NavigationGuardService } from '../lib/navigation-guard'
@@ -47,6 +47,7 @@ import {
   meetingName,
   savedLinesChanged,
   useOwedRecap,
+  useRecentMeetings,
   useReviewLines
 } from './review/useReviewLines'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
@@ -296,7 +297,7 @@ export const Review = memo(function Review({
   // Frozen at mount: the meeting has ENDED, and a ticking clock made the Duration chip keep growing after Stop
   // for a session with ≤1 transcript line (the wall-clock fallback below).
   const endedAtRef = useRef(Date.now())
-  const [recentMeetings, setRecentMeetings] = useState<MeetingSummary[]>([])
+  const recentMeetings = useRecentMeetings(savedPath)
   // Focus anchor: Retry summary moves focus here first, since its button unmounts and would drop focus to <body>.
   const summaryRef = useRef<HTMLElement>(null)
 
@@ -347,7 +348,14 @@ export const Review = memo(function Review({
     !coldCall.coaching?.streaming
   const announcement = useRecapAnnouncement(!!recap?.streaming, recapText, !!recap?.error)
 
-  const owed = useOwedRecap(savedPath, isPastMeeting && onOpenPastMeeting)
+  const owed = useOwedRecap(
+    savedPath,
+    isPastMeeting && onOpenPastMeeting,
+    recapText,
+    recap?.text,
+    setEditedRecap,
+    onRecapSaved
+  )
   const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving && !owed
   const changeRecap = (change: (text: string) => string): void =>
     applyInlineRecapChange({
@@ -466,21 +474,6 @@ export const Review = memo(function Review({
   }
 
   const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath, emptyWhy)
-  useEffect(() => {
-    // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
-    // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
-    let cancelled = false
-    window.toto
-      .recallList()
-      .then((list) => {
-        if (!cancelled) setRecentMeetings(list.slice(0, 20))
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [savedPath])
-
   // Drop non-speech captions ("[BELL RINGS]", "(applause)"…) from the displayed/copied transcript. New
   // meetings never carry them (filtered at capture), but meetings saved by older builds still might.
   const speechLines = useMemo(() => lines.filter((l) => !isNonSpeechLine(l.text)), [lines])

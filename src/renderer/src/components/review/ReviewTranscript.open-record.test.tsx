@@ -9,6 +9,8 @@ import { ReviewTranscript, reviewFiles, TranscriptDisclosure } from './ReviewTra
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { SpeakerLabel } from './SpeakerLabel'
 import { RecapWriteCoordinator } from '../../lib/recap-write-coordinator'
+import { renameSavedSpeaker } from './SpeakerLabel'
+import { useOwedRecap } from './useReviewLines'
 
 vi.mock('react', async (original) => {
   const { installHookRuntime } = await import('../../test-helpers/hook-runtime')
@@ -228,5 +230,40 @@ describe("the person's own notes on the page after a call", () => {
     await screen.settle()
 
     expect(screen.byType(ReviewMarks)).toHaveLength(1)
+  })
+})
+
+describe('the summary on screen after a speaker is renamed in the saved meeting', () => {
+  const before = '## Summary\n\nSpeaker 2 will send the plan.'
+  const after = '## Summary\n\nAda Quill will send the plan.'
+
+  /** The page's summary as Review holds it: what is shown, and what is done with a new text. */
+  function page(savedPath: string) {
+    const setEdited = vi.fn()
+    const onSaved = vi.fn()
+    const recallRead = vi.fn(async () => ({ ok: true, recap: after }))
+    vi.stubGlobal('window', { toto: { recallRead, renameSavedSpeaker: vi.fn(async () => ({ ok: true })) } })
+    function Summary(): null {
+      useOwedRecap(savedPath, false, before, before, setEdited, onSaved)
+      return null
+    }
+    return { setEdited, onSaved, recallRead, screen: mountComponent(Summary, {}) }
+  }
+
+  it('is the text the file holds, without opening the page again', async () => {
+    const { setEdited, onSaved, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('a.md', 'Speaker 2', 'Ada Quill')
+    await screen.settle()
+    expect(setEdited.mock.calls).toEqual([[{ base: before, text: after }]])
+    expect(onSaved.mock.calls).toEqual([[after]])
+  })
+
+  it('is left alone for another meeting and for a name it does not hold', async () => {
+    const { setEdited, recallRead, screen } = page('/meetings/a.md')
+    await renameSavedSpeaker('b.md', 'Speaker 2', 'Ada Quill')
+    await renameSavedSpeaker('a.md', 'Speaker 3', 'Bo Reed')
+    await screen.settle()
+    expect(recallRead).not.toHaveBeenCalled()
+    expect(setEdited).not.toHaveBeenCalled()
   })
 })

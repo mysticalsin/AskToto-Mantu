@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
-import type { TranscriptLine } from '@shared/ipc'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { MeetingSummary, TranscriptLine } from '@shared/ipc'
 import { withOwnSections } from '@shared/own-sections'
+import { certainOwners } from '@shared/recap-certain-owners'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { recapOwnTitle } from '@shared/mode-recap'
 import { useCarefulPass } from './useCarefulPass'
@@ -23,6 +24,9 @@ export const savedLinesChanged = {
     return () => listeners.delete(listener)
   }
 }
+
+/** Told of each speaker renamed in a saved meeting: the file's name and the name that was replaced. */
+export const speakerRenamed = new Set<(file: string, from: string) => void>()
 
 // A summary written to the file carries owners the text on screen may not have yet.
 recapWritten.add(savedLinesChanged.notify)
@@ -97,19 +101,66 @@ export async function draftWithFileOwners(file: string, draft: string, opened: s
 }
 
 /**
- * What to say while this meeting's summary is still being written after it was left: nothing may be edited from the
- * cut copy on screen. Once it has landed, `reopen` reads the meeting again.
+ * Keeps the summary on screen (`shown`, made from the text `base`) in step with its file. A speaker renamed in the file
+ * is renamed in its summary too, so that text is taken as a saved edit is. While the summary is still being written
+ * after the meeting was left, this gives what to say: nothing may be edited from the cut copy on screen, and once it
+ * has landed `reopen` reads the meeting again.
  */
 export function useOwedRecap(
   savedPath: string | null | undefined,
-  reopen: ((file: string) => void) | false | undefined
+  reopen: ((file: string) => void) | false | undefined,
+  shown: string,
+  base: string | undefined,
+  setEdited: (edited: { base: string; text: string }) => void,
+  onSaved: ((text: string) => void) | undefined
 ): string | undefined {
+  const page = useRef({ shown, base, setEdited, onSaved })
+  page.current = { shown, base, setEdited, onSaved }
+  useEffect(() => {
+    const file = savedPath?.split(/[\\/]/).pop()
+    if (!file) return
+    let open = true
+    const take = async (renamed: string, from: string): Promise<void> => {
+      if (renamed !== file || !page.current.shown.includes(from)) return
+      const saved = await window.toto.recallRead(file).catch(() => null)
+      if (!open || !saved?.ok || !saved.recap) return
+      const text = certainOwners(saved.recap, [])
+      if (text === page.current.shown) return
+      page.current.setEdited({ base: page.current.base ?? '', text })
+      page.current.onSaved?.(text)
+    }
+    speakerRenamed.add(take)
+    return () => {
+      open = false
+      speakerRenamed.delete(take)
+    }
+  }, [savedPath])
   useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
   const owed = recapOwed(savedPath)
   useEffect(() => {
     if (!owed && savedPath && reopen && takeLandedRecap(savedPath)) reopen(savedPath)
   }, [owed, savedPath, reopen])
   return owed ? OWED_RECAP_COPY : undefined
+}
+
+/** The newest saved meetings, for the list at the foot of the Review. */
+export function useRecentMeetings(savedPath: string | null | undefined): MeetingSummary[] {
+  const [recent, setRecent] = useState<MeetingSummary[]>([])
+  useEffect(() => {
+    // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
+    // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
+    let cancelled = false
+    window.toto
+      .recallList()
+      .then((list) => {
+        if (!cancelled) setRecent(list.slice(0, 20))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [savedPath])
+  return recent
 }
 
 /** The careful pass, then the names the saved meeting has gained since. `recap` is the summary on screen. */
