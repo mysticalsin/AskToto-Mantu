@@ -231,6 +231,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- When Microsoft sign-in is set up on a computer that was used without it, the first account that signs in keeps the
+  chats, assistants, coach choices, tool servers and waiting recordings made there. Before, saved chats and assistants
+  could no longer be opened or saved.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed
   running; started again, it came back without speech recognition until it was ended by force.
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the

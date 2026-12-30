@@ -1,5 +1,7 @@
 import type { MetisCommandRecoveryNotice } from '@shared/metis-command-contract'
 import { recoveredUncertainCopy } from '@shared/command-copy'
+import { accountScope } from '../account-settings'
+import { formerLocalOwner } from '../infra/storage/local-owner'
 import type { TaskRecord, TaskRecoveryOwner } from './task-contract'
 import { cloneTaskRecoveryOwner, sameTaskRecoveryOwner } from './task-recovery-owner'
 
@@ -43,10 +45,11 @@ export class DesktopActionTaskRecovery {
       const acknowledged = await this.loadAcknowledgements()
       if (!this.isCurrent(principal, generation)) return []
 
+      const former = formerLocalOwner(accountScope(), principal.ownerKey)
       const fresh = [...this.deps.tasks()].filter(
         (task) =>
           task.effectOutcome === 'uncertain' &&
-          sameTaskRecoveryOwner(task.recoveryOwner, principal) &&
+          (sameTaskRecoveryOwner(task.recoveryOwner, principal) || sameTaskRecoveryOwner(task.recoveryOwner, former)) &&
           !acknowledged.has(task.taskId)
       )
       if (fresh.length === 0) return []

@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { z } from 'zod'
+import { accountScope } from '../../account-settings'
+import { formerLocalOwner } from '../../infra/storage/local-owner'
 import {
   CUSTOM_MCP_CATALOG_ID,
   CUSTOM_MCP_ID,
@@ -125,8 +127,21 @@ export function createCustomMcpRegistry(deps: CustomMcpRegistryDeps) {
     return next
   }
 
+  /**
+   * The holder of the existing data has nothing under its own key yet: the servers added without a sign-in move there
+   * the first time they are read. Their secrets are kept by server id, so those stay where they are.
+   */
+  const takeOver = async (key: string): Promise<unknown> => {
+    const scope = deps.currentScope()
+    const former = scope && formerLocalOwner(accountScope(), scope.ownerKey)
+    if (!scope || !former || connectorAccountScopeKey(scope) !== key) return null
+    const state = await deps.store.load(connectorAccountScopeKey(former))
+    if (state !== null) await deps.store.save(key, state)
+    return state
+  }
+
   const load = async (key: string): Promise<Registration[]> => {
-    const parsed = StateSchema.safeParse(await deps.store.load(key))
+    const parsed = StateSchema.safeParse((await deps.store.load(key)) ?? (await takeOver(key)))
     if (!parsed.success) return []
     const out: Registration[] = []
     for (const item of parsed.data.registrations) {

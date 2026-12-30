@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstat, mkdir, readdir, readFile, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { accountScope } from '../../account-settings'
+import { formerLocalOwner } from '../../infra/storage/local-owner'
 import {
   MEETING_AUDIO_BUDGET_BYTES,
   MEETING_AUDIO_MAX_AGE_MS,
@@ -221,6 +223,11 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
       .digest('hex')
       .slice(0, 32)
   const ownerDigest = async (): Promise<string> => digest(deps.currentOwnerKey() ?? 'local')
+  /** Whoever is signed in, and for the holder of the existing data also what was recorded without a sign-in. */
+  const ownDigests = async (): Promise<string[]> => {
+    const former = formerLocalOwner(accountScope(), deps.currentOwnerKey())
+    return former ? [await ownerDigest(), await digest(former.ownerKey)] : [await ownerDigest()]
+  }
   const audit = (record: MeetingAudioAudit): void => {
     try {
       deps.audit(record)
@@ -368,7 +375,7 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     }
     const dir = dirOf(startedAt)
     const manifest = await readManifest(dir)
-    if (!manifest || manifest.owner !== (await ownerDigest())) return null
+    if (!manifest || !(await ownDigests()).includes(manifest.owner)) return null
     return { dir, manifest }
   }
 
@@ -574,7 +581,7 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
       }
       const dir = dirOf(startedAt)
       const manifest = await readManifest(dir)
-      if (!manifest || manifest.state !== 'ready' || manifest.owner !== (await ownerDigest())) return
+      if (!manifest || manifest.state !== 'ready' || !(await ownDigests()).includes(manifest.owner)) return
       const key = await unwrapKey(dir)
       if (!key) return
       try {
@@ -648,7 +655,7 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
     async sweep(options) {
       let removed = 0
       const off = !deps.enabled()
-      const ownerNow = off ? '' : await ownerDigest().catch(() => '')
+      const mine = off ? [] : await ownDigests().catch(() => [])
       for (const { name, manifest } of await listManifests()) {
         const startedAt = Number(name)
         if (off) {
@@ -666,14 +673,14 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
           !!manifest &&
           !live &&
           !expired &&
-          manifest.owner === ownerNow &&
+          mine.includes(manifest.owner) &&
           (manifest.state === 'recording' || manifest.state === 'ready') &&
           (await hasChunk(join(rootPath(), name)))
         if (live && !expired && !idle) continue
         if (recoverable) continue
         // A spool still "recording" with no session belongs to a process that no longer exists (a crash or a quit).
         // Only its own owner can say it cannot be recovered: another owner's audio waits for them until it expires.
-        const own = manifest?.owner === ownerNow
+        const own = !!manifest && mine.includes(manifest.owner)
         const orphan = own && !live && (manifest?.state === 'recording' || options?.previousProcess === true)
         if (expired || orphan || idle) {
           await purge(startedAt, !manifest ? 'unreadable' : expired ? 'expired' : 'orphan')
@@ -690,9 +697,9 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
         byDigest.set(await digest(file), file)
       }
       const out: AbandonedMeetingAudio[] = []
-      const ownerNow = await ownerDigest()
+      const mine = await ownDigests()
       for (const { name, manifest } of await listManifests()) {
-        if (!manifest || manifest.owner !== ownerNow) continue
+        if (!manifest || !mine.includes(manifest.owner)) continue
         const startedAt = Number(name)
         if (sessions.has(startedAt) || now() - manifest.createdAt > maxAge) continue
         if (manifest.state === 'ready' && manifest.file) {

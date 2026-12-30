@@ -5,6 +5,7 @@ import { app, safeStorage, webContents } from 'electron'
 import { OwnerSessionRefSchema } from '@shared/contracts/owner-session'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import { authSessionGeneration, authStatus, authTenantId } from '../auth'
+import { configureLocalOwner } from '../infra/storage/local-owner'
 
 /** Structural stand-in for Electron.WebFrameMain so tests can use plain objects. */
 export interface FrameLike {
@@ -314,6 +315,12 @@ export function createMainOwnerSessionAuthority(currentContextRevision: () => nu
     .catch(() => {
       salt = null
     })
+  // For the account that takes over what was made here without a sign-in (infra/storage/local-owner.ts).
+  configureLocalOwner(() =>
+    salt
+      ? { ownerKey: deriveOwnerKey(salt, LOCAL_OWNER_IDENTITY), tenantKey: deriveTenantKey(salt, LOCAL_OWNER_TENANT) }
+      : null
+  )
   return createOwnerSessionAuthority({
     identityId: () => {
       const status = authStatus()

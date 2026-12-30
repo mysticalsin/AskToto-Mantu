@@ -7,6 +7,7 @@ import {
   InterviewDraftSchema
 } from '@shared/onboarding-interview'
 import { SETUP_METER_MAX_ENTRIES, SetupMeterEntrySchema } from '@shared/setup-metering'
+import { takeOverLocalOwner } from '../../infra/storage/local-owner'
 import type { AssistantFileIo, AssistantScope } from '../assistants'
 
 const InterviewStateSchema = z
@@ -96,7 +97,7 @@ export function createInterviewStore(deps: InterviewStoreDeps): InterviewStore {
       }
     }
     try {
-      const parsed = DocSchema.safeParse(JSON.parse(deps.open(bytes)))
+      const parsed = DocSchema.safeParse(takeOverLocalOwner(JSON.parse(deps.open(bytes)), scope))
       return parsed.success && sameScope(scope, parsed.data) ? parsed.data : null
     } catch {
       return null

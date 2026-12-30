@@ -1,6 +1,8 @@
 import { lstat, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { accountScope } from '../../account-settings'
+import { formerLocalOwner } from '../../infra/storage/local-owner'
 import { atomicSavedWrite } from '../../infra/storage/atomic-saved-write'
 import { createStorageGateway } from '../../infra/storage/gateway'
 import { canonicalizeIncrementalMeetingRecord } from '../../infra/storage/incremental-record-canonical'
@@ -44,7 +46,7 @@ export async function appendRecoveredTranscript(deps: {
   if (!Number.isSafeInteger(deps.startedAt) || deps.startedAt <= 0) return false
   const lines = deps.lines.filter(isStoredLine)
   if (lines.length === 0) return false
-  const meetingId = liveMeetingJournalId(deps.startedAt, deps.ownerKey)
+  const meetingId = await journalIdFor(deps.userDataPath, deps.startedAt, deps.ownerKey)
   const directory = liveMeetingJournalDirectory(deps.userDataPath, meetingId)
   const records = join(directory, 'records')
   let key: Buffer | undefined
@@ -118,6 +120,20 @@ export async function appendRecoveredTranscript(deps: {
     storage?.dispose()
     key?.fill(0)
   }
+}
+
+/** A meeting begun without a sign-in keeps its one journal: a second one would hide the lines in the first. */
+async function journalIdFor(userDataPath: string, startedAt: number, ownerKey: string | null): Promise<string> {
+  const own = liveMeetingJournalId(startedAt, ownerKey)
+  const former = formerLocalOwner(accountScope(), ownerKey)
+  if (!former) return own
+  const before = liveMeetingJournalId(startedAt, former.ownerKey)
+  const there = (id: string): Promise<boolean> =>
+    lstat(liveMeetingJournalDirectory(userDataPath, id)).then(
+      () => true,
+      () => false
+    )
+  return !(await there(own)) && (await there(before)) ? before : own
 }
 
 function isStoredLine(line: TranscriptLine): boolean {
