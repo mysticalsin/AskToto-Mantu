@@ -41,7 +41,9 @@ The result line is Sent, Queued; it will send when Métis is online., Saved, or 
 "Sent" is only for a report Métis delivered itself. When it only opened or prepared a mail draft, the line says the report
 is ready as a mail and is sent only when the person presses Send there, and the ticket card says "Not sent yet".
 One way per report: on an enrolled computer a mail is opened only when the service refused the report. A report that
-is sent or queued opens nothing, and its card names no mail recipient.
+is sent or queued opens nothing, and its card names no mail recipient. A queued report that leaves the queue without
+the service having taken it (refused, older than 14 days, or pushed out by five newer ones) opens its mail draft then,
+never while Métis is listening. A revoked computer's queued reports are removed without a draft.
 
 Closing the form before a successful send cancels the draft once. Escape cancels.
 A second click while the first send is still running does nothing.

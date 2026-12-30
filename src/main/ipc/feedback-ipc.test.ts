@@ -75,7 +75,7 @@ async function harness(
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, status: 'received' }), { status: 200 }))
   let now = 1_700_000_000_000
   let enroll = overrides.enroll ?? 'enrolled'
-  registerFeedbackIpc({
+  const feedback = registerFeedbackIpc({
     ipcMain: { handle: (channel: string, handler: unknown) => handlers.set(channel, handler as Handler) },
     assertMainWindow,
     requireAuth: () => overrides.auth !== false,
@@ -119,6 +119,7 @@ async function harness(
     exportDirectory,
     audit,
     fetchImpl,
+    drain: feedback.drain,
     setEnroll: (value: 'unenrolled' | 'enrolled' | 'revoked') => {
       enroll = value
     },
@@ -319,6 +320,30 @@ describe('feedback IPC', () => {
       expect(sent).toEqual(expected)
       expect(dispatch).toHaveBeenCalledWith(expect.anything(), expect.any(String), null, openDraft)
     }
+  })
+
+  it('opens the mail draft when the service refuses a report that was queued, never during a meeting', async () => {
+    let active = false
+    const dispatch = vi.fn(async () => ({ ok: true, ticketId: 'MFB-22222222' }))
+    const h = await harness({ localTicketDispatch: dispatch, captureActive: () => active })
+    h.fetchImpl.mockResolvedValueOnce(new Response('{}', { status: 503 }))
+    h.fetchImpl.mockResolvedValueOnce(new Response('{}', { status: 403 }))
+    const began = await h.call(FEEDBACK_IPC.begin)
+    const input = { ...draft, draftId: began.draftId, includeScreenshot: false }
+    await expect(h.call(FEEDBACK_IPC.send, input)).resolves.toMatchObject({ status: 'queued' })
+    h.setNow(1_700_000_000_000 + 2 * 60 * 60 * 1000)
+    active = true
+    await h.drain()
+    expect(h.fetchImpl).toHaveBeenCalledOnce()
+    active = false
+    await h.drain()
+    expect(dispatch).toHaveBeenCalledTimes(2)
+    expect(dispatch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ reportId: '22222222-2222-4222-8222-222222222222' }),
+      expect.any(String),
+      null,
+      true
+    )
   })
 
   describe('diagnostics zip', () => {

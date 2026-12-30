@@ -279,13 +279,15 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       const transport = deps.transport()
       const deviceId = deps.deviceId()
       if (state === 'enrolled' && transport && deviceId) {
-        await queue.enqueue(built.payload, at)
+        const pushedOut = await queue.enqueue(built.payload, at)
         const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
         const report = await queue.drain(
           (payload) => sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
           at
         )
         const result = finishSend(built, report, deps, await queue.pending(built.payload.reportId))
+        // An older report that just left the queue untaken gets its draft too. This one is handled below.
+        await draftUntaken([...pushedOut, ...report.untaken].filter((r) => r.reportId !== built.payload.reportId))
         // One way per report: a mail is opened only for a report the service refused. A queued one goes later.
         const localReceipt = deps.localTicketDispatch
           ? await Promise.resolve(deps.localTicketDispatch(built.payload, built.body, null, !result.ok)).catch(
@@ -406,17 +408,28 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       return
     }
     if (state === 'unenrolled') {
-      await queue.drain(async () => ({ ok: false, unenrolled: true }), at)
+      if (captureIsActive(deps.captureActive)) return
+      await draftUntaken((await queue.drain(async () => ({ ok: false, unenrolled: true }), at)).untaken)
       return
     }
     const transport = deps.transport()
     const deviceId = deps.deviceId()
     if (state !== 'enrolled' || !transport || !deviceId) return
+    // A refusal opens a mail window, which must not appear over a meeting: the queue waits.
+    if (captureIsActive(deps.captureActive)) return
     const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
-    await queue.drain(
+    const report = await queue.drain(
       (payload) => sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
       at
     )
+    await draftUntaken(report.untaken)
+  }
+
+  /** A queued report the service never took goes to a mail draft, as one refused at once does. */
+  async function draftUntaken(reports: FeedbackReport[]): Promise<void> {
+    for (const report of reports) {
+      await deps.localTicketDispatch?.(report, JSON.stringify(report), null, true).catch(() => undefined)
+    }
   }
 
   return {

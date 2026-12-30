@@ -313,6 +313,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
 - On a computer enrolled with the Operator service, a report that was sent or queued no longer also opens a mail draft.
+  A queued report that the service later does not take opens its draft then.
 
 - "Export my data" includes the voice memos, and names their file when it cannot be opened.
 
