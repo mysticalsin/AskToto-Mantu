@@ -161,6 +161,16 @@ describe('OptionalComponentsSection browser behavior (G87)', () => {
     expect(await page.getByRole('button', { name: /^Remove / }).count()).toBe(0)
   })
 
+  it('reads the cards again when a model was removed elsewhere on the page', async () => {
+    await mount()
+    await page.evaluate(() => {
+      ;(window.__offloadConfig as { removed: boolean }).removed = true
+      window.dispatchEvent(new CustomEvent('metis:speech-tier-changed'))
+    })
+    await page.locator('[data-component="whisper"]').getByText('Not downloaded').waitFor()
+    expect(await page.getByRole('button', { name: /^Remove / }).count()).toBe(0)
+  })
+
   it('Keep it dismisses the confirm card without removing anything', async () => {
     await mount()
     await page.getByRole('button', { name: 'Remove Whisper (offline speech)' }).click()

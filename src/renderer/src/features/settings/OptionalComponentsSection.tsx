@@ -267,6 +267,13 @@ export function OptionalComponentsSection({ bridge }: { bridge: OptionalComponen
     }
   }, [refresh])
 
+  // The model rows further down announce every change of a model (removed, fetched): read the cards again then.
+  useEffect(() => {
+    const again = (): void => void refresh()
+    window.addEventListener('metis:speech-tier-changed', again)
+    return () => window.removeEventListener('metis:speech-tier-changed', again)
+  }, [refresh])
+
   const onRemove = async (id: OptionalComponentId): Promise<void> => {
     setBusy(true)
     setMessage(null)

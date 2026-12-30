@@ -41,6 +41,7 @@ settings changes, so the places never disagree on screen.
 - A change of engine applies from the next meeting. Another Whisper size, a finished download and a removal reach
   live speech at once: a running meeting loads the model on its next window, and later speech waits in the queue.
 - Moving the transcription source to Cloud and back leaves the on-device engine as it was.
+- The "Optional components" cards on the page are read again when a model card changes (removed, downloaded).
 - The import-only model is not offered for download on a computer with less than 16 GB of memory in total. Imports
   use it only while Whisper or Apple Speech is selected, no Whisper model under "Speech on this computer" is on the
   computer and 5 GB is free. With Parakeet or Cohere selected the row says so.
