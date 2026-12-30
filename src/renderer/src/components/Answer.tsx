@@ -696,9 +696,11 @@ export const Answer = memo(function Answer({
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
           {stopped
             ? 'Stopped before an answer.'
-            : captureAccel
-              ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-              : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+            : isScreenOffNotice(captureNotice)
+              ? 'Ask a question.' // a capture would only be refused again
+              : captureAccel
+                ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
+                : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
       </div>
     )

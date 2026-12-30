@@ -369,4 +369,15 @@ describe('Answer thinking and failures are not answer content', () => {
     expect(card(['screenAsk'])).not.toContain('Retry')
     expect(card(['screenAsk'])).not.toContain('Open Settings')
   })
+
+  it('does not invite a capture under the sentence that says screen access is off', () => {
+    for (const managed of [[], ['screenAsk']]) {
+      const html = renderToStaticMarkup(
+        <Answer text="" streaming={false} error={null} captureAccel="Alt+C" captureNotice={screenOffNotice(managed)} />
+      )
+      expect(html).toContain('Ask a question.')
+      expect(html).not.toContain('to capture')
+      expect(html).not.toContain('camera button')
+    }
+  })
 })
