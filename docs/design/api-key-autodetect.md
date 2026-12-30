@@ -31,7 +31,7 @@ Status: Implemented
   the paste box is checked and saved. The field stays when that check fails.
 - A saved key is bound to its address: changing the address removes it (main, `settings-set-guards.ts`). The field
   asks first ("Save address and remove key" or "Cancel"; leaving the field saves nothing), and after saving the card
-  keeps the address field and asks for the key of the new address.
+  keeps the address field and asks for the key of the new address. A cleared address asks for no key.
 - A short key of an own server (under 20 characters, no known prefix) is not guessed: the card offers Custom, and nothing
   is checked until it is chosen.
 - When the card has asked for the key of the own endpoint, or Custom is in use with no key, a key with no known

@@ -56,7 +56,7 @@ function savedKeyRow(args: {
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
   patch: (p: Partial<PublicSettings>) => void
-  onKeyDetached: () => void
+  onKeyDetached: (url: string) => void
 }): JSX.Element {
   const { id, settings, phase, discovered, providerLocked, modelsLocked, confirmRemove } = args
   const label = PROVIDERS[id].label
@@ -703,10 +703,10 @@ export function ApiKeyOne({
               onArmRemove,
               onCancelRemove,
               patch,
-              onKeyDetached: () => {
+              onKeyDetached: (url) => {
                 nextTicket()
-                ownKey.current = true
-                setPhase({ kind: 'address', note: 'Paste the key for this address.' })
+                ownKey.current = !!url
+                setPhase(url ? { kind: 'address', note: 'Paste the key for this address.' } : { kind: 'idle' })
               }
             })
           )}

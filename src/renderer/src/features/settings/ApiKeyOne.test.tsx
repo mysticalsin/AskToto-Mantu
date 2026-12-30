@@ -608,6 +608,18 @@ describe('ApiKeyOne', () => {
     expect(ui.detectKey).toHaveBeenCalledTimes(1)
   })
 
+  it('does not ask for a key when the saved address was cleared, only when it was changed', async () => {
+    for (const [url, asked] of [
+      ['', false],
+      ['https://llm.example/v2', true]
+    ] as const) {
+      const current = settings({ hasKeys: { custom: true }, customBaseUrl: 'https://llm.example/v1' })
+      const ui = mount({ settings: current })
+      await ui.giveAddress(url)
+      expect(ui.view().text.includes('Paste the key for this address.')).toBe(asked)
+    }
+  })
+
   it('keeps the address field after the endpoint refuses the check', async () => {
     const ui = mount({
       settings: settings({ customBaseUrl: 'https://llm.example/v1' }),
