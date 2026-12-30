@@ -33,7 +33,7 @@
     "src/main/brain/agenda-memory.ts": 1031,
     "src/main/brain/corrections.ts": 1561,
     "src/main/brain/ingest.ts": 2671,
-    "src/main/brain/ontology-engine.ts": 1272,
+    "src/main/brain/ontology-engine.ts": 1234,
     "src/main/brain/store.ts": 1221,
     "src/main/cli.ts": 1648,
     "src/main/features/dictation/dictation-runtime.ts": 821,

@@ -30,7 +30,7 @@ function sampleBrain(revision = 7): BrainRead {
         { from: 'claire-dupont', to: 'acme-corp', rel: 'works-at', confidence: 'EXTRACTED' },
         // Antisymmetric contradiction (account works-at person) -> must be resolved
         { from: 'acme-corp', to: 'claire-dupont', rel: 'works-at', confidence: 'AMBIGUOUS' },
-        // Duplicate-account edge that must re-point after canonicalization
+        // Second company with a similar name: it keeps its own edge
         { from: 'acme-corp-dup', to: 'cloud-migration', rel: 'has-deal', confidence: 'EXTRACTED' }
       ]
     },
@@ -170,7 +170,7 @@ describe('Mantu Intelligence Rust Auto-Ontology Engine', () => {
 
     expect(compiled.ok).toBe(true)
     expect(compiled.engine).toBe(expectedEngine)
-    expect(compiled.audit.mergesApplied).toBe(1) // Acme Corp + Acme Corp Inc merged
+    expect(compiled.audit.mergesApplied).toBe(0) // Acme Corp and Acme Corp Inc stay two companies
     expect(compiled.audit.loopsRemoved).toBeGreaterThanOrEqual(1)
     expect(compiled.audit.mutualResolved).toBeGreaterThanOrEqual(1)
     expect(compiled.audit.revisionsDerived).toBeGreaterThanOrEqual(2) // role + stage
@@ -208,13 +208,58 @@ describe('Mantu Intelligence Rust Auto-Ontology Engine', () => {
     expect(yaml).toContain('Claire Dupont')
   })
 
+  it('keeps companies and deals apart that differ only in the legal form, in both engines', async () => {
+    const brain = sampleBrain(12)
+    const account = (id: string, name: string): BrainRead['accounts'][number] => ({
+      ...brain.accounts[0]!,
+      id,
+      name,
+      people: [],
+      deals: [`${id}-deal`]
+    })
+    const person = (id: string, name: string, of: string): BrainRead['people'][number] => ({
+      ...brain.people[0]!,
+      id,
+      name,
+      account: of,
+      role_provenance: undefined
+    })
+    const deal = (of: string, name: string): BrainRead['deals'][number] => ({
+      ...brain.deals[0]!,
+      id: `${of}-deal`,
+      name,
+      account: of
+    })
+    const two: BrainRead = {
+      ...brain,
+      graph: { nodes: [], edges: [] },
+      accounts: [account('fabrikam', 'Fabrikam'), account('fabrikam-ltd', 'Fabrikam Ltd')],
+      people: [person('nadia', 'Nadia Haddad', 'fabrikam'), person('lena', 'Lena Fischer', 'fabrikam-ltd')],
+      deals: [deal('fabrikam', 'Fabrikam deal'), deal('fabrikam-ltd', 'Fabrikam Ltd deal')]
+    }
+    const native = await compileBrainOntology('test-partition-two-companies', two)
+    const fallback = compileOntologyJsFallback(buildOntologyPayloadFromBrain(two))
+    for (const compiled of [native, fallback]) {
+      const graph = projectCompiledBrainGraph(compiled)
+      const ids = (type: string): string[] =>
+        graph.nodes
+          .filter((n) => n.type === type)
+          .map((n) => n.id)
+          .sort()
+      expect(ids('account')).toEqual(['account:fabrikam', 'account:fabrikam-ltd'])
+      expect(ids('deal')).toEqual(['deal:fabrikam-deal', 'deal:fabrikam-ltd-deal'])
+      const worksAt = graph.edges.filter((e) => e.rel === 'works-at').map((e) => `${e.from} ${e.to}`)
+      expect(worksAt.sort()).toEqual(['person:lena account:fabrikam-ltd', 'person:nadia account:fabrikam'])
+    }
+  })
+
   it('maintains 100% behavioral parity in the TypeScript fallback when Rust binary is disabled', () => {
     const payload = buildOntologyPayloadFromBrain(sampleBrain(11))
     const compiled = compileOntologyJsFallback(payload)
 
     expect(compiled.ok).toBe(true)
     expect(compiled.engine).toBe('js-fallback')
-    expect(compiled.audit.mergesApplied).toBe(1)
+    expect(compiled.audit.mergesApplied).toBe(0)
     expect(compiled.audit.loopsRemoved).toBeGreaterThanOrEqual(1)
     expect(compiled.audit.mutualResolved).toBeGreaterThanOrEqual(1)
     expect(compiled.audit.revisionsDerived).toBeGreaterThanOrEqual(2)
