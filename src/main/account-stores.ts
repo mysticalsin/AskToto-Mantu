@@ -11,7 +11,8 @@ import { accountScope } from './account-settings'
 import { createReceiptJournal } from './infra/storage/transcript-receipt-journal'
 import { isOpenAccountName } from './memory-partition/item-owner'
 import { verifiedMemoryScope } from './memory-partition/memory-access'
-import { readVerifiedJournalStart } from './features/meetings/journal-reader'
+import { ownerCandidates, readVerifiedJournalStart } from './features/meetings/journal-reader'
+import { formerLocalOwner } from './infra/storage/local-owner'
 import { meetingAudioBase } from './features/meetings/meeting-audio-root'
 
 export type AccountStoreId = Extract<DataStoreId, 'meeting-audio' | 'meeting-journal' | 'save-receipts'>
@@ -58,12 +59,14 @@ async function ownAudio(dir: string, salt: Buffer | null): Promise<boolean> {
   if (typeof owner !== 'string' || !salt) return first
   const digest = (value: string): string => createHmac('sha256', salt).update(value).digest('hex').slice(0, 32)
   // 'local' is what the recorder writes while nobody is signed in.
+  const former = formerLocalOwner(accountScope(), ownerKey)
+  if (former && owner === digest(former.ownerKey)) return true
   return owner === digest(ownerKey ?? 'local') || (first && owner === digest('local'))
 }
 
 async function ownJournal(userData: string, name: string): Promise<boolean> {
   const { first, ownerKey } = eraser()
-  const owners = first ? [ownerKey, null] : [ownerKey]
+  const owners = first ? ownerCandidates(ownerKey) : [ownerKey]
   if (await readVerifiedJournalStart(userData, name, owners)) return true
   if (!first) return false
   // A start file that names someone else stays; a journal without one has no record.

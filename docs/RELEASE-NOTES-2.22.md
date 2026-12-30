@@ -240,6 +240,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- When Microsoft sign-in is set up on a computer that was used without it, the first account that signs in keeps the
+  chats, assistants, coach choices and tool servers made there. Before, saved chats and assistants could no longer be
+  opened or saved.
 - On a Mac, macOS no longer asks for the login password when Métis starts after an update. When 2.21 was used before,
   Métis asks once, with its window open, whether it may unlock the saved chats, the memory and the personal settings of
   that version.
