@@ -53,7 +53,7 @@ import {
 } from './store'
 import { cachedAliasMap, entityAliasMap, type AliasEntry, type AliasMap } from './alias-map-cache'
 import { acceptIsStale, VALUE_CHANGED_ERROR } from './field-provenance'
-import { changedSinceMerge, renamedByMerge, restoreRenamed } from './merge-undo'
+import { changedSinceMerge, renamedByMerge, restoreRenamed, sweepPersonNameDependents } from './merge-undo'
 import { laterEditTouchesMerge, UNMERGE_BLOCKED_ERROR } from './unmerge-guard'
 
 export { readFieldProvenance } from './field-provenance'
@@ -815,28 +815,9 @@ async function sweepAccountNameDependents(s: Settings, newName: string, surfaceF
   }
 }
 
-/** A person's identity changed (renamed, OR merged into another person — both callers below): retroactively
- *  repaint the bare display-name strings every account's `.people[]` holds (a plain array of names, not
- *  slugs — mergeExtraction pushes `p.name` verbatim, so a stale entry never self-corrects). Rewritten
- *  entries are re-deduped with the same exact-string `pushUnique` key mergeExtraction itself uses for
- *  this array, so a name change that makes two entries collide collapses them exactly like a fresh
- *  ingest would. `newName` is the entity's own new name for a rename, or the SURVIVING entity's
- *  (unchanged) current name for a merge. */
-async function sweepPersonNameDependents(s: Settings, newName: string, surfaceForms: Set<string>): Promise<void> {
-  for (const slug of listEntities(s, 'account')) {
-    const account = readAccount(s, slug)
-    if (!account || !account.people.some((n) => surfaceForms.has(slugify(n)))) continue
-    const working = cloneEntity(account)
-    const deduped: string[] = []
-    for (const n of working.people) pushUnique(deduped, surfaceForms.has(slugify(n)) ? newName : n, (x) => x)
-    working.people = deduped
-    await writeAccount(s, slug, working)
-  }
-}
-
 /** A deal's identity changed (renamed, OR merged into another deal — both callers below): retroactively
  *  repaint the bare display-name strings every account's `.deals[]` holds — the exact mirror of
- *  sweepPersonNameDependents above for the other verbatim-name array mergeExtraction pushes into
+ *  sweepPersonNameDependents (merge-undo.ts) for the other verbatim-name array mergeExtraction pushes into
  *  accounts (`pushUnique(acc.deals, deal.name, ...)`) and never refreshes. Same re-dedupe semantics:
  *  a repaint that makes two entries collide collapses them exactly like a fresh ingest would. */
 async function sweepDealNameDependents(s: Settings, newName: string, surfaceForms: Set<string>): Promise<void> {
@@ -889,11 +870,20 @@ async function applyRename(
   // entity_rename entry, nothing new) and automatically replayed (the very same call, live or replay) —
   // never a second, parallel implementation of the rename.
   if (payload.kind === 'account') await sweepAccountNameDependents(s, payload.newName, surfaceForms)
-  else if (payload.kind === 'person') await sweepPersonNameDependents(s, payload.newName, surfaceForms)
+  else if (payload.kind === 'person') await sweepPersonNameDependents(s, payload.newName, surfaceForms, payload.id)
   else await sweepDealNameDependents(s, payload.newName, surfaceForms)
   await sweepGraphNodeLabel(s, payload.kind, payload.id, payload.newName)
 
   return { ok: true, snapshot: { oldName } }
+}
+
+/** Whether another record of this kind goes by the name, under the app's own identity rule (case and accents fold). */
+function nameTaken(s: Settings, kind: EntityKind, id: string, name: string): boolean {
+  const wanted = slugify(name)
+  return listEntities(s, kind).some((other) => {
+    const record = other === id ? null : readTypedEntity(s, kind, other)
+    return !!record && [record.name, ...record.aliases].some((known) => slugify(known) === wanted)
+  })
 }
 
 /** Rename an entity's display name, pushing the old name into `aliases[]` (deduped, case-preserving).
@@ -921,6 +911,12 @@ export async function renameEntity(
     // Fix H: a rename to the entity's own current name is a no-op — must not append (an unbounded
     // renderer-driven loop of same-name renames would otherwise grow the journal forever).
     if (payload.newName === entity.name) return { ok: true }
+    // Two records of one name cannot be told apart. Merge is the way to say they are one.
+    if (nameTaken(s, payload.kind, id, payload.newName))
+      return {
+        ok: false,
+        error: `Another ${payload.kind} already has that name. Use "Merge into another ${payload.kind}" to join them.`
+      }
     const oldName = entity.name
     const sanitized = { kind: payload.kind, id, newName: payload.newName }
     await appendCorrectionEntry(
@@ -1041,7 +1037,7 @@ async function applyMerge(
   // applyRename gives its dependents, just triggered by a merge: the FROM side's surface forms repaint
   // to the surviving entity's (unchanged) current name.
   const fromSurfaceForms = surfaceFormKeys(from.name, [...from.aliases, from.id])
-  if (payload.kind === 'person') await sweepPersonNameDependents(s, target.name, fromSurfaceForms)
+  if (payload.kind === 'person') await sweepPersonNameDependents(s, target.name, fromSurfaceForms, payload.intoId)
   else if (payload.kind === 'account') await sweepAccountNameDependents(s, target.name, fromSurfaceForms)
   else await sweepDealNameDependents(s, target.name, fromSurfaceForms)
 

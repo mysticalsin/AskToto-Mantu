@@ -37,10 +37,11 @@ import {
   enqueueIngest,
   exciseDeletedMeeting,
   meetingSourceVersion,
-  requestSourceRefresh
+  requestSourceRefresh,
+  updateIndex
 } from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
-import { pendingRetractions, retractMeeting } from '../brain/retract-meeting'
+import { pendingRetractions, pruneWarnings, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
 import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
@@ -350,6 +351,13 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         unfinished = !receipt?.complete || retractionUnfinished(s, parsed.data.file)
         await pruneDeletedMeetingFromGraph(parsed.data.file, s).catch((error) => {
           mainLog.warn(`[confidential] graph prune failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+        // Open dashboards reload only on a new revision; index notes that name what was removed go too.
+        await updateIndex(s, (idx) => {
+          idx.warnings = pruneWarnings(idx.warnings, receipt?.warningNeedles ?? [])
+          idx.revision += 1
+        }).catch((error) => {
+          mainLog.warn(`[confidential] index update failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       } else {
         // The mirror image: unflagging puts the meeting back in the brain, so it is extracted again (S3a).

@@ -49,7 +49,10 @@ export async function streamSourceAudioToDecoder(job: ImportJob, deps: ImportSou
 
   // Re-checked here, not only at pick time: the file may have been swapped since, and nothing reaches a decoder
   // until its magic bytes say audio or video.
-  if (!sniffMediaFile(job.sourcePath)) throw new Error(IMPORT_NOT_MEDIA)
+  const media = await sniffMediaFile(job.sourcePath).catch(() => {
+    throw new Error('The selected recording is no longer available.')
+  })
+  if (!media) throw new Error(IMPORT_NOT_MEDIA)
   const file = await openFileByteSource(job.sourcePath)
   try {
     const stream = await openImportAudioStream(file).catch(() => null)
@@ -65,7 +68,11 @@ export async function streamSourceAudioToDecoder(job: ImportJob, deps: ImportSou
     const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
     await send('import-decoder:source-chunk', { jobId: job.jobId, bytes, done: false }, SOURCE_ACK_TIMEOUT_MS)
   }
-  await send('import-decoder:source-chunk', { jobId: job.jobId, bytes: new Uint8Array(0), done: true }, SOURCE_ACK_TIMEOUT_MS)
+  await send(
+    'import-decoder:source-chunk',
+    { jobId: job.jobId, bytes: new Uint8Array(0), done: true },
+    SOURCE_ACK_TIMEOUT_MS
+  )
 }
 
 async function sendStream(

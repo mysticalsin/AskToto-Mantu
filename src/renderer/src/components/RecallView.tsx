@@ -647,6 +647,7 @@ export function RecallView({
     notice: importNotice,
     assets: importAssets,
     dragOver: importDragOver,
+    busy: importBusy,
     importAudio,
     onDragOver: onImportDragOver,
     onDragLeave: onImportDragLeave,
@@ -655,7 +656,6 @@ export function RecallView({
     resume: resumeImport,
     dismiss: dismissImport
   } = useImportQueue(refreshList)
-
   const openSelected = (): void => {
     // While a debounced search is still in flight, `items` still holds the PREVIOUS query's results —
     // don't fall back to items[0] until it actually reflects the current query text. An explicit
@@ -742,7 +742,7 @@ export function RecallView({
         <TextButton
           icon={Upload}
           onClick={() => void importAudio()}
-          disabled={importPolicyBlocked}
+          disabled={importPolicyBlocked || importBusy}
           title={
             importPolicyBlocked
               ? 'Your organization’s summary-only policy prevents recording import.'

@@ -15,7 +15,9 @@ const RANK: Record<ImportJobView['state'], number> = {
 }
 
 /** Shown the moment Import meetings is clicked: the native file window can open behind the app or on another screen. */
-export const PICKER_OPEN_NOTICE = 'Choose one or more recordings in the file window.'
+// True while the file window is open and while the picked files are looked at (a cloud file takes a while).
+export const PICKER_OPEN_NOTICE = 'Choose one or more recordings in the file window. Métis then checks each one.'
+export const DROP_CHECK_NOTICE = 'Checking the recordings…'
 export const PICKER_CANCELLED_NOTICE = 'No recordings were chosen.'
 
 /** Tokens the renderer may start — never paths. */

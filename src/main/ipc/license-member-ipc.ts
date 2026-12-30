@@ -77,7 +77,8 @@ export function registerLicenseMemberIpc(deps: LicenseMemberIpcDeps): void {
         id: m.id,
         kind: m.kind,
         label: m.label,
-        tools: m.tools ?? []
+        tools: m.tools ?? [],
+        refused: m.refused
       }))
     }
   })
