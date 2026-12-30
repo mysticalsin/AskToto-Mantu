@@ -80,6 +80,7 @@ Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill 
   the overlay) naming the connector, account, effect class (in plain words), verified recipients and argument values.
   Focus starts on Cancel, Escape or closing the window cancels, Confirm is disabled for 300 ms and until overflowing
   detail lines are scrolled to the end. An irreversible call whose arguments cannot all be shown is refused.
+  The card for a calendar event also says its day, start time and length in the computer's local time.
 - **CONNECTORS-FR-20**: A confirmation MUST be bound to the exact argument hash, used once, valid 60 s, and is voided by
   a catalog change, sign-out or auth change; each call needs its own card (card lifetime 30 s).
 - **CONNECTORS-FR-21**: A write naming recipients MUST run only if every address comes from a main-owned trusted

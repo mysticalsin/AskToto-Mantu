@@ -51,4 +51,12 @@ the summary only and leaves them. They go only when the person removes them whil
 
 ## Own notes right after a call
 
-The page right after a call shows the scratchpad notes and marked moments from the saved file as soon as the meeting is saved, as the page from History does. Until then, and where the saved file keeps the marked moments inside its summary, the marked moments of the call are shown. A marked moment opens the transcript at its line in both.
+The page right after a call shows the scratchpad notes and marked moments from the saved file as soon as the meeting is
+saved, as the page from History does. Until then, and where the saved file keeps the marked moments inside its summary,
+the marked moments of the call are shown. A marked moment opens the transcript at its line in both.
+
+## A saved typed chat
+
+It is no meeting. It has its own page: its title, then each question (to the right, as typed) and each answer
+(formatted as in the answer window), and "Back to history". No speakers line, summary heading, "Generate recap", notes
+editing or "Resume session", which starts a recording; no way leads from a chat to one.

@@ -25,13 +25,13 @@ const publish = (error: string | null, modelFailed = false): void =>
     modelFailed
   )
 
-const render = (finishingTranscript: boolean, isPastMeeting = false): string =>
+const render = (finishingTranscript: boolean, isPastMeeting = false, savedPath: string | null = null): string =>
   renderToStaticMarkup(
     <Review
       lines={[]}
       mode="meeting"
       startedAt={1_700_000_000_000}
-      savedPath={null}
+      savedPath={savedPath}
       saveError={null}
       recap={null}
       onSave={() => undefined}
@@ -50,6 +50,12 @@ describe('Review with no transcript lines', () => {
     expect(html).toContain('finishing transcript')
     expect(html).toContain('quitting now loses what is not transcribed yet')
     expect(html).not.toContain('Nothing was transcribed')
+  })
+
+  it('says the notes are saved, not that there is nothing to save, once the meeting is saved', () => {
+    const html = render(false, false, '/notes/meeting.md')
+    expect(html).toContain('Nothing was transcribed. Your own notes are saved.')
+    expect(html).not.toContain('nothing to generate or save')
   })
 
   it('shows the real reason after a failure', () => {

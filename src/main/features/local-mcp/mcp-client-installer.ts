@@ -1,4 +1,4 @@
-import { access, copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { McpClientId, McpClientStatus } from '@shared/local-tools'
@@ -200,7 +200,82 @@ async function readJsonObject(configPath: string): Promise<Record<string, unknow
   return parsed as Record<string, unknown>
 }
 
-export async function detectMcpClients(partialEnv?: Partial<InstallerEnv>): Promise<McpClientStatus[]> {
+/** Only an address of the kind Métis writes: a "metis" entry that points elsewhere was made by hand. */
+const OWN_URL = /^http:\/\/127\.0\.0\.1:\d+\/mcp$/
+
+/** Reads, or rewrites in place, the address and key of the Métis sections. Every other line stays as it is. */
+function mapTomlMetis(raw: string, visit: (field: 'url' | 'Authorization', value: string) => string): string {
+  let section = ''
+  return raw
+    .split('\n')
+    .map((line) => {
+      const header = /^\s*\[([^\]]+)\]/.exec(line)
+      if (header) section = header[1]!.trim()
+      const field =
+        section === 'mcp_servers.metis' ? 'url' : section === 'mcp_servers.metis.http_headers' ? 'Authorization' : null
+      if (!field) return line
+      const assignment = new RegExp(`^(\\s*${field}\\s*=\\s*")([^"]*)`)
+      return line.replace(assignment, (_all, head: string, value: string) => head + visit(field, value))
+    })
+    .join('\n')
+}
+
+/** The Métis entry of one program's file, or null when it has none. Throws on JSON that cannot be parsed. */
+function readMetisEntry(desc: ClientDescriptor, raw: string): { url?: unknown; authorization?: unknown } | null {
+  if (desc.format === 'toml') {
+    if (!hasTomlMetisSection(raw)) return null
+    const found: { url?: string; authorization?: string } = {}
+    mapTomlMetis(raw, (field, value) => {
+      found[field === 'url' ? 'url' : 'authorization'] = value
+      return value
+    })
+    return found
+  }
+  if (!raw.trim()) return null
+  const map = (JSON.parse(raw) as Record<string, unknown>)[desc.rootKey]
+  if (!map || typeof map !== 'object' || Array.isArray(map) || !(METIS_SERVER_KEY in map)) return null
+  const entry = (map as Record<string, { url?: unknown; headers?: { Authorization?: unknown } } | null>)[
+    METIS_SERVER_KEY
+  ]
+  return { url: entry?.url, authorization: entry?.headers?.Authorization }
+}
+
+/**
+ * The server has a new key at every start: put it, and the address, into the entries Métis installed.
+ * No backup and nothing else touched. A file that cannot be read or written is left alone, and its
+ * program then shows as to be installed again.
+ */
+export async function refreshMcpClients(spec: InstallMcpServerSpec, partialEnv?: Partial<InstallerEnv>): Promise<void> {
+  const env = defaultEnv(partialEnv)
+  const authorization = `Bearer ${spec.bearerToken}`
+  for (const desc of MCP_CLIENT_DESCRIPTORS) {
+    try {
+      const configPath = desc.resolvePath(env)
+      const raw = await readFile(configPath, 'utf8')
+      const entry = readMetisEntry(desc, raw)
+      if (!entry || typeof entry.url !== 'string' || !OWN_URL.test(entry.url)) continue
+      if (typeof entry.authorization !== 'string') continue
+      const next =
+        desc.format === 'toml'
+          ? mapTomlMetis(raw, (field) => (field === 'url' ? spec.url : authorization))
+          : raw
+              .replace(JSON.stringify(entry.authorization), JSON.stringify(authorization))
+              .replace(JSON.stringify(entry.url), JSON.stringify(spec.url))
+      const written = readMetisEntry(desc, next)
+      if (next === raw || written?.url !== spec.url || written.authorization !== authorization) continue
+      // A file that is a link (kept in a dotfiles folder) stays one.
+      await writeAtomic(await realpath(configPath), next)
+    } catch {
+      // Left alone.
+    }
+  }
+}
+
+/** `current` is the running server's address and key: an entry holding others no longer works. */
+export async function detectMcpClients(
+  partialEnv?: Partial<InstallerEnv>,
+  current?: InstallMcpServerSpec
+): Promise<McpClientStatus[]> {
   const env = defaultEnv(partialEnv)
   const results: McpClientStatus[] = []
   for (const desc of MCP_CLIENT_DESCRIPTORS) {
@@ -208,17 +283,15 @@ export async function detectMcpClients(partialEnv?: Partial<InstallerEnv>): Prom
     const filePresent = await pathExists(configPath)
     const parentPresent = filePresent || (await pathExists(dirname(configPath)))
     let installed = false
+    let outdated = false
     let detail: string | undefined
     if (filePresent) {
       try {
-        const raw = await readFile(configPath, 'utf8')
-        if (desc.format === 'toml') {
-          installed = hasTomlMetisSection(raw)
-        } else if (raw.trim()) {
-          const parsed = JSON.parse(raw) as Record<string, unknown>
-          const map = parsed[desc.rootKey]
-          installed = Boolean(map && typeof map === 'object' && !Array.isArray(map) && METIS_SERVER_KEY in map)
-        }
+        const entry = readMetisEntry(desc, await readFile(configPath, 'utf8'))
+        installed = entry !== null
+        outdated = Boolean(
+          entry && current && (entry.url !== current.url || entry.authorization !== `Bearer ${current.bearerToken}`)
+        )
       } catch {
         detail = 'Config file could not be parsed'
       }
@@ -228,6 +301,7 @@ export async function detectMcpClients(partialEnv?: Partial<InstallerEnv>): Prom
       label: desc.label,
       detected: parentPresent,
       installed,
+      ...(outdated ? { outdated } : {}),
       configPath,
       ...(detail ? { detail } : {})
     })

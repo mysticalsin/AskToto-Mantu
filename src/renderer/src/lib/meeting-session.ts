@@ -15,6 +15,8 @@
  * - `handed-off`: a reset of a running meeting (which keeps its id), or quit, saves it from its own stop callback. A reset
  *   during a Stop's drain only leaves the page.
  *
+ * `keep` brings back a meeting an objection stopped and the person then kept: it is owed what any Stop is owed.
+ *
  * `epoch` is a generation: it moves on every meeting boundary (start, Stop, hand-off). A screen ask records it
  * before awaiting the capture and drops its result when it moved, so it never lands in a recap or another meeting.
  */
@@ -34,6 +36,7 @@ export type MeetingSessionEvent =
   | 'leave' // the view moved off Review
   | 'hand-off' // reset, New meeting or quit takes over the save
   | 'drained' // listening turned false
+  | 'keep' // a meeting stopped by a heard objection is kept after all
 
 export const IDLE_SESSION: MeetingSession = { phase: 'idle', epoch: 0 }
 
@@ -60,6 +63,8 @@ export function meetingSessionNext(session: MeetingSession, event: MeetingSessio
       return session.phase === 'live'
         ? { phase: 'stopping', recap: 'handed-off', epoch: epoch + 1 }
         : { ...session, epoch: epoch + 1 } // idle or retired: nothing to hand off, but a boundary all the same
+    case 'keep':
+      return { phase: 'stopping', recap: 'armed', epoch: epoch + 1 }
     case 'drained':
       if (session.phase !== 'stopping') return session
       return session.recap === 'armed' ? { phase: 'review', epoch } : { phase: 'retired', epoch }

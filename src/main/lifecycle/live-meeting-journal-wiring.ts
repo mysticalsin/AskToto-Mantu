@@ -152,7 +152,8 @@ export function bootstrapLiveMeetingJournal(deps: LiveMeetingJournalWiringDeps):
       keys,
       readsAllowed: () => liveMeetingJournalAllowed(deps.readSettings(), policyInstalled()),
       currentOwnerKey: deps.currentOwnerKey,
-      closeSession: (startedAt) => journal.close(startedAt),
+      // Recovery closes a session only to seal or purge its journal: that meeting never gets one again.
+      closeSession: (startedAt) => journal.end(startedAt),
       journalIdsFor: (startedAt) => journal.journalIdsFor(startedAt),
       liveJournalIds: () => journal.activeJournalIds(),
       audit: deps.auditRecovery

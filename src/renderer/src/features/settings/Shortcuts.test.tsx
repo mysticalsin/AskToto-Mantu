@@ -83,6 +83,11 @@ describe('recording a shortcut', () => {
     expect(host.textContent).toContain('ordinary typing')
     expect(patch).not.toHaveBeenCalled()
     expect(labelled('Open settings shortcut')).not.toBeNull()
+
+    // A later key that makes no shortcut by itself must not leave the sentence about Shift standing.
+    await act(async () => labelled('Open settings shortcut')!.press('g', { code: 'KeyG' }))
+    expect(host.textContent).not.toContain('ordinary typing')
+    expect(patch).not.toHaveBeenCalled()
     await act(async () => root.unmount())
   })
 })

@@ -12,6 +12,10 @@ The reminder comes up for three seconds at every start. People who record every 
 | "Objection? Stop" | It exists only on the reminder and goes with it. An objection said aloud or written in the Teams chat still stops Métis, and so does Stop in the bar. |
 | Way back | Settings, Privacy, "Show the listening reminder". |
 | After an objection | It comes up once more at the next start. |
+| "Recording stopped" after an objection | It shows at the press or at the heard sentence, not when the transcript is finished. Nothing on screen promises a save. The two choices of a heard objection come when the transcript is complete. |
+| Button or chat objection | The recording is thrown away at the press. What was not transcribed yet is not transcribed, and nothing is recovered later. |
+| "Keep, it was not about the recording" | The meeting is an ordinary stopped one: saved, the summary asked for, the same page as after Stop (without an AI it says to connect one). |
+| Disregard while the transcript is finishing | The same: the rest is not transcribed, and the meeting does not come back at the next start. |
 | Company | `requireConsentIndicator` locked in the policy: no button, the switch is fixed. |
 
 Turning the switch off used to mean "once a day". Now it means off.

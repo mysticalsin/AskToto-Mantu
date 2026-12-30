@@ -3,6 +3,7 @@ import {
   CONVERSATION_LIMIT_PER_OWNER,
   CONVERSATION_RECENT_RUNS,
   CONVERSATION_TURN_LIMIT,
+  ConversationIdSchema,
   DRAFT_TTL_MS,
   DraftGetRequestSchema,
   DraftSetRequestSchema,
@@ -40,6 +41,7 @@ export type ConversationAuditPhase =
   | 'linked'
   | 'draft-saved'
   | 'draft-expired'
+  | 'removed'
   | 'refused'
 
 export interface ConversationServiceDeps {
@@ -58,6 +60,8 @@ export interface ConversationServiceDeps {
   meetings(): Promise<readonly string[] | null>
   /** The remote (Dust) conversation epoch, whether one is held, and its time to live. */
   remote(): { epoch: number; active: boolean; ttlMs: number }
+  /** Drops the workspace rows of a removed conversation. Best effort: they hold no text. */
+  forgetRows?(scope: SealedScope, conversationId: string): Promise<unknown>
   /** Outcome tokens and counts only: never a turn, a draft, an id, an assistant name or a meeting file. */
   audit?(phase: ConversationAuditPhase, detail: { reason?: string; count?: number }): void
 }
@@ -70,6 +74,8 @@ export interface ConversationService {
   draftGet(input: unknown): Promise<DraftGetResult>
   draftSet(input: unknown): Promise<EmptyResult>
   setAnchor(input: unknown): Promise<EmptyResult>
+  /** Main only: erases one conversation of the caller. Succeeds too when there is nothing left of it. */
+  remove(conversationId: unknown): Promise<EmptyResult>
 }
 
 type Refusal = ConversationRefusal['reason']
@@ -489,6 +495,49 @@ export function createConversationService(deps: ConversationServiceDeps): Conver
           scope
         )
         return tx.ok ? { ok: true } : fromTx(tx.reason)
+      }),
+
+    remove: (input) =>
+      whenInScope(async () => {
+        const scope = deps.scope()
+        if (scope === null) return refuse('signed-out')
+        const parsed = ConversationIdSchema.safeParse(input)
+        if (!parsed.success) return refuse('invalid')
+        const id = parsed.data
+        // The record goes first: from that write on nothing lists, reads or copies the conversation, so a crash
+        // before the turn file is gone brings nothing back, and asking again removes the file.
+        const tx = await deps.store.index.transact((doc, s) => {
+          const gone = doc.conversations.filter(mine(s)).find((r) => r.id === id)
+          if (!gone) return { commit: false, value: false }
+          // A chain closes over the removed one: the others stay as they were.
+          const conversations = doc.conversations
+            .filter((r) => r !== gone)
+            .map((r) =>
+              mine(s)(r)
+                ? {
+                    ...r,
+                    linkedFrom: r.linkedFrom === id ? gone.linkedFrom : r.linkedFrom,
+                    supersededBy: r.supersededBy === id ? gone.supersededBy : r.supersededBy
+                  }
+                : r
+            )
+          const drafts = doc.drafts.filter((d) => !(mine(s)(d) && d.conversationId === id))
+          return { commit: true, doc: { ...doc, conversations, drafts }, value: true }
+        }, scope)
+        if (!tx.ok) return fromTx(tx.reason)
+        if (!tx.value) {
+          // No record of the caller's: only a turn file that opens as theirs (or none) may go.
+          const owned = await deps.store.turns.transact(() => ({ commit: false, value: null }), scope, id)
+          if (!owned.ok) return fromTx(owned.reason)
+        }
+        try {
+          await deps.store.removeTurns(scope, id)
+        } catch {
+          return refuse('unavailable')
+        }
+        await deps.forgetRows?.(scope, id)
+        audit('removed')
+        return { ok: true }
       })
   }
 }

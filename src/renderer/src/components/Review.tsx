@@ -50,6 +50,7 @@ import { ReviewHeader } from './review/ReviewHeader'
 import { LastQuestion, SECTION_LABEL, type AskedQuestion } from './review/LastQuestion'
 import { SaveFailedNotice } from './review/save-failed'
 import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
+import { followupMailFields } from './review/recap-email'
 import {
   crmPushDone,
   crmPushKey,
@@ -328,7 +329,7 @@ export const Review = memo(function Review({
   const recapText = withSavedOwners(shownRecap, savedRecap) // owners the file gained once the voices were named
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
-  const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting)
+  const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting, !!savedPath)
   const coldCallShowsEmpty =
     modeBlockSelected(mode, 'cold-call') &&
     !!coldCall &&
@@ -551,7 +552,7 @@ export const Review = memo(function Review({
   const [followupCopied, flashFollowupCopied] = useFlash(1500)
   const [outlookDraftLocalError, setOutlookDraftLocalError] = useState<string | null>(null)
   const outlookDraftIntentSnapshot = useMemo(
-    () => outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: followupText }),
+    () => outlookDraftIntent(outlookDraftMeeting, followupMailFields(followupText, outlookDraftSubject)),
     [outlookDraftMeeting, outlookDraftSubject, followupText]
   )
   const outlookDraftSession = useSyncExternalStore(
@@ -570,7 +571,7 @@ export const Review = memo(function Review({
   useEffect(() => {
     if (followupDraft?.text != null && !followupEdited) {
       const next = followupDraft.text
-      const nextIntent = outlookDraftIntent(outlookDraftMeeting, { subject: outlookDraftSubject, body: next })
+      const nextIntent = outlookDraftIntent(outlookDraftMeeting, followupMailFields(next, outlookDraftSubject))
       if (outlookDraftLifecycle.select(nextIntent)) setOutlookDraftLocalError(null)
       setFollowupText(next)
     }
@@ -864,7 +865,7 @@ export const Review = memo(function Review({
 
   const copyFollowup = (): void => {
     navigator.clipboard
-      .writeText(followupText)
+      .writeText(followupMailFields(followupText, outlookDraftSubject).body)
       .then(() => {
         flashFollowupCopied()
       })
@@ -1382,10 +1383,8 @@ export const Review = memo(function Review({
                 value={followupText}
                 onChange={(e) => {
                   const next = e.target.value
-                  const nextIntent = outlookDraftIntent(outlookDraftMeeting, {
-                    subject: outlookDraftSubject,
-                    body: next
-                  })
+                  const fields = followupMailFields(next, outlookDraftSubject)
+                  const nextIntent = outlookDraftIntent(outlookDraftMeeting, fields)
                   if (outlookDraftLifecycle.select(nextIntent)) setOutlookDraftLocalError(null)
                   setFollowupEdited(true)
                   setFollowupText(next)
@@ -1400,7 +1399,7 @@ export const Review = memo(function Review({
                   {followupCopied ? 'Copied' : 'Copy'}
                 </TextButton>
                 <TextButton
-                  onClick={() => void followupMail.open({ subject: outlookDraftSubject, body: followupText })}
+                  onClick={() => void followupMail.open(followupMailFields(followupText, outlookDraftSubject))}
                   disabled={!followupText}
                 >
                   <Mail size={11} /> Open in Mail

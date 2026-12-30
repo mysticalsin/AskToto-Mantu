@@ -690,7 +690,7 @@ export async function saveDraftTranscript(
   try {
     const started = liveStartedAt.data
     // A finished meeting stays finished across folder changes: a late tick writes no draft into the new folder.
-    if (isDraftMeetingFinalized(started) || (summaryOnly && !hasOwnWords(started))) return { status: 'disabled' }
+    if (isDraftMeetingFinalized(started) || (summaryOnly && !hasOwnWords(started, m))) return { status: 'disabled' }
     const file = join(resolveMeetingsFolder(settings), draftFilename(started, stamp(started)))
     // Register synchronously before the first await so completed-save cleanup sees this operation.
     finishWrite = trackDraftWrite(file, started) ?? undefined

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { saveMeeting, saveDraftTranscript } from './transcripts'
-import { resetMeetingMarks, setMeetingNotes } from './features/meetings/meeting-marks-store'
+import { resetMeetingMarks, setMeetingMark, setMeetingNotes } from './features/meetings/meeting-marks-store'
 import type { SaveMeeting, Settings } from '@shared/ipc'
 
 vi.mock('electron')
@@ -65,6 +65,23 @@ describe('enterprise-live summary-only saveMeeting', () => {
     expect(md).toContain('## Full transcript')
     expect(md).toContain('SECRET_VERBATIM_SHOULD_NOT_PERSIST')
     expect(md).not.toContain('retention: summary-only')
+  })
+
+  it('keeps bare marked moments in the draft of a meeting in which speech was transcribed, and only then', async () => {
+    const settings = {
+      meetingsFolder: dir,
+      autoSaveTranscripts: true,
+      encryptTranscripts: false,
+      enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: true }
+    } as Settings
+    // A meeting of its own: Métis remembers per meeting that a draft of the person's own words was written.
+    const spoken = { ...meeting(), startedAt: Date.parse('2026-09-13T21:00:00Z') }
+    setMeetingMark(spoken.startedAt, { t: spoken.startedAt + 5000, note: '' })
+    expect(await saveDraftTranscript(settings, { ...spoken, lines: [] })).toEqual({ status: 'disabled' })
+    expect(await saveDraftTranscript(settings, spoken)).toEqual({ status: 'saved' })
+    const draft = readFileSync(join(dir, readdirSync(dir)[0]), 'utf8')
+    expect(draft).toContain('## Marked moments')
+    expect(draft).not.toContain('SECRET_VERBATIM_SHOULD_NOT_PERSIST')
   })
 
   it.each([

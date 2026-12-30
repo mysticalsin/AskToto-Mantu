@@ -13,6 +13,7 @@ import type {
   ProvenantField
 } from '@shared/brain'
 import { RENDERABLE_PROVENANCE_STATES } from '@shared/brain'
+import { byMeetingDate, latestMeeting } from '@shared/latest'
 import {
   readBrainEntitySnapshot,
   readBrainEntityFingerprint,
@@ -30,7 +31,8 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
-import { NEWEST_MAY_BE_MISSING, citeTitle, meetingNotesLines, newestForQuestion } from './meeting-notes'
+import { ASKED_MAY_BE_MISSING, citeTitle, meetingNotesLines, newestForQuestion } from './meeting-notes'
+import { slugInText, tokenString } from './name-in-text'
 import type { AskedWords } from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory, seeAgendaMemory } from './agenda-memory'
@@ -58,29 +60,6 @@ const MAX_PEOPLE = 6
 const MAX_ACCOUNTS = 4
 const MAX_DEALS = 4
 
-/** Same normalization as slugify (store.ts), but yields space-joined tokens for boundary-safe matching. */
-function tokenString(text: string): string {
-  const norm = text
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-  return norm ? ` ${norm} ` : ''
-}
-
-/**
- * Does the entity slug appear as a whole-token run in the question? `slug` is hyphen-joined name tokens
- * (from slugify); we rebuild the spaced form and test for it inside the space-padded haystack, so
- * "maria-silva" matches "...spoke to maria silva about..." but not a substring like "-sap-" inside
- * "disappear". Ultra-short single tokens (<4 chars, no space) are skipped — they false-match common words.
- */
-function slugInText(slug: string, haystack: string): boolean {
-  const spaced = slug.replace(/-/g, ' ')
-  if (spaced.length < 4 && !spaced.includes(' ')) return false
-  return haystack.includes(` ${spaced} `)
-}
-
 type EntityKind = 'person' | 'account' | 'deal'
 
 /** Invalidate Receipt Mode's match-key cache for one entity kind after a writer lands. */
@@ -104,12 +83,6 @@ function cite(ref: MeetingRef | undefined): string {
   if (!ref) return ''
   const title = citeTitle(ref)
   return ref.date ? `"${title}" (${ref.date})` : `"${title}"`
-}
-
-function latestMeeting(meetings: MeetingRef[]): MeetingRef | undefined {
-  if (meetings.length === 0) return undefined
-  // Refs are appended in ingest order; the last with a date is the most recent seen. Fall back to last.
-  return [...meetings].reverse().find((m) => m.date) ?? meetings[meetings.length - 1]
 }
 
 function formatPerson(p: PersonEntity): string {
@@ -139,8 +112,8 @@ function formatAccount(a: AccountEntity): string {
   const recent = latestMeeting(a.meetings)
   const head = `- ${a.name}${tags ? ` (${tags})` : ''}: ${a.meetings.length} meeting${a.meetings.length === 1 ? '' : 's'}`
   const parts = [recent ? `${head}, most recent ${cite(recent)}.` : `${head}.`]
-  const loss = a.loss_reasons[a.loss_reasons.length - 1]
-  const win = a.win_reasons[a.win_reasons.length - 1]
+  const loss = byMeetingDate(a.loss_reasons, a.meetings).at(-1)
+  const win = byMeetingDate(a.win_reasons, a.meetings).at(-1)
   if (loss) parts.push(`Risk: ${loss.statement} [${loss.meeting}].`)
   if (win) parts.push(`Strength: ${win.statement} [${win.meeting}].`)
   return parts.join(' ')
@@ -168,7 +141,11 @@ function renderableField<T>(field: ProvenantField<T> | undefined): ProvenantFiel
 }
 
 /** The latest remarks that are neither praise nor objection: what was asked for lives only here. */
-const remarks = (d: DealEntity): DealEntity['signals'] => d.signals.filter((x) => x.kind === 'neutral').slice(-3)
+const remarks = (d: DealEntity): DealEntity['signals'] =>
+  byMeetingDate(
+    d.signals.filter((x) => x.kind === 'neutral'),
+    d.meetings
+  ).slice(-3)
 
 /** Task MI-4 render gate: an amount/close_date is emitted ONLY once a human has verified/pinned/edited
  *  it — the same invariant BrainRecordPage's moneyFieldMode enforces. An
@@ -533,8 +510,8 @@ export async function buildBrainContextWithSources(
       addRenderedFieldSource(a.sector_provenance)
       const recent = latestMeeting(a.meetings)
       if (recent) addSource('meeting', recent.file || recent.title, recent.date)
-      const loss = a.loss_reasons[a.loss_reasons.length - 1]
-      const win = a.win_reasons[a.win_reasons.length - 1]
+      const loss = byMeetingDate(a.loss_reasons, a.meetings).at(-1)
+      const win = byMeetingDate(a.win_reasons, a.meetings).at(-1)
       if (loss) addSource('meeting', loss.meeting)
       if (win) addSource('meeting', win.meeting)
     }
@@ -581,22 +558,30 @@ export async function buildBrainContextWithSources(
     undoIfOverflow(mark)
   }
 
+  let namedMeeting = false
   // What was agreed lives in the saved summaries. Only a typed or screen ask reads them (the coach has its own lines).
   if (maxChars !== undefined && maxChars > SUGGEST_BRAIN_BUDGET_CHARS) {
-    const newest = await newestForQuestion(s, ingestionReceipts, asked, {
+    const {
+      notes: newest,
+      named,
+      caveat
+    } = await newestForQuestion(s, ingestionReceipts, asked, {
       names: (words) => [personKeys, accountKeys, dealKeys].some((k) => matchedSlugs(k, tokenString(words)).length > 0),
+      theirs: new Set(sourceOwners.keys()),
       confidential: async () => (confidentialSet ??= await readConfidentialMeetingsMemo(s))
     })
     const refs = [...sourceOwners.values()]
       .flat()
       .filter((r) => sourceReferences.some((x) => x.source === r.file) && !newest.some((n) => n.ref.file === r.file))
-    lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)))
+    // A meeting the question named comes first; the newest of the named entities fill what is left of the three.
+    lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)).slice(0, Math.max(0, 3 - newest.length)))
     for (const { ref } of newest) {
       if (!sourceOwners.has(ref.file)) sourceOwners.set(ref.file, [ref])
       addSource('meeting', ref.file, ref.date)
     }
     const shown = newest.filter(({ ref }) => sourceReferences.some((source) => source.source === ref.file))
-    if (shown.length) lines.unshift(NEWEST_MAY_BE_MISSING, ...shown.map((note) => note.line))
+    namedMeeting = named
+    if (shown.length || named) lines.unshift(caveat, ...shown.map((note) => note.line))
   }
 
   // Encrypted past agenda memory (attendees, emails, dates, covered topics), for Ask/Receipt Mode and Live Coach.
@@ -743,6 +728,12 @@ export async function buildBrainContextWithSources(
     } catch {
       // Strictly additive: never degrade core brain recall if Hindsight or ontology query is unavailable.
     }
+  }
+
+  // A named meeting with nothing to prove: only the fixed sentence goes out, so no answer may claim it never was.
+  if (namedMeeting && !sourceReferences.length && !recordFingerprints.length) {
+    const only = { sourceReferences, sourceReferencesComplete, recordFingerprints, recordFingerprintsComplete }
+    return { block: ASKED_MAY_BE_MISSING, matched: true, ...only, recallStatus: 'ok' }
   }
 
   if (lines.length === 0) {

@@ -120,6 +120,49 @@ describe('CommandsSection selective close behavior', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('marks the Start listening row as a click that may start listening, never Stop listening', () => {
+    const settings = makeSettings()
+    const row = (listening: boolean) => {
+      mounted?.unmount()
+      mounted = mountComponent(CommandsSection, {
+        settings,
+        patch: async () => settings,
+        listening,
+        onJumpTab: vi.fn(),
+        onToggleListen: vi.fn()
+      })
+      return mounted.one((el) => el.props['data-command-id'] === 'toggle-listen', 'toggle-listen')
+    }
+    expect(row(false).props['data-metis-meeting-start']).toBe('')
+    expect(row(true).props['data-metis-meeting-start']).toBeUndefined()
+  })
+
+  it('leaves Return on Start listening to a click on the marked row, which alone may start listening', async () => {
+    const onToggleListen = vi.fn()
+    const settings = makeSettings()
+    mounted = mountComponent(CommandsSection, {
+      settings,
+      patch: async () => settings,
+      onJumpTab: vi.fn(),
+      onToggleListen
+    })
+    const search = () => mounted!.one((el) => el.type === 'input', 'search box')
+    search().props.onChange({ target: { value: 'start listening' } })
+    await mounted.settle()
+    const row = mounted.one((el) => el.props['data-command-id'] === 'toggle-listen', 'toggle-listen')
+    expect(row.props['aria-selected']).toBe(true)
+
+    const focus = vi.fn()
+    const preventDefault = vi.fn()
+    const querySelector = vi.fn(() => ({ focus }))
+    search().props.onKeyDown({ key: 'Enter', preventDefault, currentTarget: { closest: () => ({ querySelector }) } })
+
+    expect(querySelector).toHaveBeenCalledWith('[data-command-id="toggle-listen"]')
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(preventDefault).not.toHaveBeenCalled()
+    expect(onToggleListen).not.toHaveBeenCalled()
+  })
+
   it('forwards managed notices through onJumpTab(target, notice)', () => {
     const onJumpTab = vi.fn()
     const onClose = vi.fn()

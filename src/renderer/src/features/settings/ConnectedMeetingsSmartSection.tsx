@@ -67,17 +67,21 @@ export function ConnectedMeetingsSmartSection(): JSX.Element {
           setConfigError('Could not save that change. Try again.')
         }
       }}
+      // A refusal is thrown on, so the section can say that nothing changed.
       onSelectTemplate={async (id) => {
-        await window.toto?.meetingWorkflows?.setDefaultRecapTemplate(id).catch(() => null)
+        const raw = await window.toto?.meetingWorkflows?.setDefaultRecapTemplate(id)
         await refresh()
+        if (!(raw as { ok?: boolean } | undefined)?.ok) throw new Error('template not chosen')
       }}
       onSaveTemplate={async (input: SaveRecapTemplateInput) => {
-        await window.toto?.meetingWorkflows?.saveRecapTemplate(input).catch(() => null)
+        const saved = await window.toto?.meetingWorkflows?.saveRecapTemplate(input)
+        if (!saved) throw new Error('template not saved')
         await refresh()
       }}
       onDeleteTemplate={async (id) => {
-        await window.toto?.meetingWorkflows?.deleteRecapTemplate(id).catch(() => null)
+        const result = await window.toto?.meetingWorkflows?.deleteRecapTemplate(id)
         await refresh()
+        if (!result?.ok) throw new Error('template not deleted')
       }}
     />
   )

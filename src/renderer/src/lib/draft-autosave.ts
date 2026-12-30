@@ -52,8 +52,8 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
       named = startedAt
     }
     const lines = options.getLines()
-    // Notes with no transcript line are written too: they are the person's own words.
-    if (!lines.length && !meetingNotes.get().notes.length && notedOnly !== startedAt) return
+    // Notes and marked words with no transcript line are written too: they are the person's own words.
+    if (!lines.length && !meetingNotes.hasOwnWords(startedAt) && notedOnly !== startedAt) return
     if (!lines.length) notedOnly = startedAt
     if (written) {
       if (inFlightStartedAt === startedAt) {

@@ -87,6 +87,12 @@ export function stopBannerError(
   return error
 }
 
+/**
+ * Why a Stop differs from an ordinary one. 'discard': the meeting is thrown away, so nobody waits for its words.
+ * 'objected': a participant may have objected, so the words are finished but no save is promised.
+ */
+export type StopEnd = 'discard' | 'objected'
+
 export interface StopDrainOperation {
   epoch: number
   requestId: string
@@ -96,8 +102,9 @@ export interface StopDrainOperation {
   ackTimer: ReturnType<typeof setTimeout> | null
   flushIncomplete: boolean
   drainIncomplete: boolean
-  /** A new Start asked to stop waiting for the model. */
+  /** A new Start asked to stop waiting for the model, or the meeting is thrown away. */
   giveUp?: boolean
+  end?: StopEnd
   missingSamples?: number
   modelFailed?: boolean
   beginDrain: () => void
