@@ -248,6 +248,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - A damaged corrections file is said in a plain sentence that leads to "Reset corrections lock".
 
+- In Relationships, groups shown together have different colours, as long as there are at most ten.
+
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
 app, and a [threat model](security/THREAT-MODEL.md).

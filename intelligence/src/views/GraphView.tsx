@@ -20,9 +20,6 @@ const COMMUNITY_PALETTE = [
   '#4E79A7', '#F28E2B', '#59A14F', '#E15759', '#76B7B2',
   '#EDC948', '#B07AA1', '#FF9DA7', '#9C755F', '#BAB0AC',
 ]
-function communityColor(id: number): string {
-  return COMMUNITY_PALETTE[id % COMMUNITY_PALETTE.length]
-}
 
 const TYPE_SIZE: Record<GraphNode['type'], number> = {
   account: 34,
@@ -50,8 +47,7 @@ function nodeOpacity(n: GraphNode): number {
   return n.freshness ? FRESHNESS_OPACITY[n.freshness] : 1
 }
 
-function buildNodeItem(n: GraphNode) {
-  const fill = communityColor(n.community_id)
+function buildNodeItem(n: GraphNode, fill: string) {
   const ring = n.type === 'deal' && n.win_likelihood_band ? bandColor[n.win_likelihood_band] : fill
   const quiet = n.days_quiet !== undefined ? ` · quiet ${n.days_quiet}d` : ''
   return {
@@ -181,6 +177,8 @@ export function GraphView({ data }: Props) {
     }
     return Array.from(m.entries()).sort((a, b) => a[0] - b[0])
   }, [graph.nodes])
+  // By a group's place among those shown, not by its id: two share a colour only when the colours run out.
+  const communityColor = (id: number): string => COMMUNITY_PALETTE[communityGroups.findIndex(([g]) => g === id) % COMMUNITY_PALETTE.length]
 
   const relationshipRisk = useMemo(
     () => graph.nodes.filter((n) => n.single_threaded || n.unmapped),
@@ -235,7 +233,7 @@ export function GraphView({ data }: Props) {
   useEffect(() => {
     if (!containerRef.current) return
 
-    const nodesDs = new DataSet(graph.nodes.map(buildNodeItem))
+    const nodesDs = new DataSet(graph.nodes.map((n) => buildNodeItem(n, communityColor(n.community_id))))
     nodesDsRef.current = nodesDs
 
     const freshnessById = new Map(graph.nodes.map((n) => [n.id, n.freshness]))
@@ -316,7 +314,7 @@ export function GraphView({ data }: Props) {
     const existingNodeIds = new Set(nodesDs.getIds() as string[])
     const existingEdgeIds = new Set(edgesDs.getIds() as string[])
 
-    const desiredNodes = graph.nodes.map(buildNodeItem)
+    const desiredNodes = graph.nodes.map((n) => buildNodeItem(n, communityColor(n.community_id)))
     const desiredNodeIds = new Set(desiredNodes.map((n) => n.id))
     const staleNodeIds = (nodesDs.getIds() as string[]).filter((id) => !desiredNodeIds.has(id))
     if (staleNodeIds.length > 0) nodesDs.remove(staleNodeIds)
