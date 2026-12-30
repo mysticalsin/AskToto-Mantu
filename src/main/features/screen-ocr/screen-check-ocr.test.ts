@@ -15,10 +15,24 @@ describe('screenCheckFromOcr', () => {
     expect(JSON.stringify(result)).not.toContain(FRAME)
   })
 
+  it('quotes the words on the screen, not the header and position tags written for a model', async () => {
+    const read = async () =>
+      "Text visible on the user's screen (on-device OCR, may contain small misreads). Blocks are in reading order.\n" +
+      '[2-30%, 3-6%] # Quarterly board\n[2-60%, 10-20%]\nOpen items | 4\n[…]\n' +
+      'Pictures on screen:\n[50-90%, 30-80%] picture, chart or video (not described)'
+    const result = await screenCheckFromOcr(FRAME, read)
+    expect(result.text).toBe('VISION_OK Quarterly board Open items | 4')
+  })
+
   it('fails closed when the reader returns nothing, blanks, or throws', async () => {
-    for (const read of [async () => null, async () => '   ', async () => NO_SCREEN_TEXT_MESSAGE, async () => {
-      throw new Error('helper down')
-    }]) {
+    for (const read of [
+      async () => null,
+      async () => '   ',
+      async () => NO_SCREEN_TEXT_MESSAGE,
+      async () => {
+        throw new Error('helper down')
+      }
+    ]) {
       const result = await screenCheckFromOcr(FRAME, read)
       expect(result.text).toBe('')
       expect(result.label).toBe('On-device OCR')

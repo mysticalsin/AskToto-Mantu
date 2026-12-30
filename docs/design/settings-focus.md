@@ -80,6 +80,11 @@ same line that names a collision.
 The app gets device names only while it holds a capture. The list is read again while the level meter holds the
 microphone, and before "Show device names" gives its capture back.
 
+### Screen capture check
+
+The second check is an on-device read. The card, the button ("Check again on this device") and the result say so,
+and the quoted words are the ones on the screen.
+
 ## Tokens and type
 
 Only existing tokens (`var(--cl-*)`, `var(--color-ink-3)`) and the MF-48 sizes (`11px`, `12px`, `13px`). No new
