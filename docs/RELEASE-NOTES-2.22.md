@@ -99,6 +99,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   and appearance controls.
 - Settings search finds every section title and the usual actions, such as deleting everything, exporting your data,
   importing existing history or finding the job description and CV fields.
+- The receipt after "Erase my Métis data" says that settings, your profile and CV and your context documents stay, and
+  where to remove them.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

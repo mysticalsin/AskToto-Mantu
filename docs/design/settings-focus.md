@@ -99,6 +99,11 @@ the header. A picker that is dimmed because it is saving carries none.
 Every section title and usual action is a keyword of the page that shows it; `settings-tabs.test.ts` fails when a new
 `<Section title>` has none.
 
+### Erase receipt
+
+The line for what is kept names settings, the profile and CV and the context documents, and the pages (Account, Live
+assistance) where they are removed.
+
 ## Tokens and type
 
 Only existing tokens (`var(--cl-*)`, `var(--color-ink-3)`) and the MF-48 sizes (`11px`, `12px`, `13px`). No new

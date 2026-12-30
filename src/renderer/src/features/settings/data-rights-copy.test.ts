@@ -9,6 +9,7 @@ import {
   signedOutEraseAudit,
   signedOutEraseConfirmation
 } from './data-rights-copy'
+import { TABS } from './settings-tabs'
 
 const preview = (meetings?: number): Extract<PreviewResult, { ok: true }> => ({
   ok: true,
@@ -41,6 +42,17 @@ describe('data rights copy (G82)', () => {
 
   it('the owner-changed code has plain text', () => {
     expect(exceptionText('owner-changed')).not.toBe('Not removed.')
+  })
+
+  it('says what an erase keeps and names pages that exist in Settings to remove it', () => {
+    const settings = DATA_STORES.find((entry) => entry.id === 'settings')
+    const text = exceptionText(settings?.reason ?? '')
+    for (const kept of ['Settings', 'profile', 'CV', 'context documents']) expect(text).toContain(kept)
+    expect(text).not.toContain('Reset')
+    for (const page of ['Account', 'Live assistance']) {
+      expect(TABS.map((tab) => tab.label)).toContain(page)
+      expect(text).toContain(page)
+    }
   })
 
   it('a receipt summary de-duplicates notes and says how many failed', () => {
