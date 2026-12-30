@@ -69,7 +69,10 @@ const accessOf = (ref: PartitionRef): MemoryAccess => ({
   legacy: ref.legacy
 })
 
-export function createMemoryPartitions(deps: MemoryPartitionsDeps): MemoryPartitions {
+/** What main starts. `forget`: the profile recovery put the ledger away, so nothing read from it holds any longer. */
+export type MainMemoryPartitions = MemoryPartitions & { forget(): Promise<void> }
+
+export function createMemoryPartitions(deps: MemoryPartitionsDeps): MainMemoryPartitions {
   const now = deps.now ?? Date.now
   const listeners = new Set<(change: MemoryPartitionChange) => void>()
   let ledger: PartitionLedger | null = null
@@ -219,6 +222,17 @@ export function createMemoryPartitions(deps: MemoryPartitionsDeps): MemoryPartit
       }
     },
     activate,
+    forget() {
+      // After whatever is still reading the ledger that is gone.
+      const forgotten = queue.then(() => {
+        ledger = null
+        hint = null
+        failedKey = null
+        setActive(null)
+      })
+      queue = forgotten
+      return forgotten
+    },
     onChange(listener) {
       listeners.add(listener)
       return () => {

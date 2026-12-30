@@ -128,13 +128,7 @@ describe('G20: the lifecycle matrix', () => {
 
   it('sign-out clears what is bound to the signed-in identity and what left the encrypted store, and nothing else', () => {
     expect(byTrigger('signOut', 'clear').sort()).toEqual(
-      [
-        'auth-session',
-        'custom-mcp-secret',
-        'legacy-google-session',
-        'msal-cache',
-        'speech-auth-lease'
-      ].sort()
+      ['auth-session', 'custom-mcp-secret', 'legacy-google-session', 'msal-cache', 'speech-auth-lease'].sort()
     )
     expect(byTrigger('signOut', 'archive')).toEqual([])
   })
@@ -162,9 +156,8 @@ describe('G20: the lifecycle matrix', () => {
     for (const entry of CREDENTIAL_INVENTORY) {
       const action = entry.cleanup.reset
       if (entry.holder.kind === 'keystore-file' || entry.holder.kind === 'encrypted-settings') {
-        // The owner-key salt stays with the user's own journals; everything else moves into the recovery folder.
-        if (entry.id === 'owner-key-salt') expect(action, entry.id).toBe('keep')
-        else expect(action, entry.id).toBe('archive')
+        // Also the owner-key salt: what was saved under it goes into the recovery folder with it.
+        expect(action, entry.id).toBe('archive')
       }
       if (entry.holder.kind === 'os-keychain' || entry.holder.kind === 'memory') expect(action, entry.id).toBe('clear')
     }

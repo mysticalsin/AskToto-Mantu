@@ -47,7 +47,7 @@ personal settings are still locked":
 - **Later**: Métis listens and answers, but your chats, memory and personal settings stay locked, and changes to those
   settings are not saved. It asks again at the next start.
 
-A Mac that never ran 2.21 sees neither question.
+A Mac that never ran 2.21 or an earlier version sees neither question.
 
 ## Build Installers Locally
 

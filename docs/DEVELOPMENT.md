@@ -79,8 +79,10 @@ verified read-back, and falls back to the file if the Keychain fails. `ASKTOTO_L
 (operator, QA, tests) keeps the pure file keystore and never calls `security`. The identity key
 (`identity/owner-key-salt.v1`, from which the keys of saved chats and memory are derived) is sealed with that master key
 too, so nothing in a packaged Mac start calls `safeStorage`. One that 2.21 sealed with `safeStorage` is opened once, after
-the window shows and the person agreed (`src/main/lifecycle/earlier-owner-key.ts`). The profile recovery moves the master
-key away, so it keeps the identity key out of it (`keepOwnerKeySalt`), or makes a new one where the old cannot be opened. Rolling back to a pre-2.12 build after migration shows profile recovery; re-upgrading restores access (the key is still in the Keychain), and a recovery done meanwhile is kept by the file-wins rule: a differing 32-byte `secret-key.bin` is newer than the Keychain item, so the stale item is archived under `.metis-recovery-stale-*`, deleted, and the file is migrated. Settings/keys live under `app.getPath('userData')`
+the window shows and the person agreed (`src/main/lifecycle/earlier-owner-key.ts`). The profile recovery ("Create new local
+profile", `src/main/lifecycle/profile-recovery.ts`) moves the master key into a recovery folder together with everything that
+only it opens: settings, credentials, each store the inventory marks as always encrypted, and the identity key. The new
+profile gets its own. It does not begin while the Keychain gives no answer, because the key may still be there. Rolling back to a pre-2.12 build after migration shows profile recovery; re-upgrading restores access (the key is still in the Keychain), and a recovery done meanwhile is kept by the file-wins rule: a differing 32-byte `secret-key.bin` is newer than the Keychain item, so the stale item is archived under `.metis-recovery-stale-*`, deleted, and the file is migrated. Settings/keys live under `app.getPath('userData')`
 (`src/main/store.ts`), encrypted with a versioned marker: `ATKENC2` (current, AES-GCM file backend),
 `ATKENC1` (legacy `safeStorage`, migrated to `ATKENC2` on next write when running the file backend), or
 unmarked legacy plaintext (migrated on next write). `app.getPath('userData')` resolves from the app name

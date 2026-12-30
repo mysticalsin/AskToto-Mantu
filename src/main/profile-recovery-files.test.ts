@@ -1,5 +1,7 @@
+import type { Dirent } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isEncryptedProfileFileName, isProfileRecoveryFileName } from './profile-recovery-files'
+import { isEncryptedProfileFileName, isProfileRecoveryFileName, lockedProfileEntries } from './profile-recovery-files'
 
 describe('profile recovery file names', () => {
   it('settings.json.recovered is recognised, so the archive carries the recovery copy with the old key', () => {
@@ -29,6 +31,48 @@ describe('profile recovery file names', () => {
     for (const name of ['settings.json', 'settings.json.recovered', 'secret-key.bin', 'key-x.bin.tmp', 'notes.txt']) {
       expect(isEncryptedProfileFileName(name), name).toBe(false)
     }
+  })
+})
+
+describe('everything of a locked profile', () => {
+  const entry = (name: string): Dirent =>
+    ({ name: name.replace(/\/$/, ''), isFile: () => !name.endsWith('/') }) as Dirent
+  const folder =
+    (root: string[], identity: string[] = []) =>
+    (path: string) =>
+      (path === '' ? root : path === 'identity' ? identity : []).map(entry)
+
+  it('takes the stores only the old key opens, also those of a second account, and whose profile it was', () => {
+    const second = '~u-0123456789abcdef01234567'
+    const sealed = [
+      'conversations/',
+      'assistants/',
+      'user-memory/',
+      'meeting-journal/',
+      'import-jobs/',
+      `import-jobs${second}/`,
+      'voiceprints.bin',
+      `voiceprints${second}.bin`,
+      'desktop-action-tasks.bin'
+    ]
+    const own = ['secret-key.bin', 'settings.json', 'key-openai.bin']
+    const kept = ['metis-workflows/', 'Crashpad/', 'logs/', '.metis-recovery-earlier/', 'machine-id.txt', 'identity/']
+    const identity = ['owner-key-salt.v1', 'memory-partitions.v1.json', 'last-owner-key.v1']
+
+    const found = lockedProfileEntries(folder([...own, ...sealed, ...kept], [...identity, 'erasures.v1.json']))
+
+    // What was erased stays on record: erasures.v1.json is not in the list.
+    expect(found.sort()).toEqual(
+      [
+        ...own,
+        ...sealed.map((name) => name.replace(/\/$/, '')),
+        ...identity.map((name) => join('identity', name))
+      ].sort()
+    )
+  })
+
+  it('finds nothing to set aside where no profile was ever saved', () => {
+    expect(lockedProfileEntries(folder(['conversations/', 'identity/'], ['owner-key-salt.v1']))).toEqual([])
   })
 })
 

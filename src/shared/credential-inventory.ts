@@ -364,10 +364,10 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     holder: { kind: 'keystore-file', files: [{ name: 'identity/owner-key-salt.v1', match: /^owner-key-salt\.v1$/ }] },
     readers: ['main'],
     renderer: 'never',
-    cleanup: { signOut: KEEP, accountSwitch: KEEP, reset: KEEP },
+    cleanup: { signOut: KEEP, accountSwitch: KEEP, reset: ARCHIVE },
     secretSettingsKeys: [],
     companionSettingsKeys: [],
-    note: "Kept: the owner key stamped on the user's own journals is derived from it, so dropping it would orphan them. Sealed on disk: with the file key on a Mac, with the system's key store on Windows. Without an answer from that store it is written as it is and sealed at the next start. Reset seals it with the new file key; one that cannot be opened goes into the recovery folder."
+    note: "Kept: the owner key stamped on the user's own chats, memory and journals is derived from it, so dropping it would orphan them. Sealed on disk in the packaged app: with the file key on a Mac, with the system's key store on Windows. Without an answer from that store it is written as it is and sealed at the next start. Reset moves it into the recovery folder together with everything that belongs to it, and the new profile gets a new one."
   },
   {
     id: 'cli-provider-session',

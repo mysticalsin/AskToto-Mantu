@@ -239,8 +239,11 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
   "Optional components" card and in "On-device speech model".
 - "Optional components" shows at once that a speech model was removed or downloaded further down the same page.
-- After "Create new local profile", quick voice memos can be saved again. The old sealed memos are set aside, not
-  deleted, and "Delete all my data" still removes them.
+- "Create new local profile", for a profile whose key is gone, gives a working one. Before, the locked chats, assistants,
+  memory and voice memos stayed in place and kept the new profile from saving its own. Everything that only the old key
+  opens now goes into a recovery folder, and "Delete all my data" removes that folder too.
+- A Mac whose keychain gave no answer at the start no longer loses its profile to "Create new local profile": Métis says
+  that the key may still be there and changes nothing.
 - Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
   not sent until you press Send there.
 - Report issue shows whether the logs and the screenshot are switched on.
@@ -321,8 +324,8 @@ app, and a [threat model](security/THREAT-MODEL.md).
 
 ## Known limits
 - Going back from 2.22 to 2.21 on a Mac: saved chats and the memory stay locked there until 2.22 is back. Nothing is lost.
-- "Create new local profile", for a profile that cannot be unlocked any more, now gives a working one. After a reset of the
-  Mac's keychain, chats, the memory and personal settings stayed locked in the new profile too.
+- After "Create new local profile", the old chats, assistants and memory do not come along. They stay in the recovery
+  folder, and only the old key opens them.
 - Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
   Intune, a proxy with sign-in, endpoint protection), and a signed installer.
 - A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"

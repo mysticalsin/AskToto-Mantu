@@ -51,6 +51,13 @@ describe('onboarding completion flow', () => {
     expect(message).not.toContain('/private/user-data')
   })
 
+  it('says why a recovery did not begin while the key of the profile may still be there', () => {
+    for (const reason of Object.values(PROFILE_KEY_OUT_OF_REACH)) {
+      expect(encryptedProfileRecoveryFailureMessage({ error: reason })).toBe(reason)
+      expect(reason).toContain('Nothing was changed')
+    }
+  })
+
   it('makes no encrypted-data promise when the profile-recovery IPC rejects', () => {
     expect(ENCRYPTED_PROFILE_RECOVERY_UNCONFIRMED_MESSAGE).toContain('could not confirm')
     expect(ENCRYPTED_PROFILE_RECOVERY_UNCONFIRMED_MESSAGE).toContain('Restart Métis')
