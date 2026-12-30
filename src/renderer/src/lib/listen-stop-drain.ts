@@ -104,7 +104,7 @@ export interface StopDrainOperation {
 }
 
 // Notes that say how Listen is running, not why a meeting has no words.
-const NOT_A_PROBLEM = new Set([
+export const NOT_A_PROBLEM: ReadonlySet<string> = new Set([
   BEHIND_MSG,
   FULL_MSG,
   FINISHING_MSG,

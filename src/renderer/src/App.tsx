@@ -14,6 +14,7 @@ import {
   rightEdgeReaderTone
 } from './components/right-edge/RightEdgeReader'
 import { startDraftAutosave } from './lib/draft-autosave'
+import { meetingNotes } from './lib/meeting-notes-live'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -100,6 +101,7 @@ import { useOverlayChrome } from './features/bar/useOverlayChrome'
 import { useGlobalHotkeys } from './features/bar/useGlobalHotkeys'
 import { renderAppGate, useAppBootGates } from './features/bar/AppGates'
 import { BarContainer } from './features/bar/BarContainer'
+import { withCoachOn } from './lib/live-coach/turn-coach-on'
 
 function recapWriteKey(ownerId: string, runId: string): string {
   return `${ownerId}\u0000${runId}`
@@ -127,18 +129,15 @@ const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): s
   return `${cut.slice(0, lastSpace).trimEnd()}…`
 }
 
-// Would this saveMeetingNow call re-write a meeting some other save already owns? `savedId` is the live
-// session's pinned meeting (savedRef, written only AFTER a save's IPC round trip resolves), `claimed` the
-// ids a save has already taken synchronously. Without the second check the rescue paths — leaving Review
-// with Escape, then starting the next session — all read savedRef as still-empty inside that window and
-// each persist the same transcript again: duplicate .md, duplicate index row, duplicate brain ingest.
+// Would saveMeetingNow write an empty meeting (no line, no note) or one another save owns? `savedId` is set only after a
+// save's IPC resolves; `claimed` is taken synchronously, so a rescue path cannot persist the same transcript twice.
 export function meetingSaveIsRedundant(
   lineCount: number,
   id: string,
   savedId: string,
   claimed: ReadonlySet<string>
 ): boolean {
-  return lineCount === 0 || savedId === id || claimed.has(id)
+  return (!lineCount && !meetingNotes.of(Number(id)).length) || savedId === id || claimed.has(id)
 }
 
 export { saveFailureReason }
@@ -534,9 +533,8 @@ export function App(): JSX.Element {
   // default): seeded from it at each meeting start (see startListen) and never written back to disk.
   const [transcriptShown, setTranscriptShown] = useState(false)
 
-  // Drives the overlay's glass-background alpha (Settings → Personalize → Appearance). A single CSS
-  // variable multiplies every --glass-* alpha channel (see styles.css) — default 1 reproduces today's
-  // exact look untouched.
+  // Drives the overlay's glass-background alpha (Settings → Personalize → Appearance): one CSS variable multiplies every
+  // --glass-* alpha channel (see styles.css). Default 1 is the untouched look.
   useEffect(() => {
     document.documentElement.style.setProperty('--overlay-opacity-scale', String(settings?.overlayOpacity ?? 1))
   }, [settings?.overlayOpacity])
@@ -860,15 +858,13 @@ export function App(): JSX.Element {
   })
   const lastQuestion = useLastQuestion(ask.answer, suggest, typedSuggestion, view === 'review' && !pastMeeting)
   const openCoachEdgeTool = useCallback(
-    (tool: 'prep' | 'demo', company?: string): void => {
-      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
-        openSettings('modes', 'Live Coach is managed off by your organization.')
-        return
-      }
-      if (!settings?.liveCoach) void patch({ liveCoach: true })
-      setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+    (tool: 'prep' | 'demo', company?: string, opened?: () => void): void => {
+      withCoachOn(settings, patch, openSettings, () => {
+        opened?.()
+        setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+      })
     },
-    [openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+    [openSettings, patch, settings]
   )
   const submitAskPrompt = useCallback(
     (prompt: string): void => {
@@ -1121,6 +1117,8 @@ export function App(): JSX.Element {
     const tx = listen.text()
     if (!tx.trim()) {
       setRecapSkipped(false)
+      if (meetingNotes.of(meetingStartRef.current).length)
+        void saveLiveMeetingNowRef.current?.([], meetingStartRef.current, '')
       return
     }
     // With no AI provider (on-device summary and safety net count) Review says to connect one (recapUnavailable).
@@ -1370,7 +1368,7 @@ export function App(): JSX.Element {
       }
       if (discardedMeetingRef.current === ownerId) return
       const lines = retiring ? retiring.readLines() : [...listen.getLines()]
-      if (!lines.length) {
+      if (!lines.length && !meetingNotes.of(started).length) {
         const pendingPath = savingPromiseRef.current ? await savingPromiseRef.current : null
         if (!pendingPath) await preserveDraft()
         return
@@ -2288,12 +2286,12 @@ export function App(): JSX.Element {
   }, [dismissExternalPreBrief, listen.listening, toggleListen])
   const openExternalPreBriefCoach = useCallback(() => {
     const company = externalPreBrief?.company === UNKNOWN_COMPANY ? '' : externalPreBrief?.company?.trim() || ''
-    setExternalPreBrief(null)
     if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+      setExternalPreBrief(null)
       setView('brain')
       return
     }
-    openCoachEdgeTool('prep', company || undefined)
+    openCoachEdgeTool('prep', company || undefined, () => setExternalPreBrief(null))
   }, [externalPreBrief?.company, openCoachEdgeTool, setView, settings?.liveCoach, settings?.managedKeys])
 
   const gateView = renderAppGate({

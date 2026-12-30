@@ -46,6 +46,8 @@ function propsOf(over: Partial<LiveCoachMountProps> = {}): LiveCoachMountProps {
     listening: true,
     stopping: false,
     minimized: false,
+    hidden: true,
+    onHideIt: vi.fn(),
     ...over
   }
 }
@@ -240,25 +242,29 @@ describe('LiveCoachMount placement', () => {
 })
 
 describe('LiveCoachMount privacy line', () => {
-  it('does not take a share setting or a Hide it callback', () => {
-    const mount = readModuleSource(__dirname, './LiveCoachMount').text
-    const edge = readModuleSource(__dirname, '../../coach/CoachEdge').text
-    expect(mount).not.toMatch(/contentProtection/)
-    expect(mount).not.toMatch(/onOpenPrivacySettings/)
-    expect(edge).not.toMatch(/onOpenPrivacySettings/)
-    expect(edge).not.toMatch(/contentProtection=\{/)
-  })
-
   it('says only you can see it while content protection is on', () => {
-    const out = html()
-    expect(out).toContain('Only you can see this.')
-    expect(out).not.toContain('Hide it')
-  })
-
-  it('stays on the lock line when the screen-share setting is off', () => {
-    const out = html()
+    const out = html({ hidden: true })
     expect(out).toContain(LIVE_COACH_COPY.lock)
     expect(out).not.toContain(LIVE_COACH_COPY.unprotected.text)
+    expect(out).not.toContain(LIVE_COACH_COPY.unprotected.button)
+  })
+
+  it('warns while content protection is off, and Hide it asks for protection once', () => {
+    const onHideIt = vi.fn()
+    const out = html({ hidden: false, onHideIt })
+    expect(out).toContain(LIVE_COACH_COPY.unprotected.text)
+    expect(out).not.toContain(LIVE_COACH_COPY.lock)
+    const button = buttonsOf({ hidden: false, onHideIt }).find(
+      (b) => textOf(b).trim() === LIVE_COACH_COPY.unprotected.button
+    )
+    expect(button).toBeDefined()
+    button!.props.onClick()
+    expect(onHideIt).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns without a button when the company has locked the setting off', () => {
+    const out = html({ hidden: false, onHideIt: undefined })
+    expect(out).toContain(LIVE_COACH_COPY.unprotected.text)
     expect(out).not.toContain(LIVE_COACH_COPY.unprotected.button)
   })
 })

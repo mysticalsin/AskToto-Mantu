@@ -358,7 +358,7 @@ Outlook drafts and CRM notes are user-confirmed. Never auto-send. A disconnected
 Connect, it does not pretend a send happened.
 
 ## Brain connections
-Settings → Brain is the only Connections place. Polo, Odoo, HubSpot, Spotlight Ref and a manual
+Settings → Connections is the only place where they are added. Polo, Odoo, HubSpot, Spotlight Ref and a manual
 custom MCP live there. Read-only sources are not Review push targets. See `docs/design/BRAIN-CONNECTORS.md`.
 
 ## Onboarding flow

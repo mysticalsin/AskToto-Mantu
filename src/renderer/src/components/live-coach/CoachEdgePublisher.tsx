@@ -3,6 +3,7 @@ import type { CoachEdgePrepState } from '@shared/coach-edge'
 import { visibleCue } from '@shared/live-coach/next-question'
 import type { CoachCue } from '@shared/live-coach/types'
 import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
+import { meetingNotes } from '../../lib/meeting-notes-live'
 import { useCoachBrief } from '../../lib/live-coach/use-coach-brief'
 import { useCoachContext } from '../../lib/live-coach/use-coach-context'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
@@ -18,7 +19,8 @@ interface PublisherProps {
   listening: boolean
   stopping: boolean
   contentProtection: boolean
-  onHideIt(): void
+  /** Absent when the company has locked Hide from screen capture. */
+  onHideIt?: () => void
   onAskDeeper?: (cue: CoachCue) => void
   onEnableMajorMedia?: () => Promise<void>
   requestedTool?: CoachEdgeToolRequest | null
@@ -45,6 +47,11 @@ export function CoachEdgeLivePublisher({
   onClearRequestedTool
 }: PublisherProps): null {
   const brief = useCoachBrief()
+  const [scratchpad, setScratchpad] = useState(meetingNotes.get)
+  useEffect(() => {
+    setScratchpad(meetingNotes.get())
+    return meetingNotes.subscribe(() => setScratchpad(meetingNotes.get()))
+  }, [])
   const context = useCoachContext(contextActive(coach, listening, stopping))
   const [prep, setPrep] = useState<CoachEdgePrepState | null>(null)
   const prepGenRef = useRef(0)
@@ -130,6 +137,7 @@ export function CoachEdgeLivePublisher({
       void Promise.resolve(window.toto?.liveCoach?.contextPin?.()).catch(() => {})
     }
     wasListening.current = listening
+    if (!listening) meetingNotes.leave()
   }, [listening])
 
   useEffect(() => {
@@ -139,8 +147,10 @@ export function CoachEdgeLivePublisher({
       listening,
       stopping,
       contentProtection,
+      shareLocked: !onHideIt,
       context,
       prep,
+      scratchpad,
       openTool: requestedTool?.tool ?? null,
       openToolSeq: requestedTool?.seq,
       openToolCompany: requestedTool?.company ?? null
@@ -171,8 +181,10 @@ export function CoachEdgeLivePublisher({
     listening,
     stopping,
     contentProtection,
+    !onHideIt,
     context,
     prep,
+    scratchpad,
     requestedTool?.tool,
     requestedTool?.seq,
     requestedTool?.company
@@ -197,7 +209,7 @@ export function CoachEdgeLivePublisher({
         applyCoachEdgeAction(action, {
           coach: c,
           brief: b,
-          hideIt: hide,
+          hideIt: () => hide?.(),
           askDeeper: (payload) => {
             if (payload) {
               const live = visibleCue(c.state)
@@ -223,6 +235,8 @@ export function CoachEdgeLivePublisher({
             if (cue) deeper?.(cue)
           },
           prepCompany: (company, seq) => runPrep(company, seq),
+          noteAdd: meetingNotes.add,
+          noteRemove: meetingNotes.remove,
           prepEnableMedia: () => {
             if (!enableMedia) return
             void enableMedia()

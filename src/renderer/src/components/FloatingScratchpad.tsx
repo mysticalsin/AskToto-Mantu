@@ -1,44 +1,79 @@
-import { useState } from 'react'
-import { Check, EyeOff, NotebookPen, Plus, X } from 'lucide-react'
-
-export interface FloatingScratchpadProps {
-  /** Initial bullets for the active meeting. */
-  initialNotes?: string[]
-  /** Whether the pad starts expanded. */
-  defaultOpen?: boolean
-  /** Saves current bullets directly into the active meeting's notes. */
-  onSaveNotes?: (notes: string[]) => void | Promise<void>
-  className?: string
-}
+import { Check, Eye, EyeOff, NotebookPen, Plus, X } from 'lucide-react'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 
 export interface FloatingScratchpadViewProps {
   open: boolean
   notes: string[]
+  /** Notes that belong to no meeting. */
+  earlier: string[]
   draft: string
   saving: boolean
   savedFlag: boolean
+  /** The window is kept out of screen capture right now. */
+  hidden: boolean
   className?: string
   onToggleOpen: () => void
   onClose: () => void
   onDraftChange: (value: string) => void
   onAddBullet: () => void | Promise<void>
   onRemoveBullet: (index: number) => void | Promise<void>
+  onRemoveEarlier: (index: number) => void
 }
 
-/** Pure stateless view for FloatingScratchpad so stateless surfaces (e.g. CoachEdgeSurface) stay hook-free. */
+/** One list of notes, each with its own Remove button. */
+function NoteList({
+  notes,
+  name,
+  onRemove
+}: {
+  notes: string[]
+  name: string
+  onRemove: (index: number) => void | Promise<void>
+}): JSX.Element | null {
+  if (notes.length === 0) return null
+  return (
+    <ul className="mb-2 flex max-h-[150px] flex-col gap-1 overflow-y-auto pr-0.5">
+      {notes.map((item, index) => (
+        <li
+          key={`${index}-${item.slice(0, 16)}`}
+          className="group flex items-start gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-chip-wash-quiet)] px-2 py-1 text-[12px] text-[color:var(--color-ink-2)]"
+        >
+          <span aria-hidden="true" className="mt-0.5 text-[color:var(--color-accent-text)]">
+            -
+          </span>
+          <span className="min-w-0 flex-1 break-words leading-snug">{item}</span>
+          <button
+            type="button"
+            aria-label={`Remove ${name} ${index + 1}`}
+            onClick={() => void onRemove(index)}
+            className="no-drag focus-ring shrink-0 rounded p-0.5 text-[color:var(--color-ink-3)] opacity-70 hover:text-[color:var(--color-danger)] hover:opacity-100"
+          >
+            <X size={11} aria-hidden="true" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** The pad for live meetings. No state of its own, so surfaces such as CoachEdgeSurface stay hook-free. */
 export function FloatingScratchpadView({
   open,
   notes,
+  earlier,
   draft,
   saving,
   savedFlag,
+  hidden,
   className = '',
   onToggleOpen,
   onClose,
   onDraftChange,
   onAddBullet,
-  onRemoveBullet
+  onRemoveBullet,
+  onRemoveEarlier
 }: FloatingScratchpadViewProps): JSX.Element {
+  const count = notes.length + earlier.length
   return (
     <div className={['no-drag flex flex-col items-end gap-1.5', className].join(' ')}>
       <button
@@ -55,9 +90,9 @@ export function FloatingScratchpadView({
       >
         <NotebookPen size={13} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
         <span>Scratchpad</span>
-        {notes.length > 0 && (
+        {count > 0 && (
           <span className="rounded-full bg-[var(--color-accent-soft)] px-1.5 text-[11px] font-semibold text-[color:var(--color-accent-text)]">
-            {notes.length}
+            {count}
           </span>
         )}
       </button>
@@ -73,8 +108,12 @@ export function FloatingScratchpadView({
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--color-ink-3)]">
-              <EyeOff size={12} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
-              <span>Hidden from screen share</span>
+              {hidden ? (
+                <EyeOff size={12} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
+              ) : (
+                <Eye size={12} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
+              )}
+              <span>{hidden ? 'Hidden from screen share' : LIVE_COACH_COPY.unprotected.text}</span>
             </div>
             {savedFlag && !saving && (
               <span
@@ -86,28 +125,15 @@ export function FloatingScratchpadView({
             )}
           </div>
 
-          {notes.length > 0 && (
-            <ul className="mb-2 flex max-h-[150px] flex-col gap-1 overflow-y-auto pr-0.5">
-              {notes.map((item, index) => (
-                <li
-                  key={`${index}-${item.slice(0, 16)}`}
-                  className="group flex items-start gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-chip-wash-quiet)] px-2 py-1 text-[12px] text-[color:var(--color-ink-2)]"
-                >
-                  <span aria-hidden="true" className="mt-0.5 text-[color:var(--color-accent-text)]">
-                    -
-                  </span>
-                  <span className="min-w-0 flex-1 break-words leading-snug">{item}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove note ${index + 1}`}
-                    onClick={() => void onRemoveBullet(index)}
-                    className="no-drag focus-ring shrink-0 rounded p-0.5 text-[color:var(--color-ink-3)] opacity-70 hover:text-[color:var(--color-danger)] hover:opacity-100"
-                  >
-                    <X size={11} aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
+          <NoteList notes={notes} name="note" onRemove={onRemoveBullet} />
+
+          {earlier.length > 0 && (
+            <div>
+              <p className="mb-1 text-[11px] font-medium text-[color:var(--color-ink-3)]">
+                From before notes were saved with their meeting
+              </p>
+              <NoteList notes={earlier} name="earlier note" onRemove={onRemoveEarlier} />
+            </div>
           )}
 
           <div className="flex items-center gap-1.5">
@@ -148,75 +174,5 @@ export function FloatingScratchpadView({
         </section>
       )}
     </div>
-  )
-}
-
-/**
- * Compact, toggleable bullet pad for live meetings.
- * Lives inside Metis's screen-share-invisible overlay window so private
- * jottings stay hidden from call participants and save straight into the
- * active meeting document.
- */
-export function FloatingScratchpad({
-  initialNotes = [],
-  defaultOpen = false,
-  onSaveNotes,
-  className = ''
-}: FloatingScratchpadProps): JSX.Element {
-  const [open, setOpen] = useState(defaultOpen)
-  const [notes, setNotes] = useState<string[]>(initialNotes)
-  const [draft, setDraft] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [savedFlag, setSavedFlag] = useState(false)
-
-  const commitNotes = async (next: string[]): Promise<void> => {
-    setNotes(next)
-    setSavedFlag(false)
-    if (!onSaveNotes || next.length === 0) return
-    setSaving(true)
-    try {
-      await onSaveNotes(next)
-      setSavedFlag(true)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const addBullet = async (): Promise<void> => {
-    const clean = draft.trim()
-    if (!clean) return
-    setDraft('')
-    await commitNotes([...notes, clean])
-  }
-
-  const removeBullet = async (index: number): Promise<void> => {
-    const next = notes.filter((_, i) => i !== index)
-    setNotes(next)
-    setSavedFlag(false)
-    if (onSaveNotes) {
-      setSaving(true)
-      try {
-        await onSaveNotes(next)
-        setSavedFlag(true)
-      } finally {
-        setSaving(false)
-      }
-    }
-  }
-
-  return (
-    <FloatingScratchpadView
-      open={open}
-      notes={notes}
-      draft={draft}
-      saving={saving}
-      savedFlag={savedFlag}
-      className={className}
-      onToggleOpen={() => setOpen((v) => !v)}
-      onClose={() => setOpen(false)}
-      onDraftChange={setDraft}
-      onAddBullet={addBullet}
-      onRemoveBullet={removeBullet}
-    />
   )
 }

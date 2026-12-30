@@ -65,6 +65,22 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
 
+## Live coach
+- The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off
+  they warn that others can see them, with a Hide it button.
+- A card that claims something about a person nobody named is not shown, also when the name opens the sentence.
+- Scratchpad notes belong to the meeting they were written in: they are saved with it and survive a crash, and the pad
+  is empty for the next one. Notes that earlier versions left in the pad stay there, under a heading of their own, until
+  you remove them.
+- A meeting in which you wrote notes is saved even when no speech was transcribed.
+- The coach no longer stays paused for the rest of a meeting after some audio was skipped.
+- The coach keeps working while the transcript is only running behind or uses a fallback speech model.
+- A meeting that is not a sales or cold call no longer opens with a sales question.
+- A command that needs the Live Coach asks before it turns the coach on, the demo too.
+- A paused coach no longer says twice that there is nothing to add.
+- Live assistance now names the right Settings tab for adding a connection.
+- Marked moments are no longer lost when the app stops in the middle of a meeting.
+
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.

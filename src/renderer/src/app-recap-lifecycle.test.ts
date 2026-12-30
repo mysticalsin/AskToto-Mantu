@@ -8,6 +8,7 @@ import type { SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@sh
 import { readModuleSource } from '../../test-helpers/module-source'
 import { recapPersistAction } from './lib/transcript'
 import { startDraftAutosave } from './lib/draft-autosave'
+import { meetingNotes } from './lib/meeting-notes-live'
 import { errorWithSavedNote, saveRevokedMeeting } from './lib/revoked-meeting-save'
 import { retiringMeeting } from './lib/retiring-meeting'
 import * as meetingSession from './lib/meeting-session'
@@ -450,6 +451,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
   })
   const context = vm.createContext({
     Error,
+    meetingNotes,
     Promise,
     Set,
     Date: class extends Date {
@@ -966,6 +968,22 @@ describe('actual App live recap lifecycle', () => {
     await durable.persistLiveMeetingOnExit(null, 0)
     expect(durable.preserveDraftTranscript).not.toHaveBeenCalled()
     expect(durable.saveTranscript).not.toHaveBeenCalled()
+  })
+
+  it('saves a meeting that has notes but no transcript line when it is left', async () => {
+    const h = lifecycleHost(async () => ({ path: 'notes-only.md' }))
+    h.context.listen.lines = []
+    h.context.meetingStartRef.current = 8300
+    h.context.recap.answer = null
+    h.context.liveRecapTargetRef.current = null
+    vi.stubGlobal('window', { toto: { meetingNotesSet: async () => true } })
+    meetingNotes.attach(8300)
+    meetingNotes.add('call them back')
+    meetingNotes.leave()
+    await h.persistLiveMeetingOnExit(null, 0)
+    expect(h.saveTranscript.mock.calls.map(([m]) => [m.startedAt, m.lines.length])).toEqual([[8300, 0]])
+    expect(h.preserveDraftTranscript).not.toHaveBeenCalled()
+    vi.unstubAllGlobals()
   })
 
   it('keeps the no-provider live save reachable by Disregard and joins it before deleting', async () => {
