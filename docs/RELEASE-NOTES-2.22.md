@@ -193,6 +193,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
+  "Optional components" card and in "On-device speech model".
 - "Optional components" shows at once that a speech model was removed or downloaded further down the same page.
 - A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
 - The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.

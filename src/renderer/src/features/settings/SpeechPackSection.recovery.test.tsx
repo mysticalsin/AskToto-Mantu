@@ -122,6 +122,20 @@ async function renderPack(value: SpeechPackSnapshot): Promise<string> {
 }
 
 describe('speech pack settings recovery', () => {
+  it.each([
+    ['ready without the pack', 'ready', true],
+    ['not to be downloaded here', 'model-needed', false]
+  ] as const)('names the size of the files the model cards download when the pack is %s', async (_, readiness, on) => {
+    const value = snapshot('not-installed', readiness, on)
+    value.optionalComponents = [
+      { id: 'whisper', installedBytes: 160_609_290 } as NonNullable<SpeechPackSnapshot['optionalComponents']>[number]
+    ]
+    const html = await renderPack(value)
+
+    expect(html).toContain('161 MB')
+    expect(html).not.toContain('2 MB')
+  })
+
   it('shows a failed download as failed, with the free space main already measured', async () => {
     const html = await renderPack(snapshot('error', 'model-needed'))
 

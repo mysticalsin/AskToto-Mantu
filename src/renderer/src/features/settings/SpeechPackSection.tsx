@@ -15,6 +15,7 @@ import {
   SPEECH_PACK_STATUS_TIMEOUT_MS,
   SPEECH_PACK_STATUS_UNAVAILABLE
 } from './speech-pack-section-state'
+import { formatWhisperTierSize } from '@shared/whisper-device-tier'
 
 type PackProgress = SpeechPackProgress
 type PackSnapshot = SpeechPackSnapshot
@@ -28,11 +29,6 @@ export type SpeechPackBridge = {
   speechPackPlanPreview: (request: SpeechPackPlanPreviewRequest) => Promise<SpeechPackPlanPreviewResult>
   speechPackInstallWithPlan: (request: SpeechPackInstallWithPlanRequest) => Promise<SpeechPackActionResult>
   onSpeechPackProgress: (callback: (progress: PackProgress) => void) => () => void
-}
-
-function sizeLabel(bytes: number): string {
-  const gb = bytes / (1024 * 1024 * 1024)
-  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.ceil(bytes / (1024 * 1024))} MB`
 }
 
 export function SpeechPackSection({
@@ -122,6 +118,11 @@ export function SpeechPackSection({
     row?.state !== 'not-configured'
   const displayedState = displayedPackState(state, selectedReadiness?.state)
   const diskLine = row ? packDiskLine(row) : null
+  // Ready without the pack, or with its download off, the files that count are not the pack's: name their size.
+  const otherFilesBytes =
+    state === 'not-installed' && (displayedState === 'Ready' || currentSnapshot?.featureEnabled === false)
+      ? currentSnapshot?.optionalComponents?.find((item) => item.id === currentSnapshot.selectedEngine)?.installedBytes
+      : undefined
   const downloadsOff = currentSnapshot
     ? downloadsTurnedOffNote(
         currentSnapshot.featureEnabled,
@@ -268,7 +269,7 @@ export function SpeechPackSection({
             <span>
               {currentSnapshot.selectedEngine === 'whisper' ? 'Whisper base' : 'Parakeet'} · {displayedState}
             </span>
-            <span>{sizeLabel(row.downloadBytes)}</span>
+            <span>{formatWhisperTierSize(otherFilesBytes ?? row.downloadBytes)}</span>
           </div>
           {diskLine ? (
             <p role="status" className="text-[11px] text-[color:var(--cl-muted-foreground)]">
@@ -366,14 +367,14 @@ export function SpeechPackSection({
               <div className="basis-full rounded-lg border border-[var(--cl-border)] bg-white/[0.03] p-2.5 text-[11px]">
                 <p className="m-0 font-medium text-[color:var(--cl-foreground)]">Review this optional install</p>
                 <p className="mt-1 text-[color:var(--cl-muted-foreground)]">
-                  {sizeLabel(plan.value.totalDownloadBytes)} download · {sizeLabel(plan.value.totalStorageBytes)}{' '}
-                  storage
+                  {formatWhisperTierSize(plan.value.totalDownloadBytes)} download ·{' '}
+                  {formatWhisperTierSize(plan.value.totalStorageBytes)} storage
                 </p>
                 <ul className="my-1 list-disc pl-4 text-[color:var(--cl-muted-foreground)]">
                   {plan.value.missingComponents.map((item) => (
                     <li key={`${item.componentId}:${item.manifestIdentity}`}>
-                      {item.componentId} · {sizeLabel(item.downloadBytes)} download · {sizeLabel(item.storageBytes)}{' '}
-                      storage
+                      {item.componentId} · {formatWhisperTierSize(item.downloadBytes)} download ·{' '}
+                      {formatWhisperTierSize(item.storageBytes)} storage
                       {item.sourceHost ? ` · ${item.sourceHost}` : ''}
                       {item.license ? ` · ${item.license}` : ''}
                     </li>

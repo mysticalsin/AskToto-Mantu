@@ -7,6 +7,7 @@ import { componentDownloadBytes, PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8 } from '.
 import type { OptionalRuntimeHostFacts } from './runtime-components'
 import { runtimeIdsForEngine, runtimeIdsForLocalLlm } from './runtime-components'
 import { OptionalComponentStatusSchema } from '../../../../shared/speech-pack'
+import { WHISPER_DEVICE_TIERS } from '../../../../shared/whisper-device-tier'
 
 vi.mock('electron')
 
@@ -222,6 +223,18 @@ describe('optional component failures and removal (G87)', () => {
       }
     }
     expect(resolved(development).whisper.removable).toBe(false)
+  })
+
+  it("names the Whisper size the model cards download, unless the files are the pack's own", () => {
+    const cards = WHISPER_DEVICE_TIERS['whisper-base'].totalBytes
+    for (const onDisk of [new Set<OptionalComponentId>(), new Set<OptionalComponentId>(['whisper'])]) {
+      const [whisper] = resolveOptionalComponents({ contract: development, host, installed: new Set(), onDisk })
+      expect(whisper).toMatchObject({ id: 'whisper', downloadBytes: cards, installedBytes: cards })
+    }
+    for (const row of [byId(lean(), ['whisper']).whisper, byId(verifiedFull(), ['whisper']).whisper]) {
+      expect(row.installedBytes).toBe(descriptorFor('whisper').installedBytes)
+    }
+    expect(byId(lean()).whisper.downloadBytes).toBe(descriptorFor('whisper').downloadBytes)
   })
 
   it('model-only speech is removable', () => {

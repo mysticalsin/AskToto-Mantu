@@ -36,6 +36,10 @@ use can carry it.
 and the pinned language is one it lacks, otherwise the chosen engine. The cards ask main again as soon as one of those
 settings changes, so the places never disagree on screen.
 
+Sizes are written in one way everywhere on the page (1 MB = 1,000,000 bytes). The Whisper "Optional components" card
+names the size of the Whisper Base that the model cards download, unless the files are the speech pack's own. The
+"On-device speech model" panel names that size too when the pack is not installed and it is Ready, or its download is turned off.
+
 ## What a choice does
 
 - A change of engine applies from the next meeting. Another Whisper size, a finished download and a removal reach

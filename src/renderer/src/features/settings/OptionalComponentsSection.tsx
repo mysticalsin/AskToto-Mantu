@@ -8,6 +8,7 @@ import type {
   OffloadRefusalReason
 } from '@shared/component-offload'
 import type { OptionalComponentId, OptionalComponentStatus, SpeechPackSnapshot } from '@shared/speech-pack'
+import { formatWhisperTierSize } from '@shared/whisper-device-tier'
 
 export type OptionalComponentsBridge = {
   speechPackState: () => Promise<SpeechPackSnapshot>
@@ -16,11 +17,9 @@ export type OptionalComponentsBridge = {
   componentOffloadReceipts: () => Promise<OffloadReceipt[]>
 }
 
+/** The same units as the model cards on this page, so one model never shows two sizes. */
 export function formatBytes(bytes: number): string {
-  const gb = bytes / (1024 * 1024 * 1024)
-  if (gb >= 1) return `${gb.toFixed(1)} GB`
-  const mb = bytes / (1024 * 1024)
-  return mb >= 1 ? `${Math.ceil(mb)} MB` : `${Math.max(1, Math.ceil(bytes / 1024))} KB`
+  return bytes >= 1_000_000 ? formatWhisperTierSize(bytes) : `${Math.max(1, Math.ceil(bytes / 1000))} KB`
 }
 
 const PRESENCE_LABEL: Record<OptionalComponentStatus['presence'], string> = {
