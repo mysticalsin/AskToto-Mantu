@@ -37,3 +37,11 @@ describe('the speech model cards', () => {
     for (const text of texts) expect(render(over)).toContain(text)
   })
 })
+
+describe('a model with a long list of languages', () => {
+  it('gives the count instead of seventy codes', () => {
+    const many = Array.from({ length: 73 }, (_, i) => `x${i}`)
+    expect(render({ id: 'tinyasr-v1', label: 'TinyASR', languages: many })).toContain('73 languages')
+    expect(render({ languages: ['en', 'fr'] })).toContain('EN, FR')
+  })
+})

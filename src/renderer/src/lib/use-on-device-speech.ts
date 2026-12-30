@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import { useSpeechBackup } from '../features/settings/SpeechBackupStatus'
 import { nudgeOnDeviceDownload } from './on-device-speech-wait'
-import { engineModelAsBackup, type EngineModelSnapshot } from './product-speech-onboarding'
+import { engineModelAsBackup, tinyAsrCardAsBackup, type EngineModelSnapshot } from './product-speech-onboarding'
+import { readTinyAsrCard } from './listen-tinyasr'
 
 const ENGINE_MODEL_POLL_MS = 1500
 /** With nothing left to download, look rarely: a weak PC should not be asked every 1.5 s for the whole session. */
@@ -35,6 +36,31 @@ function useEngineModel(enabled: boolean, engine: string | undefined): EngineMod
   return model
 }
 
+/** The same for TinyASR, whose state is its model card. */
+function useTinyAsrModel(enabled: boolean): EngineModelSnapshot | undefined {
+  const [model, setModel] = useState<EngineModelSnapshot>()
+  const settled = model?.state === 'ready'
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    const read = (): void => {
+      void readTinyAsrCard()
+        .then((card) => {
+          const next = tinyAsrCardAsBackup(card)
+          if (live) setModel((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next))
+        })
+        .catch(() => undefined)
+    }
+    read()
+    const poll = setInterval(read, settled ? ENGINE_MODEL_IDLE_POLL_MS : ENGINE_MODEL_POLL_MS)
+    return () => {
+      live = false
+      clearInterval(poll)
+    }
+  }, [enabled, settled])
+  return enabled ? model : undefined
+}
+
 /**
  * The on-device speech backup for a screen that waits on it (first-run setup). While the download is only waiting for its
  * first scheduled attempt, it is asked once to start now: Parakeet is the default engine, so there is nothing to spare.
@@ -54,5 +80,6 @@ export function useOnDeviceSpeech(enabled: boolean, engine?: string): EngineMode
   }, [waiting, parakeet])
   const ownModel = engine === 'whisper' || engine === 'cohere' || engine === 'downloading'
   const engineModel = useEngineModel(enabled && lean === true && !backup && ownModel, engine)
-  return enabled ? (backup ?? engineModel) : undefined
+  const tinyModel = useTinyAsrModel(enabled && lean === true && !backup && engine === 'tinyasr')
+  return enabled ? (backup ?? engineModel ?? tinyModel) : undefined
 }

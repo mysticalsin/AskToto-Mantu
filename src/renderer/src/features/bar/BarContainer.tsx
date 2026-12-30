@@ -37,6 +37,7 @@ import { isWindows } from '../../lib/keys'
 import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { circleRestSpringClassName, overlayHideParkedClassName, overlaySpringClassName } from '../../lib/overlay-motion'
+import { sherpaSpeakFeeds } from '../../lib/speak-engines'
 import { PROVIDERS, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 export { commandSpeechPanelView } from '../../components/command-speech-panel-model'
 
@@ -283,10 +284,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       appleSpeechFeed: !isWindows
         ? (samples, speaker, startedAt, partial) => window.toto.appleSpeechFeed(samples, speaker, startedAt, partial)
         : undefined,
-      whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
-      cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
-        window.toto.cohereSherpaFeed(samples, speaker, startedAt, partial, language),
+      ...sherpaSpeakFeeds(),
       onStateChange: (nextState, message) => {
         if (nextState === 'listening') {
           speakBaseInputRef.current = latestInputRef.current

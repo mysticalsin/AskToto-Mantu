@@ -3,9 +3,11 @@ import { cloudSpeechRowStatus, type CloudSpeechRowStatus } from './cloud-speech-
 import type { ProductPackageMode } from './package-profile-readiness'
 import { speechPackAllowsEnsure, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 import type { SpeechBackupSnapshot } from '@shared/speech-pack'
+import type { SpeechModelCard } from '@shared/speech-model-cards'
 import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import { COHERE_MIN_CORES, COHERE_MIN_RAM_GB } from '@shared/cohere-device-tier'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { tinyAsrOnDisk } from './listen-tinyasr'
 import { downloadingSentence, onDeviceStartPlan } from './on-device-speech-wait'
 
 export type OnboardingPackageMode = ProductPackageMode | 'pending'
@@ -38,7 +40,7 @@ export type EngineModelSnapshot = SpeechBackupSnapshot & {
 }
 
 /**
- * A weak PC downloads no Parakeet backup when Whisper or Cohere is selected, so the setup row follows that model.
+ * A weak PC downloads no Parakeet backup when Whisper, Cohere or TinyASR is selected, so the setup row follows that model.
  * Undefined means nothing is known yet. A signed-out answer has no size, and must not read as a refusal.
  */
 export function engineModelAsBackup(
@@ -78,6 +80,34 @@ export function engineModelAsBackup(
     ...(state === 'failed' && failure ? { failure } : {}),
     bytesDone: Math.min(model.bytesDone, model.bytesTotal),
     bytesTotal: model.bytesTotal,
+    nextAttemptAt: null,
+    engineModel: true
+  }
+}
+
+/** TinyASR has no tier of its own: the setup row follows its model card. */
+export function tinyAsrCardAsBackup(card: SpeechModelCard | undefined): EngineModelSnapshot | undefined {
+  if (!card) return undefined
+  const state = tinyAsrOnDisk(card)
+    ? 'ready'
+    : card.state === 'blocked'
+      ? 'blocked-by-policy'
+      : card.state === 'downloading'
+        ? 'downloading'
+        : card.state === 'failed'
+          ? 'failed'
+          : 'waiting'
+  const error = card.error ?? ''
+  const failure = /disk space/i.test(error)
+    ? 'space'
+    : /organization|blocked by network/i.test(error)
+      ? 'egress'
+      : undefined
+  return {
+    state,
+    ...(state === 'failed' && failure ? { failure } : {}),
+    bytesDone: Math.round((state === 'ready' ? 1 : card.progress) * card.downloadBytes),
+    bytesTotal: card.downloadBytes,
     nextAttemptAt: null,
     engineModel: true
   }

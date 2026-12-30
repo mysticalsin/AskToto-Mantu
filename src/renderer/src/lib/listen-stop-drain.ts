@@ -47,7 +47,8 @@ const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
 const NATIVE_STOP_DRAIN_NO_PROGRESS_MS: Record<string, number> = {
   parakeet: 2 * 5_000 + 1_000,
   apple: 5_000 + 1_000,
-  cohere: 15_000 + 1_000
+  cohere: 15_000 + 1_000,
+  tinyasr: 15_000 + 1_000
 }
 
 export function stopDrainNoProgressMs(engine: string): number {

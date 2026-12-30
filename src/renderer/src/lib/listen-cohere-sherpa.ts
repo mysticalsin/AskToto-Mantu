@@ -2,7 +2,9 @@
  * Live Listen bridge for hardware-aware sherpa-onnx Cohere Transcribe 2 (main-process utilityProcess).
  * Keeps listen-worker-host.ts and listen-decode-pump.ts compact and mirrors listen-whisper-sherpa.ts.
  */
+import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
+import { effectiveSherpaLanguage } from './listen-language-probe'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 import { holdFeedsUntil } from './listen-parakeet-window'
 import { rememberFeedVoice } from './speaker-voice-memory'
@@ -144,7 +146,19 @@ export async function bootCohereSherpaSession(opts: {
   opts.pump()
 }
 
-export function dispatchCohereSherpaWindow(opts: {
+/** The language a Cohere window is asked in: the chosen one, else the session's pin, else a French hint. */
+export function cohereWindowLanguage(asrLanguage: string | undefined, pinnedLang: string | null | undefined): string {
+  const osLocale = typeof navigator === 'undefined' ? '' : navigator.language
+  const fallback =
+    asrLanguage === 'auto' && !pinnedLang
+      ? (resolveFrenchLanguageHint({ session: asrLanguage, osLocale }) ?? 'auto')
+      : null
+  return effectiveSherpaLanguage(asrLanguage, pinnedLang ?? fallback)
+}
+
+export type SherpaFileFeed = NonNullable<CohereSherpaTotoBridge['cohereSherpaFeed']>
+
+export interface SherpaFileWindow {
   audio: Float32Array
   speaker: Speaker
   startedAt?: number
@@ -161,17 +175,23 @@ export function dispatchCohereSherpaWindow(opts: {
   onFailure?: (error: unknown) => void
   setBusy: (busy: boolean) => void
   pump: () => void
-}): void {
-  const toto = getCohereBridge()
-  if (!toto?.cohereSherpaFeed) {
+}
+
+export function dispatchCohereSherpaWindow(opts: SherpaFileWindow): void {
+  dispatchSherpaFileWindow(opts, getCohereBridge()?.cohereSherpaFeed, 'cohere sherpa')
+}
+
+/** One finished window to a model that is called once per window; TinyASR takes the same path. */
+export function dispatchSherpaFileWindow(opts: SherpaFileWindow, send: SherpaFileFeed | undefined, name: string): void {
+  if (!send) {
     opts.clearProvisional()
     opts.setBusy(false)
     return
   }
   let timer: ReturnType<typeof setTimeout> | undefined
-  const feed = toto.cohereSherpaFeed(opts.audio, opts.speaker, opts.startedAt, opts.partial, opts.language)
+  const feed = send(opts.audio, opts.speaker, opts.startedAt, opts.partial, opts.language)
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('cohere sherpa feed timed out')), COHERE_SHERPA_FEED_TIMEOUT_MS)
+    timer = setTimeout(() => reject(new Error(`${name} feed timed out`)), COHERE_SHERPA_FEED_TIMEOUT_MS)
   })
   const decode = Promise.race([feed, timeout])
   // Stop's idle limit is shorter than a model load: until the model answers, a decode in flight counts as progress.
@@ -193,7 +213,7 @@ export function dispatchCohereSherpaWindow(opts: {
     })
     .catch((err) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return
-      console.warn('[listen] cohere sherpa window failed:', (err as Error)?.message)
+      console.warn(`[listen] ${name} window failed:`, (err as Error)?.message)
       opts.onFailure?.(err)
     })
     .finally(() => {
