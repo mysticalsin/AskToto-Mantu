@@ -16,7 +16,7 @@ afterEach(() => {
 })
 
 describe('extraPosixNodeBinCandidates', () => {
-  it('finds dust installed under nvm (newest Node first), volta, mise, and custom ~/.npmrc prefix', async () => {
+  it('finds dust installed under nvm (newest Node first), volta, mise, nodenv, n, and custom ~/.npmrc prefix', async () => {
     const home = makeHome()
     mkdirSync(join(home, '.nvm', 'versions', 'node', 'v20.11.0', 'bin'), { recursive: true })
     mkdirSync(join(home, '.nvm', 'versions', 'node', 'v22.14.0', 'bin'), { recursive: true })
@@ -29,6 +29,8 @@ describe('extraPosixNodeBinCandidates', () => {
     expect(v20).toBeGreaterThan(v22)
     expect(candidates).toContain(`${home}/.volta/bin/dust`)
     expect(candidates).toContain(`${home}/.local/share/mise/shims/dust`)
+    expect(candidates).toContain(`${home}/.nodenv/shims/dust`)
+    expect(candidates).toContain(`${home}/n/bin/dust`)
     expect(candidates).toContain(`${home}/.custom-npm/bin/dust`)
     expect(candidates).toContain(`${home}/Library/pnpm/dust`)
   })
