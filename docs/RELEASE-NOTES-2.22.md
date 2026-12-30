@@ -170,6 +170,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
 
 ## Connections
+- The confirm card names the account once.
 - The card you confirm before a calendar event is created says its day, start time and length.
 - A connection key is sent only to an https address, or over http to a server on this computer. A saved Polo Pre-Sales
   connection with another http address stays, and sends nothing until it is saved again with https.
