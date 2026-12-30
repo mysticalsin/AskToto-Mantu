@@ -316,6 +316,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - In the set-up, allowing the screen on a Mac now makes the full-screen page a normal window first, so that System
   Settings can be reached.
 - With Pill chosen, a click elsewhere folds the open bar back into the pill, as it already did with Hidden.
+- A command-line tool installed while Métis is open, such as the Dust CLI, shows as installed when you come back to Métis.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and

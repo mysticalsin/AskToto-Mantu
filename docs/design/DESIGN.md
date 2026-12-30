@@ -405,7 +405,7 @@ Connect / Install must install in-flow (managed tarball, no system Node) when th
 Dust has two paths. Set up Dust does not install a CLI.
 
 - **API sign-in.** Settings → AI → Set up Dust opens the browser (native OAuth) and the user picks a workspace. A pasted API key is the same client. Both go through `createDustApi` (`src/main/llm/dust-client.ts`). Only an OAuth session is re-minted. A pasted key is left as typed. Copy must not say "No CLI" or "Installing Dust CLI".
-- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
+- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`. A tool installed while the list is open shows when the person comes back to Métis; a row that says Not installed is looked at again, with nothing to press.
 - **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
 - **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.
 
