@@ -120,6 +120,23 @@ describe('CommandsSection selective close behavior', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
+  it('marks the Start listening row as a click that may start listening, never Stop listening', () => {
+    const settings = makeSettings()
+    const row = (listening: boolean) => {
+      mounted?.unmount()
+      mounted = mountComponent(CommandsSection, {
+        settings,
+        patch: async () => settings,
+        listening,
+        onJumpTab: vi.fn(),
+        onToggleListen: vi.fn()
+      })
+      return mounted.one((el) => el.props['data-command-id'] === 'toggle-listen', 'toggle-listen')
+    }
+    expect(row(false).props['data-metis-meeting-start']).toBe('')
+    expect(row(true).props['data-metis-meeting-start']).toBeUndefined()
+  })
+
   it('forwards managed notices through onJumpTab(target, notice)', () => {
     const onJumpTab = vi.fn()
     const onClose = vi.fn()

@@ -302,6 +302,8 @@ export function CommandsSection({
                       role="option"
                       aria-selected={isActive}
                       data-command-id={item.id}
+                      // Listening may start only from a marked click (preload).
+                      data-metis-meeting-start={item.id === 'toggle-listen' && !listening ? '' : undefined}
                       onMouseEnter={() => setActiveIndex(flatIndex)}
                       onClick={() => item.run()}
                       className={[

@@ -5,6 +5,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- "Record" on the "Record this call?" card, "Start Listen" on the pre-meeting card and "Start listening" under Settings,
+  Commands now start listening. Before, they asked you to click Start.
 - The card "Record this call?" no longer shows the title of a private or confidential event.
 - The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
