@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync, renameSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { system32Path } from './windows-system-root'
@@ -13,6 +13,7 @@ import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
 import { graphFailure, runnerLine } from './graph-outcome'
 import { graphDirName, graphMarkArgs, graphifySourceDir, noGraphReason } from './graph-scope'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
@@ -534,8 +535,13 @@ interface NativeGraphPayload {
 function writeAtomicUtf8(targetPath: string, content: string): void {
   mkdirSync(outDir(), { recursive: true })
   const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmp, content, 'utf8')
-  renameSync(tmp, targetPath)
+  try {
+    writeFileSync(tmp, content, 'utf8')
+    renameWhenFreeSync(tmp, targetPath)
+  } catch (error) {
+    rmSync(tmp, { force: true }) // it names every meeting in clear text, and no purge knows this name
+    throw error
+  }
   forgetKnownFiles(targetPath)
 }
 

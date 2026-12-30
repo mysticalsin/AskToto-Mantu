@@ -1,7 +1,38 @@
-import type { Dirent } from 'node:fs'
+import { type Dirent, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { isEncryptedProfileFileName, isProfileRecoveryFileName, lockedProfileEntries } from './profile-recovery-files'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const refusals = vi.hoisted(() => [] as string[])
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    rename: async (from: string, to: string) => {
+      const code = refusals.shift()
+      if (code) throw Object.assign(new Error('held by a virus scanner'), { code })
+      await real.rename(from, to)
+    }
+  }
+})
+
+import {
+  isEncryptedProfileFileName,
+  isProfileRecoveryFileName,
+  lockedProfileEntries,
+  setAsideSealedMemos
+} from './profile-recovery-files'
+
+const realPlatform = process.platform
+/** Windows, where another program holds the next file for a moment. */
+function heldOnWindows(...codes: string[]): void {
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  refusals.push(...codes)
+}
+afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true })
+  refusals.length = 0
+})
 
 describe('profile recovery file names', () => {
   it('settings.json.recovered is recognised, so the archive carries the recovery copy with the old key', () => {
@@ -91,5 +122,21 @@ describe('everything of a locked profile', () => {
 describe('damaged settings copies', () => {
   it('are archived with the profile they belong to', () => {
     expect(isProfileRecoveryFileName('settings.json.damaged-2026-10-14T12-00-00-000Z')).toBe(true)
+  })
+})
+
+describe('the voice memos of a locked profile', () => {
+  it('are set aside even when Windows holds the file for a moment, so a new memo can be saved', async () => {
+    const userData = mkdtempSync(join(tmpdir(), 'synthetic-locked-profile-'))
+    try {
+      const folder = join(userData, 'metis-workflows')
+      mkdirSync(folder)
+      writeFileSync(join(folder, 'voice-memos.json'), 'sealed-under-the-old-key')
+      heldOnWindows('EPERM', 'EBUSY')
+      await setAsideSealedMemos({ backupDir: join(userData, '.metis-recovery-1') })
+      expect(readdirSync(folder)).toEqual(['voice-memos.metis-recovery-1.json'])
+    } finally {
+      rmSync(userData, { recursive: true, force: true })
+    }
   })
 })

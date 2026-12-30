@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { CONNECTOR_KINDS, type ConnectorKind } from '@shared/connector-catalog'
+import { renameWhenFree } from '../../infra/storage/durable-write'
 
 export interface ConnectorAccountStore {
   load(kind: ConnectorKind, scopeKey: string): Promise<unknown | null>
@@ -26,7 +27,8 @@ export async function writeJsonAtomic(path: string, state: unknown): Promise<voi
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   try {
     await writeFile(temp, JSON.stringify(state), { mode: 0o600 })
-    await rename(temp, path)
+    // A list of imported transcripts that is not saved makes the next pull write the same meeting twice.
+    await renameWhenFree(temp, path)
   } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined)
     throw error

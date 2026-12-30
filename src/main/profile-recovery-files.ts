@@ -1,8 +1,9 @@
 import type { Dirent } from 'node:fs'
-import { readFile, rename } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { CREDENTIAL_INVENTORY } from '@shared/credential-inventory'
 import { DATA_STORES } from '@shared/data-store-inventory'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 /**
  * Credential files the inventory says Reset archives (shared/credential-inventory.ts). Driven by the inventory so a
@@ -87,7 +88,8 @@ export async function setAsideSealedMemos<T extends { backupDir: string }>(archi
   const memos = join(dirname(archive.backupDir), 'metis-workflows', 'voice-memos.json')
   try {
     if (!(await readFile(memos, 'utf8')).startsWith('{')) {
-      await rename(memos, memos.replace(/json$/, `${basename(archive.backupDir).slice(1)}.json`))
+      // Left in place, it would refuse every new memo from now on.
+      await renameWhenFree(memos, memos.replace(/json$/, `${basename(archive.backupDir).slice(1)}.json`))
     }
   } catch {
     /* no memo file, or one that cannot be moved just now */
