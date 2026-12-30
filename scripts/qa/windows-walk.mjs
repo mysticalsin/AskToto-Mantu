@@ -435,7 +435,7 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       await press('Speech & dictation')
       await sleep(1500)
       text = await screen()
-      check(/(Parakeet|Whisper)[\s\S]{0,200}In use/.test(text), 'no speech model is shown "In use"')
+      check(/(Parakeet|Whisper|Cohere|TinyASR)[\s\S]{0,200}In use/.test(text), 'no speech model is shown "In use"')
       return 'the connected AI and the speech model in use are both shown'
     })
 
