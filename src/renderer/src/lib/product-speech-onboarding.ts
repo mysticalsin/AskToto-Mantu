@@ -85,9 +85,9 @@ export function engineModelAsBackup(
   }
 }
 
-/** TinyASR has no tier of its own: the setup row follows its model card. */
+/** TinyASR has no tier of its own: the setup row follows its model card. Where it cannot run, Whisper's tier. */
 export function tinyAsrCardAsBackup(card: SpeechModelCard | undefined): EngineModelSnapshot | undefined {
-  if (!card) return undefined
+  if (!card || card.problem === 'component') return undefined
   const state = tinyAsrOnDisk(card)
     ? 'ready'
     : card.state === 'blocked'

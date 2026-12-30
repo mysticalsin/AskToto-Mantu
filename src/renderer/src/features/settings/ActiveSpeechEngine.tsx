@@ -3,6 +3,7 @@ import type { PublicSettings } from '@shared/ipc'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import { resolveSpeechSlot } from '@shared/speech-slot'
 import { gateStartEngine, type ListenStartEngine } from '../../lib/listen-engine-fallback'
+import { readTinyAsrCard } from '../../lib/listen-tinyasr'
 
 const NAMES: Record<ListenStartEngine, string> = {
   parakeet: 'Parakeet',
@@ -26,6 +27,8 @@ export async function runningSpeechEngine(settings: RunningSpeechSettings): Prom
   const language = settings.asrLanguage ?? 'auto'
   const requested = liveEngineForLanguage(settings.asrEngine, language)
   const gate = await gateStartEngine(requested, settings.enterpriseLive, settings.cloudSttProvider, undefined, language)
+  // Its files may be here while the component is not: the start then goes on to Whisper.
+  if (gate.engine === 'tinyasr' && (await readTinyAsrCard())?.problem === 'component') return 'whisper'
   return gate.engine
 }
 

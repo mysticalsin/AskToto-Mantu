@@ -36,9 +36,10 @@ function useEngineModel(enabled: boolean, engine: string | undefined): EngineMod
   return model
 }
 
-/** The same for TinyASR, whose state is its model card. */
-function useTinyAsrModel(enabled: boolean): EngineModelSnapshot | undefined {
+/** The same for TinyASR, whose state is its model card. `unrunnable`: Whisper Base is what downloads instead. */
+function useTinyAsrModel(enabled: boolean): { model?: EngineModelSnapshot; unrunnable: boolean } {
   const [model, setModel] = useState<EngineModelSnapshot>()
+  const [unrunnable, setUnrunnable] = useState(false)
   const settled = model?.state === 'ready'
   useEffect(() => {
     if (!enabled) return
@@ -47,6 +48,7 @@ function useTinyAsrModel(enabled: boolean): EngineModelSnapshot | undefined {
       void readTinyAsrCard()
         .then((card) => {
           const next = tinyAsrCardAsBackup(card)
+          if (live) setUnrunnable(card?.problem === 'component')
           if (live) setModel((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next))
         })
         .catch(() => undefined)
@@ -58,7 +60,7 @@ function useTinyAsrModel(enabled: boolean): EngineModelSnapshot | undefined {
       clearInterval(poll)
     }
   }, [enabled, settled])
-  return enabled ? model : undefined
+  return enabled ? { model, unrunnable } : { unrunnable: false }
 }
 
 /**
@@ -79,7 +81,10 @@ export function useOnDeviceSpeech(enabled: boolean, engine?: string): EngineMode
     })
   }, [waiting, parakeet])
   const ownModel = engine === 'whisper' || engine === 'cohere' || engine === 'downloading'
-  const engineModel = useEngineModel(enabled && lean === true && !backup && ownModel, engine)
-  const tinyModel = useTinyAsrModel(enabled && lean === true && !backup && engine === 'tinyasr')
-  return enabled ? (backup ?? engineModel ?? tinyModel) : undefined
+  const tiny = useTinyAsrModel(enabled && lean === true && !backup && engine === 'tinyasr')
+  const engineModel = useEngineModel(
+    enabled && lean === true && !backup && (ownModel || tiny.unrunnable),
+    tiny.unrunnable ? 'whisper' : engine
+  )
+  return enabled ? (backup ?? engineModel ?? tiny.model) : undefined
 }

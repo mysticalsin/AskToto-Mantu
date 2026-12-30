@@ -213,3 +213,19 @@ describe('set-up with TinyASR selected', () => {
     expect(onboarding.tinyAsrCardAsBackup(undefined)).toBeUndefined()
   })
 })
+
+describe('setup where TinyASR cannot run', () => {
+  it('has no TinyASR row, so that the Whisper download is followed instead', () => {
+    const card = {
+      id: 'tinyasr-v1',
+      label: 'TinyASR',
+      downloadBytes: 70,
+      languages: ['en'],
+      state: 'not-downloaded',
+      progress: 0,
+      picked: false,
+      problem: 'component'
+    } as const
+    expect(onboarding.tinyAsrCardAsBackup(card)).toBeUndefined()
+  })
+})

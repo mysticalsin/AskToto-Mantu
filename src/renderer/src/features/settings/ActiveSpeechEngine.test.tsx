@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ActiveSpeechEngine, activeSpeechEngineName, runningSpeechEngine } from './ActiveSpeechEngine'
 import { readModuleSource } from '../../../../test-helpers/module-source'
 
@@ -18,6 +18,12 @@ describe('Speech tab names the active engine', () => {
     expect(activeSpeechEngineName('tinyasr')).toBe('TinyASR')
     expect(await runningSpeechEngine({ asrEngine: 'tinyasr', asrLanguage: 'French' })).toBe('tinyasr')
     expect(await runningSpeechEngine({ asrEngine: 'tinyasr', asrLanguage: 'Welsh' })).toBe('whisper')
+  })
+  it('names Whisper where the TinyASR component cannot run, with its files still here', async () => {
+    const card = { id: 'tinyasr-v1', state: 'ready', problem: 'component' }
+    vi.stubGlobal('window', { toto: { speechModels: async () => ({ cards: [card] }) } })
+    expect(await runningSpeechEngine({ asrEngine: 'tinyasr' })).toBe('whisper')
+    vi.unstubAllGlobals()
   })
   it('names what a meeting would run, not only what is selected', async () => {
     const cloud = { transport: 'broker-v1', engine: 'deepgram-nova3' } as const
