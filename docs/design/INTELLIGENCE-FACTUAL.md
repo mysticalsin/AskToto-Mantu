@@ -59,6 +59,21 @@ and with no other. Nothing is guessed afterwards from names, titles or days:
   began during that event.
 - When two recordings were booked as one event, the words of neither are shown with it, because a short call just before a
   meeting, or during one that did not take place, is booked as that meeting too. A recording that is not stored counts.
+- The calendar memory follows the calendar. Métis looks when Mantu Intelligence opens or a Review shows its people, and
+  when the live coach searches the brain, every half hour at most. A question in Ask starts no look. A look covers 90
+  days back and one day ahead, or as far back as the newest 150 events go. What the calendar says of an event replaces
+  what it said before, so a person taken off the invitation leaves too. What a recording left on the event stays. An
+  event that is cancelled or declined now, or missing there (called off, moved or renamed), leaves the memory, unless it
+  was recorded: then it took place. A recording counts from its start while the app runs, by its booking, and later once
+  its meeting was read. An event that a look finds private leaves in any case. A look without an answer, or with an
+  empty one, changes nothing. An event that no look has seen yet comes from the booking when its meeting is read, but
+  only if the calendar was not read since the recording began. After that the calendar decides.
+- Métis learns of a change only by a look, also when an event is made private. An event is known by its start and its
+  title. So one that was recorded, and later renamed or moved, stands there twice. It can be missing with what was
+  covered if a look came between that change and the reading of its meeting: when no look had seen it before, or when
+  the app was closed in between. The meeting itself is read as always. An entry of a recorded event that was renamed and
+  made private in one step stays until it is 180 days old, like that of an event made private when no look reaches back
+  to it any more.
 - The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
   the calendar memory; the mark stays. A confidential meeting takes its words along and keeps its name there until the
   next rebuild, because by that name an earlier version on another computer hides the event.

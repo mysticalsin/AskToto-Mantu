@@ -6,6 +6,7 @@
 import { app, safeStorage } from 'electron'
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { localDay } from '@shared/brain-decision-labels'
 import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
 import { CURRENT_SETTINGS_SCHEMA_VERSION, settingsFileVersion } from '@shared/settings-migrations'
 import { showOverlayMessageBox } from './lifecycle/overlay-native-dialog'
@@ -151,9 +152,10 @@ export function retireRecoveredCopy(path: string): void {
 }
 
 function describeAge(savedAt: number): string {
-  const days = Math.max(0, Math.floor((Date.now() - savedAt) / 86_400_000))
+  const day = localDay(new Date(savedAt))
+  const days = Math.max(0, (Date.parse(localDay()) - Date.parse(day)) / 86_400_000)
   const age = days === 0 ? 'today' : days === 1 ? '1 day ago' : `${days} days ago`
-  return `${age} (${new Date(savedAt).toISOString().slice(0, 10)})`
+  return `${age} (${day})`
 }
 
 function checkList(backup: Backup | null): string {

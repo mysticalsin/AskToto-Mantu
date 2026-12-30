@@ -136,13 +136,7 @@ export async function calendarTodayForAlert(tz: string): Promise<CalendarTodayRe
     if (outcome.reason === 'transient') return { ok: false, error: 'Calendar unavailable \u2014 try again.' }
     return { ok: false, needsConsent: true }
   }
-  // Reminders and auto record must never act on a cancelled or declined meeting.
-  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(
-    outcome.token,
-    tz,
-    toAlertEvent,
-    COACH_EVENT_SELECT
-  )
+  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(outcome.token, tz, toAlertEvent)
   return result
 }
 
@@ -187,9 +181,9 @@ export interface CalendarEventWithSensitivity {
 }
 
 const PUBLIC_MAIL_ORGS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'yahoo', 'icloud', 'me', 'msn'])
-const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity'
-/** The coach also needs to know which events are off the calendar for the owner; the agenda read does not ask. */
-const COACH_EVENT_SELECT = `${EVENT_SELECT},isCancelled,responseStatus`
+/** Every read asks for the last two: an event that was cancelled or declined is no meeting, wherever a day is shown. */
+const EVENT_SELECT =
+  'subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled,responseStatus'
 
 /** Second-level endings under a country code (`acme.com.br`, `acme.co.uk`): the company is one label further left. */
 const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu'])
@@ -241,7 +235,7 @@ const isOffCalendar = (ev: unknown): boolean => {
 const COACH_HORIZON_MS = 24 * 60 * 60_000
 const ACTIVE_ATTENDEES_PAST_MS = 15 * 60_000
 const ACTIVE_ATTENDEES_FUTURE_MS = 20 * 60_000
-const ATTENDEE_EVENT_SELECT = `${COACH_EVENT_SELECT},organizer`
+const ATTENDEE_EVENT_SELECT = `${EVENT_SELECT},organizer`
 
 export interface CalendarAttendeeEntry {
   name?: string
@@ -314,44 +308,51 @@ function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
   }
 }
 
-const isPrivateOrConfidential = (ev: unknown): boolean => {
-  const sens = (ev as { sensitivity?: unknown } | null)?.sensitivity
-  const lower = typeof sens === 'string' ? sens.toLowerCase() : ''
-  return lower === 'private' || lower === 'confidential'
-}
-
 const HISTORY_LOOKBACK_DAYS_DEFAULT = 90
 const HISTORY_LOOKBACK_DAYS_MAX = 180
+const HISTORY_EVENTS_MAX = 150
+
+/** The events of the calendar, and the time for which they are all it holds: from `since` until `until`. */
+export interface CalendarHistory {
+  events: CalendarEventWithAttendees[]
+  since: number
+  until: number
+}
 
 /**
- * Main-only read of past + today's non-private Outlook / M365 calendar events (attendee names,
- * emails, start/end timestamps) to populate Mantu Intelligence's encrypted past agenda memory.
- * Skips cancelled, declined, private, and confidential events; never logs event bodies or PII.
+ * Main-only read of past + today's Outlook / M365 calendar events (attendee names, emails, start/end timestamps) to
+ * populate Mantu Intelligence's encrypted past agenda memory. A cancelled, declined, private or confidential event comes
+ * along with its flag, because the memory has to drop it if it knows it. Never logs event bodies or PII.
  */
 export async function calendarPastHistoryForBrain(
   nowMs: number,
   lookbackDays = HISTORY_LOOKBACK_DAYS_DEFAULT
-): Promise<CalendarEventWithAttendees[] | null> {
+): Promise<CalendarHistory | null> {
   const token = await getGraphToken(['Calendars.Read'])
   if (!token) return null
   try {
     const days = Math.max(1, Math.min(HISTORY_LOOKBACK_DAYS_MAX, Math.floor(lookbackDays)))
-    const start = new Date(nowMs - days * 24 * 60 * 60_000).toISOString()
-    const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
+    const from = nowMs - days * 24 * 60 * 60_000
+    const until = nowMs + COACH_HORIZON_MS
+    const [start, end] = [from, until].map((ms) => encodeURIComponent(new Date(ms).toISOString()))
     const url =
-      `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime%20desc&$top=150`
+      `${GRAPH}/me/calendarView?startDateTime=${start}&endDateTime=${end}` +
+      `&$select=${ATTENDEE_EVENT_SELECT}&$orderby=start/dateTime%20desc&$top=${HISTORY_EVENTS_MAX}`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
     })
     if (!res.ok) return null
-    const data = (await res.json()) as { value?: unknown[] }
-    const events = Array.isArray(data.value)
-      ? data.value.filter((ev) => !isOffCalendar(ev) && !isPrivateOrConfidential(ev)).map(toEventWithAttendees)
-      : []
+    const data = (await res.json()) as { value?: unknown[]; '@odata.nextLink'?: unknown }
+    if (!Array.isArray(data.value)) return null
+    const events = data.value
+      .map(toEventWithAttendees)
+      .filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
     auditLog('calendar.read', { count: events.length, scope: 'history' })
-    return events.filter((e) => Number.isFinite(e.startMs) && Number.isFinite(e.endMs))
+    // The newest come first. When there are more than one answer takes, it is complete only after its oldest one, and that
+    // one may have begun before the time that was asked for.
+    const cut = data.value.length >= HISTORY_EVENTS_MAX || !!data['@odata.nextLink']
+    return { events, since: cut ? Math.max(from, Math.min(...events.map((e) => e.startMs)) + 1) : from, until }
   } catch {
     return null
   }
@@ -399,7 +400,7 @@ export async function calendarUpcomingForCoach(nowMs: number): Promise<CalendarE
     const end = new Date(nowMs + COACH_HORIZON_MS).toISOString()
     const url =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${COACH_EVENT_SELECT}&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
@@ -420,8 +421,7 @@ async function fetchCalendarToday(
   token: string,
   tz: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mapper: (ev: any) => CalendarEvent = toEvent,
-  select: string = EVENT_SELECT
+  mapper: (ev: any) => CalendarEvent = toEvent
 ): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
@@ -429,7 +429,7 @@ async function fetchCalendarToday(
     const { start, end } = todayBounds(zone)
     let url: string | null =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${select}&$orderby=start/dateTime&$top=25`
+      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
     const rows: unknown[] = []
     for (let page = 0; url && page < MAX_DAY_PAGES; page++) {
       const res: Response = await fetch(url, {
@@ -453,8 +453,7 @@ async function fetchCalendarToday(
       url = typeof next === 'string' && next.startsWith(`${GRAPH}/`) ? next : null
     }
     if (url) mainLog.warn(`[calendar] day cut after ${MAX_DAY_PAGES} pages: later meetings are not seen`)
-    // Only the read that asked for the two flags can act on them.
-    const events = (select === EVENT_SELECT ? rows : rows.filter((ev) => !isOffCalendar(ev))).map(mapper)
+    const events = rows.filter((ev) => !isOffCalendar(ev)).map(mapper)
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies
     return { ok: true, events, healthSignal: 'operation_succeeded' }
   } catch {

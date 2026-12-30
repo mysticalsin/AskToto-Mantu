@@ -22,6 +22,7 @@ import {
   type IntelItem,
   type IntelSourceStatus
 } from '@shared/live-coach/company-intel'
+import { localDay } from '@shared/brain-decision-labels'
 import { injectionLike } from '@shared/live-coach/sources'
 import { hostAllowed } from '../../net/egress-policy'
 import { sanitizeToolOutput } from '../custom-mcp'
@@ -227,7 +228,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
         .run(company, {
           http,
           signal: ac.signal,
-          today: new Date(deps.now()).toISOString().slice(0, 10),
+          today: localDay(new Date(deps.now())),
           nowMs: deps.now(),
           contact: deps.contact?.() ?? '',
           publishers,

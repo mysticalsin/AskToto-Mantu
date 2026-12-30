@@ -105,6 +105,25 @@ describe('Monid Second Brain sync', () => {
     expect(second.vaultNotePath?.replace(/\\/g, '/')).toContain('2026-12-12-acme-corp-v2.md')
   })
 
+  it('carries the day it was for the person, also in the evening', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      const vaultRoot = await mkdtemp(join(tmpdir(), 'metis-monid-evening-'))
+      dirs.push(vaultRoot)
+      const res = await syncPrepToSecondBrain(SAMPLE_PREP, {
+        foundationRoot: null,
+        vaultRoot,
+        nowIso: '2026-12-13T01:30:00.000Z'
+      })
+      expect(res.vaultNotePath?.replace(/\\/g, '/')).toContain('/meeting-prep/2026-12-12-acme-corp.md')
+      expect(await readFile(res.vaultNotePath!, 'utf8')).toContain('Metis Monid 360 Prep · 2026-12-12')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   it('omits unsafe post links, rejects relative vault paths, and gives non-Latin titles a plain file name of their own', async () => {
     const unsafePrep: MonidMeetingPrepResult = {
       ...SAMPLE_PREP,

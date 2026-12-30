@@ -1,5 +1,6 @@
 import { access, mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
+import { localDay } from '@shared/brain-decision-labels'
 import type { Settings } from '@shared/ipc'
 import type {
   MonidCompanySnapshot,
@@ -110,7 +111,7 @@ function renderPersonBlock(p: MonidPersonSnapshot): string[] {
  * Renders a vault-compliant work-context Markdown note (no PII like phone/personal email, no secrets, no em dashes).
  */
 export function renderSecondBrainPrepNote(prep: MonidMeetingPrepResult, nowIso: string): string {
-  const dateStr = nowIso.slice(0, 10)
+  const dateStr = localDay(new Date(nowIso))
   const account = prep.company?.name ?? 'external'
   const attendees = prep.people.map((p) => yamlQuoted(p.name)).join(', ')
   const lines: string[] = [
@@ -226,7 +227,7 @@ export async function syncPrepToSecondBrain(
     const targetDir = join(absVault, '00_Inbox', 'from-metis', 'meeting-prep')
     try {
       await mkdir(targetDir, { recursive: true })
-      const dateStr = nowIso.slice(0, 10)
+      const dateStr = localDay(new Date(nowIso))
       const slug =
         slugifyConcept(sanitizedPrep.company?.name || sanitizedPrep.subject || 'meeting-prep') || 'meeting-prep'
       const content = renderSecondBrainPrepNote(sanitizedPrep, nowIso)

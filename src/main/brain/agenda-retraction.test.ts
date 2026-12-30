@@ -54,6 +54,9 @@ const event = (subject: string, date: string) => ({
   attendees: []
 })
 
+/** A look at the calendar that found this event and nothing else. */
+const only = (held: ReturnType<typeof event>) => ({ events: [held], since: 0, until: NOW })
+
 const record = (subject: string) => readAgendaMemory(s).find((r) => r.subject === subject)
 
 const storedText = (): string => readFileSync(join(brainDir(s), AGENDA_MEMORY_FILE), 'utf8')
@@ -121,7 +124,7 @@ describe('agenda memory follows meeting retraction', () => {
         `---\ntype: meeting-transcript\ndate: ${new Date(held.startMs).toISOString()}\nconfidential: ${confidential}\n---\n`
       )
     const shownAfterALook = async (): Promise<boolean> => {
-      await syncAgendaMemoryIfDue(s, async () => [held], { force: true, nowMs: NOW })
+      await syncAgendaMemoryIfDue(s, async () => only(held), { force: true, nowMs: NOW })
       return readAgendaMemory(s).some((r) => r.subject === held.subject)
     }
     save(false)
@@ -167,7 +170,7 @@ describe('agenda memory follows meeting retraction', () => {
         `---\ntype: meeting-transcript\ndate: ${file.slice(0, 10)}T10:00:00.000Z\nconfidential: true\n---\n`
       )
     const look = () =>
-      syncAgendaMemoryIfDue(s, async () => [event('Juniper Review', '2026-06-04')], { force: true, nowMs: NOW })
+      syncAgendaMemoryIfDue(s, async () => only(event('Juniper Review', '2026-06-04')), { force: true, nowMs: NOW })
     await look()
     expect(record('Juniper Review')).toBeUndefined()
     expect(JSON.parse(storedText()).confidential).toHaveLength(1)

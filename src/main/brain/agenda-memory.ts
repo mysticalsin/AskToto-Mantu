@@ -22,7 +22,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
-import type { CalendarEventWithAttendees } from '../calendar'
+import type { CalendarEventWithAttendees, CalendarHistory } from '../calendar'
 import { orgOfAddress } from '../calendar'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
@@ -45,6 +45,7 @@ import {
   type SavedMeeting
 } from './agenda-confidential'
 import {
+  asItIsNow,
   cleanField,
   dropRetractedText,
   onlyEvent,
@@ -55,7 +56,7 @@ import {
   type Withdrawal
 } from './agenda-covered'
 import { forgottenPeople, hashSuppressedToken, UNNAMED_EVENT } from './agenda-forgotten'
-import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, shownEvent, withRecording } from './agenda-match'
+import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, shownEvent, stillInCalendar, withRecording } from './agenda-match'
 import { normNameKey, tokenize } from './agenda-text'
 import { AGENDA_MEMORY_FILE, brainDir, brainRelDir } from './brain-root'
 
@@ -150,13 +151,12 @@ function sanitizeEmail(raw: string | undefined | null): string | undefined {
   return email
 }
 
-function isSensitiveEvent(ev: CalendarEventWithAttendees): boolean {
-  if (ev.isCancelled === true) return true
-  const resp = typeof ev.response === 'string' ? ev.response.toLowerCase() : ''
-  if (resp === 'declined') return true
+/** Why an event does not come in: it is private, or it was cancelled or declined. */
+function keptOut(ev: CalendarEventWithAttendees): 'hidden' | 'off' | undefined {
   const sens = typeof ev.sensitivity === 'string' ? ev.sensitivity.toLowerCase() : ''
-  if (sens === 'private' || sens === 'confidential') return true
-  return false
+  if (sens === 'private' || sens === 'confidential') return 'hidden'
+  const resp = typeof ev.response === 'string' ? ev.response.toLowerCase() : ''
+  return ev.isCancelled === true || resp === 'declined' ? 'off' : undefined
 }
 
 function normalizeAttendees(raw: readonly CalendarEventWithAttendees['attendees'][number][]): AgendaMemoryAttendee[] {
@@ -198,7 +198,7 @@ function normalizeAttendees(raw: readonly CalendarEventWithAttendees['attendees'
 }
 
 function eventToRecord(ev: CalendarEventWithAttendees): AgendaMemoryRecord | null {
-  if (isSensitiveEvent(ev)) return null
+  if (keptOut(ev)) return null
   if (!Number.isFinite(ev.startMs) || !Number.isFinite(ev.endMs) || ev.startMs <= 0) return null
   const subject = cleanField(ev.subject, MAX_SUBJECT_CHARS)
   if (!subject) return null
@@ -460,6 +460,7 @@ function pruneAndSort(records: AgendaMemoryRecord[], nowMs: number): AgendaMemor
     .slice(0, MAX_AGENDA_RECORDS)
 }
 
+/** Two events with the same start and title are one, with the people of both. What a recording left on it stays. */
 function mergeRecord(existing: AgendaMemoryRecord, incoming: AgendaMemoryRecord): AgendaMemoryRecord {
   const mergedAttendees = normalizeAttendees([
     ...existing.attendees.map((a) => ({ name: a.name, email: a.email, type: a.role })),
@@ -467,47 +468,35 @@ function mergeRecord(existing: AgendaMemoryRecord, incoming: AgendaMemoryRecord)
   ])
   const orgs = [...new Set([...existing.orgs, ...incoming.orgs])].slice(0, 16)
   const domains = [...new Set([...existing.domains, ...incoming.domains])].slice(0, 20)
-  return {
-    ...existing,
-    ...incoming,
-    attendees: mergedAttendees,
-    orgs,
-    domains,
-    // Preserve cross-linked Brain extraction metadata when calendar re-syncs the same event.
-    ...(existing.linkedMeetingFile && !incoming.linkedMeetingFile
-      ? { linkedMeetingFile: existing.linkedMeetingFile }
-      : {}),
-    ...(existing.coveredTopics?.length && !incoming.coveredTopics?.length
-      ? { coveredTopics: existing.coveredTopics }
-      : {}),
-    ...(existing.coveredSummary && !incoming.coveredSummary ? { coveredSummary: existing.coveredSummary } : {})
-  }
+  return { ...existing, ...incoming, attendees: mergedAttendees, orgs, domains }
 }
 
 /**
- * Merges calendar events into encrypted `.brain/agenda-memory.json`.
+ * Merges calendar events into encrypted `.brain/agenda-memory.json`. `whole` is the time for which they are all there is.
  * Skips private/confidential/cancelled/declined events and enforces the 500-record / 180-day cap.
  */
 export async function recordAgendaEvents(
   s: Settings,
   events: readonly CalendarEventWithAttendees[],
-  opts?: { nowMs?: number }
+  opts?: { nowMs?: number; whole?: { since: number; until: number } }
 ): Promise<{ saved: number; total: number }> {
   const nowMs = opts?.nowMs ?? Date.now()
   const incoming: AgendaMemoryRecord[] = []
-  const retractedIds = new Set<string>()
+  const out = { hidden: new Set<string>(), off: new Set<string>() }
   for (const ev of events) {
-    if (isSensitiveEvent(ev)) {
-      // If a previously stored event later became private, confidential, cancelled, or declined, retract it!
+    const why = keptOut(ev)
+    if (why) {
+      // It may stand there from before.
       if (Number.isFinite(ev.startMs) && ev.startMs > 0 && typeof ev.subject === 'string' && ev.subject.trim()) {
-        if (cleanField(ev.subject, MAX_SUBJECT_CHARS)) retractedIds.add(agendaEventId(ev))
+        if (cleanField(ev.subject, MAX_SUBJECT_CHARS)) out[why].add(agendaEventId(ev))
       }
       continue
     }
     const rec = eventToRecord(ev)
     if (rec) incoming.push(rec)
   }
-  if (incoming.length === 0 && retractedIds.size === 0) {
+  const held = new Set(incoming.map((rec) => rec.id))
+  if (held.size + out.hidden.size + out.off.size === 0) {
     const existing = loadIndexSync(s)
     return { saved: 0, total: existing?.records.length ?? 0 }
   }
@@ -520,10 +509,9 @@ export async function recordAgendaEvents(
     }
     const store = read.store
     const forgotten = forgottenPeople(store)
-    const byId = new Map<string, AgendaMemoryRecord>()
-    for (const r of store.records) {
-      if (!retractedIds.has(r.id)) byId.set(r.id, r)
-    }
+    const look = { ...out, held, whole: opts?.whole }
+    const stored = stillInCalendar(store.records, look, (id) => !!bookedEvent(id))
+    const byId = new Map(stored.map((rec) => [rec.id, rec]))
     for (const rawRec of incoming) {
       // Honor persisted GDPR suppression hashes so re-syncing never resurrects a forgotten person.
       const filteredAttendees = rawRec.attendees.filter((a) => !forgotten?.attendee(a))
@@ -546,7 +534,9 @@ export async function recordAgendaEvents(
       const prev = byId.get(rec.id)
       // A title that stands there already was looked at: when it came in, or by the erasure.
       if (prev?.subject !== rec.subject && forgotten?.title(rec.subject)) rec.subject = UNNAMED_EVENT
-      byId.set(rec.id, prev ? mergeRecord(prev, rec) : rec)
+      // A look has the last word on what the calendar says of an event.
+      const isNews = opts?.whole && prev && stored.includes(prev)
+      byId.set(rec.id, isNews ? asItIsNow(rec, prev) : prev ? mergeRecord(prev, rec) : rec)
     }
     const nextRecords = pruneAndSort([...byId.values()], nowMs)
     const oldestMs = nowMs - MAX_AGENDA_AGE_DAYS * DAY_MS
@@ -577,7 +567,7 @@ export async function enrichAgendaWithMeetingExtraction(
   // While the company has the brain switched off, nothing comes in. Hiding an event still counts.
   if (!file || x.source_team || (x.retention_skipped === 'brain_disabled' && !confidential)) return { linked: false }
   // The calendar is read every half hour at most, so the event may still be known from the recording only. Once it was
-  // read after that, the calendar decides: the event may have become private since.
+  // read after that, the calendar decides: the event may have become private since, under another title too.
   const bookedAs = saved.event
   const booked = bookedAs && !confidential ? bookedEvent(bookedAs) : undefined
   if (booked && booked.at > (lastAnswerByDir.get(brainDir(s)) ?? 0)) await recordAgendaEvents(s, [booked.event])
@@ -992,7 +982,7 @@ export async function noteFromFiles(s: Settings, files: readonly string[], when?
  */
 export function syncAgendaMemoryIfDue(
   s: Settings,
-  fetchHistory: () => Promise<CalendarEventWithAttendees[] | null>,
+  fetchHistory: () => Promise<CalendarHistory | null>,
   opts?: { force?: boolean; nowMs?: number }
 ): Promise<number> {
   const nowMs = opts?.nowMs ?? Date.now()
@@ -1009,10 +999,10 @@ export function syncAgendaMemoryIfDue(
 
   const run = (async () => {
     try {
-      const events = await fetchHistory()
-      const res = events?.length ? await recordAgendaEvents(s, events, { nowMs }) : undefined
+      const whole = await fetchHistory()
+      const res = whole?.events.length ? await recordAgendaEvents(s, whole.events, { nowMs, whole }) : undefined
       lastSyncByDir.set(dir, nowMs)
-      if (events) lastAnswerByDir.set(dir, nowMs)
+      if (whole) lastAnswerByDir.set(dir, nowMs)
       if (res) mainLog.info('[brain] agenda memory synced', { saved: res.saved, total: res.total })
       await seeAgendaMemory(s)
       const held = loadIndexSync(s)
