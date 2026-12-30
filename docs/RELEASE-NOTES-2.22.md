@@ -231,6 +231,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- On a Mac, Métis's own checks and downloads use no cookies, so they no longer make macOS ask for the login password
+  after an update.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed
   running; started again, it came back without speech recognition until it was ended by force.
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
