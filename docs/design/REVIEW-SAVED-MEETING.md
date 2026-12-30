@@ -48,3 +48,23 @@ when the mark is taken off and the meeting has been read again.
 
 Scratchpad notes and marked moments are the person's own. A summary Métis writes (again, another mode, late) replaces
 the summary only and leaves them. They go only when the person removes them while editing the notes.
+
+## What is sent or exported
+
+The CRM record, a task, the mail subject, the PDF name and the follow-up footer carry the title and date of the saved
+meeting, also right after a call. Before the meeting is saved they use the summary's own title, and "Untitled meeting"
+only when it has none. The page itself stays the page of the meeting just ended (Resume, Save and Discard).
+
+A push is remembered by the meeting's start and the text sent, so it still shows as pushed after a restart or a rename.
+An edited summary can be pushed again.
+## Own notes right after a call
+
+The page right after a call shows the scratchpad notes and marked moments from the saved file as soon as the meeting is
+saved, as the page from History does. Until then, and where the saved file keeps the marked moments inside its summary,
+the marked moments of the call are shown. A marked moment opens the transcript at its line in both.
+
+## A saved typed chat
+
+It is no meeting. It has its own page: its title, then each question (to the right, as typed) and each answer
+(formatted as in the answer window), and "Back to history". No speakers line, summary heading, "Generate recap", notes
+editing or "Resume session", which starts a recording; no way leads from a chat to one.

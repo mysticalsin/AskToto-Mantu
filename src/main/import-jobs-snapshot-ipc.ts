@@ -129,12 +129,24 @@ export async function listImportJobsSnapshot(
   readSnapshot: () => Promise<ImportJobsSnapshot>,
   toView: (job: ImportJob) => ImportJobView
 ): Promise<SharedImportJobsSnapshot> {
-  return readImportJobsSnapshot(
-    requireAuth,
-    () => captureImportJobsSnapshotScope(event, currentWindow),
-    readSnapshot,
-    toView
+  return readAgainAfterSettingsChange(
+    () =>
+      readImportJobsSnapshot(
+        requireAuth,
+        () => captureImportJobsSnapshotScope(event, currentWindow),
+        readSnapshot,
+        toView
+      ),
+    getSettingsObservationEpoch
   )
+}
+
+/** A settings change during a read refuses it, and the page would take that empty answer as "no imports". So it
+ *  is read once more, inside a scope captured anew. */
+export async function readAgainAfterSettingsChange<T>(read: () => Promise<T>, settingsEpoch: () => number): Promise<T> {
+  const before = settingsEpoch()
+  const first = await read()
+  return settingsEpoch() === before ? first : read()
 }
 
 export async function readImportJobsSnapshot(

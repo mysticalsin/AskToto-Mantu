@@ -1,5 +1,6 @@
 import type { RecapExport } from '@shared/ipc'
 import { saysNothing } from '@shared/recap-nothing'
+import { cleanRecapTitle } from '@shared/mode-recap'
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -287,12 +288,8 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
 
   // "## Title:" body — first line only, wrapping quotes/emphasis (models mirror the prompt's quoted
   // example) and trailing punctuation stripped, capped for filename/UI safety.
-  const titleBody = (sections['title'] || '').split('\n')[0].trim()
-  const title24 = titleBody
-    .replace(/^["'“”*_\s]+|["'“”*_\s]+$/g, '')
-    .replace(/[.!?,;:]+$/, '')
-    .trim()
-    .slice(0, 60)
+  const titleBody = (sections['title'] || '').split('\n')[0]
+  const title24 = cleanRecapTitle(titleBody)
 
   // "## Tags:" body — usually one comma-separated line, but tolerate the model emitting a bullet list.
   // Tags feed unquoted YAML flow-sequence frontmatter and React keys, so strip quote/bracket/backslash

@@ -88,6 +88,7 @@ import {
   preloadSettingsReportModal,
   preloadSettingsTab
 } from '@settings-tabs'
+import { hideFromCaptureDescription } from '@shared/screen-share-visibility'
 
 // Kept importable from here via tiny leaf modules so heavy tab bundles stay code-split.
 export { pickReadyProvider, searchSettingsTabs }
@@ -631,7 +632,7 @@ export function Settings({
                         <Section title="Screen capture" icon={Camera}>
                           <ToggleRow
                             label="Hide from screen capture"
-                            desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
+                            desc={hideFromCaptureDescription()}
                             on={settings.contentProtection}
                             onChange={(v) => reportedPatch({ contentProtection: v })}
                             disabled={settings.managedKeys.includes('contentProtection')}
@@ -639,9 +640,8 @@ export function Settings({
                           />
                           <ToggleRow
                             label="Private View"
-                            // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
-                            // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
-                            // the same switch is what made the eye button read as a privacy control.
+                            // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS see the overlay), not
+                            // this setting (whether MÉTIS sees your screen). Calling them one switch misled people.
                             desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
                             on={settings.privateView}
                             onChange={(v) => reportedPatch({ privateView: v })}

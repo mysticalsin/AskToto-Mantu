@@ -45,9 +45,8 @@ export function ImportQueueSection({
         </p>
       )}
       {!policyBlocked &&
-        policyHeldJobIds.length === 0 &&
-        !policyHoldOverflow &&
-        (inventoryOverflow || jobs.some((job) => job.state === 'policy-held')) && (
+        (jobs.some((job) => job.restartHeld) ||
+          (inventoryOverflow && policyHeldJobIds.length === 0 && !policyHoldOverflow)) && (
           <p role="status" className="mt-2 text-[11px] text-[color:var(--color-ink-2)]">
             Saved imports are paused after the app restarted. Choose Resume to continue. Your original recordings are
             unchanged.

@@ -7,7 +7,8 @@ import {
   runErasure,
   type DataExportDeps,
   type DataRightsService,
-  type ErasureHost
+  type ErasureHost,
+  type OutsideDevice
 } from '../features/data-rights'
 import {
   appendErasureReceipt,
@@ -37,6 +38,8 @@ export interface DataRightsWiringDeps {
   quiesce(): Promise<void>
   /** Everything the export needs from main except the clock and version. */
   exportDeps: Omit<DataExportDeps, 'now'>
+  /** What exists outside this computer, so the receipt names only that. */
+  outside?: OutsideDevice
   /** Ids, counts and closed codes only. */
   audit(event: 'data.erasure' | 'data.export', record: Record<string, unknown>): void
   partition?(): string | null
@@ -87,6 +90,7 @@ export function bootstrapDataRights(deps: DataRightsWiringDeps): DataRightsServi
         writeFence: async (receiptId, erasedAt) => ownerCurrent() && (await fence.record(pinned, receiptId, erasedAt)),
         ownerCurrent,
         quiesce: deps.quiesce,
+        outside: deps.outside,
         now,
         newId: () => randomBytes(16).toString('hex'),
         audit: (record) => deps.audit('data.erasure', record)

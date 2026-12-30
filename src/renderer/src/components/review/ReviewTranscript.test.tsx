@@ -92,3 +92,16 @@ describe('transcript display: spoken numbers and times are formatted for the lin
     expect(saved[0].text).toBe('A reunião é às dez e meia.')
   })
 })
+
+describe('name buttons on the transcript of a meeting that has no saved file on screen', () => {
+  it('are offered only on a line that carries a voice label or a name, never on your own', () => {
+    const rows: TranscriptLine[] = [
+      { speaker: 'them', name: 'Nia Quill', text: 'First.', t: STARTED },
+      { speaker: 'them', text: 'No voice known.', t: STARTED + 1_000 },
+      { speaker: 'you', text: 'Mine.', t: STARTED + 2_000 },
+      { speaker: 'them', name: 'Speaker 2', text: 'Another voice.', t: STARTED + 3_000 }
+    ]
+    const html = renderToStaticMarkup(<ReviewTranscript {...props} speechLines={rows} savedFile={null} />)
+    expect(html.split('aria-label="Name this voice Nia Quill"').length - 1).toBe(1)
+  })
+})

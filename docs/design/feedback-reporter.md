@@ -14,10 +14,11 @@ Nothing is sent until the person clicks Send, Save report…, or Create ticket.
 
 ## Layout
 
-From any non-About Settings section, clicking the header "Report issue" button or the sidebar footer "Report issue / idea" button opens an inline modal containing `ReporterForm`. On About, clicking either button opens the About tab's single `ReporterForm` instance so two forms never mount simultaneously.
+From any non-About Settings section, clicking the header "Report issue" button or the sidebar footer "Report issue / idea" button opens an inline modal containing `ReporterForm`. The modal's box is opaque (the Settings content colour), so
+nothing of the page behind shows through the form. On About, clicking either button opens the About tab's single `ReporterForm` instance so two forms never mount simultaneously.
 
 The closed About tab shows one button: "Report a problem or suggest a feature".
-The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text naming the canonical recipients (the primary and secondary product owners, loaded from `src/shared/feedback-recipients.ts`) and the agent-approval ticket workflow, a text box, two switches, Preview, and Send or Save report…, plus Cancel.
+The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text naming the canonical recipients (the primary and secondary product owners, loaded from `src/shared/feedback-recipients.ts`) and the agent-approval ticket workflow, a text box, two settings switches (the same rows as the rest of Settings, so on and off can be seen), Preview, and Send or Save report…, plus Cancel.
 
 Preview lists the scrubbed words, each attached file's name, size, and redaction count,
 and the scrubbed file text, then the total size. A screenshot, when included, is the Métis window only.
@@ -37,6 +38,8 @@ Include a screenshot starts off.
 
 Send is the label when a transport exists (`operator` or `email`). Save report… is the label when transport is `none`.
 The result line is Sent, Queued; it will send when Métis is online., Saved, or The report could not be sent.
+"Sent" is only for a report Métis delivered itself. When it only opened or prepared a mail draft, the line says the report
+is ready as a mail and is sent only when the person presses Send there, and the ticket card says "Not sent yet".
 
 Closing the form before a successful send cancels the draft once. Escape cancels.
 A second click while the first send is still running does nothing.

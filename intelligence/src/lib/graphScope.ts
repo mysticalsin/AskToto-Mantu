@@ -27,3 +27,13 @@ export function scopeGraph<N extends { id: string; type: string; label: string; 
   const ids = new Set(nodes.map((n) => n.id))
   return { nodes, edges: graph.edges.filter((e) => ids.has(e.from) && ids.has(e.to)) }
 }
+
+/** The order colours are given in: the groups of the first view, then those a pick adds, then the ones not drawn. So
+ *  the groups shown have colours of their own while they last and keep them over a pick, and every group has one. */
+export function groupColourOrder<N extends { id: string; type: string; label: string; account?: string | null; community_id: number }, E extends { from: string; to: string }>(
+  full: Graph<N, E>,
+  shown: Graph<N, E>
+): number[] {
+  const ids = (g: Graph<N, E>): number[] => g.nodes.map((n) => n.community_id).sort((a, b) => a - b)
+  return [...new Set([...ids(scopeGraph(full, null)), ...ids(shown), ...ids(full)])]
+}

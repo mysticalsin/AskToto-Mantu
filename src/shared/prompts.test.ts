@@ -84,6 +84,10 @@ describe('email + pre-meeting-brief summary prompts', () => {
     expect(EMAIL_RECAP_PROMPT).toMatch(/sign-off/i)
   })
 
+  it('the email recap keeps the Subject label in English, which Métis reads as the mail subject', () => {
+    expect(EMAIL_RECAP_PROMPT).toContain('prefixed "Subject: " (that label stays in English')
+  })
+
   it('the pre-meeting brief is grounded — its own sections plus a "never invent" guard', () => {
     expect(MEETING_BRIEF_PROMPT).toMatch(/## Who/)
     expect(MEETING_BRIEF_PROMPT).toMatch(/## Open commitments/)

@@ -40,6 +40,7 @@ const ICON_STROKE = 1.85
 
 import { answerBodyMaxHeight } from '../lib/bar-answer-height'
 import { sharedTooltipGroup } from '../lib/luxury-motion'
+import { screenShareSentence, systemCanHideWindows } from '@shared/screen-share-visibility'
 
 export { answerBodyMaxHeight }
 
@@ -701,17 +702,11 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 screen share clicked it believing it hid something and instead REVEALED the overlay to
                 everyone on the call. The label now states what it actually does. */}
           <IconTool
-            title={
-              props.stealthLocked
-                ? 'Hidden from screen share: managed by your organization'
-                : props.stealth
-                  ? 'Hidden from screen share. Click to make Métis visible.'
-                  : 'Visible in screen share. Click to hide Métis.'
-            }
+            title={screenShareSentence(props.stealth, props.stealthLocked ?? false)}
             onClick={props.onToggleStealth}
             active={props.stealth}
             ariaPressed={props.stealth}
-            disabled={props.stealthLocked}
+            disabled={props.stealthLocked || !systemCanHideWindows()}
           >
             {props.stealth ? (
               <EyeOff size={19} strokeWidth={ICON_STROKE} />

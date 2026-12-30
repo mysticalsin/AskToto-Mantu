@@ -43,6 +43,8 @@ export interface RecallReadResult {
   startedAt?: number
   durationMs?: number
   recap?: string
+  /** Present only for a saved typed chat, which is no meeting: its questions and answers, in order. */
+  chat?: Array<{ role: 'user' | 'assistant'; text: string }>
   /** The person's own sections that the recap does not hold, as markdown; empty when there are none. */
   ownNotes?: string
   /** Absent on legacy/unspecified notes; text length is not proof of generation completion. */

@@ -47,6 +47,8 @@ export function useImportQueue(refreshList: () => void) {
             jobId,
             title: 'Saved import',
             state: 'policy-held',
+            // While the policy blocks imports Resume is off, so no row asks for it.
+            restartHeld: !snapshot.policyBlocked && !snapshot.policyHeldJobIds.includes(jobId),
             cursor: 0,
             totalChunks: 0,
             pct: null,

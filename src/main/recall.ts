@@ -243,7 +243,7 @@ export async function recallRead(
   if (!decoded.ok) return { ok: false, error: 'Meeting file could not be decrypted on this device.' }
   const completeText = decoded.text
   const askRead = askRecallRead(completeText, safeName.replace(/\.md$/, ''))
-  if (askRead) return { ok: true, lines: [], title: askRead.title, recap: askRead.recap }
+  if (askRead) return { ok: true, lines: [], ...askRead }
   const speech = await decodeStoredMeetingSpeechAsync(completeText)
   if (!speech.ok) return { ok: false, error: 'Meeting text could not be projected safely.' }
   const text = speech.publicMarkdown

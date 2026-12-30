@@ -1,4 +1,5 @@
 /** Which calendar rows may name the chat the recording notice is written in. */
+import { noticeSubject } from './calendar/notice-subject'
 import { EARLY_START_MS } from './teams-meeting-notice-assets'
 
 export interface CalendarEventLite {
@@ -9,6 +10,7 @@ export interface CalendarEventLite {
   start?: { dateTime?: string }
   end?: { dateTime?: string }
   onlineMeeting?: { joinUrl?: string } | null
+  sensitivity?: string
 }
 
 /** Graph returns calendar times as naive UTC under `Prefer: outlook.timezone="UTC"`. */
@@ -22,6 +24,18 @@ export interface TeamsMeeting {
   subject: string
   /** Start of this occurrence in the calendar, when known. */
   start?: number
+  sensitivity?: string
+}
+
+/**
+ * What the button on the line calls a meeting. The line sits on screen like a notice and follows the same rule for
+ * titles; the start then tells such meetings apart.
+ */
+export function offerName({ subject, start, sensitivity }: TeamsMeeting): string {
+  const title = subject.replace(/\s+/g, ' ').trim().slice(0, 80) || 'Teams meeting'
+  const shown = noticeSubject({ subject: title, sensitivity })
+  if (shown === title || !start) return shown
+  return `${shown} (${new Date(start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })})`
 }
 
 /**
@@ -38,7 +52,8 @@ export function currentTeamsMeetings(events: readonly CalendarEventLite[], now: 
     const end = utcMs(ev.end?.dateTime)
     if (!(start - EARLY_START_MS <= now && now < end)) continue
     const seen = meetings.get(joinUrl)?.start
-    if (seen === undefined || start > seen) meetings.set(joinUrl, { joinUrl, subject: ev.subject ?? '', start })
+    if (seen === undefined || start > seen)
+      meetings.set(joinUrl, { joinUrl, subject: ev.subject ?? '', start, sensitivity: ev.sensitivity })
   }
   return [...meetings.values()]
 }

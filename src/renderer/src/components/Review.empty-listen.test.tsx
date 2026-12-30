@@ -128,6 +128,15 @@ class MiniNode {
     }
   }
 
+  // React writes a changed text here, not into textContent.
+  get nodeValue(): string {
+    return this.text
+  }
+
+  set nodeValue(value: string) {
+    this.text = value
+  }
+
   get disabled(): boolean {
     return this.hasAttribute('disabled')
   }
@@ -898,6 +907,52 @@ describe('Review Generate and Save when the listen has speech', () => {
     })
     expect(openMailDraft).toHaveBeenCalledWith({ subject: 'Follow-up', body: 'Hello team,' })
     expect(host.textContent).toContain('The full recap is on your clipboard')
+  })
+
+  it('Open in Mail and Create Outlook draft take the subject line the AI wrote out of the body', async () => {
+    const outlookCreateDraft = vi.fn(() => Promise.resolve({ ok: true }))
+    const host = await mount(
+      review({
+        lines: [SPEECH],
+        recap: answer('Ship it.'),
+        onGenerateFollowup: () => undefined,
+        followupDraft: answer('Subject: Next steps\n\nHello team,')
+      }),
+      {
+        getSettings: () => Promise.resolve({}),
+        outlookWriteStatus: () => Promise.resolve({ signedIn: true, canDraft: true }),
+        outlookCreateDraft
+      }
+    )
+    await act(async () => {
+      enabledNamed(host, 'Open in Mail')?.click()
+    })
+    await act(async () => {
+      enabledNamed(host, 'Create Outlook draft')?.click()
+    })
+    expect(openMailDraft).toHaveBeenCalledWith({ subject: 'Next steps', body: 'Hello team,' })
+    expect(outlookCreateDraft).toHaveBeenCalledWith({ subject: 'Next steps', body: 'Hello team,' })
+  })
+
+  it('Copy on the AI follow-up leaves the subject line out', async () => {
+    const writeText = vi.fn(() => Promise.resolve())
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      const host = await mount(
+        review({
+          lines: [SPEECH],
+          recap: answer('Ship it.'),
+          onGenerateFollowup: () => undefined,
+          followupDraft: answer('Subject: Next steps\n\nHello team,')
+        })
+      )
+      await act(async () => {
+        enabledNamed(host, 'Copy')?.click()
+      })
+      expect(writeText).toHaveBeenCalledWith('Hello team,')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('disables Save with a reason while the summary is still streaming', async () => {

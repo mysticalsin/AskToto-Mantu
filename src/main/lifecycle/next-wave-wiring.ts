@@ -40,7 +40,12 @@ import { isErasureFenced } from '../memory-partition/erasure-fence'
 import { localMark } from '../memory-partition/item-owner'
 import { saveMeeting } from '../transcripts'
 import { presentOpenDialogOverOverlay } from '../import-audio'
-import { detectMcpClients, installMcpClient, uninstallMcpClient } from '../features/local-mcp/mcp-client-installer'
+import {
+  detectMcpClients,
+  installMcpClient,
+  refreshMcpClients,
+  uninstallMcpClient
+} from '../features/local-mcp/mcp-client-installer'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
 import { offerDetectedCall } from '../features/meetings/call-offer'
 import { createAutoFilingRuleStore } from '../features/meetings/meeting-auto-filer'
@@ -309,12 +314,21 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     }
   })
 
+  const mcpSpec = () => ({ url: mcpServer.getUrl(), bearerToken: mcpServer.getToken() })
+
+  // A start makes a new key: the programs set up earlier get it, or they would be refused.
+  const startMcpServer = async (port?: number): Promise<void> => {
+    if (mcpServer.isRunning()) return
+    await mcpServer.start(port)
+    await refreshMcpClients(mcpSpec())
+  }
+
   const resolveMcpStatus = async (): Promise<LocalMcpStatus> => ({
     enabled: mcpServer.isRunning(),
     port: mcpServer.getPort(),
     url: mcpServer.getUrl(),
     tokenPreview: mcpServer.isRunning() ? mcpServer.getTokenPreview() : '',
-    clients: await detectMcpClients()
+    clients: await detectMcpClients(undefined, mcpServer.isRunning() ? mcpSpec() : undefined)
   })
 
   registerLocalToolsIpc({
@@ -325,18 +339,15 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       getStatus: resolveMcpStatus,
       async setEnabled(enabled, port) {
         if (enabled) {
-          if (!mcpServer.isRunning()) await mcpServer.start(port)
+          await startMcpServer(port)
         } else if (mcpServer.isRunning()) {
           await mcpServer.stop()
         }
         return resolveMcpStatus()
       },
       async installClient(clientId) {
-        if (!mcpServer.isRunning()) await mcpServer.start()
-        const res = await installMcpClient(clientId, {
-          url: mcpServer.getUrl(),
-          bearerToken: mcpServer.getToken()
-        })
+        await startMcpServer()
+        const res = await installMcpClient(clientId, mcpSpec())
         return { status: await resolveMcpStatus(), backupPath: res.backupPath }
       },
       async uninstallClient(clientId) {

@@ -17,7 +17,11 @@ export function ReviewCoachMount(p: {
   lines: readonly TranscriptLine[]
   startedAt: number
   savedPath: string | null
+  /** The name of a meeting opened from History, else null: main then links the call under way. It matches a
+   *  name against the calendar only, so a saved or summary title must not be passed here. */
   meetingTitle: string | null
+  /** The name drafts carry, when the page knows one. */
+  sentTitle?: string | null
   coach: ReviewCoachInput | undefined
   onOpenTranscript(): void
 }): JSX.Element | null {
@@ -68,7 +72,7 @@ export function ReviewCoachMount(p: {
       lines={p.lines}
       startedAt={p.startedAt}
       savedPath={p.savedPath}
-      meetingTitle={p.meetingTitle}
+      meetingTitle={p.sentTitle ?? p.meetingTitle}
       coach={p.coach.snapshot}
       enabled={p.coach.enabled}
       youLabel={LIVE_COACH_COPY.actions.byYou}

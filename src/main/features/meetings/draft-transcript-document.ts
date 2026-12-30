@@ -14,9 +14,14 @@ import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
 /** The meetings this run wrote a draft for with the notes alone. */
 const ownWordsDrafts = new Set<number>()
 
-/** Whether a meeting whose speech is not kept has a draft to write: the person wrote something, or took it back. */
-export const hasOwnWords = (started: number): boolean =>
-  ownWordsDrafts.has(started) || meetingNotesFor(started).length > 0 || meetingMarksFor(started).length > 0
+/**
+ * Whether a meeting whose speech is not kept has a draft to write: the person wrote something, or took it back. Once
+ * speech was transcribed, a mark without words counts too, so that a recovered meeting shows it.
+ */
+export const hasOwnWords = (started: number, meeting?: Pick<SaveMeeting, 'lines'>): boolean =>
+  ownWordsDrafts.has(started) ||
+  meetingNotesFor(started).length > 0 ||
+  meetingMarksFor(started).some((mark) => !!meeting?.lines.length || mark.note !== '')
 
 /**
  * The draft of a meeting whose speech is not kept: only what the person wrote, and no title taken from what was said.

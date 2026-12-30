@@ -69,21 +69,36 @@ function writeCliLimits(file: string, rows: StoredLimit[]): void {
 
 let attached: (() => void) | null = null
 
-/** Load the saved limits into the live record, then keep the file in step with it. Safe to call once at start.
- *  `onChange` is told of every later verdict, for any provider. */
-export async function restoreCliLimits(file: string, now = Date.now(), onChange?: () => void): Promise<void> {
+/**
+ * Hear every later verdict, for any provider, from the start: `onChange` is told of each. The returned call loads the
+ * saved limits, which can wait. Until it has, the file is not written: a limit hit meanwhile must not erase them.
+ */
+export function watchCliLimits(file: string, onChange?: () => void): (now?: number) => Promise<void> {
   attached?.()
-  attached = null
-  for (const row of await readCliLimits(file, now)) {
-    recordExhausted(
-      row.provider,
-      'usage-cap',
-      { resetAt: row.until, message: row.error || 'Usage limit reached.' },
-      now
-    )
-  }
+  let restored = false
   attached = onProviderHealthChange(() => {
-    writeCliLimits(file, currentCliLimits())
+    if (restored) writeCliLimits(file, currentCliLimits())
     onChange?.()
   })
+  return async (now = Date.now()) => {
+    const saved = await readCliLimits(file, now)
+    // The saved limit wins over a verdict given since the start: it holds the reset a failed ask stated, while the
+    // start's session check can only estimate one.
+    for (const row of saved) {
+      recordExhausted(
+        row.provider,
+        'usage-cap',
+        { resetAt: row.until, message: row.error || 'Usage limit reached.' },
+        now
+      )
+    }
+    restored = true
+    // What was heard while the file was not written yet.
+    if (unhealthyProviders(now).length > 0) writeCliLimits(file, currentCliLimits(now))
+  }
+}
+
+/** Both at once. */
+export function restoreCliLimits(file: string, now = Date.now(), onChange?: () => void): Promise<void> {
+  return watchCliLimits(file, onChange)(now)
 }

@@ -154,6 +154,9 @@ export function ImportQueue({
                 </div>
               </div>
             )}
+            {job.restartHeld && (
+              <div className="mt-1 text-[11px] text-[color:var(--color-ink-3)]">{progress.detail}</div>
+            )}
             {job.error && <div className="mt-1 text-[11px] text-[var(--color-danger)]">{job.error}</div>}
           </div>
         )

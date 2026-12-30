@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LOCAL_TOOLS_IPC } from '@shared/local-tools'
 import { MEETING_WORKFLOWS_IPC } from '@shared/meeting-workflows'
 
 vi.mock('electron', () => ({
@@ -627,5 +628,37 @@ describe('quick voice memos on disk', () => {
     await vi.waitFor(() => expect(readFileSync(memoFile(dir), 'utf8')).not.toContain('marker phrase'))
     expect(await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})).toMatchObject([{ id: 'memo-earlier' }])
     await runtime.dispose()
+  })
+})
+
+describe('local tools server and the programs set up with it', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('writes the new key into an installed program when the server is turned on again', async () => {
+    const home = makeTempDir()
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    vi.stubEnv('APPDATA', join(home, 'AppData', 'Roaming'))
+    const { handlers } = bootWithTempDir(makeTempDir())
+    const call = (channel: string, payload?: unknown) => handlers.get(channel)!({}, payload)
+    const written = () => JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')).mcpServers.metis
+    try {
+      await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: true, port: 0 })
+      await call(LOCAL_TOOLS_IPC.mcpInstallClient, { clientId: 'claude-code' })
+      const first = written().headers.Authorization
+      await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: false })
+      await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: true, port: 0 })
+
+      const entry = written()
+      expect(entry.headers.Authorization).not.toBe(first)
+      const answer = await fetch(entry.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...entry.headers },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+      })
+      expect(answer.status).toBe(200)
+    } finally {
+      await call(LOCAL_TOOLS_IPC.mcpSetEnabled, { enabled: false })
+    }
   })
 })

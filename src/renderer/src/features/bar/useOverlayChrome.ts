@@ -54,7 +54,7 @@ import {
 } from '../../lib/overlay-motion'
 import { preloadView } from '../../lib/lazy-views'
 import { toggleScreenShareVisibility } from '../../lib/screen-share-visibility'
-import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+import { CONTENT_PROTECTION_DEFAULT } from '@shared/screen-share-visibility'
 
 /** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
 export function parkOverlayAfterHide(force = false): void {
@@ -608,7 +608,11 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     })()
   }, [overlayLayout, commitCircleRestMinimize, confirmReviewNavigation, setViewNow])
   const onToggleStealth = useCallback(() => {
-    void toggleScreenShareVisibility(hiddenFromScreenShare(settings?.contentProtection), patch, setVisibilityToast)
+    void toggleScreenShareVisibility(
+      settings?.contentProtection ?? CONTENT_PROTECTION_DEFAULT,
+      patch,
+      setVisibilityToast
+    )
   }, [patch, settings?.contentProtection])
   const onTogglePanel = useCallback(() => {
     void (async () => {

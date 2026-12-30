@@ -3,7 +3,7 @@ import { PaceNotice } from './PaceNotice'
 import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
-import { transcriptDisplayName } from '@shared/speaker-names'
+import { canNameLiveVoice, transcriptDisplayName } from '@shared/speaker-names'
 import { VoiceNamesLaterLine } from './VoiceNamesLaterLine'
 import { SpeakerNameChoices, useStableSpeakerChoices } from './SpeakerNameChoices'
 import { useMeetingAttendeeNames } from '../lib/use-meeting-attendees'
@@ -64,7 +64,7 @@ const TranscriptParagraphRow = memo(
         >
           <span className="mr-1.5 text-[11px] font-semibold uppercase text-[color:var(--color-ink-3)]">
             {label}
-            <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />
+            {first && canNameLiveVoice(first) && <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />}
           </span>
           {/* One span per committed line, like the Reader. No live region wraps this list, so the dimmed partial
               stays readable to assistive tech; the Reader, which is a live region, hides its partial instead. */}

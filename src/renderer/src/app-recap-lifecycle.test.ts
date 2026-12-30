@@ -2175,6 +2175,13 @@ describe('meeting exit while the stop drain is in flight', () => {
     expect(h.context.meetingStartRef.current).toBe(100)
   })
 
+  it('Disregard during the drain ends it: nothing waits for words that are thrown away', () => {
+    const { h, listen, reset } = drainHost()
+    h.context.discardedMeetingRef.current = '100'
+    reset()
+    expect(listen.stop).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'discard')
+  })
+
   it('reset during the drain never wipes a meeting that started before the drain finished', async () => {
     const { h, listen, stops, reset } = drainHost({ live: true })
     reset()
@@ -2926,6 +2933,17 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect(recapRuns(s.recapRun)).toEqual(['recap'])
   })
 
+  it('Resume on a saved typed chat starts no recording', async () => {
+    const s = stopHost()
+    s.endReview()
+    s.ctx.pastMeeting = { recap: 'user: a question', chat: [{ role: 'user', text: 'a question' }] }
+    s.resumePastMeeting()
+    s.finishDrain(drainTail)
+    await settle()
+    expect(s.listen.start).not.toHaveBeenCalled()
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled()
+  })
+
   it('Resume while a start already waits for the drain keeps the past meeting open and starts nothing of its own', async () => {
     const s = stopHost()
     s.endReview()
@@ -3519,6 +3537,28 @@ describe('a summary belongs to its meeting, not to the screen', () => {
     expect(s.ctx.lastQuestion.pin).toHaveBeenCalledTimes(1)
     s.reset()
     expect(s.ctx.ask.cancel).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('"Keep, it was not about the recording"', () => {
+  it.each([
+    ['with an AI', { providerReady: true, onboardingDone: true }, ['recap'], false],
+    ['without one', { onboardingDone: true }, [], true]
+  ])('saves and summarises like Stop, %s', async (_name, settings, asked, skipped) => {
+    const s = stopHost(settings)
+    Object.assign(s.ctx, { useCallback: (fn: unknown) => fn, consentObjectionStopped: true })
+    // The heard objection stopped the recording and its drain has ended.
+    for (const event of ['start', 'hand-off', 'drained'] as const) {
+      s.ctx.meetingSessionRef.current = meetingSessionNext(s.ctx.meetingSessionRef.current, event)
+    }
+    s.listen.listening = false
+    s.ctx.maybeFireRecap = callback('maybeFireRecap', s.ctx)
+    evaluate<{ onKeep: () => void }>(appCallArgs('useConsentObjection')[0]!, s.ctx).onKeep()
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    expect(recapRuns(s.recapRun)).toEqual(asked)
+    expect(s.ctx.setRecapSkipped).toHaveBeenLastCalledWith(skipped)
   })
 })
 

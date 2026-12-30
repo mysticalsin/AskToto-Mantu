@@ -70,6 +70,31 @@ describe('sendMeetingRecordPrompt', () => {
     expect(startRecording).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    { isPrivate: true },
+    { sensitivity: 'confidential' }
+  ])('keeps a private or confidential title out of the card in the app (%o)', (marking) => {
+    const send = vi.fn()
+    const fakeWin = { isDestroyed: () => false, isVisible: () => true, webContents: { send } }
+    sendMeetingRecordPrompt(
+      { ...sampleEvent, subject: 'Quarterly plan', ...marking } as CalendarEvent,
+      {
+        isRecording: () => false,
+        getWindow: () => fakeWin as unknown as Electron.BrowserWindow,
+        onboardingDone: () => true,
+        startRecording: vi.fn(),
+        reveal: vi.fn()
+      },
+      1_700_000_000_000
+    )
+    expect(send).toHaveBeenCalledWith(IPC.meetingRecordPrompt, {
+      meetingKey: 'A private meeting@2026-12-16T15:00:00.000Z',
+      subject: 'A private meeting',
+      startIso: '2026-12-16T15:00:00.000Z',
+      promptedAtMs: 1_700_000_000_000
+    })
+  })
+
   it('does nothing when Metis is already recording', () => {
     const sent = sendMeetingRecordPrompt(sampleEvent, {
       isRecording: () => true,
