@@ -15,7 +15,7 @@
 // Self-test locally: `node scripts/check-release.mjs`
 //
 // Optional artifact-size gate: GitHub hard-caps a single release asset at 2 GiB. Set
-// ASKTOTO_ARTIFACTS_DIR to the directory electron-builder wrote its .dmg/.zip/.exe into (`release/` per
+// ASKTOTO_ARTIFACTS_DIR to the directory electron-builder wrote its .dmg/.zip/.exe/.msi into (`release/` per
 // electron-builder.yml's directories.output) to have this script also stat every such file in that
 // directory and FAIL if any is >= 1.9 GiB (a safety buffer under the 2 GiB limit), WARN if any is >= 1.7
 // GiB. This check is opt-in and does nothing when the env var is unset. `npm run release` / `release:win`
@@ -25,7 +25,7 @@
 //
 // Install-script gate (M2-0457): the same directory must never carry a customer-reachable install helper.
 // Any .command or .sh file fails the gate, and so does any non-installer file (anything other than
-// .dmg/.zip/.exe/.blockmap) whose text runs `xattr` against com.apple.quarantine, so a renamed helper
+// .dmg/.zip/.exe/.msi/.blockmap) whose text runs `xattr` against com.apple.quarantine, so a renamed helper
 // cannot slip through. Installers are multi-GB and are never opened for the text scan.
 
 import { closeSync, openSync, readFileSync, readSync, readdirSync, statSync } from 'node:fs'
@@ -36,8 +36,8 @@ const PLACEHOLDER_TOKEN = 'REPLACE-WITH'
 const GIB = 1024 ** 3
 const ARTIFACT_FAIL_BYTES = 1.9 * GIB
 const ARTIFACT_WARN_BYTES = 1.7 * GIB
-const INSTALLER_PATTERN = /\.(dmg|zip|exe)$/i
-const SCAN_SKIP_PATTERN = /\.(dmg|zip|exe|blockmap)$/i
+const INSTALLER_PATTERN = /\.(dmg|zip|exe|msi)$/i
+const SCAN_SKIP_PATTERN = /\.(dmg|zip|exe|msi|blockmap)$/i
 const INSTALL_SCRIPT_PATTERN = /\.(command|sh)$/i
 const QUARANTINE_CLEARING_PATTERN = /xattr\b[^\n]*com\.apple\.quarantine/i
 // A helper is a short text file; bounding the read keeps a large or padded non-installer cheap to scan.
@@ -73,7 +73,7 @@ function checkInstallScripts(dir, entries) {
   return ok
 }
 
-/** Refuse install scripts in ASKTOTO_ARTIFACTS_DIR (when set) and stat every .dmg/.zip/.exe in it against the
+/** Refuse install scripts in ASKTOTO_ARTIFACTS_DIR (when set) and stat every .dmg/.zip/.exe/.msi in it against the
  *  GitHub 2 GiB asset limit.
  *  Returns false only on a genuine gate failure (oversize artifact or unreadable dir) — a false return
  *  should make the overall script exit non-zero, same as the update-channel checks above. */

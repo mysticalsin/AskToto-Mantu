@@ -416,8 +416,10 @@ nsis:
   createDesktopShortcut: true
   shortcutName: Métis
 # Enterprise deployment (Intune, SCCM, GPO): msiexec /i Metis-<version>.msi /qn. Per-machine into Program Files,
-# silent, upgrades in place (the UpgradeCode is derived from appId, so it never changes). electron-updater cannot
-# update an MSI install: IT ships each new version. Signed in pipelines/windows-installer.yml (WIN_CSC_LINK).
+# silent, upgrades in place (upgradeCode is pinned below). electron-updater cannot update an MSI install: IT
+# ships each new version. Lean unsigned MSI: .github/workflows/unsigned-release-candidate.yml. Signed MSI:
+# pipelines/windows-installer.yml (WIN_CSC_LINK). Not in win.target, so dist:win / release:win stay NSIS-only
+# and do not build a full-profile MSI (WiX CAB size).
 msi:
   oneClick: true
   perMachine: true
@@ -425,6 +427,8 @@ msi:
   createDesktopShortcut: true
   shortcutName: Métis
   artifactName: Metis-${version}.${ext}
+  # UUID v5 (DNS namespace, name com.mantu.asktoto). First public MSI establishes this product family.
+  upgradeCode: 65BD3D3B-F138-594F-9D1B-6B882D3FFB06
 portable:
   # electron-updater has no portable-EXE support: this build never auto-updates (see docs/INSTALL.md).
   artifactName: Metis-Portable-${version}.${ext}

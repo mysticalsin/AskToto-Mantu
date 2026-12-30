@@ -1,0 +1,204 @@
+name: Unsigned release candidate
+
+# Builds the unsigned lean customer set (macOS arm64 DMG, Windows Setup EXE, Windows MSI), checksums
+# and provenance. It never publishes, never tags, and never uses signing secrets. A pull_request run
+# on this workflow is the dry run that proves the three installers exist. workflow_dispatch works
+# after this file is on the default branch. The signed tag path stays in release.yml.
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - '.github/workflows/unsigned-release-candidate.yml'
+      - 'electron-builder.yml'
+      - 'electron-builder.win.yml'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'scripts/lean-release.mjs'
+      - 'scripts/lib/lean-release-plan.mjs'
+      - 'scripts/release/unsigned-installers.mjs'
+      - 'scripts/qa/windows-msi-install-check.mjs'
+      - 'scripts/qa/windows-install-check.mjs'
+      - 'scripts/qa/provenance.mjs'
+      - 'src/**'
+      - 'native/**'
+      - 'build/**'
+      - 'resources/**'
+      - 'intelligence/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unsigned-candidate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  unsigned-macos:
+    name: Unsigned macOS lean (arm64)
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/mac-helper
+            build/.mac-helper.sha256
+          key: mac-helper-universal-v2-${{ hashFiles('native/mac-helper/**', 'scripts/build-mac-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/electron-dist
+          key: electron-dist-darwin-v1-${{ hashFiles('package-lock.json', 'scripts/provision-electron-dist.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: resources/managed-node
+          key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/Library/Caches/electron-builder
+          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-mac-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-darwin-arm64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
+      - name: Build the on-device OCR addon (darwin-arm64)
+        if: steps.ocr-core-mac-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+      - name: Build the unsigned lean macOS installers
+        env:
+          ASKTOTO_DISABLE_CP: '1'
+        run: node scripts/lean-release.mjs mac arm64
+      - name: Launch the packaged app on a clean profile
+        env:
+          ASKTOTO_DISABLE_CP: '1'
+          ASKTOTO_MAC_LAUNCH_GATE: '1'
+        run: node scripts/check-packaged-launch.mjs release/lean-mac-arm64/mac-arm64/Metis.app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-macos
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/*.dmg
+            release/*.zip
+
+  unsigned-windows:
+    name: Unsigned Windows lean (x64)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/win-helper
+            build/.win-helper.sha256
+          key: win-helper-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/win-helper/Cargo.toml', 'native/win-helper/Cargo.lock', 'native/win-helper/.cargo/config.toml', 'native/win-helper/src/**', 'scripts/build-win-helper.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            resources/managed-node
+            resources/vcredist
+          key: managed-node-v1-${{ runner.os }}-${{ hashFiles('src/shared/managed-node-manifest.json', 'scripts/fetch-managed-node.mjs', 'scripts/lib/managed-node-provision.mjs', 'scripts/lib/vcredist-pin.mjs') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/AppData/Local/electron-builder/Cache
+            ~/AppData/Local/electron/Cache
+          key: electron-builder-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            intelligence/dist
+            intelligence/.dist-build-hash
+          key: intelligence-dist-${{ hashFiles('intelligence/src/**', 'src/shared/**', 'intelligence/public/**', 'intelligence/index.html', 'intelligence/package.json', 'intelligence/package-lock.json', 'intelligence/vite.config.*', 'intelligence/tsconfig*.json') }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: ocr-core-win-cache
+        with:
+          path: native/ocr-core/prebuilt
+          key: ocr-core-prebuilt-win32-x64-${{ hashFiles('native/ocr-core/Cargo.toml', 'native/ocr-core/Cargo.lock', 'native/ocr-core/src/**', 'scripts/build-ocr-core.mjs') }}
+      - name: Build the on-device OCR addon (win32-x64)
+        if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      - name: Build the unsigned lean Windows installers
+        shell: bash
+        run: node scripts/lean-release.mjs win x64
+      - name: Launch the packaged app on a clean profile
+        shell: bash
+        run: node scripts/check-packaged-launch.mjs release/lean-win-x64/win-unpacked/Metis.exe
+      - name: Install, start and uninstall the Windows Setup EXE
+        timeout-minutes: 20
+        shell: bash
+        run: node scripts/qa/windows-install-check.mjs "$(ls release/Metis-Setup-*.exe | head -n 1)"
+      - name: Install, start and uninstall the Windows MSI
+        timeout-minutes: 20
+        shell: bash
+        run: node scripts/qa/windows-msi-install-check.mjs "$(ls release/Metis-*.msi | head -n 1)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unsigned-windows
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            release/Metis-Setup-*.exe
+            release/Metis-*.msi
+
+  unsigned-set:
+    name: Assemble unsigned customer set
+    needs: [unsigned-macos, unsigned-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: installers
+          merge-multiple: true
+      - name: Refuse a Portable EXE in the customer set
+        run: |
+          set -euo pipefail
+          if ls installers/Metis-Portable-* >/dev/null 2>&1; then
+            echo '::error::Portable EXE must not reach the unsigned customer set'
+            ls -la installers
+            exit 1
+          fi
+      - name: Assemble checksums and provenance
+        env:
+          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/release/unsigned-installers.mjs installers unsigned-set
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: metis-unsigned-set
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0
+          path: unsigned-set/*

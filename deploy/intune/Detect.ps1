@@ -3,7 +3,7 @@
 # https://learn.microsoft.com/en-us/intune/intune-service/apps/apps-win32-add (detection rules).
 # $required is the version this package deploys (package.json; a repository test keeps the two equal). An older copy
 # is reported as not installed, so Intune runs Install.ps1; a newer copy counts as installed, so it is never downgraded.
-$required = '2.21.3'
+$required = '2.22.0'
 
 function Test-MetisVersion([string]$installed, [string]$required) {
   # FileVersion is x.y.z, sometimes followed by a build number, or x.y.z-pre. Anything else is not trusted.

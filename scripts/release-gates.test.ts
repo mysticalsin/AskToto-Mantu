@@ -66,7 +66,7 @@ describe('deterministic packaging toolchain', () => {
     expect(pkg.engines.node).toBe(expected)
     expect(readFileSync(join(root, '.nvmrc'), 'utf8').trim()).toBe(expected)
     expect(readFileSync(join(root, '.node-version'), 'utf8').trim()).toBe(expected)
-    for (const workflow of ['build.yml', 'release.yml']) {
+    for (const workflow of ['build.yml', 'release.yml', 'unsigned-release-candidate.yml']) {
       const source = readFileSync(join(root, '.github', 'workflows', workflow), 'utf8')
       const pins = [...source.matchAll(/node-version:\s*([\d.]+)/g)].map((match) => match[1])
       expect(pins.length).toBeGreaterThan(0)
@@ -339,5 +339,65 @@ describe('the small Windows program (native/win-helper)', () => {
     ]) {
       expect(chain).not.toContain('win-helper')
     }
+  })
+})
+
+describe('unsigned lean customer set (2.22.0)', () => {
+  const builder = readFileSync(join(root, 'electron-builder.yml'), 'utf8')
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'unsigned-release-candidate.yml'), 'utf8')
+  const checkRelease = readFileSync(join(root, 'scripts', 'check-release.mjs'), 'utf8')
+  const provenance = readFileSync(join(root, 'scripts', 'qa', 'provenance.mjs'), 'utf8')
+
+  it('pins a stable MSI UpgradeCode and keeps MSI out of the full-profile win.target', () => {
+    expect(builder).toContain('upgradeCode: 65BD3D3B-F138-594F-9D1B-6B882D3FFB06')
+    const winBlock = builder.slice(builder.indexOf('\nwin:'), builder.indexOf('\nnsis:'))
+    expect(winBlock).toContain('- nsis')
+    expect(winBlock).toContain('- portable')
+    expect(winBlock).not.toContain('msi')
+  })
+
+  it('asks lean Windows packaging for NSIS, MSI and Portable while signed release stays NSIS-only', () => {
+    const winPlan = leanReleasePlan({ target: 'win', arch: 'x64', hostArch: 'x64' })
+      .steps.map(formatStep)
+      .join('\n')
+    expect(winPlan).toContain('--win nsis msi portable')
+    const signed = releaseCommands('win').join('\n')
+    expect(signed).toContain('electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never')
+    expect(signed).not.toMatch(/--win nsis msi/)
+  })
+
+  it('sizes .msi with the other customer installers at the GitHub 2 GiB gate', () => {
+    expect(checkRelease).toContain('/\\.(dmg|zip|exe|msi)$/i')
+    expect(checkRelease).toContain('/\\.(dmg|zip|exe|msi|blockmap)$/i')
+  })
+
+  it('names the MSI next to the Setup EXE on the Windows candidate asset list', () => {
+    expect(provenance).toContain("`Metis-Setup-${version}.exe`, `Metis-${version}.msi`")
+  })
+
+  it('builds unsigned lean installers, never publishes, and never requests signing secrets', () => {
+    expect(workflow).toMatch(/^permissions:\n  contents: read$/m)
+    expect(workflow).toContain('node scripts/lean-release.mjs mac arm64')
+    expect(workflow).toContain('node scripts/lean-release.mjs win x64')
+    expect(workflow).toContain('node scripts/release/unsigned-installers.mjs')
+    expect(workflow).toContain('node scripts/qa/windows-install-check.mjs')
+    expect(workflow).toContain('node scripts/qa/windows-msi-install-check.mjs')
+    expect(workflow).toContain('node scripts/check-packaged-launch.mjs')
+    expect(workflow).not.toContain('gh release')
+    expect(workflow).not.toContain('publish-release.mjs')
+    expect(workflow).not.toContain('environment: release')
+    expect(workflow).not.toContain('contents: write')
+    expect(workflow).not.toContain('continue-on-error')
+    expect(workflow).not.toMatch(/\bCSC_LINK\b/)
+    expect(workflow).not.toMatch(/\bAPPLE_ID\b/)
+    expect(workflow).not.toMatch(/\bWIN_CSC_LINK\b/)
+    expect(workflow).toContain("CSC_IDENTITY_AUTO_DISCOVERY: 'false'")
+  })
+
+  it('uploads the Setup EXE and MSI and refuses a Portable customer artifact', () => {
+    expect(workflow).toContain('release/Metis-Setup-*.exe')
+    expect(workflow).toContain('release/Metis-*.msi')
+    expect(workflow).not.toContain('release/*.exe')
+    expect(workflow).toContain('Portable EXE must not reach the unsigned customer set')
   })
 })

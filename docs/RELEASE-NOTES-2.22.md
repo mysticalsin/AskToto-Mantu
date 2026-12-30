@@ -1,7 +1,26 @@
-# Métis 2.22 release notes (draft)
+# Métis 2.22.0 release notes (unsigned lean)
 
-Status: not released. This page describes what is on `main` since 2.21.3: the merged pull requests from 699 on, since
-December 17, 2026. The figures come from the packaged Windows app; how they are measured is in
+Status: not published. This is the next customer set after `metis-unsigned-v2.12.1` (29 October 2026). The installers
+are unsigned lean packages for manual install. They do not auto-update. Gatekeeper (macOS) and SmartScreen (Windows)
+will warn. Check each file against `SHA256SUMS.txt` from the same GitHub run.
+
+## Installers
+
+- macOS Apple Silicon: `Metis-2.22.0-arm64.dmg`
+- Windows per-user: `Metis-Setup-2.22.0.exe` (no admin rights)
+- Windows per-machine: `Metis-2.22.0.msi` (`msiexec /i`, Program Files, admin). Later versions keep UpgradeCode
+  `65BD3D3B-F138-594F-9D1B-6B882D3FFB06` so an upgrade replaces this copy. An MSI install does not auto-update.
+
+The portable Windows EXE is QA-only and is not a customer file.
+
+## Since 2.12.1
+
+2.12.1 was a full-profile package: speech models and runtimes inside, about 1.8 GB DMG and 1.5 GB Setup EXE, and no MSI.
+2.22.0 is the lean product: a small installer, speech models downloaded on this computer with consent, and a real MSI for
+IT. Meetings, answers, History, Settings and the overlay on `main` since then are listed below.
+
+What follows is the product change on `main` since 2.21.3: the merged pull requests from 699 on, since 17 December 2026.
+The figures come from the packaged Windows app; how they are measured is in
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings

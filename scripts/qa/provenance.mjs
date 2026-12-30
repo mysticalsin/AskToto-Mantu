@@ -55,7 +55,7 @@ export const VARIANTS = Object.freeze({
     promotable: true,
     platform: 'win',
     configs: ['electron-builder.win.yml', 'electron-builder.yml'],
-    assets: (version) => [`Metis-Setup-${version}.exe`]
+    assets: (version) => [`Metis-Setup-${version}.exe`, `Metis-${version}.msi`]
   },
   'win-portable': {
     promotable: false,

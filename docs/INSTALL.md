@@ -14,15 +14,18 @@ Métis ships as normal desktop installers:
 
 1. Open the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases). That is the
    PUBLIC feed the app itself updates from (`electron-builder.yml` → `publish`, `src/main/updater.ts`).
-   In December 2026 the newest builds there (2.12.0 and 2.12.1) are unsigned pre-releases for manual installation. The
-   source repository `AskToto-Mantu` has unsigned builds too; installed apps never update from it.
+   In December 2026 the newest published builds there (2.12.0 and 2.12.1) are unsigned pre-releases for manual
+   installation. 2.22.0 is the next unsigned lean set (DMG, Setup EXE and MSI). Installed apps never auto-update from
+   an unsigned pre-release.
 2. Download the latest file for your OS.
 3. Install:
    - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
      rights, drag it into your own `~/Applications` folder instead (create it in your home folder if missing).
    - Windows: run `Metis-Setup-*.exe`. It installs for the current user only and needs no admin rights.
-     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights). It comes from the Azure
-     pipeline (`pipelines/windows-installer.yml`), not from the releases page.
+     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights, `msiexec /i Metis-<version>.msi /qn`).
+     The unsigned GitHub candidate (`unsigned-release-candidate.yml`) and the Azure pipeline
+     (`pipelines/windows-installer.yml`) both produce it. The MSI does not auto-update; IT ships each version.
+     Later MSIs share UpgradeCode `65BD3D3B-F138-594F-9D1B-6B882D3FFB06` so an upgrade replaces the previous copy.
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.
@@ -70,8 +73,9 @@ npm run installers:win
 
 Each target builds only on its own operating system.
 
-GitHub Actions gives the cleanest two-platform build: macOS runners build the `.dmg` and `.zip`; Windows runners build the
-setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage.
+GitHub Actions gives the cleanest two-platform build. `unsigned-release-candidate.yml` builds the lean `.dmg`, Setup
+`.exe` and `.msi` and never publishes. The portable `.exe` is QA-only and is not a customer asset. The signed tag
+workflow (`release.yml`) still builds the full-profile DMG and Setup EXE only, and needs signing secrets.
 
 ## Publish For Auto-Update
 
@@ -88,3 +92,13 @@ repo. `release.yml` derives the publish target by reading `owner:`/`repo:` out o
 `electron-builder.yml`'s `publish` block, which names `mysticalsin/Metis-Releases` — the same public
 feed `src/main/updater.ts` polls. Installed direct-release apps update from that public feed only. The Windows portable exe
 has no update mechanism and is not a customer release asset.
+
+## Publish an unsigned lean set (no auto-update)
+
+Do not push a `v*` tag for this channel. That starts `release.yml`, which needs signing secrets, builds the full
+profile, and does not produce an MSI.
+
+After merge, run the `Unsigned release candidate` workflow on `main`, download the `metis-unsigned-set` artifact, and
+create a prerelease on `mysticalsin/Metis-Releases` named `metis-unsigned-v<version>` with the DMG, Setup EXE, MSI,
+`SHA256SUMS.txt` and `provenance.json`. The notes must say the build is unsigned. Installed apps never auto-update from
+that prerelease.

@@ -32,6 +32,6 @@ page describes the version it is in, not a hosted state or a release approval.
 
 ## I release it
 - [Release build](ENTERPRISE_RELEASE.md), [signing](SIGNING.md), [Mac build](MAC-BUILD-RUNBOOK.md)
-- Release notes: [2.22 (draft)](RELEASE-NOTES-2.22.md), [2.12](RELEASE-NOTES-2.12.md) with its
+- Release notes: [2.22.0 (unsigned lean)](RELEASE-NOTES-2.22.md), [2.12](RELEASE-NOTES-2.12.md) with its
   [list of capabilities](release-2.12/dispositions.json)
 - [Decision: Teams auto-join](decisions/D-18-teams-auto-join.md), [licence platform plan](license-platform-plan.md)
