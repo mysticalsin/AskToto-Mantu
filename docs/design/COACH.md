@@ -80,7 +80,8 @@ A note belongs to the meeting in which it is written. It goes into that meeting'
 "Scratchpad notes", ahead of the summary, so it is not part of what is emailed or published as the summary. It is
 kept when only the summary is: the draft then holds the notes and marked moments and no transcript. A meeting with notes and no transcript line is saved at Stop for its notes. Words typed on a marked moment count the same; a mark without words does not. A saved meeting opened from History shows
 them under "Scratchpad notes" beside the transcript. A note written between meetings waits in the pad for the next one; after a meeting the pad is empty.
-Marked moments go into the draft the same way, at once, so a meeting recovered after a crash shows both.
+Marked moments go into the draft the same way, at once, so a meeting recovered after a crash shows both. Where only
+the summary is kept and nothing was transcribed yet, a mark without words makes no draft.
 "Saved" shows once the app holds the note for the running meeting. Notes that earlier versions kept without a meeting
 stay in the pad under "From before notes were saved with their meeting", each with its own Remove button; they are
 added to no meeting.
