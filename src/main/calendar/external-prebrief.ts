@@ -14,6 +14,7 @@ import { loadMembers } from '../brain/account-members'
 import { shownClaim } from '../brain/shown-claim'
 import { isUsersEntry } from '../brain/who-said'
 import { orgOfAddress } from '../calendar'
+import { noticeSubject } from './notice-subject'
 import {
   assembleCoachContext,
   resolveCoachAccount,
@@ -447,7 +448,8 @@ export async function buildExternalPreBrief(
 
   return ExternalPreBriefPayloadSchema.parse({
     meetingKey: clip(`${ev.subject}@${ev.start}`, 300) || '@',
-    subject: clip(ev.subject.trim() || 'Upcoming meeting', 240),
+    // The card and its notice can be seen by others: the same rule as every notice for what may be named.
+    subject: clip(noticeSubject({ ...ev, subject: ev.subject.trim() || 'Upcoming meeting' }), 240),
     startIso: clip(ev.start.trim() || fallbackIso, 64),
     minutesUntil,
     company,

@@ -36,6 +36,8 @@ Resource room and automated calendar addresses (such as `*.resource.calendar.goo
 
 - Deduplication sets (`preBriefKeys` and `notifiedKeys`) are bounded (`1_000` entries) and cleared on every auth generation change (`bindOwner(gen)`).
 - The card "Record this call?" in the app and its notification name the meeting by the same rule: a private or confidential event reads "A private meeting", never its title.
+- So do the pre-meeting recap card and its notice. While the screen is reported as shared, all of these read "A meeting"
+  in place of the title (no system reports sharing to Métis today). A card already open keeps what it said when it opened.
 - So does the line that offers to post the recording notice in a Teams chat: its button reads "A private meeting" with the start time.
 - **Start Listen** on this card and **Record** on the "Record this call?" card start listening with that one click.
 - Under Settings, Commands, **Return** on "Start listening" clicks that row, so it starts listening like a mouse click.

@@ -2,9 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { CalendarEvent } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
+import { installScreenShareReader } from '../quiet-policy'
 import {
   buildExternalPreBrief,
   EXTERNAL_PREBRIEF_TIMEOUT_MS,
+  externalPreBriefNotice,
   externalPreBriefNotificationText
 } from './external-prebrief'
 
@@ -68,6 +70,17 @@ const READY_CONTEXT: CoachMeetingContext = {
 }
 
 describe('buildExternalPreBrief', () => {
+  it('names no meeting title on the card or its notice while the screen is shared', async () => {
+    installScreenShareReader(() => ({ available: true, state: 'sharing' }))
+    try {
+      const payload = await buildExternalPreBrief(EVENT, EXTERNAL_INFO, async () => ({ kind: 'unavailable' }), NOW)
+      expect(payload.subject).toBe('A meeting')
+      expect(JSON.stringify(externalPreBriefNotice(payload))).not.toContain(EVENT.subject)
+    } finally {
+      installScreenShareReader(null)
+    }
+  })
+
   it('merges external attendees with Brain roles, top 2 deals, latest meeting + 2 follow-ups, and 1 win', async () => {
     const loadContext = vi.fn(async () => READY_CONTEXT)
     const payload = await buildExternalPreBrief(EVENT, EXTERNAL_INFO, loadContext, NOW)
