@@ -88,6 +88,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A paused coach no longer says twice that there is nothing to add.
 - Live assistance now names the right Settings tab for adding a connection.
 - Marked moments are no longer lost when the app stops in the middle of a meeting.
+- Marked moments stay in a saved meeting when its summary is written again, and when you edit the notes after that.
 
 ## Company prep and voice notes
 - Prep a meeting lists only real conversations, each dated by the day on this computer. The app's own log is not one of them.

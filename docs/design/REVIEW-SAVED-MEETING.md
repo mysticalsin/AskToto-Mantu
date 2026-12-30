@@ -43,3 +43,8 @@ no undo. The chips have a light background, so they do not read as part of the l
 
 The "In this meeting" strip (people, company, deal) is not shown. It goes as soon as the mark is set, and comes back
 when the mark is taken off and the meeting has been read again.
+
+## Your own sections in the file
+
+Scratchpad notes and marked moments are the person's own. A summary Métis writes (again, another mode, late) replaces
+the summary only and leaves them. They go only when the person removes them while editing the notes.

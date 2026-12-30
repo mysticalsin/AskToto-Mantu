@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { freshSavedRecap, namedLines } from './useReviewLines'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { draftWithFileOwners, freshSavedRecap, namedLines } from './useReviewLines'
 
 const live = [{ speaker: 'them' as const, text: 'hello', t: 1 }]
 
@@ -30,5 +30,24 @@ describe('owners read from the file are used only while they are still current',
     ['a summary being written', 'a.md', 1, undefined]
   ])('drops them after %s', (_, file, changed, summary) => {
     expect(freshSavedRecap(read, file, changed, summary)).toBeUndefined()
+  })
+})
+
+describe('marked moments the person never saw in the editor', () => {
+  const marks = '## Marked moments\n\n- 10:00: keep this'
+  const save = (held: string, draft: string, opened: string): Promise<string> => {
+    vi.stubGlobal('window', { toto: { recallRead: async () => ({ ok: true, recap: held }) } })
+    return draftWithFileOwners('a.md', draft, opened, opened)
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('stay in the file when they edit a summary written again, which shows none', async () => {
+    expect(await save(`Again.\n\n${marks}`, 'Again, edited.', 'Again.')).toBe(`Again, edited.\n\n${marks}`)
+  })
+
+  it('go when they remove them from the text they edit', async () => {
+    expect(await save(`Again.\n\n${marks}`, 'Again.', `Again.\n\n${marks}`)).toBe('Again.')
   })
 })
