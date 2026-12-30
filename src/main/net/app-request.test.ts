@@ -52,7 +52,9 @@ function directUses(): string[] {
   const found: string[] = []
   for (const entry of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
     if (!entry.endsWith(dot('')) || entry.endsWith(dot('.test')) || entry === wrapper) continue
-    const source = ts.createSourceFile(entry, readFileSync(join(root, entry), 'utf8'), ts.ScriptTarget.Latest, true)
+    const text = readFileSync(join(root, entry), 'utf8')
+    if (!/\bnet\s*\??\.\s*(fetch|request)\b/.test(text)) continue // only what may match is worth parsing
+    const source = ts.createSourceFile(entry, text, ts.ScriptTarget.Latest, true)
     const visit = (node: ts.Node): void => {
       const direct =
         ts.isPropertyAccessExpression(node) &&
