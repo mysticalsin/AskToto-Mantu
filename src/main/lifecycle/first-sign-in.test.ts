@@ -402,7 +402,7 @@ describe('what else the first account takes over', () => {
   })
 
   it('temporary meeting audio recorded without a sign-in', async () => {
-    const spoolOf = (running: App) =>
+    const spoolOf = (running: Pick<App, 'owner'>) =>
       createMeetingAudioSpool({
         userDataPath: () => userData,
         enabled: () => true,
@@ -418,7 +418,9 @@ describe('what else the first account takes over', () => {
     // The launch after the sign-in is set up: nobody is signed in yet, so the audio is nobody's to recover.
     auth.status = { signedIn: false, configured: true, enforced: true }
     auth.generation += 1
-    expect(await spoolOf(await start()).sweep({ previousProcess: true })).toBe(0)
+    const nobody = createMainOwnerSessionAuthority(() => 0)
+    expect(nobody.currentOwnerKey()).toBeNull()
+    expect(await spoolOf({ owner: nobody }).sweep({ previousProcess: true })).toBe(0)
 
     signedIn(FIRST)
     const first = spoolOf(await start())
