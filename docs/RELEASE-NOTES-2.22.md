@@ -9,7 +9,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   it is no longer repeated in the body or in what Copy puts on the clipboard.
 - "Record" on the "Record this call?" card, "Start Listen" on the pre-meeting card and "Start listening" under Settings,
   Commands now start listening. Before, they asked you to click Start.
-- The card "Record this call?" no longer shows the title of a private or confidential event.
+- The card "Record this call?" no longer shows the title of a private or confidential event, and neither does the line
+  that offers to post the recording notice in a Teams chat.
 - The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
   transcript. What is said during a pause is not.

@@ -117,6 +117,15 @@ describe('the notice goes only into the chat of the call being recorded', () => 
     expect(t.posted).toHaveLength(1)
   })
 
+  it.each(['private', 'confidential'])('names no %s meeting on the button, only when it began', async (sensitivity) => {
+    const t = desk([{ ...REVIEW, sensitivity }, PLANNING], [])
+    expect(await tellTeamsMeetingChat(true, t.d)).toBe('two-meetings')
+    const began = new Date('2026-11-24T10:00:00Z').toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    expect(t.offers).toEqual([[`A private meeting (${began})`, 'Budget planning']])
+    expect(await postOfferedTeamsNotice(0, t.d)).toBe('posted')
+    expect(t.posted[0]).toContain(chat('a'))
+  })
+
   it('Stop takes back a line that was waiting for the person, once', async () => {
     const t = desk([REVIEW], [])
     const withdraw = vi.fn()
