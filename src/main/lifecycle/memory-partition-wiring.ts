@@ -10,8 +10,13 @@ import { auditLog } from '../logger'
 import { bootMemoryPartitions, type MemoryPartitionBootDeps } from '../memory-partition/boot'
 import { openFirstAccountRecord } from '../memory-partition/first-account-record'
 import { accountTag, configureItemOwner, openAccountTag } from '../memory-partition/item-owner'
-import type { MemoryPartitions } from '../memory-partition/memory-partitions'
+import type { MainMemoryPartitions, MemoryPartitions } from '../memory-partition/memory-partitions'
 import { fileLedgerIo } from '../memory-partition/partition-ledger'
+
+let booted: MainMemoryPartitions | null = null
+
+/** For the profile recovery: whoever signs in next is compared with the ledger that is there then. */
+export const forgetPartitionLedger = async (): Promise<void> => booted?.forget()
 
 /** Main's wiring. Called from `createOwnerSessionWiring`, before any window or IPC handler exists. */
 export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['ownerSession']): MemoryPartitions {
@@ -47,6 +52,7 @@ export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['
       void purgeDecryptedTemps()
     }
   })
+  booted = partitions
   void partitions.activate() // a restored session resolves its partition before the first read
   return partitions
 }

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join, sep } from 'node:path'
 import ts from 'typescript'
 import { net } from 'electron'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -44,44 +44,100 @@ describe('requests of the app carry no cookies', () => {
   })
 })
 
-/** Every place of the main process that uses `net.fetch` or `net.request` itself, as `file:line`. */
-function directUses(): string[] {
-  const root = join(__dirname, '..')
-  const dot = (name: string): string => [name, 'ts'].join('.')
-  const wrapper = join('net', dot('app-request'))
-  const found: string[] = []
-  for (const entry of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-    if (!entry.endsWith(dot('')) || entry.endsWith(dot('.test')) || entry === wrapper) continue
-    const text = readFileSync(join(root, entry), 'utf8')
-    if (!/\bnet\s*\??\.\s*(fetch|request)\b/.test(text)) continue // only what may match is worth parsing
-    const source = ts.createSourceFile(entry, text, ts.ScriptTarget.Latest, true)
-    const visit = (node: ts.Node): void => {
-      const direct =
-        ts.isPropertyAccessExpression(node) &&
-        ['fetch', 'request'].includes(node.name.text) &&
-        /(^|\.)net$/.test(node.expression.getText(source)) &&
-        // `typeof net.fetch` only asks whether it is there.
-        !ts.isTypeOfExpression(node.parent) &&
-        // The one reader of local files: it is given a file address only (see the model protocol).
-        !(entry === dot('index') && readsLocalFiles(node, source))
-      if (direct) {
-        const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
-        found.push(`${relative(root, join(root, entry)).split(sep).join('/')}:${line}`)
-      }
-      ts.forEachChild(node, visit)
-    }
-    visit(source)
+/** What `net` may be used for elsewhere: to ask whether there is a connection, as a type, and to ask whether it is there. */
+function isAllowed(use: ts.Node, source: ts.SourceFile): boolean {
+  const owner = use.parent
+  if (ts.isQualifiedName(owner) || ts.isTypeQueryNode(owner)) return true
+  if (ts.isBinaryExpression(owner)) {
+    return owner.left === use && owner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
   }
-  return found.sort()
+  if (!ts.isPropertyAccessExpression(owner) || owner.expression !== use) return false
+  // The one reader of local files is given a file address only (see the model protocol).
+  const reader = owner.parent.parent?.parent
+  const readsLocalFiles = !!reader && ts.isPropertyAssignment(reader) && reader.name.getText(source) === 'readLocal'
+  return owner.name.text === 'isOnline' || ts.isTypeOfExpression(owner.parent) || readsLocalFiles
 }
 
-function readsLocalFiles(node: ts.Node, source: ts.SourceFile): boolean {
-  const reader = node.parent.parent?.parent
-  return !!reader && ts.isPropertyAssignment(reader) && reader.name.getText(source) === 'readLocal'
+/** The lines of a file that reach Chromium's network themselves: through `net`, whatever it is called there, or a session. */
+function directUses(text: string): number[] {
+  // Only what may match is worth parsing.
+  if (
+    !(/\bnet\b/.test(text) && text.includes('electron')) &&
+    !/(session|partition\([^)]*\)|\bses)\s*\??\.\s*fetch\b/i.test(text)
+  ) {
+    return []
+  }
+  const source = ts.createSourceFile('main', text, ts.ScriptTarget.Latest, true)
+  const names = new Set<string>()
+  const uses: ts.Node[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      const bindings = node.importClause?.namedBindings
+      if (node.moduleSpecifier.getText(source) === "'electron'" && bindings && ts.isNamedImports(bindings)) {
+        for (const item of bindings.elements)
+          if ((item.propertyName ?? item.name).text === 'net') names.add(item.name.text)
+      }
+      return
+    }
+    if (ts.isIdentifier(node)) {
+      const member = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node
+      if (member ? node.text === 'net' : names.has(node.text) && !ts.isPropertyAssignment(node.parent)) {
+        uses.push(member ? node.parent : node)
+      }
+    }
+    // `{ transport: net }`, `{ net }` and `const { net } = require('electron')` hand it on.
+    if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.initializer) && names.has(node.initializer.text)) {
+      uses.push(node.initializer)
+    }
+    if (ts.isBindingElement(node) && (node.propertyName ?? node.name).getText(source) === 'net') uses.push(node)
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      node.name.text === 'fetch' &&
+      /(session|partition\([^)]*\)|\bses)$/i.test(node.expression.getText(source))
+    ) {
+      uses.push(node.name)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  const lines = uses.filter((use) => !isAllowed(use, source)).map((use) => use.getStart(source))
+  return [...new Set(lines.map((at) => source.getLineAndCharacterOfPosition(at).line + 1))].sort((a, b) => a - b)
 }
 
 describe('the main process asks Chromium only through this module', () => {
-  it('no other file calls net.fetch or net.request', () => {
-    expect(directUses()).toEqual([])
+  it.each([
+    ["import { net } from 'electron'\nnet.fetch(url)", [2]],
+    ["import { net } from 'electron'\nnet['fetch'](url)", [2]],
+    ["import { net as chromium } from 'electron'\nchromium.request(url)", [2]],
+    ["import { app, net } from 'electron'\nconst { fetch } = net", [2]],
+    ["import { net } from 'electron'\nstart({ transport: net })", [2]],
+    ["import { net } from 'electron'\nstart({ net })", [2]],
+    ["import * as electron from 'electron'\nelectron.net.fetch(url)", [2]],
+    ["const { net } = require('electron')\nnet.fetch(url)", [1]],
+    [
+      "import { session } from 'electron'\nsession.defaultSession.fetch(url)\nsession.fromPartition('a').fetch(url)",
+      [2, 3]
+    ],
+    ["import { net } from 'electron'\nconst online = net.isOnline()", []],
+    [
+      "import { net } from 'electron'\ntype Fetch = typeof net.fetch\nconst ask = net && typeof net.fetch === 'function'",
+      []
+    ],
+    ["import { net } from 'electron'\nprotocol({ readLocal: (url) => net.fetch(url) })", []],
+    ["import { app } from 'electron'\naudit('net.proxy')\ndeps.fetch(url)", []]
+  ])('%s', (text, lines) => {
+    expect(directUses(text)).toEqual(lines)
+  })
+
+  it('no other file reaches Chromium itself', () => {
+    const root = join(__dirname, '..')
+    const found: string[] = []
+    for (const entry of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
+      if (!/\.ts$/.test(entry) || /\.test\.ts$/.test(entry)) continue
+      const text = readFileSync(join(root, entry), 'utf8')
+      if (text.includes('export function appFetch(')) continue // the module itself
+      for (const line of directUses(text)) found.push(`${entry.split(sep).join('/')}:${line}`)
+    }
+    expect(found).toEqual([])
   })
 })

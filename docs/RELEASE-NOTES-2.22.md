@@ -236,6 +236,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- On a Mac, macOS no longer asks for the login password when Métis starts after an update. When 2.21 was used before,
+  Métis asks once, with its window open, whether it may unlock the saved chats, the memory and the personal settings of
+  that version.
 - On a Mac, Métis's own checks and downloads use no cookies, so they no longer make macOS ask for the login password
   after an update.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed
@@ -243,8 +246,16 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
   "Optional components" card and in "On-device speech model".
 - "Optional components" shows at once that a speech model was removed or downloaded further down the same page.
-- After "Create new local profile", quick voice memos can be saved again. The old sealed memos are set aside, not
-  deleted, and "Delete all my data" still removes them.
+- "Create new local profile", for a profile whose key is gone, gives a working one. Before, the locked chats, assistants,
+  memory and voice memos stayed in place and kept the new profile from saving its own. Everything that only the old key
+  opens now goes into a recovery folder, and "Delete all my data" removes that folder too, with what it holds of every
+  account on this computer. A recovery that was cut off can be finished by pressing the button again. The set-up, which
+  such a profile goes through again, offers the button too. Before, it only said that the set-up could not be saved.
+- A Mac whose keychain gave no answer at the start no longer loses its profile to "Create new local profile": Métis says
+  that the key may still be there and changes nothing.
+- When Mantu Intelligence was saved under another key, its page says so and shows the button that rebuilds it. Before, it
+  only said that its status could not be refreshed. Meetings that cannot be read on this computer are no longer reported
+  as a failing AI provider.
 - Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
   not sent until you press Send there.
 - Report issue shows whether the logs and the screenshot are switched on.
@@ -334,6 +345,12 @@ Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on fil
 app, and a [threat model](security/THREAT-MODEL.md).
 
 ## Known limits
+- Going back from 2.22 to 2.21 on a Mac: saved chats and the memory stay locked there until 2.22 is back. Nothing is lost.
+- After "Create new local profile", the old chats, assistants and memory do not come along. They stay in the recovery
+  folder, and only the old key opens them. Mantu Intelligence starts again from the meetings that can still be read, after
+  one press on "Preserve & Rebuild Index" on its page. A second account on the same computer presses "Update Intelligence"
+  instead. That account's earlier Mantu Intelligence folder stays in the meetings folder, and "Delete all my data" does not
+  remove it.
 - Not checked by the automatic runs: real Teams, Zoom or Meet sound on a real PC, a company-managed PC (application control,
   Intune, a proxy with sign-in, endpoint protection), and a signed installer.
 - A person who appears only in delivery or recruiting calls has no record, on purpose, so there is no "Forget this person"

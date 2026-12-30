@@ -1,5 +1,5 @@
 import type { DustCliImport, ProfileRecoveryResult, PublicSettings, SignInResult } from '@shared/ipc'
-import { isEncryptedProfileRecoveryMessage } from '@shared/encrypted-profile-recovery'
+import { isEncryptedProfileRecoveryMessage, PROFILE_KEY_OUT_OF_REACH } from '@shared/encrypted-profile-recovery'
 
 export const ONBOARDING_COMPLETION_ERROR =
   "Métis couldn't save your setup. Try again. If it keeps happening, contact support."
@@ -20,12 +20,14 @@ export function isEncryptedProfileRecoveryError(error: unknown): boolean {
 /**
  * Keep archive failures truthful without exposing a user-data path or other native error details.
  * A failure after the archive has begun can leave preserved encrypted files in its recovery folder,
- * so only an explicit user cancellation may promise that nothing changed.
+ * so only an explicit user cancellation, or a recovery that did not begin, may promise that nothing changed.
  */
 export function encryptedProfileRecoveryFailureMessage(
   result: Pick<ProfileRecoveryResult, 'canceled' | 'error'>
 ): string {
   if (result.canceled) return 'Recovery canceled. Your encrypted profile was not changed.'
+  const untouched = Object.values(PROFILE_KEY_OUT_OF_REACH).find((reason) => reason === result.error)
+  if (untouched) return untouched
   if (result.error) {
     return 'Métis could not complete the profile archive. No data was deleted, but some encrypted files may be in the local recovery folder. You can try again or contact support.'
   }

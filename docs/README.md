@@ -28,7 +28,7 @@ page describes the version it is in, not a hosted state or a release approval.
   [ticks, imports, deletes and corrections](design/results-that-stay.md), [forget a person](design/forget-person-result.md),
   [thousands of meetings](design/many-meetings.md), [listening reminder](design/listening-reminder.md),
   [summary and last question](design/SUMMARY-AND-LAST-QUESTION.md), [a window that died](design/WINDOW-CRASH-RECOVERY.md),
-  [guesses shown as guesses](design/labels-of-certainty.md)
+  [guesses shown as guesses](design/labels-of-certainty.md), [the question after updating a Mac](design/earlier-mac-key.md)
 
 ## I release it
 - [Release build](ENTERPRISE_RELEASE.md), [signing](SIGNING.md), [Mac build](MAC-BUILD-RUNBOOK.md)

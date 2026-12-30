@@ -310,7 +310,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       live: brainLiveIngestProgress(),
       failed: failure.failed,
       exhausted: failure.exhausted,
-      ...(failure.topError ? { topError: failure.topError } : {}),
+      ...(failure.topError ? { topError: failure.topError, topErrorUnread: failure.topErrorUnread } : {}),
       corruptionBlocked,
       // MQA-230: entity files can still hold items attributed to an already-deleted meeting until the
       // deferred source refresh runs (it needs a usable provider). Surfaced so the UI can say the
