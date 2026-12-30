@@ -128,8 +128,7 @@ describe('ReporterForm', () => {
   it('keeps logs on by default across Problem, Idea, Feedback, and crash segments', async () => {
     const idea = await form('feature')
     expect(switched(idea.view, 'Include logs').props.on).toBe(true)
-    expect(idea.view.text()).toContain('twalteur@amaris.com')
-    expect(idea.view.text()).toContain('tberbessou@mantu.com')
+    expect(idea.view.text()).not.toContain('@') // the form names nobody
     press(idea.view, 'Feedback')
     await idea.view.settle()
     expect(switched(idea.view, 'Include logs').props.on).toBe(true)
