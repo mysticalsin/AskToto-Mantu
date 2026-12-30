@@ -516,17 +516,18 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     persistTranscripts: async (items) =>
       importedMeetings ? saveImportedTranscripts(importedMeetings, items) : { failed: items.length },
     persistDictations: async (items) => {
-      for (const item of items) {
-        await voiceMemos.create({
+      const memos = await voiceMemos.createMany(
+        items.map((item) => ({
           title: item.appName ? `Imported dictation (${item.appName})` : 'Imported dictation',
           transcript: item.text,
           durationSec: 0,
           source: 'desktop',
           tags: ['imported', 'dictation'],
           createdAt: item.createdAt
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
+        }))
+      )
+      await rememberHashes(items.filter((_, i) => memos[i]).map((item) => item.contentHash))
+      return { failed: memos.filter((memo) => !memo).length }
     }
   })
 

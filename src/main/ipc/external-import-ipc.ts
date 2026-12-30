@@ -66,7 +66,7 @@ export interface ExternalImportIpcDeps {
   getExistingHashes?: () => Promise<ReadonlySet<string>>
   persistZoomMeetings?: (items: readonly ImportedZoomMeeting[]) => Promise<ImportSaveResult | void>
   persistTranscripts?: (items: readonly ImportedTranscriptItem[]) => Promise<ImportSaveResult | void>
-  persistDictations?: (items: readonly ImportedDictationEntry[]) => Promise<void>
+  persistDictations?: (items: readonly ImportedDictationEntry[]) => Promise<ImportSaveResult | void>
 }
 
 const OptionalPathPayloadSchema = z
@@ -283,16 +283,7 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
     const res = await importDictationArchive(targetFile, deps.sqliteReader, { existingHashes })
-    if (res.items.length > 0 && deps.persistDictations) {
-      await deps.persistDictations(res.items)
-    }
-    return {
-      ok: res.errors.length === 0,
-      imported: res.items.length,
-      skipped: res.skipped,
-      scanned: res.scanned,
-      ...(res.empty ? { empty: res.empty } : {}),
-      ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
-    }
+    const saved = res.items.length > 0 ? await deps.persistDictations?.(res.items) : undefined
+    return meetingImportSummary(res, saved)
   })
 }

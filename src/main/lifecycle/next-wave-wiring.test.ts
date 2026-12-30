@@ -695,6 +695,29 @@ describe('importing a dictation archive', () => {
   })
 })
 
+describe('importing a long dictation history', () => {
+  it('writes the memo file once, leaves out a row it cannot hold, and knows the others next time', async () => {
+    const dir = makeTempDir('metis-dictation-many-')
+    const archive = join(dir, 'rows.json')
+    writeFileSync(archive, JSON.stringify([{ text: 'First.' }, { text: 'x'.repeat(50_001) }, { text: 'Third.' }]))
+    vi.mocked(presentOpenDialogOverOverlay).mockResolvedValue({ canceled: false, filePaths: [archive] })
+    let memoWrites = 0
+    const { handlers } = bootWithTempDir(join(dir, 'userData'), {
+      seal: (plain) => {
+        if (plain.includes('"memos"')) memoWrites += 1
+        return Buffer.from(plain, 'utf8').reverse()
+      }
+    })
+    const run = () => handlers.get('import:run-dictation-archive')!({})
+
+    await expect(run()).resolves.toMatchObject({ ok: true, imported: 2, failed: 1 })
+    expect(memoWrites).toBe(1)
+    await expect(run()).resolves.toMatchObject({ imported: 0, skipped: 2, failed: 1 })
+    expect(await handlers.get(MEETING_WORKFLOWS_IPC.listVoiceMemos)!({})).toHaveLength(2)
+    vi.mocked(presentOpenDialogOverOverlay).mockResolvedValue({ canceled: true, filePaths: [] })
+  })
+})
+
 describe('importing a flow.sqlite database', () => {
   async function importDatabase(archive: string) {
     vi.mocked(presentOpenDialogOverOverlay).mockResolvedValueOnce({ canceled: false, filePaths: [archive] })

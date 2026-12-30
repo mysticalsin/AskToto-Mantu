@@ -38,6 +38,11 @@ function deriveTitleFromTranscript(transcript: string): string {
 
 export interface VoiceMemoStore {
   create(input: CreateVoiceMemoInput): Promise<VoiceMemoRecord>
+  /**
+   * Adds many with one write: one write each grows with the square of the count, and a quit part way through would
+   * leave some of them behind. An entry the schema refuses is left out and answered with null.
+   */
+  createMany(inputs: readonly CreateVoiceMemoInput[]): Promise<(VoiceMemoRecord | null)[]>
   list(limit?: number): Promise<VoiceMemoRecord[]>
   delete(id: string): Promise<boolean>
   search(query: string): Promise<VoiceMemoRecord[]>
@@ -86,23 +91,43 @@ export function createVoiceMemoStore(filePath: string, options: VoiceMemoStoreOp
   const sortNewestFirst = (memos: VoiceMemoRecord[]): VoiceMemoRecord[] =>
     [...memos].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
 
+  const toRecord = (rawInput: CreateVoiceMemoInput): VoiceMemoRecord => {
+    const input = CreateVoiceMemoInputSchema.parse(rawInput)
+    return VoiceMemoRecordSchema.parse({
+      id: `memo-${randomUUID().slice(0, 12)}`,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      durationSec: input.durationSec,
+      transcript: input.transcript,
+      title: input.title ?? deriveTitleFromTranscript(input.transcript),
+      source: input.source,
+      tags: input.tags
+    })
+  }
+
+  const add = (records: VoiceMemoRecord[]): Promise<void> =>
+    inTurn(async () => {
+      const existing = await readAll()
+      await writeAll(sortNewestFirst([...records, ...existing]))
+    })
+
   return {
     async create(rawInput): Promise<VoiceMemoRecord> {
-      const input = CreateVoiceMemoInputSchema.parse(rawInput)
-      const record: VoiceMemoRecord = VoiceMemoRecordSchema.parse({
-        id: `memo-${randomUUID().slice(0, 12)}`,
-        createdAt: input.createdAt ?? new Date().toISOString(),
-        durationSec: input.durationSec,
-        transcript: input.transcript,
-        title: input.title ?? deriveTitleFromTranscript(input.transcript),
-        source: input.source,
-        tags: input.tags
+      const record = toRecord(rawInput)
+      await add([record])
+      return record
+    },
+
+    async createMany(inputs): Promise<(VoiceMemoRecord | null)[]> {
+      const records = inputs.map((input) => {
+        try {
+          return toRecord(input)
+        } catch {
+          return null
+        }
       })
-      return inTurn(async () => {
-        const existing = await readAll()
-        await writeAll(sortNewestFirst([record, ...existing]))
-        return record
-      })
+      const accepted = records.filter((record) => record !== null)
+      if (accepted.length > 0) await add(accepted)
+      return records
     },
 
     async list(limit?: number): Promise<VoiceMemoRecord[]> {
