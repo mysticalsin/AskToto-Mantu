@@ -24,6 +24,14 @@ Status: Implemented
      - On no match: returns `{ ok: false, error, candidates }` so the user sees the clear fallback pills (`Which provider is this key for?`) for manual selection (including `dust`, `cloudflare`, `custom`).
      - When `window.toto.detectApiKey` is absent (for older unit tests), falls back directly to the manual choice pills.
 
+## The person's own endpoint (Custom)
+
+- A key for Custom is checked against the person's own server, so the address comes first. With none set (or the
+  placeholder), choosing Custom shows the address field under the paste box; once the address is saved, the key still in
+  the paste box is checked and saved. The field stays when that check fails.
+- A short key of an own server (under 20 characters, no known prefix) is not guessed: the card offers Custom, and nothing
+  is checked until it is chosen.
+
 ## Live Model Discovery (`src/main/api-key-detect.ts`)
 
 - `fetchProviderModels(provider, secret, baseUrl?, deps?)`:

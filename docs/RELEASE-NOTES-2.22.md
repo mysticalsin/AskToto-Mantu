@@ -84,6 +84,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   a fourth is switched on. When one of them is slow, the answer goes out with what the others found.
 - The company's knowledge server says, before it is turned on and afterwards, that it gets each question typed in Ask. A
   search in History stays on this computer.
+- Your own OpenAI-compatible endpoint can be set up in Settings, AI Models: paste the key, choose Custom, enter the
+  address. A short key is taken too.
 - There is an [administrator guide](ADMIN-GUIDE.md). The list of [policy keys](POLICY-KEYS.md) and the list of
   [contacted hosts](NETWORK-EGRESS.md) are checked against the code on every build.
 

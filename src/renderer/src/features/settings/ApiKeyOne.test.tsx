@@ -140,7 +140,35 @@ function mount(props: {
     if (!found) throw new Error('missing key field')
     return found
   }
-  return { view, input, testKey, detectKey, saveKey, clearKey, patch, onArmRemove, onCancelRemove, onActivate }
+  const chooseCustom = async (): Promise<void> => {
+    const custom = view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Custom'))
+    if (!custom) throw new Error('missing Custom choice')
+    await custom.props.onClick()
+    await flush()
+  }
+  const endpoint = () => view().all.find((el) => (el.type as { name?: string }).name === 'CustomEndpointField')
+  /** The address field saved a valid address, as it does on Enter or when the field is left. */
+  const giveAddress = async (url: string): Promise<void> => {
+    const field = endpoint()
+    if (!field) throw new Error('missing endpoint address field')
+    await (field.props.onSaved as (url: string) => void)(url)
+    await flush()
+  }
+  return {
+    view,
+    input,
+    chooseCustom,
+    endpoint,
+    giveAddress,
+    testKey,
+    detectKey,
+    saveKey,
+    clearKey,
+    patch,
+    onArmRemove,
+    onCancelRemove,
+    onActivate
+  }
 }
 
 async function paste(input: El, text: string): Promise<void> {
@@ -530,15 +558,41 @@ describe('ApiKeyOne', () => {
     expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom', customBaseUrl: 'https://your-endpoint/v1' })
   })
 
-  it('seeds an https placeholder when a pasted key is saved as custom and the URL is empty', async () => {
-    const ui = mount({ settings: settings({ customBaseUrl: '' }) })
+  it('asks for the endpoint address before a custom key is checked, then checks and saves both', async () => {
+    for (const customBaseUrl of ['', 'https://your-endpoint/v1']) {
+      const ui = mount({ settings: settings({ customBaseUrl }) })
+      await paste(ui.input(), shared)
+      await ui.chooseCustom()
+      expect(ui.testKey).not.toHaveBeenCalled()
+      expect(ui.endpoint()?.props.required).toBe(true)
+      expect(ui.view().text).toContain('Enter your endpoint address.')
+      await ui.giveAddress('https://llm.example/v1')
+      expect(ui.testKey).toHaveBeenCalledWith('custom', shared)
+      expect(ui.saveKey).toHaveBeenCalledWith('custom', shared)
+      expect(ui.patch).toHaveBeenCalledTimes(1)
+      expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom' })
+    }
+  })
+
+  it('keeps the address field after the endpoint refuses the check', async () => {
+    const ui = mount({
+      settings: settings({ customBaseUrl: 'https://llm.example/v1' }),
+      testKey: async () => ({ ok: false, error: 'That address did not answer.' })
+    })
     await paste(ui.input(), shared)
-    const custom = ui.view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Custom'))
-    if (!custom) throw new Error('missing Custom choice')
-    await custom.props.onClick()
-    await flush()
-    expect(ui.saveKey).toHaveBeenCalledWith('custom', shared)
-    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom', customBaseUrl: 'https://your-endpoint/v1' })
+    await ui.chooseCustom()
+    expect(ui.view().text).toContain('That address did not answer.')
+    expect(ui.endpoint()?.props.value).toBe('https://llm.example/v1')
+  })
+
+  it('takes a short key for the own endpoint once Custom is chosen', async () => {
+    const ui = mount({ settings: settings({ customBaseUrl: 'https://llm.example/v1' }) })
+    await paste(ui.input(), 'local-key-1')
+    expect(ui.testKey).not.toHaveBeenCalled()
+    expect(ui.view().text).toContain('Paste a full API key.')
+    await ui.chooseCustom()
+    expect(ui.testKey).toHaveBeenCalledWith('custom', 'local-key-1')
+    expect(ui.saveKey).toHaveBeenCalledWith('custom', 'local-key-1')
   })
 
   it('keeps an existing https URL when a pasted key is saved as custom', async () => {
@@ -554,53 +608,48 @@ describe('ApiKeyOne', () => {
     }
   })
 
-  it('seeds an https placeholder when the stored custom URL is not https', async () => {
+  it('asks for an address when the stored custom URL is not https', async () => {
     const current = settings({ customBaseUrl: '' })
     const ui = mount({ settings: { ...current, customBaseUrl: 'http://llm.example/v1' } })
     await paste(ui.input(), shared)
-    const custom = ui.view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Custom'))
-    if (!custom) throw new Error('missing Custom choice')
-    await custom.props.onClick()
-    await flush()
-    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom', customBaseUrl: 'https://your-endpoint/v1' })
+    await ui.chooseCustom()
+    expect(ui.testKey).not.toHaveBeenCalled()
+    expect(ui.endpoint()).toBeDefined()
   })
 
-  it('seeds an https placeholder when custom is the only allowed provider and the URL is empty', async () => {
+  it('asks for an address when custom is the only allowed provider and the URL is empty', async () => {
     const ui = mount({ settings: settings({ allowedProviders: ['custom'], customBaseUrl: '' }) })
     await paste(ui.input(), shared)
+    expect(ui.testKey).not.toHaveBeenCalled()
+    expect(ui.saveKey).not.toHaveBeenCalled()
+    await ui.giveAddress('https://llm.example/v1')
     expect(ui.saveKey).toHaveBeenCalledWith('custom', shared)
-    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom', customBaseUrl: 'https://your-endpoint/v1' })
+    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom' })
   })
 
-  it('still shows Works when a custom save seeds the URL and that switch fails', async () => {
+  it('still shows Works when a custom key is saved and the switch to it fails', async () => {
     const ui = mount({ settings: settings({ customBaseUrl: '' }) })
     ui.patch.mockRejectedValue(new Error('settings write failed'))
     await paste(ui.input(), shared)
-    const custom = ui.view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Custom'))
-    if (!custom) throw new Error('missing Custom choice')
-    await custom.props.onClick()
-    await flush()
+    await ui.chooseCustom()
+    await ui.giveAddress('https://llm.example/v1')
     expect(ui.saveKey).toHaveBeenCalledWith('custom', shared)
-    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom', customBaseUrl: 'https://your-endpoint/v1' })
     expect(ui.view().text).toContain('Works ✓')
     expect(ui.view().text).not.toContain('settings write failed')
   })
 
-  it('seeds the https placeholder on paste when Use is delegated to the parent', async () => {
+  it('does not switch through the parent when a pasted key is saved as custom', async () => {
     const ui = mount({ settings: settings({ customBaseUrl: '' }), onActivate: () => {} })
     await paste(ui.input(), shared)
-    const custom = ui.view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Custom'))
-    if (!custom) throw new Error('missing Custom choice')
-    await custom.props.onClick()
-    await flush()
+    await ui.chooseCustom()
+    await ui.giveAddress('https://llm.example/v1')
     if (!ui.onActivate) throw new Error('missing onActivate')
     expect(ui.onActivate).not.toHaveBeenCalled()
-    expect(ui.saveKey).toHaveBeenCalledWith('custom', shared)
-    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom', customBaseUrl: 'https://your-endpoint/v1' })
+    expect(ui.patch).toHaveBeenCalledWith({ provider: 'custom' })
   })
 
   it('saves a custom key and does not switch when the organization locks the provider', async () => {
-    const ui = mount({ settings: settings({ customBaseUrl: '', managedKeys: ['provider'] }) })
+    const ui = mount({ settings: settings({ customBaseUrl: 'https://llm.example/v1', managedKeys: ['provider'] }) })
     await paste(ui.input(), shared)
     const custom = ui.view().all.find((el) => el.type === 'button' && textOf(el.props.children).includes('Custom'))
     if (!custom) throw new Error('missing Custom choice')

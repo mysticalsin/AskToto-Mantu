@@ -15,12 +15,15 @@ export function CustomEndpointField({
   value,
   required,
   disabled,
-  patch
+  patch,
+  onSaved
 }: {
   value: string
   required: boolean
   disabled: boolean
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
+  /** Called once a new address is stored. */
+  onSaved?: (url: string) => void
 }): JSX.Element {
   const inputId = useId()
   const errorId = useId()
@@ -39,7 +42,8 @@ export function CustomEndpointField({
     setError(null)
     if (next === value) return
     const result = await patchSettingsChecked(patch, { customBaseUrl: next })
-    if (!result.ok) setError(result.message)
+    if (result.ok) onSaved?.(next)
+    else setError(result.message)
   }
 
   return (
