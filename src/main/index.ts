@@ -329,7 +329,7 @@ import {
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
-import { lowerOverlayWindow, pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { lowerOverlayWindow, pinOverlayOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
@@ -2894,7 +2894,7 @@ function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   try {
     if (w === win) win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
     else w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
-    pinWindowOnAllWorkspaces(w)
+    pinOverlayOnAllWorkspaces(w)
   } catch {
     /* headless / already destroyed */
   }

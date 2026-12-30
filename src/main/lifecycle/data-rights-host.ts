@@ -50,7 +50,7 @@ export interface ProductionDataRightsParts {
 const EXPORT_RECEIPTS = DATA_STORES.find((entry) => entry.id === 'export-receipts')?.paths?.[0] ?? ''
 
 const exportService: ExportService = createExportService({
-  // Unparented on a Mac. A sheet on the overlay never appears and leaves Export on "Exporting…".
+  // Both in front of the page: a panel behind it would leave Export on "Exporting…".
   showSaveDialog: (options) => showOverlaySaveDialog(options),
   showMessageBox: (options) => showOverlayMessageBox(options),
   receiptLogPath: () => join(app.getPath('userData'), EXPORT_RECEIPTS)

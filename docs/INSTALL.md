@@ -44,7 +44,8 @@ Version 2.21 locked the key of your saved chats, memory and personal settings wi
 the login password before another version may use it. The first start of 2.22 therefore shows "Your saved chats, memory and
 personal settings are still locked":
 
-- **Continue**: macOS asks for the password you log in to this Mac with. Métis never sees it. This happens once.
+- **Continue**: macOS asks for the password you log in to this Mac with, twice in a row and in different words. The second
+  time does not mean that it was wrong. Métis never sees it, and the next starts do not ask for it.
 - **Later**: Métis listens and answers, but your chats, memory and personal settings stay locked, and changes to those
   settings are not saved. It asks again at the next start.
 

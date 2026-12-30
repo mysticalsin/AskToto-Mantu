@@ -158,6 +158,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   is empty for the next one. Notes that earlier versions left in the pad stay there, under a heading of their own, until
   you remove them.
 - A meeting in which you wrote notes is saved even when no speech was transcribed.
+- With the coach window open on a Mac, a click into Ask gives the keyboard to Ask, not to the coach window.
 - The coach no longer stays paused for the rest of a meeting after some audio was skipped.
 - The coach keeps working while the transcript is only running behind or uses a fallback speech model.
 - A meeting that is not a sales or cold call no longer opens with a sales question.
@@ -268,7 +269,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   opened or saved.
 - On a Mac, macOS no longer asks for the login password when Métis starts after an update. When 2.21 was used before,
   Métis asks once, with its window open, whether it may unlock the saved chats, the memory and the personal settings of
-  that version.
+  that version. macOS then asks for the login password twice in a row.
+- On a Mac, a question of Métis itself is in front of every window of the app, also when another app is active, and
+  Métis goes on and can be quit while it is open. Before, it could open behind Métis, which stood still until it was
+  answered.
 - On a Mac, Métis's own checks and downloads use no cookies, so they no longer make macOS ask for the login password
   after an update.
 - On a Mac, Cmd+Q, logging out, restarting and shutting down end Métis. Before, its window closed and the app stayed

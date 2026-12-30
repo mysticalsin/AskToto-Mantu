@@ -8,8 +8,9 @@
  *  - The distinct decision is a native message box with its own copy; Stop or the time limit counts as declined.
  *  - Focus goes back through the V04 confirm-focus controller (`capture` then `release`).
  */
-import { dialog, globalShortcut } from 'electron'
+import { globalShortcut } from 'electron'
 import type { DesktopActionRequest } from '@shared/desktop-actions'
+import { showOverlayMessageBox } from '../lifecycle/overlay-native-dialog'
 import { auditLog } from '../logger'
 import { createConfirmFocus, type PreviousApp } from '../voice/confirm-focus'
 import { createEscapeRelease, type EscapeKeySource, type EscapeRelease } from './escape-release'
@@ -78,6 +79,7 @@ export interface FocusDecisionDialogDeps {
     defaultId: number
     cancelId: number
     noLink: boolean
+    signal: AbortSignal
   }): Promise<{ response: number }>
   timeoutMs?: number
   timers?: { set(callback: () => void, ms: number): unknown; clear(handle: unknown): void }
@@ -93,12 +95,17 @@ export function createFocusDecisionDialog(
   return async ({ actionId }, signal) => {
     if (signal.aborted) return 'declined'
     const target = FOCUS_TARGET[actionId] ?? 'another app'
+    const box = new AbortController()
     let timer: unknown = null
-    let onAbort: (() => void) | null = null
+    let giveUp = (): void => undefined
     const gaveUp = new Promise<FocusDecision>((resolve) => {
-      timer = timers.set(() => resolve('declined'), deps.timeoutMs ?? FOCUS_DECISION_TIMEOUT_MS)
-      onAbort = () => resolve('declined')
-      signal.addEventListener('abort', onAbort, { once: true })
+      // The box closes too: nothing would come of a later answer.
+      giveUp = () => {
+        box.abort()
+        resolve('declined')
+      }
+      timer = timers.set(giveUp, deps.timeoutMs ?? FOCUS_DECISION_TIMEOUT_MS)
+      signal.addEventListener('abort', giveUp, { once: true })
     })
     const asked = deps
       .showMessageBox({
@@ -109,14 +116,15 @@ export function createFocusDecisionDialog(
         buttons: ['Not now', 'Take control'],
         defaultId: 0,
         cancelId: 0,
-        noLink: true
+        noLink: true,
+        signal: box.signal
       })
-      .then((box): FocusDecision => (box.response === 1 ? 'granted' : 'declined'))
+      .then(({ response }): FocusDecision => (response === 1 ? 'granted' : 'declined'))
     try {
       return await Promise.race([asked, gaveUp])
     } finally {
       timers.clear(timer)
-      if (onAbort) signal.removeEventListener('abort', onAbort)
+      signal.removeEventListener('abort', giveUp)
     }
   }
 }
@@ -159,7 +167,7 @@ export function createDesktopActionFocusStep(host: DesktopActionFocusHost): Focu
     capturePrevious: () => focus.capture(),
     restoreFocus: () => focus.release('cancelled'),
     preflight: host.preflight,
-    decide: createFocusDecisionDialog({ showMessageBox: (options) => dialog.showMessageBox(options) }),
+    decide: createFocusDecisionDialog({ showMessageBox: (options) => showOverlayMessageBox(options) }),
     grantMaySkip: () => false,
     escape: escapeRelease(),
     audit: (event, metadata) => auditLog(event, metadata)

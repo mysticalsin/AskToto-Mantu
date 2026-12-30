@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ dialog: {}, globalShortcut: {} }))
+vi.mock('electron', () => ({ globalShortcut: {} }))
+vi.mock('../lifecycle/overlay-native-dialog', () => ({ showOverlayMessageBox: vi.fn() }))
 vi.mock('../logger', () => ({ auditLog: vi.fn() }))
 
 import {
@@ -69,6 +70,15 @@ describe('an Escape release hook runs before the hold (G38)', () => {
 describe('focus decision dialog (G40)', () => {
   const box = (response: number) => vi.fn(async () => ({ response }))
   const timers = { set: vi.fn(() => 1), clear: vi.fn() }
+  /** A box nobody answers. It must not stay on the screen when its answer no longer counts. */
+  const unanswered = () => {
+    let signal: AbortSignal | undefined
+    const show = (options: { signal?: AbortSignal }): Promise<never> => {
+      signal = options.signal
+      return new Promise(() => undefined)
+    }
+    return { show, closed: () => signal?.aborted }
+  }
 
   it('names the app from a fixed label, defaults to not now, and only the explicit button grants', async () => {
     const showMessageBox = box(1)
@@ -100,22 +110,24 @@ describe('focus decision dialog (G40)', () => {
     expect(showMessageBox).not.toHaveBeenCalled()
 
     const live = new AbortController()
-    const pending = createFocusDecisionDialog({ showMessageBox: () => new Promise(() => undefined), timers })(
-      { actionId: 'x' },
-      live.signal
-    )
+    const open = unanswered()
+    const pending = createFocusDecisionDialog({ showMessageBox: open.show, timers })({ actionId: 'x' }, live.signal)
     live.abort()
     expect(await pending).toBe('declined')
+    expect(open.closed()).toBe(true)
   })
 
   it('counts the time limit as declined', async () => {
     let fire: () => void = () => undefined
     const fakeTimers = { set: (cb: () => void) => ((fire = cb), 1), clear: vi.fn() }
-    const pending = createFocusDecisionDialog({
-      showMessageBox: () => new Promise(() => undefined),
-      timers: fakeTimers
-    })({ actionId: 'x' }, new AbortController().signal)
+    const open = unanswered()
+    const pending = createFocusDecisionDialog({ showMessageBox: open.show, timers: fakeTimers })(
+      { actionId: 'x' },
+      new AbortController().signal
+    )
+    expect(open.closed()).toBe(false)
     fire()
     expect(await pending).toBe('declined')
+    expect(open.closed()).toBe(true)
   })
 })
