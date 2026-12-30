@@ -2,7 +2,12 @@ import { app } from 'electron'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
-import type { DataExportDeps, ErasureHost } from '../features/data-rights'
+import {
+  reportsToOrganisation,
+  type DataExportDeps,
+  type ErasureHost,
+  type OutsideDevice
+} from '../features/data-rights'
 import type { AssistantService } from '../features/assistants'
 import type { ArtifactRegistry } from '../features/artifacts'
 import type { DictationMemory } from '../features/dictation'
@@ -24,6 +29,7 @@ import { MeetingNotDownloadedError, readSavedMeeting } from '../history-actions'
 import { clearMainLogFile, mainLogRotatedPresent } from '../logger'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import { memoryAccess } from '../memory-partition/memory-access'
+import { memoryServerClientEnabled } from '../memory-server/client'
 import { purgeOperatorQueue } from '../operator-queue'
 import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
@@ -91,6 +97,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
   host: ErasureHost
   quiesce(): Promise<void>
   exportDeps: Omit<DataExportDeps, 'now'>
+  outside: OutsideDevice
 } {
   const ownedMeetings = async (): Promise<string[]> => {
     const folder = resolveMeetingsFolder(getSettings())
@@ -168,6 +175,10 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     host,
     // The fence has just closed admission for every queued ingest job, so this only waits for them to wind down.
     quiesce: () => bounded(whenDrainSettles().then(() => whenIndexWritesSettle())),
-    exportDeps
+    exportDeps,
+    outside: {
+      memoryServer: memoryServerClientEnabled,
+      organisation: () => reportsToOrganisation(getSettings())
+    }
   }
 }

@@ -201,6 +201,14 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
+  not sent until you press Send there.
+- Report issue shows whether the logs and the screenshot are switched on.
+- The Report issue window is no longer see-through.
+- A recap template that cannot be saved stays in the form and says why. Two templates cannot have the same name.
+- Settings search finds a section, row or switch by the name on the screen, and words like "dark" or "audit log".
+- The shortcut recorder no longer keeps an old refusal after another key is pressed.
+- The receipt after an erase names a memory server or an organisation's records only when there can be some.
 - A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
 - The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.
 - Meeting Prep 360 says a Monid key is saved, not connected, until a check succeeds, and says when Monid rejects one. A rejected new key is not saved and stays in the field.
