@@ -282,6 +282,56 @@ describe('verifyInsight: a line rests on what was said', () => {
     expect(move(say, FR, 'ils veulent une réponse avant vendredi')).toBeNull()
   })
 
+  it.each([
+    'Dana already approved the budget for us.',
+    'Dana signed it off.',
+    'Dana wants a pilot first.',
+    'Dana will confirm the date.',
+    "Dana's team approved it.",
+    'Dana has the budget.',
+    'Camille confirmera le budget.',
+    'Camille a validé le budget.',
+    'Camille veut un pilote.',
+    "Camille n'est pas d'accord."
+  ])('rejects a claim about a person nobody named, at the start of a sentence: %s', (line) => {
+    const lang = line.startsWith('Camille') ? FR : EN
+    const quote = lang === FR ? 'ils veulent une réponse avant vendredi' : 'well over what we set aside'
+    expect(move(line, lang, quote)).toBeNull()
+    const why = run(
+      { kind: 'next-move', say: 'Ask who decides.', why: line, evidenceQuote: quote, sourceRef: undefined },
+      { sent: said(lang) }
+    )
+    expect(why).toBeNull()
+  })
+
+  it.each([
+    'Ask who decides.',
+    'Maybe start with the price.',
+    'Offer a phased rollout.',
+    'Confirm agreed owners.',
+    'Propose a smaller first step.',
+    'Who has the final say?',
+    "Let's agree a date.",
+    'Does a pilot help?',
+    'What is missing for you?',
+    'It is worth asking why.'
+  ])('keeps an ordinary sentence: %s', (say) => {
+    expect(move(say, EN, 'well over what we set aside')).not.toBeNull()
+  })
+
+  it.each([
+    'Demandez qui décide.',
+    'Peut-être commencer par le prix ?',
+    'Qui a le dernier mot ?',
+    "C'est possible pour vous ?"
+  ])('keeps an ordinary French sentence: %s', (say) => {
+    expect(move(say, FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
+  })
+
+  it('keeps a claim about a person who was named', () => {
+    expect(move('Dana wants a pilot first.', `Dana said ${EN}`, 'well over what we set aside')).not.toBeNull()
+  })
+
   it('keeps a weekday that was said', () => {
     expect(
       move("Je vous réponds avant vendredi, d'accord ?", FR, 'ils veulent une réponse avant vendredi')

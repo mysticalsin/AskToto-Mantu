@@ -40,6 +40,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Live coach
 - The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off
   they warn that others can see them, with a Hide it button.
+- A card that claims something about a person nobody named is not shown, also when the name opens the sentence.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.

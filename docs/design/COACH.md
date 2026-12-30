@@ -17,6 +17,10 @@ Used it / Skip. A line written by the model is shown only when code can check it
 | Quoted words | it puts words in quotation marks that were not said |
 | Language | it is clearly written in the other language (English or French) |
 
+A sentence's first word counts as a name when a claim follows it ("Dana signed it off.", "Camille confirmera
+jeudi."), from a fixed list of verbs in English and French. The check also drops a card that opens with a thing nobody
+mentioned ("Pricing is the open point."), and a verb outside the list is not caught.
+
 There are no ready-made objection lines and no discovery filler. A model failure shows nothing.
 
 ## Goal line (optional)
