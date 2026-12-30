@@ -105,3 +105,8 @@ A reviewer can dismiss a suggested field value on the dashboard. The decision is
 - `docs/design/INTELLIGENCE-UPDATE.md`
 - `docs/design/BRAIN-CONNECTORS.md` (CRM connectors — out of scope except not breaking)
 - `docs/design/IMPORT-MEETINGS.md`
+
+## Meetings view: the call type chip
+
+The chip shows the call type and where it came from in one line, both whole. It takes the width it needs; in a narrow
+window the row wraps and the word is not cut.

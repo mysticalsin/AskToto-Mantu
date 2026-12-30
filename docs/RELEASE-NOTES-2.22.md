@@ -118,6 +118,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
   page yet.
 - The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
+- On the Meetings page of the full dashboard, the call type word is shown whole.
 - A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
   read that way stays Internal until you change its call type in History, which reads it again.
 - The full dashboard shows each date as your own calendar day, also for an evening meeting.
