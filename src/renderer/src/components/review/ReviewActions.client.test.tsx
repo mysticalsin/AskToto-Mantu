@@ -97,6 +97,8 @@ class MiniNode {
     this.style = style
   }
 
+  setSelectionRange(): void {} // an edit box places its caret when it opens
+
   get textContent(): string {
     if (this.nodeType === 3 || this.nodeType === 8) return this.text
     return this.childNodes.map((child) => child.textContent).join('')

@@ -14,6 +14,7 @@ import {
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { accelLabel, isMac, isWindows } from '../lib/keys'
+import { useListPlace } from '../lib/list-place'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
 import { DailyDigestToggle } from './history/DailyDigestToggle'
@@ -397,11 +398,10 @@ export function RecallView({
   /** Most recent rename/delete failure PER FILE, shown as an inline error under that row. Keyed by file
    *  (not a single {file,message}) so two rows failing close together don't clobber each other's error. */
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
-  /** Opt-in past the INITIAL_RENDER_CAP — set once the user clicks "Show all N meetings". */
-  const [showAll, setShowAll] = useState(false)
   /** The scrollable meeting-list container — focused before a row unmounts (e.g. on delete) so a
    *  keyboard user's focus doesn't fall through to <body> when the focused Delete button is removed. */
   const listRef = useRef<HTMLDivElement>(null)
+  const [showAll, setShowAll] = useListPlace(listRef, !partial && items.length > 0) // past INITIAL_RENDER_CAP
   /** T6 6d: per-meeting Mantu Intelligence status feed — indexed/failed filename sets plus whether a
    *  backfill is currently requested, everything meetingIndexStatus needs for the row dot. A separate
    *  poll from GraphBar's own brainStatus fetch below (that bar's status is local to it and the cadence

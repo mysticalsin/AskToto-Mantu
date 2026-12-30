@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { writeFile } from 'node:fs/promises'
 import { safeStorage } from 'electron'
 import { saveMeeting, isEncryptedFile } from './transcripts'
+import { resetMeetingMarks, setMeetingMark } from './features/meetings/meeting-marks-store'
 import {
   listMeetings,
   deleteMeeting,
@@ -789,6 +790,51 @@ describe('recall — updateMeetingRecap', () => {
     expect(await updateMeetingRecap(testSettings, file, meeting.recap!.replace('deck', 'plan'), 'complete')).toEqual({
       ok: true
     })
+  })
+
+  /** The meeting saved with one marked moment, as Stop writes it. */
+  const saveMarked = async (): Promise<string> => {
+    setMeetingMark(meeting.startedAt, { t: meeting.startedAt + 1_000, note: 'keep this' })
+    const file = await saveMeeting(testSettings, meeting)
+    resetMeetingMarks()
+    return file
+  }
+  const marksIn = (file: string): number => (readFileSync(file, 'utf8').match(/^## Marked moments/gm) ?? []).length
+
+  it('a summary the app writes later keeps the marked moments, once', async () => {
+    const file = await saveMarked()
+    expect(marksIn(file)).toBe(1)
+    await updateMeetingRecap(testSettings, file, '## Overview:\nWritten again.', 'complete')
+    expect(marksIn(file)).toBe(1)
+    expect(readFileSync(file, 'utf8')).toMatch(/keep this\n\n## Full transcript/)
+    // The stored summary written back, marks and all, as the catch-up does.
+    const read = await recallRead(file)
+    await updateMeetingRecap(testSettings, file, read.ok ? (read.recap ?? '') : '', 'complete')
+    await updateMeetingRecap(testSettings, file, '## Overview:\nA third one.', 'complete')
+    expect(marksIn(file)).toBe(1)
+  })
+
+  it('a box ticked on a screen without the marked moments keeps them, in an encrypted file too', async () => {
+    vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(true)
+    vi.spyOn(safeStorage, 'encryptString').mockImplementation((v: string) =>
+      Buffer.from('B64:' + Buffer.from(v, 'utf8').toString('base64'))
+    )
+    vi.spyOn(safeStorage, 'decryptString').mockImplementation((b: Buffer) =>
+      Buffer.from(b.toString('utf8').slice(4), 'base64').toString('utf8')
+    )
+    testSettings = { ...testSettings, encryptTranscripts: true } as Settings
+    const file = await saveMarked()
+    const ticked = meeting.recap!.replace('- Send deck', '- [x] Send deck')
+    expect(await updateMeetingRecap(testSettings, file, ticked)).toEqual({ ok: true, ticksOnly: true })
+    const read = await recallRead(file)
+    expect(read.ok && read.recap).toContain('## Marked moments')
+    expect(isEncryptedFile(file)).toBe(true)
+  })
+
+  it("a person's own edit of the notes is free to remove the marked moments", async () => {
+    const file = await saveMarked()
+    await updateMeetingRecap(testSettings, file, 'Only my words.')
+    expect(marksIn(file)).toBe(0)
   })
 
   it('rewrites only the recap section; recallRead returns the edit and the transcript still parses', async () => {

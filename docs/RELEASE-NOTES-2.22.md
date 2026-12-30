@@ -43,6 +43,14 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A file that is not a recording is named as that when you pick it, and the other files still import.
 - The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
 - Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
+- A decision, question or action you added to a meeting yourself can be deleted.
+- Renaming a speaker of a saved meeting: the box opens with the old name selected, and a name another speaker already
+  has is asked about before the two become one.
+- A name corrected under "In this meeting" is still the corrected one when the meeting is opened again.
+- Decisions, open questions and actions fill in as soon as the summary is made, and show an action the coach saved.
+- Editing a decision, a question, an action or the meeting notes starts with the caret after the text.
+- Back from a meeting returns to the same place in History, with "Show all" as it was.
+- On a Mac, the line about voice names says "this Mac".
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
@@ -80,6 +88,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A paused coach no longer says twice that there is nothing to add.
 - Live assistance now names the right Settings tab for adding a connection.
 - Marked moments are no longer lost when the app stops in the middle of a meeting.
+- Marked moments stay in a saved meeting when its summary is written again, and when you edit the notes after that.
 
 ## Company prep and voice notes
 - Prep a meeting lists only real conversations, each dated by the day on this computer. The app's own log is not one of them.
@@ -91,6 +100,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
+- Marking a meeting confidential also takes "In this meeting" off its page at once.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
 - A meeting marked confidential leaves an open dashboard by itself, with its people, accounts and deals. The number of
   indexed meetings stays.
@@ -118,6 +128,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
   page yet.
 - The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
+- On the Meetings page of the full dashboard, the call type word is shown whole.
 - A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
   read that way stays Internal until you change its call type in History, which reads it again.
 - The full dashboard shows each date as your own calendar day, also for an evening meeting.

@@ -29,6 +29,16 @@ describe('Intelligence call type chip', () => {
   })
 })
 
+describe('Intelligence call type chip width', () => {
+  it('has no width cap, so the word is never cut to make room for where it came from', () => {
+    ;(globalThis as { window?: unknown }).window = { intelligence: { setCallType: vi.fn() } }
+    const html = renderToStaticMarkup(<CallTypeMenu file="a.md" item={{ category: 'internal', source: 'calendar' }} />)
+    expect(html).toContain('>Internal<')
+    expect(html).toContain('from the title or invite')
+    expect(html).not.toContain('max-w-')
+  })
+})
+
 describe('Needs a call type panel', () => {
   const map = { 'b.md': { category: 'unknown', source: 'model', needsClassification: true, title: 'Intro call', date: '2026-10-02' } } as const
   it('shows the meetings waiting, why, and a pressed-state filter toggle', () => {
