@@ -5,6 +5,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
   transcript. What is said during a pause is not.
 - Names come from what is said and shown. A calendar invitation is only a hint, and a meeting without one works the same.
@@ -25,6 +26,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
+- An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
+- A file that is not a recording is named as that when you pick it, and the other files still import.
+- The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
+- Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
@@ -67,6 +72,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
+- The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.
+- Meeting Prep 360 says a Monid key is saved, not connected, until a check succeeds, and says when Monid rejects one. A rejected new key is not saved and stays in the field.
 - Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
   Settings, About.
 - Each account on a computer keeps its own meetings and personal settings. When another person signs in, the AI keys of the

@@ -22,6 +22,8 @@ export interface ImportedZoomMeeting {
   chatPath: string | null
   transcriptPath: string | null
   transcriptText: string
+  /** When each transcript line starts in the recording. */
+  cueMs?: number[]
   chatText: string
   source: 'zoom-local'
 }
@@ -33,6 +35,7 @@ export interface ImportedTranscriptItem {
   format: 'md' | 'txt' | 'vtt' | 'srt'
   filePath: string
   text: string
+  cueMs?: number[]
   createdAt: string
   source: 'transcript-folder'
 }
@@ -62,9 +65,10 @@ export type DictationSqliteReader = (filePath: string) => Promise<readonly Recor
 
 const TRANSCRIPT_EXTS = new Set(['.md', '.txt', '.vtt', '.srt'])
 const ZOOM_DATE_RE = /^(\d{4}-\d{2}-\d{2})[ T_](\d{2})\.(\d{2})\.(\d{2})(?:\s+(.+))?$/
-const TIMECODE_RE = /^\d{2}:\d{2}(?::\d{2})?[.,]\d{3}\s*-->\s*\d{2}:\d{2}(?::\d{2})?[.,]\d{3}/
+const TIMECODE_RE = /^(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3}\s*-->\s*(?:\d+:)?\d{1,2}:\d{2}[.,]\d{3}/
 const VTT_VOICE_RE = /^<v(?:\.[^>\s]+)?\s+([^>]+)>(.*)$/i
-const VTT_META_RE = /^(?:WEBVTT|NOTE\b|Kind:|Language:)/
+const VTT_META_RE = /^(?:WEBVTT|Kind:|Language:)/
+const VTT_BLOCK_RE = /^(?:NOTE|STYLE|REGION)(?:\s|$)/
 
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const readText = (filePath: string | null): Promise<string> =>
@@ -79,11 +83,41 @@ function sha256(parts: readonly string[]): string {
   return hash.digest('hex')
 }
 
-function parseSubtitles(raw: string, isVtt: boolean): string {
+const cueStartMs = (timecode: string): number => {
+  const clock = timecode.split('-->')[0]!.trim().replace(',', '.')
+  return Math.round(1000 * clock.split(':').reduce((sum, part) => sum * 60 + Number(part), 0))
+}
+
+/** The spoken lines of a subtitle file, and for each one when its cue starts. */
+function parseSubtitles(raw: string, isVtt: boolean): { text: string; cueMs: number[] } {
   const out: string[] = []
-  for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
+  const cueMs: number[] = []
+  const lines = raw.replace(/\r\n/g, '\n').split('\n')
+  let at = 0
+  let blockStart = true
+  let skipping = false
+  const keep = (line: string): void => {
+    out.push(line)
+    cueMs.push(at)
+  }
+  for (const [index, line] of lines.entries()) {
     const trimmed = line.trim()
-    if (!trimmed || /^\d+$/.test(trimmed) || TIMECODE_RE.test(trimmed)) continue
+    if (!trimmed) {
+      blockStart = true
+      skipping = false
+      continue
+    }
+    const first = blockStart
+    blockStart = false
+    // A note or style block runs to the next blank line.
+    if (isVtt && first && VTT_BLOCK_RE.test(trimmed)) skipping = true
+    if (skipping) continue
+    if (TIMECODE_RE.test(trimmed)) {
+      at = cueStartMs(trimmed)
+      continue
+    }
+    // A cue's own name, a number or any text, sits between a blank line and its timecode.
+    if (/^\d+$/.test(trimmed) || (first && TIMECODE_RE.test(lines[index + 1]?.trim() ?? ''))) continue
     if (isVtt && VTT_META_RE.test(trimmed)) continue
     if (isVtt) {
       const voice = VTT_VOICE_RE.exec(trimmed)
@@ -92,18 +126,18 @@ function parseSubtitles(raw: string, isVtt: boolean): string {
           .replace(/<\/v>/gi, '')
           .replace(/<[^>]+>/g, '')
           .trim()
-        if (spoken) out.push(`${voice[1].trim()}: ${spoken}`)
+        if (spoken) keep(`${voice[1].trim()}: ${spoken}`)
         continue
       }
     }
     const clean = trimmed.replace(/<[^>]+>/g, '').trim()
-    if (clean) out.push(clean)
+    if (clean) keep(clean)
   }
-  return out.join('\n')
+  return { text: out.join('\n'), cueMs }
 }
 
-export const parseWebVtt = (raw: string): string => parseSubtitles(raw, true)
-export const parseSrt = (raw: string): string => parseSubtitles(raw, false)
+export const parseWebVtt = (raw: string): string => parseSubtitles(raw, true).text
+export const parseSrt = (raw: string): string => parseSubtitles(raw, false).text
 
 function stripLeadingFrontmatter(raw: string): string {
   const norm = raw.replace(/\r\n/g, '\n')
@@ -165,7 +199,7 @@ export async function scanZoomRecordings(
       })
       if (!read) return
       const [rawVtt, rawChat, audioSize] = read
-      const transcriptText = rawVtt ? parseWebVtt(rawVtt) : ''
+      const { text: transcriptText, cueMs } = parseSubtitles(rawVtt, true)
       const chatText = rawChat.trim()
       const folderName = basename(dirPath)
       const match = ZOOM_DATE_RE.exec(folderName.trim())
@@ -185,6 +219,7 @@ export async function scanZoomRecordings(
           chatPath,
           transcriptPath,
           transcriptText,
+          cueMs,
           chatText,
           source: 'zoom-local'
         })
@@ -243,8 +278,8 @@ export async function importTranscriptFolder(
       try {
         const [raw, info] = await Promise.all([readFile(fullPath, 'utf8'), stat(fullPath)])
         const format = ext.slice(1) as ImportedTranscriptItem['format']
-        const text =
-          format === 'vtt' ? parseWebVtt(raw) : format === 'srt' ? parseSrt(raw) : stripLeadingFrontmatter(raw)
+        const subtitles = format === 'vtt' || format === 'srt' ? parseSubtitles(raw, format === 'vtt') : null
+        const text = subtitles?.text ?? stripLeadingFrontmatter(raw)
         if (!text.trim()) {
           empty += 1
           continue
@@ -262,6 +297,7 @@ export async function importTranscriptFolder(
           format,
           filePath: fullPath,
           text,
+          ...(subtitles ? { cueMs: subtitles.cueMs } : {}),
           createdAt: new Date(info.mtimeMs).toISOString(),
           source: 'transcript-folder'
         })
