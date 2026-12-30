@@ -123,6 +123,22 @@ describe('reading the first bytes of a picked file', () => {
     }
   })
 
+  it('gives every file of a pick its full time, also when the others are slow to read', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metis-import-cloud-'))
+    const paths = ['a.wav', 'b.wav', 'c.wav'].map((name) => join(dir, name))
+    for (const path of paths) writeId3(path)
+    // Every look at the clock is four minutes later, as with cloud recordings that are downloaded by the read.
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 4 * 60_000))
+    try {
+      const picked = await offerAudioPaths(paths)
+      expect((await consumePickedAudio(picked.files![0].token)).name).toBe('a.wav')
+    } finally {
+      clock.mockRestore()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it.runIf(posix)('does not stop a 20 ms timer while a read takes 500 ms', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'metis-import-slow-'))
     const pipe = join(dir, 'slow.wav')

@@ -105,7 +105,7 @@ export function audioPickerDialogOptions(): Electron.OpenDialogOptions {
   }
 }
 
-async function stagePath(path: string): Promise<{ file?: ImportAudioPickedFile; skipped?: ImportAudioSkippedFile }> {
+async function lookAt(path: string): Promise<{ source?: ImportJobSource; skipped?: ImportAudioSkippedFile }> {
   let stat: ReturnType<typeof statSync>
   try {
     stat = statSync(path)
@@ -124,10 +124,7 @@ async function stagePath(path: string): Promise<{ file?: ImportAudioPickedFile; 
     const error = media === null ? 'Could not read the selected file.' : IMPORT_NOT_MEDIA
     return { skipped: { name: basename(path), error } }
   }
-  const token = randomBytes(24).toString('base64url')
-  const source = { path, name: basename(path), sizeBytes: stat.size, mtimeMs: stat.mtimeMs, pickedAt: Date.now() }
-  pendingPicks.set(token, source)
-  return { file: { token, name: source.name, sizeBytes: source.sizeBytes, mtimeMs: source.mtimeMs } }
+  return { source: { path, name: basename(path), sizeBytes: stat.size, mtimeMs: stat.mtimeMs } }
 }
 
 function assemblePickResult(files: ImportAudioPickedFile[], skipped: ImportAudioSkippedFile[]): ImportAudioPickResult {
@@ -152,13 +149,20 @@ export async function offerAudioPaths(paths: string[]): Promise<ImportAudioPickR
   clearExpiredPicks()
   const unique = [...new Set(paths.filter((p) => typeof p === 'string' && p.length > 0))].slice(0, MAX_IMPORT_SELECTION)
   if (!unique.length) return { cancelled: true }
-  const files: ImportAudioPickedFile[] = []
+  const sources: ImportJobSource[] = []
   const skipped: ImportAudioSkippedFile[] = []
   for (const path of unique) {
-    const staged = await stagePath(path) // one at a time, so the files keep the order of the pick
-    if (staged.file) files.push(staged.file)
-    else if (staged.skipped) skipped.push(staged.skipped)
+    const seen = await lookAt(path) // one at a time, so the files keep the order of the pick
+    if (seen.source) sources.push(seen.source)
+    else if (seen.skipped) skipped.push(seen.skipped)
   }
+  // Their time begins after the last look: a cloud file that downloads for minutes takes nothing off the others.
+  const pickedAt = Date.now()
+  const files = sources.map((source): ImportAudioPickedFile => {
+    const token = randomBytes(24).toString('base64url')
+    pendingPicks.set(token, { ...source, pickedAt })
+    return { token, name: source.name, sizeBytes: source.sizeBytes, mtimeMs: source.mtimeMs }
+  })
   return assemblePickResult(files, skipped)
 }
 
