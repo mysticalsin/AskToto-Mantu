@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -443,6 +443,32 @@ describe('research is not history', () => {
     await writeFile(join(dir, '2026-12-01_100000-a.md'), '# First\nContoso came up.', 'utf8')
 
     expect(await enrichBriefWithPrepDossier({ company: 'Contoso', brief: null, meetingsRoot: dir })).toBeNull()
+  })
+
+  it('still finds the own meetings when a team folder does not answer', async () => {
+    const own = await makeTempMeetingsDir()
+    const team = await makeTempMeetingsDir()
+    await writeFile(join(own, '2026-12-01_100000-a.md'), '# Own review\nContoso came up.', 'utf8')
+    useStorageForTests({
+      fs: {
+        readdir: (path) => (basename(path) === basename(team) ? new Promise<string[]>(() => {}) : readdir(path)),
+        readFile: (path) => readFile(path),
+        realpath: (path) => realpath(path),
+        stat: (path) => stat(path),
+        lstat: async (path) => {
+          const stats = await lstat(path)
+          return { isSymbolicLink: stats.isSymbolicLink(), stats }
+        }
+      }
+    })
+
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Contoso',
+      brief: null,
+      meetingsRoot: own,
+      teamRoots: [team]
+    })
+    expect(enriched?.dossier?.memoryContext.map((m) => m.title)).toEqual(['Own review'])
   })
 
   it('stops reading older meetings once the lookup has taken too long', async () => {

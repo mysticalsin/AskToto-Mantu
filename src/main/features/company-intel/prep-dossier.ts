@@ -4,7 +4,6 @@
  * optionally refines the strategic bullets through a tightly bounded (3.5s) fast model call with strict
  * grounding checks and zero-throw fallback.
  */
-import { readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import {
   shortDate,
@@ -189,20 +188,16 @@ interface MeetingFile {
   key: string
 }
 
+/** Through the gateway too: a folder on a disk that does not answer holds nothing back for long. */
 async function meetingNames(dir: string, own: boolean): Promise<string[]> {
-  try {
-    const entries = await readdir(dir, { withFileTypes: true })
-    return entries
-      .filter((entry) => {
-        const lower = entry.name.toLowerCase()
-        if (!entry.isFile() || !lower.endsWith('.md')) return false
-        // The account mark is the person's own folder's: a colleague's file names are not theirs.
-        return !lower.startsWith(DRAFT_PREFIX) && !IGNORED_MD.has(lower) && (!own || isOpenAccountName(entry.name))
-      })
-      .map((entry) => entry.name)
-  } catch {
-    return []
-  }
+  const listing = await storageAt(dir).list('')
+  if (listing.status !== 'ok') return []
+  return listing.names.filter((name) => {
+    const lower = name.toLowerCase()
+    if (!lower.endsWith('.md') || lower.startsWith(DRAFT_PREFIX) || IGNORED_MD.has(lower)) return false
+    // The account mark is the person's own folder's: a colleague's file names are not theirs.
+    return !own || isOpenAccountName(name)
+  })
 }
 
 /** The saved meetings of the open account and of its team folders, newest first. Nothing else is a past conversation. */
