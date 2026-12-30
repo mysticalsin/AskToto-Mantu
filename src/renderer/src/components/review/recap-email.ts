@@ -123,6 +123,24 @@ function renderSection(section: Section): string {
   return [...(heading ? [heading] : []), ...body].join('\n')
 }
 
+// "Subject:" as the AI writes it, in the language of the summary, with or without bold marks.
+const SUBJECT_LINE_RE =
+  /^\s*\**\s*(?:subject|objet|asunto|assunto|oggetto|betreff|onderwerp|chủ đề|tiêu đề|主题|主旨|件名)\s*\**\s*[:：](.*)$/i
+
+/**
+ * An AI follow-up as mail fields: its opening subject line becomes the subject and leaves the body.
+ * Without such a line the text is the body and the subject is the one given.
+ */
+export function followupMailFields(text: string, fallbackSubject: string): { subject: string; body: string } {
+  const lines = text.split(/\r\n|\r|\n/)
+  const first = lines.findIndex((line) => line.trim() !== '')
+  const subject = lines[first]?.normalize('NFC').match(SUBJECT_LINE_RE)?.[1].replace(/\*\*/g, '').trim()
+  if (!subject) return { subject: fallbackSubject, body: text }
+  const rest = lines.slice(first + 1)
+  while (rest.length > 0 && rest[0].trim() === '') rest.shift()
+  return { subject, body: rest.join('\n') }
+}
+
 export function buildRecapEmail(markdown: string, meta: RecapEmailMeta = {}): { subject: string; body: string } {
   const title = meta.title?.trim() ?? ''
   const date = meta.date?.trim() ?? ''

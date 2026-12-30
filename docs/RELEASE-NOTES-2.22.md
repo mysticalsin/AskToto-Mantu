@@ -5,6 +5,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- "Draft with AI": the subject line the AI writes is now the subject of the Outlook draft and of the mail Métis opens, and
+  it is no longer repeated in the body or in what Copy puts on the clipboard.
 - "Record" on the "Record this call?" card, "Start Listen" on the pre-meeting card and "Start listening" under Settings,
   Commands now start listening. Before, they asked you to click Start.
 - The card "Record this call?" no longer shows the title of a private or confidential event.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRecapEmail } from './recap-email'
+import { buildRecapEmail, followupMailFields } from './recap-email'
 
 const META = { title: 'Weekly sync', date: '2026-12-16' }
 
@@ -214,5 +214,20 @@ describe('buildRecapEmail', () => {
     const out = buildRecapEmail('', META)
     expect(out.subject).toBe('Recap: Weekly sync (2026-12-16)')
     expect(out.body).toBe('Weekly sync (2026-12-16)')
+  })
+})
+
+describe('followupMailFields', () => {
+  it.each([
+    ['Subject: Next steps\n\nHello,', 'Next steps'],
+    ['\n**Subject:** Next steps\nHello,', 'Next steps'],
+    ['Objet\u00a0: Prochaines étapes\n\nHello,', 'Prochaines étapes'],
+    ['Assunto: Próximos passos\r\n\r\nHello,', 'Próximos passos']
+  ])('reads the subject line of %j', (text, subject) => {
+    expect(followupMailFields(text, 'Follow-up')).toEqual({ subject, body: 'Hello,' })
+  })
+
+  it.each(['Hello,\n\nSubject: the pilot.', 'Subject:\nHello,', ''])('keeps %j whole', (text) => {
+    expect(followupMailFields(text, 'Follow-up')).toEqual({ subject: 'Follow-up', body: text })
   })
 })
