@@ -1,6 +1,8 @@
 /** Opening the transcript puts the meeting record above it: what was pressed stays in sight, the record is read once. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mountComponent, type El } from '../../test-helpers/hook-runtime'
+import { mountComponent, provideContext, resetContexts, type El } from '../../test-helpers/hook-runtime'
+import { SpeakerNameChoices } from '../SpeakerNameChoices'
+import { ConfirmContext } from '../../ui/confirm-context'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
 import { SpeakerLabel } from './SpeakerLabel'
@@ -12,6 +14,7 @@ vi.mock('react', async (original) => {
 })
 
 afterEach(() => {
+  resetContexts()
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
@@ -66,11 +69,71 @@ describe('opening the transcript of a saved meeting', () => {
 
 describe('renaming a speaker of a saved meeting', () => {
   it('opens the box with the old name selected, so typing replaces it', async () => {
-    const screen = mountComponent(SpeakerLabel, { file: 'a.md', label: 'Them' })
+    const screen = mountComponent(SpeakerLabel, { file: 'a.md', label: 'Them', onRename: vi.fn() })
     screen.one((el) => el.props['aria-label'] === 'Rename speaker Them', 'speaker name').props.onClick()
     await screen.settle()
     const select = vi.fn()
     screen.one((el) => el.type === 'input', 'name box').props.onFocus?.({ currentTarget: { select } })
     expect(select).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a name that another voice of the saved meeting already has', () => {
+  const lines = [
+    { speaker: 'them' as const, name: 'Ada Quill', text: 'Hello.', t: 1_700_000_000_000 },
+    { speaker: 'you' as const, name: 'Bo Reed', text: 'Hi.', t: 1_700_000_001_000 }
+  ]
+
+  /** The transcript rows, and what was asked and renamed. */
+  function rows(answer: boolean) {
+    const asked: string[] = []
+    const renameSavedSpeaker = vi.fn(async () => ({ ok: true }))
+    provideContext(ConfirmContext, async (input: { title: string }) => (asked.push(input.title), answer))
+    vi.stubGlobal('window', { toto: { renameSavedSpeaker } })
+    const open = mountComponent(TranscriptDisclosure, {
+      file: 'a.md',
+      speechLines: lines,
+      open: true,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    const memo = open.one((el) => !!el.props.choiceLabels, 'rows')
+    const screen = mountComponent((memo.type as unknown as { type: (p: unknown) => unknown }).type, memo.props)
+    const click = async (current: string, to: string): Promise<void> => {
+      screen
+        .byType(SpeakerNameChoices)
+        .find((el) => el.props.current === current)!
+        .props.onChoose(to)
+      await screen.settle()
+    }
+    return { asked, renameSavedSpeaker, click, screen }
+  }
+
+  it('is asked about on a chip, naming both, and nothing is renamed on no', async () => {
+    const { asked, renameSavedSpeaker, click } = rows(false)
+    await click('Bo Reed', 'Ada Quill')
+    expect(asked).toEqual(['Merge Bo Reed into Ada Quill?'])
+    expect(renameSavedSpeaker).not.toHaveBeenCalled()
+  })
+
+  it('is renamed after a yes, and typed in the box it is asked about too', async () => {
+    const { asked, renameSavedSpeaker, click, screen } = rows(true)
+    await click('Bo Reed', 'Ada Quill')
+    const label = screen.byType(SpeakerLabel).find((el) => el.props.label === 'Bo Reed')!
+    await label.props.onRename?.('Bo Reed', 'ada quill')
+    expect(asked).toEqual(['Merge Bo Reed into Ada Quill?', 'Merge Bo Reed into Ada Quill?'])
+    expect(renameSavedSpeaker.mock.calls).toEqual([
+      ['a.md', 'Bo Reed', 'Ada Quill'],
+      ['a.md', 'Bo Reed', 'Ada Quill']
+    ])
+  })
+
+  it('a name no voice has stays one click', async () => {
+    const { asked, renameSavedSpeaker, click } = rows(false)
+    await click('Bo Reed', 'Cy Lane')
+    expect(asked).toEqual([])
+    expect(renameSavedSpeaker).toHaveBeenCalledWith('a.md', 'Bo Reed', 'Cy Lane')
   })
 })

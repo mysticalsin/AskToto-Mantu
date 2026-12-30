@@ -31,8 +31,7 @@ export function isAnonymousSpeakerName(name: string | undefined | null): boolean
 const FORBIDDEN_NAME_SYMBOL_RE = /[#*|~^=+<>\/\\$%!?@:;_\[\]{}()•▪▸…©®™¥£€¢]/
 const OCR_MULTI_UPPER_THEN_LOWER_RE = /\p{Lu}{2,}\p{Ll}/u
 const OCR_INTERNAL_UPPER_RE = /\p{Ll}\p{Lu}/u
-const KNOWN_CAMEL_SURNAME_RE =
-  /^(?:Mc|Mac|De|Di|Du|Da|La|Le|Van|Von|Fitz|Al|El|Ben|St|O['’]|D['’]|L['’])\p{L}+$/u
+const KNOWN_CAMEL_SURNAME_RE = /^(?:Mc|Mac|De|Di|Du|Da|La|Le|Van|Von|Fitz|Al|El|Ben|St|O['’]|D['’]|L['’])\p{L}+$/u
 const ALL_CAPS_CONSONANT_NOISE_RE = /^[B-DF-HJ-NP-TV-XZ]{3,}$/
 const NAME_PARTICLES = new Set([
   'de',
@@ -254,7 +253,8 @@ export function anonymousSpeakerLabel(index: number): string {
   return `Speaker ${n}`
 }
 
-/** Other real names already on the transcript. One click picks one. Anonymous labels are not choices. */
+/** Other real names already on the transcript. One click picks one (a saved meeting asks before two voices become
+ *  one). Anonymous labels are not choices. */
 export function speakerChoices(labels: readonly string[], current: string): string[] {
   const skip = current.trim().toLowerCase()
   const out: string[] = []

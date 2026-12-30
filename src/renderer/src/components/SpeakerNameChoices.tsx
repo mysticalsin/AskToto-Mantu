@@ -44,7 +44,10 @@ export function useStableSpeakerChoices(
   }, [lines, extraNames])
 }
 
-/** Other real names already on this transcript. One click renames the voice. */
+/**
+ * Other real names already on this transcript. One click renames the voice. A saved meeting asks first when the name
+ * belongs to another voice (review/SpeakerLabel).
+ */
 export function SpeakerNameChoices({
   labels,
   current,
@@ -63,7 +66,7 @@ export function SpeakerNameChoices({
         <button
           key={choice}
           type="button"
-          className="focus-ring text-[11px] font-semibold"
+          className="focus-ring rounded-full bg-white/[0.06] px-1.5 text-[11px] font-semibold"
           aria-label={`Name this voice ${choice}`}
           onClick={() => {
             if (onChoose) onChoose(choice)

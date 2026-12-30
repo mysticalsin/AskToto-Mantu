@@ -27,3 +27,9 @@ A person can leave a meeting while its summary is being written and come back to
 
 "N/A", "None", "Aucune", "s/o" and the like are not tasks, decisions or questions, and "Owner: N/A" names nobody.
 "Nil" and "Ras" are first names, so they stay owners.
+
+## Speaker names
+
+The rename box opens with the old name selected. A click on a name chip or a typed name renames at once, unless another
+voice of the meeting already has that name: then Métis asks, naming both, because the two become one voice and there is
+no undo. The chips have a light background, so they do not read as part of the label.

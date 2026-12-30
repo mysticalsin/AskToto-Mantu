@@ -44,6 +44,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
 - Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
 - A decision, question or action you added to a meeting yourself can be deleted.
+- Renaming a speaker of a saved meeting: the box opens with the old name selected, and a name another speaker already
+  has is asked about before the two become one.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
