@@ -509,7 +509,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
-        onHideIt={onHideIt}
+        onHideIt={settings?.managedKeys?.includes('contentProtection') ? undefined : onHideIt}
         onAskDeeper={palette.askDeeperFromCue}
         onEnableMajorMedia={palette.enableMajorMedia}
         requestedTool={coachToolReq}

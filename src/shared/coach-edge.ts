@@ -104,6 +104,8 @@ export interface CoachEdgeView {
   /** The person's switch and the organisation's switch both allow the coach. False means no window at all. */
   enabled: boolean
   contentProtection: boolean
+  /** The company has locked screen-share protection, so the panel offers no Hide it. */
+  shareLocked?: boolean
   listening: boolean
   stopping: boolean
   state: CoachState

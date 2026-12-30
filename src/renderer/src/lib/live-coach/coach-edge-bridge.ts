@@ -17,6 +17,7 @@ export function coachEdgeView(input: {
   listening: boolean
   stopping: boolean
   contentProtection: boolean
+  shareLocked?: boolean
   context?: CoachMeetingContext | null
   prep?: CoachEdgePrepState | null
   openTool?: 'prep' | 'demo' | null
@@ -27,6 +28,7 @@ export function coachEdgeView(input: {
   return {
     enabled: true,
     contentProtection: input.contentProtection,
+    ...(input.shareLocked ? { shareLocked: true } : {}),
     listening: input.listening,
     stopping: input.stopping,
     state: coach.state,

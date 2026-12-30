@@ -18,7 +18,8 @@ interface PublisherProps {
   listening: boolean
   stopping: boolean
   contentProtection: boolean
-  onHideIt(): void
+  /** Absent when the company has locked Hide from screen capture. */
+  onHideIt?: () => void
   onAskDeeper?: (cue: CoachCue) => void
   onEnableMajorMedia?: () => Promise<void>
   requestedTool?: CoachEdgeToolRequest | null
@@ -139,6 +140,7 @@ export function CoachEdgeLivePublisher({
       listening,
       stopping,
       contentProtection,
+      shareLocked: !onHideIt,
       context,
       prep,
       openTool: requestedTool?.tool ?? null,
@@ -171,6 +173,7 @@ export function CoachEdgeLivePublisher({
     listening,
     stopping,
     contentProtection,
+    !onHideIt,
     context,
     prep,
     requestedTool?.tool,
@@ -197,7 +200,7 @@ export function CoachEdgeLivePublisher({
         applyCoachEdgeAction(action, {
           coach: c,
           brief: b,
-          hideIt: hide,
+          hideIt: () => hide?.(),
           askDeeper: (payload) => {
             if (payload) {
               const live = visibleCue(c.state)

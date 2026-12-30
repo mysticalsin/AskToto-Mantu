@@ -42,11 +42,9 @@ import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
 
 const ignoreRejection = (p: Promise<unknown> | undefined): void => void Promise.resolve(p).catch(() => {})
 const act = (action: CoachEdgeAction): void => ignoreRejection(window.toto.coachEdge.act(action))
-
 const PREP_LOOKUP_TIMEOUT_MS = 20_000
 const MEDIA_ENABLE_WAIT_MS = 250
 const MEDIA_ENABLE_RETRY_WAIT_MS = 350
-
 type TimerKey = 'grace' | 'first' | 'enter' | 'close'
 
 const prefersReduced = (): boolean =>
@@ -432,7 +430,7 @@ export function CoachEdge(): JSX.Element | null {
     scratchSaveQueueRef.current = run
     return run
   }
-  const scratchpadProps: FloatingScratchpadViewProps = {
+  const scratchpadProps: Omit<FloatingScratchpadViewProps, 'hidden'> = {
     open: scratchOpen,
     notes: scratchNotes,
     draft: scratchDraft,
@@ -612,7 +610,7 @@ export function CoachEdgeSurface({
   hasUnreadCue?: boolean
   locked?: boolean
   onToggleLock?: () => void
-  scratchpad?: FloatingScratchpadViewProps
+  scratchpad?: Omit<FloatingScratchpadViewProps, 'hidden'>
   activeTool?: 'prep' | null
   prepInitialCompany?: string
   onToggleTool?: (tool: 'prep') => void
@@ -802,6 +800,8 @@ export function CoachEdgeSurface({
                 listening={view.listening}
                 stopping={view.stopping}
                 minimized={false}
+                hidden={view.contentProtection}
+                {...(view.shareLocked ? {} : { onHideIt: () => act('hide-it') })}
                 context={context}
                 {...(onPinCue ? { onPin: onPinCue } : {})}
                 {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
@@ -809,7 +809,7 @@ export function CoachEdgeSurface({
             )}
             {showScratchpad && scratchpad && (
               <div>
-                <FloatingScratchpadView {...scratchpad} />
+                <FloatingScratchpadView {...scratchpad} hidden={view.contentProtection} />
               </div>
             )}
           </div>

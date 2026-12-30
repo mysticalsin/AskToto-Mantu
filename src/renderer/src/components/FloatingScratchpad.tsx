@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Check, EyeOff, NotebookPen, Plus, X } from 'lucide-react'
+import { Check, Eye, EyeOff, NotebookPen, Plus, X } from 'lucide-react'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 
 export interface FloatingScratchpadProps {
   /** Initial bullets for the active meeting. */
@@ -17,6 +18,8 @@ export interface FloatingScratchpadViewProps {
   draft: string
   saving: boolean
   savedFlag: boolean
+  /** The window is kept out of screen capture right now. */
+  hidden: boolean
   className?: string
   onToggleOpen: () => void
   onClose: () => void
@@ -32,6 +35,7 @@ export function FloatingScratchpadView({
   draft,
   saving,
   savedFlag,
+  hidden,
   className = '',
   onToggleOpen,
   onClose,
@@ -73,8 +77,12 @@ export function FloatingScratchpadView({
         >
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-[11px] font-medium text-[color:var(--color-ink-3)]">
-              <EyeOff size={12} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
-              <span>Hidden from screen share</span>
+              {hidden ? (
+                <EyeOff size={12} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
+              ) : (
+                <Eye size={12} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
+              )}
+              <span>{hidden ? 'Hidden from screen share' : LIVE_COACH_COPY.unprotected.text}</span>
             </div>
             {savedFlag && !saving && (
               <span
@@ -153,9 +161,8 @@ export function FloatingScratchpadView({
 
 /**
  * Compact, toggleable bullet pad for live meetings.
- * Lives inside Metis's screen-share-invisible overlay window so private
- * jottings stay hidden from call participants and save straight into the
- * active meeting document.
+ * Whether call participants can see it follows Hide from screen capture,
+ * so the caller says which it is.
  */
 export function FloatingScratchpad({
   initialNotes = [],
@@ -211,6 +218,7 @@ export function FloatingScratchpad({
       draft={draft}
       saving={saving}
       savedFlag={savedFlag}
+      hidden={false}
       className={className}
       onToggleOpen={() => setOpen((v) => !v)}
       onClose={() => setOpen(false)}

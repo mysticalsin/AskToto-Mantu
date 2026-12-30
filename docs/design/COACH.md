@@ -57,6 +57,13 @@ last lines of the meeting: French or English. Mixed speech takes the language wi
 question and goal label follow the system language, because nothing has been said yet. Settings, pre-call
 brief, scorecard and status lines stay English in this release.
 
+## Who can see it
+
+The coach window follows Hide from screen capture. While it is on, the line under the card says "Only you can see
+this." and the scratchpad says "Hidden from screen share". While it is off, both say "Others can see this if you
+share your screen." and the line under the card has a Hide it button. When the company has locked the setting off,
+the warning has no button.
+
 ## Keyboard and screen reader
 
 Unchanged: card buttons are real buttons, Enter on the focused card is Used it, Escape is Skip, nothing is

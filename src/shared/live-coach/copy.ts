@@ -176,7 +176,7 @@ export const LIVE_COACH_COPY = {
       'Off until you turn it on, and every call still asks first. ' +
       'Short private cues while you record a call, one at a time. ' +
       'Short parts of the transcript go to your company AI to check things off. ' +
-      'Nothing is shown to other people on the call.',
+      'Nothing is shown to other people on the call while Hide from screen capture is on.',
     /** Status word for the title chip when the switch is on. Not a second description. */
     descriptionOn: 'On',
     toggle: 'Live coach',

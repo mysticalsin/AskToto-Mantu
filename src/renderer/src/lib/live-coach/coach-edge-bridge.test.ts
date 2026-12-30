@@ -53,6 +53,8 @@ describe('the overlay side of the edge coach', () => {
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'asking' } }).actionNotice).toBe('asking')
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: null } }).actionNotice).toBeNull()
     expect(coachEdgeView({ ...again, coach: { ...coach, actionNotice: 'nope' as 'failed' } }).actionNotice).toBeNull()
+    expect(v).not.toHaveProperty('shareLocked')
+    expect(coachEdgeView({ ...again, shareLocked: true }).shareLocked).toBe(true)
     expect(coachEdgeOff()).toBe(COACH_EDGE_OFF)
     expect(isCoachEdgeLive(coachEdgeOff())).toBe(false)
   })
