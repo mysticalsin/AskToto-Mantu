@@ -127,6 +127,23 @@ export function decodeMetric(rows, speechSeconds) {
   }
 }
 
+/** The speech engines that decoded, as the helper got them: the setting only says which one was asked for. */
+export function enginesThatRan(rows) {
+  const engines = new Set(rows.filter((row) => row.kind === 'decode').map((row) => row.engine))
+  return [...engines].join(' and ') || 'none'
+}
+
+/** A meeting that starts before the PC's own speech model is there runs on the one a full installer carries, with other
+ *  figures. So the measurement waits for the model a person's PC has from its second minute on. */
+export async function waitForOwnModel(page, limitMs = 180_000) {
+  const from = Date.now()
+  const ready = await page.until('window.toto.whisperTierState().then((state) => state.ready)', limitMs).then(
+    () => true,
+    () => false
+  )
+  return { ready, seconds: Math.round((Date.now() - from) / 100) / 10 }
+}
+
 /** W4: the peak sample's memory, summed for each kind of process. */
 export function memoryByKind(processes) {
   const bytes = {}
@@ -280,6 +297,9 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     facts.limits = mainSawShim ? limitsProblem(probe, LIMITS.affinity) : 'the shim did not run in the app'
     details.probe = probe
     details.asrEngine = await page.evaluate('window.toto.getSettings().then((s) => s.asrEngine)')
+    const own = (details.ownModel = await waitForOwnModel(page))
+    if (!own.ready)
+      note(`the PC's own speech model was not there after ${own.seconds} s, so the figures are of another one`)
     await sleep(5000)
     const downloads = () => folderBytes(join(profile, 'whisper-sherpa'))
     details.speechBytesDownloadedAtStart = downloads()
@@ -441,7 +461,11 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     details.profiles = rows.filter((row) => row.kind === 'profile').slice(0, 80)
     details.decodeRows = rows.filter((row) => row.kind === 'decode')
     const busy = details.decodeRows.reduce((sum, row) => sum + row.busyMs, 0)
-    details.decode = { windows: details.decodeRows.length, busySeconds: Math.round(busy / 100) / 10 }
+    details.decode = {
+      engine: enginesThatRan(rows),
+      windows: details.decodeRows.length,
+      busySeconds: Math.round(busy / 100) / 10
+    }
     metrics.W1 = decodeMetric(rows, speech.speechSeconds)
     if (details.freezeMs) {
       const { endedAt, secondsAfterStart } = details.freezeMs
@@ -471,7 +495,9 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     }
   }
   if (details.score) {
-    note(`word error rate ${details.score.wer} on your own lines, engine ${details.asrEngine}`)
+    note(
+      `word error rate ${details.score.wer} on your own lines, engine ${details.decode.engine} (chosen: ${details.asrEngine})`
+    )
     note(
       `the other side (the same recording, as computer sound), for information: ` +
         `${normaliseWords(details.otherSide.text).length} words saved, word error rate ${details.otherSide.score.wer}`

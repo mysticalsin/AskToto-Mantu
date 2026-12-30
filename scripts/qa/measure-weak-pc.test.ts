@@ -109,6 +109,31 @@ describe('a recording both sides hear', () => {
     expect(decodeMetric([], 10)).toEqual({ notMeasured: 'no speech window reached a speech helper' })
   })
 
+  it('names the engines that decoded, not the one that was asked for', async () => {
+    const { enginesThatRan } = await load('measure-weak-pc.mjs')
+    const decode = (engine: string) => ({ kind: 'decode', engine })
+    expect(enginesThatRan([{ kind: 'hardware' }, decode('whisper'), decode('whisper')])).toBe('whisper')
+    expect(enginesThatRan([decode('parakeet'), decode('whisper')])).toBe('parakeet and whisper')
+    expect(enginesThatRan([])).toBe('none')
+  })
+
+  it('waits for the speech model of the PC before Start, and says so when it does not come', async () => {
+    const { waitForOwnModel } = await load('measure-weak-pc.mjs')
+    const asked: string[] = []
+    const page = (comes: boolean) => ({
+      until: async (expression: string, limitMs: number) => {
+        asked.push(`${expression} within ${limitMs}`)
+        if (!comes) throw new Error('the page never satisfied it')
+      }
+    })
+    expect(await waitForOwnModel(page(true))).toMatchObject({ ready: true })
+    expect(await waitForOwnModel(page(false), 5)).toMatchObject({ ready: false })
+    expect(asked).toEqual([
+      'window.toto.whisperTierState().then((state) => state.ready) within 180000',
+      'window.toto.whisperTierState().then((state) => state.ready) within 5'
+    ])
+  })
+
   it('sums the memory of each kind of process', async () => {
     const { memoryByKind } = await load('measure-weak-pc.mjs')
     const row = (kind: string, mb: number) => ({ kind, rssBytes: mb * 1024 ** 2 })
@@ -152,17 +177,19 @@ const port = new EventEmitter(); port.postMessage = () => {}; process.parentPort
 require(${JSON.stringify(SHIM)})
 port.on('message', (e) => setTimeout(() => port.postMessage({ type: 'result', id: e.data.id, text: 'x' }), 30))
 port.emit('message', { data: { type: 'warmup', id: 1 } })
-port.emit('message', { data: { type: 'transcribe', id: 2, pcm: new ArrayBuffer(16000 * 4 * 2) } })
-setTimeout(() => process.stdout.write('1'), 100)`
+port.emit('message', { data: { type: 'transcribe', id: 2, files: { kind: 'whisper' }, pcm: new ArrayBuffer(16000 * 4 * 2) } })
+port.emit('message', { data: { type: 'transcribe', id: 3, files: {}, pcm: new ArrayBuffer(16000 * 4) } })
+setTimeout(() => process.stdout.write('1'), 200)`
     run(code, { METIS_QA_WEAK_PC: '2,4,1.5', METIS_QA_WEAK_PC_LOG: log })
     const rows = readFileSync(log, 'utf8')
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
     const windows = rows.filter((row) => row.kind === 'decode')
-    expect(windows).toHaveLength(1)
+    expect(windows).toHaveLength(2)
     expect(windows[0].audioMs).toBe(2000)
     expect(windows[0].busyMs).toBeGreaterThanOrEqual(20)
+    expect(windows.map((row) => row.engine)).toEqual(['whisper', 'parakeet'])
   })
 
   it('goes into the built entries once, on a hosted runner only', async () => {
