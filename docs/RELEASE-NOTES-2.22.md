@@ -43,6 +43,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A file that is not a recording is named as that when you pick it, and the other files still import.
 - The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
 - Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
+- A decision, question or action you added to a meeting yourself can be deleted.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
