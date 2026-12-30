@@ -76,8 +76,12 @@ const SUMMARY_HEADING_RE =
   /^#{1,4}\s*(?:overview|summary|notes\s*&\s*follow[- ]?ups|key takeaways?|decisions?|context|highlights?)\b/i
 const TRANSCRIPT_HEADING_RE = /^#{1,3}\s*(?:full transcript|retention|raw transcript)\b/i
 
+/** A full timestamp inside a note's text: read by a person as its day. */
+const TIMESTAMP_RE = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g
+
 const cleanText = (raw: string): string =>
   raw
+    .replace(TIMESTAMP_RE, coachDay)
     .replace(/\u2014/g, ', ')
     .replace(/\*\*|__|`/g, '')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')

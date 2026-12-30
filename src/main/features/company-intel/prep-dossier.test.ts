@@ -384,6 +384,26 @@ describe('what counts as a past conversation', () => {
       else process.env.TZ = zone
     }
   })
+
+  it('shows a timestamp written inside a note as its local day', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      const enriched = await enrichBriefWithPrepDossier({
+        company: 'Contoso',
+        brief: null,
+        brainSearch: async () => [
+          { source: 'Contoso', text: '- Contoso: 1 meeting, most recent "Demo" (2026-12-30T03:00:00.000Z).' }
+        ]
+      })
+      expect(enriched!.dossier!.memoryContext[0]!.summary).toBe(
+        '- Contoso: 1 meeting, most recent "Demo" (2026-12-29).'
+      )
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
 })
 
 describe('research is not history', () => {
