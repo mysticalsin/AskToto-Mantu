@@ -6980,7 +6980,7 @@ function registerIpc(): void {
         log: (message) => mainLog.warn(message)
       })
       if (!screenGrounded && !preScreenExclusion.excluded) {
-        screenGrounded = await ocrCapture.followUp(req, { redact: s.redactSensitive, blocked: privateViewOn() })
+        screenGrounded = await ocrCapture.followUp(req, { settings: s, blocked: privateViewOn() })
       }
       // G46: explicit snapshot and granted documents join the prompt as data; the turn's manifest is recorded (no capture).
       const sent = req.image ? screenObservation.checkSend(req.image) : null

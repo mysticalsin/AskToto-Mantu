@@ -30,7 +30,7 @@ import {
   screenRunContext,
   typedCallAsk
 } from '../../lib/ask-context'
-import { screenOffNotice } from '@shared/screen-observation'
+import { isScreenOffNotice, screenOffNotice } from '@shared/screen-observation'
 
 const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 
@@ -149,7 +149,10 @@ export function useAskController(deps: AskControllerDeps) {
     })
   })
   useEffect(() => {
-    if (ask.answer?.screenMissed) {
+    // With screen access off, Capture screen cannot include it either.
+    if (ask.answer?.screenMissed && settings?.screenAsk === false) {
+      setCaptureError(screenOffNotice(settings.managedKeys))
+    } else if (ask.answer?.screenMissed) {
       setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
       void window.toto
         ?.getPermissions?.()
@@ -161,7 +164,9 @@ export function useAskController(deps: AskControllerDeps) {
         .catch(() => undefined)
     } else {
       setCaptureError((prev) =>
-        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') ? null : prev
+        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') || isScreenOffNotice(prev)
+          ? null
+          : prev
       )
     }
   }, [ask.answer?.screenMissed, ask.answer?.id])

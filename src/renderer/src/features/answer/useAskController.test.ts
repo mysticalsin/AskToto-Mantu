@@ -742,6 +742,18 @@ describe('screenMissed notice', () => {
   })
 })
 
+describe('screenMissed notice while screen access is off', () => {
+  it('says screen access is off, and does not point to Capture screen', () => {
+    const off = render({
+      ask: askHandle({ answer: answer({ screenMissed: true }) }),
+      settings: { providerReady: true, screenAsk: false }
+    })
+    expect(off.setCaptureError).toHaveBeenLastCalledWith(
+      'Screen access is off, so Métis did not look at your screen. Turn it on in Settings, Privacy.'
+    )
+  })
+})
+
 describe('focus dedupe, speculative races, and a provider change mid-stream', () => {
   it('focuses a finished answer once, and again only when its id changes', () => {
     const ask = askHandle({ answer: answer({ id: 'a1' }) })
