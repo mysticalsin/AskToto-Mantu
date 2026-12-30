@@ -5,7 +5,7 @@ import { SpeakerNameChoices } from '../SpeakerNameChoices'
 import { ConfirmContext } from '../../ui/confirm-context'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { ReviewMarks } from './ReviewMarks'
-import { ReviewTranscript, TranscriptDisclosure } from './ReviewTranscript'
+import { ReviewTranscript, reviewFiles, TranscriptDisclosure } from './ReviewTranscript'
 import { SavedOwnNotes } from './SavedOwnNotes'
 import { SpeakerLabel } from './SpeakerLabel'
 import { RecapWriteCoordinator } from '../../lib/recap-write-coordinator'
@@ -178,6 +178,20 @@ describe("the person's own notes on the page after a call", () => {
     // A name button writes to the saved file too: the names on screen may exist only there.
     const transcript = screen.byType(TranscriptDisclosure)[0].props
     expect([transcript.file, transcript.renameFile]).toEqual([null, '2026-10-26-sync.md'])
+  })
+
+  it('rename the voice on screen where only the summary is kept: the file has no line to rename', () => {
+    const screen = mountComponent(ReviewTranscript, {
+      ...reviewFiles('/meetings/2026-10-26-sync.md', false, true),
+      speechLines,
+      open: false,
+      onOpenChange: () => {},
+      copied: false,
+      copyError: null,
+      onCopy: () => {}
+    })
+    expect(screen.byType(SavedOwnNotes).map((el) => el.props.file)).toEqual(['2026-10-26-sync.md'])
+    expect(screen.byType(TranscriptDisclosure)[0].props.renameFile).toBeNull()
   })
 
   it('show the scratchpad and the marked moments, and a marked moment opens its line', async () => {

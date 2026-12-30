@@ -71,13 +71,15 @@ export function PassageNotFound({ savedPath }: { savedPath: string | null | unde
   )
 }
 
-/** A reopened meeting has its whole saved file. One just recorded has it for the person's own notes, once saved. */
+/** A reopened meeting has its whole saved file. One just recorded has it for the person's own notes, once saved, and
+ *  takes a name press there too, unless only the summary is kept: that file has no line to rename. */
 export function reviewFiles(
   savedPath: string | null | undefined,
-  past: boolean | undefined
-): { savedFile: string | null; notesFile: string | null } {
+  past: boolean | undefined,
+  summaryOnly?: boolean
+): { savedFile: string | null; notesFile: string | null; renameFile: string | null } {
   const file = savedPath?.split(/[\\/]/).pop() ?? null
-  return { savedFile: past ? file : null, notesFile: file }
+  return { savedFile: past ? file : null, notesFile: file, renameFile: summaryOnly ? null : file }
 }
 
 /** The saved meeting's structured record (G78) above the transcript; a citation chip opens the transcript and
@@ -85,11 +87,13 @@ export function reviewFiles(
 export function ReviewTranscript({
   savedFile,
   notesFile = savedFile,
+  renameFile = notesFile,
   startedAt,
   ...props
 }: TranscriptProps & {
   savedFile?: string | null
   notesFile?: string | null
+  renameFile?: string | null
   startedAt?: number | null
 }): JSX.Element {
   const jump = (item: RecordItem): void => {
@@ -144,7 +148,7 @@ export function ReviewTranscript({
       divider={divider}
       passage={passage}
       file={savedFile}
-      renameFile={notesFile}
+      renameFile={renameFile}
     />
   )
   return (

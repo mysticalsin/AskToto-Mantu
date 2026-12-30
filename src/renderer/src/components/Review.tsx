@@ -1765,7 +1765,7 @@ export const Review = memo(function Review({
       {lines.length === 0 ? <PassageNotFound savedPath={savedPath} /> : null}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          {...reviewFiles(savedPath, isPastMeeting)}
+          {...reviewFiles(savedPath, isPastMeeting, summaryOnly)}
           startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}
