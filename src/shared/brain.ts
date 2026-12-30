@@ -658,11 +658,9 @@ export const BrainIndexSchema = z.object({
   revision: z.number().int().nonnegative().default(0),
   /** A source edit/delete requires a clean derived-brain rebuild, not an incremental merge. */
   sourceRefreshRequested: z.boolean().default(false),
-  // Daily cap on BULK background rescans (Mantu Intelligence dashboard open + the periodic OneDrive
-  // reconciliation tick) — see ingest.ts's requestBackfill(). Deliberately does NOT gate a live meeting's
-  // own save-time enqueueIngest(): that is the user's own new meeting and must always index immediately;
-  // this only bounds how often the app goes looking for OLD/drifted work on its own. `dailyRunDate` is a
-  // plain 'YYYY-MM-DD' (local calendar day); a mismatch against today resets `dailyRunCount` to 0.
+  // Daily cap on BULK background rescans (dashboard open, periodic OneDrive tick): see ingest.ts's requestBackfill().
+  // It never gates a live meeting's own save-time enqueueIngest(). `dailyRunDate` is a plain local 'YYYY-MM-DD'; any
+  // other day than today resets `dailyRunCount` to 0.
   dailyRunDate: z.string().default(''),
   dailyRunCount: z.number().int().nonnegative().default(0)
 })
@@ -696,6 +694,8 @@ export interface AgendaMemoryRecord {
   linkedMeetingFile?: string
   coveredTopics?: string[]
   coveredSummary?: string
+  /** Marks (hashes, no file names) of the recordings made during this event, removed ones too: agenda-covered.ts. */
+  recordings?: string[]
 }
 
 /** Per-person agenda summary (emails, last met date/title, total meeting count). */

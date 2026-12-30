@@ -610,15 +610,13 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     try {
       const evening = '2026-06-02T01:30:00.000Z' // June 1, 21:30 in Toronto
       const rootId = (await canonicalSourceRootId(folder))!
-      const commitment = { text: 'send the proposal', by: 'Sam', due_hint: '', meeting: FILE, date: evening }
       await writeAccount(
         s,
         'northwind',
         AccountEntitySchema.parse({
           id: 'northwind',
           name: 'Northwind',
-          meetings: [{ file: FILE, date: evening, title: 'Northwind pilot', sourceRootId: rootId }],
-          commitments: [{ ...commitment, status: 'open' }]
+          meetings: [{ file: FILE, date: evening, title: 'Northwind pilot', sourceRootId: rootId }]
         })
       )
       await settleBrainWritesForTests()

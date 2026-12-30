@@ -36,10 +36,13 @@ import { calendarTodayForAlert, type CalendarEventWithAttendees } from './calend
 import { createMeetingAlert, type MeetingAlertDeps } from './calendar/meeting-alert'
 import { createMeetingAutoStart } from './calendar/meeting-autostart'
 import { sendMeetingRecordPrompt } from './calendar/meeting-record-prompt'
+import { agendaEventId } from './brain/agenda-match'
 import { noteRecording } from './features/live-coach/recording-session'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
 import { evaluateMeetingAutoStopStep, createInitialAutoStopState } from './features/meetings/meeting-auto-stop'
+import { readMeetingFields } from './features/meetings/meeting-document'
 import { mainLog } from './logger'
+import { bookedEvent } from './recording-invite'
 import { createSmartAutoStopController } from './features/meetings/smart-auto-stop-controller'
 import {
   getActiveMeetingContext,
@@ -148,10 +151,13 @@ describe('N1: a recording keeps the meeting it started in', () => {
     expect(saved.title).toBe('Acme review')
     expect(saved.document).toContain('Sera Voss')
     expect(saved.document).not.toContain('Orin Pell')
+    expect(readMeetingFields(saved.document).calendar_event).toBe(agendaEventId(events[0]!))
+    expect(bookedEvent(agendaEventId(events[0]!))).toEqual(events[0])
 
     const imported = await composeSavedMeeting(DEFAULT_SETTINGS, meeting(T0 - 24 * 60 * MIN))
     expect(imported.title).toBe('Budget talk')
     expect(imported.document).not.toContain('Sera Voss')
+    expect(imported.document).not.toContain('calendar_event')
   })
 
   it('picks the meeting about to start over the one ending at that instant', () => {
@@ -402,6 +408,7 @@ describe('N1: only a meeting that is running, or about to, names a recording', (
     expect(got.title).toBe('Budget talk')
     expect(got.document).not.toContain('Sera Voss')
     expect(got.document).not.toContain('Orin Pell')
+    expect(got.document).not.toContain('calendar_event')
     expect(got.live).toEqual([])
   }
 

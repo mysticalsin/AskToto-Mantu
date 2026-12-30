@@ -7,6 +7,7 @@ import type { Settings } from '@shared/ipc'
 import { configureMeetingSpeechLimits } from '../features/meetings/meeting-speech'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { TEST_SPEECH_READ_LIMITS, installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
+import { agendaEventId } from './agenda-match'
 import { readAgendaMemory, recordAgendaEvents, resetAgendaMemoryCacheForTests } from './agenda-memory'
 import { brainDir } from './brain-root'
 import { ingestExtraction } from './ingest'
@@ -17,8 +18,18 @@ vi.mock('electron')
 const FILE = '2026-06-01_100000-zephyr-review.md'
 const NOW = Date.parse('2026-06-10T12:00:00Z')
 
+const EVENT = {
+  subject: 'Zephyr Review',
+  startMs: Date.parse('2026-06-01T10:00:00Z'),
+  endMs: Date.parse('2026-06-01T10:30:00Z'),
+  allDay: false,
+  attendees: []
+}
+
+/** Recorded as that event. */
 const markdown = (flag: string): string =>
-  `---\ntype: meeting-transcript\ndate: 2026-06-01\ntitle: "Zephyr Review"\n${flag}---\n\n## Full transcript\n\nhello\n`
+  `---\ntype: meeting-transcript\ndate: 2026-06-01\ntitle: "Zephyr Review"\n` +
+  `calendar_event: "${agendaEventId(EVENT)}"\n${flag}---\n\n## Full transcript\n\nhello\n`
 
 let folder: string
 let s: Settings
@@ -30,19 +41,7 @@ beforeEach(async () => {
   folder = mkdtempSync(join(tmpdir(), 'late-confidential-'))
   s = { meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: false } as Settings
   mkdirSync(brainDir(s), { recursive: true })
-  await recordAgendaEvents(
-    s,
-    [
-      {
-        subject: 'Zephyr Review',
-        startMs: Date.parse('2026-06-01T10:00:00Z'),
-        endMs: Date.parse('2026-06-01T10:30:00Z'),
-        allDay: false,
-        attendees: []
-      }
-    ],
-    { nowMs: NOW }
-  )
+  await recordAgendaEvents(s, [EVENT], { nowMs: NOW })
 })
 
 afterEach(() => {

@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
 import { coachDay } from '@shared/live-coach/coach-day'
 import { redactSecrets } from '@shared/redact'
+import { recordingMark, recordingsOf } from './agenda-covered'
 import {
   okfGeneration,
   OkfInterrupted,
@@ -219,8 +220,10 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
       .trim()
 
   const agendaPeople = brain.agendaPeople ?? {}
+  const liveMarks = new Set([...liveFiles].map(recordingMark))
   const agendaHistory = (brain.agendaHistory ?? []).filter(
-    (r) => !r.linkedMeetingFile || liveFiles.has(r.linkedMeetingFile)
+    // An event stays out once a recording of it was removed.
+    (r) => recordingsOf(r).every((mark) => liveMarks.has(mark))
   )
 
   const peopleByKey = new Map<string, OkfPayload['people'][number]>()

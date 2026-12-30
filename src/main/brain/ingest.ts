@@ -922,10 +922,8 @@ export async function ingestExtraction(
   })
   keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
-  // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
-  if (x.call_type?.category !== 'recruiting') {
-    await enrichAgendaWithMeetingExtraction(s, x).catch(() => undefined)
-  }
+  // What the meeting covered, on the calendar event it was booked as (best-effort).
+  await enrichAgendaWithMeetingExtraction(s, x, readMeetingFields(md).calendar_event).catch(() => undefined)
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   const merged = sales ? await mergeExtraction(s, x, ref, aliasMap, preparedText) : undefined

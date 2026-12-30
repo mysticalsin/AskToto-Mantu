@@ -31,9 +31,17 @@ import type { ReadResult } from '../infra/storage/gateway'
 import { answersFromMemory } from '../infra/storage/known-files'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { onStorePurge } from '../memory-partition/store-purge'
+import { bookedEvent } from '../recording-invite'
 import { decodeSavedResult, readSavedFile, resolveMeetingsFolder, writeSaved } from '../transcripts'
-import { cleanField, dropRetractedText, summarizeExtraction } from './agenda-covered'
-import { eventDay, eventOf, nearEvent } from './agenda-match'
+import {
+  cleanField,
+  dropRetractedText,
+  recordingMark,
+  recordingsOf,
+  storedMarks,
+  summarizeExtraction
+} from './agenda-covered'
+import { agendaEventId, eventDay, MAX_SUBJECT_CHARS, tieHolds, withRecording } from './agenda-match'
 import { normNameKey, tokenize } from './agenda-text'
 import { brainDir, brainRelDir } from './brain-root'
 
@@ -43,7 +51,6 @@ export const AGENDA_MEMORY_SCHEMA_VERSION = 1
 export const MAX_AGENDA_RECORDS = 500
 export const MAX_AGENDA_AGE_DAYS = 180
 const MAX_ATTENDEES_PER_RECORD = 30
-const MAX_SUBJECT_CHARS = 140
 const MAX_LOCATION_CHARS = 80
 const SYNC_MIN_INTERVAL_MS = 30 * 60_000
 const DAY_MS = 24 * 60 * 60_000
@@ -131,13 +138,6 @@ function isSensitiveEvent(ev: CalendarEventWithAttendees): boolean {
   return false
 }
 
-function recordIdFor(subject: string, startMs: number): string {
-  // Minute-precision bucket + normalized subject makes repeated calendar syncs completely idempotent.
-  const minuteBucket = Math.floor(startMs / 60_000)
-  const key = `${minuteBucket}:${normNameKey(subject)}`
-  return createHash('sha256').update(key).digest('hex').slice(0, 16)
-}
-
 function normalizeAttendees(raw: readonly CalendarEventWithAttendees['attendees'][number][]): AgendaMemoryAttendee[] {
   const byKey = new Map<string, AgendaMemoryAttendee>()
   for (const a of raw) {
@@ -197,7 +197,7 @@ function eventToRecord(ev: CalendarEventWithAttendees): AgendaMemoryRecord | nul
   const durationMin = Math.max(0, Math.min(24 * 60, Math.round((endMs - ev.startMs) / 60_000)))
   const location = cleanField(ev.location, MAX_LOCATION_CHARS) || undefined
   return {
-    id: recordIdFor(subject, ev.startMs),
+    id: agendaEventId(ev),
     subject,
     date: eventDay(ev),
     startIso,
@@ -231,6 +231,7 @@ function parseStore(raw: unknown): AgendaMemoryStore | null {
         typeof r.subject === 'string' &&
         typeof r.date === 'string' &&
         typeof r.startMs === 'number' &&
+        typeof r.endMs === 'number' &&
         Array.isArray(r.attendees)
     )
     // Earlier versions stored the UTC day, which is one off in the evening and for whole days east of UTC.
@@ -295,13 +296,13 @@ async function writeRawStore(s: Settings, store: AgendaMemoryStore): Promise<voi
 }
 
 function buildIndex(stored: AgendaMemoryRecord[], mtimeMs: number, size: number): AgendaIndexCache {
-  // An earlier version tied a meeting to the event of another week. The file keeps that link until the meeting is read
-  // again or removed; nobody is shown its words under the wrong day. A meeting's file name starts with its day.
-  const records = stored.map((rec) =>
-    rec.linkedMeetingFile && !nearEvent(rec, rec.linkedMeetingFile.slice(0, 10))
-      ? { ...rec, linkedMeetingFile: undefined, coveredTopics: undefined, coveredSummary: undefined }
-      : rec
-  )
+  // An earlier version tied meetings to events of another week: nobody is shown such a tie or its words. The mark stays,
+  // so that a confidential meeting hides the event it is tied to, and the store keeps the name for a removal to find.
+  const records = stored.map((rec) => {
+    if (tieHolds(rec)) return rec
+    const { linkedMeetingFile, coveredTopics, coveredSummary, ...event } = rec
+    return { ...event, recordings: recordingsOf(rec) }
+  })
   const byEmail = new Map<string, number[]>()
   const byName = new Map<string, number[]>()
   const byToken = new Map<string, number[]>()
@@ -490,8 +491,7 @@ export async function recordAgendaEvents(
     if (isSensitiveEvent(ev)) {
       // If a previously stored event later became private, confidential, cancelled, or declined, retract it!
       if (Number.isFinite(ev.startMs) && ev.startMs > 0 && typeof ev.subject === 'string' && ev.subject.trim()) {
-        const subject = cleanField(ev.subject, MAX_SUBJECT_CHARS)
-        if (subject) retractedIds.add(recordIdFor(subject, ev.startMs))
+        if (cleanField(ev.subject, MAX_SUBJECT_CHARS)) retractedIds.add(agendaEventId(ev))
       }
       continue
     }
@@ -554,44 +554,47 @@ export async function recordAgendaEvents(
 }
 
 /**
- * Cross-links a newly ingested Brain meeting extraction onto the matching past agenda record so
- * Ask and Live Coach immediately know what was covered in that calendar meeting.
+ * Puts what a newly read meeting covered on the calendar event it was booked as (`calendar_event` in its file), so Ask and
+ * Live Coach know it. A meeting without a booking has only the event an earlier version tied it to, if the times agree.
  */
 export async function enrichAgendaWithMeetingExtraction(
   s: Settings,
-  x: MeetingExtraction
+  x: MeetingExtraction,
+  bookedAs?: string
 ): Promise<{ linked: boolean }> {
-  if (!x || x.retention_skipped || x.call_type?.category === 'recruiting') return { linked: false }
-  const { topics, summary } = summarizeExtraction(x)
-  if (!x.source_file) return { linked: false }
+  const file = x?.source_file
+  if (!file || x.source_team || x.retention_skipped) return { linked: false }
+  // The calendar is read every half hour at most, so the event may still be known from the recording only.
+  const event = bookedAs ? bookedEvent(bookedAs) : undefined
+  if (event) await recordAgendaEvents(s, [event])
+  // The words of an interview stay out of the calendar memory. That it was recorded still counts.
+  const words = x.call_type?.category === 'recruiting' ? null : summarizeExtraction(x)
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
-    if (!read.ok || read.store.records.length === 0) return { linked: false }
-    const store = read.store
-    const bestIdx = eventOf(store.records, x)
-    if (bestIdx < 0) return { linked: false }
-    const target = store.records[bestIdx]
-    const updated: AgendaMemoryRecord = {
-      ...target,
-      // Replaced as one: text left from an earlier meeting must never sit under this meeting's link.
-      linkedMeetingFile: x.source_file,
-      coveredTopics: topics.length > 0 ? topics : undefined,
-      coveredSummary: summary || undefined
-    }
-    const nextRecords = [...store.records]
-    nextRecords[bestIdx] = updated
+    if (!read.ok) return { linked: false }
+    const target = read.store.records.find((rec) =>
+      bookedAs ? rec.id === bookedAs : recordingsOf(rec).includes(recordingMark(file)) && tieHolds(rec, file)
+    )
+    if (!target) return { linked: false }
+    const stored = storedMarks(s)
+    const updated = withRecording(target, file, words, (mark) => stored.has(mark))
     await writeRawStore(s, {
-      ...store,
+      ...read.store,
       schema_version: AGENDA_MEMORY_SCHEMA_VERSION,
       updated_at: Date.now(),
-      records: nextRecords
+      records: read.store.records.map((rec) => (rec === target ? updated : rec))
     })
-    return { linked: true }
+    return { linked: updated.linkedMeetingFile === file }
   })
 }
 
+const marksOf = new WeakMap<ReadonlySet<string>, Set<string>>()
+
 function isConfidentialRecord(rec: AgendaMemoryRecord, confidential?: ReadonlySet<string>): boolean {
-  return !!(confidential && rec.linkedMeetingFile && confidential.has(rec.linkedMeetingFile))
+  if (!confidential?.size) return false
+  const marks = marksOf.get(confidential) ?? new Set([...confidential].map(recordingMark))
+  marksOf.set(confidential, marks)
+  return recordingsOf(rec).some((mark) => marks.has(mark))
 }
 
 /** The clock where the person is, like the day next to it. */

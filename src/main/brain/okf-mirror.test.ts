@@ -17,6 +17,7 @@ import { basename, dirname, join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { recordingMark } from './agenda-covered'
 import { brainDir } from './brain-root'
 import { forgetPersonWithReceipt } from '../ipc/brain-governance-live'
 import { exciseDeletedMeeting } from './ingest'
@@ -199,6 +200,7 @@ describe('Second-Brain folder follows the publish choice', () => {
           attendees: [],
           orgs: [],
           linkedMeetingFile: MEETING,
+          recordings: [recordingMark(MEETING)],
           coveredSummary: 'discount approved',
           coveredTopics: ['discount']
         }
@@ -504,7 +506,7 @@ it('makes no page from a calendar record whose meeting is gone', () => {
         durationMin: 30,
         attendees: [{ name: 'Jane Doe' }],
         orgs: [],
-        linkedMeetingFile: MEETING
+        recordings: [recordingMark(MEETING)]
       }
     ]
   } as unknown as BrainRead

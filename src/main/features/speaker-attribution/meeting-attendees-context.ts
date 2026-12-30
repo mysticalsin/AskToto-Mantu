@@ -10,6 +10,7 @@ import { cleanRosterDisplayName, canonicalRosterName } from '@shared/speaker-att
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { authStatus } from '../../auth'
+import { agendaEventId } from '../../brain/agenda-match'
 import { loadEntityDisplayNames } from '../../brain/store'
 import { calendarActiveAttendees, type CalendarAttendeeEntry, type CalendarEventWithAttendees } from '../../calendar'
 import { AUTOSTART_EARLY_MS } from '../../calendar/meeting-autostart'
@@ -387,8 +388,13 @@ export async function refreshActiveMeetingAttendees(
   // A sign-out or erasure while the calendar answered: nothing from that answer is kept.
   if (recordingInviteEpoch() !== epoch) return getActiveMeetingContext()
   // A block nobody else is in, with no call link, is not a meeting: its title would name an unplanned call wrongly.
-  const subject = event && (extracted.attendees.length > 0 || event.online) ? event.subject : null
-  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject })
+  const booked = event && (extracted.attendees.length > 0 || event.online) ? event : null
+  if (meeting !== null && events)
+    pinRecordingInvite(meeting, {
+      ...extracted,
+      subject: booked?.subject ?? null,
+      ...(booked ? { event: { id: agendaEventId(booked), data: booked } } : {})
+    })
   // A recording that started or ended while this read was out owns the live context now.
   if (recordingMeetingStart() !== meeting) return getActiveMeetingContext()
   setActiveMeetingContext(extracted)

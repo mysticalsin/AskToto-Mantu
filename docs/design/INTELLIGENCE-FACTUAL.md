@@ -40,10 +40,20 @@ Every fact with a source opens that meeting in Métis, at the passage when the w
 
 ## Calendar events
 
-What was covered in a meeting is shown with a calendar event only when the meeting began during that event or within a
-quarter of an hour of it (when only its day is known: on that day) and shares its people or its title. An unplanned call
-with the same people, or last week's meeting of the same series, is never shown under it. Days and hours are those of the
-person's own clock.
+When a recording starts, the app books it as the calendar event that is running or about to begin (if there is one), and
+the saved meeting keeps that booking (`calendar_event` in its file). What was covered in a meeting is shown with that event
+and with no other. Nothing is guessed afterwards from names, titles or days:
+
+- A meeting without a booking is shown with no event: an unplanned call, an import, a recording started while the calendar
+  could not be read, a draft recovered after a crash, and every meeting saved before version 2.22.
+- When two recordings were booked as one event, the words of neither are shown with it, because a short call just before a
+  meeting, or during one that did not take place, is booked as that meeting too.
+- What an earlier version tied by likeness is shown only when the recording began during that event.
+- The calendar memory keeps a mark (hash) of each recording. When a recording is removed, its words and its file name leave
+  the calendar memory; the mark stays, so that the event of a confidential meeting stays hidden.
+- An interview leaves its mark only, never its words.
+
+Days and hours are those of the person's own clock.
 
 ## Due dates
 

@@ -1,6 +1,7 @@
 /**
  * The text a meeting leaves on a past agenda record (topics and summary): how it is made and how it is taken back.
  */
+import { createHash } from 'node:crypto'
 import type { AgendaMemoryRecord, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { redactSecrets } from '@shared/redact'
@@ -35,25 +36,37 @@ export function summarizeExtraction(x: MeetingExtraction): { topics: string[]; s
   return { topics, summary }
 }
 
+const markOf = (slug: string): string => createHash('sha256').update(slug).digest('hex').slice(0, 16)
+
+/** What an event keeps of each recording it had: enough to know the recording again, not its name, which holds its title. */
+export const recordingMark = (file: string): string => markOf(extractionSlug(file))
+
+/** The marks of an event's recordings. One that an earlier version tied has only the name of its file. */
+export function recordingsOf(rec: AgendaMemoryRecord): string[] {
+  return rec.recordings ?? (rec.linkedMeetingFile ? [recordingMark(rec.linkedMeetingFile)] : [])
+}
+
+/** The marks of the recordings that the brain holds now. */
+export const storedMarks = (s: Settings): Set<string> => new Set(listMeetingExtractions(s).map(markOf))
+
 /**
- * Removes the text taken from `file`, and text no stored meeting stands behind (no source, or one deleted before
- * this cleanup existed). Nobody types these two fields, so dropping them loses nothing a person wrote. The link
- * stays: it is what keeps the record of a confidential meeting hidden at read time.
+ * Removes the text and the name taken from `file`, and what no stored meeting stands behind (no source, or one deleted
+ * before this cleanup existed). Nobody types these fields, so dropping them loses nothing a person wrote. The mark of the
+ * recording stays: it is what keeps the event of a confidential meeting hidden at read time.
  */
 export function dropRetractedText(
   s: Settings,
   records: readonly AgendaMemoryRecord[],
   file: string
 ): { records: AgendaMemoryRecord[]; dropped: number } {
-  const stored = new Set(listMeetingExtractions(s))
+  const stored = storedMarks(s)
   let dropped = 0
   const next = records.map((rec) => {
-    const { coveredTopics, coveredSummary, ...rest } = rec
-    const source = rec.linkedMeetingFile
-    if (!coveredTopics && !coveredSummary) return rec
-    if (source && source !== file && stored.has(extractionSlug(source))) return rec
+    const { linkedMeetingFile: source, coveredTopics, coveredSummary, ...rest } = rec
+    if (!source && !coveredTopics && !coveredSummary) return rec
+    if (source && source !== file && stored.has(recordingMark(source))) return rec
     dropped += 1
-    return rest
+    return source ? { ...rest, recordings: recordingsOf(rec) } : rest
   })
   return { records: next, dropped }
 }

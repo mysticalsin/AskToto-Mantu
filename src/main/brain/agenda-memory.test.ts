@@ -5,8 +5,11 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
+import type { CalendarEventWithAttendees } from '../calendar'
 import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
 import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
+import { clearRecordingInvites, pinRecordingInvite } from '../recording-invite'
+import { agendaEventId } from './agenda-match'
 import { buildOkfPayloadFromBrain } from './okf-daily-organizer'
 import {
   AGENDA_MEMORY_FILE,
@@ -189,7 +192,8 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
       commitments: [{ by: 'Tony', text: 'Send revised tier sheet by Friday', due: 'Friday' }]
     } as unknown as MeetingExtraction
 
-    const linked = await enrichAgendaWithMeetingExtraction(settings, extraction)
+    const booked = agendaEventId({ subject: 'Acme Q4 Pricing Review', startMs: Date.parse('2026-11-18T14:00:00Z') })
+    const linked = await enrichAgendaWithMeetingExtraction(settings, extraction, booked)
     expect(linked.linked).toBe(true)
 
     // Query by email directly -> returns both meetings with Sarah Chen, meeting count (2x), and covered summary.
@@ -288,6 +292,7 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
   const weekly = (...starts: string[]) =>
     starts.map((start) => ({
       subject: 'Weekly sync',
+      start,
       startMs: Date.parse(start),
       endMs: Date.parse(start) + 3_600_000,
       allDay: false,
@@ -301,65 +306,85 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
       topics: ['Pricing'],
       people: [{ name: 'Sarah Chen' }]
     }) as unknown as MeetingExtraction
+  /** What each event shows of its recording. */
+  const tied = () =>
+    readAgendaMemory(settings).flatMap((r) =>
+      r.linkedMeetingFile || r.coveredTopics ? [[r.date, r.linkedMeetingFile, r.coveredTopics]] : []
+    )
 
-  it('ties a weekly meeting to the event of its own week, by the moment the saved meeting began', async () => {
-    await recordAgendaEvents(settings, weekly('2026-11-11T15:00:00Z', '2026-11-18T15:00:00Z', '2026-11-25T15:00:00Z'), {
-      nowMs
-    })
-    const file = '2026-11-18_1002-weekly-sync.md'
-    expect(await enrichAgendaWithMeetingExtraction(settings, heldOn('2026-11-18T15:02:11.000Z', file))).toEqual({
+  it('ties a recording to the event it was booked as, and to no other', async () => {
+    const events = weekly('2026-11-11T15:00:00Z', '2026-11-18T15:00:00Z', '2026-11-25T15:00:00Z')
+    await recordAgendaEvents(settings, events, { nowMs })
+    const meeting = heldOn('2026-11-18T15:02:11.000Z', '2026-11-18_1002-weekly-sync.md')
+    // The same title, people and hour are no booking: an unplanned call can have all three.
+    expect(await enrichAgendaWithMeetingExtraction(settings, meeting)).toEqual({ linked: false })
+    expect(tied()).toEqual([])
+    expect(await enrichAgendaWithMeetingExtraction(settings, meeting, agendaEventId(events[1]))).toEqual({
       linked: true
     })
-    expect(
-      readAgendaMemory(settings).flatMap((r) => (r.linkedMeetingFile ? [[r.date, r.linkedMeetingFile]] : []))
-    ).toEqual([['2026-11-18', file]])
-    // No event of that series was near this one: it belongs to none of them.
-    expect(
-      await enrichAgendaWithMeetingExtraction(settings, heldOn('2026-10-07T15:00:00.000Z', '2026-10-07_1100-weekly.md'))
-    ).toEqual({ linked: false })
-  })
-
-  it('leaves the planned meeting alone when an unplanned call with the same person follows that day', async () => {
-    await recordAgendaEvents(settings, weekly('2026-11-18T15:00:00Z'), { nowMs })
-    const planned = heldOn('2026-11-18T15:02:11.000Z', '2026-11-18_1002-weekly-sync.md')
-    expect(await enrichAgendaWithMeetingExtraction(settings, planned)).toEqual({ linked: true })
-    const call = { ...heldOn('2026-11-18T20:30:00.000Z', '2026-11-18_1530-quick-call.md'), topics: ['Hiring'] }
-    expect(await enrichAgendaWithMeetingExtraction(settings, call)).toEqual({ linked: false })
-    const [event] = readAgendaMemory(settings)
-    expect([event.linkedMeetingFile, event.coveredTopics]).toEqual(['2026-11-18_1002-weekly-sync.md', ['Pricing']])
-  })
-
-  it('takes the event a meeting began nearest to when two with the same people follow each other', async () => {
-    const [first, second] = ['2026-11-18T15:00:00.000Z', '2026-11-18T16:00:00.000Z']
-    await recordAgendaEvents(settings, weekly(first, second), { nowMs })
-    const tied = () =>
-      Object.fromEntries(readAgendaMemory(settings).map((r) => [r.startIso, r.linkedMeetingFile])) as Record<
-        string,
-        string
-      >
-    await enrichAgendaWithMeetingExtraction(settings, heldOn('2026-11-18T16:01:00.000Z', 'second.md'))
-    expect(tied()).toEqual({ [first]: undefined, [second]: 'second.md' })
-    await enrichAgendaWithMeetingExtraction(settings, heldOn('2026-11-18T14:58:00.000Z', 'first.md'))
-    expect(tied()).toEqual({ [first]: 'first.md', [second]: 'second.md' })
-  })
-
-  it('does not show what an earlier version tied to the event of another week', async () => {
-    await recordAgendaEvents(settings, weekly('2026-11-25T15:00:00Z'), { nowMs })
-    const path = join(brainDir(settings), AGENDA_MEMORY_FILE)
-    const store = JSON.parse(readFileSync(path, 'utf8'))
-    Object.assign(store.records[0], {
-      linkedMeetingFile: '2026-11-04_1000-weekly-sync.md',
-      coveredTopics: ['Layoffs'],
-      coveredSummary: 'Layoffs were discussed'
+    // The calendar is read again.
+    await recordAgendaEvents(settings, events, { nowMs })
+    expect(tied()).toEqual([['2026-11-18', '2026-11-18_1002-weekly-sync.md', ['Pricing']]])
+    const theirs = { ...meeting, source_team: 'Sales', topics: ['Hiring'] }
+    expect(await enrichAgendaWithMeetingExtraction(settings, theirs, agendaEventId(events[2]))).toEqual({
+      linked: false
     })
-    writeFileSync(path, JSON.stringify(store))
-    resetAgendaMemoryCacheForTests()
-    const hits = queryAgendaMemory(settings, 'sarah.chen@acme.com', { nowMs })
-    expect(hits.length).toBe(1)
-    expect(hits[0].line).not.toContain('ayoffs')
-    // The file still knows the link, so deleting that meeting takes the words out of it.
-    expect(await retractFromAgendaMemory(settings, '2026-11-04_1000-weekly-sync.md')).toBe(1)
-    expect(readFileSync(path, 'utf8')).not.toContain('ayoffs')
+  })
+
+  it('takes the event from the recording when the calendar was not read since', async () => {
+    const [event, secret] = weekly('2026-11-18T15:00:00Z', '2026-11-25T15:00:00Z')
+    const booked = (startedAt: number, data: CalendarEventWithAttendees) => {
+      const id = agendaEventId(data)
+      pinRecordingInvite(startedAt, { operatorName: null, attendees: [], subject: data.subject, event: { id, data } })
+      return id
+    }
+    const first = booked(1, event)
+    expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(event.start, 'a.md'), first)).toEqual({
+      linked: true
+    })
+    const second = booked(2, { ...secret, sensitivity: 'private' })
+    expect(await enrichAgendaWithMeetingExtraction(settings, heldOn(secret.start, 'b.md'), second)).toEqual({
+      linked: false
+    })
+    expect(tied()).toEqual([['2026-11-18', 'a.md', ['Pricing']]])
+    expect(readAgendaMemory(settings).length).toBe(1)
+    clearRecordingInvites()
+  })
+
+  it.each([
+    ['another week', '2026-11-04_1002-weekly-sync.md', false],
+    ['earlier that day', '2026-11-25_0954-quick-call.md', false],
+    ['later that day', '2026-11-25_1100-quick-call.md', false],
+    ['just before', '2026-11-25_0955-weekly-sync.md', true],
+    ['the event itself', '2026-11-25_1002-weekly-sync.md', true]
+  ])('shows what an earlier version tied to an event only when the times agree: %s', async (_when, file, shown) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      await recordAgendaEvents(settings, weekly('2026-11-25T15:00:00Z'), { nowMs })
+      const path = join(brainDir(settings), AGENDA_MEMORY_FILE)
+      const store = JSON.parse(readFileSync(path, 'utf8'))
+      const words = { coveredTopics: ['Layoffs'], coveredSummary: 'Layoffs were discussed' }
+      Object.assign(store.records[0], { linkedMeetingFile: file, ...words })
+      writeFileSync(path, JSON.stringify(store))
+      resetAgendaMemoryCacheForTests()
+      const ask = (confidential?: ReadonlySet<string>) =>
+        queryAgendaMemory(settings, 'sarah.chen@acme.com', { nowMs, confidential })
+      expect(ask().map((hit) => hit.line.includes('ayoffs'))).toEqual([shown])
+      expect(tied()).toEqual(shown ? [['2026-11-25', file, ['Layoffs']]] : [])
+      // Read again, the meeting keeps its event or stays without one.
+      const again = { ...heldOn('2026-11-25T15:00:00.000Z', file), topics: ['Layoffs'] }
+      expect(await enrichAgendaWithMeetingExtraction(settings, again)).toEqual({ linked: shown })
+      // A confidential meeting hides the event, also after everything it left there is gone.
+      expect(ask(new Set([file]))).toEqual([])
+      expect(await retractFromAgendaMemory(settings, file)).toBe(1)
+      expect(readFileSync(path, 'utf8')).not.toMatch(/ayoffs|quick-call|weekly-sync/)
+      expect(ask(new Set([file]))).toEqual([])
+      expect(ask().length).toBe(1)
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 
   it.each([
