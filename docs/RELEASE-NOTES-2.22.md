@@ -22,6 +22,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Stopping right after Start no longer also says that Métis could not start listening.
 - With Métis minimized, a notice or a question from Métis stands above the small circle instead of covering it, so the
   circle can always be opened.
+- The mode menu under the bar has a solid background: the action chips behind it no longer show through.
 - Review shows "Saved" once a meeting is saved, not a grey Save button. Save is there only until then, as a retry.
 - If the window dies, the meeting is in History at once with what was said, without a restart.
 - A summary is written into the file of its meeting even if you leave the page or start the next meeting. If you stop it
