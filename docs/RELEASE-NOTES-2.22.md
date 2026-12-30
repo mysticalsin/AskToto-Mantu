@@ -33,6 +33,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When somebody objects to being recorded, recording stops at once. After an objection that was spoken, Métis asks whether
   to delete or keep the recording. After one in the meeting chat, or with the button, the draft is deleted.
 - A new meeting can start while the last one is still being saved, and a quick restart is a new meeting.
+- Quitting or logging out while a new meeting waits for the last words no longer starts that meeting.
 - Closing the summary, or starting a new meeting, while the transcript is still finishing keeps the meeting whole: one
   entry in History, with its real length and its summary.
 - The shortcut for a new chat during a meeting saves it once, with its real length, and no second "Recovered meeting"
