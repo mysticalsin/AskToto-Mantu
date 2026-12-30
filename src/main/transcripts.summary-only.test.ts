@@ -131,6 +131,9 @@ describe('enterprise-live summary-only saveMeeting', () => {
     const md = readFileSync(join(dir, draft!), 'utf8')
     expect(md).toContain('- call them back')
     expect(md).not.toContain('SECRET_VERBATIM_SHOULD_NOT_PERSIST')
+    setMeetingNotes(spoken.startedAt, []) // taken back
+    await expect(saveDraftTranscript(settings, spoken)).resolves.toEqual({ status: 'saved' })
+    expect(readFileSync(join(dir, draft!), 'utf8')).not.toContain('call them back')
     resetMeetingMarks()
   })
 })

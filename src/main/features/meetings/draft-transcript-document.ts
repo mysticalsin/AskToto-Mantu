@@ -11,21 +11,24 @@ import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
 
-/** Drafts this run wrote for notes alone. */
-const ownWordsDrafts = new Set<string>()
+/** The meetings this run wrote a draft for with the notes alone. */
+const ownWordsDrafts = new Set<number>()
+
+/** Whether a meeting whose speech is not kept has a draft to write: the person wrote something, or took it back. */
+export const hasOwnWords = (started: number): boolean =>
+  ownWordsDrafts.has(started) || meetingNotesFor(started).length > 0 || meetingMarksFor(started).length > 0
 
 /**
  * The draft of a meeting whose speech is not kept: only what the person wrote, and no title taken from what was said.
- * Null when there is nothing to write, or a draft with speech from before the rule applied is there: it is left alone.
+ * Null when a draft with speech from before the rule applied is there: it is left alone.
  */
 export async function ownWordsDraft(m: SaveMeeting, started: number, file: string): Promise<SaveMeeting | null> {
-  if (!meetingNotesFor(started).length && !meetingMarksFor(started).length) return null
   const there = await access(file).then(
     () => true,
     () => false
   )
-  if (there && !ownWordsDrafts.has(file)) return null
-  ownWordsDrafts.add(file)
+  if (there && !ownWordsDrafts.has(started)) return null
+  ownWordsDrafts.add(started)
   return { ...m, title: '', lines: [] }
 }
 

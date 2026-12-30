@@ -42,10 +42,15 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
   let notedOnly: number | null = null
   /** The person wrote something while a snapshot was with main: one more follows it. */
   let again = false
+  /** The meeting the scratchpad was last told about. */
+  let named = options.getStartedAt()
   const tick = (early: boolean, written = false): void => {
     if (!active) return
     const startedAt = options.getStartedAt()
-    if (!written) meetingNotes.attach(startedAt)
+    if (!written) {
+      meetingNotes.attach(startedAt)
+      named = startedAt
+    }
     const lines = options.getLines()
     // Notes with no transcript line are written too: they are the person's own words.
     if (!lines.length && !meetingNotes.get().notes.length && notedOnly !== startedAt) return
@@ -101,17 +106,20 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
       })
   }
   // What the person writes goes into the draft at once: a crash must not take it.
-  let notes = meetingNotes.get().notes
+  let notes = meetingNotes.of(named)
   let marks = liveMeetingMarks.get()
   const onWritten = (): void => {
     const next = liveMeetingMarks.get()
-    if (meetingNotes.get().notes === notes && (next === marks || next === null)) return
-    notes = meetingNotes.get().notes
+    const pad = meetingNotes.get().notes
+    // A pad that was empty and stays empty, or marks put away at the end, are nothing the person wrote.
+    if ((pad === notes || pad.length + notes.length === 0) && (next === marks || next === null)) return
+    notes = pad
     marks = next
-    tick(true, true)
+    // The pad also changes when it is told of another meeting: the tick that told it writes that draft itself.
+    if (options.getStartedAt() === named) tick(true, true)
   }
   const unsubscribe = [meetingNotes.subscribe(onWritten), liveMeetingMarks.subscribe(onWritten)]
-  meetingNotes.attach(options.getStartedAt())
+  meetingNotes.attach(named)
   const iv = setInterval(() => tick(false), 60_000)
   const early = EARLY_SNAPSHOT_MS.map((after) => setTimeout(() => tick(true), after))
   return () => {

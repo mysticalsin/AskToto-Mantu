@@ -50,6 +50,7 @@ import {
 import { meetingAudioDiscarded, meetingAudioSaved } from './features/meetings/meeting-audio-lifecycle'
 import {
   buildDraftTranscriptDocument,
+  hasOwnWords,
   ownWordsDraft,
   promoteDraftTranscript,
   recoveredDraftIndexFields
@@ -688,9 +689,8 @@ export async function saveDraftTranscript(
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   try {
     const started = liveStartedAt.data
-    // Meeting identity is sealed across folder changes, so a late tick cannot recreate a finalized
-    // draft under a newly selected meetings folder.
-    if (isDraftMeetingFinalized(started)) return { status: 'disabled' }
+    // A finished meeting stays finished across folder changes: a late tick writes no draft into the new folder.
+    if (isDraftMeetingFinalized(started) || (summaryOnly && !hasOwnWords(started))) return { status: 'disabled' }
     const file = join(resolveMeetingsFolder(settings), draftFilename(started, stamp(started)))
     // Register synchronously before the first await so completed-save cleanup sees this operation.
     finishWrite = trackDraftWrite(file, started) ?? undefined
