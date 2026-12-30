@@ -23,7 +23,9 @@ on-device engines: live meetings, dictation, voice commands, voice memos and imp
 
 A new installation on a computer that would get Whisper Base gets TinyASR instead, when the computer's language is
 English, French or unknown. These are the two languages that were measured. Every other computer and language keeps what
-it had before. Computers that can carry Cohere or Parakeet keep them: both make fewer errors (below).
+it had before. Computers that can carry Cohere or Parakeet keep them: both make fewer errors (below). One exception, on
+new and existing installations: an engine Métis chose itself (Parakeet or Cohere) that is measured too slow can step
+down to TinyASR where it stepped down to Whisper Base before.
 
 ## How it runs
 

@@ -8,7 +8,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - TinyASR, a new speech model by Telegram (Apache-2.0), can be chosen in Settings, Speech & dictation. It runs on your computer
   and is downloaded (about 70 MB for English and French).
 - A new installation on a weak computer that works in English or French now gets TinyASR instead of Whisper Base.
-  Nothing changes for an existing installation.
+  An existing installation keeps its engine, with one exception: when Métis chose Parakeet or Cohere itself and finds
+  the computer too slow for it, it can now step down to TinyASR for English and French, where it stepped to Whisper.
 
 ## Meetings
 - The page right after a call shows your scratchpad notes, as the page from History does.
