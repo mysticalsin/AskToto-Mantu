@@ -113,4 +113,11 @@ describe('Track C renderer components', () => {
     expect(recHtml).toContain('Stop voice memo (0:00)')
     expect(recHtml).toContain('aria-pressed="true"')
   })
+
+  it('says it is transcribing until the memo is saved', () => {
+    const html = renderToStaticMarkup(<QuickVoiceMemoButton recording={false} transcribing disabled />)
+    expect(html).toContain('role="status"')
+    expect(html).toContain('Transcribing\u2026')
+    expect(html).not.toContain('Quick voice memo')
+  })
 })

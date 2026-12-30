@@ -1,5 +1,6 @@
 import { CallTypeMenu } from './CallTypeMenu'
 import { needingHeadline, needingRows } from '../lib/needsCallType'
+import { shortDate } from '../lib/dates'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 /**
@@ -46,7 +47,7 @@ export function NeedsCallType({
             key={file}
             className="flex items-center gap-3 rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] px-3 py-2"
           >
-            <span className="w-20 flex-shrink-0 text-xs text-white/60">{item.date ?? ''}</span>
+            <span className="w-20 flex-shrink-0 text-xs text-white/60">{shortDate(item.date)}</span>
             <span className="min-w-0 flex-1 truncate text-sm text-white/85">{item.title ?? 'Untitled meeting'}</span>
             <CallTypeMenu file={file} item={item} onChanged={onChanged} />
           </li>

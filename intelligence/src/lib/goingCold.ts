@@ -1,5 +1,7 @@
 import type { BrainRead } from './brainAdapter.ts'
 import { slug } from './slug.ts'
+import { localDay } from '../../../src/shared/brain-decision-labels'
+import { dayOf } from './dates.ts'
 
 /**
  * Going-Cold engine (innovation #8) — the graph learns time.
@@ -74,10 +76,12 @@ function touchOf(meetings: Array<{ date: string; title?: string }> | undefined, 
   const dated = (meetings ?? []).filter((m) => m.date)
   if (dated.length === 0) return null
   const last = dated.reduce((a, b) => (a.date > b.date ? a : b))
-  const t = parseDateUTC(last.date)
+  const day = dayOf(last.date)
+  const t = parseDateUTC(day)
   if (t === null) return null
-  const daysQuiet = Math.max(0, Math.floor((now - t) / DAY))
-  return { lastTouch: last.date.slice(0, 10), daysQuiet, freshness: freshnessOf(daysQuiet) }
+  // Calendar days, from the person's own today.
+  const daysQuiet = Math.max(0, Math.round((Date.parse(`${localDay(new Date(now))}T00:00:00Z`) - t) / DAY))
+  return { lastTouch: day, daysQuiet, freshness: freshnessOf(daysQuiet) }
 }
 
 type Commitment = { text: string; by: string; status: string }

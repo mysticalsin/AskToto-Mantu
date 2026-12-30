@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { formatTranscript } from './transcript-format'
-import { readLegacyTranscript } from './legacy-transcript'
+import { readLegacyTranscript, spokenWordCount } from './legacy-transcript'
 
 describe('MQA-245 — a diarization cluster label is not wrapped in the generic role label', () => {
   it('renders "Speaker 1:", never "Speaker (Speaker 1):"', () => {
@@ -50,5 +50,30 @@ describe('MQA-245 — a diarization cluster label is not wrapped in the generic 
     const hit = readLegacyTranscript(`## Full transcript\n\n${legacy}`, Date.parse('2026-02-02T10:00:00Z'))
     expect(hit).toHaveLength(1)
     expect(hit[0]).toMatchObject({ speaker: 'unknown', name: 'Speaker 1', text: 'an older saved line' })
+  })
+})
+
+describe('the words of a saved meeting', () => {
+  it('counts the words that were said in a saved meeting, and nothing else of its file', () => {
+    const file = [
+      '---',
+      'type: meeting-transcript',
+      'title: "Fabrikam call"',
+      '---',
+      '# Fabrikam call',
+      '',
+      '## Notes & follow-ups',
+      '',
+      'A recap with words of its own.',
+      '',
+      '## Full transcript',
+      '',
+      '**[10:00:00] You:** we will send the plan',
+      '**[10:00:05] Them (Lena Fischer):** thank you',
+      '**[10:00:09] Speaker (Note):** recording paused here',
+      ''
+    ].join('\n')
+    expect(spokenWordCount(file)).toBe(7)
+    expect(spokenWordCount('## Full transcript\n\n_No speech captured._\n')).toBe(0)
   })
 })

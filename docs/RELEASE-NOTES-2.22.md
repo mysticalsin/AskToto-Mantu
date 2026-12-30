@@ -5,6 +5,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 [ENTERPRISE-READINESS.md](ENTERPRISE-READINESS.md).
 
 ## Meetings
+- The quick voice memo button says "Transcribing…" after Stop, until the memo is saved.
 - The first and the last words are kept: what is said right after Start, just before Pause and just before Stop is in the
   transcript. What is said during a pause is not.
 - Names come from what is said and shown. A calendar invitation is only a hint, and a meeting without one works the same.
@@ -25,6 +26,13 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   started, and on the weakest PCs it tells the voices of a meeting apart after Stop.
 - Ticked action items stay ticked. Imported transcripts, also those next to local Zoom recordings, are in History like
   any other meeting, and the import says which files were empty or could not be read.
+- Today's Digest counts the words said in each meeting. It showed 0 for every meeting. It opens only the meetings of
+  the day asked for, so an older day shows its meetings too, and a meeting that cannot be opened just now says "not
+  read".
+- An imported VTT or SRT transcript keeps the times of its lines, and the meeting its length.
+- A file that is not a recording is named as that when you pick it, and the other files still import.
+- The app keeps running while a picked cloud recording downloads, and Import meetings stays off until it has started.
+- Meeting file names, and the name an exported copy suggests, keep accented words whole and other alphabets readable.
 
 ## Answers
 - Every question starts on the cheapest model that can answer it and goes up only when it has to. A model chosen by you or
@@ -40,6 +48,13 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
 - Deleting a meeting or forgetting a person takes out what was taken from it, and leaves the rest in place.
+- A meeting marked confidential leaves an open dashboard by itself, with its people, accounts and deals. The number of
+  indexed meetings stays.
+- Forget this person also removes what names them by first name alone, in meetings they took part in where nobody else has
+  that word in their name. A promise that does is removed whole. A first name that is also an ordinary word, such as Will
+  or Mark, is left where it opens a sentence.
+- After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
+- Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
 - The readable pages Reorganize writes follow their record: after a delete, a forgotten person, a confidential mark, a
   rename or a merge they say only what is kept. They exist only while publishing is on, and a saved meeting no longer
@@ -50,10 +65,23 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   left in the meetings folder is removed at the next start.
 - Reorganize, Restore and Share work with the default meetings folder too, and Share says what to do when a record has no
   page yet.
+- The full dashboard keeps two companies with similar names apart, each with its own people, deals and dates.
+- A meeting with the number 11 in its title is no longer taken for a one-on-one. One already
+  read that way stays Internal until you change its call type in History, which reads it again.
+- The full dashboard shows each date as your own calendar day, also for an evening meeting.
+- An account page no longer lists somebody who has since moved to another company.
+- An account without decisions names the real place where one is recorded.
+- Numbers shows a monthly meeting rate for an account only after 30 days of history, and the count before that.
+- Relationships names each group by its most connected account, so groups can be told apart.
+- Time saved: the smallest and the largest time per meeting can no longer contradict each other.
 - With 2,000 saved meetings the first figures show at once, the tab is complete after 2 to 5 seconds, and each page of the
   full dashboard opens within a second as a rule.
 - The Relationships page no longer stops the window while it places its dots. With 150 of them the longest stop went from
   0.68 to 0.06 seconds, measured on a Mac slowed down six times, not in the Windows app.
+
+## Connections
+- A connection key is sent only to an https address, or over http to a server on this computer. A saved Polo Pre-Sales
+  connection with another http address stays, and sends nothing until it is saved again with https.
 
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
@@ -76,6 +104,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- A smart link is saved only with a web or mail address. Anything else is refused with a sentence.
+- The Obsidian vault folder is saved only when the folder exists. Otherwise the field says it can't find it.
+- Meeting Prep 360 says a Monid key is saved, not connected, until a check succeeds, and says when Monid rejects one. A rejected new key is not saved and stays in the field.
 - Settings open with the basics; the rest is in an Advanced group. Fields for administrators appear only after a switch in
   Settings, About.
 - Each account on a computer keeps its own meetings and personal settings. When another person signs in, the AI keys of the

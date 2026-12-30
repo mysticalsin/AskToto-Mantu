@@ -15,8 +15,26 @@ import { aliasMapForRemoval, AliasMapUnavailableError } from './alias-map-load'
 import { resolveEntitySlug } from './corrections'
 import { followRecords } from './foundation/follow'
 import { slugify } from './entity-values'
-import { addSuppressedForms, erasureFinished, SuppressionListUnreadableError } from './forget-suppress'
-import { makeMatcher, scrubEntity, scrubExtractionOf } from './forget-scrub'
+import {
+  addSuppressedFirstNames,
+  addSuppressedForms,
+  erasureFinished,
+  SuppressionListUnreadableError
+} from './forget-suppress'
+import {
+  clearFirstNames,
+  counterpartNames,
+  firstNameOf,
+  fold,
+  makeMatcher,
+  nameWords,
+  namesAlone,
+  scrubAlone,
+  scrubEntity,
+  scrubExtractionOf,
+  type Matcher
+} from './forget-scrub'
+import { readMeetingFields } from '../features/meetings/meeting-document'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
 import { readHumanMarks, writeMarks } from './human-marks'
 import { updateIndex } from './ingest'
@@ -74,6 +92,7 @@ export { scrubExtractionOf } from './forget-scrub'
  * Under the entity lock, in this order (every step is idempotent, so a failed run is finished by running it again;
  * the person's own entity file is deleted LAST, because it is what names the forms to look for):
  *  1. the suppression list learns the person's name forms (salted hashes), so re-extraction cannot bring them back;
+ *  A first name used alone counts in the meetings they took part in where nobody else goes by it (forget-scrub.ts).
  *  2. every stored meeting extraction loses what mentions them: people, commitments, signals, quotes, the opportunity
  *     block's items, recruiting evidence when they are the candidate, and the call metrics of a call that had them
  *     as its only counterpart (the rule is `scrubExtractionOf` in forget-scrub.ts, given the transcript when it is still
@@ -150,6 +169,70 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   }
 }
 
+/** A turn for the windows after every few meetings or records: reading thousands in one go stops the whole app. The
+ *  entity lock is held, so nothing else writes them meanwhile. */
+function giveWay(): () => Promise<void> {
+  let done = 0
+  return async () => {
+    done += 1
+    if (done % 10 === 0) await new Promise<void>((resolve) => setImmediate(resolve))
+  }
+}
+
+/**
+ * The meetings, by file, where the person's first name alone can only mean them, with the names for each: they took part
+ * and nobody else there goes by it. None while a person record gives no answer: it may be somebody of that name.
+ */
+async function firstNameMeetings(
+  s: Settings,
+  person: PersonEntity,
+  own: ReadonlySet<string>,
+  isHers: Matcher,
+  transcript: (x: MeetingExtraction) => string | undefined
+): Promise<Map<string, { alone: Matcher; date: string; names: string[] }>> {
+  const out = new Map<string, { alone: Matcher; date: string; names: string[] }>()
+  const names = [...new Set([person.name, ...person.aliases].map(firstNameOf).filter((n) => n !== null))]
+  if (names.length === 0) return out
+  const pause = giveWay()
+  // Only somebody with one of these words in their name can make it unclear.
+  const others: Array<{ names: string[]; files: Set<string>; named: Matcher }> = []
+  const unread: StoredFile[] = []
+  for (const other of listEntities(s, 'person')) {
+    await pause()
+    if (own.has(other)) continue
+    const record = readPerson(s, other)
+    if (!record) {
+      unread.push(['person', other])
+      continue
+    }
+    const called = [record.name, ...record.aliases]
+    if (isHers(record.name) || !called.some((n) => nameWords(n).some((w) => names.includes(fold(w))))) continue
+    others.push({ names: called, files: new Set(record.meetings.map((mt) => mt.file)), named: makeMatcher(called) })
+  }
+  if (await anyUnseen(s, unread)) return out
+  const took = new Set(person.meetings.map((mt) => mt.file))
+  const userName = s.profile?.name ?? ''
+  for (const fileSlug of listMeetingExtractions(s)) {
+    await pause()
+    const x = readMeetingExtraction(s, fileSlug)
+    if (!x?.source_file) continue
+    const file = x.source_file
+    const said = transcript(x)
+    const labels = said === undefined ? [] : counterpartNames(said)
+    if (!took.has(file) && ![...x.people.map((p) => p.name), ...labels].some(isHers)) continue
+    const written = `${JSON.stringify(x)}\n${said ?? ''}`
+    const folded = fold(written)
+    if (!names.some((n) => folded.includes(n))) continue
+    const present = others.filter((o) => o.files.has(file) || o.named(written)).flatMap((o) => o.names)
+    const meeting = { x, transcript: said, others: present, isHers, userName }
+    const meant = names.filter(clearFirstNames((w) => names.includes(w), meeting))
+    if (meant.length === 0) continue
+    const date = said === undefined ? '' : readMeetingFields(said).date
+    out.set(file, { alone: namesAlone((w) => meant.includes(w)), date, names: meant })
+  }
+  return out
+}
+
 export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
   const requested = String(rawId ?? '').trim()
   if (!requested) return { ok: false, error: 'No person given.' }
@@ -200,15 +283,31 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     return { ok: false, error: 'Try again shortly.' }
   }
 
+  // Read before anything is removed: who else was in a meeting is what says whether a first name is clear there.
+  const transcripts = new Map<string, string | undefined>() // each is read, and decrypted, once
+  const transcript = (x: MeetingExtraction): string | undefined => {
+    const file = x.source_file ?? ''
+    if (!transcripts.has(file)) transcripts.set(file, transcriptOf(s, x))
+    return transcripts.get(file)
+  }
+  const byFirstName = await firstNameMeetings(s, person, new Set([slug, id, ...tombIds]), m, transcript)
+  await addSuppressedFirstNames(
+    s,
+    [...byFirstName.values()].filter((meeting) => meeting.date)
+  )
+
   // 2. Stored meeting extractions.
   const notRead: StoredFile[] = []
+  const pause = giveWay()
   for (const fileSlug of listMeetingExtractions(s)) {
+    await pause()
     const x = readMeetingExtraction(s, fileSlug)
     if (!x) {
       notRead.push(['meeting', fileSlug])
       continue
     }
-    const r = scrubExtractionOf(x, m, transcriptOf(s, x))
+    const alone = byFirstName.get(x.source_file ?? '')?.alone
+    const r = scrubExtractionOf(x, alone ? (t) => m(t) || alone(t) : m, transcript(x))
     if (r.items === 0) continue
     await writeMeetingExtraction(s, fileSlug, r.x)
     counts.extractions += 1
@@ -221,9 +320,13 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   let unscrubbed = false // an entity that could not be rewritten
   const unread: string[] = [] // merged away, or a record that gives no answer: its page may name the person
   for (const c of person.commitments) removedKeys.add(keyFp(c.text))
+  const clearFiles = new Set(byFirstName.keys())
+  const keptKeys = new Set<string>()
+  const byFirstKeys = new Set<string>() // removed for the first name alone: the same words may stand elsewhere
   for (const kind of KINDS) {
     for (const other of listEntities(s, kind)) {
       if (kind === 'person' && (other === slug || tombIds.includes(other))) continue
+      await pause()
       const e =
         kind === 'person' ? readPerson(s, other) : kind === 'account' ? readAccount(s, other) : readDeal(s, other)
       if (!e) {
@@ -232,8 +335,12 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
         continue
       }
       const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
-      const r = scrubEntity(kind, e, m)
+      const r = scrubEntity(kind, e, m, (record, tally) => scrubAlone(record, byFirstName, tally))
       if (r.kept) unscrubbed = true
+      for (const c of 'commitments' in r.e ? r.e.commitments : []) keptKeys.add(keyFp(c.text))
+      for (const c of 'commitments' in e ? e.commitments : []) {
+        if (clearFiles.has(c.meeting) && !m(c.text)) byFirstKeys.add(keyFp(c.text))
+      }
       if (r.items === 0) continue
       if ('commitments' in r.e) {
         const kept = new Set(r.e.commitments.map((c) => commitmentKey(c.text)))
@@ -261,7 +368,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     file: SENTINEL_FILE,
     dead,
     removedKeys,
-    survivingKeys: new Set(),
+    survivingKeys: new Set([...byFirstKeys].filter((key) => keptKeys.has(key))),
     matches: (json) => m(json),
     resolveDeal: (key) => resolveEntitySlug(names.map, 'deal', key)
   }

@@ -28,6 +28,8 @@ import { ScreenPermissionRow } from ${modulePath('components/ScreenPermissionRow
 import { Settings } from ${modulePath('features/settings/SettingsRoot.tsx')}
 import { Shortcuts } from ${modulePath('features/settings/Shortcuts.tsx')}
 import { OperatorUrlField } from ${modulePath('features/settings/OperatorUrlField.tsx')}
+import { MonidPrepSection } from ${modulePath('features/settings/MonidPrepSection.tsx')}
+import { SmartDictationPanel } from ${modulePath('features/settings/SmartDictationPanel.tsx')}
 import { DEFAULT_SETTINGS, PublicSettingsSchema } from ${modulePath('../../shared/ipc.ts')}
 
 const config = window.__higConfig
@@ -61,6 +63,9 @@ window.toto = new Proxy({
     return target[key]
   }
 })
+if (config.monid) {
+  window.toto.liveCoach = { monidPrep: { status: () => Promise.resolve(config.monid.status), saveKey: () => Promise.resolve(config.monid.saved) } }
+}
 
 const guard = new NavigationGuardService()
 let settings = config.section === 'root'
@@ -70,7 +75,7 @@ const patches = []
 let rejectPatch = !!config.rejectPatch
 const patch = (next) => {
   patches.push(next)
-  if (rejectPatch) return Promise.reject(new Error('EACCES: cannot write /sandbox/settings.json'))
+  if (rejectPatch) return Promise.reject(new Error(config.patchError ?? 'EACCES: cannot write /sandbox/settings.json'))
   if (!config.refusePatch) settings = { ...settings, ...next }
   rerender()
   return Promise.resolve(settings)
@@ -92,6 +97,8 @@ function Host() {
     recoverEncryptedProfile: () => Promise.resolve({ ok: true }), testKey: () => Promise.resolve({ ok: true }),
     navigationGuard: guard, initialTab: config.tab ?? 'personalize', listening: !!config.listening, onLogout: appLogout
   })
+  if (config.section === 'monid') section = createElement(MonidPrepSection, { settings: { managedKeys: [], ...settings }, patch })
+  if (config.section === 'smart-links') section = createElement(SmartDictationPanel, { dictation: settings.dictation ?? {}, disabled: false, managed: false, onChange: patch })
   if (config.section === 'danger') section = createElement(DangerZoneSection, { settings, patch })
   if (config.section === 'meetings') section = createElement(MeetingsTab, { settings, patch })
   if (config.section === 'endpoint') section = createElement(CustomEndpointField, { value: settings.customBaseUrl, required: true, disabled: false, patch })
@@ -632,5 +639,63 @@ describe('Settings HIG behaviour (C25)', () => {
       .getByText('New meetings are encrypted at rest. Meetings saved before you turned this on stay as they were.')
       .waitFor()
     expect(await page.getByText(/contents stay locked/).count()).toBe(0)
+  })
+
+  it('a smart link saves only a web or mail address, and says so for anything else', async () => {
+    await mount({ section: 'smart-links', settings: SETTINGS })
+    await page.locator('[data-smart-links-editor]').getByRole('button', { name: 'Add' }).click()
+    await page.getByLabel('Smart link trigger').fill('my calendar')
+    await page.getByLabel('Smart link label').fill('Book')
+    const address = page.getByLabel('Smart link URL')
+    const add = page.locator('[data-smart-links-editor] input ~ button')
+    await address.fill('calendar.example.invalid/me')
+    await add.click()
+    await page.getByRole('alert').filter({ hasText: 'That is not a web address.' }).waitFor()
+    expect((await inspect()).patches).toEqual([])
+    await address.fill('https://calendar.example.invalid/me')
+    expect(await page.getByRole('alert').count()).toBe(0)
+    await add.click()
+    await expect
+      .poll(async () => (await inspect()).patches)
+      .toEqual([
+        { smartLinks: [{ trigger: 'my calendar', label: 'Book', url: 'https://calendar.example.invalid/me' }] }
+      ])
+  })
+
+  it('a vault folder that main refuses is not called saved, and the reason sits under the field', async () => {
+    const reason = "Métis can't find that folder. Enter the full path of a folder that exists."
+    await mount({ section: 'monid', settings: SETTINGS, rejectPatch: true, patchError: reason })
+    const field = page.getByLabel('Obsidian Second Brain vault folder (optional)')
+    await field.fill('/nonexistent/vault')
+    await page.getByRole('button', { name: 'Save path' }).click()
+    await page.getByRole('alert').filter({ hasText: reason }).waitFor()
+    expect(await page.getByRole('button', { name: 'Path saved' }).count()).toBe(0)
+    await field.fill('/nonexistent/other')
+    expect(await page.getByRole('alert').count()).toBe(0)
+  })
+
+  it('a Monid key that could not be checked is not called connected', async () => {
+    const none = { configured: false, enabled: false, workspaceName: null, balanceUsd: null }
+    const saved = { ...none, configured: true, error: 'Could not reach Monid.' }
+    await mount({ section: 'monid', settings: SETTINGS, monid: { status: none, saved } })
+    await page.getByLabel('Monid API key').fill('placeholder-not-a-real-key')
+    await page.getByRole('button', { name: 'Save key' }).click()
+    await page.getByText('Monid key saved, not checked').waitFor()
+    expect(await page.getByText('Monid connected').count()).toBe(0)
+  })
+
+  it('a rejected new key is not called saved, and the stored one stays connected', async () => {
+    const connected = { configured: true, enabled: false, workspaceName: null, balanceUsd: null }
+    const rejected = { ...connected, error: 'Monid API key was rejected.', notSaved: true }
+    await mount({ section: 'monid', settings: SETTINGS, monid: { status: connected, saved: rejected } })
+    const field = page.getByLabel('Monid API key')
+    await field.fill('placeholder-not-a-real-key')
+    await page.getByRole('button', { name: 'Save key' }).click()
+    await page.getByText('Monid API key was rejected. The new key was not saved.').waitFor()
+    expect(await page.getByText('Monid connected').count()).toBe(1)
+    expect(await field.inputValue()).toBe('placeholder-not-a-real-key')
+    // A new check of the stored key replaces what was said about the typed one.
+    await page.getByRole('button', { name: 'Refresh Monid balance' }).click()
+    await expect.poll(() => page.getByText(/The new key was not saved/).count()).toBe(0)
   })
 })

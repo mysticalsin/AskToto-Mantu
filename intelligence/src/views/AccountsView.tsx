@@ -91,11 +91,16 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
       const s = slug(raw)
       return s === account.slug || (nameSlug !== '' && s === nameSlug)
     }
+    // Older names of this company are still this company.
+    const formerly = new Set((account.aliases ?? []).map((alias) => slug(alias)))
     const nextDeals = data.deals.filter(
       (d) => matchesName(d.account) || (linked !== undefined && linked.has(`deal:${d.bid_id}`)),
     )
-    const nextPeople = data.people.filter(
-      (p) => matchesName(p.account) || (linked !== undefined && linked.has(`person:${p.slug}`)),
+    // A current company decides. A works-at line of an earlier meeting counts only for somebody with none.
+    const nextPeople = data.people.filter((p) =>
+      p.account
+        ? matchesName(p.account) || formerly.has(slug(p.account))
+        : linked?.has(`person:${p.slug}`) === true,
     )
     return {
       dealsHere: nextDeals,
