@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_MEETING_DETECTION_CONFIG } from '@shared/meeting-workflows'
 import { DailyDigestPanel } from '../../components/DailyDigestPanel'
-import { FloatingScratchpad } from '../../components/FloatingScratchpad'
+import { FloatingScratchpadView } from '../../components/FloatingScratchpad'
 import { QuickVoiceMemoButton } from '../../components/QuickVoiceMemoButton'
 import { MeetingsSmartSection } from './MeetingsSmartSection'
 
@@ -47,9 +47,23 @@ describe('Track C renderer components', () => {
     expect(html).toContain('Screen Recording permission')
   })
 
-  it('renders FloatingScratchpad with privacy indicator and bullets when open', () => {
+  it('renders the scratchpad with privacy indicator and bullets when open', () => {
     const html = renderToStaticMarkup(
-      <FloatingScratchpad defaultOpen initialNotes={['Confirm Jan 15 launch', 'Ask about security sign-off']} />
+      <FloatingScratchpadView
+        open
+        notes={['Confirm Jan 15 launch', 'Ask about security sign-off']}
+        earlier={[]}
+        draft=""
+        saving={false}
+        savedFlag={false}
+        hidden
+        onToggleOpen={() => undefined}
+        onClose={() => undefined}
+        onDraftChange={() => undefined}
+        onAddBullet={() => undefined}
+        onRemoveBullet={() => undefined}
+        onRemoveEarlier={() => undefined}
+      />
     )
 
     expect(html).toContain('Scratchpad')
@@ -112,5 +126,12 @@ describe('Track C renderer components', () => {
     const recHtml = renderToStaticMarkup(<QuickVoiceMemoButton recording={true} />)
     expect(recHtml).toContain('Stop voice memo (0:00)')
     expect(recHtml).toContain('aria-pressed="true"')
+  })
+
+  it('says it is transcribing until the memo is saved', () => {
+    const html = renderToStaticMarkup(<QuickVoiceMemoButton recording={false} transcribing disabled />)
+    expect(html).toContain('role="status"')
+    expect(html).toContain('Transcribing\u2026')
+    expect(html).not.toContain('Quick voice memo')
   })
 })

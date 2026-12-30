@@ -15,7 +15,16 @@ import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { MeetingExtraction } from '@shared/brain'
-import { formHash, formHashes, makeHashMatcher, scrubExtractionOf, type Matcher } from './forget-scrub'
+import {
+  clearFirstNames,
+  formHash,
+  formHashes,
+  makeHashMatcher,
+  namesAlone,
+  scrubExtractionOf,
+  type Matcher
+} from './forget-scrub'
+import { readMeetingFields } from '../features/meetings/meeting-document'
 import { brainDir, FORGOTTEN_FILE } from './brain-root'
 import { readJson, writeJson } from './store'
 
@@ -28,6 +37,8 @@ interface SuppressFile {
   hashes: string[]
   /** Hashed ids of the people whose erasure has not come to its end: their records still exist. */
   unfinished: string[]
+  /** Under the hashed date of a meeting, the hashed first names that meant an erased person there. */
+  alone?: Record<string, string[]>
 }
 
 function read(s: Settings): SuppressFile | null {
@@ -37,7 +48,8 @@ function read(s: Settings): SuppressFile | null {
       throw new Error('invalid suppression list')
     const strings = (list: unknown): string[] =>
       Array.isArray(list) ? list.filter((h): h is string => typeof h === 'string') : []
-    return { v: 1, salt: f.salt, hashes: strings(f.hashes), unfinished: strings(f.unfinished) }
+    const alone = Object.fromEntries(Object.entries(f.alone ?? {}).map(([date, list]) => [date, strings(list)]))
+    return { v: 1, salt: f.salt, hashes: strings(f.hashes), unfinished: strings(f.unfinished), alone }
   })
 }
 
@@ -71,6 +83,21 @@ export async function addSuppressedForms(
   if (added > 0 || unfinished.length > file.unfinished.length || !read(s))
     await writeJson(s, REL, { ...file, hashes: [...have].slice(-MAX_HASHES), unfinished })
   return added
+}
+
+/** Remember, after `addSuppressedForms`, in which meetings (by their `date:`) a first name alone meant the person. */
+export async function addSuppressedFirstNames(
+  s: Settings,
+  meetings: ReadonlyArray<{ date: string; names: readonly string[] }>
+): Promise<void> {
+  const file = read(s)
+  if (!file || meetings.length === 0) return
+  const alone = { ...file.alone }
+  for (const { date, names } of meetings) {
+    const key = formHash(file.salt, date)
+    alone[key] = [...new Set([...(alone[key] ?? []), ...names.map((name) => formHash(file.salt, name))])]
+  }
+  await writeJson(s, REL, { ...file, alone })
 }
 
 /** The erasure that began under these record ids has come to its end. */
@@ -162,6 +189,27 @@ export function suppressForgotten(
 ): { extraction: MeetingExtraction; changed: number } {
   const file = read(s)
   if (!file || file.hashes.length === 0) return { extraction: x, changed: 0 }
-  const r = scrubExtractionOf(x, makeHashMatcher(file.salt, new Set(file.hashes)), transcript)
+  const full = makeHashMatcher(file.salt, new Set(file.hashes))
+  const r = scrubExtractionOf(x, withFirstNames(s, file, full, x, transcript), transcript)
   return { extraction: r.x, changed: r.items }
+}
+
+/** `full`, and the first names remembered for this meeting's date, while nobody else in it goes by them. */
+function withFirstNames(
+  s: Settings,
+  file: SuppressFile,
+  full: Matcher,
+  x: MeetingExtraction,
+  transcript?: string
+): Matcher {
+  const date = transcript === undefined ? '' : readMeetingFields(transcript).date
+  const listed = date ? file.alone?.[formHash(file.salt, date)] : undefined
+  if (!listed) return full
+  const has = (word: string): boolean => listed.includes(formHash(file.salt, word))
+  const userName = s.profile?.name ?? ''
+  const clear = clearFirstNames(has, { x, transcript, isHers: full, userName })
+  // A date without a time can be shared by several meetings: then the full name has to stand in this one too.
+  if (!date.includes('T') && !full(`${JSON.stringify(x.people)}\n${transcript}`)) return full
+  const alone = namesAlone(clear)
+  return (text) => full(text) || alone(text)
 }

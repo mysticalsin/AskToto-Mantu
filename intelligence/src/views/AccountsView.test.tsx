@@ -85,4 +85,39 @@ describe('AccountsView account detail', () => {
       else process.env.TZ = realTz
     }
   })
+
+  it('lists under an account only the people who are still there, as the list and Relationships do', () => {
+    const [acme] = data.accounts
+    const person = (slug: string, name: string, account: string) =>
+      ({ slug, name, account, role: '', meetings: [], commitments: [] }) as unknown as DashboardData['people'][number]
+    const moved = {
+      ...data,
+      accounts: [acme, { ...acme, slug: 'northwind', name: 'Northwind' }],
+      people: [person('omar', 'Omar Lindqvist', 'Northwind'), person('priya', 'Priya Raman', 'Acme')],
+      // The works-at line of an earlier meeting stays in the graph after somebody moves.
+      account_graph: {
+        nodes: [],
+        edges: [{ from: 'person:omar', to: 'account:acme', relation: 'works-at', confidence: 'EXTRACTED' }]
+      }
+    } as unknown as DashboardData
+    const html = render(moved)
+    expect(html).toContain('Priya Raman')
+    expect(html).not.toContain('Omar Lindqvist')
+  })
+
+  it('drops somebody who moved to a company with no account, and keeps one filed under an older name', () => {
+    const [acme] = data.accounts
+    const person = (slug: string, name: string, account: string) =>
+      ({ slug, name, account, role: '', meetings: [], commitments: [] }) as unknown as DashboardData['people'][number]
+    const worksAt = (who: string) =>
+      ({ from: `person:${who}`, to: 'account:acme', relation: 'works-at', confidence: 'EXTRACTED' })
+    const html = render({
+      ...data,
+      accounts: [{ ...acme, aliases: ['Acme Labs'] }],
+      people: [person('priya', 'Priya Raman', 'Adventure Works'), person('omar', 'Omar Lindqvist', 'Acme Labs')],
+      account_graph: { nodes: [], edges: [worksAt('priya'), worksAt('omar')] }
+    } as unknown as DashboardData)
+    expect(html).not.toContain('Priya Raman')
+    expect(html).toContain('Omar Lindqvist')
+  })
 })

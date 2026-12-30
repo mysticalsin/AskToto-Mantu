@@ -13,6 +13,11 @@ describe('screen walk: screen notice and export menu', () => {
     expect(screenMissedNotice('granted')).toBe(SCREEN_CONTEXT_LOST_NOTICE)
   })
 
+  it('names Capture screen, the one way to include it: asking again never captures', () => {
+    expect(screenMissedNotice('granted')).toContain('Use Capture screen to include it.')
+    expect(screenMissedNotice('granted')).not.toContain('Ask again')
+  })
+
   it('the Export menu floats over the page instead of pushing the button row', () => {
     const html = renderToStaticMarkup(
       createElement(ReviewExportMenu, {

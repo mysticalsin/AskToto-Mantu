@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema } from '@shared/ipc'
+import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import type { NavigationGuardService } from '../../lib/navigation-guard'
+import { registerConfirmHost } from '../../ui/confirm-context'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
 import { CommandsSection, type CommandsSectionProps } from './CommandsSection'
 
@@ -51,7 +54,38 @@ describe('CommandsSection selective close behavior', () => {
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('keeps Settings open when toggling Live Coach, Private View, screen share visibility, or orb style', () => {
+  it('asks before a command turns the Live Coach on, and leaves it off after No', async () => {
+    let choice: 'cancel' | 'save' = 'cancel'
+    const asked: string[] = []
+    const unregister = registerConfirmHost({
+      request: async (request: { message: string }) => {
+        asked.push(request.message)
+        return choice
+      }
+    } as unknown as NavigationGuardService)
+    const patch = vi.fn(async () => makeSettings())
+    const run = async (settings: ReturnType<typeof makeSettings>): Promise<void> => {
+      mounted?.unmount()
+      mounted = mountComponent(CommandsSection, { settings, patch, onClose: vi.fn(), onJumpTab: vi.fn() })
+      mounted.one((el) => el.props['data-command-id'] === 'toggle-live-coach', 'toggle-live-coach').props.onClick()
+      await mounted.settle()
+    }
+    try {
+      await run(makeSettings())
+      expect(patch).not.toHaveBeenCalled()
+      expect(asked).toEqual([LIVE_COACH_COPY.consent.settingsText])
+      choice = 'save'
+      await run(makeSettings())
+      expect(patch.mock.calls).toEqual([[{ liveCoach: true }]])
+      await run(makeSettings({ liveCoach: true }))
+      expect(patch.mock.calls.at(-1)).toEqual([{ liveCoach: false }])
+      expect(asked).toHaveLength(2)
+    } finally {
+      unregister()
+    }
+  })
+
+  it('keeps Settings open when toggling Live Coach, Private View, screen share visibility, or orb style', async () => {
     const onClose = vi.fn()
     const onToggleStealth = vi.fn()
     const settings = makeSettings()
@@ -77,6 +111,7 @@ describe('CommandsSection selective close behavior', () => {
     }
 
     expect(onToggleStealth).toHaveBeenCalledTimes(1)
+    await mounted.settle()
     expect(patch).toHaveBeenCalledWith({ liveCoach: true })
     expect(patch).toHaveBeenCalledWith({ privateView: true })
     expect(patch).toHaveBeenCalledWith({ overlayOrbStyle: 'glass' })

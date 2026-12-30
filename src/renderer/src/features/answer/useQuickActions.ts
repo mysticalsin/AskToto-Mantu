@@ -22,6 +22,7 @@ import {
   promptContext,
   withContext
 } from '../../lib/ask-context'
+import { screenOffNotice } from '@shared/screen-observation'
 
 import type { useAskController } from './useAskController'
 
@@ -31,7 +32,11 @@ type AskController = ReturnType<typeof useAskController>
 export interface QuickActionDeps {
   ask: AskHandle
   suggest: AskHandle
-  listen: { lines: readonly { speaker: string; text?: string }[]; text: () => string; listening: boolean }
+  listen: {
+    lines: readonly { speaker: string; text?: string; t?: number; utteranceId?: string; provisional?: boolean }[]
+    text: () => string
+    listening: boolean
+  }
   settings: PublicSettings | null
   input: string
   setInput: (value: string) => void
@@ -64,6 +69,9 @@ export function useQuickActions(deps: QuickActionDeps) {
     copilotHistoryRef,
     pendingUserRef
   } = deps
+  // A quick action left with nothing but the screen says why it did not look, not what else to switch.
+  const screenIsOff = settings?.screenAsk === false
+  const sayScreenOff = (): void => setCaptureError(screenOffNotice(settings?.managedKeys))
   const factCheck = useCallback(() => {
     if (!requireProvider()) return
     const claim = input.trim()
@@ -74,7 +82,8 @@ export function useQuickActions(deps: QuickActionDeps) {
     setView('answer')
     setCollapsed(false)
     if (route.transport === 'local-error') {
-      ask.fail(quickActionUnavailableMessage('factcheck'), 'Fact-check')
+      if (screenIsOff) sayScreenOff()
+      else ask.fail(quickActionUnavailableMessage('factcheck'), 'Fact-check')
       return
     }
     if (route.transport === 'screen') {
@@ -96,8 +105,18 @@ export function useQuickActions(deps: QuickActionDeps) {
     // claim the prompt is the last THEM line or the bounded transcript tail, flagged so main redacts it,
     // with a short label and nothing transcript-derived recorded in follow-up memory. This replaces an
     // earlier branch that shadowed the bounded one and sent the whole meeting unredacted.
-    const lastThem = [...listen.lines].reverse().find((l) => l.speaker === 'them')?.text
-    const fc = buildFactCheckRequest({ claim, lastThem, transcript, listening: listen.listening })
+    // Finished lines only: main holds no other, so the heading and the checked claim are one line.
+    const them = [...listen.lines].reverse().find((l) => l.speaker === 'them' && !l.provisional && l.text?.trim())
+    const fc = buildFactCheckRequest({
+      claim,
+      lastThem: them?.text,
+      lastThemLine:
+        them?.t === undefined
+          ? undefined
+          : { t: them.t, ...(them.utteranceId ? { utteranceId: them.utteranceId } : {}) },
+      transcript,
+      listening: listen.listening
+    })
     if (!fc) return
     const { useHistory, historyTurn, ...fcReq } = fc
     const id = ask.run({ ...fcReq, ...(useHistory ? { history: historyRef.current } : {}) })
@@ -135,7 +154,8 @@ export function useQuickActions(deps: QuickActionDeps) {
     setCollapsed(false)
     setCaptureError(null)
     if (route.transport === 'local-error') {
-      ask.fail(quickActionUnavailableMessage('whatnext'), 'What to say next')
+      if (screenIsOff) sayScreenOff()
+      else ask.fail(quickActionUnavailableMessage('whatnext'), 'What to say next')
       return
     }
     if (route.transport === 'screen') {
@@ -266,6 +286,12 @@ export function useQuickActions(deps: QuickActionDeps) {
           )
           return
         }
+        if (screenIsOff && !typed && !transcript.trim()) {
+          setView('answer')
+          setCollapsed(false)
+          sayScreenOff()
+          return
+        }
         const explain = explainAsk(typed, !!transcript.trim()) // the transcript-sourced prompt is redacted in main
         if (route.target === 'copilot') {
           setView('copilot')
@@ -305,7 +331,8 @@ export function useQuickActions(deps: QuickActionDeps) {
         setView('answer')
         setCollapsed(false)
         if (route.transport === 'local-error') {
-          ask.fail(quickActionUnavailableMessage('summarize'), 'Summarize')
+          if (screenIsOff) sayScreenOff()
+          else ask.fail(quickActionUnavailableMessage('summarize'), 'Summarize')
           return
         }
         if (route.transport === 'screen') {

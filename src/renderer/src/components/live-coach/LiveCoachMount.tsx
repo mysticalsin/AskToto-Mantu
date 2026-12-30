@@ -1,4 +1,4 @@
-import { EyeOff, Lock, Pause, Play, Radio, TriangleAlert } from 'lucide-react'
+import { Eye, EyeOff, Lock, Pause, Play, Radio, TriangleAlert } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
@@ -16,6 +16,10 @@ export interface LiveCoachMountProps {
   /** Stop was initiated: `listening` stays true while the last audio drains, the coach hides at once. */
   stopping: boolean
   minimized: boolean
+  /** The coach window is kept out of screen capture right now. */
+  hidden: boolean
+  /** Turns that protection on. Absent when the company has locked it off. */
+  onHideIt?: () => void
   /** A brief the caller asks for. Without one the card asks main itself. */
   brief?: CoachBriefApi
   /** Account context already loaded by a hook host. This component does not call hooks. */
@@ -57,24 +61,32 @@ function statusRow(status: Exclude<CoachStatus, 'off'>, coach: LiveCoachApi): JS
   )
 }
 
-function privacyRow(): JSX.Element {
+function privacyRow(hidden: boolean, onHideIt?: () => void): JSX.Element {
+  const Icon = hidden ? Lock : Eye
   return (
     <div className="flex items-center gap-1.5 border-t border-[var(--color-hair-soft)] px-1 pt-2 text-[11px] text-[color:var(--color-ink-3)]">
-      <Lock size={12} aria-hidden="true" className="shrink-0" />
-      <span>{LIVE_COACH_COPY.lock}</span>
+      <Icon size={12} aria-hidden="true" className="shrink-0" />
+      <span>{hidden ? LIVE_COACH_COPY.lock : LIVE_COACH_COPY.unprotected.text}</span>
+      {!hidden && onHideIt && (
+        <button type="button" onClick={onHideIt} className={`${SMALL_BUTTON} ml-auto`}>
+          {LIVE_COACH_COPY.unprotected.button}
+        </button>
+      )}
     </div>
   )
 }
 
 /**
- * State line with Pause, then the one cue card, then the lock line. The coach window stays out of screen
- * capture, so this row does not follow the share setting.
+ * State line with Pause, then the one cue card, then the privacy line. The coach window follows Hide from screen
+ * capture, so that line says which of the two is true now.
  */
 export function LiveCoachMount({
   coach,
   listening,
   stopping,
   minimized,
+  hidden,
+  onHideIt,
   brief,
   context,
   onPin,
@@ -126,7 +138,7 @@ export function LiveCoachMount({
         {...(onPin ? { onPin } : {})}
         {...(onAskDeeper ? { onAskDeeper } : {})}
       />
-      {privacyRow()}
+      {privacyRow(hidden, onHideIt)}
     </section>
   )
 }

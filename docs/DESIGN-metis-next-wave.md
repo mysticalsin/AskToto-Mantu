@@ -67,6 +67,7 @@
    - `src/main/features/memos/voice-memo-store.ts` + `daily-digest.ts` + `src/main/ipc/memos-digest-ipc.ts`:
      - 1-click Quick Voice Memo button in the Ask Bar (`Bar.tsx`) and shortcut: captures a quick spoken note directly into Recall/Brain without needing a focused text field.
      - Daily Digest card/tab inside History (`HistoryView` / `RecallView`) grouping today's meetings, voice memos, and dictations chronologically with quick copy/summary.
+     - A memo row has "Show all" and "Delete" (asks first, permanent). A folded list "Earlier memos" under the digest holds the memos of other days with the same two actions.
 - **UI Placement:** Settings -> Meetings (`MeetingsSmartSection.tsx`), Review (`Continue Recording` button), Coach (`Scratchpad` toggle), Bar (`Voice Memo` quick button), History/Recall (`Daily Digest` view).
 
 ### Track D: GDPR-Safe AX Active-Speaker + Hungarian Solver, Importers & Main-Process Reliability Guards

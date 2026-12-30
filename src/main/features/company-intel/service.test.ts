@@ -3,7 +3,16 @@ import { createCompanyIntel } from './service'
 import { createIntelPipeline } from './pipeline'
 
 const NOW = Date.parse('2026-11-25T12:00:00Z')
-const GDELT = JSON.stringify({ articles: [{ url: 'https://www.reuters.com/a', title: 'Acme opens Lyon office', seendate: '20261112T080000Z', domain: 'reuters.com' }] })
+const GDELT = JSON.stringify({
+  articles: [
+    {
+      url: 'https://www.reuters.com/a',
+      title: 'Acme opens Lyon office',
+      seendate: '20261112T080000Z',
+      domain: 'reuters.com'
+    }
+  ]
+})
 
 function setup(over: { coach?: boolean; on?: string[]; body?: string } = {}) {
   const calls: string[] = []
@@ -12,7 +21,11 @@ function setup(over: { coach?: boolean; on?: string[]; body?: string } = {}) {
     return { status: 200, headers: { get: () => null }, text: async () => over.body ?? GDELT }
   })
   const pipeline = createIntelPipeline({
-    settings: () => ({ liveCoach: over.coach ?? true, companyIntelSources: Object.fromEntries((over.on ?? ['gdelt-news']).map((i) => [i, true])), companyIntelFeeds: [] }),
+    settings: () => ({
+      liveCoach: over.coach ?? true,
+      companyIntelSources: Object.fromEntries((over.on ?? ['gdelt-news']).map((i) => [i, true])),
+      companyIntelFeeds: []
+    }),
     fetchFn,
     now: () => NOW
   })
@@ -58,7 +71,9 @@ describe('company intel service', () => {
     expect(t.fetchFn).not.toHaveBeenCalled()
     expect(t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })).toBeNull()
     await vi.waitFor(() => expect(t.fetchFn).toHaveBeenCalledTimes(1))
-    await vi.waitFor(() => expect(t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })?.bullets).toHaveLength(1))
+    await vi.waitFor(() =>
+      expect(t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })?.bullets).toHaveLength(1)
+    )
     expect(t.fetchFn).toHaveBeenCalledTimes(1)
   })
   it('a new meeting forgets the old one', async () => {
@@ -83,7 +98,7 @@ describe('company intel service', () => {
     // The fetched briefs go too, not only the pointer to them.
     expect(forget).toHaveBeenCalledTimes(1)
   })
-  it('the end of that meeting\'s recording clears it, but another recording ending leaves it', async () => {
+  it("the end of that meeting's recording clears it, but another recording ending leaves it", async () => {
     const t = setup()
     await t.intel.prefetch(meeting)
     t.intel.end(START + 3_600_000)
@@ -103,9 +118,17 @@ describe('company intel service', () => {
   })
   it('test: SEC on without an admin contact says it needs one', async () => {
     const quiet = setup({ on: ['sec-edgar'], body: '{}' })
-    expect(await quiet.intel.test('Microsoft')).toEqual({ kind: 'empty', brief: null, needsContact: true })
+    expect(await quiet.intel.test('Microsoft')).toEqual({
+      kind: 'empty',
+      brief: null,
+      needsContact: true,
+      unasked: true
+    })
     expect(quiet.fetchFn).not.toHaveBeenCalled()
-    expect(await setup({ on: ['gdelt-news'], body: JSON.stringify({ articles: [] }) }).intel.test('Acme')).toEqual({ kind: 'empty', brief: null })
+    expect(await setup({ on: ['gdelt-news'], body: JSON.stringify({ articles: [] }) }).intel.test('Acme')).toEqual({
+      kind: 'empty',
+      brief: null
+    })
   })
   it('test with a company: the name is the only input, off and unclear are told apart', async () => {
     const t = setup()
@@ -122,13 +145,24 @@ describe('company intel service', () => {
     expect(reply.kind).toBe('ready')
     expect(reply.brief?.bullets[0]?.sourceName).toBe('Reuters')
     // Cached preview is still invisible to live calls while liveCoach is off.
-    expect(t.pipeline.cached({ name: 'Acme', domain: 'acme.com', country: null, ticker: null, confidence: 1 })).toBeNull()
+    expect(
+      t.pipeline.cached({ name: 'Acme', domain: 'acme.com', country: null, ticker: null, confidence: 1 })
+    ).toBeNull()
   })
   it('test: Wikipedia falls back to company search when the exact title is a non-company or disambiguation page', async () => {
     const fetchFn = vi.fn(async (url: string) => {
-      const ok = (body: unknown) => ({ status: 200, headers: { get: () => null }, text: async () => JSON.stringify(body) })
+      const ok = (body: unknown) => ({
+        status: 200,
+        headers: { get: () => null },
+        text: async () => JSON.stringify(body)
+      })
       if (url.includes('/page/summary/Apple?')) {
-        return ok({ type: 'standard', title: 'Apple', description: 'Edible fruit', extract: 'An apple is a round, edible fruit.' })
+        return ok({
+          type: 'standard',
+          title: 'Apple',
+          description: 'Edible fruit',
+          extract: 'An apple is a round, edible fruit.'
+        })
       }
       if (url.includes('/w/api.php?') && url.includes('Apple')) {
         return ok({ query: { search: [{ title: 'Apple Inc.' }, { title: 'Apple pie' }] } })
@@ -188,15 +222,22 @@ describe('company intel service', () => {
   })
   it('nothing from the meeting but the company leaves: title, addresses and spoken words are never in a request', async () => {
     const t = setup({ on: ['gdelt-news', 'wikipedia', 'publisher-feeds', 'company-newsroom'], body: '{}' })
-    await t.intel.prefetch({ startMs: START, title: 'Acme x Mantu: pricing 40000 euros confidential', attendeeDomains: ['ann.lee@acme.com', 'bob@mantu.com'], participantNames: ['Ann Lee'] })
+    await t.intel.prefetch({
+      startMs: START,
+      title: 'Acme x Mantu: pricing 40000 euros confidential',
+      attendeeDomains: ['ann.lee@acme.com', 'bob@mantu.com'],
+      participantNames: ['Ann Lee']
+    })
     t.intel.cues({ meetingStartedAt: START, mentions: ['Acme Inc'] })
     await new Promise((r) => setTimeout(r, 20))
     expect(t.calls.length).toBeGreaterThan(0)
     const wire = t.calls.join('\n').toLowerCase()
-    for (const secret of ['ann.lee', 'ann%20lee', '40000', 'pricing', 'confidential', 'mantu', 'bob']) expect(wire).not.toContain(secret)
+    for (const secret of ['ann.lee', 'ann%20lee', '40000', 'pricing', 'confidential', 'mantu', 'bob'])
+      expect(wire).not.toContain(secret)
   })
   it('test: a typed name alone finds the newsroom (its .com), even when the main site hangs, and cites the items', async () => {
-    const RSS = '<rss><channel><item><title>Microsoft opens Paris hub</title><link>https://news.microsoft.com/source/p</link><pubDate>Mon, 23 Nov 2026 19:37:01 +0000</pubDate></item></channel></rss>'
+    const RSS =
+      '<rss><channel><item><title>Microsoft opens Paris hub</title><link>https://news.microsoft.com/source/p</link><pubDate>Mon, 23 Nov 2026 19:37:01 +0000</pubDate></item></channel></rss>'
     const HTML = '<link rel="alternate" type="application/rss+xml" href="https://news.microsoft.com/source/feed/">'
     const calls: string[] = []
     const fetchFn = vi.fn(async (url: string, init: { signal?: AbortSignal }) => {
@@ -207,20 +248,31 @@ describe('company intel service', () => {
       await new Promise((_, rej) => init.signal?.addEventListener('abort', () => rej(new Error('aborted'))))
       return ok('')
     })
-    const pipeline = createIntelPipeline({ settings: () => ({ liveCoach: true, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }), fetchFn, now: () => NOW })
+    const pipeline = createIntelPipeline({
+      settings: () => ({ liveCoach: true, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }),
+      fetchFn,
+      now: () => NOW
+    })
     const intel = createCompanyIntel({ pipeline, ownDomains: () => [] })
     const t0 = Date.now()
     const reply = await intel.test('Microsoft')
     expect(Date.now() - t0).toBeLessThan(5000)
     expect(reply.kind).toBe('ready')
-    expect(reply.brief?.bullets[0]).toMatchObject({ text: 'Microsoft opens Paris hub', sourceName: 'Microsoft newsroom' })
+    expect(reply.brief?.bullets[0]).toMatchObject({
+      text: 'Microsoft opens Paris hub',
+      sourceName: 'Microsoft newsroom'
+    })
     expect(calls.every((u) => new URL(u).hostname.endsWith('microsoft.com'))).toBe(true)
   }, 8000)
   it('test: says which source failed when nothing could be reached', async () => {
     const fetchFn = vi.fn(async () => {
       throw new Error('offline')
     })
-    const pipeline = createIntelPipeline({ settings: () => ({ liveCoach: true, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }), fetchFn, now: () => NOW })
+    const pipeline = createIntelPipeline({
+      settings: () => ({ liveCoach: true, companyIntelSources: { 'company-newsroom': true }, companyIntelFeeds: [] }),
+      fetchFn,
+      now: () => NOW
+    })
     const reply = await createCompanyIntel({ pipeline, ownDomains: () => [] }).test('Microsoft')
     expect(reply).toEqual({ kind: 'empty', brief: null, failed: ['Company newsroom'] })
   })
@@ -236,13 +288,22 @@ describe('company intel service', () => {
     const company = { name: 'Acme', domain: 'acme.com', country: null, ticker: null, confidence: 1 }
     const started = Date.now()
     const winner = await Promise.race([
-      Promise.all([pipeline.lookup(company), pipeline.lookup(company)]).then(([a, b]) => ({ late: false as const, a, b })),
+      Promise.all([pipeline.lookup(company), pipeline.lookup(company)]).then(([a, b]) => ({
+        late: false as const,
+        a,
+        b
+      })),
       new Promise<{ late: true }>((resolve) => setTimeout(() => resolve({ late: true }), 250))
     ])
     expect(winner.late).toBe(false)
     expect(Date.now() - started).toBeLessThan(250)
     if (winner.late) return
-    expect(winner.a?.bullets[0]).toMatchObject({ text: 'Acme opens Lyon office', sourceName: 'Reuters', url: 'https://www.reuters.com/a', tip: '' })
+    expect(winner.a?.bullets[0]).toMatchObject({
+      text: 'Acme opens Lyon office',
+      sourceName: 'Reuters',
+      url: 'https://www.reuters.com/a',
+      tip: ''
+    })
     expect(winner.b).toEqual(winner.a)
   })
   it('test: every source that times out is named, and the reply says it timed out', async () => {
@@ -256,7 +317,13 @@ describe('company intel service', () => {
     const pipeline = createIntelPipeline({
       settings: () => ({
         liveCoach: true,
-        companyIntelSources: { 'company-newsroom': true, 'sec-edgar': true, 'gdelt-news': true, 'publisher-feeds': true, wikipedia: true },
+        companyIntelSources: {
+          'company-newsroom': true,
+          'sec-edgar': true,
+          'gdelt-news': true,
+          'publisher-feeds': true,
+          wikipedia: true
+        },
         companyIntelFeeds: []
       }),
       contact: () => 'it@example.org',
@@ -268,7 +335,13 @@ describe('company intel service', () => {
     expect(reply).toEqual({
       kind: 'empty',
       brief: null,
-      failed: ['Company newsroom', 'SEC filings (EDGAR)', 'News mentions (GDELT)', 'Publisher feeds', 'Wikipedia profile'],
+      failed: [
+        'Company newsroom',
+        'SEC filings (EDGAR)',
+        'News mentions (GDELT)',
+        'Publisher feeds',
+        'Wikipedia profile'
+      ],
       timedOut: true
     })
   })
@@ -345,4 +418,3 @@ describe('company intel binds a live recording to the calendar window', () => {
     expect(t.intel.held()).toBeNull()
   })
 })
-

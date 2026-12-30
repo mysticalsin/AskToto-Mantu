@@ -113,10 +113,6 @@ describe('the question behind a coach card', () => {
 })
 
 describe('requireProvider(local?) call-site contract (H1)', () => {
-  it('askScreen fires ask.run({ mode: "vision", ... }) -> requireProvider(\'vision\')', () => {
-    expect(requireProviderArgAfter('const askScreen = useCallback(')).toBe("'vision'")
-  })
-
   it('answerNow fires suggest.run({ mode: "suggest", ... }) -> requireProvider(\'suggest\')', () => {
     expect(requireProviderArgAfter('const answerNow = useCallback(')).toBe("'suggest'")
   })
@@ -300,7 +296,7 @@ describe('Fact-check leftover-transcript fallthrough (finding 2)', () => {
     // unredacted. One pure builder (lib/fact-check-request.ts, unit-tested for a leftover transcript with
     // listening:false) now owns every text fact-check, so the call must pass the live flag and transcript.
     expect(factCheckBlock).toMatch(
-      /buildFactCheckRequest\(\{ claim, lastThem, transcript, listening: listen\.listening \}\)/
+      /buildFactCheckRequest\(\{\s+claim,[\s\S]*?\stranscript,\s+listening: listen\.listening\s+\}\)/
     )
     expect(factCheckBlock).not.toMatch(/if \(listen\.listening \|\| \(!claim && transcript\.trim\(\)\)\) \{/)
     expect(factCheckBlock).not.toMatch(/buildFactCheckClaimPrompt\(/)

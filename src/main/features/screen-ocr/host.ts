@@ -541,25 +541,27 @@ export const ocrCapture = {
    */
   followUp: async (
     req: CaptureFollowUpRequest,
-    opts: { redact: boolean; blocked: boolean }
+    opts: { settings: { redactSensitive: boolean; screenAsk: boolean }; blocked: boolean }
   ): Promise<boolean | undefined> => {
     const asked = askedForScreen(req)
-    if (opts.blocked) {
+    const redact = opts.settings.redactSensitive
+    // Screen access off forgets the earlier capture's text. The background reader has its own switch and keeps its ring.
+    if (opts.blocked || !opts.settings.screenAsk) {
       releaseFrame()
       screenTextMemory.forget()
-      activeScreenRing()?.clear()
+      if (opts.blocked) activeScreenRing()?.clear()
       return followUpVerdict(false, asked)
     }
     if (req.mode === 'vision' && req.image) {
       const ok = await groundScreenAsk(req, {
-        ...askDeps(opts.redact),
+        ...askDeps(redact),
         read: async (image) => (screenOcr.read ? screenOcr.read(ocrCopies.peek(image) ?? image) : null)
       })
       if (ok) screenTextMemory.remember(req.screenContext)
       releaseFrame()
       return followUpVerdict(ok, asked)
     }
-    return followUpVerdict(screenTextMemory.apply(req, opts.redact), asked)
+    return followUpVerdict(screenTextMemory.apply(req, redact), asked)
   },
   forget: (): void => {
     releaseFrame()

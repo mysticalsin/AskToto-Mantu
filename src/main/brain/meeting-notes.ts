@@ -19,6 +19,15 @@ const sentence = (label: string, rows: readonly string[]): string => {
 }
 
 /**
+ * A meeting title as a cite may hold it. A person types titles freely, and the cite is read back from the text: square
+ * brackets would end it, a double quote or a line break would end the line or the fenced block around it.
+ */
+export function citeTitle(ref: MeetingRef): string {
+  const title = (ref.title ?? '').replaceAll('[', '(').replaceAll(']', ')').replaceAll('"', "'")
+  return title.replace(/\s+/g, ' ').trim().slice(0, 100).trim() || ref.file
+}
+
+/**
  * One cited line per recent meeting with what its saved summary holds: overview, decisions and action items.
  * Only a file that still has the bytes ingestion saw is read, the same proof its citation carries at send time.
  */
@@ -49,7 +58,7 @@ export async function meetingNotesLines(
         recap.overview ? `Overview: ${recap.overview}` : ''
       ].filter(Boolean)
       if (parts.length === 0) return ''
-      const title = ref.title.trim() || ref.file
+      const title = citeTitle(ref)
       const cite = ref.date ? `"${title}" (${ref.date})` : `"${title}"`
       return `- Notes of ${cite}: ${parts.join(' ').replace(/\s+/g, ' ').slice(0, MAX_NOTE_CHARS)}`
     })

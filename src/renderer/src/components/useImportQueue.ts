@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
 import type { ImportAssetsProgress, ImportJobView, ImportAudioPickResult } from '@shared/ipc'
 import {
+  DROP_CHECK_NOTICE,
   PICKER_CANCELLED_NOTICE,
   PICKER_OPEN_NOTICE,
   isImportDropFile,
@@ -24,6 +25,8 @@ export function useImportQueue(refreshList: () => void) {
   const [notice, setNotice] = useState<string | null>(null)
   const [assets, setAssets] = useState<ImportAssetsProgress | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const picking = useRef(false)
 
   const upsertJob = useCallback((job: ImportJobView): void => {
     setJobs((current) => [job, ...current.filter((existing) => existing.jobId !== job.jobId)])
@@ -106,26 +109,30 @@ export function useImportQueue(refreshList: () => void) {
   )
 
   const importAudio = useCallback(async (): Promise<void> => {
+    if (picking.current) return
     setError(null)
     if (policyBlocked) {
       setError(SUMMARY_ONLY_IMPORT_NOTICE)
       return
     }
+    picking.current = true
+    setBusy(true)
     setNotice(PICKER_OPEN_NOTICE)
-    let picked: ImportAudioPickResult
     try {
-      picked = await window.toto.importAudioPick()
+      const picked = await window.toto.importAudioPick()
+      if (picked.cancelled) {
+        setNotice(PICKER_CANCELLED_NOTICE)
+        return
+      }
+      setNotice(null)
+      await startPickedImports(picked)
     } catch (caught) {
       setNotice(null)
       setError(ipcErrorMessage(caught, 'Could not open the file picker.'))
-      return
+    } finally {
+      picking.current = false
+      setBusy(false)
     }
-    if (picked.cancelled) {
-      setNotice(PICKER_CANCELLED_NOTICE)
-      return
-    }
-    setNotice(null)
-    await startPickedImports(picked)
   }, [policyBlocked, startPickedImports])
 
   const onDragOver = useCallback((event: DragEvent): void => {
@@ -154,9 +161,13 @@ export function useImportQueue(refreshList: () => void) {
         return
       }
       setError(null)
+      setNotice(DROP_CHECK_NOTICE)
       try {
-        await startPickedImports(await window.toto.importAudioDrop(files))
+        const picked = await window.toto.importAudioDrop(files)
+        setNotice(null)
+        await startPickedImports(picked)
       } catch (caught) {
+        setNotice(null)
         setError(ipcErrorMessage(caught, 'Could not import the dropped recordings.'))
       }
     },
@@ -200,6 +211,7 @@ export function useImportQueue(refreshList: () => void) {
     notice,
     assets,
     dragOver,
+    busy,
     importAudio,
     onDragOver,
     onDragLeave,

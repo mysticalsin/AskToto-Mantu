@@ -17,16 +17,19 @@ export function coachEdgeView(input: {
   listening: boolean
   stopping: boolean
   contentProtection: boolean
+  shareLocked?: boolean
   context?: CoachMeetingContext | null
   prep?: CoachEdgePrepState | null
   openTool?: 'prep' | 'demo' | null
   openToolSeq?: number
   openToolCompany?: string | null
+  scratchpad?: CoachEdgeView['scratchpad']
 }): CoachEdgeView {
   const { coach, brief } = input
   return {
     enabled: true,
     contentProtection: input.contentProtection,
+    ...(input.shareLocked ? { shareLocked: true } : {}),
     listening: input.listening,
     stopping: input.stopping,
     state: coach.state,
@@ -41,6 +44,7 @@ export function coachEdgeView(input: {
     reflex: coach.reflex ?? null,
     ...(coach.nothingNew ? { nothingNew: true } : {}),
     ...(input.prep ? { prep: input.prep } : {}),
+    ...(input.scratchpad?.notes.length ? { scratchpad: input.scratchpad } : {}),
     ...(input.openTool ? { openTool: input.openTool } : {}),
     ...(input.openToolSeq !== undefined ? { openToolSeq: input.openToolSeq } : {}),
     ...(input.openToolCompany ? { openToolCompany: input.openToolCompany } : {})
@@ -68,6 +72,8 @@ export interface CoachEdgeHandlers {
   prepCompany?(company: string, seq?: number): void
   prepEnableMedia?(): void
   prepClear?(): void
+  noteAdd?(text: string): void
+  noteRemove?(index: number): void
 }
 
 /** One tap from the edge window. Unknown taps do nothing. */
@@ -88,6 +94,8 @@ export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): voi
       return
     }
     if (action.type === 'goal') h.coach.setGoal?.(action.goal)
+    if (action.type === 'note-add') h.noteAdd?.(action.text)
+    if (action.type === 'note-remove') h.noteRemove?.(action.index)
     return
   }
   const run: Record<CoachEdgeActionToken, () => void> = {

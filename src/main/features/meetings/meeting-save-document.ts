@@ -58,6 +58,12 @@ function localClockTime(t: number): string {
   return `${hh}:${mm}:${ss}`
 }
 
+/** `## Scratchpad notes`: the person's own words, one line each, kept also when only the summary is. */
+export function notesSection(notes: readonly string[]): string {
+  if (notes.length === 0) return ''
+  return `## Scratchpad notes\n\n${notes.map((note) => `- ${note}`).join('\n')}\n\n`
+}
+
 /** `## Marked moments`: one line per mark, local clock time then the note. Never for a summary-only meeting. */
 export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean): string {
   if (summaryOnly || marks.length === 0) return ''
@@ -91,6 +97,8 @@ export function buildMeetingSaveDocument(input: {
   speechRoute?: SpeechRoute
   /** Moments the owner marked during the meeting; the section is absent when there are none. */
   marks?: readonly MeetingMark[]
+  /** The meeting's scratchpad. Ahead of the summary, so it is never part of what is sent or published as one. */
+  notes?: readonly string[]
   /** Opaque marks that let owners come back once the voices are named (recap-task-owners.ts). */
   taskLines?: string | null
 }): string {
@@ -123,10 +131,13 @@ export function buildMeetingSaveDocument(input: {
     '---',
     ''
   ].join('\n')
-  const recap = m.lines.some((line) => line.speech) ? escapeSpeechMarkers(m.recap) : m.recap
+  const speaks = m.lines.some((line) => line.speech)
+  const recap = speaks ? escapeSpeechMarkers(m.recap) : m.recap
+  const pad = notesSection(input.notes ?? [])
   return (
     frontmatter +
     `# ${headingTitle}\n\n_${new Date(started).toLocaleString()} · ${savedMode} · ${minutes} min · Métis_\n\n` +
+    (speaks ? escapeSpeechMarkers(pad) : pad) +
     (recap ? `## Notes & follow-ups\n\n${recap}\n\n` : '') +
     marksSection(input.marks ?? [], summaryOnly) +
     (summaryOnly

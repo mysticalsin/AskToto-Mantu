@@ -243,7 +243,11 @@ export const IntelBriefSchema = z
     company: z.string().min(1).max(80),
     generatedAtMs: z.number().int().nonnegative(),
     bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX),
-    dossier: PrepDossierSchema.optional()
+    dossier: PrepDossierSchema.optional(),
+    /** No news source was on, or none could be asked, so local notes are all there is. Absent: news was searched. */
+    news: z.enum(['off', 'unasked']).optional(),
+    /** The sources (by label) that could not be reached, when the brief has no headline. */
+    unreached: z.array(z.string().max(60)).max(10).optional()
   })
   .strict()
 export type IntelBrief = z.infer<typeof IntelBriefSchema>
@@ -279,6 +283,8 @@ export const IntelTestReplySchema = z
     brief: IntelBriefSchema.nullable(),
     /** The labels of the sources that failed or ran late, when there was nothing to show. */
     failed: z.array(z.string().max(60)).max(10).optional(),
+    /** Sources are on, but none of them could make a request for this company. */
+    unasked: z.boolean().optional(),
     /** True when a source ran out of time and nothing was left to show. */
     timedOut: z.boolean().optional(),
     /** The SEC source is on but stays quiet until the organisation's admin policy gives it a contact address. */

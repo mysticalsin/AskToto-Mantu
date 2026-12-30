@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MeetingMicCaptureRevoked } from '@shared/ipc'
 import type { MeetingPhaseSnapshot } from '@shared/meeting-phase'
 import type { TranscriptLine } from '@shared/transcript-line'
+import { meetingNotes } from './meeting-notes-live'
 import { advanceMeetingSession, drainAction, type MeetingSession } from './meeting-session'
 import { retiringMeeting } from './retiring-meeting'
 import { transcriptToText } from './transcript'
@@ -358,10 +359,13 @@ function meetingHost(options: {
     persistAndRetireLiveMeeting: persist,
     persistLiveMeetingOnExitRef: { current: persist },
     retiringMeeting,
+    meetingNotes,
     nextMeetingStart: (previous: number) => previous + 1,
     retireSpeculativeMeeting: vi.fn(),
     freshMeetingPauseClock: () => ({}),
     meetingPauseRef: { current: {} },
+    newMeetingWaitRef: { current: false },
+    startWatchdog: { disarm: vi.fn() },
     suggest: { cancel: vi.fn(), clear: vi.fn() },
     followup: { clear: vi.fn() },
     memory: { newThread: vi.fn() },

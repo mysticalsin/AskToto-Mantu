@@ -45,8 +45,9 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 // Cloud-metadata endpoints (AWS/GCP/Azure IMDS) must never be reachable through this client — a
 // tampered or mistyped Settings value pointed here, combined with the stored bearer token, would let
 // "push" act as an SSRF primitive against the host's own cloud credentials. Localhost/private-LAN
-// addresses are deliberately still allowed: that's a real deployment model for these connections today
-// (e.g. BidStack's own Settings page defaults to http://localhost:4001).
+// addresses are deliberately still allowed by this client: that's a real deployment model for these connections
+// (e.g. BidStack's own Settings page defaults to http://localhost:4001). Which saved connection may use plain http
+// is the narrower rule of mcpEndpointError (@shared/brain-connectors).
 //
 // Three layers close this off, none of them alone: validateEndpointUrl (scheme, and the literal
 // configured host, before any network call); sessionLookup (every address the session dials, or asks a

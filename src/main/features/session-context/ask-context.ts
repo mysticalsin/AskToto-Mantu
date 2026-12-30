@@ -4,7 +4,7 @@ import type { ContextManifestEntry } from '@shared/context-manifest'
 import type { AskStart } from '@shared/ipc'
 import { boundAskHistory } from '@shared/ask-history'
 import { redactSecrets } from '@shared/redact'
-import { SESSION_CONTEXT_DEFAULT_TAIL, TRANSCRIPT_SLOT } from '@shared/session-context-request'
+import { SESSION_CONTEXT_DEFAULT_TAIL, STALE_CLAIM_MESSAGE, TRANSCRIPT_SLOT } from '@shared/session-context-request'
 import { ownerTypedResearchQuery } from '../../brain/research-query'
 import type { ContextHandle, FrameKey, MeetingContextRegistry } from './meeting-context-registry'
 import { consumeReleasedTrigger } from './deferred-quiet-card'
@@ -66,7 +66,9 @@ export function applyAskContext(req: AskStart & AskMarks, deps: AskContextDeps, 
   }
   if (request.requireTranscript && !transcript.trim()) return NO_CONVERSATION_MESSAGE
   // With no line from the other side yet, the claim falls back to the bounded transcript, as the renderer used to.
-  const lastThem = (handle ? redact(lastThemText(handle.snapshot, request.tailChars)) : '') || transcript
+  const claimed = handle ? redact(lastThemText(handle.snapshot, request.tailChars, request.claim)) : ''
+  if (request.claim && !claimed) return STALE_CLAIM_MESSAGE
+  const lastThem = claimed || transcript
   // Both are captured speech: tagged by who spoke, and data whatever they say.
   req.goalWords = req.prompt
   req.prompt = fillSlots(req.prompt, {

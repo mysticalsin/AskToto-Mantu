@@ -17,6 +17,7 @@ function make(over: Partial<ScreenObservationDeps> = {}) {
     screenAccess: () => 'granted',
     backgroundAllowed: () => true,
     prewarmAllowed: () => true,
+    screenOff: () => null,
     now: () => 1000,
     ...over
   })

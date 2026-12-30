@@ -22,7 +22,7 @@ import type {
 } from '../types/data'
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
-import { localDay } from '../../../src/shared/brain-decision-labels'
+import { dayOf } from './dates.ts'
 import { classifyExternalMeeting } from '../../../src/shared/mantu-domains'
 import { adaptCalls } from './opportunity/adapt.ts'
 import { categorize, groundingOf, toInsights } from './coachingInsights.ts'
@@ -333,11 +333,6 @@ function toCommitment(c: BrainCommitment): Commitment {
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
 
-/** The local day of a meeting: due dates count from it, so a UTC day would be one off in the evening. */
-function meetingDay(value: string | undefined): string {
-  const text = value ?? ''
-  return text.length > 10 && Number.isFinite(Date.parse(text)) ? localDay(new Date(text)) : text.slice(0, 10)
-}
 const DAY_MS = 86_400_000
 
 /** Whole days from one YYYY-MM-DD to another (UTC arithmetic, so DST never shifts it). */
@@ -412,7 +407,7 @@ function toDeal(
       if (!m) return null
       return {
         file: ref.file,
-        date: meetingDay(m.date || ref.date),
+        date: dayOf(m.date || ref.date),
         label: m.title24 || ref.title,
         grade: m.sentiment,
         note: (m.topics ?? []).slice(0, 3).join(' · '),
@@ -423,7 +418,7 @@ function toDeal(
     .sort((a, b) => a.date.localeCompare(b.date))
 
   const meetingDays = dealMeetings
-    .map((ref) => meetingDay(ref.date))
+    .map((ref) => dayOf(ref.date))
     .filter((day) => ISO_DAY.test(day))
     .sort()
   // The sidecar is keyed by the entity's stable id (the file slug); an older read without ids falls back to
@@ -544,11 +539,11 @@ function communities(nodes: GraphNode[], edges: GraphEdge[]): void {
     members.get(cid)!.push(n)
   }
   for (const [, ns] of members) {
-    // Label by the dominant sector, else the account, else the first label — real groupings, no "Community N".
-    const bySector = new Map<string, number>()
-    for (const n of ns) if (n.sector) bySector.set(n.sector, (bySector.get(n.sector) ?? 0) + 1)
-    const top = [...bySector.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-    const communityLabel = top ?? ns.find((n) => n.type === 'account')?.label ?? ns[0]?.label ?? 'group'
+    // Name a group by its most connected account, else its most connected node. A sector is shared by many groups.
+    const lead = [...ns].sort(
+      (a, b) => Number(b.type === 'account') - Number(a.type === 'account') || b.degree - a.degree
+    )[0]
+    const communityLabel = lead?.label ?? 'group'
     for (const n of ns) n.community_label = communityLabel
   }
 }
@@ -717,6 +712,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   const accountsOut: Account[] = rawAccounts.map((a) => ({
     slug: a.id || slug(a.name),
     name: a.name,
+    aliases: a.aliases ?? [],
     sector: safeSector(a.sector),
     strategic: a.strategic,
     win_reasons: a.win_reasons ?? [],
@@ -748,7 +744,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
         slug: slug(m.source_file),
         file: m.source_file,
         title24: m.title24,
-        date: meetingDay(m.date),
+        date: dayOf(m.date),
         account: m.account?.name ?? null,
         sentiment: m.sentiment,
         topics: m.topics ?? []

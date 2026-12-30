@@ -58,7 +58,8 @@ export const Markdown = memo(function Markdown({
   const openFence = useMemo(() => hasOpenFence(prepared), [prepared])
   return (
     <div className="md">
-      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={streaming && openFence}>
+      {/* Each block reads in the direction of its own text, so Hebrew or Arabic ends on the left. */}
+      <Streamdown dir="auto" components={components} shikiTheme={SHIKI_THEME} isAnimating={streaming && openFence}>
         {prepared}
       </Streamdown>
     </div>

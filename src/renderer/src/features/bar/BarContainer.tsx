@@ -28,6 +28,7 @@ import { ModelDownloadStatus } from './ModelDownloadStatus'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
+import { withCoachOn } from '../../lib/live-coach/turn-coach-on'
 import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib/listen-start-window'
 import { consentReminderSettings, dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
@@ -229,14 +230,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         externalOpenCoachEdgeTool(tool, company)
         return
       }
-      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
-        openSettings?.('modes', 'Live Coach is managed off by your organization.')
-        return
-      }
-      if (!settings?.liveCoach) void patch?.({ liveCoach: true })
-      setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+      withCoachOn(settings, patch, openSettings, () =>
+        setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+      )
     },
-    [externalOpenCoachEdgeTool, openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+    [externalOpenCoachEdgeTool, openSettings, patch, settings]
   )
   const runDeeperAsk = useCallback(
     (prompt: string) => {
@@ -412,8 +410,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     <div
       ref={setRoot}
       {...(minimized ? {} : windowDrag)}
-      // Auto-hide (MQA-274): enter reveals the bar from the peek strip, leave arms the grace collapse (reducer).
-      // No hover-expand while parked on the top-center Pill, so its record circle can be clicked calmly.
+      // Auto-hide (MQA-274): enter reveals from the peek strip, leave arms the grace collapse. Not on the Pill.
       onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
       data-morphing={isMorphing ? '' : undefined}
@@ -421,14 +418,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       data-surface-view={`${view}:${panelOpen ? 'panel' : 'bar'}:${showListeningChrome ? 'listen' : 'idle'}:${transcriptShown ? 'tx' : 'notx'}`}
       className={[
         'relative flex w-full flex-col gap-2',
-        // Settings fills the 880×800 surface (without h-full its last rows clipped); circle rest must not keep
-        // h-full or the hug becomes a Settings-tall gray slab.
+        // Settings fills the 880×800 surface; circle rest must not keep h-full (a Settings-tall gray slab).
         overlayShowsSettingsSheet(view, minimized) ? 'h-full min-h-0' : '',
-        // The absolutely positioned right-edge drawer needs its host to fill the 360×560 sidecar window.
         rightEdgeDockVisible ? 'h-full min-h-0' : '',
         // Stealth (contentProtection) paints a halo ~34px past the widget (.aw-hidden-rainbow) that the hugging
-        // window would clip into a flat band, so the transparent margin widens only while invisible; Settings is
-        // opaque glass and skips the 20px stealth pad.
+        // window would clip, so the margin widens only while invisible; opaque Settings skips that stealth pad.
         overlayPeeked
           ? 'p-0'
           : rightEdgeDockVisible
@@ -438,12 +432,17 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               : hiddenFromScreenShare(settings?.contentProtection) && !minimized
                 ? 'p-5 stealth-glow'
                 : 'p-1.5',
-        showListeningChrome ? 'listening' : ''
+        showListeningChrome ? 'listening' : '',
+        navigationGuardRequest ? 'min-h-52' : '' // the window hugs this box: a question needs room in a short bar
       ].join(' ')}
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
       {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
-      <CommandProposalHost state={commandState} ownRow={!barHidden && !overlayShowsSettingsSheet(view, minimized)} />
+      <CommandProposalHost
+        state={commandState}
+        minimized={minimized}
+        ownRow={!barHidden && !overlayShowsSettingsSheet(view, minimized)}
+      />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
       <FeedbackOpenBridge openSettings={typeof openSettings === 'function' ? openSettings : undefined} />
       {overlayToasts ?? (
@@ -509,7 +508,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
-        onHideIt={onHideIt}
+        onHideIt={settings?.managedKeys?.includes('contentProtection') ? undefined : onHideIt}
         onAskDeeper={palette.askDeeperFromCue}
         onEnableMajorMedia={palette.enableMajorMedia}
         requestedTool={coachToolReq}

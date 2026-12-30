@@ -1,4 +1,6 @@
 import type { ConversationMode, SaveDraftTranscriptResult, SaveMeeting, TranscriptLine } from '@shared/ipc'
+import { liveMeetingMarks } from './meeting-marks-live'
+import { meetingNotes } from './meeting-notes-live'
 
 interface DraftAutosaveOptions {
   mode: ConversationMode
@@ -36,12 +38,29 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
     if (options.failures.current >= 2) options.warn(true)
   }
   let earlyLineCount = 0
-  const tick = (early: boolean): void => {
+  /** A meeting with a draft for its notes alone: it is kept up to date when the last one is removed too. */
+  let notedOnly: number | null = null
+  /** The person wrote something while a snapshot was with main: one more follows it. */
+  let again = false
+  /** The meeting the scratchpad was last told about. */
+  let named = options.getStartedAt()
+  const tick = (early: boolean, written = false): void => {
     if (!active) return
-    const lines = options.getLines()
-    if (!lines.length) return
     const startedAt = options.getStartedAt()
-    if (early) {
+    if (!written) {
+      meetingNotes.attach(startedAt)
+      named = startedAt
+    }
+    const lines = options.getLines()
+    // Notes with no transcript line are written too: they are the person's own words.
+    if (!lines.length && !meetingNotes.get().notes.length && notedOnly !== startedAt) return
+    if (!lines.length) notedOnly = startedAt
+    if (written) {
+      if (inFlightStartedAt === startedAt) {
+        again = true
+        return
+      }
+    } else if (early) {
       // Only a young meeting with something new, and never a failure count: the 60 s tick owns the warning.
       if (Date.now() - startedAt >= 60_000 || lines.length === earlyLineCount || inFlightStartedAt === startedAt) return
       earlyLineCount = lines.length
@@ -80,12 +99,32 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
       .finally(() => {
         clearTimeout(deadline)
         if (inFlightStartedAt === startedAt) inFlightStartedAt = null
+        if (again) {
+          again = false
+          tick(true, true)
+        }
       })
   }
+  // What the person writes goes into the draft at once: a crash must not take it.
+  let notes = meetingNotes.of(named)
+  let marks = liveMeetingMarks.get()
+  const onWritten = (): void => {
+    const next = liveMeetingMarks.get()
+    const pad = meetingNotes.get().notes
+    // A pad that was empty and stays empty, or marks put away at the end, are nothing the person wrote.
+    if ((pad === notes || pad.length + notes.length === 0) && (next === marks || next === null)) return
+    notes = pad
+    marks = next
+    // The pad also changes when it is told of another meeting: the tick that told it writes that draft itself.
+    if (options.getStartedAt() === named) tick(true, true)
+  }
+  const unsubscribe = [meetingNotes.subscribe(onWritten), liveMeetingMarks.subscribe(onWritten)]
+  meetingNotes.attach(named)
   const iv = setInterval(() => tick(false), 60_000)
   const early = EARLY_SNAPSHOT_MS.map((after) => setTimeout(() => tick(true), after))
   return () => {
     active = false
+    for (const off of unsubscribe) off()
     clearInterval(iv)
     for (const timer of early) clearTimeout(timer)
   }

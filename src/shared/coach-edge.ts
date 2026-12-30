@@ -3,6 +3,7 @@
  * center. The coach engine runs where the transcript is (the overlay's renderer) and publishes what the panel shows;
  * the edge window renders it and sends the person's taps back. This module is the contract between the two.
  */
+import { NOTE_MAX } from './meeting-marks'
 import type { BriefResult } from './live-coach/brief'
 import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
@@ -48,7 +49,10 @@ export type CoachEdgeAskDeeperAction = {
 }
 /** The goal typed on the consent card, on its way to the overlay where the engine runs. */
 export type CoachEdgeGoalAction = { type: 'goal'; goal: string }
+/** A tap on the scratchpad. The overlay owns the notes; this window only draws them. */
+export type CoachEdgeNoteAction = { type: 'note-add'; text: string } | { type: 'note-remove'; index: number }
 export type CoachEdgeAction =
+  | CoachEdgeNoteAction
   | CoachEdgeActionToken
   | CoachEdgePrepAction
   | CoachEdgeAskDeeperAction
@@ -69,7 +73,12 @@ export const isCoachEdgeAction = (value: unknown): value is CoachEdgeAction => {
       citation?: unknown
       why?: unknown
       goal?: unknown
+      text?: unknown
+      index?: unknown
     }
+    if (rec.type === 'note-add')
+      return typeof rec.text === 'string' && rec.text !== '' && isCleanOptionalText(rec.text, NOTE_MAX)
+    if (rec.type === 'note-remove') return Number.isInteger(rec.index) && (rec.index as number) >= 0
     if (rec.type === 'goal') return typeof rec.goal === 'string' && isCleanOptionalText(rec.goal, 160)
     if (rec.type === 'prep-company' && typeof rec.company === 'string') {
       const trimmed = rec.company.trim()
@@ -96,6 +105,10 @@ export interface CoachEdgePrepState {
   company: string
   phase: 'idle' | 'loading' | 'ready' | 'empty' | 'off' | 'error'
   brief: IntelBrief | null
+  /** With 'empty': the sources that could not be reached. */
+  failed?: string[]
+  /** With 'empty': no source could be asked. */
+  unasked?: boolean
   seq?: number
 }
 
@@ -104,6 +117,8 @@ export interface CoachEdgeView {
   /** The person's switch and the organisation's switch both allow the coach. False means no window at all. */
   enabled: boolean
   contentProtection: boolean
+  /** The company has locked screen-share protection, so the panel offers no Hide it. */
+  shareLocked?: boolean
   listening: boolean
   stopping: boolean
   state: CoachState
@@ -120,6 +135,8 @@ export interface CoachEdgeView {
   context: CoachMeetingContext | null
   /** Sub-second local reflex pulse while the model prepares a cue. */
   reflex?: LiveReflex | null
+  /** The notes of the running meeting, or those waiting for the next one. Absent when there are none. */
+  scratchpad?: { notes: readonly string[]; saved: boolean }
   /** Coach now found nothing worth saying. */
   nothingNew?: boolean
   /** Coach-only on-demand company prep dossier published from the overlay's company-intel bridge. */

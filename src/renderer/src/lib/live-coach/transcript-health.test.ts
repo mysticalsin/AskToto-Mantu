@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { BEHIND_MSG, FULL_MSG, MODEL_FALLBACK_NOTE } from '../listen-admitted-queue'
+import { CARRIED_PREFIX } from '../listen-stop-drain'
+import { DROPPED_MSG, LOADING_DROPPED_MSG, ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from '../listen-notes'
 import { recognizerFailed, transcriptHealth, type TranscriptHealthInput } from './transcript-health'
 
 const base: TranscriptHealthInput = {
@@ -13,6 +16,20 @@ const base: TranscriptHealthInput = {
 describe('transcriptHealth', () => {
   it('is unavailable when the listener reports an error', () => {
     expect(transcriptHealth({ ...base, error: 'Microphone is busy' })).toBe('unavailable')
+  })
+
+  it('stays ok under a note that only says how Listen is running', () => {
+    for (const note of [BEHIND_MSG, MODEL_FALLBACK_NOTE, ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE])
+      expect(transcriptHealth({ ...base, error: note })).toBe('ok')
+  })
+
+  it('stays ok after a gap or about the last meeting: lines keep arriving, and these notes stay up', () => {
+    for (const note of [DROPPED_MSG, LOADING_DROPPED_MSG, `${CARRIED_PREFIX}About 3 seconds of speech`])
+      expect(transcriptHealth({ ...base, error: note })).toBe('ok')
+  })
+
+  it('is unavailable once new speech is no longer kept', () => {
+    expect(transcriptHealth({ ...base, error: FULL_MSG })).toBe('unavailable')
   })
 
   it('is unavailable when the recognizer failed', () => {

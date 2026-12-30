@@ -60,7 +60,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
   const sentiment = useMemo(() => sentimentSeries(momentumMeetings), [momentumMeetings])
   const sentimentRolling = useMemo(() => rollingAverage(sentiment, 3), [sentiment])
   const cadence = useMemo(() => accountCadence(momentumMeetings, now), [momentumMeetings, now])
-  const cadenceMax = Math.max(1, ...cadence.map((c) => c.meetingsPerMonth))
+  const cadenceMax = Math.max(1, ...cadence.map((c) => c.meetingsPerMonth ?? 0))
 
   // Deep-link resolution: a mention only becomes a link when a matching node id already exists in the
   // real graph (never fabricated) — 'you'/'them' sentinels never link, they aren't graph entities.
@@ -237,9 +237,13 @@ export const StatsView = memo(function StatsView({ data }: Props) {
                   const bar = (
                     <BarRow
                       label={c.account}
-                      value={c.meetingsPerMonth}
+                      value={c.meetingsPerMonth ?? 0}
                       max={cadenceMax}
-                      valueLabel={`${c.meetingsPerMonth.toFixed(1)}/mo`}
+                      valueLabel={
+                        c.meetingsPerMonth === null
+                          ? `${c.count} meeting${c.count === 1 ? '' : 's'}`
+                          : `${c.meetingsPerMonth.toFixed(1)}/mo`
+                      }
                     />
                   )
                   const href = graphFocusHref('account', c.account)
@@ -258,7 +262,9 @@ export const StatsView = memo(function StatsView({ data }: Props) {
                       )}
                       <div className="mt-1 pl-[9.5rem] text-xs text-white/60">
                         last touch {c.daysSinceLast === 0 ? 'today' : `${c.daysSinceLast}d ago`}
-                        {c.count < 3 && (
+                        {c.meetingsPerMonth === null ? (
+                          <span className="ml-2 text-amber-300/70">· a monthly rate needs 30 days of history</span>
+                        ) : c.count < 3 && (
                           <span className="ml-2 text-amber-300/70">
                             · only {c.count} meeting{c.count === 1 ? '' : 's'} so far, not a real rate yet
                           </span>
