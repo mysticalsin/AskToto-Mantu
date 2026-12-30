@@ -20,7 +20,7 @@ export interface ConversationMemoryRefs {
   /** The Ask turn waiting for its answer, keyed by run id. */
   pendingUser: MutableRefObject<{ id: string; q: string } | null>
   /** G49: the conversation mode (one persisted thread each) and the composer the thread is bound to. */
-  persist: { mode: string; input: string; setInput: (text: string) => void; owner?: string | null }
+  persist: { mode: string; input: string; setInput: (text: string) => void; owner?: string | null; listening?: boolean }
 }
 
 export interface ConversationMemory {
@@ -71,9 +71,14 @@ export function useConversationMemory(
   // Runs main reported stale (bounded): one that finishes recording after its report must not enter memory at all.
   const staleRuns = useRef<string[]>([])
 
+  // When the latest question went out, and whether a meeting was on: main judges the idle window then.
+  const sent = useRef({ id: '', at: 0, listening: false })
+
   // record a completed Ask turn into conversation memory (for follow-ups)
   useEffect(() => {
     const a = askAnswer
+    if (a && sent.current.id !== a.id)
+      sent.current = { id: a.id, at: Date.now(), listening: persist.listening === true }
     if (!a || a.streaming || a.error) return
     const p = pendingUser.current
     if (!p || p.id !== a.id) return
@@ -84,8 +89,9 @@ export function useConversationMemory(
     // thread and never enters the current mode's follow-up context.
     const thread = answerThread(a.modeId, assistantId)
     if (thread.current) {
-      // Turns past the idle window are gone, as main already ruled for the question just answered.
-      if (Date.now() - lastTurnAt.current > ASK_MEMORY_IDLE_MS) history.current = []
+      // Turns past the idle window are gone, as main ruled for this question. A meeting keeps them.
+      const { at, listening } = sent.current
+      if (!listening && at - lastTurnAt.current > ASK_MEMORY_IDLE_MS) history.current = []
       const question: ChatTurn = { role: 'user', content: p.q }
       rememberTurn(question, a.id)
       const next: ChatTurn[] = [...history.current, question, { role: 'assistant', content: a.text }]

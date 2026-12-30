@@ -3196,6 +3196,24 @@ describe('the cancel latch after reset', () => {
       ctx.pendingUserRef.current = { id: 'ask-1', q: 'What changed?' }
       render(answer(false))
       expect(history.current.map((turn) => turn.content)).toEqual(['What changed?', 'A full synthetic answer.'])
+
+      // Asked inside the window and answered after it, then asked during a meeting: neither loses a turn.
+      const clock = vi.spyOn(Date, 'now')
+      const start = 1_000_000_000_000
+      const ask = (id: string, askedAt: number, answeredAt: number) => {
+        ctx.pendingUserRef.current = { id, q: id }
+        clock.mockReturnValue(askedAt)
+        render({ ...answer(true), id })
+        clock.mockReturnValue(answeredAt)
+        render({ ...answer(false), id })
+      }
+      ;(ctx.lastTurnAtRef as { current: number }).current = start
+      ask('ask-2', start + 9.5 * 60_000, start + 10.5 * 60_000)
+      expect(history.current).toHaveLength(4)
+      ctx.listen.listening = true
+      ask('ask-3', start + 30 * 60_000, start + 30 * 60_000)
+      expect(history.current).toHaveLength(6)
+      clock.mockRestore()
     } finally {
       g.window = priorWindow
       vi.doUnmock('react')

@@ -180,7 +180,7 @@ export function useAskController(deps: AskControllerDeps) {
       copilotHistory: copilotHistoryRef,
       lastTurnAt: lastTurnAtRef,
       pendingUser: pendingUserRef,
-      persist: { mode, input, setInput, owner: ownerKey }
+      persist: { mode, input, setInput, owner: ownerKey, listening: listen.listening }
     }
   )
 
