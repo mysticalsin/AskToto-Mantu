@@ -1199,11 +1199,8 @@ export function App(): JSX.Element {
   const endReview = useCallback(() => {
     if (!canStop(meetingSessionRef.current)) return
     advanceMeetingSession(meetingSessionRef, 'stop')
-    // MQA-285: recap/write must not block the Stop click. Warm the on-device sidecar in the background
-    // with the transcript we have now so drain + recap do not pay a cold model load. listen.stop() is
-    // itself a sync kickoff (drain is async); never await it here.
-    // M2-0430: warm the SUMMARY slot with the recap's own prefix (the meeting from its start), so the
-    // recap after the drain reuses it; 80,000 chars is the local summary transcript cap.
+    // MQA-285: nothing here blocks the Stop click; listen.stop() only starts the drain. M2-0430: the on-device
+    // SUMMARY slot is warmed with the recap's own prefix (80,000 chars is its transcript cap).
     lastQuestion.pin() // a question still being answered follows the person to the review page
     writeupSpansRef.current.stop()
     meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() }
@@ -1338,12 +1335,9 @@ export function App(): JSX.Element {
     [meetingRunMode, modesUsedFor, meetingSaveRetry]
   )
 
-  // Same durable save, but for a meeting that is still ON SCREEN in Review rather than being left behind,
-  // so it publishes the outcome through the two handles discardMeeting reads (savingPromiseRef, then
-  // savedPath/savedRef). Fire-and-forgetting a live save through saveMeetingNow leaves both null, and
-  // "Disregard" then finds no path, skips main's confirm and its delete entirely, and silently KEEPS the
-  // meeting — which is already queued for brain ingest (and wiki publishing) by the save that just landed.
-  // saveMeetingNow itself must stay silent for the exit paths it also serves, hence a variant here.
+  // Same durable save, but for a meeting still on screen in Review: it publishes the outcome through what
+  // discardMeeting reads (savingPromiseRef, then savedPath/savedRef). Without them "Disregard" finds no path,
+  // skips main's confirm and delete, and silently keeps a meeting already queued for brain ingest.
   const saveLiveMeetingNow = useCallback(
     (lines: TranscriptLine[], started: number, recapText: string): Promise<string | null> => {
       const p = saveMeetingNow(lines, started, recapText).then((path) => {
@@ -1513,6 +1507,22 @@ export function App(): JSX.Element {
     suggest.cancel()
     const owner = meetingStartRef.current
     const ownerKey = String(owner)
+    const clearPage = (): void => {
+      ask.clear()
+      suggest.clear()
+      memory.newThread()
+      copilotHistoryRef.current = []
+      pendingUserRef.current = null
+      void window.toto.resetAskContext().catch(() => {})
+      setInput('')
+      setCaptureError(null)
+      setPastMeeting(null) // a hotkey reset from a past-meeting Review must not poison the next live recap
+      setView('answer')
+      setCollapsed(false)
+    }
+    // Stop is still draining: only leave, as Escape does. Whoever owns the drain saves the meeting.
+    if (wasListening && stopInProgress(meetingSessionRef.current) && discardedMeetingRef.current !== ownerKey)
+      return ask.cancel(), clearPage()
     const unsavedOutsideReview =
       !wasListening &&
       view !== 'review' &&
@@ -1544,20 +1554,10 @@ export function App(): JSX.Element {
     meetingPauseRef.current = freshMeetingPauseClock()
     advanceMeetingSession(meetingSessionRef, 'hand-off') // abandons a recap armed on the drain, masks the drain
     setRecapSkipped(false)
-    ask.clear()
     recap.clear()
-    suggest.clear()
     followup.clear()
     if (!wasListening && !unsavedOutsideReview) listen.clear()
-    memory.newThread()
-    copilotHistoryRef.current = []
-    pendingUserRef.current = null
-    void window.toto.resetAskContext().catch(() => {})
-    setInput('')
-    setCaptureError(null)
-    setPastMeeting(null) // a hotkey reset from a past-meeting Review must not poison the next live recap
-    setView('answer')
-    setCollapsed(false)
+    clearPage()
   }, [
     listen.listening,
     cancelForExit,

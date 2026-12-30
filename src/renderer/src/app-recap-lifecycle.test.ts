@@ -30,7 +30,7 @@ import {
 import { resolveReviewRecap } from './lib/review-recap'
 import { keepGainedOwners } from '@shared/recap-saved-owners'
 import { draftWithFileOwners } from './components/review/useReviewLines'
-import { savedLengthMs } from './lib/meeting-clock'
+import { freshMeetingPauseClock, savedLengthMs } from './lib/meeting-clock'
 import { coldCallSummarySelected } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 
@@ -2073,7 +2073,7 @@ describe('actual App periodic draft autosave ownership', () => {
 describe('meeting exit while the stop drain is in flight', () => {
   type Drained = (outcome: 'drained' | 'aborted' | 'revoked') => void
 
-  function drainHost(options: { listening?: boolean; view?: string } = {}) {
+  function drainHost(options: { listening?: boolean; view?: string; live?: boolean } = {}) {
     const h = lifecycleHost(async () => ({ path: '/synthetic/meetings/a.md' }))
     const live: TranscriptLine[] = [...lines]
     const stops: Drained[] = []
@@ -2091,8 +2091,8 @@ describe('meeting exit while the stop drain is in flight', () => {
       stopWaiting: vi.fn(() => false),
       endStopWait: vi.fn()
     }
-    // Stop was clicked and armed the recap; the drain is what is still running.
-    const meetingSessionRef = ref(meetingSessionNext(IDLE_SESSION, 'stop'))
+    // Stop was clicked and armed the recap; the drain is what is still running. `live`: no Stop was pressed.
+    const meetingSessionRef = ref(meetingSessionNext(IDLE_SESSION, options.live ? 'start' : 'stop'))
     Object.assign(h.context, {
       listen,
       ...meetingSession,
@@ -2134,8 +2134,8 @@ describe('meeting exit while the stop drain is in flight', () => {
     }
   }
 
-  it('reset during the stop drain persists after the drain with the drained tail lines', async () => {
-    const { h, live, listen, stops, reset } = drainHost()
+  it('reset of a running meeting persists after the drain with the drained tail lines', async () => {
+    const { h, live, listen, stops, reset } = drainHost({ live: true })
     reset()
     // The save waits for the drain: nothing is persisted or cleared yet, and reset joined the drain.
     expect(h.saveTranscript).not.toHaveBeenCalled()
@@ -2157,7 +2157,7 @@ describe('meeting exit while the stop drain is in flight', () => {
   })
 
   it('reset during the drain never wipes a meeting that started before the drain finished', async () => {
-    const { h, listen, stops, reset } = drainHost()
+    const { h, listen, stops, reset } = drainHost({ live: true })
     reset()
     h.context.meetingStartRef.current = 205 // a new meeting began while the old drain was settling
     stops[0]!('aborted')
@@ -2168,7 +2168,7 @@ describe('meeting exit while the stop drain is in flight', () => {
   })
 
   it('reset keeps the click-time lines when the drain callback finds the live read already cleared', async () => {
-    const { h, live, stops, reset } = drainHost()
+    const { h, live, stops, reset } = drainHost({ live: true })
     reset()
     live.length = 0
     stops[0]!('aborted')
@@ -2553,6 +2553,35 @@ describe('leaving Review while Stop drains', () => {
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
   })
 
+  // Close summary and Done run reset; while Stop still drains that only leaves the page, as Escape does.
+  it('Close summary during the drain: same meeting, length to the Stop, drained tail saved, summary requested', async () => {
+    const s = stopHost()
+    const at = (now: number) =>
+      (s.ctx.Date = class extends Date {
+        static now = (): number => now
+      })
+    s.ctx.freshMeetingPauseClock = freshMeetingPauseClock
+    s.ctx.meetingPauseRef = ref(freshMeetingPauseClock())
+    at(10_000)
+    s.endReview()
+    at(40_000) // the drain is slow
+    s.reset()
+    s.commitView()
+    expect(s.ctx.view).toBe('answer')
+    expect(s.listen.stop).toHaveBeenCalledTimes(1) // the Stop only
+    expect(s.ctx.meetingStartRef.current).toBe(100) // the draft autosave keeps writing under this meeting
+    s.finishDrain(drainTail)
+    await settle()
+    await Promise.all(s.h.exitPromises)
+    await settle()
+    expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+    const payload = s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting
+    expect(payload.startedAt).toBe(100)
+    expect(payload.durationMs).toBe(9_900)
+    expect(payload.lines).toEqual([...lines, drainTail])
+    expect(recapRuns(s.recapRun)).toEqual(['recap'])
+  })
+
   it('a screen ask from the draining Review does not replace the summary of that meeting', async () => {
     const s = stopHost()
     const capture = deferred<{ image: string; capturedAt: number }>()
@@ -2833,11 +2862,11 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     const s = stopHost()
     s.endReview()
     s.reset()
-    expect(s.listen.stop).toHaveBeenCalledTimes(2) // the Stop, then reset joining its drain
+    expect(s.listen.stop).toHaveBeenCalledTimes(1) // the Stop: reset during its drain only leaves the page
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
     s.newMeeting()
     expect(s.listen.start).not.toHaveBeenCalled()
-    expect(s.listen.stop).toHaveBeenCalledTimes(3)
+    expect(s.listen.stop).toHaveBeenCalledTimes(2)
     s.live.push(drainTail)
     for (const onDrained of s.stops.splice(0)) onDrained('drained')
     expect(s.listen.start).toHaveBeenCalledTimes(1)

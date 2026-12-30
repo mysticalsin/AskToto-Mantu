@@ -5,6 +5,8 @@
 - Stop opens the review page. The summary is written there.
 - Typing a question, pressing Escape or opening History, Settings, Intelligence or Agenda does not cut the
   summary. It is written into its meeting's file when it ends.
+- Closing the summary, or the shortcut for a new chat, while the transcript is still finishing only leaves the page, as
+  Escape does: the meeting is saved when the transcript is complete, and its summary is written.
 - If a question was still being answered at Stop, the review page shows it above the summary under
   "Your last question", with the answer as it arrives, or the error if it fails. The same holds when a crash of the
   speech engine ends listening.

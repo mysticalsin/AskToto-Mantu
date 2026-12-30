@@ -11,7 +11,8 @@
  * `recap` says who owns the drain's end:
  * - `armed`: the user is still in Review. Save the transcript, then request the recap.
  * - `unseen`: the user left Review. The same, without what only that page would show (the cold call coaching).
- * - `handed-off`: reset, New meeting or quit saves the retiring meeting from its own stop callback.
+ * - `handed-off`: a reset of a running meeting, New meeting or quit saves it from its own stop callback. A reset
+ *   during a Stop's drain only leaves the page.
  *
  * `epoch` is a generation: it moves on every meeting boundary (start, Stop, hand-off). A screen ask records it
  * before awaiting the capture and drops its result when it moved, so it never lands in a recap or another meeting.
