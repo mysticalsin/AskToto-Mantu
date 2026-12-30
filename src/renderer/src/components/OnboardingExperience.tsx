@@ -1418,9 +1418,7 @@ export function OnboardingExperience({
               operatorName={operatorName}
             />
           )}
-          {scene === 'ready' && assistantsCreated > 0 && (
-            <p className="onboard-setup-note">Setting up your assistants doesn’t count toward your usage.</p>
-          )}
+          {scene === 'ready' && assistantsCreated > 0 && <p className="onboard-setup-note">Your answers are saved.</p>}
         </div>
       </div>
     </>

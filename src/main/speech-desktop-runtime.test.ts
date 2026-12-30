@@ -335,4 +335,19 @@ describe('speech desktop runtime authority composition', () => {
       selectedEngine: null
     })
   })
+
+  it('reports a computer without a cloud speech account as not configured, and nothing else as that', async () => {
+    const window = { url: 'app://overlay', processId: 1, routingId: 1, parent: null }
+    const sender = { mainFrame: window, isDestroyed: () => false, getURL: () => window.url }
+    const refusal = async (state: Partial<SpeechDesktopRuntimeState>) => {
+      const h = makeHarness({ state })
+      const capability = h.handlers.get(CLOUD_SPEECH_IPC.capability)!
+      return ((await capability({ sender, senderFrame: window })) as { refusal: string }).refusal
+    }
+    const noAccount = { ...settings(), operatorLicenseToken: '' }
+    expect(await refusal({ settings: noAccount })).toBe('NOT_CONFIGURED')
+    expect(await refusal({ settings: { ...settings(), operatorLicenseToken: 'unreadable' } })).toBe('POLICY')
+    expect(await refusal({ settings: noAccount, managedProviders: { state: 'invalid' } })).toBe('POLICY')
+    expect(await refusal({ settings: noAccount, metadataReady: false })).toBe('POLICY')
+  })
 })

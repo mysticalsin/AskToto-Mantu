@@ -71,6 +71,8 @@ export type Authority = {
   authenticated: boolean
   captureAllowed: boolean
   policyReady: boolean
+  /** This computer has no account for cloud speech: nothing was refused, there is just nothing to ask. */
+  noAccount?: boolean
   selectedEngine: CloudSpeechEngine | null
   allowedEngines: readonly CloudSpeechEngine[]
   allowedLanguages: readonly string[]
@@ -272,7 +274,7 @@ export function toSafeCapability(
       selected: null,
       allowed: [],
       ready: false,
-      refusal: 'POLICY'
+      refusal: authority.noAccount ? 'NOT_CONFIGURED' : 'POLICY'
     }
   if (!broker?.ok || !broker.value.ready) {
     return {

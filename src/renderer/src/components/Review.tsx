@@ -933,6 +933,7 @@ export const Review = memo(function Review({
         speechLines={speechLines}
         talkLines={lines.filter((l) => !isNonSpeechLine(l.text))}
         isPastMeeting={!!isPastMeeting}
+        startedAt={startedAt}
         carefulNote={carefulNote}
         onClose={
           onDone
@@ -944,7 +945,6 @@ export const Review = memo(function Review({
             : undefined
         }
       />
-
       {saveError && !savedPath && (
         <SaveFailedNotice
           reason={saveError}
