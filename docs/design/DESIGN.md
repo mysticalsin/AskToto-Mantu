@@ -103,6 +103,8 @@ line. Safe-area / overlay Bar height is respected. Content never sits under the 
 window frame. Defaults stay the friendly path.
 The file row under an answer card (name, size, actions) wraps onto a further line rather than cutting a
 button's words.
+After "Save note" the line "Note saved" shows under the answer's buttons for a moment (`role="status"`): the menu
+closes on the click, and an encrypted note has no file row.
 
 ## Rules (from §6.2 + Cluely fidelity)
 - ONE accent (`accent`). Everything else is white-alpha on dark glass.

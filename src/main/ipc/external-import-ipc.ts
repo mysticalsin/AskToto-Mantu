@@ -33,6 +33,10 @@ export interface ExternalImportSummary {
   imported: number
   skipped: number
   empty?: number
+  /** Recordings with no transcript, left out. */
+  untranscribed?: number
+  /** Company policy keeps no transcript, so their audio cannot be turned into text either. */
+  audioImportBlocked?: boolean
   /** Items found but not saved; the next import tries them again. */
   failed?: number
   /** Items left out because auto-delete would remove them again. */
@@ -61,10 +65,11 @@ export interface ExternalImportIpcDeps {
   pickDirectory?: (title: string) => Promise<string | null>
   pickArchiveFile?: (title: string) => Promise<string | null>
   sqliteReader?: DictationSqliteReader
+  recordingImportBlocked?: () => boolean
   getExistingHashes?: () => Promise<ReadonlySet<string>>
   persistZoomMeetings?: (items: readonly ImportedZoomMeeting[]) => Promise<ImportSaveResult | void>
   persistTranscripts?: (items: readonly ImportedTranscriptItem[]) => Promise<ImportSaveResult | void>
-  persistDictations?: (items: readonly ImportedDictationEntry[]) => Promise<void>
+  persistDictations?: (items: readonly ImportedDictationEntry[]) => Promise<ImportSaveResult | void>
 }
 
 const OptionalPathPayloadSchema = z
@@ -105,7 +110,14 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 function meetingImportSummary(
-  res: { items: readonly unknown[]; skipped: number; empty?: number; scanned: number; errors: string[] },
+  res: {
+    items: readonly unknown[]
+    skipped: number
+    empty?: number
+    untranscribed?: number
+    scanned: number
+    errors: string[]
+  },
   saved: ImportSaveResult | void
 ): ExternalImportSummary {
   const failed = saved?.failed ?? 0
@@ -116,11 +128,12 @@ function meetingImportSummary(
     saved?.error ??
     (nothingSaved ? `Could not save ${failed === 1 ? '1 item' : `${failed} items`}. Try again.` : res.errors[0])
   return {
-    ok: !nothingSaved && (res.errors.length === 0 || imported > 0 || res.skipped > 0 || expired > 0),
+    ok: !nothingSaved && (res.errors.length === 0 || imported + res.skipped + expired + (res.untranscribed ?? 0) > 0),
     imported,
     skipped: res.skipped,
     scanned: res.scanned,
     ...(res.empty ? { empty: res.empty } : {}),
+    ...(res.untranscribed ? { untranscribed: res.untranscribed } : {}),
     ...(failed ? { failed } : {}),
     ...(expired ? { expired } : {}),
     ...(res.errors.length > 0 ? { errors: res.errors } : {}),
@@ -224,7 +237,8 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
     const res = await scanZoomRecordings(targetDir, { existingHashes })
     const saved = res.items.length > 0 ? await deps.persistZoomMeetings?.(res.items) : undefined
-    return meetingImportSummary(res, saved)
+    const blocked = Boolean(res.untranscribed) && deps.recordingImportBlocked?.() === true
+    return { ...meetingImportSummary(res, saved), ...(blocked ? { audioImportBlocked: true } : {}) }
   })
 
   handleImport('runFolder', async (raw) => {
@@ -273,14 +287,16 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
     const res = await importDictationArchive(targetFile, deps.sqliteReader, { existingHashes })
-    if (res.items.length > 0 && deps.persistDictations) {
-      await deps.persistDictations(res.items)
-    }
+    const saved = res.items.length > 0 ? await deps.persistDictations?.(res.items) : undefined
+    // A row the memo file cannot hold is only counted: it would not save on a second try either.
+    const failed = saved?.failed ?? 0
     return {
       ok: res.errors.length === 0,
-      imported: res.items.length,
+      imported: res.items.length - failed,
       skipped: res.skipped,
       scanned: res.scanned,
+      ...(res.empty ? { empty: res.empty } : {}),
+      ...(failed ? { failed } : {}),
       ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
     }
   })
