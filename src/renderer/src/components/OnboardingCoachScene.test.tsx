@@ -77,6 +77,17 @@ describe('onboarding Coach scene', () => {
     expect(coachSettingsPatch('now')).toEqual({ liveCoach: true })
   })
 
+  it('shows a coach that is already on as on, and "Turn on later" switches it off', () => {
+    const on = renderToStaticMarkup(<OnboardingCoachScene liveCoach onContinue={() => {}} />)
+    const [later, now] = [...on.matchAll(/<button[^>]*>/g)].map((m) => m[0])
+    expect(now).toContain('aria-pressed="true"')
+    expect(later).toContain('aria-pressed="false"')
+    expect(on).not.toContain('off until you turn it on')
+    expect(on).toContain('It is on')
+    expect(coachSettingsPatch('later', true)).toEqual({ liveCoach: false })
+    expect(SRC).toContain('liveCoach: settings?.liveCoach')
+  })
+
   it('keeps the other scenes in their order: the Coach is the only insertion', () => {
     const walk: OnboardingScene[] = ['reveal']
     for (const next of [sceneAfterReveal, sceneAfterCoach, sceneAfterAppearance, sceneAfterSetup]) {
@@ -85,7 +96,13 @@ describe('onboarding Coach scene', () => {
     walk.push(sceneAfterPersonalize(true, true), sceneAfterInterview(true), sceneAfterLicense())
     expect(walk).toEqual(['reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'])
     expect(walk.filter((s) => s !== 'coach')).toEqual([
-      'reveal', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+      'reveal',
+      'appearance',
+      'setup',
+      'personalize',
+      'interview',
+      'license',
+      'ready'
     ])
     expect(sceneAfterPersonalize(false, false)).toBe('ready')
   })

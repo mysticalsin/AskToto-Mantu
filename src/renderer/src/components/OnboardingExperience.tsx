@@ -1187,7 +1187,7 @@ export function OnboardingExperience({
 
           {scene === 'coach' && (
             <OnboardingCoachScene
-              patch={patch}
+              {...{ patch, liveCoach: settings?.liveCoach }}
               onContinue={() => {
                 playHero()
                 setScene(sceneAfterCoach())
