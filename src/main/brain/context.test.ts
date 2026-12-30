@@ -833,6 +833,14 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
       expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
     })
 
+    it('by the title its file carries, when the extraction named it in other words', async () => {
+      const file = fileOf('2026-07-08')
+      const text = note('2026-07-08').replace('---\n', '---\ntitle: "Harbor review"\n')
+      await ingest({ [file]: text }, folder, 'sales', 'Forecast of the pipeline')
+      expect((await ask('What was decided in the Harbor review?')).sent).toEqual(['2026-07-08'])
+      expect((await ask('What was decided about the forecast of the pipeline?')).sent).toEqual(['2026-07-08'])
+    })
+
     it('not by a title made of general words alone', async () => {
       await weekly('Weekly sync')
       expect((await ask('What did we say about the weekly sync?')).sent).toEqual([])

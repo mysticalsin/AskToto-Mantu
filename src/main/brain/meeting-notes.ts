@@ -178,8 +178,9 @@ const stampedDay = (file: string): string => basename(file).match(STAMPED)?.[1] 
 
 /**
  * Meetings whose title stands in the question, narrowed by its days; with a day and no title, the meetings of those days.
- * `asked` says a meeting was named, whether or not its notes may be sent. Titles come from the stored extractions of at
- * most MAX_LOOKED_AT meetings, so no meeting file is opened to find one.
+ * `asked` says a meeting was named, whether or not its notes may be sent. A meeting has two names: the one in its file,
+ * which History shows (invitation or the person's own), and the one its stored extraction gave it, which answers cite.
+ * Both are compared for at most MAX_LOOKED_AT meetings.
  */
 async function namedMeetings(
   s: Settings,
@@ -196,10 +197,13 @@ async function namedMeetings(
   const looked = await Promise.all(
     inDays.slice(0, MAX_LOOKED_AT).map(async (ref) => ({
       ref,
-      stored: await loadMeetingExtraction(s, extractionSlug(ref.file))
+      stored: await loadMeetingExtraction(s, extractionSlug(ref.file)),
+      title: await fileTitle(s, ref.file)
     }))
   )
-  const titled = looked.filter(({ stored }) => stored && titleInQuestion(stored.title24, words))
+  const titled = looked.filter(
+    ({ stored, title }) => titleInQuestion(title, words) || (stored && titleInQuestion(stored.title24, words))
+  )
   const chosen = titled.length ? titled : byDay ? looked : []
   const asked = titled.length > 0 || byDay
   if (!chosen.length) return { asked, notes: [] }
@@ -210,6 +214,12 @@ async function namedMeetings(
     .slice(0, MAX_NOTE_MEETINGS)
     .map(({ ref }) => ref)
   return { asked, notes: await notesFor(s, allowed, receipts) }
+}
+
+/** The title in an own meeting's file. It only finds the meeting: its notes still need the bytes ingestion saw. */
+async function fileTitle(s: Settings, file: string): Promise<string> {
+  const read = await readSourceText(join(resolveMeetingsFolder(s), file))
+  return read.status === 'ok' ? (readMeetingFields(read.text).title ?? '') : ''
 }
 
 /** Each meeting's notes with the reference that proves them at send time. */
