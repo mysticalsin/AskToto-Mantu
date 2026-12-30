@@ -13,7 +13,7 @@ vi.mock('./logger', () => ({
 }))
 
 import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
-import { LiveMeetingStartedAtSchema, SaveMeetingSchema } from '@shared/ipc'
+import { ASK_MEMORY_IDLE_MS, LiveMeetingStartedAtSchema, SaveMeetingSchema } from '@shared/ipc'
 import { redactSecrets } from '@shared/redact'
 import { systemSpeakerFeed } from '@shared/speaker-names'
 import { InputSessionAuthority } from './input-session-authority'
@@ -1520,5 +1520,61 @@ describe('owner-session revocation at the sign-out boundary', () => {
     const api = sessionApi({ id: createSpeakerId(), ownerSession: null })
     await signOutHandler(api, order)({})
     expect(order).toEqual(['speech-invalidate', 'auth-sign-out', 'import-cancel-all'])
+  })
+})
+
+describe('the first question after a restart and the saved chat', () => {
+  const earlier = [
+    { role: 'user', content: 'Synthetic earlier question' },
+    { role: 'assistant', content: 'Synthetic earlier answer' }
+  ]
+  async function historySent(savedMsAgo: number): Promise<unknown> {
+    let sent: unknown
+    const handler = actualIpcHandler('askStart', {
+      assertMainWindow: vi.fn(),
+      requireAuth: () => true,
+      askTurns: { fail: vi.fn() },
+      askStartFailureMessage: String,
+      AskStartSchema: { parse: (raw: object) => ({ ...raw }) },
+      askTiming: { start: vi.fn() },
+      conversation: { authorizeAsk: () => true, failAsk: vi.fn() },
+      createAskContextGate: () => ({}),
+      createBrainContextDispatch: () => ({}),
+      owners: { research: {} },
+      currentBrainContextOwner: vi.fn(),
+      streams: new Map(),
+      privateViewOn: () => false,
+      getSettings: () => ({ askFollowUpMemory: true, mode: 'general' }),
+      applyCaveman: (prompt: string) => ({ changed: false, visiblePrompt: prompt }),
+      isMeetingListening: () => false,
+      followUpMemoryContinues: () => true,
+      lastPlainAskAt: null,
+      // Only the current mode's chat is old or new: another mode's is always fresh.
+      lastSavedAskAt: (mode: string) => Date.now() - (mode === 'general' ? savedMsAgo : 0),
+      ASK_MEMORY_IDLE_MS,
+      resetDustConversation: vi.fn(),
+      createManifestCollector: () => ({}),
+      ownerSessionLifecycle: { current: () => null },
+      // End the ask at the context step: the history it would send is settled by then.
+      applyAskContext: (req: { history: unknown }) => {
+        sent = req.history
+        return 'stop here'
+      },
+      win: { webContents: { send: vi.fn() } },
+      IPC: { streamError: 'stream:error' }
+    })
+    const running = handler({}, { id: 'ask-1', mode: 'answer', prompt: 'Synthetic follow-up', history: earlier })
+    // Settled before the handler first yields: a Stop or New chat cannot arrive in between.
+    const settled = sent
+    await running
+    return settled
+  }
+
+  it('keeps the earlier turns when the saved chat is inside the idle window', async () => {
+    expect(await historySent(60_000)).toEqual(earlier)
+  })
+
+  it('starts clean when the saved chat is past the idle window', async () => {
+    expect(await historySent(ASK_MEMORY_IDLE_MS + 60_000)).toEqual([])
   })
 })

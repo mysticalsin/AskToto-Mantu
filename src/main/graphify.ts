@@ -5,13 +5,13 @@ import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, wri
 import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { system32Path } from './windows-system-root'
-import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
+import { getSettings, getApiKey, hasApiKey, getAllowedProviders, getLockedKeys } from './store'
 import { cappedNotice } from './llm/capped-notice'
 import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
 import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
-import { graphDirName, graphMarkArgs, graphifySourceDir } from './graph-scope'
+import { graphDirName, graphMarkArgs, graphifySourceDir, noGraphReason } from './graph-scope'
 import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
@@ -269,9 +269,7 @@ export async function graphifyStatus(): Promise<GraphStatus> {
  * Task MI-5 — whether graphify must refuse outright: transcripts are encrypted and there is no readable
  * plaintext substitute to point it at. When `publishBrainPages` is on, `graphifySourceDir` below routes
  * the build at the plaintext `wiki/` mirror instead (canonical, CRM-corrected names) and the build
- * proceeds normally — this is what removes the old encryption/graph deadlock. Pure so the routing
- * decision is unit-testable without invoking any child process (detectPython/pickBackend do real
- * subprocess I/O).
+ * proceeds normally. Pure, so the routing is unit-testable without a child process.
  */
 export function graphifyRefusalReason(s: Settings): string | null {
   if (s.encryptTranscripts && !s.publishBrainPages) {
@@ -1156,7 +1154,9 @@ export function computeRelated(g: { nodes: GNode[]; links: GLink[] }, noteFile: 
 
 export function relatedNotes(noteFile: string): GraphRelated {
   const gp = graphJsonPath()
-  if (!existsSync(gp)) return { ok: false, error: 'No graph yet — build it first.', topics: [], notes: [] }
+  // Where these settings refuse every build, "build it first" can never be done: give the refusal and its way out.
+  const why = (): string => noGraphReason(graphifyRefusalReason(getSettings()), getLockedKeys)
+  if (!existsSync(gp)) return { ok: false, error: why(), topics: [], notes: [] }
   try {
     return computeRelated(JSON.parse(readFileSync(gp, 'utf8')), noteFile)
   } catch {

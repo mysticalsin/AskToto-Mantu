@@ -72,6 +72,20 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When the AI is rate-limited, the message offers Retry.
 - When an answer went out without your screen, the note says to use Capture screen, not to ask again.
 - Answers in Hebrew or Arabic read from right to left, with the punctuation at the correct end of the sentence.
+- With saved chats on, the first follow-up after a restart knows the chat on screen, within the 10 idle minutes. Older
+  turns of that chat are no longer sent with the second question either.
+- A remark such as "my project is late" is no longer remembered as the name of a project. A name is still remembered
+  when it starts with a capital or follows "called" or "named".
+- Asked about a past meeting that was not looked up, the answer is told to say it did not find it.
+- A typed question about the last, latest, previous or recent meeting or call, or yesterday's (English and French),
+  takes along the notes of up to three of your newest meetings. Confidential meetings, interviews and team folder
+  meetings are left out, and the answer is told that the latest one may be missing.
+- Naming a company also takes along the latest requests recorded on its deals and the open questions of its latest
+  meetings.
+- With encryption on and publishing off, "Show connections" says why there are none and what to turn on, or that your
+  organization turned it off, not to build a graph first.
+- With a Dust agent, an answer no longer says it left your meeting notes out when they were added before the question
+  was sent.
 
 ## Live coach
 - The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off

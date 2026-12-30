@@ -32,6 +32,8 @@ import type { RendererResetSource } from '../features/meetings/session-closure'
 import { subscribeWillQuit } from './will-quit-hub'
 import { bootstrapAssistants } from './assistants-wiring'
 import { bootstrapConversations } from './conversations-wiring'
+
+export { lastSavedAskAt } from './conversations-wiring'
 import { dustConversationState } from '../llm/dust-conversation-state'
 import { bootstrapDataRights } from './data-rights-wiring'
 import { createProductionDataRights } from './data-rights-host'

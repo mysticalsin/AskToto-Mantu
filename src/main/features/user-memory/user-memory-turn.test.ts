@@ -61,6 +61,15 @@ describe('user memory in the ask path (G57)', () => {
     })
   })
 
+  it('a remark on how a project is going is not kept as its name', async () => {
+    const { runtime, e } = setup('1700000000')
+    await runtime.prepareTurn(turn('My project is late.'), [])
+    const next = turn('What is a comet made of', { id: 'ask-2' })
+    await runtime.prepareTurn(next, [])
+    expect(next.prompt).not.toContain('owner current project context')
+    expect((await e.store.list()).items).toEqual([])
+  })
+
   it('a later turn carries both classes, each as its own data block, and project context names the conversation', async () => {
     const { runtime, manifests, e } = setup('1700000000')
     await runtime.prepareTurn(turn("I'm working on Project Atlas"), [])

@@ -7,7 +7,7 @@ import { makeTempRoot } from '../features/dictation/__fixtures__/dictation-memor
 import { open, seal } from '../features/conversations/__fixtures__/conversation-harness'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { readModuleSource } from '../../test-helpers/module-source'
-import { bootstrapConversations } from './conversations-wiring'
+import { bootstrapConversations, lastSavedAskAt } from './conversations-wiring'
 
 const KEY_A = 'a'.repeat(64)
 const TENANT = '1'.repeat(64)
@@ -18,10 +18,7 @@ afterEach(() => {
 })
 
 /** `savedChats` false leaves the real default in place (the published settings, absent here, mean off). */
-function wiring(
-  state: { owner: string | null; tenant: string | null; partition: string | null },
-  savedChats = true
-) {
+function wiring(state: { owner: string | null; tenant: string | null; partition: string | null }, savedChats = true) {
   const root = makeTempRoot('synthetic-conversations-')
   roots.push(root)
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
@@ -86,6 +83,22 @@ describe('conversations wiring (G49)', () => {
     expect(open(turns)).toContain('synthetic-private-turn')
     expect(open(readFileSync(join(dir, `${PARTITION}.bin`)))).toContain(KEY_A)
     expect(JSON.stringify(w.audits)).not.toContain('synthetic')
+  })
+
+  it('keeps the follow-up clock of the chat the window opened, one per conversation mode', async () => {
+    const w = wiring({ owner: KEY_A, tenant: TENANT, partition: PARTITION })
+    const opened = (await w.call(CONVERSATION_IPC.open, { assistantId: 'sys-general' })) as {
+      conversation: { id: string }
+    }
+    await w.call(CONVERSATION_IPC.append, {
+      conversationId: opened.conversation.id,
+      assistantId: 'sys-general',
+      runId: 'r1',
+      turns: [{ role: 'user', text: 'synthetic-private-turn' }]
+    })
+    await w.call(CONVERSATION_IPC.open, { assistantId: 'sys-general' })
+    expect(lastSavedAskAt('general')).toBeGreaterThan(0)
+    expect(lastSavedAskAt('sales')).toBe(0)
   })
 
   it('keeps nothing on disk while the save setting is at its default (off): no thread, no turn, no draft', async () => {

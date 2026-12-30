@@ -366,6 +366,19 @@ describe('brain context dispatch with a wait cap', () => {
     expect(t.brain.cut()).toBe(false)
   })
 
+  it('takes the word back when the notes join before the message is built, as with Dust', async () => {
+    vi.mocked(areBrainContextRecordsCurrent).mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    const t = setup(async () => gathered, { ready: true })
+    t.brain.dispatch(undefined, t.dispatch, CAP)
+    await vi.advanceTimersByTimeAsync(CAP)
+    const told: boolean[] = []
+    t.brain.report(() => told.push(t.brain.cut()))
+
+    await t.brain.refresh()
+    expect(t.req.brainContext).toContain('Maria promised pricing.')
+    expect(told).toEqual([true, false])
+  })
+
   it('aborts the research fan-out once the dispatch went out without it', async () => {
     let signal: AbortSignal | undefined
     const t = setup((_prompt, s) => {

@@ -85,3 +85,4 @@ one confidential, removes them from disk; "Delete all my data" removes every sav
 **The control** (existing answer footer style, one quiet line): `● Saved answer from 12 Nov  [Ask again]`.
 Ask again removes the saved answer, asks the model and saves the fresh one.
 When the meeting notes took too long: `● Answered by X · without your meeting notes, which took too long`.
+With a Dust agent the second part goes away again when the notes join before the question is sent.

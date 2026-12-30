@@ -239,4 +239,8 @@ describe('GROUNDING_RAIL and missing history', () => {
     expect(GROUNDING_RAIL).not.toContain('say plainly you have nothing on them')
     expect(GROUNDING_RAIL).toContain('never say that nothing was agreed')
   })
+
+  it('asks for a plain not-found answer about a past meeting that was not looked up', () => {
+    expect(GROUNDING_RAIL).toContain('a person, company, deal, or past meeting and that block is absent')
+  })
 })

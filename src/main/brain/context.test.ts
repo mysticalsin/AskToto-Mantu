@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
-import { PersonEntitySchema, AccountEntitySchema, DealEntitySchema } from '@shared/brain'
+import { PersonEntitySchema, AccountEntitySchema, DealEntitySchema, MeetingExtractionSchema } from '@shared/brain'
 
 vi.mock('electron')
 
@@ -43,9 +43,20 @@ vi.mock('./store', async (importOriginal) => {
 })
 
 import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatchKeyCacheForTests } from './context'
-import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
+import {
+  writePerson,
+  writeAccount,
+  writeDeal,
+  readIndex,
+  writeIndex,
+  writeMeetingExtraction,
+  removeMeetingExtraction
+} from './store'
 import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
-import { canonicalSourceRootId } from './inputs'
+import { canonicalSourceRootId, extractionSlug } from './inputs'
+import { brainContextFilesCurrent } from './context-dispatch'
+import { createBrainContextEnvelope } from './context-envelope'
+import { asksAboutRecentMeeting } from './meeting-notes'
 import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
@@ -563,8 +574,27 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     '',
     '## Action items',
     '- Send the proposal | Owner: Sam | Due: Friday',
+    '',
+    '## Open questions',
+    '- Which region holds the backups',
     ''
   ].join('\n')
+
+  /** Meetings that were read and stored: their files, what was read in them and their rows in the ingest log. */
+  async function ingest(texts: Record<string, string>, root = folder, category = 'sales'): Promise<void> {
+    const sourceRootId = (await canonicalSourceRootId(root))!
+    const index = readIndex(s)
+    const ingested = { ...index.ingested }
+    for (const [file, text] of Object.entries(texts)) {
+      writeFileSync(join(root, file), text)
+      const key = root === folder ? file : `team/${basename(root)}/${file}`
+      const stored = MeetingExtractionSchema.parse({ title24: 'Synthetic', call_type: { category } })
+      await writeMeetingExtraction(s, extractionSlug(key), { ...stored, source_file: key })
+      const sourceDigest = createHash('sha256').update(text).digest('hex')
+      ingested[key] = { at: 1, ok: true, sourceRootId, sourceDigest, sourceVersion: `${Date.now()}:1` }
+    }
+    await writeIndex(s, { ...index, ingested })
+  }
 
   beforeEach(async () => {
     resetMatchKeyCacheForTests()
@@ -574,7 +604,6 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     useStorageForTests()
     configureMeetingSpeechReadLimitBytes(1024 * 1024)
     s = settingsFor(folder)
-    writeFileSync(join(folder, FILE), SAVED)
     const rootId = (await canonicalSourceRootId(folder))!
     const meeting = { file: FILE, date: '2026-06-01', title: 'Northwind pilot', sourceRootId: rootId }
     await writeAccount(
@@ -583,12 +612,7 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
       AccountEntitySchema.parse({ id: 'northwind', name: 'Northwind', meetings: [meeting] })
     )
     await settleBrainWritesForTests()
-    const index = readIndex(s)
-    const sourceDigest = createHash('sha256').update(SAVED).digest('hex')
-    await writeIndex(s, {
-      ...index,
-      ingested: { [FILE]: { at: 1, ok: true, sourceRootId: rootId, sourceDigest } }
-    })
+    await ingest({ [FILE]: SAVED })
   })
   afterEach(async () => {
     await settleBrainWritesForTests()
@@ -602,6 +626,149 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     expect(block).toContain('Hosting stays in the EU')
     expect(block).toContain('Send the proposal (Sam, due Friday)')
     expect(block).toContain('never say that nothing was agreed')
+  })
+
+  const typed = (prompt: string) => ({ inputOrigin: 'user-typed', prompt })
+  const owner = {
+    authSessionGeneration: 1,
+    contextRevision: 1,
+    brainRevision: 1,
+    profileKey: 'b'.repeat(64)
+  }
+
+  it('answers a typed question about the last meeting with its notes, proven by the meeting alone', async () => {
+    const asked = typed('What was decided in my last meeting?')
+    const hit = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(hit.block).toContain('Notes of "Northwind pilot" (2026-06-01)')
+    expect(hit.block).toContain('Budget of 120,000 euros')
+    expect(hit.block).toContain('The latest meeting may be missing')
+    expect(hit.recordFingerprints).toEqual([])
+    expect(hit.sourceReferences.map((ref) => ref.source)).toEqual([FILE])
+    // The proof made right before sending must hold for a block that rests on no entity record.
+    expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+    writeFileSync(join(folder, FILE), `${SAVED}changed\n`)
+    expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(false)
+  })
+
+  it('reads at most the three newest meetings and never a confidential one', async () => {
+    const days = [1, 2, 3, 4, 5].map((day) => {
+      const flag = day === 5 ? 'confidential: true\n' : ''
+      const head = `---\ntitle: Sync ${day}\ndate: 2026-07-0${day}\n${flag}---\n`
+      return [`2026-07-0${day}_100000-sync.md`, `${head}## Decisions\n- Decision number ${day}\n`]
+    })
+    await ingest(Object.fromEntries(days))
+    const asked = typed('Sum up my recent calls')
+    const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(block.match(/Decision number \d/g)).toEqual(['Decision number 4', 'Decision number 3', 'Decision number 2'])
+  })
+
+  it('never takes a team folder meeting for the last meeting', async () => {
+    const team = mkdtempSync(join(tmpdir(), 'asktoto-team-notes-'))
+    const text = '---\ntitle: Colleague sync\n---\n## Decisions\n- Colleague decision\n'
+    await ingest({ '2026-07-09_100000-colleague.md': text }, team)
+    const asked = typed('What was decided in my last meeting?')
+    const shared = { ...s, teamTranscriptFolders: [team] }
+    const { block } = await buildBrainContextWithSources(shared, asked.prompt, 8000, asked)
+    expect(block).toContain('Budget of 120,000 euros')
+    expect(block).not.toContain('Colleague decision')
+    rmSync(team, { recursive: true, force: true })
+  })
+
+  it('does not take a note without a time stamp, rewritten today, for one of the last meetings', async () => {
+    const names = ['old-note.md', ...[1, 2, 3].map((day) => `2026-07-0${day}_100000-sync.md`)]
+    await ingest(Object.fromEntries(names.map((file) => [file, `## Decisions\n- Decision in ${file}\n`])))
+    const asked = typed('Sum up my recent calls')
+    const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(block).toContain('Decision in 2026-07-01_100000-sync.md')
+    expect(block).not.toContain('Decision in old-note.md')
+  })
+
+  it('during a call, a name said aloud does not stand in for one the question names', async () => {
+    const text = '---\ntitle: Internal sync\n---\n## Decisions\n- Freeze the scope\n'
+    await ingest({ '2026-07-02_100000-internal.md': text })
+    const lookup = 'What was decided in my last meeting?\nThem: Northwind wants a date.'
+    const asked = { ...typed(lookup), routeOn: 'What was decided in my last meeting?' }
+    const hit = await buildBrainContextWithSources(s, lookup, 8000, asked)
+    expect(hit.block).toContain('Freeze the scope')
+    expect(hit.block.match(/Budget of 120,000 euros/g)).toHaveLength(1)
+    expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+  })
+
+  it('never takes an interview for the last meeting, nor one of which nobody can say what it was', async () => {
+    const text = '---\ntitle: First talk\n---\n## Decisions\n- Invite to a second round\n'
+    await ingest({ '2026-07-09_100000-first-talk.md': text }, folder, 'recruiting')
+    const asked = typed('What was decided in my last meeting?')
+    const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(block).toContain('Budget of 120,000 euros')
+    expect(block).not.toContain('second round')
+    removeMeetingExtraction(s, extractionSlug(FILE))
+    expect((await buildBrainContextWithSources(s, asked.prompt, 8000, asked)).block).toBe('')
+  })
+
+  it('reads no meeting for words the owner did not type', async () => {
+    const prompt = 'What was decided in my last meeting?'
+    expect((await buildBrainContextWithSources(s, prompt, 8000, { prompt })).block).toBe('')
+  })
+
+  it.each([
+    'What was decided in my last meeting?',
+    'Sum up the latest call',
+    'What came out of the previous client meeting?',
+    'What was decided in our last weekly team meeting?',
+    'What did we decide at the last steering committee meeting?',
+    'What did we decide in the meeting last week?',
+    'Qu’est-ce qu’on a dit à la réunion de la semaine dernière ?',
+    "Actions from yesterday's meeting",
+    'What did we say on the call yesterday?',
+    'Que s’est-il dit à la dernière réunion ?',
+    'Résume les derniers appels',
+    'Qu’a-t-on décidé à la réunion précédente ?',
+    'La réunion d’hier, c’était à propos de quoi ?'
+  ])('is a question about a recent meeting: %s', (prompt) => {
+    expect(asksAboutRecentMeeting(typed(prompt))).toBe(true)
+  })
+
+  it.each([
+    'Who sends the proposal and when?',
+    'How do I run a good meeting?',
+    'What is the last thing to call out?',
+    'Explain the latest version of the standard',
+    'Rédige une réponse au dernier appel d’offres',
+    'Draft a reply to the latest call for tenders',
+    'Write questions for a recent hire meeting'
+  ])('is not a question about a recent meeting: %s', (prompt) => {
+    expect(asksAboutRecentMeeting(typed(prompt))).toBe(false)
+  })
+
+  it('sends what a named account asked for: its deal remarks and the open questions', async () => {
+    const meetings = readIndex(s).ingested
+    const meeting = {
+      file: FILE,
+      date: '2026-06-01',
+      title: 'Northwind pilot',
+      sourceRootId: meetings[FILE]!.sourceRootId
+    }
+    await writeAccount(
+      s,
+      'northwind',
+      AccountEntitySchema.parse({ id: 'northwind', name: 'Northwind', deals: ['Pilot'], meetings: [meeting] })
+    )
+    await writeDeal(
+      s,
+      'pilot',
+      DealEntitySchema.parse({
+        id: 'pilot',
+        name: 'Pilot',
+        meetings: [meeting],
+        signals: [{ kind: 'neutral', statement: 'Northwind asked for a second reference', meeting: FILE }]
+      })
+    )
+    await settleBrainWritesForTests()
+    resetMatchKeyCacheForTests()
+    const hit = await buildBrainContextWithSources(s, 'What did Northwind ask for?', 8000)
+    expect(hit.block).toContain('Said: Northwind asked for a second reference')
+    expect(hit.block).toContain('Open questions: Which region holds the backups.')
+    expect(hit.sourceReferencesComplete).toBe(true)
   })
 
   it('names the day the person lived, not the UTC day of the saved timestamp', async () => {

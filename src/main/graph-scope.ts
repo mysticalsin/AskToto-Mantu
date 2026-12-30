@@ -38,3 +38,10 @@ export async function removeStrayGraphCache(s: Settings): Promise<void> {
     await rm(join(folder, 'graphify-out'), { recursive: true, force: true })
   }
 }
+
+/** What Show connections says with no graph. A company lock is not the person's to undo, so it asks for nothing. */
+export function noGraphReason(refusal: string | null, lockedKeys: () => readonly string[]): string {
+  if (!refusal) return 'No graph yet — build it first.'
+  if (!lockedKeys().includes('publishBrainPages')) return refusal
+  return refusal.replace(/Turn on .*$/, 'Your organization turned "Publish meeting intelligence" off.')
+}
