@@ -74,19 +74,25 @@ async function removeDerived(
 }
 
 /**
- * Removes what was made from deleted files, once the work still reading them has ended. The build fence is taken
- * only then: a build that has not started would otherwise wait for this cleanup while the cleanup waits for it.
+ * Removes what was made from deleted files, at once: a quit or restart while a graph build still reads a file must
+ * not leave its card or extraction behind. It runs again once the work still reading has ended, for what that work
+ * wrote meanwhile. The build fence is taken only then: a build that has not started would otherwise wait for this
+ * cleanup while the cleanup waits for it.
  */
 async function removeAfterReaders(
   deps: DiscardSavedTranscriptIpcDependencies,
   reading: Promise<unknown>,
   removals: ReadonlyArray<() => Promise<unknown>>
 ): Promise<void> {
+  const removeAll = async (): Promise<void> => {
+    for (const remove of removals) {
+      await remove().catch((error) => deps.warn(`[discard] cleanup after a deleted meeting failed: ${error}`))
+    }
+  }
+  await removeAll()
   await reading
   const release = await deps.acquireGraphBuildFence()
-  for (const remove of removals) {
-    await remove().catch((error) => deps.warn(`[discard] cleanup after a deleted meeting failed: ${error}`))
-  }
+  await removeAll()
   release()
 }
 

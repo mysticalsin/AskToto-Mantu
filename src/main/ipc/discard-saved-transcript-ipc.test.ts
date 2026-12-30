@@ -116,7 +116,8 @@ describe('discard saved transcript IPC', () => {
   })
 
   // A graph build often runs just after a meeting is saved. The person's file does not wait for it.
-  it('removes the file and answers while the saved file is still being read, and the derived data after that', async () => {
+  // A quit while the file is still being read must leave nothing made from it behind.
+  it('removes the file and what was made from it at once, and again after the file is no longer read', async () => {
     let endReading!: () => void
     const reading = new Promise<void>((resolve) => {
       endReading = resolve
@@ -129,13 +130,12 @@ describe('discard saved transcript IPC', () => {
     durable.push({ path: join(folder, 'a.md'), settings })
     await expect(handler(event, { startedAt: 100, title: 'Standup' })).resolves.toMatchObject({ ok: true })
     expect(deps.deleteMeetingAtPath).toHaveBeenCalled()
+    await vi.waitFor(() => expect(deps.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md'))
+    expect(derived).toHaveBeenCalledOnce()
     expect(deps.acquireGraphBuildFence).not.toHaveBeenCalled()
-    expect(derived).not.toHaveBeenCalled()
-    expect(deps.exciseDeletedMeeting).not.toHaveBeenCalled()
     endReading()
     await vi.waitFor(() => expect(releaseFence).toHaveBeenCalledOnce())
-    expect(derived).toHaveBeenCalledOnce()
-    expect(deps.exciseDeletedMeeting).toHaveBeenCalledWith(settings, 'a.md')
+    expect(derived).toHaveBeenCalledTimes(2)
   })
 
   it('has the other meetings read again only when the removal could not finish', async () => {

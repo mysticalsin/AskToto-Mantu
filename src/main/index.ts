@@ -7810,8 +7810,8 @@ function registerIpc(): void {
         }
         if (!completed.has('rebuild')) {
           assertSaveAdmission()
-          // Join the full graph build to this receipt. Disregard closes admission, removes the source transcript
-          // and waits this promise before removing what was made from it, also when the debounce timer already fired.
+          // Join the full graph build to this receipt. Disregard closes admission, removes the source transcript and
+          // what was made from it, and removes that again after this promise, also when the debounce timer has fired.
           let settleRebuild!: () => void
           const rebuildSettled = new Promise<void>((resolve) => {
             settleRebuild = resolve
