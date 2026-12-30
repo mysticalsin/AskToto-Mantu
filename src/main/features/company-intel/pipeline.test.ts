@@ -100,6 +100,28 @@ describe('disabled sources', () => {
   })
 })
 
+describe('the day a page was read', () => {
+  it('is the day it was for the person, also in the evening', async () => {
+    const zone = process.env.TZ
+    process.env.TZ = 'America/Toronto'
+    try {
+      const body = JSON.stringify({
+        type: 'standard',
+        title: 'Acme',
+        description: 'Software company',
+        extract: 'Acme is a company that makes anvils.',
+        content_urls: { desktop: { page: 'https://en.wikipedia.org/wiki/Acme' } }
+      })
+      const evening = Date.parse('2026-11-26T01:30:00Z')
+      const t = make({ on: ['wikipedia'], routes: [{ match: 'wikipedia.org', body }], now: () => evening })
+      expect((await t.pipeline.lookup(ACME))?.bullets.map((b) => b.date)).toEqual(['2026-11-25'])
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+})
+
 describe('a source that could not be reached', () => {
   const on = ['company-newsroom', 'job-boards', 'gdelt-news', 'publisher-feeds', 'wikipedia']
 

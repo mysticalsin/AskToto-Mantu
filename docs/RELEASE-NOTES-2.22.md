@@ -124,7 +124,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - After two people are merged, or one is renamed, their promises carry the kept name. Undo puts the earlier name back.
 - Renaming to a name another person, account or deal already has is refused, and points to Merge.
 - Names, merges, outcomes and accepted suggestions last through later meetings and restarts. The last merge can be undone.
-- Answers and lists name the day you lived. For an evening meeting in the Americas they named the next day.
+- Answers and lists name the day you lived. For an evening meeting in the Americas they named the next day. The same goes
+  for company research, meeting prep notes and the date of a settings backup.
 - "Upcoming" in History shows the next meetings of the day, not its first three. A cancelled or declined event is shown
   nowhere any more, and the circle does not count down to it.
 - What was covered in a meeting is shown with the calendar event it was recorded as, and with no other. Before, it could

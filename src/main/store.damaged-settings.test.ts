@@ -199,6 +199,23 @@ describe('every recovery ends on the protected side', () => {
   }, 10_000)
 })
 
+it('names the day of the backup as it was for the person', async () => {
+  const zone = process.env.TZ
+  process.env.TZ = 'America/Toronto'
+  try {
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+    const evening = new Date('2026-06-02T01:30:00Z')
+    utimesSync(file('settings.json.recovered'), evening, evening)
+    writeFileSync(file(), '')
+    getSettings()
+
+    expect(await noticeWith('days ago (2026-06-0')).toContain('(2026-06-01)')
+  } finally {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  }
+}, 10_000)
+
 describe('there is never a moment without a settings file', () => {
   it('keeps the damaged file in place when the replacement cannot be written, and claims nothing', async () => {
     writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))

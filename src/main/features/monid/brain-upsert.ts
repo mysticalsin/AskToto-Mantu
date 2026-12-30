@@ -1,5 +1,6 @@
 import { AccountEntitySchema, PersonEntitySchema, type AccountEntity, type PersonEntity } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
+import { localDay } from '@shared/brain-decision-labels'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
 import { loadAliasMap } from '../../brain/alias-map-load'
 import { resolveEntitySlug } from '../../brain/corrections'
@@ -23,10 +24,6 @@ const HUMAN_LOCKED_STATES = new Set(['pinned', 'edited', 'verified'])
 
 function isHumanLocked(state: string | undefined): boolean {
   return Boolean(state && HUMAN_LOCKED_STATES.has(state))
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10)
 }
 
 export interface MonidBrainUpsertResult {
@@ -57,7 +54,7 @@ export async function upsertMonidPrepIntoBrain(
 
   let accountsUpserted = 0
   let peopleUpserted = 0
-  const date = todayIso()
+  const date = localDay()
 
   await withEntityLock(async () => {
     const aliasMap = await loadAliasMap(s)
