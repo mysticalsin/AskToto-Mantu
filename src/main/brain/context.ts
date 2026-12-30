@@ -744,6 +744,11 @@ export async function buildBrainContextWithSources(
   }
 
   let body = lines.join('\n')
+  // The answer repeats the cites below, and a file name tells the person nothing: name the meeting instead.
+  for (const ref of [...sourceOwners.values()].flat()) {
+    const title = ref.title.trim()
+    if (title && title !== ref.file) body = body.split(`[${ref.file}`).join(`[${title}`)
+  }
   const bodyCap = brainBodyCap(maxChars)
   if (body.length > bodyCap) body = clipAtLine(body, bodyCap) + '\n(…more in the meeting brain)'
   // Fence and label the assembled facts before they enter the prompt: the live transcript alone can match

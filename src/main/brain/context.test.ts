@@ -217,15 +217,17 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
       s,
       'Summarize Provenance Person Provenance Account Provenance Deal.'
     )
-    expect(result.block).toContain('Verified Role [person-role.md, 2026-05-20]')
+    expect(result.block).toContain('Verified Role [Role review, 2026-05-20]')
     expect(result.block).toContain('Pinned Organization (edited by you)')
     expect(result.block).not.toContain('Legacy Role')
     expect(result.block).not.toContain('Legacy Organization')
-    expect(result.block).toContain('banking [account-sector.md, 2026-05-21]')
+    expect(result.block).toContain('banking [Sector review, 2026-05-21]')
     expect(result.block).not.toContain('retail')
     expect(result.block).not.toContain('strategic')
     expect(result.block).toContain('contract (edited by you)')
-    expect(result.block).toContain('concerning likelihood [deal-outlook.md, 2026-05-22]')
+    expect(result.block).toContain('concerning likelihood [Outlook review, 2026-05-22]')
+    // The answer is told to repeat these cites, so they name the meeting, never its file.
+    expect(result.block).not.toMatch(/\[[^\]]*\.md/)
     expect(result.block).not.toContain('Unproven Deal Account')
     expect(result.block).not.toContain('legacy stage')
     expect(result.block).not.toContain('good likelihood')
@@ -268,7 +270,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
       s,
       'Summarize Collision Person First and Collision Account Later.'
     )
-    expect(result.block).toContain('Verified role [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('Verified role [Shared review, ' + fieldDate + ']')
     expect(
       result.sourceReferences.filter((reference) => reference.source === source && reference.sourceRootId === ROOT)
     ).toEqual([refFor('provenance', source, fieldDate)])
@@ -305,7 +307,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
       s,
       'Summarize Collision Person Generic and Collision Account Verified.'
     )
-    expect(result.block).toContain('banking [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('banking [Shared review, ' + fieldDate + ']')
     expect(
       result.sourceReferences.filter((reference) => reference.source === source && reference.sourceRootId === ROOT)
     ).toEqual([refFor('provenance', source, fieldDate)])
@@ -337,7 +339,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     await seedReceipts(meetings.map((meeting) => meeting.file))
 
     const result = await buildBrainContextWithSources(s, 'Summarize Budget Person 64.')
-    expect(result.block).toContain('Verified budget role [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('Verified budget role [Budget review 0, ' + fieldDate + ']')
     expect(result.sourceReferences).toHaveLength(64)
     expect(
       result.sourceReferences.filter((reference) => reference.source === source && reference.sourceRootId === ROOT)
@@ -370,7 +372,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     await seedReceipts(meetings.map((meeting) => meeting.file))
 
     const result = await buildBrainContextWithSources(s, 'Summarize Budget Person 65.')
-    expect(result.block).toContain('Verified overflow role [' + source + ', ' + fieldDate + ']')
+    expect(result.block).toContain('Verified overflow role [Budget overflow review 0, ' + fieldDate + ']')
     expect(result.sourceReferences).toHaveLength(64)
     expect(result.sourceReferences.length).toBeLessThanOrEqual(64)
     expect(
@@ -466,7 +468,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     await writeDeal(s, grounded.id, grounded)
 
     const result = await buildBrainContextWithSources(s, 'What is happening with the Velocity Deal?')
-    expect(result.block).toContain(`Velocity ${value.signal}: ${value.evidence} [${MEETING.file}, ${MEETING.date}].`)
+    expect(result.block).toContain(`Velocity ${value.signal}: ${value.evidence} [${MEETING.title}, ${MEETING.date}].`)
     expect(result.sourceReferences).toContainEqual(refFor('provenance', MEETING.file, MEETING.date))
     expect(result.sourceReferences.filter((r) => r.source === MEETING.file)).toHaveLength(1)
     expect(result.sourceReferencesComplete).toBe(true)

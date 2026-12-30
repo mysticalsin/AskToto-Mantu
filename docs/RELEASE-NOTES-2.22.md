@@ -40,6 +40,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   button included, and the answer page says why.
 - Fact-check names the sentence it checks, and Retry checks that same sentence.
 - A second Enter on the empty box no longer replaces the question that is still being answered.
+- An answer from your meetings cites them by title and date, not by file name.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
