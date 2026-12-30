@@ -85,6 +85,10 @@ microphone, and before "Show device names" gives its capture back.
 The second check is an on-device read. The card, the button ("Check again on this device") and the result say so,
 and the quoted words are the ones on the screen.
 
+### Auto-delete window
+
+"Delete Meetings" in the confirm starts the clean-up at once; the launch and six-hour sweeps stay.
+
 ## Tokens and type
 
 Only existing tokens (`var(--cl-*)`, `var(--color-ink-3)`) and the MF-48 sizes (`11px`, `12px`, `13px`). No new

@@ -94,6 +94,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - A replayed set-up can be left with "Back to Métis", also after a restart.
 - At the end of set-up, a stopped speech download is no longer headed "Finishing your setup…".
 - The screen capture check says what it does: it reads one frame on this device and asks no AI.
+- A shorter auto-delete window deletes the old meetings as soon as it is confirmed.
 
 ## Security updates
 Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
