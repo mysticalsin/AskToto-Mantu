@@ -46,6 +46,9 @@ import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatch
 import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
 import { brainLookupFrom } from '../features/live-coach/coach-brain-context'
 import { canonicalSourceRootId } from './inputs'
+import { brainContextFilesCurrent } from './context-dispatch'
+import { createBrainContextEnvelope } from './context-envelope'
+import { asksAboutRecentMeeting } from './meeting-notes'
 import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
@@ -602,6 +605,80 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
     expect(block).toContain('Hosting stays in the EU')
     expect(block).toContain('Send the proposal (Sam, due Friday)')
     expect(block).toContain('never say that nothing was agreed')
+  })
+
+  const typed = (prompt: string) => ({ inputOrigin: 'user-typed', prompt })
+  const owner = {
+    authSessionGeneration: 1,
+    contextRevision: 1,
+    brainRevision: 1,
+    profileKey: 'b'.repeat(64)
+  }
+
+  it('answers a typed question about the last meeting with its notes, proven by the meeting alone', async () => {
+    const asked = typed('What was decided in my last meeting?')
+    const hit = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(hit.block).toContain('Notes of "Northwind pilot" (2026-06-01)')
+    expect(hit.block).toContain('Budget of 120,000 euros')
+    expect(hit.recordFingerprints).toEqual([])
+    expect(hit.sourceReferences.map((ref) => ref.source)).toEqual([FILE])
+    // The proof made right before sending must hold for a block that rests on no entity record.
+    expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(true)
+    writeFileSync(join(folder, FILE), `${SAVED}changed\n`)
+    expect(await brainContextFilesCurrent(() => s, createBrainContextEnvelope(owner, hit))).toBe(false)
+  })
+
+  it('reads at most the three newest meetings and never a confidential one', async () => {
+    const rootId = (await canonicalSourceRootId(folder))!
+    const ingested: Record<string, unknown> = {}
+    for (const day of [1, 2, 3, 4, 5]) {
+      const file = `2026-07-0${day}_100000-sync.md`
+      const text = [
+        '---',
+        `title: Sync ${day}`,
+        `date: 2026-07-0${day}`,
+        ...(day === 5 ? ['confidential: true'] : []),
+        '---',
+        '## Decisions',
+        `- Decision number ${day}`,
+        ''
+      ].join('\n')
+      writeFileSync(join(folder, file), text)
+      const sourceDigest = createHash('sha256').update(text).digest('hex')
+      ingested[file] = { at: day, ok: true, sourceRootId: rootId, sourceDigest }
+    }
+    await writeIndex(s, { ...readIndex(s), ingested: ingested as ReturnType<typeof readIndex>['ingested'] })
+    const asked = typed('Sum up my recent calls')
+    const { block } = await buildBrainContextWithSources(s, asked.prompt, 8000, asked)
+    expect(block.match(/Decision number \d/g)).toEqual(['Decision number 4', 'Decision number 3', 'Decision number 2'])
+  })
+
+  it('reads no meeting for words the owner did not type', async () => {
+    const prompt = 'What was decided in my last meeting?'
+    expect((await buildBrainContextWithSources(s, prompt, 8000, { prompt })).block).toBe('')
+  })
+
+  it.each([
+    'What was decided in my last meeting?',
+    'Sum up the latest call',
+    'What came out of the previous client meeting?',
+    "Actions from yesterday's meeting",
+    'What did we say on the call yesterday?',
+    'Que s’est-il dit à la dernière réunion ?',
+    'Résume les derniers appels',
+    'Qu’a-t-on décidé à la réunion précédente ?',
+    'La réunion d’hier, c’était à propos de quoi ?'
+  ])('is a question about a recent meeting: %s', (prompt) => {
+    expect(asksAboutRecentMeeting(typed(prompt))).toBe(true)
+  })
+
+  it.each([
+    'Who sends the proposal and when?',
+    'How do I run a good meeting?',
+    'What is the last thing to call out?',
+    'Explain the latest version of the standard'
+  ])('is not a question about a recent meeting: %s', (prompt) => {
+    expect(asksAboutRecentMeeting(typed(prompt))).toBe(false)
   })
 
   it('keeps a live suggestion small: no saved notes are read for it', async () => {

@@ -28,7 +28,13 @@ import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-c
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
-import { citeTitle, meetingNotesLines } from './meeting-notes'
+import {
+  type AskedWords,
+  asksAboutRecentMeeting,
+  citeTitle,
+  meetingNotesLines,
+  newestMeetingNotes
+} from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory, seeAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
@@ -332,7 +338,8 @@ export function areBrainContextSourcesCurrent(
 export async function buildBrainContextWithSources(
   s: Settings,
   text: string,
-  maxChars?: number
+  maxChars?: number,
+  asked?: AskedWords
 ): Promise<BrainContextBuildResult> {
   // G19: only the verified owner's partition is ever read. Anything else is a typed refusal, never the last owner's data.
   const recallStatus = await brainRecallStatus(s)
@@ -575,6 +582,15 @@ export async function buildBrainContextWithSources(
     const proven = new Set(sourceReferences.map((ref) => ref.source))
     const refs = [...sourceOwners.values()].flat().filter((ref) => proven.has(ref.file))
     lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)))
+    // "What was decided in my last meeting?" names nobody: the newest meetings answer it, each with its own proof.
+    if (!recordFingerprints.length && asked && asksAboutRecentMeeting(asked)) {
+      confidentialSet ??= await readConfidentialMeetingsMemo(s)
+      for (const { ref, line } of await newestMeetingNotes(s, ingestionReceipts, confidentialSet)) {
+        sourceOwners.set(ref.file, [ref])
+        addSource('meeting', ref.file, ref.date)
+        lines.push(line)
+      }
+    }
   }
 
   // Fast O(1) lookup over encrypted past agenda memory (attendee names, emails, dates/times,

@@ -68,6 +68,8 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   minutes are no longer sent with the second one.
 - A remark such as "my project is late" is no longer remembered as the name of a project. A name is still remembered.
 - Asked about a past meeting that was not looked up, the answer is told to say it did not find it.
+- A typed question about the last, latest, previous or recent meeting or call, or yesterday's (English and French),
+  takes along the notes of up to three of the newest meetings. Confidential meetings are left out.
 
 ## Live coach
 - The coach and its scratchpad say "Only you can see this" only while Hide from screen capture is on. While it is off

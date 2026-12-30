@@ -6941,7 +6941,7 @@ function registerIpc(): void {
             { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
             async () => {
               const owner = await lookAtBrainIndex(s).then(() => (held = currentBrainContextOwner(s))) // true look first
-              const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
+              const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars, req)
               return createBrainContextEnvelope(owner, hit)
             }
           )

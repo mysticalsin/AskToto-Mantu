@@ -24,8 +24,10 @@ export async function brainContextFilesCurrent(
   envelope: BrainContextEnvelope
 ): Promise<boolean> {
   const settings = getSettings()
+  // A block about the newest meetings rests on no record: its meeting sources prove it, and there must be one.
   return (
-    (await areBrainContextRecordsCurrent(settings, envelope.recordFingerprints)) &&
+    (envelope.recordFingerprints?.length === 0 ||
+      (await areBrainContextRecordsCurrent(settings, envelope.recordFingerprints))) &&
     (await areBrainContextSourcesCurrent(settings, envelope.sourceReferences))
   )
 }
