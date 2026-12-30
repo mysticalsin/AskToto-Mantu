@@ -165,3 +165,7 @@ native/ocr-core/target/
 .codex-plans/
 .codex-plan-*.md
 build/.layer-cache/
+
+# TinyASR speech addon: build tree and built addons (never committed).
+native/tinyasr-core/target/
+native/tinyasr-core/prebuilt/
