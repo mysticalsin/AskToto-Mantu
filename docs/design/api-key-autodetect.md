@@ -34,6 +34,8 @@ Status: Implemented
   keeps the address field and asks for the key of the new address.
 - A short key of an own server (under 20 characters, no known prefix) is not guessed: the card offers Custom, and nothing
   is checked until it is chosen.
+- When the card has asked for the key of the own endpoint, or Custom is in use with no key, a key with no known
+  prefix is not auto-detected: the card offers the choices, and nothing is sent until one is chosen.
 
 ## Live Model Discovery (`src/main/api-key-detect.ts`)
 

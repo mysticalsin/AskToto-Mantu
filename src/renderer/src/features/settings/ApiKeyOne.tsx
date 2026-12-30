@@ -11,7 +11,7 @@ import { ProviderLogoOrb } from '../../ui/ProviderLogo'
 import { Section } from '../../ui/Section'
 import { apiKeyAreaCopy, apiKeyStorageNote, isProfileUnlockError, PROFILE_CREDENTIAL_STORE } from './credential-store'
 import { CustomEndpointField } from './CustomEndpointField'
-import { activationPatch, cleanKeyInput, endpointAddress } from './key-input'
+import { activationPatch, cleanKeyInput, endpointAddress, shownTail } from './key-input'
 import { choosesModel, modelOptions } from './model-choices'
 import { pickReadyProvider } from './provider-readiness'
 
@@ -29,11 +29,6 @@ const NON_API_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli'
 
 function ProviderMark({ id }: { id: ProviderId }): JSX.Element {
   return <ProviderLogoOrb id={id} size={20} />
-}
-
-function shownTail(tail: string | undefined): string {
-  if (!tail || !/^[A-Za-z0-9_-]{4}$/.test(tail)) return '••••'
-  return `•••• ${tail}`
 }
 
 function rowStatus(id: ProviderId, phase: Phase, unhealthy: PublicSettings['unhealthyProviders']): string {
@@ -273,6 +268,7 @@ export function ApiKeyOne({
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null)
   const gen = useRef(0)
   const pasted = useRef<string | null>(null)
+  const ownKey = useRef(false) // the next key is for the person's own endpoint: probe no provider with it
   const modelInputId = useId()
   const inputId = 'api-key-one'
   const saved = PROVIDER_IDS.filter(
@@ -301,6 +297,7 @@ export function ApiKeyOne({
       }
     }
     if (gen.current !== ticket) return
+    ownKey.current = false
     setDraft('')
     setPhase({ kind: 'works', provider })
   }
@@ -361,6 +358,7 @@ export function ApiKeyOne({
     url: string = settings.customBaseUrl
   ): Promise<void> => {
     if (gen.current !== ticket) return
+    ownKey.current = provider === 'custom'
     if (settings.envKeys.includes(provider)) {
       setPhase({ kind: 'error', provider, message: ENV_KEY })
       return
@@ -425,7 +423,7 @@ export function ApiKeyOne({
         (typeof window !== 'undefined' && typeof window.toto?.detectApiKey === 'function'
           ? window.toto.detectApiKey
           : undefined)
-      if (resolver) {
+      if (resolver && !ownKey.current && !(provider === 'custom' && !settings.hasKeys.custom)) {
         void detectAndSave(cleaned, verdict.providers, ticket, resolver)
         return
       }
@@ -707,6 +705,7 @@ export function ApiKeyOne({
               patch,
               onKeyDetached: () => {
                 nextTicket()
+                ownKey.current = true
                 setPhase({ kind: 'address', note: 'Paste the key for this address.' })
               }
             })

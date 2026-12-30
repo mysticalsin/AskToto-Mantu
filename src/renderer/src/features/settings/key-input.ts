@@ -8,6 +8,12 @@ export function endpointAddress(url: string): string {
   return /^https:\/\//i.test(url) && url !== CUSTOM_ENDPOINT_PLACEHOLDER ? url : ''
 }
 
+/** The last four characters of a saved key, or dots alone. */
+export function shownTail(tail: string | undefined): string {
+  if (!tail || !/^[A-Za-z0-9_-]{4}$/.test(tail)) return '••••'
+  return `•••• ${tail}`
+}
+
 /** Custom is rejected unless customBaseUrl is already https. Seed the placeholder in that case only. */
 export function activationPatch(provider: ProviderId, customBaseUrl: string): Partial<PublicSettings> {
   if (provider === 'custom' && !/^https:\/\//i.test(customBaseUrl)) {

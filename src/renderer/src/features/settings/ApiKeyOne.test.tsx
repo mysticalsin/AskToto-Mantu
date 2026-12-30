@@ -575,6 +575,39 @@ describe('ApiKeyOne', () => {
     }
   })
 
+  it('probes no provider with a key pasted or typed for the own endpoint', async () => {
+    const own = 'own-server-' + 'k'.repeat(24)
+    for (const provider of ['custom', 'anthropic'] as const) {
+      const current = settings({ provider, hasKeys: { custom: true }, customBaseUrl: 'https://llm.example/v1' })
+      const ui = mount({ settings: current, detectKey: async () => ({ ok: false }) })
+      // The address was changed, so the key is gone and the card asks for the new one.
+      await ui.giveAddress('https://llm.example/v2')
+      Object.assign(current, { hasKeys: {}, customBaseUrl: 'https://llm.example/v2' })
+      await paste(ui.input(), shared)
+      await ui.input().props.onChange({ target: { value: own } })
+      await ui.input().props.onKeyDown({ key: 'Enter' })
+      await flush()
+      expect(ui.detectKey).not.toHaveBeenCalled()
+      await ui.chooseCustom()
+      expect(ui.testKey).toHaveBeenCalledWith('custom', own)
+    }
+    // Opened again later: Custom is in use and still has no key.
+    const later = mount({
+      settings: settings({ provider: 'custom', customBaseUrl: 'https://llm.example/v2' }),
+      detectKey: async () => ({ ok: false })
+    })
+    await paste(later.input(), own)
+    expect(later.detectKey).not.toHaveBeenCalled()
+  })
+
+  it('probes no provider again once Custom was chosen and the address is still missing', async () => {
+    const ui = mount({ settings: settings({ customBaseUrl: '' }), detectKey: async () => ({ ok: false }) })
+    await paste(ui.input(), shared)
+    await ui.chooseCustom()
+    await paste(ui.input(), shared + 'x')
+    expect(ui.detectKey).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the address field after the endpoint refuses the check', async () => {
     const ui = mount({
       settings: settings({ customBaseUrl: 'https://llm.example/v1' }),

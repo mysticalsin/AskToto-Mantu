@@ -87,6 +87,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Your own OpenAI-compatible endpoint can be set up in Settings, AI Models: paste the key, choose Custom, enter the
   address. A short key is taken too.
 - Changing the address of your own endpoint asks before the saved key is removed, and the address field stays.
+- A key pasted for your own endpoint is not tried against any provider: the card asks you to choose first.
 - "Backups & limits" lists a provider's limit as soon as it is hit.
 - The speech engine list no longer offers Cohere Transcribe on a computer that cannot run it.
 - A speech model download that finds no network says to check the connection, not a network error code.
