@@ -823,7 +823,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     label: 'Local workflow rules, templates, webhooks, and voice memos',
     dataClass: 'memory',
     location: 'user-data',
-    encryptedAtRest: 'never',
+    encryptedAtRest: 'never', // for the folder; voice-memos.json alone is always sealed
     scope: 'device',
     phase: 2,
     recreatedBy: ['saving a workflow rule, template, webhook, or voice memo'],

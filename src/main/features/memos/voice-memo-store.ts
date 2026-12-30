@@ -1,8 +1,7 @@
 /**
  * Async fs/promises store for Quick Voice Memos (desktop or phone companion).
  *
- * Supports optional at-rest encryption via an injected cipher (e.g. Electron
- * safeStorage / AES-GCM wrapper) and uses atomic tmp + rename writes.
+ * The file is sealed with the injected cipher and written atomically (tmp + rename), one change after the other.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -42,21 +41,37 @@ export interface VoiceMemoStore {
   list(limit?: number): Promise<VoiceMemoRecord[]>
   delete(id: string): Promise<boolean>
   search(query: string): Promise<VoiceMemoRecord[]>
+  /** Seals a readable file left by an earlier version. Nothing to do for a sealed or absent one. */
+  sealPlainFile(): Promise<void>
 }
 
 export function createVoiceMemoStore(filePath: string, options: VoiceMemoStoreOptions = {}): VoiceMemoStore {
   const { cipher } = options
 
-  const readAll = async (): Promise<VoiceMemoRecord[]> => {
+  // Only a missing file holds no memos. One that is there and cannot be opened throws, so nothing writes over it:
+  // the key may be out of reach for a moment only.
+  const readState = async (): Promise<{ memos: VoiceMemoRecord[]; plain: boolean }> => {
+    let raw: string
     try {
-      const raw = await readFile(filePath, 'utf8')
-      const decoded = cipher ? cipher.decrypt(raw) : raw
-      const parsed = VoiceMemoFileSchema.safeParse(JSON.parse(decoded))
-      if (!parsed.success) return []
-      return parsed.data.memos
-    } catch {
-      return []
+      raw = await readFile(filePath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { memos: [], plain: false }
+      throw error
     }
+    // Readable JSON is the file of an earlier version; sealed text never starts with a brace.
+    const plain = raw.startsWith('{')
+    const text = cipher && !plain ? cipher.decrypt(raw) : raw
+    return { memos: VoiceMemoFileSchema.parse(JSON.parse(text)).memos, plain }
+  }
+
+  const readAll = async (): Promise<VoiceMemoRecord[]> => (await readState()).memos
+
+  // Two changes at once would each read the same list, and the second write would drop the first one's memo.
+  let lastChange: Promise<unknown> = Promise.resolve()
+  const inTurn = <T>(change: () => Promise<T>): Promise<T> => {
+    const done = lastChange.then(change)
+    lastChange = done.catch(() => undefined)
+    return done
   }
 
   const writeAll = async (memos: VoiceMemoRecord[]): Promise<void> => {
@@ -83,9 +98,11 @@ export function createVoiceMemoStore(filePath: string, options: VoiceMemoStoreOp
         source: input.source,
         tags: input.tags
       })
-      const existing = await readAll()
-      await writeAll(sortNewestFirst([record, ...existing]))
-      return record
+      return inTurn(async () => {
+        const existing = await readAll()
+        await writeAll(sortNewestFirst([record, ...existing]))
+        return record
+      })
     },
 
     async list(limit?: number): Promise<VoiceMemoRecord[]> {
@@ -96,12 +113,22 @@ export function createVoiceMemoStore(filePath: string, options: VoiceMemoStoreOp
       return sorted
     },
 
-    async delete(id): Promise<boolean> {
-      const existing = await readAll()
-      const filtered = existing.filter((m) => m.id !== id)
-      if (filtered.length === existing.length) return false
-      await writeAll(filtered)
-      return true
+    delete(id): Promise<boolean> {
+      return inTurn(async () => {
+        const existing = await readAll()
+        const filtered = existing.filter((m) => m.id !== id)
+        if (filtered.length === existing.length) return false
+        await writeAll(filtered)
+        return true
+      })
+    },
+
+    sealPlainFile(): Promise<void> {
+      return inTurn(async () => {
+        if (!cipher) return
+        const { memos, plain } = await readState()
+        if (plain) await writeAll(memos)
+      })
     },
 
     async search(query): Promise<VoiceMemoRecord[]> {

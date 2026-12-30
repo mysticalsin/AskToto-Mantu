@@ -186,6 +186,7 @@ function setupStandalone(
     qaIdentity: true,
     getSettings: () => ({ voiceActions: { ...DEFAULT_VOICE_ACTIONS_SETTINGS, ...over.stored } }),
     requireAuth: () => true,
+    currentContext: () => ({ authSessionGeneration: 3, contextRevision: 9 }),
     authority: authority as never,
     activation,
     window: () => ({
@@ -700,6 +701,20 @@ describe('standalone dictation: early arm of the microphone on key-down', () => 
     h.fire(released)
     expect(h.sent.some((m) => m.channel === IPC.inputSessionRevoked)).toBe(true)
     expect(authority.start(owner, probe).ok).toBe(true)
+  })
+
+  it('a dictation started with no lease open goes on past a microphone check of the main window', async () => {
+    let n = 0
+    const authority = new InputSessionAuthority({ token: () => (++n).toString(16).padStart(48, '0') })
+    const h = setupStandalone({ authority })
+    h.runtime.start()
+    h.fire(armed)
+    await flush()
+    expect(authority.activeLease).not.toBeNull()
+    // What the microphone permission check does with the context in force.
+    authority.reconcileContext(h.deps.currentContext())
+    expect(authority.activeLease).toMatchObject({ purpose: 'command', authSessionGeneration: 3, contextRevision: 9 })
+    expect(h.runtime.snapshot().state).toBe('listening')
   })
 
   it('releases the dictation mic slot on cancel and on capture failure', async () => {

@@ -1,3 +1,5 @@
+import { readFile, rename } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import { CREDENTIAL_INVENTORY } from '@shared/credential-inventory'
 
 /**
@@ -39,4 +41,22 @@ export function isProfileRecoveryFileName(name: string): boolean {
  */
 export function isEncryptedProfileFileName(name: string): boolean {
   return name === 'auth-session.bin' || /^key-.+\.bin$/.test(name)
+}
+
+/**
+ * Recovery: the voice memos are sealed under the old key, in a folder of their own that the archive does not list,
+ * and the app never writes over a file it cannot open. They are renamed in that folder, after the recovery folder,
+ * so a new memo can be saved and "Delete all my data" still removes the old ones. A readable file of an earlier
+ * version stays: a new key loses nothing of it. A failure here does not undo the recovery that already happened.
+ */
+export async function setAsideSealedMemos<T extends { backupDir: string }>(archive: T): Promise<T> {
+  const memos = join(dirname(archive.backupDir), 'metis-workflows', 'voice-memos.json')
+  try {
+    if (!(await readFile(memos, 'utf8')).startsWith('{')) {
+      await rename(memos, memos.replace(/json$/, `${basename(archive.backupDir).slice(1)}.json`))
+    }
+  } catch {
+    /* no memo file, or one that cannot be moved just now */
+  }
+  return archive
 }

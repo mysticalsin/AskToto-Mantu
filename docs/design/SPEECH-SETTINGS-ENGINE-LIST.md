@@ -36,11 +36,16 @@ use can carry it.
 and the pinned language is one it lacks, otherwise the chosen engine. The cards ask main again as soon as one of those
 settings changes, so the places never disagree on screen.
 
+Sizes are written in one way everywhere on the page (1 MB = 1,000,000 bytes). The Whisper "Optional components" card
+names the size of the Whisper Base that the model cards download, unless the files are the speech pack's own. The
+"On-device speech model" panel names that size too when the pack is not installed and it is Ready, or its download is turned off.
+
 ## What a choice does
 
 - A change of engine applies from the next meeting. Another Whisper size, a finished download and a removal reach
   live speech at once: a running meeting loads the model on its next window, and later speech waits in the queue.
 - Moving the transcription source to Cloud and back leaves the on-device engine as it was.
+- The "Optional components" cards on the page are read again when a model card changes (removed, downloaded).
 - The import-only model is not offered for download on a computer with less than 16 GB of memory in total. Imports
   use it only while Whisper or Apple Speech is selected, no Whisper model under "Speech on this computer" is on the
   computer and 5 GB is free. With Parakeet or Cohere selected the row says so.

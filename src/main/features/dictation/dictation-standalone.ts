@@ -7,8 +7,10 @@
  * signing out, a revoked sign-in, the screen locking, the computer sleeping and the app quitting.
  *
  * The slot is the lease `InputSessionAuthority.start` already grants for an explicit push-to-talk command. That start
- * preempts an ambient Settings probe and then answers the probe's retry with busy. The owner context is copied from
- * the probe so the preempt is `arbitration-preempted` and not an owner change. The webContents id is not a window.
+ * preempts an ambient Settings probe and then answers the probe's retry with busy. The slot takes the account context
+ * in force at that moment: the main window's next microphone check compares the two, and any other value reads as a
+ * revoked sign-in. The probe holds the same context, so the preempt is `arbitration-preempted` and not an owner
+ * change. The webContents id is not a window.
  */
 import type { InputSessionLease, InputSessionStopReason, TrustedInputOwner } from '@shared/input-session'
 
@@ -43,24 +45,20 @@ export interface StandaloneMicSlot {
 
 export interface StandaloneSlotAuthority {
   readonly activeLease: InputSessionLease | null
-  start?(
-    owner: TrustedInputOwner,
-    raw: unknown
-  ): { ok: true; lease: InputSessionLease } | { ok: false; reason: string }
+  start?(owner: TrustedInputOwner, raw: unknown): { ok: true; lease: InputSessionLease } | { ok: false; reason: string }
   stop?(owner: TrustedInputOwner, raw: unknown): { ok: boolean }
 }
 
-/** Account context of the lease already held, else the previous slot, else a fresh main-owned context. */
-export function standaloneSlotOwner(
-  lease: InputSessionLease | null,
-  fallback?: Pick<TrustedInputOwner, 'authSessionGeneration' | 'contextRevision'>
-): TrustedInputOwner {
+export type StandaloneSlotContext = Pick<TrustedInputOwner, 'authSessionGeneration' | 'contextRevision'>
+
+/** The main-owned owner of the slot, in the account context in force now. */
+export function standaloneSlotOwner(context: StandaloneSlotContext): TrustedInputOwner {
   return {
     webContentsId: SLOT_WEB_CONTENTS_ID,
     frameId: SLOT_FRAME_ID,
     isTopFrame: true,
-    authSessionGeneration: lease?.authSessionGeneration ?? fallback?.authSessionGeneration ?? 0,
-    contextRevision: lease?.contextRevision ?? fallback?.contextRevision ?? 0
+    authSessionGeneration: context.authSessionGeneration,
+    contextRevision: context.contextRevision
   }
 }
 
@@ -70,13 +68,13 @@ export function standaloneSlotOwner(
  */
 export function holdStandaloneMicSlot(
   authority: StandaloneSlotAuthority,
-  previous: StandaloneMicSlot | null = null
+  context: StandaloneSlotContext
 ): StandaloneMicSlot | null {
   if (!authority.start) return null
   const current = authority.activeLease
   const probe = current?.activation === 'ambient' && current.source === 'application-probe'
   if (current && !probe) return null
-  const owner = standaloneSlotOwner(current, previous?.owner)
+  const owner = standaloneSlotOwner(context)
   const started = authority.start(owner, STANDALONE_MIC_SLOT)
   if (!started.ok) return null
   return { sessionId: started.lease.sessionId, revision: started.lease.revision, owner }

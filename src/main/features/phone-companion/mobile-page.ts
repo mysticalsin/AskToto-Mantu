@@ -102,7 +102,7 @@ export function buildMobileHtml(): string {
       body: JSON.stringify({ kind: 'dictation', text })
     });
     if (res.ok) { el.value = ''; capMsg.textContent = 'Sent to Metis.'; }
-    else capMsg.textContent = 'Session expired. Reload to pair again.';
+    else capMsg.textContent = res.status === 500 ? 'Metis could not save it. Your text is still here.' : 'Session expired. Reload to pair again.';
   };
 
   const recBtn = document.getElementById('recBtn');

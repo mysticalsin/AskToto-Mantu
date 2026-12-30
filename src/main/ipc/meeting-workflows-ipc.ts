@@ -289,8 +289,9 @@ export function registerMeetingWorkflowsIpc(deps: MeetingWorkflowsIpcDependencie
     if (!signedIn || !parsed.success) {
       return buildDailyDigest({ date, meetings: [], memos: [], dictations: [] })
     }
-    // A source that cannot be read rejects: the screen then offers to try again, and never shows an empty day.
-    const [sources, memos] = await Promise.all([deps.getDigestSources(date), deps.voiceMemos.list()])
+    // Meetings and dictations that cannot be read reject: the screen then offers to try again, and never shows an
+    // empty day. A memo file that cannot be opened may stay so, and must not hide the rest of the day.
+    const [sources, memos] = await Promise.all([deps.getDigestSources(date), deps.voiceMemos.list().catch(() => [])])
     return buildDailyDigest({
       date,
       meetings: sources.meetings,

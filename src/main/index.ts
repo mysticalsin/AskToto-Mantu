@@ -91,6 +91,7 @@ import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } f
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
 import * as commandSpeech from './lifecycle/command-speech-wiring'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
+import { setAsideSealedMemos } from './profile-recovery-files'
 import {
   installAsrVocabularySnapshot,
   noteAsrVocabularyInputsChanged,
@@ -5872,7 +5873,6 @@ function registerIpc(): void {
     } else if (overlaySurfaceSettingsChanged(cur, next)) notifySettingsChanged() // the window moved; the page follows
     return publicSettings()
   })
-
   // Explicit recovery for an existing file-backend profile whose key is still wrapped by a Keychain
   // this build cannot unlock. The native confirmation is deliberately before any filesystem mutation;
   // archiveEncryptedProfile() moves the encrypted files into a hidden, reversible recovery folder.
@@ -5883,7 +5883,7 @@ function registerIpc(): void {
       speechDesktop?.invalidate('profile-recovery')
       resetSpeechAuthProfile()
       await credentialLifecycle.onProfileReset() // copies outside the profile files (Dust CLI seed) go before the archive
-      const archive = archiveEncryptedProfile()
+      const archive = await setAsideSealedMemos(archiveEncryptedProfile())
       completeSpeechAuthProfileReset()
       recoveredDraftCount.resetForProfileRecovery()
       publishRecoveredDraftCount()
@@ -6359,9 +6359,8 @@ function registerIpc(): void {
       ssoHandoff.restoreOverlay()
     }
     if (status.ok && status.configured !== false) setSettings({ microsoftAuth: 'signedIn' })
-    // The session is already saved. Account-switch cleanup still runs before enrolment, but a
-    // clearer that never settles must not keep the sign-in reply — that is the spinner that stays
-    // up after Microsoft has finished.
+    // The session is already saved. Account-switch cleanup still runs before enrolment, but a clearer that never
+    // settles must not keep the sign-in reply: that is the spinner that stays up after Microsoft has finished.
     if (status.ok && status.configured) {
       await handoffAfterSignIn(() => credentialLifecycle.onSignedIn(enrollmentOnSignedIn))
     }
@@ -8299,6 +8298,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         qaIdentity: QA_IDENTITY_BUILD,
         getSettings,
         requireAuth,
+        currentContext: currentInputSessionContext,
         authority: inputSessionAuthority,
         activation: commandMicActivationAuthority,
         mainFrame: currentMainActivationFrame,

@@ -524,11 +524,16 @@ export class PhoneCompanionLanServer {
       receivedAt,
       clientLabel: session.clientLabel
     }
-    await this.onCapture({
-      ...baseItem,
-      ...(audioBase64 ? { audioBase64 } : {}),
-      ...(mimeType ? { mimeType } : {})
-    })
+    try {
+      await this.onCapture({
+        ...baseItem,
+        ...(audioBase64 ? { audioBase64 } : {}),
+        ...(mimeType ? { mimeType } : {})
+      })
+    } catch {
+      sendJson(res, 500, { ok: false, error: 'not_saved' })
+      return
+    }
     if (!this.isActiveGeneration(reqGen)) {
       sendJson(res, 503, { ok: false, error: 'server_stopped' })
       return

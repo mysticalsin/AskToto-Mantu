@@ -167,6 +167,15 @@ describe('meeting-workflows-ipc', () => {
     })
   })
 
+  it('shows the meetings of the day while the voice memos cannot be opened', async () => {
+    const h = buildHarness()
+    h.voiceMemos.list.mockRejectedValueOnce(new Error('The memo file cannot be opened.'))
+    expect(await h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, { date: '2026-12-08' })).toMatchObject({
+      meetingCount: 1,
+      memoCount: 0
+    })
+  })
+
   it('refuses unauthorized senders on every channel before touching stores', async () => {
     const h = buildHarness({ refuse: true })
     for (const channel of Object.values(MEETING_WORKFLOWS_IPC)) {

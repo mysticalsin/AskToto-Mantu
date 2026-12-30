@@ -147,6 +147,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - When no source could be asked about a company, Prep a meeting and "Show the brief" say so.
 - When news sources cannot be reached, Prep a meeting and "Show the brief" name them instead of reporting that nothing
   was found.
+- Holding the key for a spoken command or a dictation records. It no longer stops with "you signed out" when nobody
+  signed out, and both shortcuts stay on.
+- Quick voice memos, also the ones from your phone, are saved encrypted. Earlier ones are encrypted after the next start.
+  If the memo file cannot be opened, a new memo is not saved and the file is left as it is.
 
 ## Mantu Intelligence
 - Every statement needs a meeting behind it. A guess is shown as a guess.
@@ -227,6 +231,11 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
+- The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
+  "Optional components" card and in "On-device speech model".
+- "Optional components" shows at once that a speech model was removed or downloaded further down the same page.
+- After "Create new local profile", quick voice memos can be saved again. The old sealed memos are set aside, not
+  deleted, and "Delete all my data" still removes them.
 - Report issue says "Sent" only when Métis delivered the report itself. When it opened a mail draft, it says the report is
   not sent until you press Send there.
 - Report issue shows whether the logs and the screenshot are switched on.

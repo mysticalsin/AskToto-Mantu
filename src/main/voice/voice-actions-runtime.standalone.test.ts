@@ -112,6 +112,7 @@ function setup(over: { visible?: boolean; stored?: Partial<typeof DEFAULT_VOICE_
     qaIdentity: true,
     getSettings: () => ({ voiceActions: state.stored }),
     requireAuth: () => state.auth,
+    currentContext: () => ({ authSessionGeneration: 3, contextRevision: 9 }),
     authority: authority as never,
     activation,
     mainFrame: () => frame,
@@ -173,7 +174,7 @@ function listeningVoiceSlot() {
     token: () => (++n).toString(16).padStart(48, '0'),
     onHardStop: (reason) => notify(reason)
   })
-  const runtime = createVoiceActionsRuntime({ ...h.deps, authority })
+  const runtime = createVoiceActionsRuntime({ ...h.deps, authority, currentContext: () => h.deps.currentContext() })
   notify = (reason) => runtime.onHardStop(reason)
   runtime.start()
   expect(authority.start(SLOT_OWNER, SLOT_PROBE).ok).toBe(true)
@@ -763,6 +764,30 @@ describe('hold-to-talk through the standalone capture host', () => {
     s.runtime.onChordEvent({ type: 'released', reason: 'release' })
     expect(s.h.sent.some((m) => m.channel === IPC.inputSessionRevoked)).toBe(true)
     expect(s.authority.start(SLOT_OWNER, SLOT_PROBE).ok).toBe(true)
+  })
+
+  it('a hold taken with no lease open goes on past a microphone check of the main window', () => {
+    let n = 0
+    const authority = new InputSessionAuthority({ token: () => (++n).toString(16).padStart(48, '0') })
+    const h = setup()
+    const runtime = createVoiceActionsRuntime({ ...h.deps, authority })
+    runtime.start()
+    runtime.onChordEvent({ type: 'armed' })
+    expect(authority.activeLease).not.toBeNull()
+    // What the microphone permission check does with the context in force.
+    authority.reconcileContext(h.deps.currentContext())
+    expect(authority.activeLease).toMatchObject({ purpose: 'command', authSessionGeneration: 3, contextRevision: 9 })
+    expect(runtime.snapshot().state).toBe('listening')
+  })
+
+  it('takes the slot back in the context a hidden window left behind, so the next check does not end the hold', () => {
+    const s = listeningVoiceSlot()
+    const moved = { authSessionGeneration: 3, contextRevision: 10 }
+    s.h.deps.currentContext = () => moved
+    s.authority.hardStop('window-hidden')
+    s.authority.reconcileContext(moved)
+    expect(s.authority.activeLease).toMatchObject({ purpose: 'command', contextRevision: 10 })
+    expect(s.runtime.snapshot().state).toBe('listening')
   })
 
   it('releases the mic slot when a standalone voice turn is cancelled or the capture fails', () => {
