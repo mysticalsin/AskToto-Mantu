@@ -34,6 +34,8 @@ export interface ConversationPersistenceDeps {
    */
   persistEnabled?(): boolean
   onActiveId(id: string | null): void
+  /** Main drops what it holds for follow-ups (the Dust conversation, its clock, the last capture), as for New chat. */
+  forgetContext?(): void
   debounceMs?: number
   seedTurns?: number
 }
@@ -108,6 +110,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   const threads = new Map<string, string>()
   /** The threads whose turns the follow-up memory may hold: the open one, and those it continued from. */
   const inMemory = new Set<string>()
+  /** Every thread opened since the last fresh start. Unlike `inMemory` it survives a mode switch, as main's does. */
+  const heldByMain = new Set<string>()
   let epoch = 0
   let timer: ReturnType<typeof setTimeout> | null = null
   /** The draft text main holds (restored or saved): what is cleared from the screen if the person is signed out. */
@@ -118,6 +122,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
   const setActive = (id: string | null): void => {
     activeId = id
     if (id !== null) inMemory.add(id)
+    if (id !== null) heldByMain.add(id)
     if (id !== null && activeAssistant !== null) threads.set(activeAssistant, id)
     deps.onActiveId(id)
   }
@@ -131,6 +136,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     epoch += 1
     threads.clear()
     inMemory.clear()
+    heldByMain.clear()
     setActive(null)
     deps.history.current = []
     deps.lastTurnAt.current = 0
@@ -176,6 +182,7 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
     remembered = ''
     deps.history.current = []
     inMemory.clear()
+    heldByMain.clear()
     activeAssistant = assistantId
     setActive(null)
     await load(assistantId, true, epoch)
@@ -186,6 +193,8 @@ export function createConversationPersistence(deps: ConversationPersistenceDeps)
 
     async forget(conversationId) {
       for (const [assistant, id] of threads) if (id === conversationId) threads.delete(assistant)
+      if (!heldByMain.delete(conversationId)) return
+      deps.forgetContext?.()
       if (!inMemory.has(conversationId) || activeAssistant === null) return
       deps.lastTurnAt.current = 0
       await newThread(activeAssistant)
@@ -318,7 +327,8 @@ export function useConversationPersistence(options: {
       },
       memoryEnabled: () => latest.current.memoryEnabled,
       persistEnabled: () => latest.current.persistEnabled,
-      onActiveId: setActiveConversationId
+      onActiveId: setActiveConversationId,
+      forgetContext: () => void window.toto.resetAskContext().catch(() => {})
     } as ConversationPersistenceDeps)
   }
   const persistence = controller.current
