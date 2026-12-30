@@ -83,8 +83,14 @@ export async function applyRecordEdit(
   const edits = await readRecordEdits(deps, folder, safeName)
   const at = now()
   if (op.op === 'delete') {
-    if (!edits.edits[op.id] && Object.keys(edits.edits).length >= MEETING_RECORD_MAX_EDITS) return false
-    edits.edits[op.id] = { op: 'delete', at }
+    const kept = edits.added.filter((a) => a.id !== op.id)
+    if (kept.length < edits.added.length) {
+      edits.added = kept // the person's own item goes for good, words and all
+      delete edits.edits[op.id]
+    } else {
+      if (!edits.edits[op.id] && Object.keys(edits.edits).length >= MEETING_RECORD_MAX_EDITS) return false
+      edits.edits[op.id] = { op: 'delete', at }
+    }
   } else if (op.op === 'set') {
     const prior = edits.edits[op.id]
     if (!prior && Object.keys(edits.edits).length >= MEETING_RECORD_MAX_EDITS) return false

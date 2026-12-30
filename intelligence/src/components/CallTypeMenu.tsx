@@ -110,7 +110,7 @@ export function CallTypeMenu({
         title={chip.title}
         disabled={busy}
         onClick={() => setOpen((v) => !v)}
-        className={`flex max-w-[190px] items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-mantu-light disabled:opacity-60 ${
+        className={`flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-mantu-light disabled:opacity-60 ${
           message?.error
             ? 'bg-rose-500/10 text-rose-200 ring-1 ring-rose-400/40'
             : needs

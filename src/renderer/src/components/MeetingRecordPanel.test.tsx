@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { MeetingRecord, RecordItem } from '@shared/meeting-record'
+import { elementsOf } from '../test-helpers/hook-runtime'
 import { MeetingRecordList, RecordItemEditor, recordEditKey, setOp } from './MeetingRecordPanel'
 
 const item = (over: Partial<RecordItem> = {}): RecordItem => ({
@@ -115,5 +116,21 @@ describe('MeetingRecordPanel', () => {
     )
     expect(out).toContain('aria-label="Save edit"')
     expect(out).toContain('aria-label="Cancel edit"')
+  })
+
+  it('opens the edit box with the caret after the text', () => {
+    const tree = RecordItemEditor({
+      item: item(),
+      draft: { text: 'Pilot starts', owner: '', dueText: '' },
+      onDraft: noop,
+      onSave: noop,
+      onCancel: noop
+    })
+    const box = elementsOf(tree).find((el) => el.type === 'textarea')!
+    const setSelectionRange = vi.fn()
+    // React 18 keeps a ref beside the props.
+    const ref = (box as unknown as { ref?: (el: unknown) => void }).ref ?? box.props.ref
+    ref?.({ value: 'Pilot starts', setSelectionRange })
+    expect(setSelectionRange).toHaveBeenCalledWith(12, 12)
   })
 })

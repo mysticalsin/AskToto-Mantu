@@ -64,27 +64,37 @@ export function stripChips(x: MeetingExtraction | null, title?: string): StripCh
   return chips.filter((chip) => !own.includes(titleKey(chip.name)))
 }
 
-/** Resolve each chip's entity id by exact (case-insensitive) name/alias match against the brain's live
- *  entities. A chip that resolves nothing stays id-less (display-only). Pure — no IPC here. */
+/**
+ * Resolve each chip's entity by exact (case-insensitive) name/alias match against the brain's live entities, and show
+ * the name that entity has now: after a correction the meeting's own spelling is only an alias. A chip that resolves
+ * nothing stays id-less (display-only). Pure: no IPC here.
+ */
 export function resolveEntityIds(chips: StripChip[], read: BrainRead): StripChip[] {
-  const index = new Map<string, string>()
-  const register = (kind: EntityKind, name: string, id: string): void => {
+  type Entity = { id: string; name: string; aliases: string[] }
+  const groups: [EntityKind, Entity[]][] = [
+    ['person', read.people],
+    ['account', read.accounts],
+    ['deal', read.deals]
+  ]
+  const index = new Map<string, Entity>()
+  const register = (kind: EntityKind, name: string, entity: Entity): void => {
     const key = `${kind}:${name.trim().toLowerCase()}`
-    if (!index.has(key)) index.set(key, id)
+    if (!index.has(key)) index.set(key, entity)
   }
-  for (const p of read.people) {
-    register('person', p.name, p.id)
-    for (const a of p.aliases) register('person', a, p.id)
-  }
-  for (const a of read.accounts) {
-    register('account', a.name, a.id)
-    for (const al of a.aliases) register('account', al, a.id)
-  }
-  for (const d of read.deals) {
-    register('deal', d.name, d.id)
-    for (const al of d.aliases) register('deal', al, d.id)
-  }
-  return chips.map((c) => ({ ...c, id: index.get(`${c.kind}:${c.name.trim().toLowerCase()}`) }))
+  // Current names first, so an old alias never takes a name another entity has now.
+  for (const [kind, list] of groups) for (const entity of list) register(kind, entity.name, entity)
+  for (const [kind, list] of groups)
+    for (const entity of list) for (const alias of entity.aliases) register(kind, alias, entity)
+  const seen = new Set<string>()
+  return chips.flatMap((chip): StripChip[] => {
+    const hit = index.get(`${chip.kind}:${chip.name.trim().toLowerCase()}`)
+    if (!hit) return [{ ...chip, id: undefined }]
+    // Two spellings of one record are one chip.
+    const key = `${chip.kind}:${hit.id}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{ ...chip, name: hit.name, id: hit.id }]
+  })
 }
 
 /** Confidence → badge rendering decision: EXTRACTED is plain (no badge), INFERRED gets a hollow badge,

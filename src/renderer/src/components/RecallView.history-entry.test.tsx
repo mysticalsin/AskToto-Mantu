@@ -12,6 +12,8 @@ import { resetCallTypes } from './history/call-type-store'
 import { GraphBar } from './history/GraphBar'
 import { RecallView } from './RecallView'
 import { useHistoryList } from './history/use-history-list'
+import { useTransitionView } from '../lib/history-transition'
+import type { RendererView } from '@shared/renderer-view'
 
 vi.mock('thinking-orbs', () => ({
   ThinkingOrb: (props: { state: string; size: number }) =>
@@ -212,6 +214,22 @@ class MiniNode {
 
   hasAttribute(name: string): boolean {
     return this.attributes.has(name)
+  }
+
+  /** Runs the document's listeners for an event of `target`, as a scroll reaches a capturing listener. */
+  fire(type: string, target: MiniNode): void {
+    for (const fn of this.listeners.get(type) ?? []) fn(new MiniEvent(type, target))
+  }
+
+  private top = 0
+
+  /** As in a window: only a box that scrolls takes a position. */
+  get scrollTop(): number {
+    return this.top
+  }
+
+  set scrollTop(value: number) {
+    if (this.className.includes('test-scroller')) this.top = value
   }
 
   addEventListener(type: string, fn: (event: MiniEvent) => void): void {
@@ -960,5 +978,87 @@ describe('History graph status poll (MF-61)', () => {
     })
     expect(host.textContent).toContain('Status unavailable')
     expect(host.textContent).not.toContain('bad')
+  })
+})
+
+describe('the place in the History list', () => {
+  let root: Root | null = null
+
+  afterEach(() => {
+    act(() => root?.unmount())
+    root = null
+    vi.unstubAllGlobals()
+    resetCallTypes()
+  })
+
+  const all = Array.from({ length: 130 }, (_, i) => meetingNamed(`m-${i}.md`))
+
+  /** History and the other views, switched by the hook App uses. */
+  async function app(): Promise<{ host: MiniNode; go: (view: RendererView) => Promise<void> }> {
+    const doc = installDom({
+      ...quietToto,
+      recallList: () => Promise.resolve(all),
+      brainStatus: () => new Promise(() => undefined),
+      reportHistoryTransition: () => Promise.resolve()
+    })
+    let setView: (view: RendererView) => void = () => undefined
+    function Shell(): ReactElement {
+      const [view, set] = useTransitionView(() => 'history')
+      setView = set
+      // App's panel is what scrolls, around the list, and it stays while the view changes inside it.
+      return view === 'history' ? (
+        <div className="test-scroller">
+          <RecallView onOpenFolder={() => undefined} />
+        </div>
+      ) : (
+        <p>elsewhere</p>
+      )
+    }
+    const mounted = mount(doc, <Shell />)
+    root = mounted.root
+    const go = async (view: RendererView): Promise<void> => {
+      await act(async () => {
+        setView(view)
+      })
+    }
+    await act(async () => undefined)
+    return { host: mounted.host, go }
+  }
+
+  const panel = (host: MiniNode): MiniNode =>
+    host.querySelectorAll('div').find((node) => node.className.includes('test-scroller'))!
+
+  const scrollTo = (host: MiniNode, top: number): void => {
+    panel(host).scrollTop = top
+    ;(document as unknown as MiniDoc).fire('scroll', panel(host))
+  }
+
+  const showAll = async (host: MiniNode): Promise<void> => {
+    const button = host.querySelectorAll('button').find((node) => node.textContent.includes('Show all'))!
+    const key = Object.keys(button).find((name) => name.startsWith('__reactProps'))!
+    await act(async () => {
+      ;(button as unknown as Record<string, { onClick: () => void }>)[key].onClick()
+    })
+  }
+
+  it('is the same after Back from a meeting, with every row still shown', async () => {
+    const { host, go } = await app()
+    await showAll(host)
+    scrollTo(host, 4200)
+    await go('review')
+    await go('history')
+    expect(host.textContent).toContain('m-129.md')
+    expect(panel(host).scrollTop).toBe(4200)
+  })
+
+  it('is not kept for History opened again from elsewhere', async () => {
+    const { host, go } = await app()
+    await showAll(host)
+    scrollTo(host, 4200)
+    await go('review')
+    await go('answer')
+    await go('history')
+    expect(host.textContent).toContain('Show all 130 meetings')
+    expect(panel(host).scrollTop).toBe(0)
   })
 })

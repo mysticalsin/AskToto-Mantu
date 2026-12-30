@@ -15,6 +15,11 @@ Opening the transcript puts the record above it, or it would end up under hundre
 scrolled back into view: the head of the transcript after "Show Transcript", the button after closing it again. React
 moves both blocks, so the record is not read a second time and an edit in progress stays.
 
+The record is read again when the file gains something it is built from: a summary, a renamed speaker, an action saved
+by the coach. An edit in progress stays.
+
+A box that opens with text in it (the meeting notes, a record item) has the caret after the last word.
+
 ## A summary that is still being written
 
 A person can leave a meeting while its summary is being written and come back to it. Until the summary is on disk:
@@ -27,3 +32,19 @@ A person can leave a meeting while its summary is being written and come back to
 
 "N/A", "None", "Aucune", "s/o" and the like are not tasks, decisions or questions, and "Owner: N/A" names nobody.
 "Nil" and "Ras" are first names, so they stay owners.
+
+## Speaker names
+
+The rename box opens with the old name selected. A click on a name chip or a typed name renames at once, unless another
+voice of the meeting already has that name: then Métis asks, naming both, because the two become one voice and there is
+no undo. The chips have a light background, so they do not read as part of the label.
+
+## A confidential meeting
+
+The "In this meeting" strip (people, company, deal) is not shown. It goes as soon as the mark is set, and comes back
+when the mark is taken off and the meeting has been read again.
+
+## Your own sections in the file
+
+Scratchpad notes and marked moments are the person's own. A summary Métis writes (again, another mode, late) replaces
+the summary only and leaves them. They go only when the person removes them while editing the notes.

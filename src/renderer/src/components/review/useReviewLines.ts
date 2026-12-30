@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
+import { withOwnSections } from '@shared/own-sections'
 import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { useCarefulPass } from './useCarefulPass'
 import { recapOwed, recapWritten, takeLandedRecap } from '../../lib/recap-write-coordinator'
@@ -54,7 +55,10 @@ export function freshSavedRecap(
 
 const OWED_RECAP_COPY = 'This summary is still being written. You can edit it once it is finished.'
 
-/** What an editor saves, with the owners the file holds now: a name can be given between two reads of the file. */
+/**
+ * What an editor saves, with the owners the file holds now (a name can be given between two reads of the file) and
+ * with the person's own sections that the text on screen never showed, as after a summary written again.
+ */
 export async function draftWithFileOwners(file: string, draft: string, opened: string, shown: string): Promise<string> {
   let held: string | undefined
   try {
@@ -63,7 +67,7 @@ export async function draftWithFileOwners(file: string, draft: string, opened: s
   } catch {
     /* the owners on screen are used */
   }
-  return keepGainedOwners(draft, opened, withSavedOwners(shown, held))
+  return withOwnSections(held ?? '', keepGainedOwners(draft, opened, withSavedOwners(shown, held)), opened)
 }
 
 /**
