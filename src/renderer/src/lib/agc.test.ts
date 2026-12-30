@@ -126,6 +126,24 @@ describe('automatic gain for the live worklet', () => {
     expect(rmsOf(out, Math.round(0.6 * SR), Math.round(1.2 * SR))).toBeGreaterThan(0.04)
   })
 
+  it('lifts a quiet voice that answers a loud one after a pause', () => {
+    const pcm = new Float32Array(9 * SR)
+    pcm.set(speech(4, 0.1), 0)
+    pcm.set(speech(4, 0.004), 5 * SR) // -48 dBFS, one second after the loud voice
+    const { out } = run(pcm)
+    expect(rmsOf(out, 6 * SR, 9 * SR)).toBeGreaterThan(0.06)
+  })
+
+  it('leaves two normal voices with a pause between them unchanged', () => {
+    const pcm = new Float32Array(9 * SR)
+    pcm.set(speech(4, 0.2), 0)
+    pcm.set(speech(4, 0.13), 5 * SR)
+    const { out } = run(pcm)
+    let worst = 0
+    for (let i = 0; i < pcm.length; i++) worst = Math.max(worst, Math.abs(out[i] - pcm[i]))
+    expect(worst).toBeLessThan(1e-6)
+  })
+
   it('is deterministic and handles an empty block', () => {
     const agc = makeAgc()
     agc.process(new Float32Array(0), 0)
