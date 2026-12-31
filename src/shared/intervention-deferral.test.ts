@@ -14,7 +14,7 @@ import {
 
 /**
  * The deferred automatic card is a state machine. These tests pin the table: a queued card survives
- * listening stopping, is released when quiet ends, and is never shown while the screen is shared.
+ * listening stopping, is released when quiet ends, is never shown while the screen is shared, and goes with its meeting.
  */
 
 const question = (id: string): DeferredTrigger => ({
@@ -138,32 +138,16 @@ describe('intervention deferral table', () => {
     expect(shown.state.trigger).toEqual(question('budget'))
   })
 
-  it('session end does not show a card that was already shown', () => {
-    const shown = { ...at('shown'), trigger: question('budget'), screenSharing: true }
-    const ended = stepDeferral(shown, { type: 'session-end' })
-    expect(ended.state.name).not.toBe('released')
-    expect(ended.state.name).not.toBe('shown')
-    expect(ended.state.trigger).toBeNull()
-    expect(ended.admit).not.toBe('run')
-  })
-
-  it('session end releases a deferred question while sharing is known, then forgets the transcript', () => {
-    const held = stepDeferral(initialDeferral(), {
-      type: 'trigger',
-      trigger: question('budget'),
-      budgetOk: true,
-      quiet: true,
-      screenSharing: true
-    }).state
-    const ended = stepDeferral(held, { type: 'session-end' } as DeferralEvent)
-    expect(ended.state.screenSharing).toBe(false)
-    expect(ended.state.name).toBe('released')
-    expect(ended.admit).toBe('run')
-    expect(ended.state.trigger).toBeNull()
-    const again = stepDeferral(ended.state, { type: 'quiet-start', screenSharing: true })
-    const replay = stepDeferral(again.state, { type: 'quiet-end', screenSharing: false })
-    expect(replay.state.trigger).toBeNull()
-    expect(replay.admit).not.toBe('run')
+  it('a meeting that ends takes its card along, whatever state the card is in', () => {
+    for (const name of DEFERRAL_STATES) {
+      for (const screenSharing of [false, true]) {
+        const ended = stepDeferral(at(name, { trigger: question('budget'), screenSharing }), { type: 'session-end' })
+        expect(ended.state).toEqual(initialDeferral())
+        expect(ended.admit).not.toBe('run')
+        const later = stepDeferral(ended.state, { type: 'quiet-end', screenSharing: false })
+        expect(later.admit).not.toBe('run')
+      }
+    }
   })
 
   it('quiet-end while sharing returns a released question to deferred', () => {

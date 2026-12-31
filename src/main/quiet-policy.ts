@@ -30,7 +30,7 @@ const ALL_QUIET: QuietPolicy = {
 
 /**
  * Unknown counts as possibly sharing. Only an explicit not-sharing reading is clear.
- * A live call still defers. Session end releases a held card even while this is true.
+ * A live call still defers.
  * Updater notices do not use this gate.
  */
 export function screenShareActive(screenShare: QuietPolicyInput['screenShare']): boolean {
@@ -90,6 +90,9 @@ export interface QuietOutputGate {
   refresh(input: QuietPolicyInput): void
 }
 
+/** The cards of a call. Once the call has ended no page shows one, so a card that was held is not owed any more. */
+const CALL_CARDS: readonly QuietOutputChannel[] = ['proactiveSuggestion', 'autoAnswerCard']
+
 export function createQuietOutputGate(options: {
   now: () => number
   onReleased: (batch: QuietDeferredBatch) => void
@@ -101,6 +104,7 @@ export function createQuietOutputGate(options: {
   const refresh = (input: QuietPolicyInput): void => {
     const policy = evaluateQuietPolicy(input)
     const isQuiet = QUIET_OUTPUT_CHANNELS.some((channel) => policy[channel] !== 'allow')
+    if (!input.inCall) for (const card of CALL_CARDS) pending.delete(card)
     if (wasQuiet && !isQuiet && pending.size > 0) {
       const channels = QUIET_OUTPUT_CHANNELS.filter((channel) => pending.has(channel))
       const startedAtMs = pendingSince ?? options.now()

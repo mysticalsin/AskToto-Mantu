@@ -182,11 +182,12 @@ export function startShadowPregeneration(
     busyRef,
     rulesInput: () => {
       const a = latest.current
+      const said = a.lines.filter((line) => !line.provisional) // main reads finished lines only, so prepare from those
       return {
         listening: a.listening,
         settings: a.settings,
-        lastSpeaker: a.lines.length ? a.lines[a.lines.length - 1].speaker : null,
-        lineCount: a.lines.length,
+        lastSpeaker: said.at(-1)?.speaker ?? null,
+        lineCount: said.length,
         watermark: a.watermarkRef.current,
         nowMs: (a.nowMs ?? Date.now)(),
         anyStreaming: a.anyStreaming

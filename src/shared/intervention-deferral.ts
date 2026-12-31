@@ -4,7 +4,7 @@ import type { TriggerKind } from './turn-triggers'
  * Lifecycle of one automatic card held for quiet mode.
  *
  * The table is the whole policy. Callers translate signals into events. A card that has been deferred
- * stays queued across listening-stop, and it cannot enter `shown` while the screen is shared.
+ * stays queued across listening-stop until its meeting ends, and it cannot enter `shown` while the screen is shared.
  */
 
 export const DEFERRAL_STATES = ['idle', 'deferred', 'released', 'shown', 'dropped-by-budget'] as const
@@ -78,13 +78,8 @@ function onQuietStart(state: DeferralState, event: { readonly screenSharing: boo
   return { ...state, name: held, quiet: true, screenSharing: event.screenSharing }
 }
 
-/** A meeting ending releases a still-deferred question even while a share is known, then forgets the transcript.
- *  A card already shown is not released again. */
+/** A meeting that ends takes its card with it: no page shows one after Stop, so nothing is owed for it. */
 function onSessionEnd(state: DeferralState): DeferralState {
-  if (state.name === 'shown') return { ...initialDeferral(), listening: state.listening }
-  if (isAnswerQuestion(state.trigger) && state.name !== 'idle' && state.name !== 'dropped-by-budget') {
-    return { ...state, name: 'released', quiet: false, screenSharing: false, trigger: null }
-  }
   return { ...initialDeferral(), listening: state.listening }
 }
 

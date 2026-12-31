@@ -209,7 +209,7 @@ export function useAskController(deps: AskControllerDeps) {
   }, [listen.listening])
   useEffect(() => {
     if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
-    if (!(settings?.autoSuggest ?? true) || !settings?.providerReady) return
+    if (!(settings?.autoSuggest ?? true) || !settings?.providerReady || settings.interruptionMode === 'manual') return
     if (suggest.answer?.streaming || hasManualSuggest()) return
     const verdict = detectNoDecisionEnding(listen.lines, meetingStartRef.current, Date.now())
     if (!verdict.honk) return
@@ -560,7 +560,7 @@ export function useAskController(deps: AskControllerDeps) {
     anyStreaming: !!(ask.answer?.streaming || suggest.answer?.streaming || speculative.answer?.streaming),
     watermarkRef: specWatermarkRef,
     runSpeculative: () =>
-      speculative.run({ mode: 'suggest', outputIntent: 'ambient', context: fieldContext('conversation') }),
+      speculative.run({ mode: 'suggest', outputIntent: 'prepared', context: fieldContext('conversation') }),
     commitWatermark: ({ lineCount, at, runId, snapshot }) => {
       const key = transcriptStateKey(listen.text())
       specWatermarkRef.current = { lineCount, at, key, meetingStart: meetingStartRef.current, runId, snapshot }

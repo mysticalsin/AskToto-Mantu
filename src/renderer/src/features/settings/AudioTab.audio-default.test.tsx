@@ -55,6 +55,39 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('Settings says when Quiet mode keeps automatic answers from showing', () => {
+  const ROWS = {
+    cards: 'Answers questions automatically, up to 6 per 10 minutes, and skips repeats.',
+    answer: 'Draft a reply the moment they ask a question.',
+    prepared: 'Uses more credits during meetings.'
+  }
+  const page = (over: Partial<PublicSettings>): string => {
+    vi.stubGlobal('window', { toto: {} })
+    vi.stubGlobal('navigator', { platform: 'MacIntel' })
+    return renderTab({ ...settingsFrom('both', true), ...over }).replaceAll('<!-- -->', '')
+  }
+
+  it.each([
+    ['calls-and-screen-sharing', ' Quiet mode holds this back during calls.'],
+    ['always', ' Quiet mode holds this back.']
+  ] as const)('on each row whose cards it holds back: %s', (quietMode, note) => {
+    const html = page({ quietMode })
+    for (const row of Object.values(ROWS)) expect(html).toContain(row + note)
+  })
+
+  it('not while Quiet mode is off', () => {
+    const html = page({ quietMode: 'off' })
+    for (const row of Object.values(ROWS)) expect(html).toContain(row)
+    expect(html).not.toContain('holds this back')
+  })
+
+  it('not on "Only when I ask", which has no automatic card to hold back', () => {
+    const html = page({ quietMode: 'always', interruptionMode: 'manual' })
+    expect(html).toContain('No automatic cards. Métis answers only when you ask.<')
+    expect(html).toContain(`${ROWS.answer} Quiet mode holds this back.`)
+  })
+})
+
 describe('Settings shows meeting audio on for a new install', () => {
   it('presses Both, and not You, when audioSource was never saved', () => {
     vi.stubGlobal('window', { toto: {} })

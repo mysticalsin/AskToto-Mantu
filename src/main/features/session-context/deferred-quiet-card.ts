@@ -8,26 +8,12 @@ import { stepDeferral, initialDeferral, type DeferralState, type DeferredTrigger
 let machine: DeferralState = initialDeferral()
 let heldSessionId: string | null = null
 let heldOwnerId: string | null = null
-/** The transcript session-end drops from the machine, kept for the one release ask. */
-let oneShot: DeferredTrigger | null = null
-/** The held meeting has ended, so the one replay has no live session handle. */
-let endedSession = false
-let sessionListeners: Array<(sessionId: string) => void> = []
 
 function sameIdentity(reader?: { sessionId?: string | null; ownerId?: string | null }): boolean {
-  const session = reader?.sessionId ?? null
-  const owner = reader?.ownerId ?? null
-  const sessionOk = session === heldSessionId || (endedSession && session === null)
-  return sessionOk && owner === heldOwnerId
-}
-
-/** The meeting ended and its card is still waiting for the one replay. */
-export function sessionEndReleased(): boolean {
-  return endedSession && (machine.name === 'released' || machine.name === 'shown')
+  return (reader?.sessionId ?? null) === heldSessionId && (reader?.ownerId ?? null) === heldOwnerId
 }
 
 export function noteQuietSignals(signals: { quiet: boolean; screenSharing: boolean }): void {
-  if (signals.quiet && oneShot) oneShot = null
   machine = stepDeferral(
     machine,
     signals.quiet
@@ -47,8 +33,6 @@ export function queueDeferredTrigger(card: {
   if (!card.prompt.trim() && !card.transcript.trim()) return
   heldSessionId = card.sessionId ?? null
   heldOwnerId = card.ownerId ?? null
-  endedSession = false
-  oneShot = null
   machine = stepDeferral(machine, {
     type: 'trigger',
     trigger: { id: 'card', prompt: card.prompt, transcript: card.transcript, kind: card.kind ?? 'question' },
@@ -68,9 +52,8 @@ export function consumeReleasedTrigger(reader?: {
 }): DeferredTrigger | null {
   if (!sameIdentity(reader)) return null
   if (machine.name !== 'released' || machine.screenSharing) return null
-  const trigger = oneShot ?? machine.trigger
+  const trigger = machine.trigger
   if (!trigger) return null
-  oneShot = null
   machine = { ...machine, name: 'shown', trigger: null }
   heldSessionId = null
   heldOwnerId = null
@@ -85,42 +68,12 @@ export function clearDeferredQuietCard(): void {
   machine = initialDeferral()
   heldSessionId = null
   heldOwnerId = null
-  endedSession = false
-  oneShot = null
 }
 
-/** Fired when session end releases a card the quiet gate is still holding because a share is known. */
-export function onDeferredSessionEnded(listener: (sessionId: string) => void): () => void {
-  sessionListeners.push(listener)
-  return () => {
-    sessionListeners = sessionListeners.filter((item) => item !== listener)
-  }
-}
-
-/**
- * A call ending releases a deferred question whatever the share state, then forgets it.
- * A later quiet-end cannot replay that transcript. Another session's card is left alone.
- */
+/** A call that ends takes its held card and the transcript in it along. Another session's card is left alone. */
 export function endDeferredSession(sessionId: string): void {
   if (heldSessionId && heldSessionId !== sessionId) return
-  endedSession = true
-  if (machine.name === 'shown') {
-    machine = stepDeferral(machine, { type: 'session-end' }).state
-    oneShot = null
-    heldSessionId = null
-    heldOwnerId = null
-    return
-  }
-  const owed =
-    (machine.name === 'deferred' || machine.name === 'released') &&
-    machine.trigger &&
-    machine.trigger.kind !== 'objection'
-      ? machine.trigger
-      : null
-  const blockedByShare = machine.screenSharing
   machine = stepDeferral(machine, { type: 'session-end' }).state
-  oneShot = owed && machine.name === 'released' ? owed : null
-  if (oneShot && blockedByShare) {
-    for (const listener of [...sessionListeners]) listener(sessionId)
-  }
+  heldSessionId = null
+  heldOwnerId = null
 }

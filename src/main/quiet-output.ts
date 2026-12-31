@@ -1,13 +1,7 @@
 import { Notification } from 'electron'
 import { darwinNoticeActions } from './quiet-notice-actions'
 import { startInterval } from './infra/scheduler/timers'
-import {
-  clearDeferredQuietCard,
-  noteQuietSignals,
-  onDeferredSessionEnded,
-  readDeferralState,
-  sessionEndReleased
-} from './features/session-context/deferred-quiet-card'
+import { noteQuietSignals } from './features/session-context/deferred-quiet-card'
 import {
   createQuietOutputGate,
   evaluateQuietPolicy,
@@ -41,7 +35,6 @@ export interface QuietOutputDependencies {
 let quietInputReader: (() => QuietPolicyInput) | null = null
 let quietOutputGate: ReturnType<typeof createQuietOutputGate> | null = null
 let stopMonitor: (() => void) | null = null
-let stopSessionEnd: (() => void) | null = null
 
 interface HeldNotice {
   title: string
@@ -161,24 +154,13 @@ export function submitQuietOutput(
   return action
 }
 
-/** Gate for an unsolicited ask turn: a deferred ambient turn is recorded so its release is announced. */
-export function quietActionForAsk(channel: QuietOutputChannel): QuietAction {
-  const input = currentQuietInput()
-  // Session end already released this card. The share reader still returns unknown, which would
-  // hold the card again and drop the one replay. Judge that replay as a finished call.
-  if (sessionEndReleased()) {
-    const shown = readDeferralState().name === 'shown'
-    noteQuietSignals({ quiet: false, screenSharing: false })
-    const action = evaluateQuietPolicy({
-      ...input,
-      inCall: false,
-      screenShare: { available: true, state: 'not-sharing' }
-    })[channel]
-    if (action === 'allow' && shown) clearDeferredQuietCard()
-    else if (action === 'defer') submitQuietOutput(channel, false, () => {})
-    return action
-  }
-  noteQuietSignals(quietCardSignals(input))
+/**
+ * Gate for an unsolicited ask turn: a deferred ambient turn is recorded so its release is announced.
+ * A turn prepared unseen is only judged: nothing was to show, so nothing is recorded or announced for it.
+ */
+export function quietActionForAsk(channel: QuietOutputChannel, prepared = false): QuietAction {
+  if (prepared) return readQuietPolicy()[channel]
+  noteQuietSignals(quietCardSignals(currentQuietInput()))
   const action = readQuietPolicy()[channel]
   if (action === 'defer') submitQuietOutput(channel, false, () => {})
   return action
@@ -212,12 +194,6 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
   }
   stopMonitor?.()
   stopMonitor = null
-  stopSessionEnd?.()
-  stopSessionEnd = onDeferredSessionEnded(() => {
-    const now = deps.now ?? Date.now
-    const at = now()
-    deps.onQuietReleased?.({ channels: ['proactiveSuggestion', 'autoAnswerCard'], startedAtMs: at, releasedAtMs: at })
-  })
   if (deps.isInCall || deps.readScreenShare || deps.readFocus) {
     let lastKey: string | null = null
     try {

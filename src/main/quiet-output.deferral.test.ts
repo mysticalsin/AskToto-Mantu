@@ -29,12 +29,10 @@ vi.mock('electron', () => ({
 const { configureQuietOutput, notifyImportComplete, quietActionForAsk, readQuietPolicy, showQuietNotification } =
   await import('./quiet-output')
 const { installScreenShareReader } = await import('./quiet-policy')
-const { clearDeferredQuietCard, endDeferredSession, noteQuietSignals, queueDeferredTrigger, readDeferralState } =
-  await import('./features/session-context/deferred-quiet-card')
-const { applyAskContext, createAskContextGate } = await import('./features/session-context/ask-context')
+const { clearDeferredQuietCard, endDeferredSession, queueDeferredTrigger, readDeferralState } = await import(
+  './features/session-context/deferred-quiet-card'
+)
 const { createAskTurns } = await import('./features/session-context/ask-turn')
-const { AskStartSchema } = await import('@shared/ipc')
-const { askContext } = await import('@shared/session-context-request')
 type ContextHandle = import('./features/session-context/meeting-context-registry').ContextHandle
 type AskGoal = import('./features/session-context/ask-handoff').AskGoal
 
@@ -106,11 +104,11 @@ describe('quiet output steps the deferral machine', () => {
   })
 
   it('the release callback steps quiet-end before the renderer is told', () => {
-    let inCall = true
+    let quietMode: QuietPolicyInput['quietMode'] = 'calls-and-screen-sharing'
     const released: QuietDeferredBatch[] = []
     configureQuietOutput({
-      getQuietMode: () => 'calls-and-screen-sharing',
-      isInCall: () => inCall,
+      getQuietMode: () => quietMode,
+      isInCall: () => true,
       readScreenShare: () => ({ available: true, state: 'not-sharing' }),
       readFocus: () => focus,
       onQuietReleased: (batch) => {
@@ -122,68 +120,67 @@ describe('quiet output steps the deferral machine', () => {
     expect(quietActionForAsk('proactiveSuggestion')).toBe('defer')
     queueDeferredTrigger({ prompt: 'Draft', transcript: 'THEM: what is the budget', kind: 'question' })
     expect(readDeferralState().name).toBe('deferred')
-    inCall = false
+    quietMode = 'off'
     readQuietPolicy()
     expect(released).toHaveLength(1)
     expect(released[0].channels).toContain('proactiveSuggestion')
     expect(readDeferralState().trigger?.kind).toBe('question')
   })
 
-  it('session end shows the held card once while the share reader still says unknown', async () => {
-    configureQuietOutput({
-      getQuietMode: () => 'calls-and-screen-sharing',
-      isInCall: () => false,
-      readScreenShare: () => ({ available: false, state: 'unknown' }),
-      readFocus: () => focus,
-      monitorIntervalMs: 60_000
+  /** A call under the default Quiet mode in which one automatic card was refused. */
+  const callWithHeldCard = async (mode: 'suggest' | 'answer', outputIntent: 'ambient' | 'prepared') => {
+    const now: Pick<QuietPolicyInput, 'quietMode' | 'inCall'> = { quietMode: 'calls-and-screen-sharing', inCall: true }
+    const released: QuietDeferredBatch['channels'][] = []
+    arm({
+      getQuietMode: () => now.quietMode,
+      isInCall: () => now.inCall,
+      onQuietReleased: (batch) => released.push(batch.channels)
     })
-    const turns = createAskTurns({
-      send: () => undefined,
-      streams: new Map(),
-      quietAction: quietActionForAsk
-    })
-    const handle = {
-      snapshot: { scope: { tenantId: 'tenant-a', userId: 'owner-a', sessionId: 'meeting-1' } }
-    } as unknown as ContextHandle
-    await turns.begin({
+    const turns = createAskTurns({ send: () => undefined, streams: new Map(), quietAction: quietActionForAsk })
+    const turn = await turns.begin({
       id: 'held',
-      mode: 'suggest',
-      handle,
-      outputIntent: 'ambient',
-      ask: { mode: 'suggest', outputIntent: 'ambient', prompt: 'Draft', transcript: 'HELD AFTER CALL' } as AskGoal
+      mode,
+      handle: {
+        snapshot: { scope: { tenantId: 'tenant-a', userId: 'owner-a', sessionId: 'meeting-1' } }
+      } as unknown as ContextHandle,
+      outputIntent,
+      ask: { mode, outputIntent, prompt: 'Draft', transcript: 'SAID IN THE CALL' } as AskGoal
     })
-    noteQuietSignals({ quiet: true, screenSharing: true })
+    expect(turn).toBeNull()
+    return { now, released }
+  }
+
+  it.each([
+    ['suggest', 'proactiveSuggestion'],
+    ['answer', 'autoAnswerCard']
+  ] as const)('asks again for the held card (%s), and for no other, when quiet ends during the call', async (mode, channel) => {
+    const { now, released } = await callWithHeldCard(mode, 'ambient')
+    now.quietMode = 'off'
+    readQuietPolicy()
+    expect(released).toEqual([[channel]])
+  })
+
+  it.each([
+    'suggest',
+    'answer'
+  ] as const)('a held card (%s) goes with its call: no page shows it after Stop', async (mode) => {
+    const { now, released } = await callWithHeldCard(mode, 'ambient')
+    expect(readDeferralState().trigger?.transcript).toBe('SAID IN THE CALL')
     endDeferredSession('meeting-1')
-    const suggest = AskStartSchema.parse({
-      id: 'replay',
-      mode: 'suggest',
-      outputIntent: 'ambient',
-      prompt: '',
-      context: askContext('conversation', { field: true }),
-      history: []
-    })
-    expect(
-      applyAskContext(
-        suggest,
-        {
-          registry: { acquire: () => null },
-          frame: { processId: 1, routingId: 1 },
-          redact: false,
-          ownerId: 'owner-a'
-        },
-        createAskContextGate()
-      )
-    ).toBeNull()
-    expect(suggest.transcript).toContain('HELD AFTER CALL')
-    const replay = await turns.begin({
-      id: 'replay',
-      mode: 'suggest',
-      handle: null,
-      outputIntent: 'ambient',
-      ask: suggest
-    })
-    expect(replay).not.toBeNull()
-    expect(quietActionForAsk('proactiveSuggestion')).toBe('defer')
+    now.inCall = false
+    readQuietPolicy()
+    expect(readDeferralState().trigger).toBeNull()
+    now.quietMode = 'off'
+    readQuietPolicy()
+    expect(released).toEqual([])
+  })
+
+  it('a suggestion prepared unseen is refused in a call, and nothing is owed for it', async () => {
+    const { now, released } = await callWithHeldCard('suggest', 'prepared')
+    expect(readDeferralState().trigger).toBeNull()
+    now.quietMode = 'off'
+    expect(readQuietPolicy().proactiveSuggestion).toBe('allow')
+    expect(released).toEqual([])
   })
 })
 

@@ -211,20 +211,22 @@ describe('deferred automatic card context', () => {
     expect(apply('', '   ')).not.toBe('   ')
   })
 
-  it('a call ending releases the held question even while a share is known', () => {
+  it('a call that ends takes the held question along, for its own account too', () => {
     clearDeferredQuietCard()
     queueDeferredTrigger({
       prompt: 'Draft',
       transcript: 'OLD transcript',
       kind: 'question',
-      sessionId: 'meeting-1'
+      sessionId: 'meeting-1',
+      ownerId: 'owner-a'
     })
     noteQuietSignals({ quiet: true, screenSharing: true })
     endDeferredSession('meeting-1')
-    expect(readDeferralState().name).toBe('released')
-    expect(readDeferralState().screenSharing).toBe(false)
-    expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: null })?.transcript).toBe('OLD transcript')
+    noteQuietSignals({ quiet: false, screenSharing: false })
     expect(readDeferralState().trigger).toBeNull()
+    for (const sessionId of ['meeting-1', null]) {
+      for (const ownerId of ['owner-a', null]) expect(consumeReleasedTrigger({ sessionId, ownerId })).toBeNull()
+    }
   })
 
   it('the next quiet-end does not replay a question after its session ended', () => {
@@ -356,25 +358,6 @@ describe('deferred automatic card context', () => {
     expect(consumeReleasedTrigger({ sessionId: 'meeting-1', ownerId: 'owner-a' })?.transcript).toBe(
       'ACCOUNT A QUESTION'
     )
-    expect(readDeferralState().trigger).toBeNull()
-  })
-
-  it('after session end only the same owner can read, and a missing owner cannot', () => {
-    clearDeferredQuietCard()
-    queueDeferredTrigger({
-      prompt: 'Draft',
-      transcript: 'HELD AFTER CALL',
-      kind: 'question',
-      sessionId: 'meeting-1',
-      ownerId: 'owner-a'
-    })
-    noteQuietSignals({ quiet: true, screenSharing: true })
-    endDeferredSession('meeting-1')
-    expect(readDeferralState().name).toBe('released')
-    expect(consumeReleasedTrigger({ sessionId: null, ownerId: null })).toBeNull()
-    expect(consumeReleasedTrigger({ sessionId: null, ownerId: 'owner-b' })).toBeNull()
-    expect(consumeReleasedTrigger({ sessionId: 'meeting-2', ownerId: 'owner-a' })).toBeNull()
-    expect(consumeReleasedTrigger({ sessionId: null, ownerId: 'owner-a' })?.transcript).toBe('HELD AFTER CALL')
     expect(readDeferralState().trigger).toBeNull()
   })
 

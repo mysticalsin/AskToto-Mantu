@@ -112,9 +112,12 @@ vi.mock('../../lib/conversation-memory', () => ({
   useConversationMemory: () => ({ activeConversationId: null, newThread: () => undefined })
 }))
 
+const shadowSeen = vi.hoisted(() => ({ run: null as (() => string) | null }))
 vi.mock('../../lib/use-intervention-wiring', () => ({
   useQuestionIntervention: () => () => undefined,
-  useShadowPregeneration: () => undefined
+  useShadowPregeneration: (args: { runSpeculative: () => string }) => {
+    shadowSeen.run = args.runSpeculative
+  }
 }))
 
 import { useAskController } from './useAskController'
@@ -726,6 +729,32 @@ describe('submit, speculative adopt, and answer controls', () => {
     api.goDeeper()
     expect(ask.retry).not.toHaveBeenCalled()
     expect(ask.deeper).not.toHaveBeenCalled()
+  })
+})
+
+describe('the suggestion prepared in the background', () => {
+  it('is asked for as one that nobody sees yet, so Quiet mode owes no card for it', () => {
+    const { speculative } = render()
+    shadowSeen.run?.()
+    expect(speculative.run).toHaveBeenCalledWith(expect.objectContaining({ mode: 'suggest', outputIntent: 'prepared' }))
+  })
+})
+
+describe('the reminder that a meeting ends without a next step', () => {
+  const said = ['The pilot looked good.', 'The export was slow.', 'The search was the favourite part.']
+  const lines = [...Array.from({ length: 11 }, (_, i) => said[i % 3]), 'We are out of time, thanks everyone.'].map(
+    (text, i) => ({ speaker: i % 2 ? 'you' : 'them', text, t: i })
+  )
+  const listen = { lines, text: () => 'said', listening: true, paused: false }
+  const asked = (over: Record<string, unknown>) =>
+    render({ listen, settings: { providerReady: true, ...over } }).suggest.run.mock.calls.length
+
+  it('comes by itself once, and never with "Only when I ask"', () => {
+    expect(asked({ interruptionMode: 'questions' })).toBe(1)
+    host.reset()
+    expect(asked({ interruptionMode: 'manual' })).toBe(0)
+    host.reset()
+    expect(asked({ interruptionMode: 'questions', autoSuggest: false })).toBe(0)
   })
 })
 
