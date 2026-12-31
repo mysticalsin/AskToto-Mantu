@@ -8303,6 +8303,15 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       voiceActions.start()
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
+      await installProxyAwareFetch(bootWork) // OS-roots thread starts here, before Windows toast/sidecar jobs
+      // Managed egressAllowlist (docs/NETWORK-EGRESS.md): when IT names the hosts this seat may reach, refuse
+      // every other host on both network stacks. Best-effort like the proxy install: a failure here must not
+      // block boot, and an absent key changes nothing.
+      try {
+        installEgressGuard(getEgressAllowlist())
+      } catch (e) {
+        mainLog.warn('[net] egress guard not installed:', e)
+      }
       if (process.platform === 'win32') {
         bootWork.run('portableToastShortcut', () =>
           portableToastShortcut(toastAppUserModelId(QA_IDENTITY_BUILD), portableShortcutIo(app, shell, mainLog))
@@ -8385,15 +8394,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         } catch (e) {
           mainLog.warn('[boot] FITO-185-Z early exclusive window failed:', e)
         }
-      }
-      await installProxyAwareFetch(bootWork) // route provider fetch through the env/OS proxy so Dust etc. work behind a corporate proxy
-      // Managed egressAllowlist (docs/NETWORK-EGRESS.md): when IT names the hosts this seat may reach, refuse
-      // every other host on both network stacks. Best-effort like the proxy install: a failure here must not
-      // block boot, and an absent key changes nothing.
-      try {
-        installEgressGuard(getEgressAllowlist())
-      } catch (e) {
-        mainLog.warn('[net] egress guard not installed:', e)
       }
       // At boot (M2-0518, behind the first show): build the brain's match keys, connect the user's own signed-in CLI
       // (read-only detection, never an install), and when a CLI is connected warm its session.
