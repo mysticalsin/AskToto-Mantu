@@ -67,10 +67,12 @@ grounded markdown answer from the provider they chose, with honest failover when
   names in French when measured. Injected `"""…"""` context never counts as a wish for depth.
 - **ASK-FR-15**: Interactive Ask MUST take each step's model from `shared/providers.ts` (`resolveModelTier` and
   `applyInteractiveGuardrail`); no step a person waits on reaches an Opus-class model.
-- **ASK-FR-16**: Failover MUST walk the user's `providerFallbackOrder` first (unlisted configured providers appended
-  after it), else the cheapest ready provider first, with CLI providers first under `providerPriority: 'cli'` and free-tier providers
-  ahead after a quota/credit/usage-cap exhaustion (`preferFreeOnExhaustion`); unconfigured or cooling-down providers are
-  skipped, and a provider near its rate limit is skipped when `budgetPreempt` is on.
+- **ASK-FR-16**: Failover MUST walk the user's `providerFallbackOrder` as it stands, then the unlisted configured
+  providers, cheapest first. Without such an order it MUST take a connected CLI, then a provider the organisation pays
+  for, then the cheapest ready provider, free-tier providers ahead (CLI providers first under
+  `providerPriority: 'cli'`). An order that names only providers that are not set up or not allowed counts as none.
+  Unconfigured or cooling-down providers are skipped, and a provider near its rate limit is skipped when `budgetPreempt`
+  is on. `preferFreeOnExhaustion` is still read and changes nothing.
 - **ASK-FR-17**: An ask MUST use one provider chain. It MUST NOT start a second provider in parallel. Failover
   (ASK-FR-16) still walks the next provider after the current one fails or returns nothing.
 - **ASK-FR-18**: After a failover the overlay MUST show a one-shot dismissible chip "Switched from X to Y" (with
@@ -125,7 +127,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-8 | Dust connected, ask not pinned to Dust | the route is chosen | Dust is never the general-chat route | test `resources/metis/src/shared/ask-routing.test.ts` |
 | ASK-AC-9 | Ask pinned to a Dust agent | Dust cannot answer | no cross-provider failover happens | test `resources/metis/src/main/llm/local-routing.test.ts` |
 | ASK-AC-10 | A user failover chain is set | failover is needed | the chain is walked first, unlisted providers after it | test `resources/metis/src/main/provider-fallback-order.contract.test.ts` |
-| ASK-AC-11 | Paid primary ran out of credit, `preferFreeOnExhaustion` on | failover is picked | a free-tier provider is preferred | test `resources/metis/src/main/exhaustion-routing.contract.test.ts` |
+| ASK-AC-11 | No order of the user's own | failover is picked | a connected CLI, then a provider the organisation pays for, then a free-tier provider | test `resources/metis/src/main/llm/failover-order.test.ts` |
 | ASK-AC-12 | Any ask | one chain | no second provider starts | `hedging-intervention-removal.contract.test.ts` |
 | ASK-AC-13 | Private View on | an ask carrying a screenshot arrives | it is refused, audited, and the user told why | test `resources/metis/src/main/screen-ask-replay.contract.test.ts` |
 | ASK-AC-14 | Default settings | a typed question is asked | the locked caveman block at `full` is in the prompt; after "stop caveman" it is not | test `resources/metis/src/main/caveman-ask.contract.test.ts` |

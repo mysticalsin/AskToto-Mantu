@@ -154,7 +154,13 @@ export function buildSystemParts(
   askCaveman?: AskCavemanLevel,
   codingLevel?: string
 ): SystemParts {
-  const untrusted = req.mode === 'suggest' || req.mode === 'summary' || req.mode === 'recap' || req.mode === 'vision'
+  // A question about the screen arrives here as a plain answer with the text of the screen in `screenContext`.
+  const untrusted =
+    req.mode === 'suggest' ||
+    req.mode === 'summary' ||
+    req.mode === 'recap' ||
+    req.mode === 'vision' ||
+    !!req.screenContext
   const guard = untrusted ? INJECTION_GUARD : ''
   // Lead with the injection guard so the security boundary is the FIRST thing the model reads — before any
   // untrusted transcript/screen text further down (the model otherwise reads the hostile text first, then

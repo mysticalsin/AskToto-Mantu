@@ -50,10 +50,9 @@ export interface ProviderDef {
   vision: boolean
   /** Where the user gets a key (shown in the UI). '' = none. */
   keyUrl: string
-  /** Offers a usable free tier (no per-token charge for at least some models). Used ONLY when a paid
-   *  primary runs out of credit/tokens: routing then floats these ahead of other paid providers as the
-   *  "prefer a free backup" policy (index.ts pickFailover, gated on resilience.preferFreeOnExhaustion). It
-   *  never changes the normal first-choice order. Honest, not aspirational: set only where a real free tier
+  /** Offers a usable free tier (no per-token charge for at least some models). These come first among the
+   *  backups when the person wrote no order of their own (main/llm/failover-order.ts). It never changes the
+   *  normal first-choice order. Honest, not aspirational: set only where a real free tier
    *  exists on the run-date. `local` is always free and is handled separately as the on-device floor. */
   freeTier?: boolean
 }

@@ -380,6 +380,10 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - In Relationships, groups shown together have different colours, as long as there are at most ten.
 
 - "Backups & limits" also lists a limit hit in the first seconds after a start.
+- An order of backups you set yourself is followed as you wrote it, also when your company pays for another provider.
+  The switch "Prefer a free backup when a paid provider runs out" is gone, because it changed nothing. Without an order
+  of your own, Métis tries a connected command-line tool, then a provider your company pays for, then free providers,
+  then the cheapest.
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 
@@ -414,8 +418,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - Settings now says what the see-through slider changes (the background, not the text), and the screen choice reads "Whichever screen my mouse is on".
 
 ## Security updates
-Electron 43.10.1, Vite, react-router and streamdown, stricter permissions on files and on the channels between window and
-app, and a [threat model](security/THREAT-MODEL.md).
+Electron 43.10.1, Vite, react-router, streamdown, ws, js-yaml and parse5, stricter permissions on files and on the
+channels between window and app, and a [threat model](security/THREAT-MODEL.md). A question that carries the text of your
+screen starts with the same safety instruction as live suggestions and recaps.
 
 ## Known limits
 - Going back from 2.22 to 2.21 on a Mac: saved chats and the memory stay locked there until 2.22 is back. Nothing is lost.

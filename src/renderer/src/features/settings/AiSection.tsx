@@ -219,7 +219,7 @@ export function AiSection({
 /**
  * Backups & limits: the resilience layer (main/llm/exhaustion.ts + provider-health.ts). Shows any provider
  * currently demoted because it ran out (rate limit / credit / usage-cap) with its reset, and exposes the
- * backup order and the resilience toggles.
+ * backup order and the switch that leaves a provider before it runs out.
  */
 function ResilienceSection({
   settings,
@@ -253,13 +253,6 @@ function ResilienceSection({
         </div>
 
         <FallbackOrderEditor settings={settings} patch={patch} />
-
-        <ToggleRow
-          disabled={settings.managedKeys.includes('resilience')}
-          label="Prefer a free backup when a paid provider runs out"
-          on={settings.resilience.preferFreeOnExhaustion}
-          onChange={(v) => patch({ resilience: { ...settings.resilience, preferFreeOnExhaustion: v } })}
-        />
 
         <ToggleRow
           disabled={settings.managedKeys.includes('resilience')}

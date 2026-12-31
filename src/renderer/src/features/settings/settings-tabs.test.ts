@@ -163,6 +163,7 @@ describe('Settings tabs', () => {
     expect(ai?.keywords).not.toContain('other providers')
     expect(searchSettingsTabs('other providers')).toEqual([])
     expect(searchSettingsTabs('Cloudflare · AI Gateway')).toEqual([])
+    expect(searchSettingsTabs('free backup')).toEqual([])
     for (const tab of TABS) {
       expect(tab.keywords, tab.id).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
     }

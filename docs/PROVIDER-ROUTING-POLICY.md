@@ -14,7 +14,7 @@ Routing is always the API. A stored `routingMode` of `local` or `auto` is read a
 3. **No local model** — Local AI is removed, so no question goes to an on-device model.
 4. **CLI primary** — any connected CLI (`claude-cli` / `codex-cli`, last-clicked first) answers every question (`pickWorkingCliPrimary`, `src/shared/ask-routing.ts`). Independent of `providerPriority`, which only orders failover candidates (`'cli'` sorts CLIs first) when `providerFallbackOrder` is empty.
 5. **Active provider** — with no CLI, an Operator-funded provider when one is advertised (`nextAskRoute`); else `settings.provider` (kept in sync with the head of `providerFallbackOrder`).
-6. **Backup order** — when the first provider cannot answer: the other connected CLI (only with no `providerFallbackOrder`), then an Operator-funded provider, then `failoverOrder` (`src/main/llm/failover-order.ts`): your `providerFallbackOrder` first, otherwise free tiers and then the lowest list price. Capped and cooling providers and usage headroom are taken into account. One provider chain per ask: a slow primary is not raced.
+6. **Backup order** — when the first provider cannot answer (`src/main/llm/failover-order.ts`): your `providerFallbackOrder` as you wrote it, then the other ready providers. Providers in it that are not set up or not allowed are left out, and an order with none left counts as none. Without an order of your own: the other connected CLI, then an Operator-funded provider, then free tiers and then the lowest list price. Capped and cooling providers and usage headroom are taken into account. One provider chain per ask: a slow primary is not raced.
 
 ## Model per question
 
@@ -23,7 +23,7 @@ Each provider has its models listed cheapest first (`src/shared/model-ladder.ts`
 ## UI surfaces
 
 - Settings → **AI → Thinking mode** — Auto, Always think, Fast only
-- Settings → **Backups & limits** — prefer free, budget preempt, fallback order
+- Settings → **Backups & limits** — fallback order, budget preempt
 - Status chip — last failover reason (non-noisy: once per session unless Settings opened)
 
 ## Invariants (contract-tested)
