@@ -272,7 +272,6 @@ export const TABS: SettingsTab[] = [
       'thinking model · hard, coding questions',
       'pick your workspace',
       'thinking agent · hard, coding questions · optional',
-      'prefer a free backup when a paid provider runs out',
       'switch before hitting a limit',
       'speaker identification (beta)',
       'save voiceprints',

@@ -7053,8 +7053,14 @@ function registerIpc(): void {
         // failover line), letting the flow fall through to the reconnect-Dust message instead.
         if (!allowCrossProviderFailover(req)) return null
         const tier = route.tier
-        // MQA-269: a user-authored chain IS the priority; without one the cheapest ready provider goes first.
-        const userOrder = s.providerFallbackOrder.filter((p) => p in PROVIDERS)
+        const setUp = (p: ProviderId): boolean =>
+          (!allowed || allowed.includes(p)) &&
+          (PROVIDERS[p].kind === 'cli'
+            ? !!s.cliConnected[p]
+            : getApiKey(p).length > 0 || operatorFundedProviders().includes(p))
+        // MQA-269: a user-authored chain IS the priority; without one the cheapest ready provider goes first. A chain
+        // of providers that are no longer set up is no chain, as the settings page shows it.
+        const userOrder = s.providerFallbackOrder.filter((p) => p in PROVIDERS && setUp(p))
         const cliFirst = s.providerPriority === 'cli'
         const order = failoverOrder({ userOrder, cliFirst })
         const eligible = (p: ProviderId): boolean => {
@@ -7072,10 +7078,7 @@ function registerIpc(): void {
             return localPrimaryEligibleFor(req, s, tier, allowed)
           }
           return (
-            (!allowed || allowed.includes(p)) &&
-            (PROVIDERS[p].kind === 'cli'
-              ? !!s.cliConnected[p]
-              : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)) &&
+            setUp(p) &&
             // A provider whose endpoint the USER supplies (Custom) is only a
             // candidate once it actually has one. Without this check a
             // key alone would make it eligible and the walk would hand the request to streamOpenAI with no

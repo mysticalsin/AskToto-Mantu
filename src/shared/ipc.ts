@@ -1222,8 +1222,8 @@ export const BaseSettingsSchema = z.object({
   // they can only ever KEEP an ask answerable, never expose more than the user already configured.
   resilience: z
     .object({
-      // No effect: free providers always come first among the backups (llm/failover-order.ts). Kept so that older
-      // settings files and company policies still read.
+      // No effect: llm/failover-order.ts decides which backup comes next, free ones ahead of paid ones. Kept so that
+      // older settings files and company policies still read.
       preferFreeOnExhaustion: z.boolean().default(true),
       // Pre-empt a provider BEFORE it 429s, from the live x-ratelimit-remaining headers it returns on
       // successful responses (main/llm/usage-headroom.ts). Fail-open: no data = the provider stays eligible.

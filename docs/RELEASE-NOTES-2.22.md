@@ -381,8 +381,9 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 
 - "Backups & limits" also lists a limit hit in the first seconds after a start.
 - An order of backups you set yourself is followed as you wrote it, also when your company pays for another provider.
-  The switch "Prefer a free backup when a paid provider runs out" is gone: free providers always come first unless you
-  set an order.
+  The switch "Prefer a free backup when a paid provider runs out" is gone, because it changed nothing. Without an order
+  of your own, Métis tries a connected command-line tool, then a provider your company pays for, then free providers,
+  then the cheapest.
 
 - The buttons of a saved note's file row wrap onto a second line instead of being cut off.
 

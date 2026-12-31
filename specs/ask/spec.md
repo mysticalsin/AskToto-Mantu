@@ -70,8 +70,9 @@ grounded markdown answer from the provider they chose, with honest failover when
 - **ASK-FR-16**: Failover MUST walk the user's `providerFallbackOrder` as it stands, then the unlisted configured
   providers, cheapest first. Without such an order it MUST take a connected CLI, then a provider the organisation pays
   for, then the cheapest ready provider, free-tier providers ahead (CLI providers first under
-  `providerPriority: 'cli'`). Unconfigured or cooling-down providers are skipped, and a provider near its rate limit is
-  skipped when `budgetPreempt` is on. `preferFreeOnExhaustion` is still read and changes nothing.
+  `providerPriority: 'cli'`). An order that names only providers that are not set up or not allowed counts as none.
+  Unconfigured or cooling-down providers are skipped, and a provider near its rate limit is skipped when `budgetPreempt`
+  is on. `preferFreeOnExhaustion` is still read and changes nothing.
 - **ASK-FR-17**: An ask MUST use one provider chain. It MUST NOT start a second provider in parallel. Failover
   (ASK-FR-16) still walks the next provider after the current one fails or returns nothing.
 - **ASK-FR-18**: After a failover the overlay MUST show a one-shot dismissible chip "Switched from X to Y" (with

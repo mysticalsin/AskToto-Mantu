@@ -690,4 +690,8 @@ describe('the backup after a provider that failed', () => {
   it('is what the company pays for when the person wrote no order', () => {
     expect(backupAfter('anthropic', [])).toBe('deepseek')
   })
+
+  it('takes an order of providers that are no longer set up as none', () => {
+    expect(backupAfter('anthropic', ['mistral'])).toBe('deepseek')
+  })
 })
