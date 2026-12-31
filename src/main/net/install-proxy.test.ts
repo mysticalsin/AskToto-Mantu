@@ -12,8 +12,6 @@
  * resolver that settles LATE must still end with the proxy installed — otherwise the deadline would
  * trade a boot stall for a provider outage on exactly the networks this module exists to serve.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { LookupFunction } from 'node:net'
 
@@ -349,19 +347,5 @@ describe('CA-DEFER — the OS trust is off the boot path', () => {
     await jobs[0].job()
     expect(installTrustOffThread).toHaveBeenCalledTimes(2)
     expect(installTrust).not.toHaveBeenCalled()
-  })
-})
-
-describe('2.22.0 Windows first ask — boot order', () => {
-  it('index.ts starts proxy/CA install before the Windows toast and sidecar boot jobs', () => {
-    const source = readFileSync(join(__dirname, '..', 'index.ts'), 'utf8')
-    const ca = source.indexOf('await installProxyAwareFetch(bootWork)')
-    const toast = source.indexOf("bootWork.run('portableToastShortcut'")
-    const reaper = source.indexOf("bootWork.run('runBootSidecarReaper'")
-    expect(ca).toBeGreaterThan(-1)
-    expect(toast).toBeGreaterThan(-1)
-    expect(reaper).toBeGreaterThan(-1)
-    expect(ca).toBeLessThan(toast)
-    expect(ca).toBeLessThan(reaper)
   })
 })

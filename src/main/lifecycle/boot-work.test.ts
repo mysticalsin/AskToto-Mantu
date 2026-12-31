@@ -320,6 +320,18 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     }
   })
 
+  it('starts proxy/CA install before the Windows toast and sidecar boot jobs', () => {
+    const source = indexSource.text
+    const ca = source.indexOf('await installProxyAwareFetch(bootWork)')
+    const toast = source.indexOf("bootWork.run('portableToastShortcut'")
+    const reaper = source.indexOf("bootWork.run('runBootSidecarReaper'")
+    expect(ca).toBeGreaterThan(-1)
+    expect(toast).toBeGreaterThan(-1)
+    expect(reaper).toBeGreaterThan(-1)
+    expect(ca).toBeLessThan(toast)
+    expect(ca).toBeLessThan(reaper)
+  })
+
   it('primes the ASR bundled-status probe only through the boot-work queue', () => {
     expect(bootCallback).toBeDefined()
     const bootText = bootCallback!.getText(indexSource)
