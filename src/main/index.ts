@@ -211,7 +211,7 @@ import {
   resolveRoutingMode
 } from './llm/local-routing'
 import { createAskStepUp } from './llm/ask-step-up'
-import { failoverOrder } from './llm/failover-order'
+import { failoverOrder, nextBackup } from './llm/failover-order'
 import {
   CLI_PROVIDER_IDS,
   isDustChatForbidden,
@@ -7045,7 +7045,7 @@ function registerIpc(): void {
       // Pick the next eligible keyed provider not yet tried — the waterfall target when the primary (e.g.
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
       // fall over to?" before deciding how long to keep retrying a dead primary.
-      const pickFailover = (tried: ProviderId[], preferFree = false): ProviderId | null => {
+      const pickFailover = (tried: ProviderId[]): ProviderId | null => {
         // A request pinned to a specific Dust agent (Spotlight Ref) has NO valid failover target — no other
         // provider hosts that managed agent, so falling over would silently answer from the active generic
         // provider (e.g. Kimi) with a reply that never touched the agent. Returning null here suppresses
@@ -7096,23 +7096,14 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next, unless the person wrote their own order.
-        const cliNext = workingCliOrder({
-          cliConnected: s.cliConnected,
-          lastClickedCli: s.lastClickedCli,
-          allowed
-        }).find((p) => !userOrder.length && eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
-        if (cliNext) return cliNext
-        const fundedNext = operatorFundedProviders().find(
-          (p) =>
-            p in PROVIDERS &&
-            eligible(p as ProviderId) &&
-            !isCoolingDown(p as ProviderId) &&
-            !budgetBlocked(p as ProviderId)
-        )
-        if (fundedNext) return fundedNext as ProviderId
-        // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
-        const healthy = order.find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
+        const healthy = nextBackup({
+          order,
+          ownOrder: userOrder.length > 0,
+          clis: workingCliOrder({ cliConnected: s.cliConnected, lastClickedCli: s.lastClickedCli, allowed }),
+          funded: operatorFundedProviders(),
+          // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
+          ready: (p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p)
+        })
         if (healthy) return healthy
         // MQA-113: the on-device fallback is preferred over a provider that is currently cooling down. The
         // first unhealthy provider is skipped above, but a SECOND (or Nth) simultaneously-cooling cloud
@@ -7132,10 +7123,9 @@ function registerIpc(): void {
         if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
         return null
       }
-      // Next keyed provider when the primary cannot answer. preferFree floats a free-tier
-      // backup ahead after credit or token exhaustion.
-      const failover = (tried: ProviderId[], preferFree = false): boolean => {
-        const next = pickFailover(tried, preferFree)
+      // Next keyed provider when the primary cannot answer. ranOut only names the reason on the chip.
+      const failover = (tried: ProviderId[], ranOut = false): boolean => {
+        const next = pickFailover(tried)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
         // when we actually start a different provider; a no-op return above leaves the notice untouched.
@@ -7145,7 +7135,7 @@ function registerIpc(): void {
             from,
             to: next,
             at: Date.now(),
-            reason: preferFree ? 'exhausted' : 'failover'
+            reason: ranOut ? 'exhausted' : 'failover'
           }
           auditLog('provider.failover', { from, to: next, reason: lastFailoverNotice.reason })
         }
@@ -7482,10 +7472,8 @@ function registerIpc(): void {
             streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
-          // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
-          const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree)) return
+          // Retries exhausted or non-transient: fall over to another provider (pre-token only).
+          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), exhaustion != null)) return
           if (!gotToken && tryOcrScreenFallback()) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.

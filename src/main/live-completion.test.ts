@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThinkStripper } from './llm/think-strip'
+import { PROVIDERS } from '@shared/providers'
 import { classifyExhaustion } from './llm/exhaustion'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker, transientSentence } from './llm/retry'
 import type { StreamHandle, StreamHandlers, StreamOptions } from './llm/shared'
@@ -122,7 +123,7 @@ function setup(
       transcript: 'synthetic transcript',
       history: []
     },
-    s: { mode: 'meeting', contextDocs: {}, resilience: { preferFreeOnExhaustion: true } },
+    s: { mode: 'meeting', contextDocs: {}, resilience: { preferFreeOnExhaustion: false } },
     def: { kind: provider === 'claude-cli' ? 'cli' : 'openai', label: 'Synthetic provider' },
     key: 'synthetic-no-credential',
     viaOperator: false,
@@ -348,13 +349,21 @@ describe('actual live completion outcomes', () => {
     const f = setup({ failoverAvailable: true })
     f.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
     expect(f.failover).toHaveBeenCalledTimes(1)
-    const [tried, preferFree] = f.failover.mock.calls[0] as unknown as [string[], boolean | undefined]
+    const [tried, ranOut] = f.failover.mock.calls[0] as unknown as [string[], boolean | undefined]
     expect(f.failover.mock.calls[0]).toHaveLength(2)
     expect(tried).toEqual(['openai'])
-    expect(!!preferFree).toBe(false)
+    expect(!!ranOut).toBe(false)
     expect(f.events('done')).toHaveLength(0)
     expect(f.events('error')).toHaveLength(0)
     expect(f.qualifying).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['ran out of credit', 'Your credit balance is too low', true],
+    ['does not know the model', '404 model not found', false]
+  ])('moves on from a provider that %s and says which of the two it was', (_, message, ranOut) => {
+    const f = setup({ failoverAvailable: true })
+    f.handlers.onError(message)
+    expect(f.failover).toHaveBeenCalledWith(['openai'], ranOut)
   })
   it.each(['openai', 'local'])('surfaces empty incomplete %s when no permitted backup can answer', (provider) => {
     const f = setup({ provider, failoverAvailable: provider === 'local' })
@@ -626,5 +635,59 @@ describe('the cheap model hands a question over', () => {
     ['a fact-check', { kind: 'factcheck' }]
   ])('no rule for %s', (_, over, thinking) => {
     expect(ask(over, thinking).calls[0].opts.system).toBe('instructions')
+  })
+})
+
+/** The real pickFailover of the ask handler, with keys for Anthropic and OpenAI and a DeepSeek the company pays for. */
+const backupOrder = (await import('./llm/failover-order')) as Record<string, unknown>
+function backupAfter(tried: string, providerFallbackOrder: string[]): string | null {
+  let picker: ts.Expression | undefined
+  const look = (node: ts.Node): void => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'pickFailover') picker = node.initializer
+    ts.forEachChild(node, look)
+  }
+  look(source)
+  if (!picker) throw new Error('Production pickFailover not found')
+  const body = ts.transpileModule(`const pick = ${picker.getText(source)}`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None }
+  }).outputText
+  const no = () => false
+  const scope = {
+    ...backupOrder,
+    PROVIDERS,
+    req: { mode: 'answer' },
+    route: { tier: 'base' },
+    s: { providerFallbackOrder, providerPriority: 'api', cliConnected: {}, resilience: { budgetPreempt: false } },
+    allowed: null,
+    allowCrossProviderFailover: () => true,
+    cappedNotice: () => null,
+    getApiKey: (p: string) => (p === 'anthropic' || p === 'openai' ? 'synthetic-no-credential' : ''),
+    operatorFundedProviders: () => ['deepseek'],
+    workingCliOrder: () => [],
+    resolveModelTier: () => 'synthetic-model',
+    resolveRoutingMode: () => 'api',
+    providerBaseUrl: () => '',
+    isDustChatForbidden: no,
+    requiresUserBaseUrl: no,
+    isBudgetExhausted: no,
+    isCoolingDown: no,
+    localPrimaryEligibleFor: no,
+    localFallbackEligibleFor: no,
+    localAnswerFloorEligibleFor: no
+  }
+  return new Function(...Object.keys(scope), `${body}\nreturn pick(['${tried}'])`)(...Object.values(scope))
+}
+
+describe('the backup after a provider that failed', () => {
+  it('is the next one in the order the person wrote', () => {
+    expect(backupAfter('anthropic', ['anthropic', 'openai'])).toBe('openai')
+  })
+
+  it('is the cheapest ready one once that order is used up', () => {
+    expect(backupAfter('anthropic', ['anthropic'])).toBe('openai')
+  })
+
+  it('is what the company pays for when the person wrote no order', () => {
+    expect(backupAfter('anthropic', [])).toBe('deepseek')
   })
 })
