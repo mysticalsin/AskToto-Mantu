@@ -167,13 +167,13 @@ export const IPC = {
   parakeetEnsure: 'parakeet:ensure',
   parakeetFeed: 'parakeet:feed',
   parakeetProgress: 'parakeet:progress',
-  // Apple Speech (SFSpeechRecognizer, on-device via mac-helper): opt-in third ASR engine, no download progress.
-  appleSpeechFeed: 'apple-speech:feed',
+  appleSpeechFeed: 'apple-speech:feed', // SFSpeechRecognizer on device (mac-helper), opt-in, no download progress.
   whisperTierState: 'whisper-tier:state',
   whisperTierInstall: 'whisper-tier:install',
   whisperTierRemove: 'whisper-tier:remove',
   whisperSherpaFeed: 'whisper-sherpa:feed',
   cohereSherpaFeed: 'cohere-sherpa:feed',
+  tinyAsrFeed: 'tinyasr:feed',
   // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',
@@ -940,8 +940,8 @@ export const BaseSettingsSchema = z.object({
   // connected CLI integration (Claude/Codex) the primary so the user's local subscription is used before
   // any metered API key, and prefers CLI on failover. With no CLI connected, 'cli' behaves like 'api'.
   providerPriority: z.enum(['cli', 'api']).default('api'),
-  /** MQA-269: user-authored failover order. Empty (the default) is EXACTLY today's behaviour — PROVIDERS
-   *  declaration order shaped by providerPriority/preferFree. Non-empty means "try these, in this order,
+  /** MQA-269: user-authored failover order. Empty (the default): a connected CLI, a provider the company pays
+   *  for, then the cheapest ready one (llm/failover-order.ts). Non-empty means "try these, in this order,
    *  first"; providers not listed stay reachable after the chain, because a chain is a preference, not an
    *  allowlist — a user who adds a fourth key later must not silently lose failover to it. Ids are
    *  filtered through PROVIDERS at read time so a registry edit can never crash a stale profile. */
@@ -1127,7 +1127,7 @@ export const BaseSettingsSchema = z.object({
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
-  asrEngine: z.enum(['whisper', 'parakeet', 'apple', 'cohere']).default('parakeet'),
+  asrEngine: z.enum(['whisper', 'parakeet', 'apple', 'cohere', 'tinyasr']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
@@ -1222,9 +1222,8 @@ export const BaseSettingsSchema = z.object({
   // they can only ever KEEP an ask answerable, never expose more than the user already configured.
   resilience: z
     .object({
-      // When a PAID primary is exhausted (429/credit/usage-cap), float providers with a free tier
-      // (providers.ts freeTier) — and the on-device model — ahead of other paid providers as the backup.
-      // Never changes the first-choice order; only the order of rescue after an exhaustion.
+      // No effect: llm/failover-order.ts decides which backup comes next, free ones ahead of paid ones. Kept so that
+      // older settings files and company policies still read.
       preferFreeOnExhaustion: z.boolean().default(true),
       // Pre-empt a provider BEFORE it 429s, from the live x-ratelimit-remaining headers it returns on
       // successful responses (main/llm/usage-headroom.ts). Fail-open: no data = the provider stays eligible.

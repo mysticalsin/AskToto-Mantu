@@ -40,7 +40,7 @@ Any setting below can be given a default in the file, and locked with `locked`. 
 | `customBaseUrl` | `""` | Address of an OpenAI-compatible endpoint. https only. |
 | `thinkingMode` | `"auto"` | `auto` picks the level per question, `always` the strongest, `never` the lightest. |
 | `routingMode` | `"api"` | Always the API. Other stored values are read as `api`. |
-| `resilience` | both on | What to do when a provider runs out of quota. |
+| `resilience` | both on | `budgetPreempt`: leave a provider that is about to hit its limit. `preferFreeOnExhaustion` is still read and changes nothing. |
 | `temperature` | `0.4` | Answer randomness, 0 to 1. |
 | `askFollowUpMemory` | `true` | Follow-up questions remember earlier ones. |
 | `askSaveConversations` | `false` | Keep chats and typed text across restarts. |
@@ -117,7 +117,7 @@ Any setting below can be given a default in the file, and locked with `locked`. 
 
 | Key | Default | Effect |
 |---|---|---|
-| `asrEngine` | `"parakeet"` | On-device speech engine. On a new profile with more than 8 GB the app may pick `whisper`. |
+| `asrEngine` | `"parakeet"` | On-device speech engine: `parakeet`, `whisper`, `cohere`, `tinyasr` or `apple` (macOS). On a new profile the app picks one by memory, processor and language ([which one](design/SPEECH-MODEL-CHOICE.md)); a managed value wins. |
 | `asrQuality` | `"best"` | `best` or `fast`. |
 | `asrLanguage` | `"auto"` | Spoken language, or `auto`. |
 | `asrCorrections` | `[]` | Words to always correct. |

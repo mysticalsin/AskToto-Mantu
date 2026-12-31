@@ -1,9 +1,9 @@
 import { configureMemoryPartitions } from './memory-access'
 import {
   createMemoryPartitions,
+  type MainMemoryPartitions,
   type MemoryIdentity,
   type MemoryPartitionChange,
-  type MemoryPartitions,
   type MemoryPartitionsDeps
 } from './memory-partitions'
 import type { LedgerIo } from './partition-ledger'
@@ -75,7 +75,7 @@ export function memoryIdentitySource(
 }
 
 /** Creates the partitions, makes them the process-wide memory authority and wires the reset of what they scope. */
-export function bootMemoryPartitions(deps: MemoryPartitionBootDeps): MemoryPartitions {
+export function bootMemoryPartitions(deps: MemoryPartitionBootDeps): MainMemoryPartitions {
   const partitions = createMemoryPartitions({
     source: { identity: memoryIdentitySource(deps), settle: deps.settleIdentity },
     ledger: deps.ledger,

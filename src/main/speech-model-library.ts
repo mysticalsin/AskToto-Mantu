@@ -46,6 +46,8 @@ export interface SpeechModelLibraryDeps {
   pc: () => SpeechPcFacts
   osLocale: () => string | null
   speed: () => Promise<SpeechSpeed | null>
+  /** False for a model whose engine cannot run on this computer: meetings then run on Whisper. */
+  runnable?: (row: SpeechModelRow) => Promise<boolean>
   /** Null for Parakeet, which has its own pack. */
   tier: (row: SpeechModelRow) => SpeechModelTier | null
   /** Progress or failure of a download the app started by itself. */
@@ -75,6 +77,9 @@ async function installed(tier: SpeechModelTier, id: SpeechModelId): Promise<bool
 
 interface SpeechModelJob {
   stop: AbortController
+  /** The files this job fetches, and whether another set was asked for while it ran. */
+  files: string
+  again: boolean
   progress: number
   done?: Promise<unknown>
 }
@@ -113,7 +118,9 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     const { asrEngine, asrLanguage } = deps.settings()
     const chosen = await loaded(asrEngine)
     // What a meeting would run: none under cloud speech, Whisper for a language Parakeet lacks.
-    const live = liveEngineForLanguage(asrEngine, asrLanguage)
+    const dead = await Promise.all(SPEECH_MODELS.map(async (row) => (await deps.runnable?.(row)) === false))
+    const wanted = liveEngineForLanguage(asrEngine, asrLanguage)
+    const live = SPEECH_MODELS.some((row, index) => dead[index] && row.engine === wanted) ? 'whisper' : wanted
     const cloud = resolveSpeechSlot(deps.settings()) === 'cloud'
     const inUse = cloud ? undefined : live === asrEngine ? chosen : await loaded(live)
     const pack = await deps.parakeet.state()
@@ -143,12 +150,15 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
       return {
         id: row.id,
         label: row.label,
-        downloadBytes: row.downloadBytes,
+        // TinyASR's files depend on the meeting language, so its size does too.
+        downloadBytes:
+          row.engine === 'tinyasr' && tier ? tier.files.reduce((sum, file) => sum + file.bytes, 0) : row.downloadBytes,
         languages: row.languages,
         state,
         progress: progress ?? 0,
         picked: row.id === picked,
-        problem: speechModelProblems(row, input)[0],
+        problem: dead[index] ? 'component' : speechModelProblems(row, input)[0],
+        ...(dead[index] && !cloud && row.engine === wanted ? { whisperStandsIn: true } : {}),
         ...(error ? { error } : {}),
         ...(parakeet?.update ? { update: true } : {})
       }
@@ -161,8 +171,11 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     failed.delete(row.id)
     const tier = deps.tier(row)
     if (!tier) return deps.parakeet.download()
-    if (running.has(row.id)) return
-    const job: SpeechModelJob = { stop: new AbortController(), progress: 0 }
+    const files = tier.files.map((file) => file.filename).join()
+    const current = running.get(row.id)
+    // TinyASR's files follow the meeting language: a second set is fetched after the first.
+    if (current) return void (current.again ||= current.files !== files)
+    const job: SpeechModelJob = { stop: new AbortController(), files, again: false, progress: 0 }
     running.set(row.id, job)
     job.done = fetchModel(row, tier, job)
       .then(() => deps.changed())
@@ -171,7 +184,12 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
           failed.set(row.id, error instanceof Error ? error.message.slice(0, 200) : 'Try again')
         }
       })
-      .finally(() => running.delete(row.id))
+      .finally(() => {
+        running.delete(row.id)
+        if (!job.again || job.stop.signal.aborted) return undefined
+        download(row)
+        return running.get(row.id)?.done
+      })
   }
 
   async function fetchModel(row: SpeechModelRow, tier: SpeechModelTier, job: SpeechModelJob): Promise<void> {
@@ -250,6 +268,8 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     const locked = deps.lockedEngine()
     if (locked && row.engine !== locked) return
     const tier = deps.tier(row)
+    // Nothing is fetched or selected for a model that cannot run here.
+    if ((action === 'download' || action === 'use') && (await deps.runnable?.(row)) === false) return
     if (action === 'download') return download(row)
     if (action === 'remove') return remove(row)
     if (action === 'cancel') {

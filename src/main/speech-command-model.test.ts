@@ -9,6 +9,7 @@ describe('which model dictation and voice commands use', () => {
   it('uses the live model on a weak PC, so no second model is loaded', () => {
     expect(commandsUseLiveModel('cohere', weak, true)).toBe(true)
     expect(commandsUseLiveModel('whisper', weak, true)).toBe(true)
+    expect(commandsUseLiveModel('tinyasr', weak, true)).toBe(true)
   })
 
   it('keeps Parakeet on a strong PC that has it, and when Parakeet is the live model', () => {

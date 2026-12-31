@@ -1,13 +1,18 @@
 /**
- * Native save and message dialogs for Meetings export.
+ * Native questions and save panels of the app itself.
  *
- * The overlay is click-through, content-protected and always on top. A sheet attached to it never
- * appears, and the dialog promise never settles, so Export stays on "Exporting…". On a Mac the dialog
- * is a plain window. Windows may keep a large visible owner. The focused window steps down while the
- * dialog is open, then returns to the screen-saver level.
+ * On a Mac each hangs on a small window of its own; windows/question-host-window.ts says why. Elsewhere a large visible
+ * window may own it, and the focused one steps down while it is open, then returns to the screen-saver level.
  */
 import { app, BrowserWindow, dialog } from 'electron'
-import type { MessageBoxOptions, MessageBoxReturnValue, SaveDialogOptions, SaveDialogReturnValue } from 'electron'
+import type {
+  BaseWindow,
+  MessageBoxOptions,
+  MessageBoxReturnValue,
+  SaveDialogOptions,
+  SaveDialogReturnValue
+} from 'electron'
+import { withQuestionHost } from '../windows/question-host-window'
 
 export interface OverlayDialogWindow {
   isDestroyed(): boolean
@@ -21,25 +26,27 @@ export interface OverlayDialogWindow {
 const MIN_SHEET_WIDTH = 400
 const MIN_SHEET_HEIGHT = 300
 
-/** A Mac sheet on the overlay never shows. Other platforms need a window the person can see. */
-export function overlayDialogParent<W extends OverlayDialogWindow>(
-  focused: W | null,
-  platform: NodeJS.Platform
-): W | null {
-  if (platform === 'darwin') return null
+/** Only a window the person can see, large enough for the dialog. */
+export function overlayDialogParent<W extends OverlayDialogWindow>(focused: W | null): W | null {
   if (!focused || focused.isDestroyed() || !focused.isVisible() || focused.isMinimized()) return null
   const { width, height } = focused.getBounds()
   if (width < MIN_SHEET_WIDTH || height < MIN_SHEET_HEIGHT) return null
   return focused
 }
 
+function focusQuietly(focusApp: () => void): void {
+  try {
+    focusApp()
+  } catch {
+    /* focusing is a nicety; the dialog still opens */
+  }
+}
+
 export async function presentOverlayDialog<W extends OverlayDialogWindow, T>(input: {
   focused: W | null
-  platform?: NodeJS.Platform
   focusApp: () => void
   run: (parent: W | null) => Promise<T>
 }): Promise<T> {
-  const platform = input.platform ?? process.platform
   const win = input.focused
   let stepped: W | null = null
   try {
@@ -50,13 +57,9 @@ export async function presentOverlayDialog<W extends OverlayDialogWindow, T>(inp
   } catch {
     /* this window stays; the dialog still opens */
   }
+  focusQuietly(input.focusApp)
   try {
-    input.focusApp()
-  } catch {
-    /* focusing is a nicety; the dialog still opens */
-  }
-  try {
-    return await input.run(overlayDialogParent(win, platform))
+    return await input.run(overlayDialogParent(win))
   } finally {
     try {
       if (stepped && !stepped.isDestroyed()) stepped.setAlwaysOnTop(true, 'screen-saver')
@@ -66,28 +69,32 @@ export async function presentOverlayDialog<W extends OverlayDialogWindow, T>(inp
   }
 }
 
-/** Save dialog for an export. Never a sheet on the Mac overlay. */
+/** In front of everything of Métis, also when another app is the active one. */
+function present<T>(platform: NodeJS.Platform, run: (parent: BaseWindow | null) => Promise<T>): Promise<T> {
+  const focusApp = (): void => app.focus({ steal: true })
+  if (platform !== 'darwin') return presentOverlayDialog({ focused: BrowserWindow.getFocusedWindow(), focusApp, run })
+  return withQuestionHost((host) => {
+    focusQuietly(focusApp)
+    return run(host)
+  })
+}
+
+/** Save dialog for an export. */
 export function showOverlaySaveDialog(
   options: SaveDialogOptions,
   platform: NodeJS.Platform = process.platform
 ): Promise<SaveDialogReturnValue> {
-  return presentOverlayDialog({
-    focused: BrowserWindow.getFocusedWindow(),
-    platform,
-    focusApp: () => app.focus({ steal: true }),
-    run: (parent) => (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options))
-  })
+  return present(platform, (parent) =>
+    parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options)
+  )
 }
 
-/** Confirm box that follows the save dialog. Same window rules, so it cannot hang the spinner. */
+/** A question or a notice. */
 export function showOverlayMessageBox(
   options: MessageBoxOptions,
   platform: NodeJS.Platform = process.platform
 ): Promise<MessageBoxReturnValue> {
-  return presentOverlayDialog({
-    focused: BrowserWindow.getFocusedWindow(),
-    platform,
-    focusApp: () => app.focus({ steal: true }),
-    run: (parent) => (parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options))
-  })
+  return present(platform, (parent) =>
+    parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options)
+  )
 }

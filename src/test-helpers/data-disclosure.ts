@@ -205,16 +205,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     id: 'user-memory',
     kind: 'personal',
     title: 'Memory and dictation',
-    reads:
-      'Facts you ask Métis to remember, your dictation history, personal dictionary, interrupted clip recovery, and local voice insights.',
+    reads: 'Facts you ask Métis to remember, your dictation history, personal dictionary, and local voice insights.',
     storedAt: 'Métis app data on this Mac, sealed separately for each signed-in owner.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: 'Remembered items stay until you delete them. Dictation history: not yet stated.',
     howToDelete:
-      'Delete items in Settings › Privacy. Erase in Settings › Meetings › Your data clears dictation history, clips, insights, and dictionary.',
-    userDataEntries: ['user-memory', 'dictation-memory', 'dictation-recovery', 'dictation-insights'],
+      'Delete items in Settings › Privacy. Erase in Settings › Meetings › Your data clears dictation history, insights, and dictionary.',
+    userDataEntries: ['user-memory', 'dictation-memory', 'dictation-insights'],
     evidence: [
       'src/main/lifecycle/user-memory-wiring',
       'src/main/features/dictation/dictation-memory',
@@ -624,6 +623,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'voxtral-audio',
       'whisper-sherpa',
       'cohere-sherpa',
+      'tinyasr',
       'managed-node',
       'managed-cli',
       'vcredist',
@@ -634,6 +634,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'speech-speed.json'
     ],
     evidence: [
+      'src/shared/tinyasr-packs',
       'src/main/speech-pack-bootstrap',
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',

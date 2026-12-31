@@ -1,4 +1,5 @@
-import { app, net, Notification, type BrowserWindow } from 'electron'
+import { app, Notification, type BrowserWindow } from 'electron'
+import { appFetch } from './net/app-request'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateBusyReason, UpdateInstallResult, UpdateLifecycleState } from '@shared/update-lifecycle'
@@ -228,9 +229,8 @@ export function parseLatestRelease(payload: unknown, current: string): UpdateChe
   }
 }
 
-/** One on-demand check against the public releases feed. Never throws — every failure comes back as a
- *  short human-readable `error` for the Settings row. Uses Electron's net.fetch (honors the system
- *  proxy/PAC; plain fetch() in the main process does not — the exact bug behind commit 2a565de). */
+/** One on-demand check against the public releases feed. Never throws: every failure is a short `error` for Settings.
+ *  Goes through appFetch, which honors the system proxy/PAC; plain fetch() in main does not (commit 2a565de). */
 let currentGetWin: (() => BrowserWindow | null) | null = null
 
 export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
@@ -247,7 +247,7 @@ export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS)
   try {
-    const resp = await net.fetch(RELEASES_API, {
+    const resp = await appFetch(RELEASES_API, {
       headers: { Accept: 'application/vnd.github+json' },
       signal: ctrl.signal
     })

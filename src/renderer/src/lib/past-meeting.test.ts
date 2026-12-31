@@ -45,6 +45,9 @@ describe('past meeting snapshot markers (Q07)', () => {
 
   it('a saved edit marks the notes edited', () => {
     expect(withEditedRecap({ ...meeting, recapEdited: false }, 'Mine').recapEdited).toBe(true)
+    // A speaker rename writes the notes without editing them, and keeps an earlier edit marked.
+    expect(withEditedRecap({ ...meeting, recapEdited: false }, 'Renamed', false).recapEdited).toBeFalsy()
+    expect(withEditedRecap({ ...meeting, recapEdited: true }, 'Renamed', false).recapEdited).toBe(true)
   })
 
   it('a generation clears the flag, but a failed run that wrote the edited text back keeps it', () => {

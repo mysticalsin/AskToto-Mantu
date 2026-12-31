@@ -14,6 +14,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from 'node:net'
 import { isNetworkFailure } from '@shared/bundle-response'
 import { app, net } from 'electron'
+import { appFetch } from '../net/app-request'
 import { mcpEndpointError, redactConnectorToken } from '@shared/brain-connectors'
 import {
   PIPEDREAM_MAX_APPS,
@@ -171,8 +172,7 @@ export function serializePipedreamOAuthCredential(cred: PipedreamOAuthCredential
 function defaultFetchImpl(): typeof fetch {
   try {
     if (typeof app?.isReady === 'function' && app.isReady() && typeof net?.fetch === 'function') {
-      return (input, init) =>
-        net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1])
+      return (input, init) => appFetch(input as Parameters<typeof appFetch>[0], init as Parameters<typeof appFetch>[1])
     }
   } catch {
     // Unit tests without a booted Electron app fall back to global fetch.

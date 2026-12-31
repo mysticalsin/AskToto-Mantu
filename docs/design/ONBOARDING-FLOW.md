@@ -54,6 +54,9 @@ the owner: right after the demo of how it works, ask where it lives, then jump i
 hero → problem → reveal → appearance → setup → personalize → [license if enabled] → ready
 ```
 
+Whenever a step sends the person to System Settings, or raises a Mac prompt that offers to (the screen permission), the
+full-screen set-up first becomes a normal window that is not on top. It does not come back in front by itself.
+
 | helper | lands on |
 | --- | --- |
 | `sceneAfterReveal()` | `appearance` |
@@ -73,6 +76,9 @@ lands on `interview`, and `sceneAfterInterview(license)` lands on `license` or `
 `interview`. There is No Skip. A replay from Settings is different: set-up was finished once, so every step shows
 "Back to Métis", which keeps it finished and returns to the app. Where sign-in is required and nobody is signed in,
 the button is not shown, because nothing can be saved then.
+
+The interview's words speak of the answers only ("Saving your answers.", "Your answers are saved"): it still makes
+three assistants, but no screen shows or uses them, so the set-up does not promise any.
 
 ## Component notes (moved from `OnboardingExperience.tsx`, G56)
 

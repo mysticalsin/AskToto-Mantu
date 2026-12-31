@@ -10,25 +10,29 @@ export interface SignedOutEraseAuditLine {
 
 const SIGNED_OUT_WHY = 'You are signed out.'
 
+const ORGANISATION_LINE = 'Records your organisation keeps are handled by your organisation, not by this erase.'
+
 /** Asked before anything happens. Present tense: the erase has not run. */
 const SIGNED_OUT_PROMPT = [
   "Nothing will be erased while you're signed out.",
-  'Meetings, notes, memory, assistants and caches on this device stay until you sign in.',
-  'Records your organisation keeps are handled by your organisation, not by this erase.'
-].join(' ')
+  'Meetings, notes, memory, assistants and caches on this device stay until you sign in.'
+]
 
 /** Shown after the sheet is cancelled or dismissed. Past tense for this device. Organisation records are not this erase. */
 const SIGNED_OUT_RESULT = [
   'Nothing was erased.',
-  'Meetings, notes, memory, assistants and caches on this device stayed.',
-  'Records your organisation keeps are handled by your organisation, not by this erase.'
-].join(' ')
+  'Meetings, notes, memory, assistants and caches on this device stayed.'
+]
+
+/** A computer that reports to no organisation is told nothing about one. */
+const sentences = (lines: readonly string[], organisation: boolean): string =>
+  (organisation ? [...lines, ORGANISATION_LINE] : lines).join(' ')
 
 /**
  * What a signed-out erase did. Nothing is removed. The summary is the result line after the sheet closes,
  * not the question on the sheet.
  */
-export function signedOutEraseAudit(): {
+export function signedOutEraseAudit(organisation = true): {
   readonly lines: readonly SignedOutEraseAuditLine[]
   readonly summary: string
 } {
@@ -38,20 +42,24 @@ export function signedOutEraseAudit(): {
       outcome: 'kept',
       why: SIGNED_OUT_WHY
     },
-    {
-      what: 'Records your organisation keeps',
-      outcome: 'external',
-      why: 'Your organisation handles these. This erase does not.'
-    }
+    ...(organisation
+      ? [
+          {
+            what: 'Records your organisation keeps',
+            outcome: 'external' as const,
+            why: 'Your organisation handles these. This erase does not.'
+          }
+        ]
+      : [])
   ]
-  return { lines, summary: SIGNED_OUT_RESULT }
+  return { lines, summary: sentences(SIGNED_OUT_RESULT, organisation) }
 }
 
 /** The confirm sheet for a signed-out erase. Sign in is not destructive: it does not delete anything. */
-export function signedOutEraseConfirmation(): ConfirmActionInput {
+export function signedOutEraseConfirmation(organisation = true): ConfirmActionInput {
   return {
     title: 'Sign in to erase?',
-    message: SIGNED_OUT_PROMPT,
+    message: sentences(SIGNED_OUT_PROMPT, organisation),
     confirmLabel: 'Sign in'
   }
 }

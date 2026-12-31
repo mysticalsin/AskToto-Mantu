@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { MemoryScopeSchema, type MemoryScope } from '@shared/contracts/memory-partition'
+import { renameWhenFree } from '../infra/storage/durable-write'
 
 /**
  * The partition ledger (Métis 2.12 G19): which verified owner adopted the single-owner data that earlier builds
@@ -108,7 +109,7 @@ export function fileLedgerIo(userDataDir: string): LedgerIo {
       await mkdir(dir, { recursive: true, mode: 0o700 })
       const tmp = `${path}.tmp`
       await writeFile(tmp, text, { mode: 0o600 })
-      await rename(tmp, path)
+      await renameWhenFree(tmp, path)
     }
   }
 }

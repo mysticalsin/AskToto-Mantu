@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { connect, overlayTarget } from './lib/cdp.mjs'
+import { crashCounter } from './lib/crash-count.mjs'
 import { allowNoSsoOnRunner } from './lib/managed-config.mjs'
 import { busiest, sampleWindows } from './lib/windows-host.mjs'
 import profiler from './weak-pc/profile.cjs'
@@ -57,10 +58,37 @@ export function overLimit(metrics) {
   })
 }
 
-export function hardFaults({ started, crashed, limits, savedText, wordsLost }) {
+/** What a new weak PC downloads: TinyASR for English and French (src/shared/tinyasr-packs.ts). */
+export const TINYASR_FILES = {
+  'en-es-it-pt.tzf.gz': 32_201_841,
+  'fr-de.tzf.gz': 32_274_593,
+  'silero_vad.onnx.gz': 1_936_861,
+  'tinylid.bin.gz': 3_877_996
+}
+
+/** The folders of the profile the app downloads speech models into. */
+export const SPEECH_FOLDERS = ['tinyasr', 'whisper-sherpa', 'cohere-sherpa', 'speech-packs']
+
+/** A weak PC gets TinyASR, runs it, and downloads no second speech model. `bytes`: what each folder holds; `files`:
+ *  the size of each file of tinyasr/tinyasr-v1. */
+export function speechModelProblem({ asrEngine, ran, bytes, files }) {
+  if (asrEngine !== 'tinyasr') return `a new weak PC did not get TinyASR but ${asrEngine}`
+  if (ran !== 'tinyasr') return `the meeting did not run on TinyASR alone: ${ran}`
+  const wrong = Object.entries(TINYASR_FILES).filter(([name, size]) => files[name] !== size)
+  if (wrong.length) return `TinyASR files missing or of another size: ${wrong.map(([name]) => name).join(', ')}`
+  const extra = Object.keys(files).filter((name) => name.endsWith('.gz') && !(name in TINYASR_FILES))
+  if (extra.length) return `TinyASR files a weak PC has no use for: ${extra.join(', ')}`
+  // A marker file is a few bytes; no speech model is under a megabyte.
+  const second = SPEECH_FOLDERS.filter((folder) => folder !== 'tinyasr' && bytes[folder] > 1_000_000)
+  return second.length ? `a second speech model was downloaded: ${second.join(', ')}` : null
+}
+
+export function hardFaults({ started, crashed, crashes, limits, savedText, wordsLost, model }) {
   if (!started) return ['the app did not start']
   const faults = []
+  if (model) faults.push(model)
   if (crashed) faults.push(`crash: ${crashed}`)
+  if (crashes) faults.push(`crashes on the way: ${crashes}`)
   if (limits) faults.push(`the weak-PC limits did not reach the app: ${limits}`)
   if (!savedText?.trim()) faults.push('no text was saved from the microphone')
   else if (wordsLost > 0) faults.push(`${wordsLost} words lost`)
@@ -144,14 +172,20 @@ export function decodeSummary(rows) {
   }
 }
 
+/** How each engine a weak PC can get says that its model is there. */
+const OWN_MODEL_STATE = {
+  whisper: 'window.toto.whisperTierState()',
+  tinyasr: `window.toto.speechModels().then(({ cards }) => { const card = cards.find((c) => c.id === 'tinyasr-v1'); return { ready: ['ready', 'selected', 'in-use'].includes(card?.state), error: card?.error } })`
+}
+
 /** A meeting that starts before the PC's own speech model is there runs on the one a full installer carries, with other
  *  figures. So the measurement waits for the model a person's PC has from its second minute on. */
-export async function waitForOwnModel(page, app, limitMs = 180_000) {
+export async function waitForOwnModel(page, app, limitMs = 180_000, engine = 'whisper') {
   const from = Date.now()
   let state = null
   while (!state?.ready && !app.exited() && Date.now() - from < limitMs) {
     if (state) await sleep(500)
-    state = (await page.evaluate('window.toto.whisperTierState()').catch(() => null)) ?? {}
+    state = (await page.evaluate(OWN_MODEL_STATE[engine]).catch(() => null)) ?? {}
   }
   const seconds = Math.round((Date.now() - from) / 100) / 10
   return { ready: !!state?.ready, seconds, ...(state?.error ? { error: state.error } : {}) }
@@ -220,6 +254,11 @@ function folderBytes(path) {
   return readdirSync(path).reduce((sum, name) => sum + folderBytes(join(path, name)), 0)
 }
 
+function fileSizes(folder) {
+  if (!existsSync(folder)) return {}
+  return Object.fromEntries(readdirSync(folder).map((name) => [name, folderBytes(join(folder, name))]))
+}
+
 const BAR = `[...document.querySelectorAll('button')].find((b) => /^Start listening/.test(b.getAttribute('aria-label') || b.title || b.textContent.trim()))`
 const byLabel = (label) => `document.querySelector('[aria-label="${label}"]')`
 const TRANSCRIPT = `document.body.innerText.split('TRANSCRIPT')[1]?.split('Capture screen')[0] ?? ''`
@@ -262,6 +301,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
   const speech = loadSpeech(repoRoot)
   const wavPath = join(profile, 'speech.wav')
   writeFileSync(wavPath, speech.wav)
+  const crashes = crashCounter({ exe, profile })
 
   const metrics = {}
   const notes = []
@@ -295,7 +335,8 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       }
       if (app.exited()) facts.crashed = `the main process exited during ${name} (code ${app.seen().exitCode})`
       page?.close()
-      await app.stop()
+      const running = !app.exited()
+      if ((await app.stop()) === 'killed' && running) crashes.endedByCheck()
       const { peakBytes } = app.seen()
       if (peakBytes) details.peakCommittedBytes = Math.max(details.peakCommittedBytes ?? 0, peakBytes)
     }
@@ -310,14 +351,15 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     facts.limits = mainSawShim ? limitsProblem(probe, LIMITS.affinity) : 'the shim did not run in the app'
     details.probe = probe
     details.asrEngine = await page.evaluate('window.toto.getSettings().then((s) => s.asrEngine)')
-    // Whisper is what the app gives a weak PC. With another engine this model would never come.
-    if (details.asrEngine === 'whisper') {
-      const own = (details.ownModel = await waitForOwnModel(page, app))
+    // TinyASR is what the app gives a weak PC, Whisper for a language TinyASR was not measured on. With another
+    // engine no model of its own would come.
+    if (details.asrEngine in OWN_MODEL_STATE) {
+      const own = (details.ownModel = await waitForOwnModel(page, app, undefined, details.asrEngine))
       if (!own.ready)
         note(`the PC's own speech model was not there at Start, ${own.seconds} s waited ${own.error ?? ''}`)
     }
     await sleep(5000)
-    const downloads = () => folderBytes(join(profile, 'whisper-sherpa'))
+    const downloads = () => SPEECH_FOLDERS.reduce((sum, folder) => sum + folderBytes(join(profile, folder)), 0)
     details.speechBytesDownloadedAtStart = downloads()
 
     await page.evaluate(FREEZE_PROBE)
@@ -399,6 +441,10 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
       secondsAfterStart: Math.round((freeze[`${longest}At`] - startedAt) / 100) / 10
     }
     details.speechBytesDownloadedAtStop = downloads()
+    details.speechFolderBytes = Object.fromEntries(
+      SPEECH_FOLDERS.map((folder) => [folder, folderBytes(join(profile, folder))])
+    )
+    details.tinyAsrFiles = fileSizes(join(profile, 'tinyasr', 'tinyasr-v1'))
   }
 
   /** The busiest functions of the page over ten seconds. */
@@ -481,6 +527,14 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     details.decode = decodeSummary(live)
     details.secondListen = decodeSummary(later)
     metrics.W1 = decodeMetric(live, speech.speechSeconds)
+    if (details.speechFolderBytes) {
+      facts.model = speechModelProblem({
+        asrEngine: details.asrEngine,
+        ran: details.decode.engine,
+        bytes: details.speechFolderBytes,
+        files: details.tinyAsrFiles
+      })
+    }
     if (details.freezeMs) {
       const { endedAt, secondsAfterStart } = details.freezeMs
       const names = namesOfFreeze(details.profiles, endedAt, metrics.W6.value)
@@ -500,6 +554,15 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     const audit = existsSync(auditLog) ? readFileSync(auditLog, 'utf8') : ''
     const fatal = audit.split('\n').find((line) => line.includes('"app.crash"') && /"fatal"\s*:\s*true/.test(line))
     if (fatal) facts.crashed ??= `the app logged a fatal crash: ${fatal.slice(0, 200)}`
+
+    let found
+    try {
+      found = crashes.count()
+    } catch (error) {
+      found = { pass: false, detail: `could not be counted: ${String(error.message).slice(0, 300)}` }
+    }
+    note(`crashes: ${found.detail}`)
+    if (!found.pass) facts.crashes = found.detail
   } finally {
     try {
       removeConfig()

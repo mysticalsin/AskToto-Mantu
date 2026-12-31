@@ -12,6 +12,7 @@ import {
   COHERE_SUPPORTED_LANGUAGES
 } from './cohere-device-tier'
 import { PARAKEET_LANGUAGES } from './parakeet-languages'
+import { TINYASR_LANGUAGES, tinyAsrFilesFor } from './tinyasr-packs'
 import {
   WHISPER_DEVICE_TIERS,
   WHISPER_TIER_SMALL_MIN_AVAIL_BYTES,
@@ -25,7 +26,7 @@ import {
   whisperIsoLanguageCode
 } from './whisper-device-tier'
 
-export type SpeechModelEngine = 'whisper' | 'cohere' | 'parakeet'
+export type SpeechModelEngine = 'whisper' | 'cohere' | 'parakeet' | 'tinyasr'
 
 export type SpeechModelId =
   | 'whisper-base'
@@ -33,6 +34,7 @@ export type SpeechModelId =
   | 'whisper-turbo'
   | 'cohere-transcribe-2-nano'
   | 'parakeet-v3'
+  | 'tinyasr-v1'
 
 export interface SpeechModelRow {
   readonly id: SpeechModelId
@@ -60,6 +62,8 @@ export interface SpeechModelRow {
 const PARAKEET_PACK_BYTES = 671_607_391
 const PARAKEET_MIN_CORES = 6
 const PARAKEET_MIN_RAM_GB = 16
+/** What 'auto' downloads on an English or French computer. */
+const TINYASR_DOWNLOAD_BYTES = tinyAsrFilesFor('auto', 'en').reduce((sum, file) => sum + file.bytes, 0)
 
 export const SPEECH_MODELS: readonly SpeechModelRow[] = [
   {
@@ -75,6 +79,21 @@ export const SPEECH_MODELS: readonly SpeechModelRow[] = [
     detectsLanguage: true,
     quality: 1,
     costVsBase: 1
+  },
+  {
+    id: 'tinyasr-v1',
+    engine: 'tinyasr',
+    label: 'TinyASR',
+    downloadBytes: TINYASR_DOWNLOAD_BYTES,
+    minRamGB: 0,
+    minCores: 1,
+    minFreeMemoryBytes: 0,
+    minFreeDiskBytes: TINYASR_DOWNLOAD_BYTES,
+    languages: TINYASR_LANGUAGES,
+    detectsLanguage: true,
+    autoLanguages: ['en', 'fr'],
+    quality: 2,
+    costVsBase: 0.23
   },
   {
     id: 'whisper-small',

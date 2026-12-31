@@ -133,7 +133,9 @@ export function importReport({ engine, job, meeting, fixture, observed, afterSeq
         sequence: request.sequence,
         pcmBytes: request.pcmBytes ?? null,
         // Which model the request named, never its paths: a Whisper import can also run Parakeet language probes.
-        ...(request.files ? { model: request.files.kind === 'whisper' ? 'whisper-sherpa' : 'parakeet' } : {}),
+        ...(request.files
+          ? { model: request.files.kind === 'whisper' ? 'whisper-sherpa' : (request.files.kind ?? 'parakeet') }
+          : {}),
         ...(request.error
           ? { outcome: 'error', error: request.error }
           : request.complete

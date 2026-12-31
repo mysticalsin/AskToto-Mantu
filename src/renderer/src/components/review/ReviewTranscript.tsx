@@ -149,6 +149,7 @@ export function ReviewTranscript({
       passage={passage}
       file={savedFile}
       renameFile={renameFile}
+      startedAt={startedAt ?? undefined}
     />
   )
   return (
@@ -264,14 +265,17 @@ export function TranscriptDisclosure({
   divider = null,
   passage,
   file,
-  renameFile
+  renameFile,
+  startedAt
 }: TranscriptProps & {
   divider?: { index: number; at: number } | null
   passage?: number | null
   file?: string | null
   renameFile?: string | null
+  startedAt?: number
 }): JSX.Element {
-  const meetingAttendees = useMeetingAttendeeNames(open)
+  // `file` is set on a meeting opened from History: its invitees are not asked for.
+  const meetingAttendees = useMeetingAttendeeNames(open && !file, startedAt)
   const choiceLabels = useStableSpeakerChoices(speechLines, meetingAttendees)
   if (!open) {
     return (

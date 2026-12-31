@@ -106,8 +106,8 @@ describe('local model first-run downloader', () => {
     // node:https honours neither HTTP(S)_PROXY nor the OS/PAC proxy, and install-proxy.ts's
     // setGlobalDispatcher only rebinds undici's fetch. A node:https request here is the one outbound
     // call in the main process a corporate proxy cannot carry — on the only path to the weights.
-    expect(source).toMatch(/import \{ net \} from 'electron'/)
-    expect(source).toMatch(/net\.fetch\(/)
+    expect(source).toMatch(/import \{ appFetch \} from '\.\.\/net\/app-request'/)
+    expect(source).toMatch(/appFetch\(current/)
     expect(source).not.toMatch(/from 'node:https'/)
     expect(source).not.toMatch(/from 'node:http'/)
     // No plaintext URL for weights, in any form.
@@ -269,8 +269,9 @@ describe('MQA-185/186 — the first-run fetch is proxy-aware and observable', ()
 
     await expect(ensureLocalModel('superwhisper-s1-mini')).resolves.toBe(true)
 
-    expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/model.gguf', expect.anything())
-    expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/mmproj.gguf', expect.anything())
+    const omitted = expect.objectContaining({ credentials: 'omit' })
+    expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/model.gguf', omitted)
+    expect(mockFetch).toHaveBeenCalledWith('https://huggingface.co/test/mmproj.gguf', omitted)
     const paths = modelPaths('superwhisper-s1-mini')
     expect(readFileSync(paths.gguf)).toEqual(GGUF)
     expect(readFileSync(paths.mmproj)).toEqual(MMPROJ)

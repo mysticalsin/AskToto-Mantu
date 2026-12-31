@@ -5,7 +5,8 @@
  * fetch reviewed files into userData/asr-models when its local resources have
  * not yet been provisioned.
  */
-import { app, net } from 'electron'
+import { app } from 'electron'
+import { appFetch, appRequest } from './net/app-request'
 import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -80,13 +81,13 @@ export const WHISPER_FLOOR_REQUIRED_FILES = [
 const MAX_REDIRECTS = 8
 
 /** Not `net.fetch`: the pinned downloader follows redirects itself, and `net.fetch` throws when asked not to. */
-const systemProxyFetch = createSystemProxyFetch({ request: (options) => net.request(options) })
+const systemProxyFetch = createSystemProxyFetch({ request: appRequest })
 
 /** Follow https hops. Access 302 HTML is never a bundle. */
 export async function fetchBundleResponse(
   url: string,
   signal: AbortSignal,
-  fetchImpl: typeof net.fetch = net.fetch
+  fetchImpl: typeof appFetch = appFetch
 ): Promise<Response> {
   let current = url
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {

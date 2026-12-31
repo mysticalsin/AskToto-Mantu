@@ -15,7 +15,7 @@ import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { accelLabel, isMac, isWindows } from '../lib/keys'
 import { chatDeleted } from '../lib/conversation-persistence'
-import { useListPlace } from '../lib/list-place'
+import { useListPlace, usePlaceState } from '../lib/list-place'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
 import { DailyDigestToggle } from './history/DailyDigestToggle'
@@ -374,7 +374,7 @@ export function RecallView({
   onDashboardOpen?: () => void
   settings?: { shortcuts?: { reset?: string } }
 }): JSX.Element {
-  const [q, setQ] = useState('')
+  const [q, setQ] = usePlaceState('q', '')
   // The query as it is typed NOW, for a stable callback: refreshList (below) runs when an import in flight ends,
   // and must search by what is in the box then, not by what was typed when the import started.
   const qRef = useRef(q)

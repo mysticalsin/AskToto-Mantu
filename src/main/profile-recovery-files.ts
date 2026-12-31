@@ -1,6 +1,9 @@
-import { readFile, rename } from 'node:fs/promises'
+import type { Dirent } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { CREDENTIAL_INVENTORY } from '@shared/credential-inventory'
+import { DATA_STORES } from '@shared/data-store-inventory'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 /**
  * Credential files the inventory says Reset archives (shared/credential-inventory.ts). Driven by the inventory so a
@@ -43,6 +46,38 @@ export function isEncryptedProfileFileName(name: string): boolean {
   return name === 'auth-session.bin' || /^key-.+\.bin$/.test(name)
 }
 
+/** The folders and files in the data folder that only the key of this profile opens, by the inventory of data stores. */
+const SEALED_STORES = new Set(
+  DATA_STORES.filter((store) => store.location === 'user-data' && store.encryptedAtRest === 'always').flatMap(
+    (store) => store.names ?? []
+  )
+)
+
+/** Whose profile it was: the identity key, sealed as well, and what is written down under it. */
+const IDENTITY_FILES = new Set(['owner-key-salt.v1', 'memory-partitions.v1.json', 'last-owner-key.v1'])
+
+/**
+ * Everything of a locked profile, as paths in the data folder, or nothing when there is no profile. A new key opens
+ * none of it and the app never writes over a file it cannot open: whatever stayed behind would keep its part of the new
+ * profile shut for good. The person gets a new identity key with it and takes the meetings over again, as after a
+ * reinstall. The record of what was erased (`identity/erasures.v1.json`) is not sealed and stays in force.
+ *
+ * The files that prove a profile come last: while one of them is in place, a recovery that was cut off can be finished.
+ */
+export function lockedProfileEntries(list: (folder: string) => readonly Dirent[]): string[] {
+  const root = list('')
+  const files = root.filter((entry) => entry.isFile() && isProfileRecoveryFileName(entry.name))
+  if (files.length === 0) return []
+  // A second account's store carries its mark in the name (memory-partition/item-owner.ts).
+  const stores = root.filter((e) => !files.includes(e) && SEALED_STORES.has(e.name.replace(/~u-\w+/, '')))
+  const identity = list('identity').filter((entry) => IDENTITY_FILES.has(entry.name))
+  return [
+    ...stores.map((entry) => entry.name),
+    ...identity.map((entry) => join('identity', entry.name)),
+    ...files.map((entry) => entry.name)
+  ]
+}
+
 /**
  * Recovery: the voice memos are sealed under the old key, in a folder of their own that the archive does not list,
  * and the app never writes over a file it cannot open. They are renamed in that folder, after the recovery folder,
@@ -53,7 +88,8 @@ export async function setAsideSealedMemos<T extends { backupDir: string }>(archi
   const memos = join(dirname(archive.backupDir), 'metis-workflows', 'voice-memos.json')
   try {
     if (!(await readFile(memos, 'utf8')).startsWith('{')) {
-      await rename(memos, memos.replace(/json$/, `${basename(archive.backupDir).slice(1)}.json`))
+      // Left in place, it would refuse every new memo from now on.
+      await renameWhenFree(memos, memos.replace(/json$/, `${basename(archive.backupDir).slice(1)}.json`))
     }
   } catch {
     /* no memo file, or one that cannot be moved just now */

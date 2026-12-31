@@ -12,6 +12,9 @@
  * on. With it on, Métis's own UI is excluded from other apps' capture, from its own screen asks and from
  * screen recordings. With the setting OFF, a follows-setting window is capturable on purpose. Hidden worker
  * windows are never composited.
+ *
+ * The one pixel that a native question hangs on (src/main/windows/question-host-window.ts) has no row: it shows
+ * nothing, and lies above every level listed here.
  */
 
 import { assertDistinctScreenSaverLevels } from './right-edge-ownership'

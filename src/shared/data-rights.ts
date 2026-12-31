@@ -80,7 +80,9 @@ export const DataRightsRefusalSchema = z
       'expired',
       'busy',
       'stale'
-    ])
+    ]),
+    /** Sent with `signed-out` only when nothing on this computer reports to an organisation. */
+    organisation: z.literal(false).optional()
   })
   .strict()
 export type DataRightsRefusal = z.infer<typeof DataRightsRefusalSchema>

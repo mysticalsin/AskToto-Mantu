@@ -107,3 +107,18 @@ describe('commandSpeechAvailability on a lean package (the on-device backup is t
     expect(commandSpeechAvailability(base)).toEqual({ ok: true })
   })
 })
+
+describe('voice commands with TinyASR selected', () => {
+  it('run on the TinyASR files that are here', () => {
+    expect(
+      commandSpeechAvailability({
+        authenticated: true,
+        localSpeechAllowed: true,
+        asrEngine: 'tinyasr',
+        parakeetPresent: false,
+        parakeetBackup: 'unavailable',
+        coherePresent: true
+      })
+    ).toEqual({ ok: true })
+  })
+})

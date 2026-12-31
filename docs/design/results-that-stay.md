@@ -23,6 +23,13 @@ Pressing every button in the running app showed results that did not last:
   could not be read or saved, and items older than the auto-delete limit, which are left out because the next sweep
   would delete them. One import runs at a time. A file called only by its date is titled "Imported Transcript" and that
   date. Files imported by an earlier version can be imported once more.
+- A Zoom recording with audio only (no transcript, no chat) is not saved as a meeting. The result line counts such
+  recordings and points to "Import meetings" in History, which turns audio into text (under a summary-only policy it
+  says instead that the policy prevents recording import). Its folder is not remembered, so
+  it is imported once it has a transcript. Placeholder meetings an earlier version made stay as they are.
+- A dictation imported from an archive keeps the time it was dictated; an entry without a readable time gets the time
+  of the import. A `flow.sqlite` database is read from a temporary copy (with its `-wal` file), so the source is not
+  written to, and only the columns the importer knows are read.
 - A line of an imported VTT or SRT file keeps its time: the file's date plus the time of its cue. Cue names, notes and
   style blocks are not spoken lines. Meetings imported before keep the times they have.
 - A deleted or expired meeting is taken out exactly. The full refresh runs only when that could not finish.
@@ -40,7 +47,8 @@ No new screens, colours or controls.
 ## Where
 
 - `src/renderer/src/components/review/review-recap.tsx`, `src/renderer/src/components/recap-section-parser.ts`: ticks
-- `src/main/features/import/save-imported-meetings.ts`, `src/renderer/src/features/settings/ImportHistoryCard.tsx`: imports
+- `src/main/features/import/save-imported-meetings.ts`, `src/main/features/import/read-dictation-database.ts`,
+  `src/renderer/src/features/settings/ImportHistoryCard.tsx`: imports
 - `src/main/brain/ingest.ts` (`excise`), `src/main/ipc/recall-ipc.ts`: deletes
 - `src/main/brain/publish-correction.ts`: pages after a correction
 - `intelligence/src/components/AcceptSuggestion.tsx`: a suggestion on the dashboard

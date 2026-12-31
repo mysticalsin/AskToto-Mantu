@@ -48,7 +48,11 @@ export function registerDataRightsIpc(deps: DataRightsIpcDependencies): void {
       guard(event, surface) ? (DataRightsNoPayloadSchema.safeParse(raw).success ? settle(work) : INVALID) : SIGNED_OUT
     )
 
-  noPayload(DATA_RIGHTS_IPC.preview, 'preview', () => service.preview())
+  // The erase button asks here first, so a signed-out answer also says whether an organisation is involved.
+  ipcMain.handle(DATA_RIGHTS_IPC.preview, async (event, raw) => {
+    if (!guard(event, 'preview')) return service.signedOut()
+    return DataRightsNoPayloadSchema.safeParse(raw).success ? settle(() => service.preview()) : INVALID
+  })
   noPayload(DATA_RIGHTS_IPC.export, 'export', () => service.exportData())
   noPayload(DATA_RIGHTS_IPC.lastReceipt, 'lastReceipt', () => service.lastReceipt())
   ipcMain.handle(DATA_RIGHTS_IPC.confirm, async (event, raw) => {

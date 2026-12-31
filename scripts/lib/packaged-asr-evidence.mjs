@@ -82,6 +82,8 @@ function whisperSherpaTier(files, sherpaRoot) {
   return null
 }
 
+const LABEL = { whisper: 'Whisper', parakeet: 'Parakeet', tinyasr: 'TinyASR' }
+
 const hostKind = (host) => {
   const entry = normalizePath(host.entry)
   if (entry.endsWith('/whisper-asr-host.js')) return 'whisper'
@@ -89,8 +91,20 @@ const hostKind = (host) => {
   return null
 }
 
+/** The model a request ran. One helper serves several, so its files say which; only Parakeet's carry no kind, and
+ *  the import helper is sent none. */
+export const requestModel = (host, request) =>
+  request.files?.kind ?? (hostKind(host) === 'whisper' ? 'whisper' : 'parakeet')
+
+/** Whether every file of a TinyASR request is in the folder the app downloads and checks them into. */
+function downloadedTinyAsrFiles(files, root) {
+  const paths = [...(files.packs ?? []).map((pack) => pack.path), files.voiceDetector]
+  if (files.detector !== null) paths.push(files.detector)
+  return !!root && !!files.packs?.length && paths.every((path) => normalizePath(path).startsWith(`${root}/`))
+}
+
 export function assertPackagedAsrEvidence(engine, evidence) {
-  if (engine !== 'whisper' && engine !== 'parakeet') throw new Error(`Unsupported ASR gate engine: ${engine}`)
+  if (!Object.hasOwn(LABEL, engine)) throw new Error(`Unsupported ASR gate engine: ${engine}`)
   if (!recognizable(evidence.transcript))
     throw new Error(`${engine}: the saved transcript has no recognizable fixture content`)
   if (/whisper transcriber unavailable|falling back to Parakeet/i.test(evidence.mainLog ?? '')) {
@@ -99,6 +113,7 @@ export function assertPackagedAsrEvidence(engine, evidence) {
   const root = normalizePath(evidence.resourcesPath)
   if (!root) throw new Error('Missing packaged resources path')
   const sherpaRoot = normalizePath(evidence.whisperSherpaRoot)
+  const tinyAsrRoot = normalizePath(evidence.tinyAsrRoot)
   const results = []
   const processIds = new Set()
   const models = new Set()
@@ -106,14 +121,9 @@ export function assertPackagedAsrEvidence(engine, evidence) {
   for (const host of evidence.hosts ?? []) {
     const kind = hostKind(host)
     if (!kind) continue
-    // A Whisper import may also ask Parakeet for its language (probe/vote): those requests are not the Whisper
-    // decode and are left out. A Parakeet import counts only Parakeet-model requests.
+    // An import may also ask Parakeet for its language (probe/vote): only the requests of the model asked for count.
     const requests = host.requests.filter(
-      (request) =>
-        request.sequence > evidence.afterSequence &&
-        (engine === 'whisper'
-          ? kind === 'whisper' || request.files?.kind === 'whisper'
-          : kind === 'parakeet' && request.files?.kind !== 'whisper')
+      (request) => request.sequence > evidence.afterSequence && requestModel(host, request) === engine
     )
     if (!requests.length) continue
     const serviceMatches =
@@ -147,6 +157,11 @@ export function assertPackagedAsrEvidence(engine, evidence) {
         const tier = whisperSherpaTier(request.files, sherpaRoot)
         if (!tier) throw new Error('Whisper did not decode with a provisioned sherpa-onnx Whisper tier')
         models.add(`sherpa-onnx ${tier}`)
+      } else if (engine === 'tinyasr') {
+        if (!downloadedTinyAsrFiles(request.files, tinyAsrRoot)) {
+          throw new Error('TinyASR did not decode with the files the app downloaded')
+        }
+        for (const pack of request.files.packs) models.add(`TinyASR ${normalizePath(pack.path).split('/').pop()}`)
       } else {
         for (const [key, name] of Object.entries({
           encoder: 'encoder.int8.onnx',
@@ -164,8 +179,7 @@ export function assertPackagedAsrEvidence(engine, evidence) {
       processIds.add(host.pid)
     }
   }
-  if (!results.length)
-    throw new Error(`No successful ${engine === 'whisper' ? 'Whisper' : 'Parakeet'} native PCM decode was observed`)
+  if (!results.length) throw new Error(`No successful ${LABEL[engine]} native PCM decode was observed`)
   if (unfinished) throw new Error(`${engine}: ${unfinished} native decode request(s) are unfinished`)
   if (!recognizable(results.map((result) => result.text ?? '').join(' '))) {
     throw new Error(`${engine}: the native engine result has no recognizable fixture content`)

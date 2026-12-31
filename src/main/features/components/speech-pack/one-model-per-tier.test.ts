@@ -97,6 +97,7 @@ describe('when the Parakeet backup is not downloaded at all', () => {
   it('skips it on a weak PC where nothing needs it', () => {
     expect(skip(onlyWhisper)).toBe(true)
     expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(8, 4, 4))).toBe(true)
+    expect(skip({ ...onlyWhisper, asrEngine: 'tinyasr' }, hardware(4, 2))).toBe(true)
   })
 
   it('skips it with voice commands or dictation on: they use the model already on a weak PC', () => {

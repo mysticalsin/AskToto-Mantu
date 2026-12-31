@@ -33,8 +33,9 @@ import { memoryServerClientEnabled } from '../memory-server/client'
 import { purgeOperatorQueue } from '../operator-queue'
 import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
+import { decryptSecret, encryptSecret } from '../secrets'
 import { resolveMeetingsFolder } from '../transcripts'
-import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
+import { collectExtraRecords, voiceMemoRecords, type ExportedEntity } from './data-rights-export-records'
 import { showOverlayMessageBox, showOverlaySaveDialog } from './overlay-native-dialog'
 
 export interface ProductionDataRightsParts {
@@ -49,7 +50,7 @@ export interface ProductionDataRightsParts {
 const EXPORT_RECEIPTS = DATA_STORES.find((entry) => entry.id === 'export-receipts')?.paths?.[0] ?? ''
 
 const exportService: ExportService = createExportService({
-  // Unparented on a Mac. A sheet on the overlay never appears and leaves Export on "Exporting…".
+  // Both in front of the page: a panel behind it would leave Export on "Exporting…".
   showSaveDialog: (options) => showOverlaySaveDialog(options),
   showMessageBox: (options) => showOverlayMessageBox(options),
   receiptLogPath: () => join(app.getPath('userData'), EXPORT_RECEIPTS)
@@ -168,6 +169,11 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         brainEntities: exportedEntities
       }))
     ],
+    voiceMemos: () =>
+      voiceMemoRecords(app.getPath('userData'), {
+        encrypt: (plain) => encryptSecret(plain).toString('base64'),
+        decrypt: (sealed) => decryptSecret(Buffer.from(sealed, 'base64'))
+      }),
     exportDirectory: (request) => exportService.exportDirectory(request),
     appVersion: () => app.getVersion()
   }

@@ -41,7 +41,9 @@ Every step starts the app at normal priority, as a click does. GitHub runs its o
 it; the weak PC step fails when the app did not get normal priority.
 
 The weak PC step waits for the speech model that belongs to the PC before it presses Start, for three minutes at most;
-when the model is still missing then, the report says so. It names the engine that ran in the meeting. With the full
+when the model is still missing then, the report says so. It names the engine that ran in the meeting. A weak PC gets
+TinyASR: the step fails when it got another engine, when the four TinyASR files (70,291,291 bytes) are not there, or
+when a second speech model was downloaded. With the full
 installer, a meeting that starts before this model is there runs on Parakeet, which the installer carries. On such a PC
 that takes about 0.4 GB more memory, so its figures must not be compared with the others. Once a meeting is saved, the full
 installer listens to its recording a second time with Parakeet. The report shows that work apart: W1 holds only the meeting
@@ -63,6 +65,10 @@ gh run view <run id> --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
 ```bash
 gh run download <run id> -n metis-windows-walk -n metis-windows-long-use -n metis-windows-weak-pc -n metis-windows-measurements -D qa-report
 ```
+
+The walk, the long use and the weak PC step also say whether a part of the app crashed on the way: the crash dumps in the
+app's own folder, the unclean ends in its run log that the check did not force itself, and the Windows event log entries
+that name one of the app's programs. Any number above 0 is red (in the walk and the long use, the row "Crashes on the way").
 
 `walk.md` and `long-use.md` hold one row for each check with its verdict, its figures and what was seen, and one picture for
 each row. A red row is a fault until its cause is known: the slow disk of a hosted PC can stop an app for seconds, and the

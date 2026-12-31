@@ -110,3 +110,12 @@ describe('SpeechSlotControl', () => {
     expect(apple).toContain('Local · Apple Speech')
   })
 })
+
+describe('SpeechSlotControl with TinyASR', () => {
+  it('names it in the Local option', () => {
+    const html = renderToStaticMarkup(
+      createElement(SpeechSlotControl, { settings: { ...base, asrEngine: 'tinyasr' }, patch: () => undefined })
+    )
+    expect(html).toContain('Local · TinyASR')
+  })
+})

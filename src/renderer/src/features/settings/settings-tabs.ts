@@ -142,6 +142,7 @@ export const TABS: SettingsTab[] = [
       'audit log',
       'screen capture',
       'screen access',
+      'screen reading',
       'background observation',
       'meeting audio',
       'conversation memory',
@@ -271,7 +272,6 @@ export const TABS: SettingsTab[] = [
       'thinking model · hard, coding questions',
       'pick your workspace',
       'thinking agent · hard, coding questions · optional',
-      'prefer a free backup when a paid provider runs out',
       'switch before hitting a limit',
       'speaker identification (beta)',
       'save voiceprints',
@@ -343,7 +343,6 @@ export const TABS: SettingsTab[] = [
       'continuous hands-free (hotmic)',
       'fact-guarded ai polish',
       'transform highlighted text',
-      'recover interrupted clips',
       'voice insights',
       'spell known names correctly',
       ...AUDIO_ENGINE_KEYWORDS

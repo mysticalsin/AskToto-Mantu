@@ -270,6 +270,17 @@ describe('ingestFailureCounts (T6 6c)', () => {
     expect(ingestFailureCounts(idx)).toEqual({ failed: 3, exhausted: 1, topError: '404 page not found' })
   })
 
+  it('says when the shared reason is that the files cannot be read here', () => {
+    const locked = { at: 1, ok: false, error: 'Meeting file could not be decrypted.', unreadable: {} }
+    const idx = BrainIndexSchema.parse({ ingested: { 'a.md': locked, 'b.md': locked, 'c.md': locked } })
+    expect(ingestFailureCounts(idx)).toEqual({
+      failed: 3,
+      exhausted: 0,
+      topError: 'Meeting file could not be decrypted.',
+      topErrorUnread: true
+    })
+  })
+
   it('omits topError when no single error is shared by at least the threshold count', () => {
     const idx = BrainIndexSchema.parse({
       ingested: {

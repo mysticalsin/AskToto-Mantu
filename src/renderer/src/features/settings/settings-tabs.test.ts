@@ -163,6 +163,7 @@ describe('Settings tabs', () => {
     expect(ai?.keywords).not.toContain('other providers')
     expect(searchSettingsTabs('other providers')).toEqual([])
     expect(searchSettingsTabs('Cloudflare · AI Gateway')).toEqual([])
+    expect(searchSettingsTabs('free backup')).toEqual([])
     for (const tab of TABS) {
       expect(tab.keywords, tab.id).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
     }
@@ -450,5 +451,11 @@ describe('Settings search finds a control by the name on the screen', () => {
       ['audit log', 'privacy']
     ]
     expect(words.filter(([word, page]) => !pages(word).includes(page as never)).map(([word]) => word)).toEqual([])
+  })
+})
+
+describe('searching for screen reading', () => {
+  it('finds the pages whose switches let Métis read the screen', () => {
+    expect(searchSettingsTabs('screen reading').map((tab) => tab.id)).toEqual(['meetings', 'privacy'])
   })
 })

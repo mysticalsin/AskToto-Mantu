@@ -143,6 +143,12 @@ extraResources:
     to: ocr-core
     filter:
       - "**/*.node"
+  # TinyASR speech addon (native/tinyasr-core). The speech process loads the file for this OS and arch. No model is
+  # packaged: the speech files are downloaded on demand.
+  - from: native/tinyasr-core/prebuilt
+    to: tinyasr-core
+    filter:
+      - "**/*.node"
   - from: THIRD_PARTY_NOTICES.md
     to: THIRD_PARTY_NOTICES.md
   # The existing compact Local AI default ships ready for offline opt-in. Copy only its reviewed
@@ -288,7 +294,7 @@ mac:
   # universal halves, selected at runtime. Without this entry @electron/universal aborts:
   # Detected file "Contents/Resources/managed-node/darwin-arm64/bin/node" that's the same
   # in both x64 and arm64 builds (CI macOS package on 11dd883 / PR 164).
-  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,llama,managed-node,ocr-core,ontology-engine}/**'
+  x64ArchFiles: '**/{@img,onnxruntime-node,sherpa-onnx-darwin-arm64,sherpa-onnx-darwin-x64,llama,managed-node,ocr-core,tinyasr-core,ontology-engine}/**'
   hardenedRuntime: true
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist

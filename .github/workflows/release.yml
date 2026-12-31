@@ -339,6 +339,16 @@ jobs:
         run: |
           bash scripts/ci/build-ocr-core-target.sh darwin-arm64
           bash scripts/ci/build-ocr-core-target.sh darwin-x64
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: tinyasr-core-mac-cache
+        with:
+          path: native/tinyasr-core/prebuilt
+          key: tinyasr-core-prebuilt-darwin-universal-${{ hashFiles('native/tinyasr-core/Cargo.toml', 'native/tinyasr-core/Cargo.lock', 'native/tinyasr-core/.cargo/config.toml', 'native/tinyasr-core/build.rs', 'native/tinyasr-core/src/**', 'native/tinyasr-core/SHA256SUMS', 'native/tinyasr-core/vendor/**', 'native/ocr-core/align-macho.py', 'scripts/build-tinyasr-core.mjs') }}
+      - name: Build the TinyASR speech addons for both Mac architectures
+        if: steps.tinyasr-core-mac-cache.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci/build-tinyasr-core-target.sh darwin-arm64
+          bash scripts/ci/build-tinyasr-core-target.sh darwin-x64
       - run: npm run release:build:mac
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
@@ -477,6 +487,15 @@ jobs:
         if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
         shell: bash
         run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: tinyasr-core-win-cache
+        with:
+          path: native/tinyasr-core/prebuilt
+          key: tinyasr-core-prebuilt-win32-x64-${{ hashFiles('native/tinyasr-core/Cargo.toml', 'native/tinyasr-core/Cargo.lock', 'native/tinyasr-core/.cargo/config.toml', 'native/tinyasr-core/build.rs', 'native/tinyasr-core/src/**', 'native/tinyasr-core/SHA256SUMS', 'native/tinyasr-core/vendor/**', 'scripts/build-tinyasr-core.mjs') }}
+      - name: Build the TinyASR speech addon for Windows x64
+        if: steps.tinyasr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-tinyasr-core-target.sh win32-x64
       - run: npm run release:build:win
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}

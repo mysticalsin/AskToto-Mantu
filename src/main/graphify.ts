@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync, renameSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, basename, delimiter } from 'node:path'
 import { homedir } from 'node:os'
 import { system32Path } from './windows-system-root'
@@ -13,6 +13,7 @@ import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
 import { graphFailure, runnerLine } from './graph-outcome'
 import { graphDirName, graphMarkArgs, graphifySourceDir, noGraphReason } from './graph-scope'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 import { forgetKnownFiles, knownToExist } from './infra/storage/known-files'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
@@ -531,12 +532,17 @@ interface NativeGraphPayload {
   [key: string]: unknown
 }
 
+/** One name, so that a copy left half-way is replaced by the next write and known to every purge. */
+const halfWritten = (path: string): string => `${path}.tmp`
+
 function writeAtomicUtf8(targetPath: string, content: string): void {
   mkdirSync(outDir(), { recursive: true })
-  const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmp, content, 'utf8')
-  renameSync(tmp, targetPath)
-  forgetKnownFiles(targetPath)
+  try {
+    writeFileSync(halfWritten(targetPath), content, 'utf8')
+    renameWhenFreeSync(halfWritten(targetPath), targetPath)
+  } finally {
+    forgetKnownFiles(outDir())
+  }
 }
 
 function linkEndpointId(endpoint: unknown): string {
@@ -1063,7 +1069,7 @@ export async function pruneDeletedMeetingFromGraph(safeName: string, s: Settings
     console.warn('[graphify] pruneDeletedMeetingFromGraph: could not remove runner dir', e)
   }
   const gp = graphJsonPath()
-  if (!existsSync(gp)) return
+  if (!existsSync(gp)) return void purgeGraphArtifacts() // a half-written one would still name the meeting
   try {
     const parsed = JSON.parse(readFileSync(gp, 'utf8')) as NativeGraphPayload
     const sourceGraph =
@@ -1165,9 +1171,9 @@ export function graphHtml(): string | null {
 }
 
 /**
- * Delete every plaintext graph artifact Metis owns under userData/graph: graph.json, graph.html, and the
- * runner's own `graphify-out/` (resources/graphify_runner.py chdirs into this directory precisely so
- * graphify's manifest lands here, and that manifest keys every scanned note by its plaintext
+ * Delete every plaintext graph artifact Metis owns under userData/graph: graph.json, graph.html, a half-written
+ * copy of either, and the runner's own `graphify-out/` (resources/graphify_runner.py chdirs into this directory
+ * precisely so graphify's manifest lands here, and that manifest keys every scanned note by its plaintext
  * `slug(title)` filename plus mtime + MD5 — the meeting titles opaqueNamePart exists to hide).
  *
  * Called when at-rest encryption is toggled ON, and from "Delete all Metis data": the CLEARTEXT artifacts
@@ -1177,7 +1183,8 @@ export function graphHtml(): string | null {
 export function purgeGraphArtifacts(): boolean {
   graphPurgeGeneration += 1
   let removed = false
-  for (const p of [graphJsonPath(), graphHtmlPath(), runnerOutDir()]) {
+  const written = [graphJsonPath(), graphHtmlPath()]
+  for (const p of [...written, ...written.map(halfWritten), runnerOutDir()]) {
     try {
       // Asked at every settings question, so memory answers first; a running build writes these files behind its back.
       if (!(building || knownToExist(p)) || !existsSync(p)) continue

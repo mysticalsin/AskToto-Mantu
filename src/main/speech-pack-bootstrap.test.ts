@@ -139,7 +139,7 @@ describe('speech-pack desktop lifecycle', () => {
       ctrl.abort(new Error('done'))
       await expect(pending).rejects.toThrow('done')
       expect(mocks.netRequest).toHaveBeenCalledWith(
-        expect.objectContaining({ url: 'https://huggingface.co/acme/model', redirect: 'manual' })
+        expect.objectContaining({ url: 'https://huggingface.co/acme/model', redirect: 'manual', credentials: 'omit' })
       )
       await desktop.shutdown()
     } finally {

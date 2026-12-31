@@ -74,9 +74,9 @@ export function withWrittenRecap(
   return prev && recapFileIdentity(prev.file) === recapFileIdentity(file) ? withGeneratedRecap(prev, action) : prev
 }
 
-/** The snapshot after the person saved an edit to the notes. */
-export function withEditedRecap(prev: PastMeeting, recap: string): PastMeeting {
-  return { ...prev, recap, recapEdited: true }
+/** The snapshot after the notes were saved. `edited` is false for a speaker rename, which is no edit of the notes. */
+export function withEditedRecap(prev: PastMeeting, recap: string, edited = true): PastMeeting {
+  return { ...prev, recap, recapEdited: edited || prev.recapEdited }
 }
 
 /** Whether an open that has just been read should still be applied: it is the latest open, and the person is

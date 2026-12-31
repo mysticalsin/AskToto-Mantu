@@ -11,6 +11,7 @@ import { stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { app, net } from 'electron'
+import { appFetch } from './net/app-request'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { mainLog } from './logger'
 import * as storeMod from './store'
@@ -169,7 +170,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
   const expectedBytes = deps.expectedBytes ?? SPEAKER_MODEL_BYTES
   const expectedSha256 = deps.expectedSha256 ?? SPEAKER_MODEL_SHA256
   const headroomBytes = deps.headroomBytes ?? SPEAKER_MODEL_DISK_HEADROOM_BYTES
-  const fetchImpl = deps.fetchImpl ?? ((u, init) => net.fetch(u, init))
+  const fetchImpl = deps.fetchImpl ?? appFetch
   const statfsImpl = deps.statfsImpl ?? ((dir: string) => statfsSync(dir))
 
   if (existsSync(bundled)) {

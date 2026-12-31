@@ -29,6 +29,8 @@ export interface SpeechModelCard {
   /** The one Métis would choose for this computer. */
   readonly picked: boolean
   readonly problem?: SpeechModelProblem
+  /** This model is the chosen one and cannot run here: Whisper does its meetings. */
+  readonly whisperStandsIn?: boolean
   readonly error?: string
   /** A newer build of an installed model can be downloaded. */
   readonly update?: boolean

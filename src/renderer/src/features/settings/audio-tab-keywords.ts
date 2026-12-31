@@ -21,6 +21,7 @@ export const AUDIO_CAPTURE_KEYWORDS: string[] = [
   'instant suggestions',
   'preload screen context',
   'preload screen context (on-device)',
+  'screen reading',
   // Proactive controls (G77)
   'when métis speaks up',
   'when metis speaks up',
@@ -44,6 +45,9 @@ export const AUDIO_ENGINE_KEYWORDS: string[] = [
   'cohere transcribe',
   'cohere transcribe 2 nano',
   'transcribe 2',
+  'tinyasr',
+  'tiny asr',
+  'telegram',
   'apple speech',
   'voxtral',
   'speech & audio models',

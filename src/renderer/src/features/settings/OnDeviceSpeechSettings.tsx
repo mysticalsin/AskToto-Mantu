@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import type { SpeechModelCard } from '@shared/speech-model-cards'
 import { resolveSpeechSlot } from '@shared/speech-slot'
+import { TINYASR_LANGUAGES } from '@shared/tinyasr-packs'
 import { Info } from 'lucide-react'
 import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
@@ -55,7 +56,7 @@ export function OnDeviceSpeechSettings({
           parakeet={speech.parakeet}
           refresh={speech.refresh}
         />
-      ) : speech.lean === false && settings.asrEngine !== 'cohere' ? (
+      ) : speech.lean === false && settings.asrEngine !== 'cohere' && settings.asrEngine !== 'tinyasr' ? (
         <SpeechPackSection bridge={bridge} selectedEngine={settings.asrEngine} />
       ) : null}
       <OptionalComponentsSection bridge={bridge} />
@@ -72,10 +73,12 @@ export function OnDeviceSpeechSettings({
           <FieldHint
             text={[
               'Métis picks the speech model for this computer: Parakeet from 6 cores and 16 GB, Cohere Transcribe 2',
-              'from 4 cores and 8 GB for English or French, otherwise Whisper. You can choose another. Parakeet',
+              'from 4 cores and 8 GB for English or French, TinyASR on a smaller computer set to English or French',
+              '(measured better there than Whisper Base), otherwise Whisper. You can choose another. Parakeet',
               'follows language changes mid-sentence and supports 25 European languages; a pinned language it lacks',
               'switches to Whisper automatically. Cohere Transcribe 2 supports 14 languages and downloads when it is',
-              'chosen, for live meetings, Speak to Text, and imports. A choice already made, and organization policy,',
+              'chosen, for live meetings, Speak to Text, and imports. For a language TinyASR does not know, Whisper',
+              'does the meeting. A choice already made, and organization policy,',
               'are kept. Apple Speech uses',
               'the macOS on-device recognizer for live meetings; imports use Whisper. Managed cloud profiles hide',
               'these on-device engines and use Cloudflare Nova-3 instead.'
@@ -90,7 +93,7 @@ export function OnDeviceSpeechSettings({
         </label>
         <select
           value={settings.asrEngine}
-          onChange={(e) => patch({ asrEngine: e.target.value as 'parakeet' | 'whisper' | 'apple' | 'cohere' })}
+          onChange={(e) => patch({ asrEngine: e.target.value as PublicSettings['asrEngine'] })}
           disabled={settings.managedKeys.includes('asrEngine')}
           aria-label="Transcription engine"
           className={'w-full ' + ctl}
@@ -100,6 +103,7 @@ export function OnDeviceSpeechSettings({
           <option value="cohere" disabled={cohereCannotRun}>
             Cohere Transcribe 2 · {cohereCannotRun ? 'not available on this computer' : '14 languages'}
           </option>
+          <option value="tinyasr">TinyASR · {TINYASR_LANGUAGES.length} languages</option>
           <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
             {appleSpeechOption(isWindows).label}
           </option>

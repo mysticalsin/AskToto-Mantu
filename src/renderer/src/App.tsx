@@ -983,6 +983,7 @@ export function App(): JSX.Element {
         if (askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), meetingStartRef, again)) return
         const owner = meetingStartRef.current
         const next = (start: () => void) => (): void => {
+          if (!newMeetingWaitRef.current) return // a Quit or a Log out ended the wait
           newMeetingWaitRef.current = false
           advanceMeetingSession(meetingSessionRef, 'drained') // settled: the start below must not wait again
           if (owner === meetingStartRef.current) start()
@@ -1030,8 +1031,7 @@ export function App(): JSX.Element {
       followup.clear() // a draft for the meeting reviewed before must never be shown or sent as this one's
       coaching.clear() // same reasoning — a prior cold call's coaching notes must never bleed into this one
       booking.clear()
-      // A new meeting is the conversation boundary (main resets the Dust conversation too): questions asked before
-      // it must not ride into its asks or fact-checks.
+      // A new meeting is a new conversation (main resets Dust's too): earlier questions must not ride into it.
       memory.newThread()
       copilotHistoryRef.current = []
       pendingUserRef.current = null
@@ -1185,8 +1185,7 @@ export function App(): JSX.Element {
     meetingRunMode
   ])
 
-  // listen.listening flips true -> false exactly once (the moment the post-stop drain settles), so this
-  // effect is what actually fires a recap armed by endReview below.
+  // listen.listening turns false once, when the drain settles: this effect fires the recap endReview armed.
   useEffect(() => {
     maybeFireRecap()
   }, [maybeFireRecap])
@@ -1456,6 +1455,7 @@ export function App(): JSX.Element {
 
   // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort save.
   const flushLiveMeeting = useCallback(async (): Promise<void> => {
+    newMeetingWaitRef.current = false // a meeting asked for during a drain must not start now
     if (meetingStartRef.current <= 0) return
     const retiring = retiringMeeting(meetingStartRef.current, liveRecapTargetRef.current, listen.lines, listen.getLines)
     if (listen.listening) {
@@ -2200,7 +2200,7 @@ export function App(): JSX.Element {
             : undefined
         }
         onRecapSaved={
-          pm ? (recap) => setPastMeeting((prev) => (prev ? withEditedRecap(prev, recap) : prev)) : undefined
+          pm ? (recap, edited) => setPastMeeting((held) => held && withEditedRecap(held, recap, edited)) : undefined
         }
         onUpdateRecap={updateRecapManually}
         onDone={

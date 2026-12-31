@@ -5,6 +5,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron')
 
+const refusals = vi.hoisted(() => [] as string[])
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    rename: async (from: string, to: string) => {
+      const code = refusals.shift()
+      if (code) throw Object.assign(new Error('held by a virus scanner'), { code })
+      await real.rename(from, to)
+    }
+  }
+})
+
 const sink = vi.hoisted(() => ({ audits: [] as unknown[][] }))
 vi.mock('./logger', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./logger')>()
@@ -130,6 +143,35 @@ describe('G20: the remembered-owner record', () => {
     expect(readFileSync(join(dir, 'identity', 'last-owner-key.v1'), 'utf8').trim()).toBe(OWNER_A)
     await store.write(OWNER_B)
     expect(await store.read()).toBe(OWNER_B)
+  })
+
+  it('cleans up once for a new person when Windows holds the record for a moment', async () => {
+    const { ownerRecordStore, reconcileSignedInOwner } = await import('./credential-account-switch')
+    const realPlatform = process.platform
+    const store = ownerRecordStore(dir)
+    await store.write(OWNER_A)
+    let cleanups = 0
+    const signIn = () =>
+      reconcileSignedInOwner({
+        currentOwnerKey: () => OWNER_B,
+        readRememberedOwner: () => store.read(),
+        rememberOwner: (key) => store.write(key),
+        cleanup: async () => {
+          cleanups++
+          return { failed: 0 }
+        }
+      })
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      refusals.push('EBUSY', 'EPERM')
+      expect(await signIn()).toBe('switched')
+      // What this person added since then stays: the next sign-in knows them.
+      expect(await signIn()).toBe('same-owner')
+      expect(cleanups).toBe(1)
+    } finally {
+      refusals.length = 0
+      Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true })
+    }
   })
 
   it('reads anything that is not a 64-hex owner key as no record', async () => {

@@ -89,9 +89,11 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
+import { fetchChosenSpeechModel } from './lifecycle/speech-models-wiring'
+import { tinyAsrTranscribe } from './tiny-asr'
 import * as commandSpeech from './lifecycle/command-speech-wiring'
-import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
-import { setAsideSealedMemos } from './profile-recovery-files'
+import { formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
+import { askForProfileRecovery, setLockedProfileAside } from './lifecycle/profile-recovery'
 import {
   installAsrVocabularySnapshot,
   noteAsrVocabularyInputsChanged,
@@ -158,7 +160,6 @@ import {
   testApiKey,
   hasApiKey,
   hasKeysMap,
-  archiveEncryptedProfile,
   listDustAgents,
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
@@ -210,7 +211,7 @@ import {
   resolveRoutingMode
 } from './llm/local-routing'
 import { createAskStepUp } from './llm/ask-step-up'
-import { failoverOrder } from './llm/failover-order'
+import { failoverOrder, nextBackup } from './llm/failover-order'
 import {
   CLI_PROVIDER_IDS,
   isDustChatForbidden,
@@ -328,7 +329,7 @@ import {
   pointInRect,
   shouldWatchOverlayCursor
 } from './island/cursor-watch'
-import { lowerOverlayWindow, pinWindowOnAllWorkspaces } from './overlay-workspace-pinning'
+import { lowerOverlayWindow, pinOverlayOnAllWorkspaces } from './overlay-workspace-pinning'
 import { installLinkPolicy } from './features/links'
 import { createOverlayReconciler } from './features/overlay-state'
 import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
@@ -902,10 +903,9 @@ import {
   bestInstalledWhisperTier,
   getWhisperDeviceTierState,
   installRecommendedWhisperTier,
-  maybeAutoInstallBestWhisperForDevice,
   removeWhisperDeviceModels
 } from './whisper-device-provisioner'
-import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
+import { cohereTierIpcDeps } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -2043,8 +2043,7 @@ function initializeImportJobs(): void {
       let highTierVerified = false
       const asrEngine = getSettings().asrEngine
       if (
-        asrEngine !== 'parakeet' &&
-        asrEngine !== 'cohere' &&
+        !['parakeet', 'cohere', 'tinyasr'].includes(asrEngine) &&
         hasHighMemoryWhisperImportHeadroom(memory.totalMemoryBytes, memory.freeMemoryBytes)
       ) {
         try {
@@ -2097,6 +2096,8 @@ function initializeImportJobs(): void {
       }
     },
     probeLanguageName: async (samples) => {
+      // TinyASR detects each window itself and must not fetch Parakeet for a vote.
+      if (getSettings().asrEngine === 'tinyasr') return null
       try {
         await ensureParakeetModel()
         const text = await parakeetTranscribe(samples)
@@ -2893,7 +2894,7 @@ function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   try {
     if (w === win) win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
     else w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
-    pinWindowOnAllWorkspaces(w)
+    pinOverlayOnAllWorkspaces(w)
   } catch {
     /* headless / already destroyed */
   }
@@ -3434,12 +3435,7 @@ function setMinimizedWidth(narrow: boolean): void {
     })
     if (circleRest) {
       currentWidth = circleRest.width
-      const r = orbPositionMemory.restore(
-        screen.getAllDisplays(),
-        circleRest.width,
-        circleRest.height,
-        RESIZE_EDGE_MARGIN
-      )
+      const r = orbPositionMemory.restore(screen.getAllDisplays(), circleRest.width, circleRest.height)
       if (r && win && !win.isDestroyed()) {
         userAnchor.set(r.y, r.displayId)
         win.setBounds({ x: r.x, y: r.y, width: circleRest.width, height: circleRest.height }, false)
@@ -5626,7 +5622,7 @@ function registerIpc(): void {
     }
     if (!onboardingExclusiveLive() || recordingPowerSaveBlockerId !== null) return
     // The persisted setting already says onboarding is live; overlayWindowTransparent identifies a replay.
-    if (!win || win.isDestroyed() || !overlayWindowTransparent) return
+    if (!win || win.isDestroyed() || !overlayWindowTransparent) return notifySettingsChanged()
     replaceTransparentOverlayWithExclusiveOnboarding()
   })
 
@@ -5762,11 +5758,7 @@ function registerIpc(): void {
     }
     const next = await untilSaved(cur, applySettingsWithSpeakerPolicy(p), notifySettingsChanged)
     speechPackDesktop?.refresh()
-    if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
-      void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
-    } else if (next.asrEngine === 'cohere' && cur.asrEngine !== 'cohere') {
-      void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
-    }
+    fetchChosenSpeechModel(cur, next)
     auditLog('settings.changed', { keys: Object.keys(p) })
     // A confirmed window deletes the meetings the dialog counted now, not at the next launch or interval.
     if (next.transcriptRetentionDays !== cur.transcriptRetentionDays)
@@ -5875,15 +5867,16 @@ function registerIpc(): void {
   })
   // Explicit recovery for an existing file-backend profile whose key is still wrapped by a Keychain
   // this build cannot unlock. The native confirmation is deliberately before any filesystem mutation;
-  // archiveEncryptedProfile() moves the encrypted files into a hidden, reversible recovery folder.
+  // setLockedProfileAside() moves the whole locked profile into a hidden, reversible recovery folder.
   ipcMain.handle(IPC.settingsRecoverProfile, async (e) => {
     assertMainWindow(e)
-    if (!(await confirmProfileRecoveryDialog(win))) return { ok: false, canceled: true }
+    const untouched = await askForProfileRecovery(win)
+    if (untouched) return untouched
     try {
       speechDesktop?.invalidate('profile-recovery')
       resetSpeechAuthProfile()
       await credentialLifecycle.onProfileReset() // copies outside the profile files (Dust CLI seed) go before the archive
-      const archive = await setAsideSealedMemos(archiveEncryptedProfile())
+      const archive = await setLockedProfileAside()
       completeSpeechAuthProfileReset()
       recoveredDraftCount.resetForProfileRecovery()
       publishRecoveredDraftCount()
@@ -6544,6 +6537,7 @@ function registerIpc(): void {
     removeVoxtral: removeVoxtralModel,
     ...cohereTierIpcDeps,
     cohereSherpaTranscribe,
+    tinyAsrTranscribe,
     bestInstalledTier: bestInstalledWhisperTier,
     whisperSherpaTranscribe,
     getSettings,
@@ -7051,7 +7045,7 @@ function registerIpc(): void {
       // Pick the next eligible keyed provider not yet tried — the waterfall target when the primary (e.g.
       // Dust) can't answer. Pure (no side effect) so the retry gate can cheaply ask "is there anywhere to
       // fall over to?" before deciding how long to keep retrying a dead primary.
-      const pickFailover = (tried: ProviderId[], preferFree = false): ProviderId | null => {
+      const pickFailover = (tried: ProviderId[]): ProviderId | null => {
         // A request pinned to a specific Dust agent (Spotlight Ref) has NO valid failover target — no other
         // provider hosts that managed agent, so falling over would silently answer from the active generic
         // provider (e.g. Kimi) with a reply that never touched the agent. Returning null here suppresses
@@ -7059,8 +7053,14 @@ function registerIpc(): void {
         // failover line), letting the flow fall through to the reconnect-Dust message instead.
         if (!allowCrossProviderFailover(req)) return null
         const tier = route.tier
-        // MQA-269: a user-authored chain IS the priority; without one the cheapest ready provider goes first.
-        const userOrder = s.providerFallbackOrder.filter((p) => p in PROVIDERS)
+        const setUp = (p: ProviderId): boolean =>
+          (!allowed || allowed.includes(p)) &&
+          (PROVIDERS[p].kind === 'cli'
+            ? !!s.cliConnected[p]
+            : getApiKey(p).length > 0 || operatorFundedProviders().includes(p))
+        // MQA-269: a user-authored chain IS the priority; without one the cheapest ready provider goes first. A chain
+        // of providers that are no longer set up is no chain, as the settings page shows it.
+        const userOrder = s.providerFallbackOrder.filter((p) => p in PROVIDERS && setUp(p))
         const cliFirst = s.providerPriority === 'cli'
         const order = failoverOrder({ userOrder, cliFirst })
         const eligible = (p: ProviderId): boolean => {
@@ -7078,10 +7078,7 @@ function registerIpc(): void {
             return localPrimaryEligibleFor(req, s, tier, allowed)
           }
           return (
-            (!allowed || allowed.includes(p)) &&
-            (PROVIDERS[p].kind === 'cli'
-              ? !!s.cliConnected[p]
-              : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)) &&
+            setUp(p) &&
             // A provider whose endpoint the USER supplies (Custom) is only a
             // candidate once it actually has one. Without this check a
             // key alone would make it eligible and the walk would hand the request to streamOpenAI with no
@@ -7102,23 +7099,14 @@ function registerIpc(): void {
         // is about to 429 (usage-headroom.ts). Fail-open — unknown headroom never demotes — and folded into
         // the `healthy` filter ONLY, so a budget-blocked provider is still reachable as the last resort below.
         const budgetBlocked = (p: ProviderId): boolean => s.resilience.budgetPreempt && isBudgetExhausted(p)
-        // OPERATOR.md order 2: the other connected CLI is next, unless the person wrote their own order.
-        const cliNext = workingCliOrder({
-          cliConnected: s.cliConnected,
-          lastClickedCli: s.lastClickedCli,
-          allowed
-        }).find((p) => !userOrder.length && eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
-        if (cliNext) return cliNext
-        const fundedNext = operatorFundedProviders().find(
-          (p) =>
-            p in PROVIDERS &&
-            eligible(p as ProviderId) &&
-            !isCoolingDown(p as ProviderId) &&
-            !budgetBlocked(p as ProviderId)
-        )
-        if (fundedNext) return fundedNext as ProviderId
-        // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
-        const healthy = order.find((p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p))
+        const healthy = nextBackup({
+          order,
+          ownOrder: userOrder.length > 0,
+          clis: workingCliOrder({ cliConnected: s.cliConnected, lastClickedCli: s.lastClickedCli, allowed }),
+          funded: operatorFundedProviders(),
+          // MQA-003: prefer a provider whose credentials have NOT just been rejected and that has budget left.
+          ready: (p) => eligible(p) && !isCoolingDown(p) && !budgetBlocked(p)
+        })
         if (healthy) return healthy
         // MQA-113: the on-device fallback is preferred over a provider that is currently cooling down. The
         // first unhealthy provider is skipped above, but a SECOND (or Nth) simultaneously-cooling cloud
@@ -7138,10 +7126,9 @@ function registerIpc(): void {
         if (!tried.includes('local') && localAnswerFloorEligibleFor(req, s, allowed)) return 'local'
         return null
       }
-      // Next keyed provider when the primary cannot answer. preferFree floats a free-tier
-      // backup ahead after credit or token exhaustion.
-      const failover = (tried: ProviderId[], preferFree = false): boolean => {
-        const next = pickFailover(tried, preferFree)
+      // Next keyed provider when the primary cannot answer. ranOut only names the reason on the chip.
+      const failover = (tried: ProviderId[], ranOut = false): boolean => {
+        const next = pickFailover(tried)
         if (!next) return false
         // Wave 2 — record the hop for the one-shot UI chip (docs/PROVIDER-ROUTING-POLICY.md). Only fire
         // when we actually start a different provider; a no-op return above leaves the notice untouched.
@@ -7151,7 +7138,7 @@ function registerIpc(): void {
             from,
             to: next,
             at: Date.now(),
-            reason: preferFree ? 'exhausted' : 'failover'
+            reason: ranOut ? 'exhausted' : 'failover'
           }
           auditLog('provider.failover', { from, to: next, reason: lastFailoverNotice.reason })
         }
@@ -7488,10 +7475,8 @@ function registerIpc(): void {
             streams.set(req.id, { abort: () => clearTimeout(timer) })
             return
           }
-          // Retries exhausted or non-transient: fall over to another provider (pre-token only). When the
-          // just-failed provider ran OUT (credit/tokens/usage-cap), prefer a free-tier backup or local.
-          const preferFree = exhaustion != null && s.resilience.preferFreeOnExhaustion
-          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), preferFree)) return
+          // Retries exhausted or non-transient: fall over to another provider (pre-token only).
+          if (!gotToken && provider !== 'local' && failover(attempted.concat(provider), exhaustion != null)) return
           if (!gotToken && tryOcrScreenFallback()) return
           // Replace raw client transport strings ("Unexpected network error from DustAPI: fetch failed")
           // with a clean message; keep the Dust-auth one-click reconnect path; else pass the message.
@@ -7810,14 +7795,14 @@ function registerIpc(): void {
         }
         if (!completed.has('rebuild')) {
           assertSaveAdmission()
-          // Join the full graph build to this receipt. Disregard closes admission and waits this promise
-          // before deleting the source transcript, including when the debounce timer already fired.
+          // Join the full graph build to this receipt. Disregard closes admission, removes the source transcript and
+          // what was made from it, and removes that again after this promise, also when the debounce timer has fired.
           let settleRebuild!: () => void
           const rebuildSettled = new Promise<void>((resolve) => {
             settleRebuild = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, rebuildSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, rebuildSettled]).then(() => undefined)
             : rebuildSettled
           try {
             await scheduleRebuild(assertSaveAdmission, settleRebuild)
@@ -7837,8 +7822,8 @@ function registerIpc(): void {
           const ingestSettled = new Promise<void>((resolve) => {
             settleIngest = resolve
           })
-          receipt.backgroundWork = receipt.backgroundWork
-            ? Promise.all([receipt.backgroundWork, ingestSettled]).then(() => undefined)
+          receipt.derivedReading = receipt.derivedReading
+            ? Promise.all([receipt.derivedReading, ingestSettled]).then(() => undefined)
             : ingestSettled
           try {
             await enqueueIngest(
@@ -8684,7 +8669,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         operatorRuntimeHooks,
         notifySettingsChanged,
         registerScreenListeners,
-        resumeScreenRepairOnBoot: screenPerm.resumeScreenRepairOnBoot,
+        resumeScreenRepairOnBoot: () => screenPerm.resumeScreenRepairOnBoot(onboardingWindowMode.yieldForExternalApp),
         startMeetingNotifier,
         reconcileAfterUpdate: () => void updater.reconcileAfterUpdate(createReconcileDeps()),
         initAutoUpdate: () => updater.initAutoUpdate(() => win, updateDeps)

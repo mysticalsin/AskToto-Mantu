@@ -15,6 +15,7 @@ export function signedPayloadPaths(platform, arch) {
     `managed-node/${win ? 'win-x64' : archFolder}/${win ? 'node.exe' : 'bin/node'}`,
     win ? 'vcredist/vc_redist.x64.exe' : 'mac-helper/metis-mac-helper',
     `ocr-core/ocr-core.${archFolder}.node`,
+    `tinyasr-core/tinyasr-core.${archFolder}.node`,
     ...(win ? ['win-helper/metis-win-helper.exe'] : [])
   ]
 }

@@ -28,7 +28,7 @@ Screen capture (`Cmd+Shift+S` or the Capture screen toolbar button) reads the ac
 
 ### 3. Usage-cap exclusion and healthy LLM failover (`src/main/index.ts`)
 
-- `pickFailover()` excludes any non-local provider with a non-empty `cappedNotice(p, PROVIDERS[p].label)` inside `eligible(p)`, preventing `cliNext`, `fundedNext`, `healthy`, and `coolingResort` from routing to a usage-capped or quota-exhausted provider.
+- `pickFailover()` excludes any non-local provider with a non-empty `cappedNotice(p, PROVIDERS[p].label)` inside `eligible(p)`, preventing `nextBackup` and `coolingResort` from routing to a usage-capped or quota-exhausted provider.
 - In `attempt()`, when a first-attempt provider is capped (`isCapped`) and `allowCrossProviderFailover(req)` is true, routing immediately tries `failover(attempted.concat(provider), true)` before falling back to local or terminal error paths.
 - For screen-grounded asks where the first-attempt provider is unconfigured, cross-provider failover is also attempted before falling back to formatted on-device OCR.
 

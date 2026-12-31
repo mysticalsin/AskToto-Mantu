@@ -44,6 +44,10 @@ describe('dropRemovedConnectorStores', () => {
     writeFileSync(join(root, 'suggestions', 'part.bin'), 'x')
     mkdirSync(join(root, 'routine-notes'))
     writeFileSync(join(root, 'routine-notes', 'keep.txt'), 'keep')
+    mkdirSync(join(root, 'dictation-recovery'))
+    writeFileSync(join(root, 'dictation-recovery', 'part.bin'), 'x')
+    mkdirSync(join(root, 'dictation-insights'))
+    writeFileSync(join(root, 'dictation-insights', 'voice-insights.json'), '[]')
     writeFileSync(join(root, 'm365-research.json.bak'), 'keep')
     writeFileSync(join(root, 'routines.json'), 'keep')
 
@@ -75,6 +79,8 @@ describe('dropRemovedConnectorStores', () => {
     expect(existsSync(join(root, 'handoff-nonces.json'))).toBe(false)
     expect(existsSync(join(root, 'routines'))).toBe(false)
     expect(existsSync(join(root, 'suggestions'))).toBe(false)
+    expect(existsSync(join(root, 'dictation-recovery'))).toBe(false)
+    expect(existsSync(join(root, 'dictation-insights', 'voice-insights.json'))).toBe(true)
   })
 
   it('swallows a leftover that cannot be deleted and leaves the rest of the folder', async () => {

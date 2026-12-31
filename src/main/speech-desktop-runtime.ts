@@ -124,6 +124,12 @@ function authorityFromResolution(
     authenticated,
     captureAllowed,
     policyReady: state.metadataReady && policyReady && resolution?.ok === true,
+    // An account that is outdated or unreadable, and a provider list that is, stay a policy refusal.
+    noAccount:
+      state.metadataReady &&
+      !!state.settings &&
+      !state.settings.operatorLicenseToken?.trim() &&
+      state.managedProviders.state !== 'invalid',
     selectedEngine: resolution?.ok ? resolution.engine : null,
     allowedEngines: resolution?.ok ? resolution.allowed.map((pair) => pair.engine) : [],
     allowedLanguages: [...SPEECH_DESKTOP_LANGUAGES],

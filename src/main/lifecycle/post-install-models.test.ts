@@ -35,6 +35,36 @@ describe('triggerPostInstallModelProvisioning', () => {
     expect(ensureSpeakerSegmentation).toHaveBeenCalledTimes(1)
   })
 
+  it('fetches TinyASR, and neither other model, when TinyASR is selected', async () => {
+    const installWhisper = vi.fn(async () => null)
+    const installCohere = vi.fn(async () => null)
+    const installTinyAsr = vi.fn(async () => null)
+
+    triggerPostInstallModelProvisioning({
+      getSettings: () => ({
+        asrEngine: 'tinyasr',
+        localLlm: {
+          enabled: false,
+          modelId: 'superwhisper-s1-mini',
+          useFor: { suggest: true, summary: true, vision: false },
+          fallback: true
+        }
+      }),
+      getAllowedProviders: () => null,
+      installWhisper,
+      installCohere,
+      installTinyAsr,
+      ensureLocalModel: vi.fn(async () => true),
+      ensureSpeakerEmbedding: vi.fn(async () => ({ ok: true })),
+      ensureSpeakerSegmentation: vi.fn(async () => ({ ok: true }))
+    })
+
+    await Promise.resolve()
+    expect(installTinyAsr).toHaveBeenCalledTimes(1)
+    expect(installWhisper).not.toHaveBeenCalled()
+    expect(installCohere).not.toHaveBeenCalled()
+  })
+
   it('skips Local LLM when not enabled and triggers Whisper when Whisper is selected', async () => {
     const installWhisper = vi.fn(async () => null)
     const installCohere = vi.fn(async () => null)

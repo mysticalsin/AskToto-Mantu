@@ -16,6 +16,8 @@ function localEngineOptionLabel(engine: PublicSettings['asrEngine']): string {
   switch (engine) {
     case 'cohere':
       return 'Local · Cohere Transcribe 2'
+    case 'tinyasr':
+      return 'Local · TinyASR'
     case 'whisper':
       return 'Local · Whisper'
     case 'apple':

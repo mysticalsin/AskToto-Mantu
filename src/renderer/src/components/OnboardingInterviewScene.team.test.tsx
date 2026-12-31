@@ -32,12 +32,12 @@ describe('the role interview does not stop on a team slide', () => {
     expect(markup).not.toContain('Not now')
     expect(markup).not.toContain('Rename any of them')
     expect(markup).not.toContain('scene-enter')
-    expect(markup).toContain('Setting up your assistants.')
+    expect(markup).toContain('Saving your answers.')
   })
 
   it('does not render the team step for a restored proposal or a declined resume', () => {
     const proposed = html(view({ status: 'proposed' }))
-    expect(proposed).toContain('Setting up your assistants.')
+    expect(proposed).toContain('Saving your answers.')
     expect(proposed).not.toMatch(/Here[’']s your team/i)
     const declined = html(view({ status: 'declined' }))
     expect(declined).toContain('Continuing.')
@@ -46,7 +46,8 @@ describe('the role interview does not stop on a team slide', () => {
 
   it('keeps a completed interview on the summary, so replay does not rebuild the team', () => {
     const markup = html(view({ status: 'complete', createdIds: ['a'] }))
-    expect(markup).toContain('Your assistants')
+    expect(markup).toContain('Your answers are saved')
+    expect(markup).not.toMatch(/assistant/i)
     expect(markup).toContain('Start over')
     expect(markup).not.toMatch(/Here[’']s your team/i)
   })

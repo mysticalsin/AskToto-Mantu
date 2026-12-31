@@ -19,6 +19,7 @@ function build(overrides: Partial<FocusRequestDeps> = {}) {
   const deps: FocusRequestDeps = {
     capturePrevious: vi.fn(() => void order.push('capture')),
     restoreFocus: vi.fn(async () => undefined),
+    handBack: vi.fn(async () => undefined),
     preflight: vi.fn(async () => (order.push('preflight'), { ok: true as const })),
     decide: vi.fn(async () => (order.push('decide'), 'granted' as const)),
     grantMaySkip: () => false,
@@ -44,6 +45,7 @@ describe('focus-request step (G40)', () => {
       'task.focus_requested',
       expect.objectContaining({ actionId: 'desktop.photo_booth_capture', decision: 'granted', viaGrant: 'no' })
     )
+    expect(h.deps.handBack).not.toHaveBeenCalled()
   })
 
   it('refuses with its own copy when the person declines, and never arms control', async () => {
@@ -52,6 +54,7 @@ describe('focus-request step (G40)', () => {
     expect(result).toEqual({ ok: false, reason: 'focus_declined', copy: FOCUS_REFUSAL_COPY.focus_declined })
     expect(h.escape.hold).not.toHaveBeenCalled()
     expect(h.audit).toHaveBeenCalledWith('task.focus_requested', expect.objectContaining({ decision: 'declined' }))
+    expect(h.deps.handBack).toHaveBeenCalledOnce()
   })
 
   it('a grant does not skip the decision by default', async () => {
@@ -86,6 +89,7 @@ describe('focus-request step (G40)', () => {
     const result = await h.step.run(REQUEST, input())
     expect(result).toEqual({ ok: false, reason: 'focus_preflight_failed', copy: 'Métis needs Accessibility.' })
     expect(h.deps.decide).not.toHaveBeenCalled()
+    expect(h.deps.handBack).not.toHaveBeenCalled()
   })
 
   it('refuses control that cannot be given back: no Escape means no foreground', async () => {
@@ -93,11 +97,39 @@ describe('focus-request step (G40)', () => {
     ;(h.escape.hold as ReturnType<typeof vi.fn>).mockReturnValue(null)
     const result = await h.step.run(REQUEST, input())
     expect(result).toEqual({ ok: false, reason: 'escape_unavailable', copy: FOCUS_REFUSAL_COPY.escape_unavailable })
+    expect(h.deps.handBack).toHaveBeenCalledOnce()
   })
 
   it('a decision that cannot be asked or throws is a refusal, never a grant', async () => {
     const h = build({ decide: vi.fn(async () => Promise.reject(new Error('no window'))) })
     expect(await h.step.run(REQUEST, input())).toMatchObject({ ok: false, reason: 'focus_unavailable' })
+    expect(h.deps.handBack).toHaveBeenCalledOnce()
+  })
+
+  it('answers only after the keyboard is back, also when handing it back fails', async () => {
+    const h = build({
+      decide: vi.fn(async () => 'declined' as const),
+      handBack: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        h.order.push('back')
+        throw new Error('the helper is gone')
+      })
+    })
+    expect(await h.step.run(REQUEST, input())).toMatchObject({ ok: false, reason: 'focus_declined' })
+    expect(h.order).toEqual(['capture', 'preflight', 'back'])
+  })
+
+  it('a stop before the question leaves the keyboard where it is', async () => {
+    const controller = new AbortController()
+    const h = build({
+      preflight: vi.fn(async () => {
+        controller.abort()
+        return { ok: true as const }
+      })
+    })
+    const result = await h.step.run(REQUEST, { viaGrant: false, signal: controller.signal, stop: vi.fn() })
+    expect(result).toMatchObject({ ok: false, reason: 'focus_stopped' })
+    expect(h.deps.handBack).not.toHaveBeenCalled()
   })
 
   it('a stop during the decision wins over a late yes', async () => {
@@ -111,6 +143,7 @@ describe('focus-request step (G40)', () => {
     const result = await h.step.run(REQUEST, { viaGrant: false, signal: controller.signal, stop: vi.fn() })
     expect(result).toMatchObject({ ok: false, reason: 'focus_stopped' })
     expect(h.escape.hold).not.toHaveBeenCalled()
+    expect(h.deps.handBack).toHaveBeenCalledOnce()
   })
 
   it('never puts request arguments or app titles into the audit record', async () => {

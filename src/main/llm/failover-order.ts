@@ -1,6 +1,6 @@
 /**
  * failover-order.ts: the order backup providers are tried in: the person's own order when they set one, then the
- * cheapest ready provider first.
+ * cheapest ready provider first, free ones ahead.
  */
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 
@@ -31,4 +31,18 @@ export function failoverOrder(input: { userOrder: readonly string[]; cliFirst: b
     .filter((p) => !chosen.includes(p))
     .sort((a, b) => (chosen.length ? 0 : cli(a) - cli(b)) || rank(a) - rank(b))
   return [...chosen, ...rest]
+}
+
+/** The next backup. An order the person wrote is followed as it stands; without one, a connected CLI and then a
+ *  provider the company pays for go ahead of it. */
+export function nextBackup(input: {
+  order: readonly ProviderId[]
+  ownOrder: boolean
+  clis: readonly ProviderId[]
+  funded: readonly string[]
+  ready: (p: ProviderId) => boolean
+}): ProviderId | undefined {
+  const funded = input.funded.filter((p): p is ProviderId => p in PROVIDERS)
+  const ahead = input.ownOrder ? [] : [...input.clis, ...funded]
+  return [...ahead, ...input.order].find(input.ready)
 }

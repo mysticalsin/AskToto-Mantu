@@ -512,7 +512,8 @@ describe('Parakeet utilityProcess client', () => {
   it('does not fork when release wins during async model-path resolution', async () => {
     const racing = api.parakeetTranscribe(speechChunk(16))
     const releasing = api.parakeetRelease()
-    await expect(racing).rejects.toThrow(/cancelled/i)
+    // Named, so a speech feed can tell an end on purpose from a failure.
+    await expect(racing).rejects.toMatchObject({ name: 'ParakeetCancelledError' })
     await releasing
     expect(child.postMessage).not.toHaveBeenCalled()
     expect(child.kill).not.toHaveBeenCalled()

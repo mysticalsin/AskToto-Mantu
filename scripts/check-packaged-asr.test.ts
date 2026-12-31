@@ -19,8 +19,12 @@ import {
 const source = readFileSync(join(__dirname, 'check-packaged-asr.mjs'), 'utf8')
 
 describe('MQA-306 packaged Windows transcription gate', () => {
-  it('requests separate real Whisper and Parakeet imports before reporting success', () => {
-    expect(source).toMatch(/const ENGINES = \['whisper', 'parakeet'\]/)
+  it('requests separate real Whisper, Parakeet and TinyASR imports before reporting success', () => {
+    expect(source).toMatch(/const ENGINES = \['whisper', 'parakeet', 'tinyasr'\]/)
+    expect(source.indexOf("action: 'download', id: 'tinyasr-v1'")).toBeGreaterThan(0)
+    expect(source.indexOf("action: 'download', id: 'tinyasr-v1'")).toBeLessThan(
+      source.indexOf('importAudioStart(token)')
+    )
     expect(source).toMatch(/for \(const engine of ENGINES\)/)
     expect(source).toMatch(/asrEngine: args\.engine/)
     expect(source).toMatch(/window\.toto\.importAudioStart\(token\)/)
@@ -547,6 +551,46 @@ describe('MQA-306 Whisper decoded as sherpa-onnx inside the Parakeet utility pro
     const h = parakeetHost()
     h.decode(1, parakeetFiles)
     expect(() => assertPackagedAsrEvidence('whisper', h.evidence())).toThrow(/successful.*Whisper/i)
+  })
+
+  const tinyAsrRoot = `${userData}/tinyasr`
+  const tinyAsrFiles = (dir = `${tinyAsrRoot}/tinyasr-v1`) => ({
+    kind: 'tinyasr',
+    packs: [{ path: `${dir}/en-es-it-pt.tzf.gz`, languages: ['en'] }],
+    detector: null,
+    voiceDetector: `${dir}/silero_vad.onnx.gz`
+  })
+
+  it('names a request after its model, not after the file name of the helper', () => {
+    const h = parakeetHost()
+    h.decode(1, tinyAsrFiles() as never)
+    expect(() => assertPackagedAsrEvidence('parakeet', h.evidence())).toThrow(/successful.*Parakeet/i)
+    expect(assertPackagedAsrEvidence('tinyasr', { ...h.evidence(), tinyAsrRoot })).toMatchObject({
+      engine: 'tinyasr',
+      model: 'TinyASR en-es-it-pt.tzf.gz',
+      resultCount: 1
+    })
+    const report = importReport({
+      engine: 'tinyasr',
+      job: undefined,
+      meeting: undefined,
+      fixture: fixtureFacts(Buffer.from('not a wave file')),
+      observed: gateGlobal.__metisPackagedAsrGate,
+      afterSequence: 0,
+      mainLog: ''
+    })
+    expect(report.asrRequests.map((r: { model?: string }) => r.model)).toEqual(['tinyasr'])
+  })
+
+  it('rejects TinyASR files outside the folder the app downloads into, and a Parakeet stand-in', () => {
+    const h = parakeetHost()
+    h.decode(1, tinyAsrFiles('C:/elsewhere') as never)
+    expect(() => assertPackagedAsrEvidence('tinyasr', { ...h.evidence(), tinyAsrRoot })).toThrow(/downloaded/)
+    const other = parakeetHost()
+    other.decode(1, parakeetFiles)
+    expect(() => assertPackagedAsrEvidence('tinyasr', { ...other.evidence(), tinyAsrRoot })).toThrow(
+      /successful.*TinyASR/i
+    )
   })
 
   it('does not count a Whisper decode as the Parakeet import', () => {

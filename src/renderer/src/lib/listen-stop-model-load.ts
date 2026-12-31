@@ -3,6 +3,7 @@
 // in main, so this joins a download that is already running.
 import { loadParakeet } from './listen-engine-fallback'
 import { bootCohereSherpaSession, hasCohereSherpaBoot } from './listen-cohere-sherpa'
+import { bootTinyAsrSession, hasTinyAsrBoot } from './listen-tinyasr'
 import { bootWhisperSherpaSession, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 
 interface StopModelLoad {
@@ -27,7 +28,9 @@ export function loadModelForStop(engine: string, opts: StopModelLoad): Promise<b
       ? bootWhisperSherpaSession
       : engine === 'cohere' && hasCohereSherpaBoot()
         ? bootCohereSherpaSession
-        : null
+        : engine === 'tinyasr' && hasTinyAsrBoot()
+          ? bootTinyAsrSession
+          : null
   if (!boot) return null
   return new Promise<boolean>((resolve) => {
     void boot({

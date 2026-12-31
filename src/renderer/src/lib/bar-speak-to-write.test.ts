@@ -602,6 +602,50 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     controller.dispose()
   })
 
+  it('hands a live preview cut off by stop, or one that takes too long, to no other speech model', async () => {
+    vi.useFakeTimers()
+    try {
+      const env = createFakeAudioEnv(16_000)
+      const partials: string[] = []
+      // The chosen model never answers a preview in time; it answers the final request.
+      const cohereSherpaFeed = vi.fn((_samples, _speaker, _startedAt, partial) =>
+        partial ? new Promise<string>(() => undefined) : Promise.resolve('Draft the Q4 update.')
+      )
+      const others = { whisperSherpaFeed: vi.fn(async () => 'x'), parakeetFeed: vi.fn(async () => 'x') }
+      const controller = createBarSpeakToWriteController({
+        getUserMedia: vi.fn(async () => env.stream),
+        createAudioContext: () => env.ctx,
+        getAsrBackend: () => 'cohere',
+        cohereSherpaFeed,
+        ...others,
+        onStateChange: () => undefined,
+        onPartialTranscript: (t) => partials.push(t),
+        onTranscript: () => undefined,
+        partialIntervalMs: 300
+      })
+      const previews = (): number => cohereSherpaFeed.mock.calls.filter((call) => call[3] === true).length
+
+      await controller.start()
+      env.pushChunk(new Float32Array(8000).fill(0.15))
+      await vi.advanceTimersByTimeAsync(300)
+      expect(previews()).toBe(1)
+      // The first preview takes longer than its limit; the next one starts with more speech.
+      env.pushChunk(new Float32Array(8000).fill(0.15))
+      await vi.advanceTimersByTimeAsync(8_300)
+      expect(previews()).toBe(2)
+      expect(others.whisperSherpaFeed).not.toHaveBeenCalled()
+
+      env.pushChunk(new Float32Array(8000).fill(0.15))
+      expect(await controller.stop()).toBe('Draft the Q4 update.')
+      expect(others.whisperSherpaFeed).not.toHaveBeenCalled()
+      expect(others.parakeetFeed).not.toHaveBeenCalled()
+      expect(partials).toEqual([])
+      controller.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('emits idle before onTranscript so re-entrant stop() never triggers a bogus error', async () => {
     const env = createFakeAudioEnv(16_000)
     const states: Array<{ s: BarSpeakToWriteState; msg?: string | null }> = []

@@ -1,7 +1,7 @@
 import { createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { net } from 'electron'
+import { appFetch } from '../net/app-request'
 import { auditLog } from '../logger'
 import {
   assertRamOk,
@@ -104,7 +104,7 @@ async function fetchFollowingRedirects(
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (authorize && !(await authorize())) throw new Error('local model authority changed before transfer')
     if (validateCurrent && !validateCurrent()) throw new Error('local model authority changed before transfer')
-    const res = await net.fetch(current, { signal })
+    const res = await appFetch(current, { signal })
     if (res.status < 300 || res.status >= 400) return res
     const loc = res.headers.get('location')
     if (!loc) return res

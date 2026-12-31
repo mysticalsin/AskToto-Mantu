@@ -36,6 +36,7 @@ import {
   saveImportedZoomMeetings,
   type ImportedMeetingDeps
 } from '../features/import/save-imported-meetings'
+import { canRetainImportedTranscript } from '../import-retention-policy'
 import { isErasureFenced } from '../memory-partition/erasure-fence'
 import { localMark } from '../memory-partition/item-owner'
 import { saveMeeting } from '../transcripts'
@@ -81,6 +82,7 @@ import { createMainStallMonitor } from '../infra/scheduler/main-stall-monitor'
 import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
 import { startSmartAutoStopPoll } from '../infra/scheduler/smart-auto-stop-poll'
 import { registerExternalImportIpc } from '../ipc/external-import-ipc'
+import { readDictationDatabase } from '../features/import/read-dictation-database'
 import { registerLocalToolsIpc } from '../ipc/local-tools-ipc'
 import { registerMeetingWorkflowsIpc } from '../ipc/meeting-workflows-ipc'
 import { gateOverlaySender, type AuthorizeSender, type SenderEventLike } from '../ipc/sender-auth'
@@ -508,22 +510,27 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
       })
       return res.canceled ? null : (res.filePaths[0] ?? null)
     },
+    sqliteReader: readDictationDatabase,
+    recordingImportBlocked: () =>
+      importedMeetings !== undefined && !canRetainImportedTranscript(importedMeetings.getSettings()),
     getExistingHashes: async () => new Set(await importedHashesStore.read()),
     persistZoomMeetings: async (items) =>
       importedMeetings ? saveImportedZoomMeetings(importedMeetings, items) : { failed: items.length },
     persistTranscripts: async (items) =>
       importedMeetings ? saveImportedTranscripts(importedMeetings, items) : { failed: items.length },
     persistDictations: async (items) => {
-      for (const item of items) {
-        await voiceMemos.create({
+      const memos = await voiceMemos.createMany(
+        items.map((item) => ({
           title: item.appName ? `Imported dictation (${item.appName})` : 'Imported dictation',
           transcript: item.text,
           durationSec: 0,
           source: 'desktop',
-          tags: ['imported', 'dictation']
-        })
-      }
-      await rememberHashes(items.map((i) => i.contentHash))
+          tags: ['imported', 'dictation'],
+          createdAt: item.createdAt
+        }))
+      )
+      await rememberHashes(items.filter((_, i) => memos[i]).map((item) => item.contentHash))
+      return { failed: memos.filter((memo) => !memo).length }
     }
   })
 
