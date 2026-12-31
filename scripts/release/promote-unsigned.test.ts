@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { residualsProblems } from '../qa/provenance.mjs'
 import {
   QUALITY_GATE_JOB,
   candidateRunProblems,
@@ -11,6 +12,8 @@ import {
   feedTag,
   forbiddenAssetProblems,
   greenCiProblems,
+  listCompletedWorkflowRuns,
+  observeReleaseSide,
   publishedNotesProblems,
   sourceTag,
   uploadedDigestProblems,
@@ -145,6 +148,12 @@ describe('unsigned promotion gates', () => {
     ).toEqual([
       `Metis-2.22.0.msi digest sha256:${'bb'.repeat(32)} does not match SHA256SUMS.txt sha256:${'aa'.repeat(32)}`
     ])
+    expect(
+      uploadedDigestProblems(sums, [
+        { name: 'Metis-2.22.0.msi', state: 'uploaded', digest: `sha256:${'aa'.repeat(32)}` },
+        { name: 'latest.yml', state: 'uploaded', digest: `sha256:${'dd'.repeat(32)}` }
+      ])
+    ).toEqual(['latest.yml is not in SHA256SUMS.txt'])
   })
 
   it('lets a publish rerun finish identical bytes and refuses a mismatched partial publish', () => {
@@ -278,6 +287,15 @@ describe('unsigned promotion gates', () => {
         residuals: 'see /Users/owner/notes.md'
       })
     ).toThrow(/user-home path/)
+    expect(residualsProblems('/Users/\n')).toEqual(expect.arrayContaining([expect.stringMatching(/user-home path/)]))
+    expect(residualsProblems('/Users/')).toEqual(expect.arrayContaining([expect.stringMatching(/user-home path/)]))
+    expect(residualsProblems('C:\\Users\\')).toEqual(expect.arrayContaining([expect.stringMatching(/user-home path/)]))
+    expect(residualsProblems('C:\\Users\\\nnext')).toEqual(
+      expect.arrayContaining([expect.stringMatching(/user-home path/)])
+    )
+    expect(publishedNotesProblems('see /Users/\n')).toEqual(
+      expect.arrayContaining([expect.stringMatching(/user-home path/)])
+    )
     expect(() =>
       writePublishedNotes(join(published, 'notes-email.md'), {
         version: VERSION,
@@ -291,6 +309,130 @@ describe('unsigned promotion gates', () => {
         residuals: 'ask owner@example.com'
       })
     ).toThrow(/email address/)
+  })
+
+  it('finds a draft that exists only in GET /releases when GET /releases/tags/{tag} is 404', async () => {
+    const sums = 'aa'.repeat(32) + '  Metis-2.22.0.msi\n'
+    const draftAssets = [{ name: 'Metis-2.22.0.msi', state: 'uploaded', digest: `sha256:${'aa'.repeat(32)}` }]
+    const draft = {
+      id: 198,
+      tag_name: 'v1.9.8',
+      draft: true,
+      prerelease: true,
+      html_url: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v1.9.8',
+      assets: draftAssets
+    }
+    const request = async (path: string) => {
+      if (path.includes('/releases/tags/')) {
+        return { status: 404, json: { message: 'Not Found' } }
+      }
+      if (path.includes('/git/ref/tags/')) {
+        return { status: 404, json: { message: 'Not Found' } }
+      }
+      if (path.startsWith('repos/mysticalsin/Metis-Releases/releases?')) {
+        const page = Number(new URL('https://api.github.com/' + path).searchParams.get('page') || '1')
+        return { status: 200, json: page === 1 ? [draft] : [] }
+      }
+      throw new Error(`unexpected ${path}`)
+    }
+    expect((await request('repos/mysticalsin/Metis-Releases/releases/tags/v1.9.8')).status).toBe(404)
+    const observeCalls: string[] = []
+    const side = await observeReleaseSide(
+      async (path) => {
+        observeCalls.push(path)
+        return request(path)
+      },
+      { repo: 'mysticalsin/Metis-Releases', tag: 'v1.9.8' }
+    )
+    expect(observeCalls.some((path) => path.includes('/releases/tags/'))).toBe(false)
+    expect(observeCalls.some((path) => /\/releases\?/.test(path))).toBe(true)
+    expect(side.tagExists).toBe(false)
+    expect(side.release?.id).toBe(198)
+    expect(side.release?.draft).toBe(true)
+    expect(uploadedDigestProblems(sums, side.release?.assets)).toEqual([])
+  })
+
+  it('recovers a half-finished publish when the leftover side is a matching draft with no git tag', async () => {
+    const sums = 'aa'.repeat(32) + '  Metis-2.22.0.msi\n'
+    const matching = [{ name: 'Metis-2.22.0.msi', state: 'uploaded', digest: `sha256:${'aa'.repeat(32)}` }]
+    const published = {
+      id: 10,
+      tag_name: 'metis-unsigned-v2.22.0',
+      draft: false,
+      prerelease: true,
+      html_url: 'https://github.com/mysticalsin/AskToto-Mantu/releases/tag/metis-unsigned-v2.22.0',
+      assets: matching
+    }
+    const leftoverDraft = {
+      id: 11,
+      tag_name: 'v2.22.0',
+      draft: true,
+      prerelease: true,
+      html_url: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v2.22.0',
+      assets: matching
+    }
+    const requestFor = (repo: string, listed: unknown[], tagExists: boolean) => async (path: string) => {
+      if (path.includes('/releases/tags/')) return { status: 404, json: { message: 'Not Found' } }
+      if (path.includes('/git/ref/tags/')) {
+        return { status: tagExists ? 200 : 404, json: tagExists ? { ref: `refs/tags/${path.split('/').pop()}` } : {} }
+      }
+      if (path.startsWith(`repos/${repo}/releases?`)) {
+        return { status: 200, json: listed }
+      }
+      throw new Error(`unexpected ${path}`)
+    }
+    const source = await observeReleaseSide(requestFor('mysticalsin/AskToto-Mantu', [published], true), {
+      repo: 'mysticalsin/AskToto-Mantu',
+      tag: 'metis-unsigned-v2.22.0'
+    })
+    const feed = await observeReleaseSide(requestFor('mysticalsin/Metis-Releases', [leftoverDraft], false), {
+      repo: 'mysticalsin/Metis-Releases',
+      tag: 'v2.22.0'
+    })
+    expect(source.release?.draft).toBe(false)
+    expect(feed.release?.draft).toBe(true)
+    expect(feed.tagExists).toBe(false)
+    const plan = dualPublishPlan({ source, feed, sha256sums: sums })
+    expect(plan.action).toBe('finish')
+    expect(plan.source).toBe('keep')
+    expect(plan.feed).toBe('publish-draft')
+    expect(plan.problems).toEqual([])
+  })
+
+  it('paginates the CI-green lookup and still finds a push on main past the first page', async () => {
+    const green = {
+      id: 52758888538,
+      event: 'push',
+      head_branch: 'main',
+      name: 'Build & Test',
+      path: '.github/workflows/build.yml',
+      status: 'completed',
+      conclusion: 'success',
+      head_sha: 'c'.repeat(40)
+    }
+    const filler = Array.from({ length: 100 }, (_, i) => ({
+      id: i + 1,
+      event: 'pull_request',
+      head_branch: 'other',
+      name: 'Build & Test',
+      path: '.github/workflows/build.yml',
+      status: 'completed',
+      conclusion: 'success'
+    }))
+    const request = async (path: string) => {
+      expect(path).toContain('head_sha=')
+      const page = Number(new URL('https://api.github.com/' + path).searchParams.get('page') || '1')
+      if (page === 1) return { status: 200, json: { workflow_runs: filler } }
+      if (page === 2) return { status: 200, json: { workflow_runs: [green] } }
+      return { status: 200, json: { workflow_runs: [] } }
+    }
+    const runs = await listCompletedWorkflowRuns(request, {
+      repo: 'mysticalsin/AskToto-Mantu',
+      headSha: 'c'.repeat(40),
+      perPage: 100
+    })
+    expect(runs).toHaveLength(101)
+    expect(greenCiProblems(runs, { '52758888538': [{ name: QUALITY_GATE_JOB, conclusion: 'success' }] })).toEqual([])
   })
 
   it('wraps notes with the candidate commit actually built', () => {

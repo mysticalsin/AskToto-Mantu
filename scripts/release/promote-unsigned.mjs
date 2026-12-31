@@ -59,7 +59,7 @@ export function publishedNotesProblems(text) {
   if (/Status:\s*not published/i.test(body)) {
     problems.push('published notes must not say Status: not published')
   }
-  if (/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/i.test(body)) {
+  if (/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)/i.test(body)) {
     problems.push('published notes contain a user-home path')
   }
   if (/[^\s@<>]+@[^\s@<>]+\.[A-Za-z]{2,}/.test(body)) {
@@ -184,7 +184,9 @@ export function parseSha256Sums(text) {
 /** Compare GitHub's reported asset digests to SHA256SUMS.txt before a draft is published. */
 export function uploadedDigestProblems(sha256sumsText, uploaded) {
   const { assets: expected, problems } = parseSha256Sums(sha256sumsText)
-  const uploadedByName = new Map((Array.isArray(uploaded) ? uploaded : []).map((asset) => [asset?.name, asset]))
+  const list = Array.isArray(uploaded) ? uploaded : []
+  const uploadedByName = new Map(list.map((asset) => [asset?.name, asset]))
+  const expectedNames = new Set(expected.map((asset) => asset.name))
   for (const asset of expected) {
     const actual = uploadedByName.get(asset.name)
     if (!actual) {
@@ -200,7 +202,133 @@ export function uploadedDigestProblems(sha256sumsText, uploaded) {
       problems.push(`${asset.name} digest ${actual.digest} does not match SHA256SUMS.txt sha256:${asset.sha256}`)
     }
   }
+  for (const actual of list) {
+    if (!actual?.name) continue
+    if (!expectedNames.has(actual.name)) {
+      problems.push(`${actual.name} is not in SHA256SUMS.txt`)
+    }
+  }
   return problems
+}
+
+/** GET /releases includes drafts; GET /releases/tags/{tag} does not. */
+export function findReleaseByTagName(releases, tag) {
+  const matches = (Array.isArray(releases) ? releases : []).filter((release) => release?.tag_name === tag)
+  return { release: matches[0] ?? null, matches }
+}
+
+export function summarizeObservedRelease(release) {
+  if (!release) return null
+  return {
+    id: release.id ?? null,
+    draft: release.draft === true,
+    prerelease: release.prerelease !== false,
+    html_url: release.html_url ?? '',
+    tag_name: release.tag_name ?? '',
+    assets: (Array.isArray(release.assets) ? release.assets : []).map((asset) => ({
+      name: asset?.name,
+      size: asset?.size,
+      state: asset?.state,
+      digest: asset?.digest
+    }))
+  }
+}
+
+/**
+ * Paginated GET /repos/{repo}/releases. Drafts are in this list and missing from /releases/tags/{tag}.
+ * @param {(path: string) => Promise<{ status: number, json: unknown }>} request
+ */
+export async function listReleases(request, repo, { perPage = 100 } = {}) {
+  const all = []
+  for (let page = 1; page <= 100; page++) {
+    const { status, json } = await request(`repos/${repo}/releases?per_page=${perPage}&page=${page}`)
+    if (status !== 200) {
+      throw new Error(`listing releases on ${repo} failed: HTTP ${status}`)
+    }
+    if (!Array.isArray(json)) throw new Error(`listing releases on ${repo} did not return a list`)
+    all.push(...json)
+    if (json.length < perPage) break
+  }
+  return all
+}
+
+/**
+ * @param {(path: string) => Promise<{ status: number, json: unknown }>} request
+ */
+export async function gitTagExists(request, repo, tag) {
+  const { status } = await request(`repos/${repo}/git/ref/tags/${encodeURIComponent(tag)}`)
+  if (status === 200) return true
+  if (status === 404) return false
+  throw new Error(`reading git tag ${tag} on ${repo} failed: HTTP ${status}`)
+}
+
+/**
+ * Observe one repo's tag and release, including drafts that only appear in GET /releases.
+ * Never uses GET /releases/tags/{tag}.
+ * @param {(path: string) => Promise<{ status: number, json: unknown }>} request
+ */
+export async function observeReleaseSide(request, { repo, tag }) {
+  const tagExists = await gitTagExists(request, repo, tag)
+  const listed = await listReleases(request, repo)
+  const { release, matches } = findReleaseByTagName(listed, tag)
+  const side = { tag, tagExists, release: summarizeObservedRelease(release) }
+  if (matches.length > 1) {
+    side.ambiguous = true
+    side.releaseIds = matches.map((entry) => entry?.id).filter(Boolean)
+  }
+  return side
+}
+
+/**
+ * Paginated GET of completed Build & Test runs for one commit. Filters by head_sha and walks every page.
+ * @param {(path: string) => Promise<{ status: number, json: unknown }>} request
+ */
+export async function listCompletedWorkflowRuns(request, { repo, workflow = 'build.yml', headSha, perPage = 100 }) {
+  const runs = []
+  for (let page = 1; page <= 100; page++) {
+    const path =
+      `repos/${repo}/actions/workflows/${workflow}/runs` +
+      `?head_sha=${encodeURIComponent(headSha)}&status=completed&per_page=${perPage}&page=${page}`
+    const { status, json } = await request(path)
+    if (status !== 200) {
+      throw new Error(`listing Build & Test runs for ${headSha} failed: HTTP ${status}`)
+    }
+    const pageRuns = json && typeof json === 'object' ? json.workflow_runs : null
+    if (!Array.isArray(pageRuns)) throw new Error('workflow runs payload is not a list')
+    runs.push(...pageRuns)
+    if (pageRuns.length < perPage) break
+  }
+  return runs
+}
+
+export async function githubGet(
+  path,
+  { fetchImpl = globalThis.fetch, token = process.env.GH_TOKEN, baseUrl = 'https://api.github.com' } = {}
+) {
+  if (!token) throw new Error('GH_TOKEN is required')
+  const url = `${String(baseUrl).replace(/\/$/, '')}/${String(path).replace(/^\//, '')}`
+  const res = await fetchImpl(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'metis-promote-unsigned'
+    }
+  })
+  const text = await res.text()
+  let json = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {
+    json = text
+  }
+  return { status: res.status, json, url }
+}
+
+function githubRequestFromEnv() {
+  const token = process.env.GH_TOKEN
+  if (!token) throw new Error('GH_TOKEN is required')
+  return (path) => githubGet(path, { token })
 }
 
 export function describeReleaseSide(label, side) {
@@ -220,6 +348,7 @@ export function describeReleaseSide(label, side) {
 }
 
 function classifySide(side, sha256sumsText) {
+  if (side?.ambiguous) return 'mismatch'
   if (!side?.tagExists && !side?.release) return 'empty'
   if (side.tagExists && !side.release) return 'tag-only'
   if (side.release?.prerelease === false && side.release?.draft === false) return 'full-release'
@@ -375,41 +504,81 @@ export function manifestSha256(assets) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [command, dir, notesPath] = process.argv.slice(2)
-  if (command !== 'verify' || !dir || !notesPath) {
-    console.error('usage: node scripts/release/promote-unsigned.mjs verify <set-dir> <notes.md>')
-    process.exit(2)
-  }
+  const [command, ...rest] = process.argv.slice(2)
   try {
-    const notes = readFileSync(notesPath, 'utf8')
-    const { provenance, assets } = await verifyStagedUnsignedSet({
-      dir,
-      notes,
-      expectedCommit: process.env.CANDIDATE_COMMIT,
-      expectedRunId: process.env.CANDIDATE_RUN,
-      expectedVersion: process.env.CONFIRM_VERSION || undefined
-    })
-    const out = process.env.PUBLISHED_NOTES_PATH
-    if (out) {
-      const residualsRaw = process.env.RESIDUALS
-      const residuals = residualsRaw === undefined || String(residualsRaw).trim() === '' ? undefined : residualsRaw
-      if (process.env.PUBLISH === 'true' && residuals === undefined) {
-        throw new Error('To publish, pass the residuals input; the release body must state the residual risks.')
+    if (command === 'observe') {
+      const [repo, tag] = rest
+      if (!repo || !tag) {
+        console.error('usage: node scripts/release/promote-unsigned.mjs observe <owner/repo> <tag>')
+        process.exit(2)
       }
-      writePublishedNotes(out, {
-        version: provenance.version,
-        candidateRunId: provenance.run.id,
-        candidateRunUrl: provenance.run.url,
-        candidateAttempt: provenance.run.attempt,
-        candidateCommit: provenance.commit,
-        promotionRunUrl: process.env.PROMOTION_RUN_URL || '',
+      const side = await observeReleaseSide(githubRequestFromEnv(), { repo, tag })
+      process.stdout.write(JSON.stringify(side))
+    } else if (command === 'prove') {
+      const [repo, tag, sumsPath] = rest
+      if (!repo || !tag || !sumsPath) {
+        console.error('usage: node scripts/release/promote-unsigned.mjs prove <owner/repo> <tag> <SHA256SUMS.txt>')
+        process.exit(2)
+      }
+      const side = await observeReleaseSide(githubRequestFromEnv(), { repo, tag })
+      if (!side.release) {
+        throw new Error(
+          `no release with tag ${tag} on ${repo} (drafts are found by listing /releases, not /releases/tags/${tag})`
+        )
+      }
+      if (side.ambiguous) {
+        throw new Error(`more than one release on ${repo} uses tag ${tag}: ${side.releaseIds.join(', ')}`)
+      }
+      const problems = uploadedDigestProblems(readFileSync(sumsPath, 'utf8'), side.release.assets)
+      if (problems.length) throw new Error(problems.join('\n'))
+      process.stdout.write(JSON.stringify(side))
+    } else if (command === 'list-ci') {
+      const [repo, headSha] = rest
+      if (!repo || !headSha) {
+        console.error('usage: node scripts/release/promote-unsigned.mjs list-ci <owner/repo> <head_sha>')
+        process.exit(2)
+      }
+      const runs = await listCompletedWorkflowRuns(githubRequestFromEnv(), { repo, headSha })
+      process.stdout.write(JSON.stringify({ workflow_runs: runs }))
+    } else if (command === 'verify') {
+      const [dir, notesPath] = rest
+      if (!dir || !notesPath) {
+        console.error('usage: node scripts/release/promote-unsigned.mjs verify <set-dir> <notes.md>')
+        process.exit(2)
+      }
+      const notes = readFileSync(notesPath, 'utf8')
+      const { provenance, assets } = await verifyStagedUnsignedSet({
+        dir,
         notes,
-        assets,
-        residuals
+        expectedCommit: process.env.CANDIDATE_COMMIT,
+        expectedRunId: process.env.CANDIDATE_RUN,
+        expectedVersion: process.env.CONFIRM_VERSION || undefined
       })
+      const out = process.env.PUBLISHED_NOTES_PATH
+      if (out) {
+        const residualsRaw = process.env.RESIDUALS
+        const residuals = residualsRaw === undefined || String(residualsRaw).trim() === '' ? undefined : residualsRaw
+        if (process.env.PUBLISH === 'true' && residuals === undefined) {
+          throw new Error('To publish, pass the residuals input; the release body must state the residual risks.')
+        }
+        writePublishedNotes(out, {
+          version: provenance.version,
+          candidateRunId: provenance.run.id,
+          candidateRunUrl: provenance.run.url,
+          candidateAttempt: provenance.run.attempt,
+          candidateCommit: provenance.commit,
+          promotionRunUrl: process.env.PROMOTION_RUN_URL || '',
+          notes,
+          assets,
+          residuals
+        })
+      }
+      console.log(`[promote-unsigned] OK - ${provenance.version} ${provenance.commit}`)
+      for (const asset of assets) console.log(`  ${asset.name}  ${asset.size}  ${asset.sha256}`)
+    } else {
+      console.error('usage: node scripts/release/promote-unsigned.mjs verify|observe|prove|list-ci ...')
+      process.exit(2)
     }
-    console.log(`[promote-unsigned] OK - ${provenance.version} ${provenance.commit}`)
-    for (const asset of assets) console.log(`  ${asset.name}  ${asset.size}  ${asset.sha256}`)
   } catch (error) {
     console.error(`[promote-unsigned] FAIL\n${error.message}`)
     process.exit(1)

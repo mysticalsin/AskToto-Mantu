@@ -428,6 +428,10 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
     expect(promote).toContain('uploadedDigestProblems')
     expect(promote).toContain('dualReleasePreflightProblems')
     expect(promote).toContain('qualifyingCiRuns')
+    expect(promote).toContain('promote-unsigned.mjs observe')
+    expect(promote).toContain('promote-unsigned.mjs prove')
+    expect(promote).toContain('promote-unsigned.mjs list-ci')
+    expect(promote).not.toContain('releases/tags/')
     expect(promote).not.toContain('${SOURCE_TAG:-')
     expect(readFileSync(join(root, 'scripts', 'release', 'promote-unsigned.mjs'), 'utf8')).toContain(
       "QUALITY_GATE_JOB = 'Quality gate (all platforms)'"

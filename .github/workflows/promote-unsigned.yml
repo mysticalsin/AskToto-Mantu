@@ -103,7 +103,7 @@ jobs:
           COMMIT: ${{ steps.candidate.outputs.commit }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$COMMIT&status=completed&per_page=30" \
+          node scripts/release/promote-unsigned.mjs list-ci "$GITHUB_REPOSITORY" "$COMMIT" \
             > "$RUNNER_TEMP/ci-runs.json"
           node --input-type=module <<'EOF'
           import { readFileSync, writeFileSync } from 'node:fs'
@@ -177,25 +177,10 @@ jobs:
           [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to preflight and to publish."; exit 1; }
           gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
           gh api "repos/$FEED" --jq .full_name
-          observe() {
-            local repo="$1" tag="$2" out="$3"
-            local tag_json='null' release_json='null' tag_exists=false
-            if tag_json=$(gh api "repos/$repo/git/ref/tags/$tag" 2>/dev/null); then
-              tag_exists=true
-            else
-              tag_json='null'
-            fi
-            if release_json=$(gh api "repos/$repo/releases/tags/$tag" 2>/dev/null); then
-              :
-            else
-              release_json='null'
-            fi
-            jq -n --arg tag "$tag" --argjson tagExists "$tag_exists" --argjson release "$release_json" \
-              '{tag:$tag, tagExists:$tagExists, release:(if $release == null then null else {draft:$release.draft, prerelease:$release.prerelease, html_url:$release.html_url, tag_name:$release.tag_name, assets:[$release.assets[]? | {name, size, state, digest}]} end)}' \
-              > "$out"
-          }
-          observe "$GITHUB_REPOSITORY" "metis-unsigned-v$VERSION" "$RUNNER_TEMP/source-release.json"
-          observe "$FEED" "v$VERSION" "$RUNNER_TEMP/feed-release.json"
+          node scripts/release/promote-unsigned.mjs observe "$GITHUB_REPOSITORY" "metis-unsigned-v$VERSION" \
+            > "$RUNNER_TEMP/source-release.json"
+          node scripts/release/promote-unsigned.mjs observe "$FEED" "v$VERSION" \
+            > "$RUNNER_TEMP/feed-release.json"
           node --input-type=module <<'EOF'
           import { readFileSync } from 'node:fs'
           import { dualPublishPlan, dualReleasePreflightProblems } from './scripts/release/promote-unsigned.mjs'
@@ -268,20 +253,8 @@ jobs:
             exit 0
           fi
           prove() {
-            local repo="$1" tag="$2"
-            gh api "repos/$repo/releases/tags/$tag" --jq '[.assets[] | {name, size, state, digest}]' \
-              > "$RUNNER_TEMP/uploaded.json"
-            node --input-type=module <<'EOF'
-          import { readFileSync } from 'node:fs'
-          import { uploadedDigestProblems } from './scripts/release/promote-unsigned.mjs'
-          const sums = readFileSync('unsigned-set/SHA256SUMS.txt', 'utf8')
-          const uploaded = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/uploaded.json', 'utf8'))
-          const problems = uploadedDigestProblems(sums, uploaded)
-          if (problems.length) {
-            console.error(problems.join('\n'))
-            process.exit(1)
-          }
-          EOF
+            local repo="$1" tag="$2" out="$3"
+            node scripts/release/promote-unsigned.mjs prove "$repo" "$tag" unsigned-set/SHA256SUMS.txt > "$out"
           }
           create_draft() {
             local repo="$1" tag="$2"
@@ -297,8 +270,13 @@ jobs:
               --notes-file "$NOTES"
           }
           publish_draft() {
-            local repo="$1" tag="$2"
-            gh release edit "$tag" --repo "$repo" --draft=false --prerelease --latest=false
+            local repo="$1" id="$2"
+            [ -n "$id" ] && [ "$id" != "null" ] || {
+              echo "::error::missing release id for $repo; drafts are published by id, not by tag."
+              exit 1
+            }
+            gh api "repos/$repo/releases/$id" --method PATCH \
+              -F draft=false -F prerelease=true -f make_latest=false
           }
           source_action=$(jq -r .source <<<"$plan")
           feed_action=$(jq -r .feed <<<"$plan")
@@ -308,12 +286,14 @@ jobs:
           if [ "$feed_action" = "create" ]; then
             create_draft "$FEED" "$feed_tag"
           fi
-          prove "$GITHUB_REPOSITORY" "$source_tag"
-          prove "$FEED" "$feed_tag"
+          prove "$GITHUB_REPOSITORY" "$source_tag" "$RUNNER_TEMP/source-release.json"
+          prove "$FEED" "$feed_tag" "$RUNNER_TEMP/feed-release.json"
+          source_id=$(jq -r .release.id "$RUNNER_TEMP/source-release.json")
+          feed_id=$(jq -r .release.id "$RUNNER_TEMP/feed-release.json")
           if [ "$source_action" = "create" ] || [ "$source_action" = "publish-draft" ]; then
-            publish_draft "$GITHUB_REPOSITORY" "$source_tag"
+            publish_draft "$GITHUB_REPOSITORY" "$source_id"
           fi
           if [ "$feed_action" = "create" ] || [ "$feed_action" = "publish-draft" ]; then
-            publish_draft "$FEED" "$feed_tag"
+            publish_draft "$FEED" "$feed_id"
           fi
           echo "Published $source_tag and $FEED $feed_tag as prereleases (not Latest)."

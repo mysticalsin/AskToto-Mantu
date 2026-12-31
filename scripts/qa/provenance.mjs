@@ -551,7 +551,7 @@ export function evidenceProblems(evidenceText, provenance) {
 /** The longest residuals text a release body accepts. */
 export const RESIDUALS_MAX_LENGTH = 10000
 // A user home path or an email address must never reach the public release body (INV-7).
-const USER_PATH_RE = /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s/\\]+/i
+const USER_PATH_RE = /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)/i
 const EMAIL_RE = /[^\s@<>]+@[^\s@<>]+\.[A-Za-z]{2,}/
 
 /** Why a residuals text cannot be published; empty means OK. `undefined` means none was given. */
