@@ -1,10 +1,11 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { app, safeStorage, webContents } from 'electron'
 import { OwnerSessionRefSchema } from '@shared/contracts/owner-session'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import { authSessionGeneration, authStatus, authTenantId } from '../auth'
+import { renameWhenFree } from '../infra/storage/durable-write'
 import { configureLocalOwner } from '../infra/storage/local-owner'
 import { decryptSecret, encryptSecret, isMacKeychainKeyMode } from '../secrets'
 
@@ -395,7 +396,14 @@ export function createMainOwnerSessionAuthority(currentContextRevision: () => nu
   let salt: Buffer | null = null
   const path = join(app.getPath('userData'), 'identity', 'owner-key-salt.v1')
   const crypto = ownerKeySaltCrypto()
-  const io: OwnerKeySaltIo = { readFile: (p) => readFile(p), writeFile, mkdir, rename, rm: (p) => rm(p) }
+  const io: OwnerKeySaltIo = {
+    readFile: (p) => readFile(p),
+    writeFile,
+    mkdir,
+    // Without this key nobody is signed in here until the next start: a virus scanner's short hold must not cost it.
+    rename: (from, to) => renameWhenFree(from, to),
+    rm: (p) => rm(p)
+  }
   const loaded = loadOwnerKeySalt(path, io, crypto).then(
     (found) => {
       salt = found

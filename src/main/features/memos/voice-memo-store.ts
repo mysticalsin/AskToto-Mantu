@@ -4,7 +4,7 @@
  * The file is sealed with the injected cipher and written atomically (tmp + rename), one change after the other.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import {
@@ -13,6 +13,7 @@ import {
   type CreateVoiceMemoInput,
   type VoiceMemoRecord
 } from '@shared/meeting-workflows'
+import { renameWhenFree } from '../../infra/storage/durable-write'
 
 export interface VoiceMemoCipher {
   encrypt(plain: string): string
@@ -85,7 +86,8 @@ export function createVoiceMemoStore(filePath: string, options: VoiceMemoStoreOp
     const payload = cipher ? cipher.encrypt(serialized) : serialized
     const tmpPath = `${filePath}.${randomUUID()}.tmp`
     await writeFile(tmpPath, payload, 'utf8')
-    await rename(tmpPath, filePath)
+    // The words exist nowhere else yet: a virus scanner's short hold must not cost them.
+    await renameWhenFree(tmpPath, filePath)
   }
 
   const sortNewestFirst = (memos: VoiceMemoRecord[]): VoiceMemoRecord[] =>

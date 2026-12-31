@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { aimAt, pressWhereItIs } from './lib/walk-session.mjs'
+import { aimAt, placeOf, pressWhereItIs, untilStill } from './lib/walk-session.mjs'
 
 /** A page with one button of 20 by 20 pixels. */
 function pageWith(label: string) {
@@ -44,17 +44,24 @@ function pageWith(label: string) {
 describe('a press on a button that can move', () => {
   it('is repeated when the button had moved away, and only then', async () => {
     let done = 0
+    let waits: number[] = []
     const press = (moved: (boolean | null | undefined)[]): Promise<number> => {
       done = 0
+      waits = []
       return pressWhereItIs(
         'Stop meeting',
         async () => {
           done++
         },
-        async () => moved[done - 1]
+        async () => moved[done - 1],
+        async () => {
+          waits.push(done)
+        }
       )
     }
     expect([await press([true, false]), done]).toEqual([1, 2])
+    // Not at once: the button is given the time to come to rest after the press that missed it.
+    expect(waits).toEqual([1])
     // It stood still: a second press would hide that the app ignored the first.
     expect([await press([false, false]), done]).toEqual([0, 1])
     // The page did not say, for one because the press ended it: a second press could undo the first.
@@ -62,6 +69,34 @@ describe('a press on a button that can move', () => {
     expect([await press([undefined, false]), done]).toEqual([0, 1])
     await expect(press([true, true, true, false])).rejects.toThrow('"Stop meeting" had moved away')
     expect(done).toBe(3)
+  })
+
+  it('waits until the button rests, and not for ever', async () => {
+    const looksAt = async (placeAt: (look: number) => string | null): Promise<number> => {
+      let looks = 0
+      await untilStill(
+        async () => placeAt(looks++),
+        async () => {}
+      )
+      return looks
+    }
+    const slide = ['344,361', '344,427', '344,466']
+    expect(await looksAt((look) => slide[look] ?? '344,466')).toBe(4)
+    // Gone is a place too: the press then says that there is nothing to press.
+    expect(await looksAt(() => null)).toBe(2)
+    expect(await looksAt((look) => `344,${look}`)).toBe(40)
+  })
+
+  it('looks where a button is without touching the page', () => {
+    const { button, window, run } = pageWith('New meeting')
+    button.scrollIntoView = () => {
+      throw new Error('only a press may scroll')
+    }
+    expect(run(placeOf('New meeting'))).toBe('680,361')
+    button.top = 427.4
+    expect(run(placeOf('New meeting'))).toBe('680,427')
+    expect(run(placeOf('Stop meeting'))).toBeNull()
+    expect(window.__moved).toBeUndefined()
   })
 
   it('the page tells a button that moved from one that stands still', () => {

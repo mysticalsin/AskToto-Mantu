@@ -246,11 +246,12 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 ## Weak PCs and Windows
 - Métis picks the speech model this computer can run. An installer without speech models downloads that one by itself. The
   others stay available in Settings, AI Models.
-- On 2 processors and 4 GB the first words appear about 4 seconds after Start, the whole app needs about 1.3 GB while it
-  listens, and no passage was lost in the measured speech.
+- On 2 processors and 4 GB, with TinyASR, the first words appear 3 to 4 seconds after Start and the whole app needs about
+  1 GB while it listens. With Whisper Base, for the other languages, it is about 4 seconds and 1.3 GB. No passage was lost
+  in the measured speech.
 - With 2 processors the app could stand still for up to 6 seconds about a minute into a meeting, while the engine tidied
   the memory of the two sound threads. That no longer waits for other threads. PCs with 3 processors get the same repair.
-- At rest the app uses about 3 % of one processor core. It was more than 50 % on the same weak PC before.
+- At rest the app uses 1 to 4 % of one processor core. It was more than 50 % on the same weak PC before.
 - On the weakest PCs the program that reads the screen leaves the memory when a meeting starts, also when it is just at
   work. It holds about 250 MB.
 - One small program takes over five background jobs that each started PowerShell. It answers in 5 to 8 ms instead of 224 to
@@ -260,8 +261,22 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
   unreachable, never shown as empty.
 - Changing a setting and ending a meeting no longer make the app wait for the disk. A changed setting counts at once.
 - History, search and Mantu Intelligence answer completely with thousands of meetings.
-- When a virus scanner holds a file for a moment, the second brain tries again. The check of the app's own files no longer
-  takes two files for one on large Windows disks.
+- When a virus scanner holds a file for a moment, Métis tries again in these places, where giving up at once cost
+  something:
+  - the second brain's own files;
+  - the key of your profile at the first start. Chats, assistants and Mantu Intelligence stayed unavailable until the
+    next start;
+  - the record of who signed in last. The keys a new person had added were removed again at their next sign-in;
+  - a quick voice memo. Its words were lost;
+  - the list of imported Teams transcripts. The same meeting came in twice;
+  - the old voice memos after "Create new local profile". No new memo could be saved;
+  - the first step of "Delete all my data". Nothing was deleted, yet older meetings were left out until the next start.
+- A meeting that waits on this computer because its folder refused it comes back with its newest words, also when the
+  folder refuses it once more at the next start or nobody is signed in then. Before, an older version could take its
+  place.
+- A half-written copy of the readable map of your meetings no longer stays on the disk for good. The next map replaces
+  it, and it is removed together with the map.
+- The check of the app's own files no longer takes two files for one on large Windows disks.
 
 ## Settings, accounts and administration
 - When Microsoft sign-in is set up on a computer that was used without it, the first account that signs in keeps the
@@ -281,6 +296,7 @@ December 17, 2026. The figures come from the packaged Windows app; how they are 
 - The speech model cards count sizes the same way, so Whisper Base reads 161 MB on the model card, on the
   "Optional components" card and in "On-device speech model".
 - "Optional components" shows at once that a speech model was removed or downloaded further down the same page.
+- The button that downloads the optional model for imported recordings shows its whole label.
 - "Create new local profile", for a profile whose key is gone, gives a working one. Before, the locked chats, assistants,
   memory and voice memos stayed in place and kept the new profile from saving its own. Everything that only the old key
   opens now goes into a recovery folder, and "Delete all my data" removes that folder too, with what it holds of every

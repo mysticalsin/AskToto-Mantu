@@ -126,6 +126,22 @@ describe('owner-session salt backend selection', () => {
     expectNoPlatformCredentials()
   })
 
+  it('keeps the key of a first start when Windows holds the new file for a moment', async () => {
+    disk.clear()
+    for (const code of ['EBUSY', 'EPERM']) {
+      mocks.rename.mockImplementationOnce(async () => {
+        throw Object.assign(new Error('held by a virus scanner'), { code })
+      })
+    }
+    const slowMachine = { timeout: 15_000 }
+    const authority = createMainOwnerSessionAuthority(() => 0)
+    await vi.waitFor(() => expect(authority.currentOwnerKey()).not.toBeNull(), slowMachine)
+    expect(mocks.rename).toHaveBeenCalledTimes(3)
+    // The next start has the same key, so it finds what this one saved.
+    const next = createMainOwnerSessionAuthority(() => 0)
+    await vi.waitFor(() => expect(next.currentOwnerKey()).toBe(authority.currentOwnerKey()), slowMachine)
+  })
+
   it('never probes or uses platform credentials when the local keystore is forced', async () => {
     vi.stubEnv('ASKTOTO_LOCAL_KEYSTORE', '1')
     mocks.safeStorage.isEncryptionAvailable.mockImplementation(() => {

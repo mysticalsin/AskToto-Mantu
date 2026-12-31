@@ -146,7 +146,7 @@ export function AsrModelRow({ engine }: { engine: PublicSettings['asrEngine'] })
   return (
     <div className="-mt-1 flex flex-col gap-1 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
       <div className="flex items-start justify-between gap-3">
-        <span>
+        <span className="min-w-0 flex-1 break-words">
           {asrImportModelDescription(state, engine)}
           {state.status === 'error' && state.error ? ` ${state.error}` : ''}
         </span>

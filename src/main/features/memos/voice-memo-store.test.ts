@@ -1,8 +1,33 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const refusals = vi.hoisted(() => [] as string[])
+vi.mock('node:fs/promises', async (original) => {
+  const real = await original<typeof import('node:fs/promises')>()
+  return {
+    ...real,
+    rename: async (from: string, to: string) => {
+      const code = refusals.shift()
+      if (code) throw Object.assign(new Error('held by a virus scanner'), { code })
+      await real.rename(from, to)
+    }
+  }
+})
+
 import { createVoiceMemoStore } from './voice-memo-store'
+
+const realPlatform = process.platform
+/** Windows, where another program holds the next file for a moment. */
+function heldOnWindows(...codes: string[]): void {
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+  refusals.push(...codes)
+}
+afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true })
+  refusals.length = 0
+})
 
 const tempDirs: string[] = []
 
@@ -106,6 +131,13 @@ describe('voice-memo-store', () => {
     await expect(locked.delete('memo-x')).rejects.toThrow()
     await expect(locked.sealPlainFile()).rejects.toThrow()
     expect(await readFile(filePath, 'utf8')).toBe(before)
+  })
+
+  it('keeps the words when Windows holds the file for a moment', async () => {
+    const store = createVoiceMemoStore(await memoPath(), { cipher: base64 })
+    heldOnWindows('EBUSY', 'EPERM')
+    await store.create(note('Call back on Friday.'))
+    expect((await store.list()).map((memo) => memo.transcript)).toEqual(['Call back on Friday.'])
   })
 
   it('keeps both of two memos saved at the same time', async () => {
