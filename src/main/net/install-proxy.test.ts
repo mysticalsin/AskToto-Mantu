@@ -12,6 +12,8 @@
  * resolver that settles LATE must still end with the proxy installed — otherwise the deadline would
  * trade a boot stall for a provider outage on exactly the networks this module exists to serve.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { LookupFunction } from 'node:net'
 
@@ -317,19 +319,49 @@ describe('CA-DEFER — the OS trust is off the boot path', () => {
     installTrustOffThread.mockClear()
   })
 
-  it('installProxyAwareFetch does no system-CA work itself', async () => {
-    await installProxyAwareFetch()
-    expect(installTrust).not.toHaveBeenCalled()
-    expect(installTrustOffThread).not.toHaveBeenCalled()
-  })
-
-  it('queues the install on the deferred boot work, and the job reads the store in the second thread', async () => {
+  // 2.22.0 Windows package (merge 74a19565) measured streamFirstTextMs 3239 then 4445 against
+  // max 3000; main 9e23a30a 2.21.3 on the same kind of runner at the same time was 268 then 250.
+  // Pre-merge 2.22.0 heads (old src) were 247–252. The only shipped runtime difference vs main is
+  // app.getVersion()/FileVersion 2.22.0, which on a hosted Windows runner makes later boot jobs
+  // (toast shortcut, sidecar reaper, whisper) and the OS store read slow enough that a first typed
+  // ask — Node fetch to the local TLS mock — waited for installSystemCaTrustOffThread. Starting the
+  // roots thread only after first show, sixth in the bootWork queue, put that wait on Enter.
+  it('starts the OS-roots thread immediately, even when later boot jobs never run', async () => {
     const jobs: Array<{ name: string; job: () => unknown }> = []
     await installProxyAwareFetch({ run: (name, job) => jobs.push({ name, job }) })
-    expect(installTrustOffThread).not.toHaveBeenCalled()
+    expect(installTrustOffThread).toHaveBeenCalled()
+    expect(installTrust).not.toHaveBeenCalled()
+    expect(jobs.map((j) => j.name)).toEqual(['installSystemCaTrust'])
+    // The queued job has not run: a 2.22.0 Windows first ask must not wait for it.
+  })
+
+  it('does not read the OS store on this thread (the second thread does)', async () => {
+    await installProxyAwareFetch()
+    expect(installTrustOffThread).toHaveBeenCalled()
+    expect(installTrust).not.toHaveBeenCalled()
+  })
+
+  it('queues the install on the deferred boot work, and the job is idempotent with the start already in flight', async () => {
+    const jobs: Array<{ name: string; job: () => unknown }> = []
+    await installProxyAwareFetch({ run: (name, job) => jobs.push({ name, job }) })
+    expect(installTrustOffThread).toHaveBeenCalledTimes(1)
     expect(jobs.map((j) => j.name)).toEqual(['installSystemCaTrust'])
     await jobs[0].job()
-    expect(installTrustOffThread).toHaveBeenCalledTimes(1)
+    expect(installTrustOffThread).toHaveBeenCalledTimes(2)
     expect(installTrust).not.toHaveBeenCalled()
+  })
+})
+
+describe('2.22.0 Windows first ask — boot order', () => {
+  it('index.ts starts proxy/CA install before the Windows toast and sidecar boot jobs', () => {
+    const source = readFileSync(join(__dirname, '..', 'index.ts'), 'utf8')
+    const ca = source.indexOf('await installProxyAwareFetch(bootWork)')
+    const toast = source.indexOf("bootWork.run('portableToastShortcut'")
+    const reaper = source.indexOf("bootWork.run('runBootSidecarReaper'")
+    expect(ca).toBeGreaterThan(-1)
+    expect(toast).toBeGreaterThan(-1)
+    expect(reaper).toBeGreaterThan(-1)
+    expect(ca).toBeLessThan(toast)
+    expect(ca).toBeLessThan(reaper)
   })
 })
