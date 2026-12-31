@@ -141,7 +141,7 @@ vi.mock('react', () => ({
 
 // Imported AFTER the mock is declared (vitest hoists vi.mock above imports) so useAsk picks up the fake
 // 'react' host above instead of a real dispatcher-less call.
-import { useAsk } from './state'
+import { useAsk, type AnswerState } from './state'
 import { composerAttachments } from './lib/composer-attachments'
 
 type TotoStub = {
@@ -860,6 +860,69 @@ describe('G71 — suggestion card identity and duplicate review', () => {
     await host.__settle()
     await nextFrame()
     expect(toto.reportCardOutcome.mock.calls).toEqual([[second, 'duplicate_rolled_back']])
+  })
+})
+
+describe('a prepared suggestion taken over by the card slot', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
+  const PREPARED: AnswerState = {
+    id: 'prepared-1',
+    cardId: 'prepared-1',
+    text: 'Synthetic card alpha',
+    streaming: false,
+    completion: 'complete',
+    error: null,
+    prompt: '',
+    outputIntent: 'prepared',
+    ephemeral: true
+  }
+
+  async function suggestion(view: { result: ReturnType<typeof useAsk> }, text: string): Promise<string> {
+    const id = view.result.run({ mode: 'suggest', prompt: 'ambient' })
+    await host.__settle()
+    toto.__fireDelta({ id, text })
+    toto.__fireDone({ id })
+    await host.__settle()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    await host.__settle()
+    return id
+  }
+
+  it('is the live card at once and stops the answer it replaces', async () => {
+    const view = renderAsk()
+    const running = view.result.run({ mode: 'suggest', outputIntent: 'ambient' })
+    await host.__settle()
+    view.result.adopt(PREPARED, 'direct')
+    toto.__fireDelta({ id: running, text: 'late words' })
+    await host.__settle()
+    expect(toto.cancel).toHaveBeenCalledWith(running)
+    expect(view.result.answer).toMatchObject({ ...PREPARED, outputIntent: 'direct' })
+    expect(view.result.currentId()).toBeNull()
+  })
+
+  it('stays when the next suggestion says the same, and gives way to one that says something else', async () => {
+    const view = renderAsk()
+    view.result.adopt(PREPARED, 'direct')
+    await host.__settle()
+    await suggestion(view, 'Synthetic card alpha')
+    expect(view.result.answer).toMatchObject({ id: 'prepared-1', text: 'Synthetic card alpha' })
+    const other = await suggestion(view, 'Synthetic beta timeline risk')
+    expect(view.result.answer).toMatchObject({ id: other, text: 'Synthetic beta timeline risk' })
+  })
+
+  it('goes when the person closes it', async () => {
+    const view = renderAsk()
+    view.result.adopt(PREPARED, 'direct')
+    await host.__settle()
+    view.result.clear()
+    await host.__settle()
+    expect(view.result.answer).toBeNull()
   })
 })
 

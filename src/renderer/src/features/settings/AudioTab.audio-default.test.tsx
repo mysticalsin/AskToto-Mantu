@@ -84,7 +84,8 @@ describe('Settings says when Quiet mode keeps automatic answers from showing', (
   it('not on "Only when I ask", which has no automatic card to hold back', () => {
     const html = page({ quietMode: 'always', interruptionMode: 'manual' })
     expect(html).toContain('No automatic cards. Métis answers only when you ask.<')
-    expect(html).toContain(`${ROWS.answer} Quiet mode holds this back.`)
+    expect(html).toContain(`${ROWS.answer}<`)
+    expect(html).toContain(`${ROWS.prepared} Quiet mode holds this back.`)
   })
 })
 

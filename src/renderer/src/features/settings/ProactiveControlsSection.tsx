@@ -27,6 +27,11 @@ export function quietHoldNote(quietMode: PublicSettings['quietMode']): string {
   return quietMode === 'always' ? ' Quiet mode holds this back.' : ' Quiet mode holds this back during calls.'
 }
 
+/** The same for a card that comes by itself: on "Only when I ask" there is none to hold back. */
+export function automaticCardNote(settings: Pick<PublicSettings, 'interruptionMode' | 'quietMode'>): string {
+  return settings.interruptionMode === 'manual' ? '' : quietHoldNote(settings.quietMode)
+}
+
 export function ProactiveControlsSection({
   settings,
   patch
@@ -43,7 +48,7 @@ export function ProactiveControlsSection({
         </span>
         <span>
           {PROACTIVE_CONTROLS_COPY.modes[settings.interruptionMode].desc}
-          {settings.interruptionMode === 'manual' ? '' : quietHoldNote(settings.quietMode)}
+          {automaticCardNote(settings)}
         </span>
         <select
           value={settings.interruptionMode}

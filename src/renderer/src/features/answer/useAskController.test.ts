@@ -113,8 +113,12 @@ vi.mock('../../lib/conversation-memory', () => ({
 }))
 
 const shadowSeen = vi.hoisted(() => ({ run: null as (() => string) | null }))
+const questionSeen = vi.hoisted(() => ({ show: () => undefined as void }))
 vi.mock('../../lib/use-intervention-wiring', () => ({
-  useQuestionIntervention: () => () => undefined,
+  useQuestionIntervention: (args: { readySpeculative: () => unknown; showSpeculative: (ready: unknown) => void }) => {
+    questionSeen.show = () => args.showSpeculative(args.readySpeculative())
+    return () => undefined
+  },
   useShadowPregeneration: (args: { runSpeculative: () => string }) => {
     shadowSeen.run = args.runSpeculative
   }
@@ -126,6 +130,7 @@ type Ask = {
   answer: Record<string, unknown> | null
   run: ReturnType<typeof vi.fn>
   fail: ReturnType<typeof vi.fn>
+  adopt: ReturnType<typeof vi.fn>
   retry: ReturnType<typeof vi.fn>
   deeper: ReturnType<typeof vi.fn>
   cancel: ReturnType<typeof vi.fn>
@@ -141,6 +146,7 @@ function askHandle(over: Partial<Ask> = {}): Ask {
     answer: null,
     run: vi.fn(() => 'run-1'),
     fail: vi.fn(() => 'fail-1'),
+    adopt: vi.fn(),
     retry: vi.fn(() => 'retry-1'),
     deeper: vi.fn(() => 'deep-1'),
     cancel: vi.fn(() => null),
@@ -627,6 +633,9 @@ describe('submit, speculative adopt, and answer controls', () => {
       snapshot
     }
     expect(hit.api.tryAdoptSpeculative()).toBe(true)
+    expect(hit.suggest.adopt).toHaveBeenCalledWith(speculative.answer, 'direct')
+    questionSeen.show() // the other side's question takes it over: then it is a card Métis showed by itself
+    expect(hit.suggest.adopt).toHaveBeenLastCalledWith(speculative.answer, 'ambient')
     const streaming = render({
       speculative: askHandle({ answer: { id: 'spec-1', text: 'x', streaming: true, error: null, prompt: '' } })
     })
@@ -639,6 +648,7 @@ describe('submit, speculative adopt, and answer controls', () => {
     })
     gated.api.specWatermarkRef.current = { ...hit.api.specWatermarkRef.current }
     expect(gated.api.tryAdoptSpeculative()).toBe(false)
+    expect(gated.suggest.adopt).not.toHaveBeenCalled()
     const off = render({ speculative, settings: { providerReady: true, instantSuggestions: false } })
     off.api.specWatermarkRef.current = { ...hit.api.specWatermarkRef.current }
     expect(off.api.tryAdoptSpeculative()).toBe(false)
@@ -808,44 +818,6 @@ describe('focus dedupe, speculative races, and a provider change mid-stream', ()
     render({ ...at(true), input: 'Who signs it?' }).api.submit()
     expect(render(at(false)).api.typedSuggestion()).toEqual({ id: 'typed-1', text: 'Who signs it?' })
     expect(render(at(true)).api.typedSuggestion().id).toBeNull()
-  })
-
-  it('clears a painted speculative card when the meeting ends or a real suggestion arrives', () => {
-    const listen = { lines: [] as [], text: () => '', listening: true, paused: false }
-    const suggest = askHandle()
-    const input = deps({
-      listen,
-      suggest,
-      settings: { providerReady: true, instantSuggestions: true }
-    })
-    input.speculative.answer = { id: 'spec-1', text: 'Say this', streaming: false, error: null, prompt: '' }
-    const paint = (): ReturnType<typeof useAskController> =>
-      host.render(() => useAskController(input as unknown as Parameters<typeof UseAskController>[0]))
-    const first = paint()
-    first.specWatermarkRef.current = {
-      lineCount: 1,
-      at: 1,
-      key: transcriptStateKey(''),
-      meetingStart: 10,
-      runId: 'spec-1',
-      snapshot: { generation: 1 }
-    }
-    expect(first.tryAdoptSpeculative()).toBe(true)
-    listen.listening = false
-    expect(paint().showSpec).toBe(false)
-    listen.listening = true
-    const again = paint()
-    again.specWatermarkRef.current = {
-      lineCount: 1,
-      at: 1,
-      key: transcriptStateKey(''),
-      meetingStart: 10,
-      runId: 'spec-1',
-      snapshot: { generation: 1 }
-    }
-    expect(again.tryAdoptSpeculative()).toBe(true)
-    suggest.answer = answer({ id: 'live-1' })
-    expect(paint().showSpec).toBe(false)
   })
 
   it('still cancels the visible stream after the provider gate closes', () => {

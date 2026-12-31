@@ -1,4 +1,4 @@
-/** What Settings, AI Models shows for each speech model, and what a person can ask for. */
+/** What Settings, Speech & dictation shows for each speech model, and what a person can ask for. */
 import type { SpeechModelProblem } from './speech-model-choice'
 import type { SpeechModelId, SpeechModelRow } from './speech-model-table'
 

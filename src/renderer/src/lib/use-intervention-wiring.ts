@@ -11,6 +11,7 @@ import {
   runQuestionFlow,
   runShadowFlow,
   type FlowSettings,
+  type PreparedSuggestion,
   type ShadowWatermarkCommit
 } from './intervention-flow'
 import { InterventionGate, diffTranscriptLines, transcriptLineId, type TranscriptLineLike } from './intervention-gate'
@@ -71,8 +72,8 @@ export interface QuestionInterventionArgs {
   settings: FlowSettings | null
   suggest: { answer: { streaming?: boolean } | null; run: (req: AskRequest) => string; cancel: () => unknown }
   focusCopilot: () => void
-  readySpeculative: () => { snapshot: InterventionSnapshot } | null
-  showSpeculative: () => void
+  readySpeculative: () => PreparedSuggestion | null
+  showSpeculative: (ready: PreparedSuggestion) => void
   /** True while the user's own manually typed/requested question is streaming or displayed; ambient logic must never cancel or overwrite it. */
   hasManualAnswer?: () => boolean
 }

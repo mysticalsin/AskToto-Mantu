@@ -32,7 +32,7 @@ import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
 import { VoiceInsightsStrip } from './VoiceInsightsStrip'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
-import { ProactiveControlsSection, quietHoldNote } from './ProactiveControlsSection'
+import { ProactiveControlsSection, quietHoldNote, automaticCardNote } from './ProactiveControlsSection'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
 import { createLatestTicket } from '../../lib/latest-ticket'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
@@ -533,7 +533,7 @@ export function AudioTab({
               <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
             </span>
             <span id={quietHelpId}>
-              Holds back automatic answers, prepared suggestions and sounds. What you ask for always shows.
+              Holds back automatic answers, prepared suggestions and notifications. What you ask for always shows.
             </span>
             <select
               aria-labelledby={quietTitleId}
@@ -550,7 +550,7 @@ export function AudioTab({
           </label>
           <ToggleRow
             label="Auto-answer"
-            desc={`Draft a reply the moment they ask a question.${quietHoldNote(settings.quietMode)}`}
+            desc={`Draft a reply the moment they ask a question.${automaticCardNote(settings)}`}
             on={settings.autoSuggest}
             onChange={(v) => patch({ autoSuggest: v })}
             disabled={settings.managedKeys.includes('autoSuggest')}

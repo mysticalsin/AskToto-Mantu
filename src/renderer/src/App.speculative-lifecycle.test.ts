@@ -239,8 +239,20 @@ function makeHarness() {
       speculative.answer = null
     })
   })
+  // The live card: A was taken over by a press and is on the page.
+  const live: { answer: SpecAnswer | null } = { answer: initialAnswer }
+  const show = (card: SpecAnswer | null): void => defer(() => void (live.answer = card))
+  const suggest = Object.assign(live, {
+    run: vi.fn(),
+    adopt: vi.fn((card: SpecAnswer) => show(card)),
+    clear: vi.fn(() => show(null)),
+    cancel: vi.fn()
+  })
+  /** React draws: what the handlers changed so far is on the page. */
+  const publish = (): void => {
+    while (deferredStateUpdates.length) deferredStateUpdates.shift()!()
+  }
   const updates = {
-    setShowSpec: vi.fn((value: boolean) => defer(() => (context.showSpec = value))),
     setOperatorGateNotice: vi.fn(),
     setView: vi.fn(),
     setCollapsed: vi.fn(),
@@ -303,7 +315,7 @@ function makeHarness() {
       clear: vi.fn(),
       fail: vi.fn()
     },
-    suggest: { answer: null, run: vi.fn(), clear: vi.fn(), cancel: vi.fn() },
+    suggest,
     recap: { answer: null, cancel: vi.fn(() => null), clear: vi.fn() },
     cancelForExit: vi.fn(() => null),
     speculative: { answer: initialAnswer, run: speculativeRun, clear: speculativeClear },
@@ -311,7 +323,6 @@ function makeHarness() {
     coaching: { clear: vi.fn() },
     booking: { clear: vi.fn() },
     refreshEntityNames: vi.fn(),
-    showSpec: true,
     mode: 'meeting',
     autosaveWarn: false,
     micSpeakerLabel: () => 'You',
@@ -389,8 +400,9 @@ function makeHarness() {
       ;(context.cloudConsentFlow as { authorizeSettingsStart: ReturnType<typeof vi.fn> }).authorizeSettingsStart =
         vi.fn(() => options.consentAllowed ?? true)
     },
+    publish,
     async settle() {
-      while (deferredStateUpdates.length) deferredStateUpdates.shift()!()
+      publish()
       await Promise.resolve()
       vi.restoreAllMocks()
     }
@@ -443,7 +455,7 @@ describe('actual App speculative meeting lifecycle', () => {
       h.startListen(false)
       const adoptedBeforeDeferredUpdates = h.tryAdoptSpeculative()
       const staleAnswerRemainsPublic = (h.context.speculative as { answer: SpecAnswer }).answer === h.initialAnswer
-      const staleVisibleStateRemains = h.context.showSpec === true
+      h.publish()
 
       // A new array models B's React transcript update while keeping the exact same text and line count.
       h.updateTranscript(
@@ -462,7 +474,6 @@ describe('actual App speculative meeting lifecycle', () => {
       expect({
         listeningStartedSynchronously: h.listenStart.mock.calls.length,
         oldAnswerWasNotEagerlyErased: staleAnswerRemainsPublic,
-        oldVisibleStateWasNotEagerlyErased: staleVisibleStateRemains,
         oldAnswerWasNotAdopted: adoptedBeforeDeferredUpdates,
         staleAWasNotProjected: projectedStaleA?.id ?? null,
         freshEqualLineCountRunCount: h.speculativeRun.mock.calls.length,
@@ -471,7 +482,6 @@ describe('actual App speculative meeting lifecycle', () => {
       }).toEqual({
         listeningStartedSynchronously: 1,
         oldAnswerWasNotEagerlyErased: true,
-        oldVisibleStateWasNotEagerlyErased: true,
         oldAnswerWasNotAdopted: false,
         staleAWasNotProjected: null,
         freshEqualLineCountRunCount: 1,
@@ -482,6 +492,7 @@ describe('actual App speculative meeting lifecycle', () => {
       const currentRunId = `spec-b-${h.runRequests.length}`
       h.setAnswer({ id: currentRunId, text: 'Fresh B suggestion.', streaming: false, error: null })
       expect(h.tryAdoptSpeculative()).toBe(true)
+      h.publish()
       expect(selectedSuggestion(h.copilotMemo.render())?.id).toBe(currentRunId)
       expect(h.runRequests).toEqual([SPECULATIVE_REQUEST])
       expect(h.events.indexOf('listen.start')).toBeGreaterThan(h.events.indexOf('speculative.clear'))
@@ -517,6 +528,7 @@ describe('actual App speculative meeting lifecycle', () => {
       const pendingBeforeReset = (h.context.speculative as { answer: SpecAnswer }).answer.streaming
       h.reset()
       expect(h.speculativeClear).toHaveBeenCalledOnce()
+      h.publish()
       h.setAnswer({ ...h.initialAnswer, streaming: false, text: 'Late A completion.' })
       h.updateTranscript(
         MEETING_A_TEXT,
@@ -544,6 +556,7 @@ describe('actual App speculative meeting lifecycle', () => {
   it('rejects a superseded run and changed transcript but adopts the current completed run', async () => {
     const h = makeHarness()
     try {
+      ;(h.context.suggest as { answer: SpecAnswer | null }).answer = null
       const watermark = h.context.specWatermarkRef as { current: Record<string, unknown> }
       watermark.current = {
         ...h.initialWatermark,
@@ -557,14 +570,23 @@ describe('actual App speculative meeting lifecycle', () => {
       expect(h.tryAdoptSpeculative()).toBe(false)
       h.setAnswer({ id: 'spec-current', text: 'Current answer.', streaming: false, error: null })
       expect(h.tryAdoptSpeculative()).toBe(true)
+      h.publish()
       expect(selectedSuggestion(h.copilotMemo.render())?.id).toBe('spec-current')
 
-      h.updateTranscript(`${MEETING_A_TEXT}\nTHEM: Changed the plan.`, [
+      // The others talk on: the card stays, and the next one is prepared unseen until it is asked for.
+      const longer = `${MEETING_A_TEXT}\nTHEM: Changed the plan.`
+      h.updateTranscript(longer, [
         ...MEETING_A_LINES.map((line) => ({ ...line })),
         { speaker: 'them', text: 'Changed the plan.', t: 3 }
       ])
       expect(h.tryAdoptSpeculative()).toBe(false)
-      expect(selectedSuggestion(h.copilotMemo.render())).toBeNull()
+      expect(selectedSuggestion(h.copilotMemo.render())?.id).toBe('spec-current')
+      watermark.current = { ...watermark.current, runId: 'spec-next', key: transcriptStateKey(longer) }
+      h.setAnswer({ id: 'spec-next', text: 'Next answer.', streaming: false, error: null })
+      expect(selectedSuggestion(h.copilotMemo.render())?.id).toBe('spec-current')
+      expect(h.tryAdoptSpeculative()).toBe(true)
+      h.publish()
+      expect(selectedSuggestion(h.copilotMemo.render())?.id).toBe('spec-next')
     } finally {
       await h.settle()
     }

@@ -4,6 +4,7 @@ import { type AuthStatus, type ChatTurn, type ConversationMode, type PublicSetti
 import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
+import type { PreparedSuggestion } from '../../lib/intervention-flow'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 import { LAST_THEM_SLOT } from '@shared/session-context-request'
@@ -106,7 +107,6 @@ export function useAskController(deps: AskControllerDeps) {
     setOperatorGateNotice,
     ownerKey
   } = deps
-  const [showSpec, setShowSpec] = useState(false)
   const specWatermarkRef = useRef<{
     lineCount: number
     at: number
@@ -124,7 +124,6 @@ export function useAskController(deps: AskControllerDeps) {
       runId: '',
       snapshot: null
     }
-    setShowSpec(false)
     speculative.clear()
   }, [speculative.clear])
   const prewarmWatermarkRef = useRef({ lineCount: 0, at: 0 })
@@ -454,7 +453,6 @@ export function useAskController(deps: AskControllerDeps) {
         void assist()
         return
       }
-      setShowSpec(false)
       setView('copilot')
       setCollapsed(false)
       setPinned(true)
@@ -512,7 +510,7 @@ export function useAskController(deps: AskControllerDeps) {
     requireProvider,
     patch
   ])
-  const readySpeculative = useCallback((): { snapshot: InterventionSnapshot } | null => {
+  const readySpeculative = useCallback((): PreparedSuggestion | null => {
     const spec = speculative.answer
     const watermark = specWatermarkRef.current
     if (
@@ -527,14 +525,16 @@ export function useAskController(deps: AskControllerDeps) {
     ) {
       return null
     }
-    return { snapshot: watermark.snapshot }
+    return { snapshot: watermark.snapshot, card: spec }
   }, [speculative.answer, settings?.instantSuggestions, listen.text])
+  // The prepared suggestion becomes the live card, as if it had been asked for now: it stays until the person or a newer
+  // card replaces it, and the next one prepared unseen stays unseen.
   const tryAdoptSpeculative = useCallback((): boolean => {
     const ready = readySpeculative()
     if (!ready || !interventionGate.isCurrent(ready.snapshot)) return false
-    setShowSpec(true)
+    suggest.adopt(ready.card, 'direct')
     return true
-  }, [readySpeculative, interventionGate])
+  }, [readySpeculative, interventionGate, suggest.adopt])
   onQuestionRef.current = useQuestionIntervention({
     gate: interventionGate,
     lines: listen.lines,
@@ -548,7 +548,7 @@ export function useAskController(deps: AskControllerDeps) {
       }
     },
     readySpeculative,
-    showSpeculative: () => setShowSpec(true),
+    showSpeculative: (ready) => suggest.adopt(ready.card, 'ambient'),
     hasManualAnswer: hasManualSuggest
   })
   // Instant-suggestion machinery (settings.instantSuggestions, default on):
@@ -611,13 +611,6 @@ export function useAskController(deps: AskControllerDeps) {
     suggest.answer?.streaming,
     speculative.answer?.streaming
   ])
-  const liveSuggestId = suggest.answer?.id
-  useEffect(() => {
-    if (liveSuggestId) setShowSpec(false)
-  }, [liveSuggestId])
-  useEffect(() => {
-    if (!listen.listening) setShowSpec(false)
-  }, [listen.listening])
   const capture = useCallback(async () => {
     if (noticeIfBlocked(captureGate(auth.status), setOperatorGateNotice)) return
     const qScreen = input.trim() || 'Help me with what is on my screen.' // carries memory + records the turn
@@ -658,7 +651,6 @@ export function useAskController(deps: AskControllerDeps) {
   return {
     memory,
     retireSpeculativeMeeting,
-    showSpec,
     specWatermarkRef,
     historyRef,
     copilotHistoryRef,

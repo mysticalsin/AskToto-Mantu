@@ -55,6 +55,7 @@ export function quietReleaseAsk(
     kind: state.kind ?? releaseState.trigger?.kind
   })
   if (!owed || !(settings?.autoSuggest ?? true) || suggestAnswer?.streaming) return null
+  if (suggestAnswer && suggestAnswer.outputIntent !== 'ambient') return null // the person asked for the card on the page
   if (batch.channels.includes('autoAnswerCard') && settings?.providerReady) return noDecisionAsk()
   const canSuggest = settings?.providerReady || settings?.localSuggestReady || settings?.localFallbackReady
   if (batch.channels.includes('proactiveSuggestion') && canSuggest) {

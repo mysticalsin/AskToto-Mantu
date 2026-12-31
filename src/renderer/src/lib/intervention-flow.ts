@@ -2,6 +2,7 @@ import type { InterventionExistingRules, InterventionSnapshot } from '@shared/in
 import type { InterventionOutcome } from '@shared/intervention-shadow'
 import type { QuietAction } from '@shared/quiet-mode-settings'
 import { DEFAULT_INTERRUPTION_MODE, type InterruptionMode } from '@shared/proactive-settings'
+import type { AnswerState } from './ask-types'
 import type { InterventionGate } from './intervention-gate'
 import type { ProactiveControls, Reservation } from './proactive-controls'
 
@@ -83,6 +84,12 @@ export type QuestionFlowOutcome = Extract<
   'generate' | 'adopt' | 'hold' | 'stale-drop' | 'suppressed-quiet'
 >
 
+/** A finished suggestion that still fits the conversation, with the snapshot it was made from. */
+export interface PreparedSuggestion {
+  snapshot: InterventionSnapshot
+  card: AnswerState
+}
+
 export interface QuestionFlowDeps {
   gate: InterventionGate
   nowMs: () => number
@@ -92,9 +99,9 @@ export interface QuestionFlowDeps {
   suggestStreaming: () => boolean
   /** Bring the copilot surface forward (no-op when the user is in another panel). */
   focusCopilot: () => void
-  /** A finished shadow card that passes the content-hash adopt rule, with the snapshot it was made from. */
-  readySpeculative: () => { snapshot: InterventionSnapshot } | null
-  showSpeculative: () => void
+  /** A finished shadow card that passes the content-hash adopt rule. */
+  readySpeculative: () => PreparedSuggestion | null
+  showSpeculative: (ready: PreparedSuggestion) => void
   /** Runs the ambient suggest; main applies the G68 quiet gate to it. The snapshot binds the live card. */
   runSuggest: (snapshot: InterventionSnapshot) => void
   /** G68: asks main whether an unsolicited card may be shown now. */
@@ -178,7 +185,7 @@ async function decideAndShow(
         gate.recordStaleDrop('question', spec.snapshot)
         return 'stale-drop'
       }
-      deps.showSpeculative()
+      deps.showSpeculative(spec)
       if (reservation) controls.commit(reservation, deps.triggerText)
       gate.record({ path: 'question', decision, outcome: 'adopt' })
       return 'adopt'

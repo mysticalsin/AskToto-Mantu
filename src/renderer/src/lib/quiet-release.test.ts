@@ -110,6 +110,17 @@ describe('quiet card boundaries', () => {
     expect(answer).toMatchObject({ mode: 'answer', outputIntent: 'ambient' })
   })
 
+  it('never takes the place of a card the person asked for', () => {
+    const over = (outputIntent: 'direct' | 'ambient'): ReturnType<typeof quietReleaseAsk> =>
+      quietReleaseAsk(batch(['proactiveSuggestion']), {
+        listening: true,
+        settings: settings(),
+        suggestAnswer: { id: 'card', text: 'Say the date', streaming: false, error: null, prompt: '', outputIntent }
+      })
+    expect(over('direct')).toBeNull()
+    expect(over('ambient')).toMatchObject({ mode: 'suggest', outputIntent: 'ambient' })
+  })
+
   it('keeps the auto-suggest, provider and streaming gates', () => {
     const held = batch(['proactiveSuggestion', 'autoAnswerCard'])
     expect(
