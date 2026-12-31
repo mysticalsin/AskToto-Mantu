@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('./system-ca', () => ({
+  installSystemCaTrustOffThread: vi.fn(async () => ({ status: 'installed' })),
+  isSystemCaTrustSettled: () => false,
+  systemCaTrustGeneration: () => 0
+}))
+
 import { installOsTrustRetryFetch, withOsTrustRetry, type TrustRetryDeps } from './trust-retry'
 
 const trustError = () =>
@@ -19,6 +26,47 @@ function setup(opts: { settled?: boolean; status?: string } = {}) {
 }
 
 describe('CA-DEFER withOsTrustRetry', () => {
+  // 2.22.0 Windows package measured streamFirstTextMs 3239 then 4445 against max 3000; main 2.21.3
+  // on the same kind of runner was 268 then 250. Starting the roots thread only after later bootWork
+  // jobs put that wait on Enter. Starting it at whenReady races Playwright's first evaluate
+  // (packaged-asr: Execution context was destroyed). The first fetch must start the thread itself.
+  it('starts the OS-roots thread on the first fetch, before the request, even when later boot jobs never run', async () => {
+    const order: string[] = []
+    const { deps } = setup()
+    const innerInstall = deps.install
+    deps.install = async () => {
+      order.push('install')
+      return innerInstall()
+    }
+    const base = vi.fn(async () => {
+      order.push('fetch')
+      return new Response('ok')
+    })
+    await expect(withOsTrustRetry(base, deps)('https://a.example/')).resolves.toBeInstanceOf(Response)
+    expect(order).toEqual(['install', 'fetch'])
+    expect(base).toHaveBeenCalledTimes(1)
+  })
+
+  it('a TLS trust error waits for that already-started install rather than starting it only after the failure', async () => {
+    const order: string[] = []
+    const { deps } = setup()
+    const innerInstall = deps.install
+    deps.install = async () => {
+      order.push('install')
+      return innerInstall()
+    }
+    const ok = new Response('ok')
+    const base = vi.fn(async () => {
+      order.push('fetch')
+      if (base.mock.calls.length === 1) throw trustError()
+      return ok
+    })
+    await expect(withOsTrustRetry(base, deps)('https://a.example/')).resolves.toBe(ok)
+    expect(order[0]).toBe('install')
+    expect(order).toContain('fetch')
+    expect(base).toHaveBeenCalledTimes(2)
+  })
+
   it('installs the OS trust on a TLS trust error and returns the single retry result', async () => {
     const { deps, install } = setup()
     const ok = new Response('ok')
@@ -44,7 +92,7 @@ describe('CA-DEFER withOsTrustRetry', () => {
       withOsTrustRetry(base, deps)('https://a.example/', { method: 'POST', body, duplex: 'half' } as RequestInit)
     ).rejects.toBe(err)
     expect(base).toHaveBeenCalledTimes(1)
-    expect(install).not.toHaveBeenCalled()
+    expect(install).toHaveBeenCalledTimes(1)
   })
 
   it('surfaces a second trust error after the install without a third attempt', async () => {
@@ -79,7 +127,7 @@ describe('CA-DEFER withOsTrustRetry', () => {
     const base = vi.fn().mockRejectedValue(err)
     await expect(withOsTrustRetry(base, deps)('https://a.example/')).rejects.toBe(err)
     expect(base).toHaveBeenCalledTimes(1)
-    expect(install).not.toHaveBeenCalled()
+    expect(install).toHaveBeenCalledTimes(1)
   })
 
   it('QA-2121 retries a concurrent request that failed before another request installed the trust', async () => {

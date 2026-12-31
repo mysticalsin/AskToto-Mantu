@@ -74,13 +74,6 @@ vi.mock('../logger', () => ({
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   auditLog: vi.fn()
 }))
-vi.mock('../net/system-ca', () => ({
-  installSystemCaTrust: () => ({ status: 'installed' }),
-  installSystemCaTrustOffThread: async () => ({ status: 'installed' }),
-  isSystemCaTrustSettled: () => false,
-  systemCaTrustGeneration: () => 0
-}))
-
 import { installProxyAwareFetch } from '../net/install-proxy'
 import { AddressRefusedError, connectMcp, isResponseTooLarge, pushToMcp, withMcpClient } from './mcpClient'
 

@@ -197,19 +197,17 @@ export interface DeferredBootWork {
 }
 
 /**
- * CA-DEFER: this function never reads the OS store on this thread. Reading and parsing the whole keychain root set is
- * synchronous and used to land on the boot critical path (window construction). The store is read in a second thread,
- * started here so a first typed ask does not wait behind later bootWork jobs (Windows toast, sidecar reaper, whisper)
- * or for first show. A 2.22.0 FileVersion on a hosted runner made that queue long enough that Node fetch to a local
- * TLS mock waited 3–4 s for the roots (streamFirstTextMs 3239/4445 vs 2.21.3 at 250–268). Applying the list still
- * happens on the worker's answer, and a request that hits a TLS trust error before then installs on demand and retries
- * once (trust-retry.ts). The bootWork job is the same install plus proxy watch, idempotent.
+ * CA-DEFER: the OS certificate store is NOT read here. Reading and parsing the whole keychain root set is synchronous and
+ * lands on the boot critical path (window construction), and replacing the default CA list makes every later TLS context
+ * parse every root. The install is queued behind the first show instead (`bootWork`) and reads the store in a second
+ * thread, and a request that hits a TLS trust error before then installs it on demand and retries once (trust-retry.ts).
+ * The on-demand path starts that thread at the first fetch so a typed ask does not wait for later boot jobs
+ * (2.22.0 Windows streamFirstTextMs 3239/4445 vs 2.21.3 at 250-268). Without `bootWork` only the on-demand path runs.
  */
 export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
-  // Off this thread, and not behind first show: the first provider fetch (custom TLS mock included) can retry as soon
-  // as the worker answers, instead of waiting for unrelated boot jobs to free a slot.
-  void installSystemCaTrustOffThread()
   bootWork?.run('installSystemCaTrust', () => {
+    // After the first show, like the trust store: nothing here may hold boot. Before the wait for that store: the
+    // next boot job may start a program, which must find its proxy.
     watchProxies()
     return installSystemCaTrustOffThread() // idempotent, never rejects
   })
