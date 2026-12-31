@@ -378,6 +378,8 @@ describe('unsigned lean customer set (2.22.0)', () => {
     expect(workflow).toMatch(/^permissions:\n  contents: read$/m)
     expect(workflow).toContain('node scripts/lean-release.mjs mac arm64')
     expect(workflow).toContain('node scripts/lean-release.mjs win x64')
+    expect(workflow).toContain('bash scripts/ci/build-tinyasr-core-target.sh darwin-arm64')
+    expect(workflow).toContain('bash scripts/ci/build-tinyasr-core-target.sh win32-x64')
     expect(workflow).toContain('node scripts/release/unsigned-installers.mjs')
     expect(workflow).toContain('node scripts/qa/windows-install-check.mjs')
     expect(workflow).toContain('node scripts/qa/windows-msi-install-check.mjs')
@@ -425,7 +427,6 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
     expect(promote).toContain('--prerelease')
     expect(promote).toContain('--latest=false')
     expect(promote).toContain('--draft')
-    expect(promote).toContain('uploadedDigestProblems')
     expect(promote).toContain('dualReleasePreflightProblems')
     expect(promote).toContain('qualifyingCiRuns')
     expect(promote).toContain('promote-unsigned.mjs observe')
@@ -433,9 +434,9 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
     expect(promote).toContain('promote-unsigned.mjs list-ci')
     expect(promote).not.toContain('releases/tags/')
     expect(promote).not.toContain('${SOURCE_TAG:-')
-    expect(readFileSync(join(root, 'scripts', 'release', 'promote-unsigned.mjs'), 'utf8')).toContain(
-      "QUALITY_GATE_JOB = 'Quality gate (all platforms)'"
-    )
+    const promoter = readFileSync(join(root, 'scripts', 'release', 'promote-unsigned.mjs'), 'utf8')
+    expect(promoter).toContain('uploadedDigestProblems')
+    expect(promoter).toContain("QUALITY_GATE_JOB = 'Quality gate (all platforms)'")
     expect(promote).toContain('name: metis-unsigned-set')
     for (const line of promote.split('\n')) {
       const match = line.match(/^\s+- name:\s*(.*)$/)

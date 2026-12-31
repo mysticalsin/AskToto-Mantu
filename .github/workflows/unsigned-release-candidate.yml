@@ -81,6 +81,14 @@ jobs:
       - name: Build the on-device OCR addon (darwin-arm64)
         if: steps.ocr-core-mac-cache.outputs.cache-hit != 'true'
         run: bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: tinyasr-core-mac-cache
+        with:
+          path: native/tinyasr-core/prebuilt
+          key: tinyasr-core-prebuilt-darwin-arm64-${{ hashFiles('native/tinyasr-core/Cargo.toml', 'native/tinyasr-core/Cargo.lock', 'native/tinyasr-core/.cargo/config.toml', 'native/tinyasr-core/build.rs', 'native/tinyasr-core/src/**', 'native/tinyasr-core/SHA256SUMS', 'native/tinyasr-core/vendor/**', 'native/ocr-core/align-macho.py', 'scripts/build-tinyasr-core.mjs') }}
+      - name: Build the TinyASR speech addon (darwin-arm64)
+        if: steps.tinyasr-core-mac-cache.outputs.cache-hit != 'true'
+        run: bash scripts/ci/build-tinyasr-core-target.sh darwin-arm64
       # Same as pipelines/mac-installer.yml and build.yml packaging: content protection off on macOS
       # only. Windows packaging does not set ASKTOTO_DISABLE_CP. GitHub has no METIS_SSO_* secrets;
       # Azure lean pipelines embed Entra SSO at build time, this lane does not.
@@ -149,6 +157,15 @@ jobs:
         if: steps.ocr-core-win-cache.outputs.cache-hit != 'true'
         shell: bash
         run: bash scripts/ci/build-ocr-core-target.sh win32-x64
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: tinyasr-core-win-cache
+        with:
+          path: native/tinyasr-core/prebuilt
+          key: tinyasr-core-prebuilt-win32-x64-${{ hashFiles('native/tinyasr-core/Cargo.toml', 'native/tinyasr-core/Cargo.lock', 'native/tinyasr-core/.cargo/config.toml', 'native/tinyasr-core/build.rs', 'native/tinyasr-core/src/**', 'native/tinyasr-core/SHA256SUMS', 'native/tinyasr-core/vendor/**', 'scripts/build-tinyasr-core.mjs') }}
+      - name: Build the TinyASR speech addon (win32-x64)
+        if: steps.tinyasr-core-win-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/ci/build-tinyasr-core-target.sh win32-x64
       # Windows packaging matches GitHub build.yml and Azure windows-installer.yml: no ASKTOTO_DISABLE_CP.
       - name: Build the unsigned lean Windows installers
         shell: bash
