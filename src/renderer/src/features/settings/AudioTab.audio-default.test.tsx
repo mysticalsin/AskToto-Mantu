@@ -55,6 +55,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('Settings says when Quiet mode keeps automatic answers from showing', () => {
+  const rowsWith = (note: string, over: Partial<PublicSettings>): number => {
+    vi.stubGlobal('window', { toto: {} })
+    vi.stubGlobal('navigator', { platform: 'MacIntel' })
+    return renderTab({ ...settingsFrom('both', true), ...over }).split(note).length - 1
+  }
+
+  it('on the rows for automatic cards, Auto-answer and Instant suggestions', () => {
+    expect(rowsWith('Quiet mode holds this back during calls.', { quietMode: 'calls-and-screen-sharing' })).toBe(3)
+    expect(rowsWith('Quiet mode holds this back.', { quietMode: 'always' })).toBe(3)
+    expect(rowsWith('Quiet mode holds this back', { quietMode: 'off' })).toBe(0)
+  })
+
+  it('not on "Only when I ask", which shows no automatic card to hold back', () => {
+    expect(rowsWith('Quiet mode holds this back', { quietMode: 'always', interruptionMode: 'manual' })).toBe(2)
+  })
+})
+
 describe('Settings shows meeting audio on for a new install', () => {
   it('presses Both, and not You, when audioSource was never saved', () => {
     vi.stubGlobal('window', { toto: {} })

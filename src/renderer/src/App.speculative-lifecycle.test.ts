@@ -189,7 +189,7 @@ function actualCopilotMemo(context: vm.Context): { render: () => ReactElement | 
 // its own ledger (G13), so the request is the mode and that declaration, nothing else.
 const SPECULATIVE_REQUEST = {
   mode: 'suggest',
-  outputIntent: 'ambient',
+  outputIntent: 'prepared',
   context: { kind: 'conversation', field: true, tailChars: 6000 }
 }
 

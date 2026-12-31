@@ -151,29 +151,34 @@ describe('proactive controls in the question path (G77)', () => {
     }
   })
 
-  it('manual mode keeps the budget when quiet defers a shadow card and release still asks', async () => {
+  // Settings says: "Only when I ask. No automatic cards. Métis answers only when you ask."
+  it.each([
+    'allow',
+    'defer',
+    'drop'
+  ] as const)('manual mode leaves a card prepared in the background for the press, whatever quiet says: %s', async (action) => {
     const { gate, deps } = questionDeps({
       settings: { ...READY, interruptionMode: 'manual' },
       triggerText: ASK,
-      offerQuiet: vi.fn(async () => 'defer' as const)
+      offerQuiet: vi.fn(async () => action)
     })
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
     deps.readySpeculative = () => ({ snapshot })
-    expect(await runQuestionFlow(deps, 't1')).toBe('suppressed-quiet')
+    expect(await runQuestionFlow(deps, 't1')).toBe('hold')
+    expect(deps.focusCopilot).not.toHaveBeenCalled()
     expect(deps.showSpeculative).not.toHaveBeenCalled()
-    expect(deps.controls.noveltyOf(gate.sessionId, ASK)).toBe(0)
-    const slots = Array.from({ length: 6 }, () => deps.controls.reserve(gate.sessionId, 'questions'))
-    expect(slots.filter((slot) => slot !== null)).toHaveLength(5)
-    expect(
+    expect(deps.runSuggest).not.toHaveBeenCalled()
+    expect(deps.offerQuiet).not.toHaveBeenCalled()
+  })
+
+  it('manual mode asks nothing when a quiet period ends', () => {
+    const release = (interruptionMode: 'manual' | 'questions') =>
       quietReleaseAsk(
-        { channels: ['proactiveSuggestion'], startedAtMs: 1, releasedAtMs: 2 },
-        {
-          listening: false,
-          settings: { ...READY, interruptionMode: 'manual' } as PublicSettings,
-          suggestAnswer: null
-        }
+        { channels: ['proactiveSuggestion', 'autoAnswerCard'], startedAtMs: 1, releasedAtMs: 2 },
+        { listening: false, settings: { ...READY, interruptionMode } as PublicSettings, suggestAnswer: null }
       )
-    ).toMatchObject({ outputIntent: 'ambient' })
+    expect(release('manual')).toBeNull()
+    expect(release('questions')).toMatchObject({ outputIntent: 'ambient' })
   })
 
   it('quiet defer and drop release the reservation', async () => {

@@ -161,8 +161,12 @@ export function submitQuietOutput(
   return action
 }
 
-/** Gate for an unsolicited ask turn: a deferred ambient turn is recorded so its release is announced. */
-export function quietActionForAsk(channel: QuietOutputChannel): QuietAction {
+/**
+ * Gate for an unsolicited ask turn: a deferred ambient turn is recorded so its release is announced.
+ * A turn prepared unseen is only judged: nothing was to show, so nothing is recorded or announced for it.
+ */
+export function quietActionForAsk(channel: QuietOutputChannel, prepared = false): QuietAction {
+  if (prepared) return readQuietPolicy()[channel]
   const input = currentQuietInput()
   // Session end already released this card. The share reader still returns unknown, which would
   // hold the card again and drop the one replay. Judge that replay as a finished call.
@@ -213,10 +217,10 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
   stopMonitor?.()
   stopMonitor = null
   stopSessionEnd?.()
-  stopSessionEnd = onDeferredSessionEnded(() => {
+  stopSessionEnd = onDeferredSessionEnded((_sessionId, channel) => {
     const now = deps.now ?? Date.now
     const at = now()
-    deps.onQuietReleased?.({ channels: ['proactiveSuggestion', 'autoAnswerCard'], startedAtMs: at, releasedAtMs: at })
+    deps.onQuietReleased?.({ channels: [channel], startedAtMs: at, releasedAtMs: at })
   })
   if (deps.isInCall || deps.readScreenShare || deps.readFocus) {
     let lastKey: string | null = null

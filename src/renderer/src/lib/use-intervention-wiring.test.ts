@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { cancelStaleLive } from './intervention-flow'
 import { InterventionGate } from './intervention-gate'
 import { ProactiveControls, playbookFingerprint, syncPlaybook } from './proactive-controls'
+import { startShadowPregeneration } from './use-intervention-wiring'
 
 // The repo has no React render harness (vitest runs in node), so the hook's effect body is the pure
 // syncPlaybook; the hook only supplies refs and the dependency list.
@@ -13,6 +14,38 @@ function setup() {
     syncPlaybook({ baseline, fingerprint: playbookFingerprint(settings), gate, controls })
   return { gate, controls, baseline, sync }
 }
+
+describe('preparing "What to say next" in the background', () => {
+  it('waits while a line is still being heard, and starts once it is finished', async () => {
+    const gate = new InterventionGate({ meetingStartMs: 1_000 })
+    const watermarkRef = { current: { lineCount: 0, at: 0 } }
+    const runSpeculative = vi.fn(() => 'run')
+    let now = 100_000
+    const heard = async (...lines: { text: string; provisional?: boolean }[]): Promise<number> => {
+      const args = {
+        gate,
+        lines: lines.map((line, t) => ({ ...line, t, speaker: 'them' as const })),
+        listening: true,
+        settings: { providerReady: true, suggestEverySec: 8 },
+        anyStreaming: false,
+        watermarkRef,
+        runSpeculative,
+        commitWatermark: ({ lineCount, at }: { lineCount: number; at: number }) => {
+          watermarkRef.current = { lineCount, at }
+        },
+        nowMs: () => now
+      }
+      await startShadowPregeneration({ current: args }, { current: false })
+      return runSpeculative.mock.calls.length
+    }
+    const first = { text: 'What is the price?' }
+    expect(await heard({ text: '…', provisional: true })).toBe(0)
+    expect(await heard(first)).toBe(1)
+    now += 10_000
+    expect(await heard(first, { text: '…', provisional: true })).toBe(1)
+    expect(await heard(first, { text: 'And the support?' })).toBe(2)
+  })
+})
 
 describe('playbook invalidation wiring (G77)', () => {
   it('first fingerprint is baseline (no bump)', () => {

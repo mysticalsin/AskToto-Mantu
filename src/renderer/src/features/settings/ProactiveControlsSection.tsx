@@ -21,6 +21,12 @@ export const PROACTIVE_CONTROLS_COPY = {
   } satisfies Record<InterruptionMode, { label: string; desc: string }>
 } as const
 
+/** Added to a row whose cards Quiet mode keeps from showing, so that a switch that is on does not look broken. */
+export function quietHoldNote(quietMode: PublicSettings['quietMode']): string {
+  if (quietMode === 'off') return ''
+  return quietMode === 'always' ? ' Quiet mode holds this back.' : ' Quiet mode holds this back during calls.'
+}
+
 export function ProactiveControlsSection({
   settings,
   patch
@@ -35,7 +41,10 @@ export function ProactiveControlsSection({
         <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           {PROACTIVE_CONTROLS_COPY.label} <ManagedChip keys={settings.managedKeys} k="interruptionMode" />
         </span>
-        <span>{PROACTIVE_CONTROLS_COPY.modes[settings.interruptionMode].desc}</span>
+        <span>
+          {PROACTIVE_CONTROLS_COPY.modes[settings.interruptionMode].desc}
+          {settings.interruptionMode === 'manual' ? '' : quietHoldNote(settings.quietMode)}
+        </span>
         <select
           value={settings.interruptionMode}
           onChange={(e) => patch({ interruptionMode: e.target.value as InterruptionMode })}

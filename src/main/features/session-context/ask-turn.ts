@@ -101,14 +101,14 @@ export interface AskTurnsDeps {
   /** Counts only (G12). A sink that throws never affects an ask. */
   metrics?: { increment(id: CounterMetricId): void }
   /** Re-checks ambient output before work and before every stream event. Direct asks never call this. */
-  quietAction?: (channel: QuietOutputChannel) => QuietAction
+  quietAction?: (channel: QuietOutputChannel, prepared?: boolean) => QuietAction
 }
 
 export interface AskTurnRequest {
   readonly id: string
   readonly mode: string
-  /** `ambient` is reserved for unsolicited suggestions and wrap-up nudges. */
-  readonly outputIntent?: 'direct' | 'ambient'
+  /** `ambient` is reserved for unsolicited suggestions and wrap-up nudges, `prepared` for one written unseen. */
+  readonly outputIntent?: AskGoal['outputIntent']
   /** The meeting snapshot the prompt was built from, or null when the ask has no live meeting behind it. */
   readonly handle: ContextHandle | null
   /**
@@ -133,7 +133,7 @@ export interface AskTurns {
 
 interface Entry {
   readonly id: string
-  readonly outputIntent: 'direct' | 'ambient'
+  readonly outputIntent: NonNullable<AskGoal['outputIntent']>
   readonly quietChannel: QuietOutputChannel
   state: 'queued' | 'running' | 'ended'
   /** The terminal answer went out (G29: a delivered stage may be handed off). */
@@ -211,7 +211,9 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
   }
 
   const quietAction = (entry: Pick<Entry, 'outputIntent' | 'quietChannel'>): QuietAction =>
-    entry.outputIntent === 'direct' ? 'allow' : (deps.quietAction?.(entry.quietChannel) ?? 'allow')
+    entry.outputIntent === 'direct'
+      ? 'allow'
+      : (deps.quietAction?.(entry.quietChannel, entry.outputIntent === 'prepared') ?? 'allow')
 
   const endQuietTurn = (entry: Entry): void => {
     if (entry.state === 'ended') return
@@ -278,13 +280,15 @@ export function createAskTurns(deps: AskTurnsDeps): AskTurns {
       const { id, mode, handle } = request
       const outputIntent = request.outputIntent ?? request.ask?.outputIntent ?? 'direct'
       const quietChannel = quietChannelFor(request)
-      const quiet = outputIntent === 'ambient' ? (deps.quietAction?.(quietChannel) ?? 'allow') : 'allow'
+      const quiet = quietAction({ outputIntent, quietChannel })
       if (quiet !== 'allow') {
         // Close the renderer turn so nothing is on screen while quiet. Defer queues the question in the
         // deferral machine. Drop does not. The machine releases it when quiet ends, unless a share is on.
-        if (quiet === 'defer') {
+        // A card prepared unseen was not going to show, so nothing is owed for it later.
+        if (quiet === 'defer' && outputIntent === 'ambient') {
           queueDeferredTrigger({
             ...deferredCardOf(request.ask),
+            channel: quietChannel,
             sessionId: request.handle?.snapshot.scope.sessionId,
             ownerId: request.handle?.snapshot.scope.userId
           })

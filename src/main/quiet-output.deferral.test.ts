@@ -129,6 +129,45 @@ describe('quiet output steps the deferral machine', () => {
     expect(readDeferralState().trigger?.kind).toBe('question')
   })
 
+  const turnOf = (mode: 'suggest' | 'answer', outputIntent: 'ambient' | 'prepared') => ({
+    id: `${mode}-${outputIntent}`,
+    mode,
+    handle: {
+      snapshot: { scope: { tenantId: 'tenant-a', userId: 'owner-a', sessionId: 'meeting-1' } }
+    } as unknown as ContextHandle,
+    outputIntent,
+    ask: { mode, outputIntent, prompt: 'Draft', transcript: 'SAID IN THE CALL' } as AskGoal
+  })
+
+  it.each([
+    ['suggest', 'proactiveSuggestion'],
+    ['answer', 'autoAnswerCard']
+  ] as const)('the end of a call asks again for the card that waited (%s), and for no other', async (mode, channel) => {
+    const released: QuietDeferredBatch[] = []
+    arm({ isInCall: () => true, onQuietReleased: (batch) => released.push(batch) })
+    const turns = createAskTurns({ send: () => undefined, streams: new Map(), quietAction: quietActionForAsk })
+    expect(await turns.begin(turnOf(mode, 'ambient'))).toBeNull()
+    endDeferredSession('meeting-1')
+    expect(released.map((batch) => batch.channels)).toEqual([[channel]])
+  })
+
+  it('a suggestion prepared unseen is refused in a call, and nothing is owed for it when the call or quiet ends', async () => {
+    const released: QuietDeferredBatch[] = []
+    let quietMode: QuietPolicyInput['quietMode'] = 'calls-and-screen-sharing'
+    arm({
+      getQuietMode: () => quietMode,
+      isInCall: () => true,
+      onQuietReleased: (batch) => released.push(batch)
+    })
+    const turns = createAskTurns({ send: () => undefined, streams: new Map(), quietAction: quietActionForAsk })
+    expect(await turns.begin(turnOf('suggest', 'prepared'))).toBeNull()
+    expect(readDeferralState().trigger).toBeNull()
+    endDeferredSession('meeting-1')
+    quietMode = 'off'
+    expect(readQuietPolicy().proactiveSuggestion).toBe('allow')
+    expect(released).toEqual([])
+  })
+
   it('session end shows the held card once while the share reader still says unknown', async () => {
     configureQuietOutput({
       getQuietMode: () => 'calls-and-screen-sharing',

@@ -32,7 +32,7 @@ import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
 import { VoiceInsightsStrip } from './VoiceInsightsStrip'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
-import { ProactiveControlsSection } from './ProactiveControlsSection'
+import { ProactiveControlsSection, quietHoldNote } from './ProactiveControlsSection'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
 import { createLatestTicket } from '../../lib/latest-ticket'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
@@ -532,7 +532,9 @@ export function AudioTab({
             <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
               <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
             </span>
-            <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
+            <span id={quietHelpId}>
+              Holds back automatic answers, prepared suggestions and sounds. What you ask for always shows.
+            </span>
             <select
               aria-labelledby={quietTitleId}
               aria-describedby={quietHelpId}
@@ -548,7 +550,7 @@ export function AudioTab({
           </label>
           <ToggleRow
             label="Auto-answer"
-            desc="Draft a reply the moment they ask a question."
+            desc={`Draft a reply the moment they ask a question.${quietHoldNote(settings.quietMode)}`}
             on={settings.autoSuggest}
             onChange={(v) => patch({ autoSuggest: v })}
             disabled={settings.managedKeys.includes('autoSuggest')}
@@ -596,7 +598,7 @@ export function AudioTab({
           />
           <ToggleRow
             label="Instant suggestions"
-            desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
+            desc={`Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings.${quietHoldNote(settings.quietMode)}`}
             on={settings.instantSuggestions}
             onChange={(v) => patch({ instantSuggestions: v })}
             disabled={settings.managedKeys.includes('instantSuggestions')}

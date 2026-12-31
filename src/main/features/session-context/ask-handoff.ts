@@ -51,7 +51,7 @@ export interface AskGoal {
   readonly kind?: string
   readonly depth?: string
   /** Carried so the quiet gate sees an unsolicited ask; not part of the goal digest. */
-  readonly outputIntent?: 'direct' | 'ambient'
+  readonly outputIntent?: 'direct' | 'ambient' | 'prepared'
 }
 
 /** The goal of a turn: its mode, kind and words, whitespace-normalised. The deeper flag is not part of the goal. */

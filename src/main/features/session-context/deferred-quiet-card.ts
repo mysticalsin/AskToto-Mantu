@@ -1,4 +1,5 @@
 import { stepDeferral, initialDeferral, type DeferralState, type DeferredTrigger } from '@shared/intervention-deferral'
+import type { QuietOutputChannel } from '@shared/quiet-mode-settings'
 
 /**
  * The one deferred card main is holding. Transitions go through the shared table.
@@ -8,11 +9,14 @@ import { stepDeferral, initialDeferral, type DeferralState, type DeferredTrigger
 let machine: DeferralState = initialDeferral()
 let heldSessionId: string | null = null
 let heldOwnerId: string | null = null
+/** Which card waits: the suggestion or the wrap-up. The replay must ask for the same one. */
+let heldChannel: QuietOutputChannel = 'proactiveSuggestion'
 /** The transcript session-end drops from the machine, kept for the one release ask. */
 let oneShot: DeferredTrigger | null = null
 /** The held meeting has ended, so the one replay has no live session handle. */
 let endedSession = false
-let sessionListeners: Array<(sessionId: string) => void> = []
+type SessionEndListener = (sessionId: string, channel: QuietOutputChannel) => void
+let sessionListeners: SessionEndListener[] = []
 
 function sameIdentity(reader?: { sessionId?: string | null; ownerId?: string | null }): boolean {
   const session = reader?.sessionId ?? null
@@ -41,10 +45,12 @@ export function queueDeferredTrigger(card: {
   prompt: string
   transcript: string
   kind?: DeferredTrigger['kind']
+  channel?: QuietOutputChannel
   sessionId?: string
   ownerId?: string
 }): void {
   if (!card.prompt.trim() && !card.transcript.trim()) return
+  heldChannel = card.channel ?? 'proactiveSuggestion'
   heldSessionId = card.sessionId ?? null
   heldOwnerId = card.ownerId ?? null
   endedSession = false
@@ -90,7 +96,7 @@ export function clearDeferredQuietCard(): void {
 }
 
 /** Fired when session end releases a card the quiet gate is still holding because a share is known. */
-export function onDeferredSessionEnded(listener: (sessionId: string) => void): () => void {
+export function onDeferredSessionEnded(listener: SessionEndListener): () => void {
   sessionListeners.push(listener)
   return () => {
     sessionListeners = sessionListeners.filter((item) => item !== listener)
@@ -121,6 +127,6 @@ export function endDeferredSession(sessionId: string): void {
   machine = stepDeferral(machine, { type: 'session-end' }).state
   oneShot = owed && machine.name === 'released' ? owed : null
   if (oneShot && blockedByShare) {
-    for (const listener of [...sessionListeners]) listener(sessionId)
+    for (const listener of [...sessionListeners]) listener(sessionId, heldChannel)
   }
 }
