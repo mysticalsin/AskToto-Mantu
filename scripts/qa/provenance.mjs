@@ -55,7 +55,9 @@ export const VARIANTS = Object.freeze({
     promotable: true,
     platform: 'win',
     configs: ['electron-builder.win.yml', 'electron-builder.yml'],
-    assets: (version) => [`Metis-Setup-${version}.exe`, `Metis-${version}.msi`]
+    // Only the lean unsigned candidate builds the MSI; the full-profile Windows build stays NSIS-only.
+    assets: (version, profile = 'full') =>
+      profile === 'lean' ? [`Metis-Setup-${version}.exe`, `Metis-${version}.msi`] : [`Metis-Setup-${version}.exe`]
   },
   'win-portable': {
     promotable: false,
@@ -813,6 +815,7 @@ async function main(argv) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+// `node --input-type=module` reading stdin (the promotion workflow's heredocs) leaves argv[1] undefined.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await main(process.argv.slice(2))
 }

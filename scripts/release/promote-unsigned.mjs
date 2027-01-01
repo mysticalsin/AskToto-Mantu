@@ -2,15 +2,17 @@
 // Verify one unsigned candidate set and, when asked, publish those exact bytes as prereleases.
 // Never rebuilds. Never marks Latest. Never uploads latest*.yml or blockmaps.
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { residualsProblems, sha256File } from '../qa/provenance.mjs'
 import {
+  optionalAssetNames,
   provenanceProblems,
   UNSIGNED_CHANNEL,
   UNSIGNED_PROFILE,
   UNSIGNED_SCHEMA,
+  requiredAssetNames,
   unsignedSetProblems
 } from './unsigned-installers.mjs'
 
@@ -407,6 +409,37 @@ export function dualPublishPlan({ source, feed, sha256sums }) {
   }
 }
 
+/** The two metadata files the candidate assembler writes beside the installers. Both are published. */
+export const UNSIGNED_METADATA_ASSETS = Object.freeze(['SHA256SUMS.txt', 'provenance.json'])
+
+/**
+ * Names allowed in an unsigned candidate set: the three customer installers, the optional zip, and the
+ * two metadata files. Anything else is unexpected.
+ */
+export function unsignedUploadAllowlist(version) {
+  const names = new Set(UNSIGNED_METADATA_ASSETS)
+  for (const macArch of ['arm64', 'x64']) {
+    for (const name of Object.values(requiredAssetNames(version, macArch))) names.add(name)
+    for (const name of Object.values(optionalAssetNames(version, macArch))) names.add(name)
+  }
+  return names
+}
+
+/**
+ * The complete upload manifest: every verified installer hash plus independently computed hashes of
+ * SHA256SUMS.txt and provenance.json, in SHA256SUMS.txt format. Upload selection, digest proof and
+ * recovery all compare against this manifest, so the metadata files the candidate writes are proven
+ * rather than rejected, and any other uploaded name is still refused.
+ */
+export async function unsignedUploadManifest(dir, installers) {
+  const entries = installers.map((asset) => ({ name: asset.name, sha256: asset.sha256 }))
+  for (const name of UNSIGNED_METADATA_ASSETS) {
+    entries.push({ name, sha256: await sha256File(join(dir, name)) })
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  return `${entries.map((asset) => `${asset.sha256}  ${asset.name}`).join('\n')}\n`
+}
+
 /**
  * Hash every file provenance lists, refuse feed/auto-update junk, and require the notes that will
  * be published. Throws one Error listing every problem.
@@ -414,6 +447,9 @@ export function dualPublishPlan({ source, feed, sha256sums }) {
 export async function verifyStagedUnsignedSet({ dir, notes, expectedCommit, expectedRunId, expectedVersion }) {
   const names = readdirSync(dir)
   const problems = [...forbiddenAssetProblems(names), ...publishedNotesProblems(notes)]
+  for (const name of names) {
+    if (!lstatSync(join(dir, name)).isFile()) problems.push(`${name} is not a regular file`)
+  }
   let provenance
   try {
     provenance = JSON.parse(readFileSync(join(dir, 'provenance.json'), 'utf8'))
@@ -442,6 +478,12 @@ export async function verifyStagedUnsignedSet({ dir, notes, expectedCommit, expe
         provenance.version
       )
     )
+  }
+  if (/^\d+\.\d+\.\d+$/.test(provenance.version ?? '')) {
+    const allowlist = unsignedUploadAllowlist(provenance.version)
+    for (const name of names) {
+      if (!allowlist.has(name)) problems.push(`${name} is not part of the unsigned candidate set`)
+    }
   }
   problems.push(...forbiddenAssetProblems(assets.map((asset) => asset.name)))
   const hashed = []
@@ -478,7 +520,8 @@ export async function verifyStagedUnsignedSet({ dir, notes, expectedCommit, expe
     problems.push(`cannot read SHA256SUMS.txt: ${error.message}`)
   }
   if (problems.length) throw new Error(problems.join('\n'))
-  return { provenance, assets: hashed }
+  const uploadManifest = await unsignedUploadManifest(dir, hashed)
+  return { provenance, assets: hashed, uploadManifest }
 }
 
 /**
@@ -547,7 +590,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
         process.exit(2)
       }
       const notes = readFileSync(notesPath, 'utf8')
-      const { provenance, assets } = await verifyStagedUnsignedSet({
+      const { provenance, assets, uploadManifest } = await verifyStagedUnsignedSet({
         dir,
         notes,
         expectedCommit: process.env.CANDIDATE_COMMIT,
@@ -573,6 +616,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
           residuals
         })
       }
+      if (process.env.UPLOAD_MANIFEST_PATH) writeFileSync(process.env.UPLOAD_MANIFEST_PATH, uploadManifest)
       console.log(`[promote-unsigned] OK - ${provenance.version} ${provenance.commit}`)
       for (const asset of assets) console.log(`  ${asset.name}  ${asset.size}  ${asset.sha256}`)
     } else {

@@ -462,3 +462,12 @@ describe('unsigned promotion (promote-unsigned.yml)', () => {
     expect(notes).not.toMatch(/\]\((?!https?:\/\/|#)[^)]+\)/)
   })
 })
+
+describe('Windows provenance assets by profile (F-REL-4)', () => {
+  it('requires the MSI only for the lean Windows profile and keeps full-profile NSIS-only staging', async () => {
+    const { VARIANTS } = await import('./qa/provenance.mjs')
+    expect(VARIANTS.win.assets('2.22.0', 'full')).toEqual(['Metis-Setup-2.22.0.exe'])
+    expect(VARIANTS.win.assets('2.22.0')).toEqual(['Metis-Setup-2.22.0.exe'])
+    expect(VARIANTS.win.assets('2.22.0', 'lean')).toEqual(['Metis-Setup-2.22.0.exe', 'Metis-2.22.0.msi'])
+  })
+})

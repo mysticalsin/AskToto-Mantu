@@ -156,6 +156,7 @@ jobs:
           PUBLISH: ${{ inputs.publish }}
           PROMOTION_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PUBLISHED_NOTES_PATH: ${{ runner.temp }}/published-notes.md
+          UPLOAD_MANIFEST_PATH: ${{ runner.temp }}/unsigned-upload-manifest.txt
           RESIDUALS: ${{ inputs.residuals }}
         run: |
           set -euo pipefail
@@ -186,7 +187,7 @@ jobs:
           import { dualPublishPlan, dualReleasePreflightProblems } from './scripts/release/promote-unsigned.mjs'
           const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/source-release.json', 'utf8'))
           const feed = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/feed-release.json', 'utf8'))
-          const sha256sums = readFileSync('unsigned-set/SHA256SUMS.txt', 'utf8')
+          const sha256sums = readFileSync(process.env.RUNNER_TEMP + '/unsigned-upload-manifest.txt', 'utf8')
           const publish = process.env.PUBLISH === 'true'
           if (!publish) {
             const problems = dualReleasePreflightProblems(source, feed)
@@ -228,7 +229,17 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to publish."; exit 1; }
-          mapfile -t files < <(find unsigned-set -maxdepth 1 -type f ! -name 'latest*.yml' ! -name '*.blockmap' | sort)
+          # Upload exactly the files in the complete upload manifest: the verified installers plus
+          # SHA256SUMS.txt and provenance.json. verify already refused any other file in the set.
+          manifest="$RUNNER_TEMP/unsigned-upload-manifest.txt"
+          [ -s "$manifest" ] || { echo "::error::upload manifest $manifest is missing or empty."; exit 1; }
+          files=()
+          while read -r digest name; do
+            [ -n "$name" ] || continue
+            [ -f "unsigned-set/$name" ] || { echo "::error::unsigned-set/$name from the upload manifest is missing."; exit 1; }
+            files+=("unsigned-set/$name")
+          done < "$manifest"
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::the upload manifest lists no files."; exit 1; }
           title="Métis $VERSION (unsigned lean)"
           source_tag="metis-unsigned-v$VERSION"
           feed_tag="v$VERSION"
@@ -237,7 +248,7 @@ jobs:
           import { dualPublishPlan } from './scripts/release/promote-unsigned.mjs'
           const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/source-release.json', 'utf8'))
           const feed = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/feed-release.json', 'utf8'))
-          const sha256sums = readFileSync('unsigned-set/SHA256SUMS.txt', 'utf8')
+          const sha256sums = readFileSync(process.env.RUNNER_TEMP + '/unsigned-upload-manifest.txt', 'utf8')
           const plan = dualPublishPlan({ source, feed, sha256sums })
           if (plan.problems.length) {
             console.error(plan.problems.join('\n'))
@@ -254,7 +265,7 @@ jobs:
           fi
           prove() {
             local repo="$1" tag="$2" out="$3"
-            node scripts/release/promote-unsigned.mjs prove "$repo" "$tag" unsigned-set/SHA256SUMS.txt > "$out"
+            node scripts/release/promote-unsigned.mjs prove "$repo" "$tag" "$RUNNER_TEMP/unsigned-upload-manifest.txt" > "$out"
           }
           create_draft() {
             local repo="$1" tag="$2"
@@ -270,13 +281,17 @@ jobs:
               --notes-file "$NOTES"
           }
           publish_draft() {
-            local repo="$1" id="$2"
+            local repo="$1" id="$2" target="${3:-}"
             [ -n "$id" ] && [ "$id" != "null" ] || {
               echo "::error::missing release id for $repo; drafts are published by id, not by tag."
               exit 1
             }
-            gh api "repos/$repo/releases/$id" --method PATCH \
-              -F draft=false -F prerelease=true -f make_latest=false
+            # A leftover draft from an interrupted run keeps the body (and source target) it was created
+            # with. Replace both with this run's verified notes and the candidate commit before it is
+            # published, so recovery never publishes stale release notes (F-REL-3).
+            local payload="$RUNNER_TEMP/publish-$id.json"
+            jq -n --rawfile body "$NOTES" --arg target "$target" '{draft: false, prerelease: true, make_latest: "false", body: $body} +(if $target == "" then {} else {target_commitish: $target} end)' > "$payload"
+            gh api "repos/$repo/releases/$id" --method PATCH --input "$payload"
           }
           source_action=$(jq -r .source <<<"$plan")
           feed_action=$(jq -r .feed <<<"$plan")
@@ -291,7 +306,7 @@ jobs:
           source_id=$(jq -r .release.id "$RUNNER_TEMP/source-release.json")
           feed_id=$(jq -r .release.id "$RUNNER_TEMP/feed-release.json")
           if [ "$source_action" = "create" ] || [ "$source_action" = "publish-draft" ]; then
-            publish_draft "$GITHUB_REPOSITORY" "$source_id"
+            publish_draft "$GITHUB_REPOSITORY" "$source_id" "$COMMIT"
           fi
           if [ "$feed_action" = "create" ] || [ "$feed_action" = "publish-draft" ]; then
             publish_draft "$FEED" "$feed_id"

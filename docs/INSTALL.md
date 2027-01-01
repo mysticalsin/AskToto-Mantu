@@ -20,7 +20,7 @@ Métis ships as normal desktop installers:
    an unsigned pre-release.
 2. Download the latest file for your OS.
 3. Install:
-   - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
+   - macOS Electron, signed release: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
      rights, drag it into your own `~/Applications` folder instead (create it in your home folder if missing).
    - Windows: run `Metis-Setup-*.exe`. It installs for the current user only and needs no admin rights.
      `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights, `msiexec /i Metis-<version>.msi /qn`).
@@ -28,6 +28,9 @@ Métis ships as normal desktop installers:
      (`pipelines/windows-installer.yml`) both produce it. The MSI does not auto-update; IT ships each version.
      Later MSIs keep the UpgradeCode electron-builder derives from appId, the same code Azure already ships, so an
      upgrade replaces the previous copy.
+   - macOS Electron, unsigned 2.22.0 lean set: this DMG is ad-hoc signed and not notarized, so the
+     Developer ID and notarization checks below do not apply to it. Follow the macOS steps in
+     [RELEASE-NOTES-2.22.md](RELEASE-NOTES-2.22.md) to allow the first launch.
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.
@@ -38,7 +41,7 @@ blocks the other platform's signed release.
 
 ## macOS trust check
 
-Install only a Developer ID-signed, notarized DMG from the releases page. Do not remove macOS
+This section applies to signed releases only. Install only a Developer ID-signed, notarized DMG from the releases page. Do not remove macOS
 quarantine attributes or use a helper to bypass a trust warning. If the public signed DMG is unavailable,
 the macOS release gate has not completed; wait for the signed release.
 
