@@ -127,6 +127,39 @@ describe('CA-DEFER withOsTrustRetry', () => {
     expect(base).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['no-system-roots', 'failed'])('does not retry when a pending install resolves to %s', async (status) => {
+    let settled = false
+    let answer!: (outcome: { status: string }) => void
+    const reading = new Promise<{ status: string }>((resolve) => (answer = resolve))
+    const install = vi.fn(() => reading)
+    const deps: TrustRetryDeps = { isSettled: () => settled, install, generation: () => 0 }
+    const err = trustError()
+    const base = vi.fn().mockRejectedValueOnce(err).mockResolvedValue(new Response('unexpected retry'))
+    let finished = false
+    const outcome = withOsTrustRetry(
+      base as unknown as typeof fetch,
+      deps
+    )('https://a.example/').then(
+      (value) => {
+        finished = true
+        return { resolved: true as const, value }
+      },
+      (reason: unknown) => {
+        finished = true
+        return { resolved: false as const, reason }
+      }
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(base).toHaveBeenCalledTimes(1)
+    expect(finished).toBe(false)
+
+    settled = true
+    answer({ status })
+    const result = await outcome
+    expect(base).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ resolved: false, reason: err })
+  })
+
   it('does not retry non-TLS errors', async () => {
     const { deps, install } = setup()
     const err = Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
