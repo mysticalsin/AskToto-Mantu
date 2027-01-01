@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   cacheBadge,
   DEFAULT_OPERATOR_URL,
@@ -86,6 +86,15 @@ describe('mapOpenAIUsage', () => {
 })
 
 describe('list prices of the ladder models', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-22T00:00:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it.each([
     ['claude-haiku-5-5', 0.1, 0.5],
     ['anthropic/claude-haiku-5.5', 0.1, 0.5],
@@ -641,5 +650,25 @@ describe('list prices that change on 2027-01-01', () => {
   it('uses the price of the day, and the cheap step stays cheaper', () => {
     expect(at('2026-12-31T23:00:00Z')).toEqual([0.3, 2.5, 0.03, 0.75, 3.75, 0.075])
     expect(at('2027-01-01T00:00:00Z')).toEqual([0.3, 2.5, 0.03, 1.5, 7.5, 0.15])
+  })
+
+  it.each([
+    'gemini-3.8-flash',
+    'gemini-3.6-flash'
+  ])('%s switches at the 2027-01-01 UTC boundary and stays stable across later year boundaries', (model) => {
+    const priceAt = (iso: string) => {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date(iso))
+      try {
+        const p = listPriceFor(model)!
+        return [p.inputPerMTok, p.outputPerMTok, p.cachedInPerMTok!]
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+    expect(priceAt('2026-12-31T23:59:59.999Z')).toEqual([0.75, 3.75, 0.075])
+    expect(priceAt('2027-01-01T00:00:00.000Z')).toEqual([1.5, 7.5, 0.15])
+    expect(priceAt('2027-12-31T23:59:59.999Z')).toEqual([1.5, 7.5, 0.15])
+    expect(priceAt('2028-01-01T00:00:00.000Z')).toEqual([1.5, 7.5, 0.15])
   })
 })
