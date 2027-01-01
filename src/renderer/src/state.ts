@@ -260,6 +260,7 @@ export function useAsk(): {
   run: (req: AskRequest) => string
   currentId: () => string | null
   fail: (error: string, label?: string) => string
+  adopt: (ready: AnswerState, outputIntent: AskRequest['outputIntent']) => void
   retry: (transcript?: string) => string
   deeper: () => string
   cancel: (by?: 'user' | 'keep') => AnswerState | null
@@ -477,31 +478,30 @@ export function useAsk(): {
     [resetBuffer, updateAnswer, finishCurrent, cards]
   )
 
-  const fail = useCallback(
-    (error: string, label = ''): string => {
+  // Shows a finished card that no request of this slot made. Same #426 hazard as run(): it can be a session's first.
+  const place = useCallback(
+    (card: AnswerState, reason: 'fail' | 'adopt'): void => {
       const previousId = idRef.current
       idRef.current = ''
       if (previousId) void window.toto.cancel(previousId)
       resetBuffer()
-      const id = uid()
       lastReqRef.current = null
-      // Same #426 hazard/fix as run() above — fail() is the path a gate-free entry point (e.g. Spotlight
-      // Ref with no ref agent configured) uses to mount <Answer> for the very first time in a session.
-      cardsRef.current?.invalidate('fail')
-      updateAnswer(() => ({
-        id,
-        cardId: id,
-        revision: ++revisionRef.current,
-        text: '',
-        streaming: false,
-        completion: 'incomplete',
-        error,
-        prompt: '',
-        label
-      }))
-      return id
+      cardsRef.current?.invalidate(reason)
+      updateAnswer(() => ({ ...card, revision: ++revisionRef.current }))
     },
     [resetBuffer, updateAnswer]
+  )
+  const fail = useCallback(
+    (error: string, label = ''): string => {
+      const id = uid()
+      place({ id, cardId: id, text: '', streaming: false, completion: 'incomplete', error, prompt: '', label }, 'fail')
+      return id
+    },
+    [place]
+  )
+  const adopt = useCallback(
+    (ready: AnswerState, outputIntent: AskRequest['outputIntent']) => place({ ...ready, outputIntent }, 'adopt'),
+    [place]
   )
 
   const cancel = useCallback(
@@ -565,8 +565,8 @@ export function useAsk(): {
   // identity when the answer itself actually changes — run/fail/retry/deeper/cancel/clear are already
   // useCallback-stable, so without this the returned object was a fresh literal on every render.
   return useMemo(
-    () => ({ answer, run, currentId, fail, retry, deeper, cancel, clear }),
-    [answer, run, currentId, fail, retry, deeper, cancel, clear]
+    () => ({ answer, run, currentId, fail, adopt, retry, deeper, cancel, clear }),
+    [answer, run, currentId, fail, adopt, retry, deeper, cancel, clear]
   )
 }
 

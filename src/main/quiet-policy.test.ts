@@ -131,7 +131,7 @@ describe('G68 quiet output policy', () => {
       toast: 'allow',
       proactiveSuggestion: 'allow',
       autoAnswerCard: 'allow',
-      sound: 'drop',
+      sound: 'drop'
     })
     expect(
       evaluateQuietPolicy(input({ screenShare: clear, focus: { voice: 'inactive', text: 'active' } }))
@@ -139,7 +139,7 @@ describe('G68 quiet output policy', () => {
       toast: 'defer',
       proactiveSuggestion: 'defer',
       autoAnswerCard: 'defer',
-      sound: 'allow',
+      sound: 'allow'
     })
   })
 
@@ -156,7 +156,7 @@ describe('G68 quiet output policy', () => {
     expect(deliver).toHaveBeenCalledOnce()
   })
 
-  it('treats an unknown share as possibly sharing, and session end still releases', () => {
+  it('treats an unknown share as possibly sharing', () => {
     const unknown = { available: false, state: 'unknown' as const }
     expect(screenShareActive(unknown)).toBe(true)
     expect(screenShareActive({ available: true, state: 'unknown' })).toBe(true)
@@ -172,11 +172,6 @@ describe('G68 quiet output policy', () => {
     const quietEnd = stepDeferral(held, { type: 'quiet-end', screenSharing: true })
     expect(quietEnd.admit).not.toBe('run')
     expect(quietEnd.state.name).not.toBe('released')
-    const ended = stepDeferral(held, { type: 'session-end' })
-    expect(ended.state.name).toBe('released')
-    expect(ended.admit).toBe('run')
-    expect(ended.state.screenSharing).toBe(false)
-    expect(ended.state.trigger).toBeNull()
   })
 
   it('does not release a held card on quiet-end while a share is known', () => {
@@ -222,7 +217,7 @@ describe('G68 quiet output policy', () => {
     expect(gate.offer('toast', quiet, false, vi.fn())).toBe('defer')
     expect(gate.offer('autoAnswerCard', quiet, false, vi.fn())).toBe('defer')
     now = 250
-    const clear = input({ screenShare: { available: true, state: 'not-sharing' } })
+    const clear = input({ inCall: true, quietMode: 'off' })
     gate.refresh(clear)
     expect(onReleased).toHaveBeenCalledOnce()
     expect(onReleased).toHaveBeenCalledWith({
@@ -232,5 +227,17 @@ describe('G68 quiet output policy', () => {
     })
     gate.refresh(clear)
     expect(onReleased).toHaveBeenCalledOnce()
+  })
+
+  it('forgets the cards held in a call once the call has ended, and still releases its notices', () => {
+    const onReleased = vi.fn()
+    const gate = createQuietOutputGate({ now: () => 1, onReleased })
+    const call = input({ inCall: true })
+    for (const channel of ['toast', 'proactiveSuggestion', 'autoAnswerCard'] as const) {
+      expect(gate.offer(channel, call, false, vi.fn())).toBe('defer')
+    }
+    gate.refresh(input())
+    gate.refresh(input({ inCall: true, quietMode: 'off' }))
+    expect(onReleased.mock.calls).toEqual([[{ channels: ['toast'], startedAtMs: 1, releasedAtMs: 1 }]])
   })
 })

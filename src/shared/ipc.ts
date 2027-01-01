@@ -808,7 +808,7 @@ export type ChatTurn = z.infer<typeof ChatTurnSchema>
 const AskStartBaseSchema = z.object({
   id: z.string(),
   mode: z.enum(['answer', 'vision', 'suggest', 'summary', 'recap']),
-  outputIntent: z.enum(['direct', 'ambient']).optional(),
+  outputIntent: z.enum(['direct', 'ambient', 'prepared']).optional(),
   prompt: z.string().default(''),
   inputOrigin: z.enum(['user-typed', 'user-spoken-by-owner']).optional(), // provenance only; grants no authority
   conversationReply: ConversationReplySchema.optional(),

@@ -1,6 +1,5 @@
 import { useMemo, type Dispatch, type SetStateAction } from 'react'
 import type { ConversationMode, PublicSettings } from '@shared/ipc'
-import { transcriptStateKey } from '@shared/hash'
 import { micSpeakerLabel } from '@shared/speaker-names'
 import { DEMO, DEMO_ANSWER, DEMO_LINES, DEMO_SUG } from '../../lib/app-demo'
 import { answerEnding } from '../../lib/ask-types'
@@ -37,11 +36,7 @@ export function deriveIslandAnswer(input: {
 export interface AnswerContainerProps {
   listen: ListenHandle
   suggest: AskHandle
-  speculative: AskHandle
   ask: AskHandle
-  showSpec: boolean
-  specWatermarkRef: { readonly current: { meetingStart: number; runId: string; key: number } }
-  meetingStartRef: { readonly current: number }
   mode: ConversationMode
   liveError: string | null
   captureError: string | null
@@ -62,11 +57,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
   const {
     listen,
     suggest,
-    speculative,
     ask,
-    showSpec,
-    specWatermarkRef,
-    meetingStartRef,
     mode,
     liveError,
     captureError,
@@ -88,17 +79,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
       <Copilot
         onSystemAudioReady={listen.recoverSystem}
         lines={listen.lines}
-        suggestion={
-          showSpec &&
-          speculative.answer &&
-          !speculative.answer.streaming &&
-          !speculative.answer.error &&
-          specWatermarkRef.current.meetingStart === meetingStartRef.current &&
-          specWatermarkRef.current.runId === speculative.answer.id &&
-          transcriptStateKey(listen.text()) === specWatermarkRef.current.key
-            ? speculative.answer
-            : suggest.answer
-        }
+        suggestion={suggest.answer}
         mode={mode}
         listening={listen.listening}
         loading={listen.loading}
@@ -114,10 +95,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
     // autosaveWarn was MISSING from the old shared dep array — a latent stale-warning bug the split fixes.
     [
       listen.lines,
-      listen.text,
       suggest.answer,
-      showSpec,
-      speculative.answer,
       mode,
       listen.listening,
       listen.loading,

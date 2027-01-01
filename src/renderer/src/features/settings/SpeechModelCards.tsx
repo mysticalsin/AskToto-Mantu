@@ -1,4 +1,4 @@
-/** Settings, AI Models: every speech model, with its own download, use and remove. */
+/** Settings, Speech & dictation: every speech model, with its own download, use and remove. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SpeechModelAction, SpeechModelCard, SpeechModelsReply } from '@shared/speech-model-cards'
 import type { SpeechModelProblem } from '@shared/speech-model-choice'

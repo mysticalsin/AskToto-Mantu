@@ -32,7 +32,7 @@ export interface AnswerState {
   // A typed or spoken question never asks, so a false verdict on it is not a miss (MF-102): the
   // re-capture banner must not appear on a question that never captured.
   screenMissed?: boolean
-  outputIntent?: 'direct' | 'ambient'
+  outputIntent?: AskRequest['outputIntent']
   // True only for AMBIENT auto-suggestions (req.mode === 'suggest'). Marks the card as auto-answer.
   // Ambient cards stay until Tony clicks or a new question replaces them. No TTL. Never auto-send.
   ephemeral?: boolean
@@ -65,7 +65,8 @@ export function answerEnding(answer: AnswerState | null | undefined): AnswerStat
 
 export interface AskRequest {
   mode: AskMode
-  outputIntent?: 'direct' | 'ambient'
+  /** Missing is a direct request of the person. `ambient` shows itself; `prepared` is written unseen, for a later press. */
+  outputIntent?: 'direct' | 'ambient' | 'prepared'
   /** G28: binds a conversation reply to its session and reply generation so main can route the spoken answer. */
   conversationReply?: { sessionId: string; replyGeneration: number }
   prompt?: string

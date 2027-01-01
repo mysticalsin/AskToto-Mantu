@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { PACE_NOTICE } from '../../components/PaceNotice'
 import { DICTATION_COPY } from './dictation-section-model'
 import { MEETING_AUDIO_COPY } from './MeetingAudioSection'
 import { PROACTIVE_CONTROLS_COPY } from './ProactiveControlsSection'
@@ -43,6 +44,11 @@ describe('Settings tabs', () => {
       'shortcuts',
       'about'
     ])
+  })
+
+  it('is where the notice for a slow computer sends people: the page with the speech models', () => {
+    const page = TABS.find((tab) => tab.keywords.includes('speech on this computer'))!
+    expect(PACE_NOTICE).toContain(`in Settings, ${page.label}.`)
   })
 
   it('opens on Meetings when no pane is saved', () => {

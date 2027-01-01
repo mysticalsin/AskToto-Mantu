@@ -1,7 +1,6 @@
 import { createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import { transcriptStateKey } from '@shared/hash'
 import { DEMO_ANSWER, DEMO_SUG } from '../../lib/app-demo'
 import { deriveIslandAnswer, useAnswerContainer } from './AnswerContainer'
 
@@ -39,11 +38,7 @@ function props(over: Record<string, unknown> = {}) {
       recoverSystem: () => undefined
     },
     suggest: { answer: null as Answer | null },
-    speculative: { answer: null as Answer | null },
     ask: { answer: answer() },
-    showSpec: false,
-    specWatermarkRef: { current: { meetingStart: 0, runId: '', key: 0 } },
-    meetingStartRef: { current: 0 },
     mode: 'general',
     liveError: null,
     captureError: null as string | null,
@@ -110,36 +105,9 @@ describe('AnswerContainer', () => {
     expect(body.props.onGoDeeper).toBeUndefined()
   })
 
-  it('paints the speculative card only while its watermark still matches this meeting', () => {
-    const key = transcriptStateKey('')
-    const spec = answer({ id: 'spec', text: 'precomputed' })
+  it('shows the card of the live slot', () => {
     const live = answer({ id: 'live', text: 'live suggestion' })
-    const listen = {
-      lines: [],
-      text: () => '',
-      listening: true,
-      loading: false,
-      loadingPct: null,
-      recoverSystem: () => undefined
-    }
-    const matched = views({
-      listen,
-      showSpec: true,
-      speculative: { answer: spec },
-      suggest: { answer: live },
-      specWatermarkRef: { current: { meetingStart: 4, runId: 'spec', key } },
-      meetingStartRef: { current: 4 }
-    }).copilotBody as ReactElement
-    expect(matched.props.suggestion).toBe(spec)
-    const stale = views({
-      listen,
-      showSpec: true,
-      speculative: { answer: spec },
-      suggest: { answer: live },
-      specWatermarkRef: { current: { meetingStart: 1, runId: 'spec', key } },
-      meetingStartRef: { current: 4 }
-    }).copilotBody as ReactElement
-    expect(stale.props.suggestion).toBe(live)
+    expect((views({ suggest: { answer: live } }).copilotBody as ReactElement).props.suggestion).toBe(live)
   })
 })
 

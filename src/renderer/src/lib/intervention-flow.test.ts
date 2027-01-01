@@ -15,6 +15,7 @@ import {
 } from './intervention-flow'
 
 const READY = { autoSuggest: true, providerReady: true, suggestEverySec: 8 }
+const CARD = { id: 'spec-1', text: 'Synthetic card alpha', streaming: false, error: null, prompt: '' }
 
 function questionDeps(over: Partial<QuestionFlowDeps> = {}) {
   const gate = new InterventionGate({ meetingStartMs: 1_000 })
@@ -151,36 +152,41 @@ describe('proactive controls in the question path (G77)', () => {
     }
   })
 
-  it('manual mode keeps the budget when quiet defers a shadow card and release still asks', async () => {
+  // Settings says: "Only when I ask. No automatic cards. Métis answers only when you ask."
+  it.each([
+    'allow',
+    'defer',
+    'drop'
+  ] as const)('manual mode leaves a card prepared in the background for the press, whatever quiet says: %s', async (action) => {
     const { gate, deps } = questionDeps({
       settings: { ...READY, interruptionMode: 'manual' },
       triggerText: ASK,
-      offerQuiet: vi.fn(async () => 'defer' as const)
+      offerQuiet: vi.fn(async () => action)
     })
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-    deps.readySpeculative = () => ({ snapshot })
-    expect(await runQuestionFlow(deps, 't1')).toBe('suppressed-quiet')
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
+    expect(await runQuestionFlow(deps, 't1')).toBe('hold')
+    expect(deps.focusCopilot).not.toHaveBeenCalled()
     expect(deps.showSpeculative).not.toHaveBeenCalled()
-    expect(deps.controls.noveltyOf(gate.sessionId, ASK)).toBe(0)
-    const slots = Array.from({ length: 6 }, () => deps.controls.reserve(gate.sessionId, 'questions'))
-    expect(slots.filter((slot) => slot !== null)).toHaveLength(5)
-    expect(
+    expect(deps.runSuggest).not.toHaveBeenCalled()
+    expect(deps.offerQuiet).not.toHaveBeenCalled()
+  })
+
+  it('manual mode asks nothing when a quiet period ends', () => {
+    const release = (interruptionMode: 'manual' | 'questions') =>
       quietReleaseAsk(
-        { channels: ['proactiveSuggestion'], startedAtMs: 1, releasedAtMs: 2 },
-        {
-          listening: false,
-          settings: { ...READY, interruptionMode: 'manual' } as PublicSettings,
-          suggestAnswer: null
-        }
+        { channels: ['proactiveSuggestion', 'autoAnswerCard'], startedAtMs: 1, releasedAtMs: 2 },
+        { listening: false, settings: { ...READY, interruptionMode } as PublicSettings, suggestAnswer: null }
       )
-    ).toMatchObject({ outputIntent: 'ambient' })
+    expect(release('manual')).toBeNull()
+    expect(release('questions')).toMatchObject({ outputIntent: 'ambient' })
   })
 
   it('quiet defer and drop release the reservation', async () => {
     for (const action of ['defer', 'drop'] as const) {
       const { gate, deps } = questionDeps({ triggerText: ASK, offerQuiet: vi.fn(async () => action) })
       const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-      deps.readySpeculative = () => ({ snapshot })
+      deps.readySpeculative = () => ({ snapshot, card: CARD })
       expect(await runQuestionFlow(deps, 't1')).toBe('suppressed-quiet')
       // all 6 slots are free again and the trigger did not enter the novelty ring
       expect(deps.controls.noveltyOf(gate.sessionId, ASK)).toBe(1)
@@ -196,7 +202,7 @@ describe('proactive controls in the question path (G77)', () => {
 
     const adopted = questionDeps({ triggerText: ASK })
     const { snapshot } = await adopted.gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-    adopted.deps.readySpeculative = () => ({ snapshot })
+    adopted.deps.readySpeculative = () => ({ snapshot, card: CARD })
     expect(await runQuestionFlow(adopted.deps, 't1')).toBe('adopt')
     expect(adopted.deps.controls.noveltyOf(adopted.gate.sessionId, ASK)).toBe(0)
   })
@@ -204,7 +210,7 @@ describe('proactive controls in the question path (G77)', () => {
   it('stale-drop releases', async () => {
     const { gate, deps } = questionDeps({ triggerText: ASK })
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-    deps.readySpeculative = () => ({ snapshot })
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
     deps.offerQuiet = vi.fn(async () => {
       gate.observe({ kind: 'scope', change: 'stop' })
       return 'allow' as const
@@ -271,19 +277,31 @@ describe('question path', () => {
   it('adopts a current shadow card only when quiet allows', async () => {
     const { gate, deps } = questionDeps()
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-    deps.readySpeculative = () => ({ snapshot })
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
     expect(await runQuestionFlow(deps, 't1')).toBe('adopt')
     expect(deps.offerQuiet).toHaveBeenCalledWith('proactiveSuggestion')
-    expect(deps.showSpeculative).toHaveBeenCalledTimes(1)
+    expect(deps.showSpeculative).toHaveBeenCalledExactlyOnceWith({ snapshot, card: CARD })
     expect(deps.runSuggest).not.toHaveBeenCalled()
     expect(gate.records().at(-1)).toMatchObject({ outcome: 'adopt' })
+  })
+
+  it('shows the card it found, also when another word was heard while main answered', async () => {
+    const { gate, deps } = questionDeps()
+    const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
+    deps.offerQuiet = vi.fn(async () => {
+      deps.readySpeculative = () => null
+      return 'allow' as const
+    })
+    expect(await runQuestionFlow(deps, 't1')).toBe('adopt')
+    expect(deps.showSpeculative).toHaveBeenCalledExactlyOnceWith({ snapshot, card: CARD })
   })
 
   it('quiet defer suppresses adoption and records suppressed-quiet', async () => {
     for (const action of ['defer', 'drop'] as const) {
       const { gate, deps } = questionDeps({ offerQuiet: vi.fn(async () => action) })
       const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-      deps.readySpeculative = () => ({ snapshot })
+      deps.readySpeculative = () => ({ snapshot, card: CARD })
       expect(await runQuestionFlow(deps, 't1')).toBe('suppressed-quiet')
       expect(deps.showSpeculative).not.toHaveBeenCalled()
       expect(deps.runSuggest).not.toHaveBeenCalled()
@@ -295,7 +313,7 @@ describe('question path', () => {
     const { gate, deps } = questionDeps()
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
     gate.observe({ kind: 'final', lineId: 't7' })
-    deps.readySpeculative = () => ({ snapshot })
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
     expect(await runQuestionFlow(deps, 't7')).toBe('generate')
     expect(deps.showSpeculative).not.toHaveBeenCalled()
     expect(deps.runSuggest).toHaveBeenCalledTimes(1)
@@ -304,7 +322,7 @@ describe('question path', () => {
   it('drops an adoption that went stale while waiting for quiet', async () => {
     const { gate, deps } = questionDeps()
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-    deps.readySpeculative = () => ({ snapshot })
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
     deps.offerQuiet = vi.fn(async () => {
       gate.observe({ kind: 'scope', change: 'stop' })
       return 'allow' as const
@@ -320,7 +338,7 @@ describe('question path', () => {
       })
     })
     const { snapshot } = await gate.decide('shadow', { shouldGenerate: true, reason: 'new-line' })
-    deps.readySpeculative = () => ({ snapshot })
+    deps.readySpeculative = () => ({ snapshot, card: CARD })
     expect(await runQuestionFlow(deps, 't1')).toBe('generate')
     expect(deps.showSpeculative).not.toHaveBeenCalled()
   })

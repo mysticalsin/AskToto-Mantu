@@ -708,24 +708,21 @@ export async function tinyAsrHostTranscribe(
     })
   }
   if (validatePcmAndCheckSilent(samples, 'TinyASR')) return ''
-  const admittedBytes = samples.byteLength
-  const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return timedDecode(priority, admittedBytes / 4, () =>
-    admitted(
-      admittedBytes,
-      async (revision) => {
-        const pcm = new Float32Array(samples).buffer
-        const peeked = peekAsrVocabulary(options?.vocabulary)
-        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-        assertCurrentOperation(revision)
-        const response = await requestHost(
-          { type: 'transcribe', files, pcm, speech, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
-          revision
-        )
-        return String(response.text ?? '').trim()
-      },
-      priority
-    )
+  // Not a timedDecode: a transcript that falls behind is told of a lighter model, and there is none.
+  return admitted(
+    samples.byteLength,
+    async (revision) => {
+      const pcm = new Float32Array(samples).buffer
+      const peeked = peekAsrVocabulary(options?.vocabulary)
+      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+      assertCurrentOperation(revision)
+      const response = await requestHost(
+        { type: 'transcribe', files, pcm, speech, ...(vocabulary.length > 0 ? { vocabulary } : {}) },
+        revision
+      )
+      return String(response.text ?? '').trim()
+    },
+    options?.priority === 'dictation' ? 'dictation' : 'live'
   )
 }
 

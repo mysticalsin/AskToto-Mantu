@@ -7,6 +7,7 @@ import { tinyAsrFilesFor } from '@shared/tinyasr-packs'
 
 const paths = vi.hoisted(() => ({ userData: '', addon: '', locale: 'en-US' }))
 const host = vi.hoisted(() => ({ fork: vi.fn() }))
+const pace = vi.hoisted(() => ({ timedDecode: vi.fn((_p: string, _n: number, run: () => unknown) => run()) }))
 
 vi.mock('electron', () => ({
   app: { getPath: () => paths.userData, getLocale: () => paths.locale },
@@ -19,7 +20,7 @@ vi.mock('./asr-vocabulary-snapshot', () => ({
   peekAsrVocabulary: () => [],
   readAsrVocabularyForDecode: async () => []
 }))
-vi.mock('./speech-behind', () => ({ timedDecode: (_p: string, _n: number, run: () => unknown) => run() }))
+vi.mock('./speech-behind', () => pace)
 vi.mock('./parakeet-hold', () => ({ parakeetHeld: () => false }))
 vi.mock('./asr-bundled-ensure', () => ({ PARAKEET_MODEL_NAME: 'parakeet', ASR_ASSETS_MISSING: 'missing' }))
 vi.mock('./features/components/speech-pack/package-runtime-state', () => ({
@@ -125,6 +126,8 @@ describe('a TinyASR request to the speech process', () => {
     })
     child.emit('message', { type: 'result', id: child.sent[0].id, text: 'hello' })
     expect(await text).toBe('hello')
+    // It is the lightest model: the notice that offers a lighter one must not come for it.
+    expect(pace.timedDecode).not.toHaveBeenCalled()
   })
 
   it('counts a window that names no side as the person, not the other side', async () => {

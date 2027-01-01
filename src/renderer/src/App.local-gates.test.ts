@@ -342,19 +342,11 @@ describe("Summarize screen-route mirrors askScreen's actual vision gate (finding
   })
 })
 
-describe('Speculative (showSpec) suggestion stays until click or a new question (finding 4)', () => {
-  const machineryBlock = blockBetween('// Instant-suggestion machinery', 'const capture = useCallback')
-
-  it('does not arm a TTL or max-age timer on showSpec or suggest.answer', () => {
+describe('A suggestion stays until click or a new question (finding 4)', () => {
+  it('does not arm a TTL or max-age timer on suggest.answer', () => {
     expect(source).not.toMatch(/SUGGESTION_TTL_MS/)
     expect(source).not.toMatch(/SUGGESTION_MAX_MS/)
     expect(source).not.toMatch(/setTimeout\(\(\) => suggest\.clear\(\)/)
-    expect(source).not.toMatch(/setTimeout\(\(\) => setShowSpec\(false\)/)
-    expect(machineryBlock).not.toMatch(/setTimeout\(\(\) => setShowSpec\(false\)/)
-  })
-
-  it('a new live suggestion still replaces the speculative card', () => {
-    expect(machineryBlock).toMatch(/if \(liveSuggestId\) setShowSpec\(false\)/)
   })
 
   it('click dismisses via clearAnswer and does not send the suggestion', () => {

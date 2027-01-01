@@ -6,9 +6,8 @@ import { createQuietOutputGate, evaluateQuietPolicy, type QuietPolicyInput } fro
 import { quietReleaseAsk } from './quiet-release'
 
 /**
- * Automatic cards are quiet-gated. These cases are the release contract: a deferred card is still owed when
- * the call or the share ends, including when listening has already stopped, and nothing is released while a
- * share is still on.
+ * Automatic cards are quiet-gated. These cases are the release contract: a deferred card is owed when quiet ends
+ * during its call, nothing is released while a share is still on, and a card goes with the call it was held in.
  */
 
 const batch = (channels: QuietDeferredBatch['channels']): QuietDeferredBatch => ({
@@ -45,7 +44,7 @@ const share = (state: 'sharing' | 'not-sharing' | 'unknown', available = true): 
 })
 
 describe('default quiet mode drops automatic cards', () => {
-  it('reproduces the drop: a question in a call is deferred, then lost once listening has stopped', () => {
+  it('a question held in a call is asked again when quiet ends during the call', () => {
     const duringCall = policyInput({ inCall: true })
     const held = evaluateQuietPolicy(duringCall)
     expect(held.proactiveSuggestion).toBe('defer')
@@ -55,12 +54,11 @@ describe('default quiet mode drops automatic cards', () => {
     const gate = createQuietOutputGate({ now: () => 2_500, onReleased: (next) => released.push(next) })
     expect(gate.offer('proactiveSuggestion', duringCall, false, () => undefined)).toBe('defer')
     expect(gate.offer('autoAnswerCard', duringCall, false, () => undefined)).toBe('defer')
-    // The meeting ends and the share reading is explicitly clear. Listening is already false.
-    gate.refresh(policyInput({ inCall: false, screenShare: share('not-sharing') }))
+    gate.refresh({ ...duringCall, quietMode: 'off' })
     expect(released).toHaveLength(1)
 
     const ask = quietReleaseAsk(released[0], {
-      listening: false,
+      listening: true,
       settings: settings(),
       suggestAnswer: null
     })
@@ -86,14 +84,13 @@ describe('quiet card boundaries', () => {
   })
 
   it('does not release a deferred card while the screen is still shared', () => {
-    const sharing = policyInput({ screenShare: share('sharing') })
+    const sharing = policyInput({ inCall: true, screenShare: share('sharing') })
     const released: QuietDeferredBatch[] = []
     const gate = createQuietOutputGate({ now: () => 1, onReleased: (next) => released.push(next) })
     gate.offer('proactiveSuggestion', sharing, false, () => undefined)
     gate.refresh(sharing)
-    gate.refresh(policyInput({ inCall: true, screenShare: share('sharing') }))
     expect(released).toEqual([])
-    gate.refresh(policyInput({ inCall: false, screenShare: share('not-sharing') }))
+    gate.refresh(policyInput({ inCall: true, quietMode: 'off', screenShare: share('not-sharing') }))
     expect(released).toHaveLength(1)
   })
 
@@ -111,6 +108,17 @@ describe('quiet card boundaries', () => {
       suggestAnswer: null
     })
     expect(answer).toMatchObject({ mode: 'answer', outputIntent: 'ambient' })
+  })
+
+  it('never takes the place of a card the person asked for', () => {
+    const over = (outputIntent: 'direct' | 'ambient'): ReturnType<typeof quietReleaseAsk> =>
+      quietReleaseAsk(batch(['proactiveSuggestion']), {
+        listening: true,
+        settings: settings(),
+        suggestAnswer: { id: 'card', text: 'Say the date', streaming: false, error: null, prompt: '', outputIntent }
+      })
+    expect(over('direct')).toBeNull()
+    expect(over('ambient')).toMatchObject({ mode: 'suggest', outputIntent: 'ambient' })
   })
 
   it('keeps the auto-suggest, provider and streaming gates', () => {

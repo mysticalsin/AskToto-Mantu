@@ -808,8 +808,6 @@ export function App(): JSX.Element {
   const {
     memory,
     retireSpeculativeMeeting,
-    showSpec,
-    specWatermarkRef,
     historyRef,
     copilotHistoryRef,
     pendingUserRef,
@@ -2093,11 +2091,7 @@ export function App(): JSX.Element {
   const { copilotBody, answerBody, demoBody } = useAnswerContainer({
     listen,
     suggest,
-    speculative,
     ask,
-    showSpec,
-    specWatermarkRef,
-    meetingStartRef,
     mode,
     liveError,
     captureError,

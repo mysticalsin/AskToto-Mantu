@@ -44,6 +44,18 @@ describe('streamCli warm routing', () => {
     expect(h.demand).not.toHaveBeenCalled()
   })
 
+  it('lets a person go first: an answer nobody pressed for counts as background', () => {
+    h.tryAsk.mockReturnValue({ abort: vi.fn() })
+    const background = (req: Record<string, unknown>): boolean => {
+      const ask = opts('claude-cli')
+      streamCli({ ...ask, req: { ...ask.req, ...req } })
+      return h.tryAsk.mock.calls.at(-1)?.[0].background
+    }
+    expect([{}, { outputIntent: 'direct' }].map(background)).toEqual([false, false])
+    expect([{ outputIntent: 'ambient' }, { outputIntent: 'prepared' }].map(background)).toEqual([true, true])
+    expect([{ mode: 'recap' }, { mode: 'summary' }].map(background)).toEqual([true, true])
+  })
+
   it('does not demand a warm claude child for a codex ask', () => {
     h.tryAsk.mockReturnValueOnce(null)
     h.runCliStream.mockReturnValueOnce({ abort: vi.fn() })

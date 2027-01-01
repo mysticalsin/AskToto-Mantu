@@ -2,6 +2,7 @@ import type { InterventionExistingRules, InterventionSnapshot } from '@shared/in
 import type { InterventionOutcome } from '@shared/intervention-shadow'
 import type { QuietAction } from '@shared/quiet-mode-settings'
 import { DEFAULT_INTERRUPTION_MODE, type InterruptionMode } from '@shared/proactive-settings'
+import type { AnswerState } from './ask-types'
 import type { InterventionGate } from './intervention-gate'
 import type { ProactiveControls, Reservation } from './proactive-controls'
 
@@ -83,6 +84,12 @@ export type QuestionFlowOutcome = Extract<
   'generate' | 'adopt' | 'hold' | 'stale-drop' | 'suppressed-quiet'
 >
 
+/** A finished suggestion that still fits the conversation, with the snapshot it was made from. */
+export interface PreparedSuggestion {
+  snapshot: InterventionSnapshot
+  card: AnswerState
+}
+
 export interface QuestionFlowDeps {
   gate: InterventionGate
   nowMs: () => number
@@ -92,9 +99,9 @@ export interface QuestionFlowDeps {
   suggestStreaming: () => boolean
   /** Bring the copilot surface forward (no-op when the user is in another panel). */
   focusCopilot: () => void
-  /** A finished shadow card that passes the content-hash adopt rule, with the snapshot it was made from. */
-  readySpeculative: () => { snapshot: InterventionSnapshot } | null
-  showSpeculative: () => void
+  /** A finished shadow card that passes the content-hash adopt rule. */
+  readySpeculative: () => PreparedSuggestion | null
+  showSpeculative: (ready: PreparedSuggestion) => void
   /** Runs the ambient suggest; main applies the G68 quiet gate to it. The snapshot binds the live card. */
   runSuggest: (snapshot: InterventionSnapshot) => void
   /** G68: asks main whether an unsolicited card may be shown now. */
@@ -109,10 +116,9 @@ export async function runQuestionFlow(deps: QuestionFlowDeps, triggerLineId: str
   const { gate, controls } = deps
   const mode = deps.settings?.interruptionMode ?? DEFAULT_INTERRUPTION_MODE
   const profile = controls.profile(mode)
-  // G77: the mode is a hard control, checked before any policy decision.
-  // A shadow card already prepared in manual mode may still be deferred by quiet.
-  const manualShadow = mode === 'manual' && deps.readySpeculative() != null
-  if (!profile.autoTriggers.includes('question') && !manualShadow) {
+  // G77: the mode is a hard control, checked before any policy decision. In manual mode a card that was prepared in
+  // the background waits for the person's press; it neither shows itself nor waits for quiet to end.
+  if (!profile.autoTriggers.includes('question')) {
     gate.recordHeld('question', 'mode-manual', triggerLineId)
     return 'hold'
   }
@@ -127,9 +133,7 @@ export async function runQuestionFlow(deps: QuestionFlowDeps, triggerLineId: str
   let reservation: Reservation | null = null
   if (rules.shouldGenerate) {
     // The budget is a hard limit, taken before evaluate. A pending reservation counts, so two triggers never share the last slot.
-    // Manual's own budget is zero. A shadow that quiet defers spends one question slot
-    // so the release cannot refund it.
-    reservation = controls.reserve(gate.sessionId, mode === 'manual' ? 'questions' : mode)
+    reservation = controls.reserve(gate.sessionId, mode)
     if (!reservation) {
       gate.recordHeld('question', 'budget', triggerLineId)
       return 'hold'
@@ -181,29 +185,17 @@ async function decideAndShow(
         gate.recordStaleDrop('question', spec.snapshot)
         return 'stale-drop'
       }
-      deps.showSpeculative()
+      deps.showSpeculative(spec)
       if (reservation) controls.commit(reservation, deps.triggerText)
       gate.record({ path: 'question', decision, outcome: 'adopt' })
       return 'adopt'
     }
     if (action !== 'unavailable') {
       // 'defer' is already recorded by main, so the quiet release re-runs the ask later.
-      // Manual mode commits the slot. The finally block's release is then a no-op.
-      if (
-        action === 'defer' &&
-        (deps.settings?.interruptionMode ?? DEFAULT_INTERRUPTION_MODE) === 'manual' &&
-        reservation
-      ) {
-        controls.commit(reservation, deps.triggerText)
-      }
       gate.record({ path: 'question', decision, outcome: 'suppressed-quiet' })
       return 'suppressed-quiet'
     }
     // The bridge failed: fall through to the ambient run, whose gate is applied by main.
-  }
-  if ((deps.settings?.interruptionMode ?? DEFAULT_INTERRUPTION_MODE) === 'manual') {
-    gate.recordHeld('question', 'mode-manual', triggerLineId)
-    return 'hold'
   }
   deps.runSuggest(snapshot)
   if (reservation) controls.commit(reservation, deps.triggerText)
