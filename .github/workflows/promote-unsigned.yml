@@ -1,0 +1,314 @@
+name: Promote unsigned
+
+# Publishes the exact bytes of one successful unsigned-release-candidate.yml run as owner-channel
+# prereleases: source metis-unsigned-v<version>, feed v<version>. Prereleases, never Latest, with no
+# latest*.yml or blockmaps. It never builds. It downloads the candidate's metis-unsigned-set, proves
+# every byte against provenance, and requires green Build & Test on that commit. A pull_request
+# candidate cannot be promoted. Signed publication stays in release.yml.
+
+run-name: Promote unsigned run ${{ inputs.candidate_run_id }} (publish ${{ inputs.publish }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Run ID of a successful unsigned-release-candidate workflow_dispatch on main
+        required: true
+        type: string
+      publish:
+        description: Publish both prereleases. When false, verify only
+        required: true
+        type: boolean
+        default: false
+      confirm_version:
+        description: Required to publish; the candidate's version, exactly
+        required: false
+        type: string
+        default: ''
+      residuals:
+        description: Residual risks (Markdown) required to publish; at most 10,000 characters, no user-home path or email; rendered before the SHA-256 table
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: promote-unsigned
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  FEED: mysticalsin/Metis-Releases
+  NOTES_FILE: docs/RELEASE-NOTES-2.22.md
+
+jobs:
+  promote:
+    name: Promote the tested bytes
+    if: github.repository == 'mysticalsin/AskToto-Mantu' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.22.3
+      - name: Require the residual risks to publish
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          RESIDUALS: ${{ inputs.residuals }}
+        run: |
+          if [ "$PUBLISH" = true ] && [ -z "${RESIDUALS//[[:space:]]/}" ]; then
+            echo "::error::To publish, pass the residuals input; the release body must state the residual risks."
+            exit 1
+          fi
+      - name: Require a fully successful unsigned candidate on main
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::candidate_run_id must be a workflow run ID."
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/candidate-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/candidate-jobs.json"
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { candidateRunProblems } from './scripts/release/promote-unsigned.mjs'
+          const run = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/candidate-run.json', 'utf8'))
+          const jobs = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/candidate-jobs.json', 'utf8'))
+          const problems = candidateRunProblems(run, jobs.jobs)
+          if (problems.length) {
+            console.error(problems.join('\n'))
+            process.exit(1)
+          }
+          EOF
+          echo "commit=$(jq -r .head_sha "$RUNNER_TEMP/candidate-run.json")" >> "$GITHUB_OUTPUT"
+          echo "branch=$(jq -r .head_branch "$RUNNER_TEMP/candidate-run.json")" >> "$GITHUB_OUTPUT"
+          echo "attempt=$(jq -r .run_attempt "$RUNNER_TEMP/candidate-run.json")" >> "$GITHUB_OUTPUT"
+      - name: Require green Build & Test on that commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ steps.candidate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          node scripts/release/promote-unsigned.mjs list-ci "$GITHUB_REPOSITORY" "$COMMIT" \
+            > "$RUNNER_TEMP/ci-runs.json"
+          node --input-type=module <<'EOF'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import { qualifyingCiRuns } from './scripts/release/promote-unsigned.mjs'
+          const payload = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/ci-runs.json', 'utf8'))
+          const qualifying = qualifyingCiRuns(payload.workflow_runs)
+          if (!qualifying.length) {
+            console.error('Build & Test has no successful completed push run on main for this commit')
+            process.exit(1)
+          }
+          writeFileSync(process.env.RUNNER_TEMP + '/ci-qualifying.json', JSON.stringify(qualifying.map((run) => run.id)))
+          EOF
+          mkdir -p "$RUNNER_TEMP/ci-jobs"
+          for id in $(jq -r '.[]' "$RUNNER_TEMP/ci-qualifying.json"); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+              > "$RUNNER_TEMP/ci-jobs/$id.json"
+          done
+          node --input-type=module <<'EOF'
+          import { readFileSync, readdirSync } from 'node:fs'
+          import { join } from 'node:path'
+          import { greenCiProblems } from './scripts/release/promote-unsigned.mjs'
+          const payload = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/ci-runs.json', 'utf8'))
+          const jobsByRunId = {}
+          for (const name of readdirSync(process.env.RUNNER_TEMP + '/ci-jobs')) {
+            const id = name.replace(/\.json$/, '')
+            jobsByRunId[id] = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'ci-jobs', name), 'utf8')).jobs
+          }
+          const problems = greenCiProblems(payload.workflow_runs, jobsByRunId)
+          if (problems.length) {
+            console.error(problems.join('\n'))
+            process.exit(1)
+          }
+          EOF
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.candidate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: metis-unsigned-set
+          path: unsigned-set
+          run-id: ${{ inputs.candidate_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify the tested bytes and the published notes
+        id: stage
+        env:
+          CANDIDATE_COMMIT: ${{ steps.candidate.outputs.commit }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CONFIRM_VERSION: ${{ inputs.confirm_version }}
+          PUBLISH: ${{ inputs.publish }}
+          PROMOTION_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PUBLISHED_NOTES_PATH: ${{ runner.temp }}/published-notes.md
+          UPLOAD_MANIFEST_PATH: ${{ runner.temp }}/unsigned-upload-manifest.txt
+          RESIDUALS: ${{ inputs.residuals }}
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version unsigned-set/provenance.json)
+          pkg=$(jq -r .version package.json)
+          [ "$version" = "$pkg" ] || { echo "::error::provenance version $version is not package.json $pkg."; exit 1; }
+          if [ "$PUBLISH" = true ]; then
+            [ "$CONFIRM_VERSION" = "$version" ] || { echo "::error::To publish, set confirm_version to exactly $version."; exit 1; }
+          fi
+          node scripts/release/promote-unsigned.mjs verify unsigned-set "$NOTES_FILE"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Preflight both repositories
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          VERSION: ${{ steps.stage.outputs.version }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to preflight and to publish."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY" --jq .full_name
+          gh api "repos/$FEED" --jq .full_name
+          node scripts/release/promote-unsigned.mjs observe "$GITHUB_REPOSITORY" "metis-unsigned-v$VERSION" \
+            > "$RUNNER_TEMP/source-release.json"
+          node scripts/release/promote-unsigned.mjs observe "$FEED" "v$VERSION" \
+            > "$RUNNER_TEMP/feed-release.json"
+          node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { dualPublishPlan, dualReleasePreflightProblems } from './scripts/release/promote-unsigned.mjs'
+          const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/source-release.json', 'utf8'))
+          const feed = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/feed-release.json', 'utf8'))
+          const sha256sums = readFileSync(process.env.RUNNER_TEMP + '/unsigned-upload-manifest.txt', 'utf8')
+          const publish = process.env.PUBLISH === 'true'
+          if (!publish) {
+            const problems = dualReleasePreflightProblems(source, feed)
+            if (problems.length) {
+              console.error(problems.join('\n'))
+              process.exit(1)
+            }
+            console.log('Preflight OK, neither tag nor release exists on source or feed.')
+            process.exit(0)
+          }
+          const plan = dualPublishPlan({ source, feed, sha256sums })
+          console.log(plan.report)
+          if (plan.problems.length) {
+            console.error(plan.problems.join('\n'))
+            process.exit(1)
+          }
+          console.log(`plan action=${plan.action} source=${plan.source} feed=${plan.feed}`)
+          EOF
+      - name: Dry run, list the bytes that would be published
+        if: ${{ inputs.publish != true }}
+        env:
+          VERSION: ${{ steps.stage.outputs.version }}
+          COMMIT: ${{ steps.candidate.outputs.commit }}
+        run: |
+          set -euo pipefail
+          echo "Would create drafts, prove GitHub digests against SHA256SUMS.txt, then publish prereleases (never Latest), no latest*.yml, no blockmaps:"
+          echo "  $GITHUB_REPOSITORY metis-unsigned-v$VERSION -> $COMMIT"
+          echo "  $FEED v$VERSION"
+          ls -l unsigned-set
+          echo '--- notes ---'
+          cat "$RUNNER_TEMP/published-notes.md"
+      - name: Create drafts, prove digests, then publish prereleases
+        if: ${{ inputs.publish == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          VERSION: ${{ steps.stage.outputs.version }}
+          COMMIT: ${{ steps.candidate.outputs.commit }}
+          NOTES: ${{ runner.temp }}/published-notes.md
+        run: |
+          set -euo pipefail
+          [ -n "${GH_TOKEN:-}" ] || { echo "::error::secrets.GH_TOKEN is required to publish."; exit 1; }
+          # Upload exactly the files in the complete upload manifest: the verified installers plus
+          # SHA256SUMS.txt and provenance.json. verify already refused any other file in the set.
+          manifest="$RUNNER_TEMP/unsigned-upload-manifest.txt"
+          [ -s "$manifest" ] || { echo "::error::upload manifest $manifest is missing or empty."; exit 1; }
+          files=()
+          while read -r digest name; do
+            [ -n "$name" ] || continue
+            [ -f "unsigned-set/$name" ] || { echo "::error::unsigned-set/$name from the upload manifest is missing."; exit 1; }
+            files+=("unsigned-set/$name")
+          done < "$manifest"
+          [ "${#files[@]}" -gt 0 ] || { echo "::error::the upload manifest lists no files."; exit 1; }
+          title="Métis $VERSION (unsigned lean)"
+          source_tag="metis-unsigned-v$VERSION"
+          feed_tag="v$VERSION"
+          plan=$(node --input-type=module <<'EOF'
+          import { readFileSync } from 'node:fs'
+          import { dualPublishPlan } from './scripts/release/promote-unsigned.mjs'
+          const source = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/source-release.json', 'utf8'))
+          const feed = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/feed-release.json', 'utf8'))
+          const sha256sums = readFileSync(process.env.RUNNER_TEMP + '/unsigned-upload-manifest.txt', 'utf8')
+          const plan = dualPublishPlan({ source, feed, sha256sums })
+          if (plan.problems.length) {
+            console.error(plan.problems.join('\n'))
+            process.exit(1)
+          }
+          process.stdout.write(JSON.stringify(plan))
+          EOF
+          )
+          action=$(jq -r .action <<<"$plan")
+          if [ "$action" = "already-published" ]; then
+            echo "Both prereleases already exist with matching SHA256SUMS.txt bytes. Nothing to publish."
+            echo "$plan" | jq -r .report
+            exit 0
+          fi
+          prove() {
+            local repo="$1" tag="$2" out="$3"
+            node scripts/release/promote-unsigned.mjs prove "$repo" "$tag" "$RUNNER_TEMP/unsigned-upload-manifest.txt" > "$out"
+          }
+          create_draft() {
+            local repo="$1" tag="$2"
+            local extra=()
+            if [ -n "${3:-}" ]; then extra+=(--target "$3"); fi
+            gh release create "$tag" "${files[@]}" \
+              --repo "$repo" \
+              "${extra[@]}" \
+              --draft \
+              --prerelease \
+              --latest=false \
+              --title "$title" \
+              --notes-file "$NOTES"
+          }
+          publish_draft() {
+            local repo="$1" id="$2" target="${3:-}"
+            [ -n "$id" ] && [ "$id" != "null" ] || {
+              echo "::error::missing release id for $repo; drafts are published by id, not by tag."
+              exit 1
+            }
+            # A leftover draft from an interrupted run keeps the body (and source target) it was created
+            # with. Replace both with this run's verified notes and the candidate commit before it is
+            # published, so recovery never publishes stale release notes (F-REL-3).
+            local payload="$RUNNER_TEMP/publish-$id.json"
+            jq -n --rawfile body "$NOTES" --arg target "$target" '{draft: false, prerelease: true, make_latest: "false", body: $body} +(if $target == "" then {} else {target_commitish: $target} end)' > "$payload"
+            gh api "repos/$repo/releases/$id" --method PATCH --input "$payload"
+          }
+          source_action=$(jq -r .source <<<"$plan")
+          feed_action=$(jq -r .feed <<<"$plan")
+          if [ "$source_action" = "create" ]; then
+            create_draft "$GITHUB_REPOSITORY" "$source_tag" "$COMMIT"
+          fi
+          if [ "$feed_action" = "create" ]; then
+            create_draft "$FEED" "$feed_tag"
+          fi
+          prove "$GITHUB_REPOSITORY" "$source_tag" "$RUNNER_TEMP/source-release.json"
+          prove "$FEED" "$feed_tag" "$RUNNER_TEMP/feed-release.json"
+          source_id=$(jq -r .release.id "$RUNNER_TEMP/source-release.json")
+          feed_id=$(jq -r .release.id "$RUNNER_TEMP/feed-release.json")
+          if [ "$source_action" = "create" ] || [ "$source_action" = "publish-draft" ]; then
+            publish_draft "$GITHUB_REPOSITORY" "$source_id" "$COMMIT"
+          fi
+          if [ "$feed_action" = "create" ] || [ "$feed_action" = "publish-draft" ]; then
+            publish_draft "$FEED" "$feed_id"
+          fi
+          echo "Published $source_tag and $FEED $feed_tag as prereleases (not Latest)."

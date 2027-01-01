@@ -56,14 +56,14 @@ consent tied to the bundle id) and the electron-updater continuity for existing 
 Grab the installer for your OS from the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases):
 
 - **macOS Electron** — `Metis-<version>.dmg` (cross-platform overlay).
-- **Windows x64** — `Metis-Setup-<version>.exe` (installer). The portable `.exe` is a QA-only build and is not
+- **Windows x64** — `Metis-Setup-<version>.exe` (per-user installer) and `Metis-<version>.msi` (per-machine). The portable `.exe` is a QA-only build and is not
   published.
 
 Tagged public releases are published only after the notarized macOS Electron and signed Windows builds
 pass their integrity gates. If no current release is listed, do not substitute an
 unsigned local build for customer distribution.
 
-Speech becomes text on this computer unless cloud speech is set up ([`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)). Métis picks the one speech model this computer can run ([the table](docs/design/SPEECH-MODEL-CHOICE.md)). The installers of a tagged release carry speech models; the lean installers (the Azure pipelines and `npm run installers`) carry none and download that one.
+Speech becomes text on this computer unless cloud speech is set up ([`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)). Métis picks the one speech model this computer can run ([the table](docs/design/SPEECH-MODEL-CHOICE.md)). The installers of a tagged signed release carry speech models; the lean installers (`unsigned-release-candidate.yml`, the Azure pipelines and `npm run installers`) carry none and download that one.
 
 Full install instructions: [`docs/INSTALL.md`](docs/INSTALL.md).
 

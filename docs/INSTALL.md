@@ -15,15 +15,22 @@ Métis ships as normal desktop installers:
 
 1. Open the [Métis releases page](https://github.com/mysticalsin/Metis-Releases/releases). That is the
    PUBLIC feed the app itself updates from (`electron-builder.yml` → `publish`, `src/main/updater.ts`).
-   In December 2026 the newest builds there (2.12.0 and 2.12.1) are unsigned pre-releases for manual installation. The
-   source repository `AskToto-Mantu` has unsigned builds too; installed apps never update from it.
+   In December 2026 the newest published builds there (2.12.0 and 2.12.1) are unsigned pre-releases for manual
+   installation. 2.22.0 is the next unsigned lean set (DMG, Setup EXE and MSI). Installed apps never auto-update from
+   an unsigned pre-release.
 2. Download the latest file for your OS.
 3. Install:
-   - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
+   - macOS Electron, signed release: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
      rights, drag it into your own `~/Applications` folder instead (create it in your home folder if missing).
    - Windows: run `Metis-Setup-*.exe`. It installs for the current user only and needs no admin rights.
-     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights). It comes from the Azure
-     pipeline (`pipelines/windows-installer.yml`), not from the releases page.
+     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights, `msiexec /i Metis-<version>.msi /qn`).
+     The unsigned GitHub candidate (`unsigned-release-candidate.yml`) and the Azure pipeline
+     (`pipelines/windows-installer.yml`) both produce it. The MSI does not auto-update; IT ships each version.
+     Later MSIs keep the UpgradeCode electron-builder derives from appId, the same code Azure already ships, so an
+     upgrade replaces the previous copy.
+   - macOS Electron, unsigned 2.22.0 lean set: this DMG is ad-hoc signed and not notarized, so the
+     Developer ID and notarization checks below do not apply to it. Follow the macOS steps in
+     [RELEASE-NOTES-2.22.md](RELEASE-NOTES-2.22.md) to allow the first launch.
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.
@@ -34,7 +41,7 @@ blocks the other platform's signed release.
 
 ## macOS trust check
 
-Install only a Developer ID-signed, notarized DMG from the releases page. Do not remove macOS
+This section applies to signed releases only. Install only a Developer ID-signed, notarized DMG from the releases page. Do not remove macOS
 quarantine attributes or use a helper to bypass a trust warning. If the public signed DMG is unavailable,
 the macOS release gate has not completed; wait for the signed release.
 
@@ -84,8 +91,9 @@ npm run installers:win
 
 Each target builds only on its own operating system.
 
-GitHub Actions gives the cleanest two-platform build: macOS runners build the `.dmg` and `.zip`; Windows runners build the
-setup `.exe` for customer release and keep the portable `.exe` as QA-only coverage.
+GitHub Actions gives the cleanest two-platform build. `unsigned-release-candidate.yml` builds the lean `.dmg`, Setup
+`.exe` and `.msi` and never publishes. The portable `.exe` is QA-only and is not a customer asset. The signed tag
+workflow (`release.yml`) still builds the full-profile DMG and Setup EXE only, and needs signing secrets.
 
 ## Publish For Auto-Update
 
@@ -102,3 +110,25 @@ repo. `release.yml` derives the publish target by reading `owner:`/`repo:` out o
 `electron-builder.yml`'s `publish` block, which names `mysticalsin/Metis-Releases` — the same public
 feed `src/main/updater.ts` polls. Installed direct-release apps update from that public feed only. The Windows portable exe
 has no update mechanism and is not a customer release asset.
+
+## Publish an unsigned lean set (no auto-update)
+
+Do not push a `v*` tag for this channel. That starts `release.yml`, which needs signing secrets, builds the full
+profile, and does not produce an MSI. Do not create the GitHub release by hand: that skips the candidate and provenance
+gates.
+
+After merge, wait for Build & Test on that commit of `main`, then dispatch `unsigned-release-candidate.yml` on `main`.
+When that run is green, dispatch `promote-unsigned.yml` on `main` with `candidate_run_id` set to it. Leave `publish`
+false for a dry run. To publish, set `publish=true`, `confirm_version` to the exact version, and pass residual risks.
+The dry run preflights both repositories with `secrets.GH_TOKEN` so a dead token or missing feed access fails before
+any tag is created. Release state is read by listing `GET /releases` (paginated, drafts included) and filtering on
+`tag_name`, never `GET /releases/tags/{tag}`, which 404s for drafts. Publish creates both releases as drafts, compares
+GitHub's asset digests to `SHA256SUMS.txt` (and refuses extra assets), then publishes both by release id as prereleases
+(never Latest, no `latest*.yml` or blockmaps). A rerun for the same candidate and identical bytes finishes a side that
+is still missing, including leftover drafts that have no git tag yet; mismatched bytes are refused and the existing
+records are printed:
+
+- this repository: `metis-unsigned-v<version>`
+- `mysticalsin/Metis-Releases`: `v<version>`
+
+Installed apps never auto-update from that prerelease.

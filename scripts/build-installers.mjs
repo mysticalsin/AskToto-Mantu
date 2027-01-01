@@ -56,7 +56,7 @@ function targetsFor(requested) {
 function artifactFiles() {
   if (!existsSync(outDir)) return []
   return readdirSync(outDir)
-    .filter((name) => /\.(dmg|zip|exe|appx|msix|pkg|blockmap|ya?ml)$/i.test(name))
+    .filter((name) => /\.(dmg|zip|exe|msi|appx|msix|pkg|blockmap|ya?ml)$/i.test(name))
     .sort()
 }
 
@@ -65,7 +65,7 @@ function withOutputDir(args) {
 }
 
 function printInstallHelp(files) {
-  const installers = files.filter((name) => /\.(dmg|exe|appx|msix|pkg)$/i.test(name))
+  const installers = files.filter((name) => /\.(dmg|exe|msi|appx|msix|pkg)$/i.test(name))
   console.log('\nInstallers created:')
   if (!installers.length) {
     console.log(`  No installable artifacts found in ${outDir}. Check the electron-builder output above.`)
@@ -74,13 +74,13 @@ function printInstallHelp(files) {
   for (const name of installers) console.log(`  ${join(outDir, name)}`)
 
   const hasMac = installers.some((name) => /\.dmg$/i.test(name))
-  const hasWin = installers.some((name) => /\.exe$/i.test(name))
+  const hasWin = installers.some((name) => /\.(exe|msi)$/i.test(name))
   const hasStore = installers.some((name) => /\.(appx|msix|pkg)$/i.test(name))
   console.log('\nHow to install:')
   if (hasMac) console.log('  macOS: open the .dmg, drag Métis to Applications, then open Métis.')
   if (hasWin)
     console.log(
-      '  Windows: run Metis-Setup-*.exe. Metis-Portable-*.exe is QA-only, never auto-updates, and is not a customer release asset.'
+      '  Windows: run Metis-Setup-*.exe (per-user). Metis-*.msi is the per-machine install (msiexec /i, admin). Metis-Portable-*.exe is QA-only, never auto-updates, and is not a customer release asset.'
     )
   if (hasStore) console.log('  Store package: upload the .pkg/.appx/.msix through the relevant store dashboard.')
   if (hasMac && process.env.ASKTOTO_SIGN_INSTALLER !== '1') {

@@ -6,8 +6,8 @@ import { installSystemCaTrustOffThread, isSystemCaTrustSettled, systemCaTrustGen
  *
  * Installing the OS root set costs a synchronous keychain read plus a parse of every root, so it no longer runs on the
  * boot critical path (see installProxyAwareFetch). The boot-idle hook installs it shortly after first show; this wrapper
- * covers the request that races ahead of that hook: when a request fails with a TLS trust error and the OS trust has not
- * been installed yet, wait for that install (or start it) and replay that request exactly once.
+ * starts that same off-thread read on the first fetch so a typed ask does not wait for later boot jobs, and when a
+ * request fails with a TLS trust error before the OS trust is in, waits for that install and replays once.
  *
  * Invariants:
  *   - At most one retry per call, never a loop. A call whose request began before another call installed the trust also
@@ -48,6 +48,11 @@ const defaultDeps: TrustRetryDeps = {
 export function withOsTrustRetry(base: FetchFn, deps: TrustRetryDeps = defaultDeps): FetchFn {
   return (async (input, init) => {
     const startedAt = deps.generation()
+    // Start the OS-roots thread on the first fetch so a typed ask does not wait behind later bootWork
+    // jobs (toast, sidecar reaper, whisper). Do not await here: bundled roots may already work, and a
+    // Worker spawned during whenReady races Playwright's first main-process evaluate
+    // (check:packaged-asr "Execution context was destroyed").
+    if (!deps.isSettled()) void deps.install()
     try {
       return await base(input, init)
     } catch (e) {

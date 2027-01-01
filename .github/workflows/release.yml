@@ -7,7 +7,7 @@ name: Release
 # own verified artifact, so one platform's held or failed build never blocks the other (M2-0053).
 # This workflow never
 # publishes unsigned bytes: local ad-hoc builds stay local, and owner-channel prereleases come only from
-# promote-candidate.yml.
+# promote-unsigned.yml.
 on:
   push:
     tags:

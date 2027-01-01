@@ -201,7 +201,8 @@ export interface DeferredBootWork {
  * lands on the boot critical path (window construction), and replacing the default CA list makes every later TLS context
  * parse every root. The install is queued behind the first show instead (`bootWork`) and reads the store in a second
  * thread, and a request that hits a TLS trust error before then installs it on demand and retries once (trust-retry.ts).
- * Without `bootWork` only the on-demand path runs.
+ * The on-demand path starts that thread at the first fetch so a typed ask does not wait for later boot jobs
+ * (2.22.0 Windows streamFirstTextMs 3239/4445 vs 2.21.3 at 250-268). Without `bootWork` only the on-demand path runs.
  */
 export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
   bootWork?.run('installSystemCaTrust', () => {

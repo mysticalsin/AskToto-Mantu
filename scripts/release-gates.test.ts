@@ -66,7 +66,7 @@ describe('deterministic packaging toolchain', () => {
     expect(pkg.engines.node).toBe(expected)
     expect(readFileSync(join(root, '.nvmrc'), 'utf8').trim()).toBe(expected)
     expect(readFileSync(join(root, '.node-version'), 'utf8').trim()).toBe(expected)
-    for (const workflow of ['build.yml', 'release.yml']) {
+    for (const workflow of ['build.yml', 'release.yml', 'unsigned-release-candidate.yml']) {
       const source = readFileSync(join(root, '.github', 'workflows', workflow), 'utf8')
       const pins = [...source.matchAll(/node-version:\s*([\d.]+)/g)].map((match) => match[1])
       expect(pins.length).toBeGreaterThan(0)
@@ -339,5 +339,135 @@ describe('the small Windows program (native/win-helper)', () => {
     ]) {
       expect(chain).not.toContain('win-helper')
     }
+  })
+})
+
+describe('unsigned lean customer set (2.22.0)', () => {
+  const builder = readFileSync(join(root, 'electron-builder.yml'), 'utf8')
+  const workflow = readFileSync(join(root, '.github', 'workflows', 'unsigned-release-candidate.yml'), 'utf8')
+  const checkRelease = readFileSync(join(root, 'scripts', 'check-release.mjs'), 'utf8')
+  const provenance = readFileSync(join(root, 'scripts', 'qa', 'provenance.mjs'), 'utf8')
+
+  it('lets electron-builder derive MSI UpgradeCode from appId and keeps MSI out of the full-profile win.target', () => {
+    expect(builder).toMatch(/^appId: com\.mantu\.asktoto$/m)
+    expect(builder).not.toMatch(/^ {2}upgradeCode:/m)
+    const winBlock = builder.slice(builder.indexOf('\nwin:'), builder.indexOf('\nnsis:'))
+    expect(winBlock).toContain('- nsis')
+    expect(winBlock).toContain('- portable')
+    expect(winBlock).not.toContain('msi')
+  })
+
+  it('asks lean Windows packaging for NSIS, MSI and Portable while signed release stays NSIS-only', () => {
+    const winPlan = leanReleasePlan({ target: 'win', arch: 'x64', hostArch: 'x64' }).steps.map(formatStep).join('\n')
+    expect(winPlan).toContain('--win nsis msi portable')
+    const signed = releaseCommands('win').join('\n')
+    expect(signed).toContain('electron-builder --config electron-builder.win.yml --win nsis --x64 --publish never')
+    expect(signed).not.toMatch(/--win nsis msi/)
+  })
+
+  it('sizes .msi with the other customer installers at the GitHub 2 GiB gate', () => {
+    expect(checkRelease).toContain('/\\.(dmg|zip|exe|msi)$/i')
+    expect(checkRelease).toContain('/\\.(dmg|zip|exe|msi|blockmap)$/i')
+  })
+
+  it('names the MSI next to the Setup EXE on the Windows candidate asset list', () => {
+    expect(provenance).toContain('`Metis-Setup-${version}.exe`, `Metis-${version}.msi`')
+  })
+
+  it('builds unsigned lean installers, never publishes, and never requests signing secrets', () => {
+    expect(workflow).toMatch(/^permissions:\n  contents: read$/m)
+    expect(workflow).toContain('node scripts/lean-release.mjs mac arm64')
+    expect(workflow).toContain('node scripts/lean-release.mjs win x64')
+    expect(workflow).toContain('bash scripts/ci/build-tinyasr-core-target.sh darwin-arm64')
+    expect(workflow).toContain('bash scripts/ci/build-tinyasr-core-target.sh win32-x64')
+    expect(workflow).toContain('node scripts/release/unsigned-installers.mjs')
+    expect(workflow).toContain('node scripts/qa/windows-install-check.mjs')
+    expect(workflow).toContain('node scripts/qa/windows-msi-install-check.mjs')
+    expect(workflow).toContain('node scripts/check-packaged-launch.mjs')
+    expect(workflow).not.toContain('gh release')
+    expect(workflow).not.toContain('publish-release.mjs')
+    expect(workflow).not.toContain('environment: release')
+    expect(workflow).not.toContain('contents: write')
+    expect(workflow).not.toContain('continue-on-error')
+    expect(workflow).not.toMatch(/\bCSC_LINK\b/)
+    expect(workflow).not.toMatch(/\bAPPLE_ID\b/)
+    expect(workflow).not.toMatch(/\bWIN_CSC_LINK\b/)
+    expect(workflow).toContain("CSC_IDENTITY_AUTO_DISCOVERY: 'false'")
+    expect(workflow).toContain("ASKTOTO_DISABLE_CP: '1'")
+    expect(workflow).not.toContain('github.event.pull_request.head.sha')
+    const pathsBlock = workflow.slice(workflow.indexOf('paths:'), workflow.indexOf('workflow_dispatch:'))
+    expect(pathsBlock).not.toContain('src/**')
+    expect(pathsBlock).not.toContain('native/**')
+    expect(pathsBlock).not.toContain('intelligence/**')
+    expect(pathsBlock).not.toContain('package-lock.json')
+    expect(pathsBlock).not.toContain('package.json')
+  })
+
+  it('uploads the Setup EXE and MSI and refuses a Portable customer artifact', () => {
+    expect(workflow).toContain('release/Metis-Setup-*.exe')
+    expect(workflow).toContain('release/Metis-*.msi')
+    expect(workflow).not.toContain('release/*.exe')
+    expect(workflow).toContain('Portable EXE must not reach the unsigned customer set')
+  })
+})
+
+describe('unsigned promotion (promote-unsigned.yml)', () => {
+  const promote = readFileSync(join(root, '.github', 'workflows', 'promote-unsigned.yml'), 'utf8')
+  const notes = readFileSync(join(root, 'docs', 'RELEASE-NOTES-2.22.md'), 'utf8')
+
+  it('is dispatch-only on main, behind the release environment, and dry-run by default', () => {
+    expect(promote).toContain('workflow_dispatch:')
+    expect(promote).not.toMatch(/^  pull_request:/m)
+    expect(promote).toContain("github.ref == 'refs/heads/main'")
+    expect(promote).toContain('environment: release')
+    expect(promote).toMatch(/default: false/)
+    expect(promote).toContain('confirm_version:')
+    expect(promote).toContain('node scripts/release/promote-unsigned.mjs verify')
+    expect(promote).toContain('metis-unsigned-v')
+    expect(promote).toContain('--prerelease')
+    expect(promote).toContain('--latest=false')
+    expect(promote).toContain('--draft')
+    expect(promote).toContain('dualReleasePreflightProblems')
+    expect(promote).toContain('qualifyingCiRuns')
+    expect(promote).toContain('promote-unsigned.mjs observe')
+    expect(promote).toContain('promote-unsigned.mjs prove')
+    expect(promote).toContain('promote-unsigned.mjs list-ci')
+    expect(promote).not.toContain('releases/tags/')
+    expect(promote).not.toContain('${SOURCE_TAG:-')
+    const promoter = readFileSync(join(root, 'scripts', 'release', 'promote-unsigned.mjs'), 'utf8')
+    expect(promoter).toContain('uploadedDigestProblems')
+    expect(promoter).toContain("QUALITY_GATE_JOB = 'Quality gate (all platforms)'")
+    expect(promote).toContain('name: metis-unsigned-set')
+    for (const line of promote.split('\n')) {
+      const match = line.match(/^\s+- name:\s*(.*)$/)
+      if (match?.[1].includes(':') && !/^['"]/.test(match[1])) {
+        throw new Error(`unquoted colon in step name would fail YAML parse: ${match[1]}`)
+      }
+    }
+  })
+
+  it('does not change the signed release.yml gates', () => {
+    const signed = readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8')
+    expect(signed).toContain('This workflow never')
+    expect(signed).toContain('promote-unsigned.yml')
+    expect(signed).not.toContain('promote-candidate.yml')
+  })
+
+  it('ships notes that can be published on the feed', () => {
+    expect(notes).not.toMatch(/Status:\s*not published/i)
+    expect(notes).toMatch(/Gatekeeper/)
+    expect(notes).toMatch(/SmartScreen/)
+    expect(notes).toMatch(/Open Anyway/)
+    expect(notes).toMatch(/Run anyway/)
+    expect(notes).not.toMatch(/\]\((?!https?:\/\/|#)[^)]+\)/)
+  })
+})
+
+describe('Windows provenance assets by profile (F-REL-4)', () => {
+  it('requires the MSI only for the lean Windows profile and keeps full-profile NSIS-only staging', async () => {
+    const { VARIANTS } = await import('./qa/provenance.mjs')
+    expect(VARIANTS.win.assets('2.22.0', 'full')).toEqual(['Metis-Setup-2.22.0.exe'])
+    expect(VARIANTS.win.assets('2.22.0')).toEqual(['Metis-Setup-2.22.0.exe'])
+    expect(VARIANTS.win.assets('2.22.0', 'lean')).toEqual(['Metis-Setup-2.22.0.exe', 'Metis-2.22.0.msi'])
   })
 })

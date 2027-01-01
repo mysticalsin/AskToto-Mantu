@@ -74,7 +74,6 @@ vi.mock('../logger', () => ({
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   auditLog: vi.fn()
 }))
-
 import { installProxyAwareFetch } from '../net/install-proxy'
 import { AddressRefusedError, connectMcp, isResponseTooLarge, pushToMcp, withMcpClient } from './mcpClient'
 
